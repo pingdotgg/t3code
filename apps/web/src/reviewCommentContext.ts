@@ -254,11 +254,7 @@ export function restoreDiffReviewCommentRange(
   if (range) {
     const startIndex = findDiffReviewLineIndex(fileDiff, range.start, range.side);
     const endIndex = findDiffReviewLineIndex(fileDiff, range.end, range.endSide ?? range.side);
-    if (
-      startIndex >= 0 &&
-      endIndex - startIndex + 1 === excerpt.length &&
-      matchesAt(startIndex)
-    ) {
+    if (startIndex >= 0 && endIndex - startIndex + 1 === excerpt.length && matchesAt(startIndex)) {
       return range;
     }
   }
