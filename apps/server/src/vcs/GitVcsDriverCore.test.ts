@@ -2203,11 +2203,13 @@ describe("pullCurrentBranch", () => {
         Effect.provideService(
           ChildProcessSpawner.ChildProcessSpawner,
           ChildProcessSpawner.make((command) => {
-            if (!switched && ChildProcess.isStandardCommand(command)) {
-              if (command.args.includes("symbolic-ref")) {
-                switched = true;
-                NodeChildProcess.execFileSync("git", ["switch", "--quiet", initialBranch], { cwd });
-              }
+            if (
+              !switched &&
+              ChildProcess.isStandardCommand(command) &&
+              command.args[0] === "symbolic-ref"
+            ) {
+              switched = true;
+              NodeChildProcess.execFileSync("git", ["switch", "--quiet", initialBranch], { cwd });
             }
             return delegate.spawn(command);
           }),

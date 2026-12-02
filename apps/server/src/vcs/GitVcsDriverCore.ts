@@ -7181,9 +7181,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ["symbolic-ref", "--quiet", "HEAD"],
         { timeoutMs: 5_000, allowNonZeroExit: true },
       ).pipe(Effect.map((result) => (result.exitCode === 0 ? result.stdout.trim() : null)));
-      const isExpectedBranch = (headRef: string | null) =>
-        input.branch === undefined || headRef === `refs/heads/${input.branch}`;
-
       const { commitSha: headCommit } = yield* resolveCommit({ cwd: input.cwd, revision: "HEAD" });
       if (headCommit === input.targetCommit) {
         if (input.branch === undefined) return { headCommit, moved: false, onTarget: true };
@@ -7256,7 +7253,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           cwd: input.cwd,
           revision: "HEAD",
         });
-        if (lockedHead !== headCommit || !isExpectedBranch(headRef)) {
+        if (
+          lockedHead !== headCommit ||
+          (input.branch !== undefined && headRef !== `refs/heads/${input.branch}`)
+        ) {
           return { headCommit: lockedHead, moved: false, onTarget: false };
         }
 
