@@ -1210,6 +1210,22 @@ export function deriveRevertTurnCountByUserMessageId(input: {
   return byUserMessageId;
 }
 
+export function deriveLastRevertableUserMessage(input: {
+  readonly timelineEntries: ReadonlyArray<TimelineEntry>;
+  readonly checkpoints: ReadonlyArray<ThreadCheckpointSummary>;
+  readonly historyGaps?: ReadonlyArray<ThreadHistoryGapSeam> | undefined;
+  readonly threadStartCheckpointAvailable: boolean;
+  readonly availableRevertTurnCounts?: ReadonlySet<number> | undefined;
+  readonly unsettledRunId?: RunId | null;
+}): { readonly messageId: ChatMessage["id"]; readonly turnCount: number } | null {
+  const byUserMessageId = deriveRevertTurnCountByUserMessageId(input);
+  let last: { readonly messageId: ChatMessage["id"]; readonly turnCount: number } | null = null;
+  for (const [messageId, turnCount] of byUserMessageId) {
+    last = { messageId, turnCount };
+  }
+  return last;
+}
+
 // A missing or failed snapshot (no git, a side chat, a capture error) still pins a
 // conversation position; only restoring files needs a ready one.
 function isRewindableCheckpoint(checkpoint: Pick<OrchestrationV2Checkpoint, "status">) {
