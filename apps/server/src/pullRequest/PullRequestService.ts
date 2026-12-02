@@ -1490,25 +1490,22 @@ export const make = Effect.gen(function* () {
     const needsViewer =
       involvement !== "all" ||
       (input.filters?.author !== undefined && /^@?me$/i.test(input.filters.author.trim()));
-    const canRead = (host: string) => {
-      const result = viewerResults.find((candidate) => candidate.host === host);
-      return (
-        result !== undefined && result.error === null && (!needsViewer || result.viewer !== null)
+    const lacksIdentity = (host: string) =>
+      viewerResults.some(
+        (result) => result.host === host && result.error === null && result.viewer === null,
       );
-    };
+    const canRead = (host: string) =>
+      viewerResults.some((result) => result.host === host && result.error === null) &&
+      !(needsViewer && lacksIdentity(host));
     const readable = selected.filter(({ host }) => canRead(host));
     const unreadable = selected
       .filter(({ host }) => !canRead(host))
       .map(({ project, repository, host }) => ({
         projectId: project.id,
         projectTitle: project.title,
-        message:
-          needsViewer &&
-          viewerResults.some(
-            (result) => result.host === host && result.error === null && result.viewer === null,
-          )
-            ? `${repository} cannot be filtered by your account because this token has no user identity.`
-            : `${repository} could not be read.`,
+        message: lacksIdentity(host)
+          ? `${repository} cannot be filtered by your account because this token has no user identity.`
+          : `${repository} could not be read.`,
       }));
     if (readable.length === 0) {
       const listResult: PullRequestListResult = {
@@ -1658,7 +1655,7 @@ export const make = Effect.gen(function* () {
       const separately = () =>
         Effect.forEach(chunk, readRepository, { concurrency: REPOSITORY_CONCURRENCY });
       if (readAcross === undefined) return separately();
-      const viewer = viewers[first.host]!;
+      const viewer = viewers[first.host] ?? "";
       const cursor = cursorOf(first);
       return readAcross({
         cwd: first.project.workspaceRoot,
