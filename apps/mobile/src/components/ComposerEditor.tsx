@@ -4,7 +4,7 @@ import { ComposerContextId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { T, useGT } from "gt-react-native";
+import { T, useGT, plural, part } from "gt-react-native";
 import { useEffect, useState } from "react";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
@@ -130,32 +130,30 @@ export function ComposerEditor({
       }
       if (!insertComposerDraftContext(draftKey, result, insertion)) {
         Dialog.alert(
-          gt("Could not paste context"),
-          gt("Remove some attachments or context items from the draft, then paste again."),
+          gt`Could not paste context`,
+          gt`Remove some attachments or context items from the draft, then paste again.`,
         );
         return;
       }
       const warnings: string[] = [];
       if (result.failures.length > 0)
         warnings.push(
-          gt(
-            "Some attachments could not be copied. Reconnect to the source environment and copy them again.",
-          ),
+          gt`Some attachments could not be copied. Reconnect to the source environment and copy them again.`,
         );
       if (result.skippedThreads.length > 0)
         warnings.push(
-          gt(
-            "{count, plural, one {{titles} is on another machine.} other {{titles} are on another machine.}}",
+          gt`${plural(
+            { count: result.skippedThreads.length },
             {
-              count: result.skippedThreads.length,
-              titles: result.skippedThreads.map((title) => `"${title}"`).join(", "),
+              one: part`${{ titles: result.skippedThreads.map((title) => `"${title}"`).join(", ") }} is on another machine.`,
+              other: part`${{ titles: result.skippedThreads.map((title) => `"${title}"`).join(", ") }} are on another machine.`,
             },
-          ),
+          )}`,
         );
       if (warnings.length > 0)
         Dialog.alert(
-          gt("Some context is unavailable"),
-          [...warnings, gt("Those references are marked unavailable.")].join("\n\n"),
+          gt`Some context is unavailable`,
+          [...warnings, gt`Those references are marked unavailable.`].join("\n\n"),
         );
     });
     operation.finish();
@@ -163,10 +161,10 @@ export function ComposerEditor({
     if (AsyncResult.isFailure(settled) && !signal.aborted) {
       const error = squashAtomCommandFailure(settled);
       Dialog.alert(
-        gt("Could not paste context"),
+        gt`Could not paste context`,
         error instanceof Error
           ? (errorDisplayMessage(error, m) ?? error.message)
-          : gt("Try copying again."),
+          : gt`Try copying again.`,
       );
     }
   };
@@ -225,10 +223,8 @@ export function ComposerEditor({
             props.value.slice(0, selected.start) + next + props.value.slice(selected.end);
           if (!assistantCitationDraftWithinLimit(text)) {
             Dialog.alert(
-              gt("Could not update quote"),
-              gt(
-                "This comment would make the message too long to send. Shorten the comment or draft.",
-              ),
+              gt`Could not update quote`,
+              gt`This comment would make the message too long to send. Shorten the comment or draft.`,
             );
             return;
           }
@@ -315,7 +311,7 @@ export function ComposerEditor({
             selectedReference?.label ??
             selectedSkill?.displayName ??
             selectedSkill?.name ??
-            gt("Skill", { $context: "agent skill" })
+            gt({ context: "agent skill" })`Skill`
           }
           record={
             record ??

@@ -94,6 +94,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as PullRequestWatchReactor from "./PullRequestWatchReactor.ts";
 import { PULL_REQUEST_WATCH_WAKE_LIMIT } from "./pullRequestWatch.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { layerNoTaskFolders } from "./ProviderTurnStartService.testkit.ts";
@@ -102,7 +103,7 @@ import { shellStreamItemFromThreadShell } from "./ShellStream.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
-import * as ScratchThreadPromotion from "../project/ScratchThreadPromotion.ts";
+import * as ThreadWorkspaceService from "../project/ThreadWorkspaceService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -4469,6 +4470,69 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect("takes the host's URL on sync and links that URL only once", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-pull-request-host-url");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("host-url-create"),
+        threadId,
+        projectId: ProjectId.make("host-url-project"),
+        title: "Subpath forge",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const key = { host: "forge.example", repository: "org/repo", number: 9 };
+      const htmlUrl = "https://forge.example/gitea/ORG/REPO/pulls/9";
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.link",
+        commandId: CommandId.make("host-url-link"),
+        threadId,
+        ...key,
+        url: "https://forge.example/ORG/REPO/pulls/9",
+        source: "agent",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request-link.sync",
+        commandId: CommandId.make("host-url-sync"),
+        threadId,
+        ...key,
+        url: htmlUrl,
+        snapshot: {
+          state: "open",
+          title: "Subpath",
+          headBranch: "feature",
+          baseBranch: "main",
+          isDraft: false,
+          updatedAt: null,
+          syncedAt: "2026-10-02T12:30:00.000Z",
+        },
+        stack: null,
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.link",
+        commandId: CommandId.make("host-url-relink"),
+        threadId,
+        ...key,
+        repository: "gitea/org/repo",
+        url: htmlUrl,
+        source: "agent",
+      });
+      assert.deepEqual(
+        (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.map(
+          ({ repository, url }) => ({ repository, url }),
+        ),
+        [{ repository: "org/repo", url: htmlUrl }],
+      );
+    }),
+  );
+
   it.effect("links an issue, syncs its snapshot, and unlinks it", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -4549,6 +4613,146 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       yield* worker.drain();
       assert.deepEqual((yield* orchestrator.getThreadShell(threadId))?.issues, []);
       assert.deepEqual((yield* orchestrator.getThreadProjection(threadId)).thread.issues, []);
+    }),
+  );
+
+  it.effect("keeps a client stop that lands just before an agent watch start registers", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-pull-request-watch-client-stop");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("pr-watch-client-stop-create"),
+        threadId,
+        projectId: ProjectId.make("pr-watch-project"),
+        title: "Watch",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const key = { host: "github.com", repository: "pingdotgg/t3code", number: 7 };
+      const url = "https://github.com/pingdotgg/t3code/pull/7";
+      // The web, desktop and mobile clients dispatch watch changes directly. Theirs land after
+      // every read the agent's start makes and ahead of its own registration.
+      const clientStartAndStop = Effect.forEach([true, false], (watching) =>
+        orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make(`pr-watch-client-${watching}`),
+          threadId,
+          ...key,
+          watching,
+          ...(watching && { link: { url, source: "manual" as const } }),
+        }),
+      );
+      const service = yield* PullRequestWatchService.PullRequestWatchService.pipe(
+        Effect.provide(
+          PullRequestWatchService.layer.pipe(
+            Layer.provide(NodeCrypto.layerSecureRandom),
+            Layer.provide(
+              Layer.succeed(Orchestrator.OrchestratorV2, {
+                ...orchestrator,
+                dispatch: (command) =>
+                  clientStartAndStop.pipe(Effect.andThen(orchestrator.dispatch(command))),
+              }),
+            ),
+            Layer.provide(
+              Layer.mock(PullRequestService.PullRequestService)({
+                addressedProject: () => Effect.undefined,
+                summary: (ref) =>
+                  Effect.succeed({
+                    ...ref,
+                    provider: SourceControlProviderKind.make("github"),
+                    url,
+                    title: "Watch",
+                    state: "open" as const,
+                    headBranch: "feature",
+                    baseBranch: "main",
+                    updatedAt: "2026-10-02T12:30:00Z",
+                  }),
+              }),
+            ),
+          ),
+        ),
+      );
+      const started = yield* service.setWatching({ threadId, target: { url }, watching: true });
+      assert.isFalse(started.watching);
+      assert.isUndefined((yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch);
+    }),
+  );
+
+  it.effect("keeps an agent watch start that arrived after an earlier stop landed", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-pull-request-watch-earlier-stop");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("pr-watch-earlier-stop-create"),
+        threadId,
+        projectId: ProjectId.make("pr-watch-project"),
+        title: "Watch",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const url = "https://github.com/pingdotgg/t3code/pull/7";
+      const hold = Effect.all({ reached: Deferred.make<void>(), release: Deferred.make<void>() });
+      const stopHold = yield* hold;
+      const startHold = yield* hold;
+      // The stop and the last start wait in their project lookups; the start between them does not.
+      const lookups = [stopHold, undefined, startHold];
+      let lookup = 0;
+      const service = yield* PullRequestWatchService.PullRequestWatchService.pipe(
+        Effect.provide(
+          PullRequestWatchService.layer.pipe(
+            Layer.provide(NodeCrypto.layerSecureRandom),
+            Layer.provide(
+              Layer.mock(PullRequestService.PullRequestService)({
+                addressedProject: () =>
+                  Effect.suspend(() => {
+                    const hold = lookups[lookup++];
+                    return hold === undefined
+                      ? Effect.undefined
+                      : Deferred.succeed(hold.reached, undefined).pipe(
+                          Effect.andThen(Deferred.await(hold.release)),
+                          Effect.as(undefined),
+                        );
+                  }),
+                summary: (ref) =>
+                  Effect.succeed({
+                    ...ref,
+                    provider: SourceControlProviderKind.make("github"),
+                    url,
+                    title: "Watch",
+                    state: "open" as const,
+                    headBranch: "feature",
+                    baseBranch: "main",
+                    updatedAt: "2026-10-02T12:30:00Z",
+                  }),
+              }),
+            ),
+          ),
+        ),
+      );
+      const watch = (watching: boolean) =>
+        service.setWatching({ threadId, target: { url }, watching }).pipe(Effect.forkChild);
+      const stopping = yield* watch(false);
+      yield* Deferred.await(stopHold.reached);
+      assert.isTrue((yield* Fiber.join(yield* watch(true))).watching);
+      const starting = yield* watch(true);
+      yield* Deferred.await(startHold.reached);
+      yield* Deferred.succeed(stopHold.release, undefined);
+      yield* Fiber.join(stopping);
+      yield* Deferred.succeed(startHold.release, undefined);
+      assert.isTrue((yield* Fiber.join(starting)).watching);
+      assert.isDefined((yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch);
     }),
   );
 
@@ -13528,7 +13732,7 @@ it.layer(layerTest)("snooze queued runs", (it) => {
 
 const SCRATCH_ROOT = "/tmp/runtime-layer-promotion-scratch";
 const SCRATCH_PROJECT_ID = ProjectId.make("runtime-layer-promotion-scratch");
-const layerScratchPromotionTest = ScratchThreadPromotion.layer.pipe(
+const layerScratchPromotionTest = ThreadWorkspaceService.layer.pipe(
   Layer.provide(
     Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
       scratchRoot: Effect.succeedSome(SCRATCH_ROOT),
@@ -13579,7 +13783,7 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
 
   it.effect("moves every thread in the folder and its bound tasks into one project", () =>
     Effect.gen(function* () {
-      const promotion = yield* ScratchThreadPromotion.ScratchThreadPromotion;
+      const promotion = yield* ThreadWorkspaceService.ThreadWorkspaceService;
       const projects = yield* ProjectService.ProjectService;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const tasks = yield* ScheduledTaskService.ScheduledTaskService;
@@ -13625,9 +13829,211 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
     }),
   );
 
+  it.effect("moves a thread and its schedule and starts the next run in the destination", () =>
+    Effect.gen(function* () {
+      const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const tasks = yield* ScheduledTaskService.ScheduledTaskService;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const destination = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-move-" });
+      const newProjectId = ProjectId.make("move-thread-destination");
+      yield* projects.create({
+        commandId: CommandId.make("move-thread-project"),
+        projectId: newProjectId,
+        title: "Destination",
+        workspaceRoot: destination,
+      });
+      const { folder, createThread } = yield* setup("workspace-move");
+      const threadId = yield* createThread("main", folder);
+      const { task } = yield* tasks.upsert({
+        id: ScheduledTaskId.make("move-thread-bound"),
+        title: "Bound",
+        prompt: "Check in",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId: SCRATCH_PROJECT_ID,
+        threadId,
+        workspaceStrategy: { type: "root" },
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const target = { type: "project", projectId: newProjectId } as const;
+      const moved = yield* workspace.moveWorkspace({ threadId, target });
+      assert.deepEqual(moved, { projectId: newProjectId, cwd: destination });
+      const shell = yield* shellOf(threadId);
+      assert.equal(shell?.id, threadId);
+      assert.equal(shell?.projectId, newProjectId);
+      assert.isNull(shell?.worktreePath);
+      const saved = (yield* tasks.list()).tasks.find((candidate) => candidate.id === task.id);
+      assert.equal(saved?.threadId, threadId);
+      assert.equal(saved?.projectId, newProjectId);
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("move-thread-send"),
+        threadId,
+        messageId: MessageId.make("move-thread-send"),
+        text: "Continue in the destination.",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(projection.checkpointScopes.at(-1)?.cwd, destination);
+
+      const error = yield* workspace.moveWorkspace({ threadId, target }).pipe(Effect.flip);
+      assert.match(error.message, /Finish or stop/);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("repairing a missing project folder detaches the project's idle sessions", () =>
+    Effect.gen(function* () {
+      const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const missing = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-repair-missing-" });
+      const replacement = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-repair-replacement-",
+      });
+      const projectId = ProjectId.make("repair-project-directory");
+      yield* projects.create({
+        commandId: CommandId.make("repair-project-create"),
+        projectId,
+        title: "Repair",
+        workspaceRoot: missing,
+      });
+      const createThread = (suffix: string) =>
+        orchestrator
+          .dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`repair-${suffix}-create`),
+            threadId: ThreadId.make(`repair-${suffix}`),
+            projectId,
+            title: suffix,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          })
+          .pipe(Effect.as(ThreadId.make(`repair-${suffix}`)));
+      const failed = yield* createThread("failed");
+      const idle = yield* createThread("idle");
+      const providerSessionId = ProviderSessionId.make("repair-idle-session");
+      const now = yield* DateTime.now;
+      yield* eventSink.write({
+        commandId: CommandId.make("repair-idle-session-seed"),
+        events: [
+          {
+            id: EventId.make("repair-idle-session-event"),
+            type: "provider-session.attached",
+            threadId: idle,
+            driver,
+            occurredAt: now,
+            payload: {
+              id: providerSessionId,
+              driver,
+              providerInstanceId: modelSelection.instanceId,
+              status: "ready",
+              cwd: missing,
+              model: modelSelection.model,
+              capabilities: CodexProviderCapabilitiesV2,
+              createdAt: now,
+              updatedAt: now,
+              lastError: null,
+            },
+          },
+        ],
+      });
+      yield* fileSystem.remove(missing, { recursive: true });
+
+      yield* workspace.moveWorkspace({
+        threadId: failed,
+        target: { type: "project-directory", path: replacement },
+      });
+      const sessions = (yield* orchestrator.getThreadProjection(idle)).providerSessions;
+      assert.notEqual(
+        sessions.find((session) => session.id === providerSessionId)?.status,
+        "ready",
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps a missing project folder while another thread in it is busy", () =>
+    Effect.gen(function* () {
+      const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const missing = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-repair-busy-" });
+      const replacement = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-repair-busy-replacement-",
+      });
+      const projectId = ProjectId.make("repair-busy-project");
+      yield* projects.create({
+        commandId: CommandId.make("repair-busy-project-create"),
+        projectId,
+        title: "Repair busy",
+        workspaceRoot: missing,
+      });
+      const createThread = (suffix: string) =>
+        orchestrator
+          .dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`repair-busy-${suffix}-create`),
+            threadId: ThreadId.make(`repair-busy-${suffix}`),
+            projectId,
+            title: `Repair ${suffix}`,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          })
+          .pipe(Effect.as(ThreadId.make(`repair-busy-${suffix}`)));
+      const failed = yield* createThread("failed");
+      const busy = yield* createThread("busy");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("repair-busy-send"),
+        threadId: busy,
+        messageId: MessageId.make("repair-busy-send"),
+        text: "Keep working.",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* fileSystem.remove(missing, { recursive: true });
+
+      const error = yield* workspace
+        .moveWorkspace({
+          threadId: failed,
+          target: { type: "project-directory", path: replacement },
+        })
+        .pipe(Effect.flip);
+      assert.match(error.message, /"Repair busy" is still working/);
+      const project = yield* projects.getById(projectId);
+      assert.equal(Option.getOrUndefined(project)?.workspaceRoot, missing);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("changes nothing while a thread in the folder is busy", () =>
     Effect.gen(function* () {
-      const promotion = yield* ScratchThreadPromotion.ScratchThreadPromotion;
+      const promotion = yield* ThreadWorkspaceService.ThreadWorkspaceService;
       const projects = yield* ProjectService.ProjectService;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const { folder, createThread } = yield* setup("busy");
@@ -13656,7 +14062,7 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
 
   it.effect("finishes a partial move from either thread", () =>
     Effect.gen(function* () {
-      const promotion = yield* ScratchThreadPromotion.ScratchThreadPromotion;
+      const promotion = yield* ThreadWorkspaceService.ThreadWorkspaceService;
       const projects = yield* ProjectService.ProjectService;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const { folder, createThread } = yield* setup("partial");
@@ -13682,7 +14088,7 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
 
   it.effect("refuses a thread outside No project", () =>
     Effect.gen(function* () {
-      const promotion = yield* ScratchThreadPromotion.ScratchThreadPromotion;
+      const promotion = yield* ThreadWorkspaceService.ThreadWorkspaceService;
       const projects = yield* ProjectService.ProjectService;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const projectId = ProjectId.make("promotion-regular-project");
@@ -14181,7 +14587,8 @@ it.layer(Layer.fresh(layerSharedApplicationDataPlaneTest))("thread opens", (it) 
         yield* TestClock.adjust("1 minute");
         yield* visit({ opened: true, searchQuery: "Uploadthing docs" });
         assert.deepEqual(yield* opens, {
-          openedAt: start,
+          openedAt: start + 60_000,
+          scoredAt: start,
           score: 1,
           picks: [
             { query: "uploadthing docs", at: start + 60_000 },

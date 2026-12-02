@@ -53,6 +53,14 @@ describe("resolveProjectPathForDispatch", () => {
     expect(resolveProjectPathForDispatch("///home/me/../other", null, "Linux")).toBe("/home/other");
   });
 
+  it("collapses dot segments in a typed home path so the project is not named ..", () => {
+    const path = resolveProjectPathForDispatch("~/code/app/..", null, "Linux");
+    expect(path).toBe("~/code");
+    expect(inferProjectTitleFromPath(path)).toBe("code");
+    expect(resolveProjectPathForDispatch("~/code/./app/../lib/", null, "Linux")).toBe("~/code/lib");
+    expect(resolveProjectPathForDispatch("~/../shared", null, "Linux")).toBe("~/../shared");
+  });
+
   it("resolves double-slash paths from the POSIX root on POSIX and from the share on Windows", () => {
     expect(resolveProjectPathForDispatch("//tmp/scout-first/../scout-target", null, "linux")).toBe(
       "/tmp/scout-target",

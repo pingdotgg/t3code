@@ -95,7 +95,7 @@ export function ComposerCommandMenuLayer(props: {
 
   return createPortal(
     <div
-      className="pointer-events-auto fixed z-40 flex flex-col"
+      className="pointer-events-auto fixed z-50 flex flex-col"
       data-composer-drawer-layer="true"
       style={{
         bottom: position.bottom,

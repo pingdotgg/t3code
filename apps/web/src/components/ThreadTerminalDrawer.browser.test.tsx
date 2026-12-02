@@ -20,6 +20,7 @@ import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { extractTerminalLinks } from "../terminal-links";
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../test/render";
 import ThreadTerminalDrawer from "./ThreadTerminalDrawer";
 
@@ -49,6 +50,7 @@ const fixture = vi.hoisted(() => ({
     _pid = 123,
   ) => {},
   surfaceOptions: [] as GhosttyTerminalSurfaceOptions[],
+  surfaceMounts: [] as HTMLElement[],
   reportedSize: null as { cols: number; rows: number } | null,
   resizeCommand: {},
   runWrite: (): Promise<{ _tag: "Success" } | AsyncResult.Failure<void, unknown>> =>
@@ -79,9 +81,10 @@ const fakeSurface: object = new Proxy(
 );
 vi.mock("~/terminal/ghostty/surface", () => ({
   GhosttyTerminalSurface: {
-    create: (_mount: HTMLElement, options: GhosttyTerminalSurfaceOptions) =>
+    create: (mount: HTMLElement, options: GhosttyTerminalSurfaceOptions) =>
       new Promise((resolve) => {
         fixture.surfaceOptions.push(options);
+        fixture.surfaceMounts.push(mount);
         fixture.pendingSurfaces.push(() => {
           fixture.typeIntoSurface = options.onData;
           fixture.pressKey = options.beforeKey ?? null;
@@ -259,21 +262,26 @@ function Drawer(props: {
   cwd?: string;
   onCloseTerminal: (terminalId: string, threadRef?: ScopedThreadRef) => void;
   keybindings?: ResolvedKeybindingsConfig;
+  terminalIds?: string[];
+  activeTerminalId?: string;
+  onActiveTerminalChange?: (terminalId: string) => void;
 }) {
+  const terminalIds = props.terminalIds ?? ["term-1"];
+  const activeTerminalId = props.activeTerminalId ?? "term-1";
   return (
     <ThreadTerminalDrawer
       threadRef={props.threadRef}
       threadId={props.threadRef.threadId}
       cwd={props.cwd ?? "/repo"}
       height={240}
-      terminalIds={["term-1"]}
-      activeTerminalId="term-1"
-      terminalGroups={[{ id: "group-1", terminalIds: ["term-1"] }]}
+      terminalIds={terminalIds}
+      activeTerminalId={activeTerminalId}
+      terminalGroups={[{ id: "group-1", terminalIds }]}
       activeTerminalGroupId="group-1"
       onSplitTerminal={() => {}}
       onSplitTerminalVertical={() => {}}
       onNewTerminal={() => {}}
-      onActiveTerminalChange={() => {}}
+      onActiveTerminalChange={props.onActiveTerminalChange ?? (() => {})}
       onCloseTerminal={props.onCloseTerminal}
       onHeightChange={() => {}}
       onAddTerminalContext={() => {}}
@@ -302,6 +310,7 @@ function setup(originalStatus: "starting" | "exited" = "exited") {
   fixture.writes = [];
   fixture.messages = [];
   fixture.surfaceOptions = [];
+  fixture.surfaceMounts = [];
   fixture.reportedSize = null;
   fixture.runResize = () => Promise.resolve(AsyncResult.success(undefined));
   fixture.runWrite = () => Promise.resolve({ _tag: "Success" });
@@ -336,6 +345,46 @@ it("drops input until the shell runs instead of failing a write for every key", 
     { threadId: original.threadId, data: "ready" },
     { threadId: original.threadId, data: "\u000c" },
   ]);
+});
+
+it("switches terminals from a click anywhere on an inactive terminal tab", async () => {
+  const { original } = setup();
+  const onActiveTerminalChange = vi.fn();
+  await using screen = await render(
+    <Drawer
+      threadRef={original}
+      onCloseTerminal={() => {}}
+      terminalIds={["term-1", "term-2"]}
+      activeTerminalId="term-2"
+      onActiveTerminalChange={onActiveTerminalChange}
+    />,
+  );
+  const label = screen.getByRole("button", { name: "Terminal 1", exact: true }).element();
+  const tab = label.parentElement!;
+  const { width, height } = tab.getBoundingClientRect();
+  await userEvent.click(tab, { position: { x: width - 3, y: height / 2 } });
+  await userEvent.click(tab, { position: { x: width / 2, y: 1 } });
+  expect(onActiveTerminalChange.mock.calls).toEqual([["term-1"], ["term-1"]]);
+});
+
+it("activates a split pane whose running app stops pointer events for mouse reporting", async () => {
+  const { original } = setup();
+  const onActiveTerminalChange = vi.fn();
+  await using _screen = await render(
+    <Drawer
+      threadRef={original}
+      onCloseTerminal={() => {}}
+      terminalIds={["term-1", "term-2"]}
+      activeTerminalId="term-2"
+      onActiveTerminalChange={onActiveTerminalChange}
+    />,
+  );
+  expect(fixture.surfaceMounts).toHaveLength(2);
+  for (const mount of fixture.surfaceMounts) {
+    mount.addEventListener("pointerdown", (event) => event.stopPropagation());
+    mount.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+  }
+  expect(onActiveTerminalChange.mock.calls).toEqual([["term-1"]]);
 });
 
 it("closes an exited terminal on its own thread after navigating to one reusing its ID", async () => {
