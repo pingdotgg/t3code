@@ -194,6 +194,16 @@ export function resolveScopedSettingsTargets(
   );
 }
 
+export function scopedSettingsTargetMember(
+  scope: ResolvedSettingsScope,
+  target: Pick<ScopedSettingsTarget, "environmentId" | "projectId">,
+) {
+  if (scope.kind !== "project" && scope.kind !== "checkout") return undefined;
+  return scope.members.find(
+    (member) => member.environmentId === target.environmentId && member.id === target.projectId,
+  );
+}
+
 export function scopedSettingsAreMixed(
   targets: readonly Pick<ScopedSettingsTarget, "settings">[],
   keys: readonly (keyof ServerSettings)[],
@@ -413,7 +423,7 @@ export function planScopedSettingsPatch(
                 ),
               )
             : scope.kind === "environment"
-              ? m(msg("Connect {environment} to save this setting.", { environment: scope.label }))
+              ? m(msg`Connect ${{ environment: scope.label }} to save this setting.`)
               : m(msg("Connect an environment to save this setting."));
   return { clientPatch, hasClientWrite, serverWrites, unavailableReason };
 }

@@ -51,10 +51,13 @@ const PLACEHOLDER = /\{\{([^{}]*)\}\}/g;
 // Checked with Claude Code 2.1.296, Codex 0.162.1, Pi 1.2.0 and dsh 0.2.0-rc.2; others may parse more.
 const MENTION = /[\p{Sc}@]|(?<=^|\s)\/(?=[^\s/]+(?:\s|$))|t3-context(?=:)|webhook(?=-data)/giu;
 
+// The string constructor drops one leading "?", which in bare query or form text is data.
+const parseParams = (text: string) => new URLSearchParams(`?${text}`);
+
 function parseBody(request: WebhookRequest): unknown {
-  const contentType = (request.headers["content-type"] ?? "").toLowerCase();
-  if (contentType.includes("application/x-www-form-urlencoded")) {
-    return Object.fromEntries(new URLSearchParams(request.bodyText));
+  const mediaType = (request.headers["content-type"] ?? "").split(";", 1)[0]!.trim().toLowerCase();
+  if (mediaType === "application/x-www-form-urlencoded") {
+    return Object.fromEntries(parseParams(request.bodyText));
   }
   // Senders mislabel content types; accept any parseable JSON body.
   try {
@@ -66,11 +69,16 @@ function parseBody(request: WebhookRequest): unknown {
 
 const WILDCARD = /^(.*)\[\]$/;
 
+/** Whether the resolver fans `expression` out over an array, so it may return a list. */
+export function hasWebhookWildcard(expression: string): boolean {
+  return expression.split(".").some((segment) => WILDCARD.test(segment));
+}
+
 /**
- * Walks `segments` from `root`. A segment ending in `[]` names an array and
- * the rest of the path applies to each element, so `labels[].name` resolves
- * to the list of every label's name. Elements without the rest of the path
- * are dropped; a wildcard on a non-array resolves to undefined.
+ * Walks `segments` from `root`; a `[]` segment applies the rest of the path to
+ * each array element, dropping elements that lack it. A wildcard on null is an
+ * empty list, as Go senders such as Forgejo encode one, and on any other
+ * non-array it is undefined.
  */
 function lookup(root: unknown, segments: ReadonlyArray<string>): unknown {
   let current = root;
@@ -81,6 +89,7 @@ function lookup(root: unknown, segments: ReadonlyArray<string>): unknown {
     if (!Object.hasOwn(current, key)) return undefined;
     current = (current as Record<string, unknown>)[key];
     if (!wildcard) continue;
+    if (current === null) return [];
     if (!Array.isArray(current)) return undefined;
     const rest = segments.slice(index + 1);
     return current.flatMap((element) => {
@@ -135,9 +144,9 @@ export function webhookExpressionResolver(
       }
       case "query": {
         if (segments.length === 0) {
-          return Object.fromEntries(new URLSearchParams(redactQuery(request.query)));
+          return Object.fromEntries(parseParams(redactQuery(request.query)));
         }
-        return new URLSearchParams(request.query).get(segments.join(".")) ?? undefined;
+        return parseParams(request.query).get(segments.join(".")) ?? undefined;
       }
       default:
         return undefined;

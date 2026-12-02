@@ -1,6 +1,5 @@
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { createContext, use } from "react";
-import { Platform } from "react-native";
 
 import { resolveMobileSideThreadPresentation } from "@t3tools/client-runtime/side-thread";
 
@@ -36,7 +35,7 @@ export function useOpenThreadInspector() {
     target: ThreadInspectorTarget,
   ) => {
     const presentation = resolveMobileSideThreadPresentation({
-      inspectorAvailable: Platform.OS === "ios" && fileInspector.supported,
+      inspectorAvailable: fileInspector.supported,
     });
     if (presentation === "full-screen") return false;
     if (openInInspector) openInInspector(target);
@@ -58,6 +57,17 @@ export function useReturnToThread() {
       isNearestThreadRoute(navigation.getState(), thread)
         ? StackActions.popTo("Thread", thread, { merge: true })
         : StackActions.replace("Thread", thread),
+    );
+}
+
+/** Goes back to `thread` when it is the nearest thread route, so it is not stacked twice. */
+export function useOpenThread() {
+  const navigation = useNavigation();
+  return (thread: { readonly environmentId: string; readonly threadId: string }) =>
+    navigation.dispatch(
+      isNearestThreadRoute(navigation.getState(), thread)
+        ? StackActions.popTo("Thread", thread, { merge: true })
+        : StackActions.push("Thread", thread),
     );
 }
 

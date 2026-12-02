@@ -148,6 +148,9 @@ describe("CursorTextGeneration", () => {
 
       expect(generated.subject).toBe("Add generated commit message");
       expect(cursorSdkMock.create).toHaveBeenCalledTimes(3);
+      for (const [options] of cursorSdkMock.create.mock.calls) {
+        expect(options).toMatchObject({ mode: "agent", tools: [] });
+      }
       expect(cursorSdkMock.prompt).toHaveBeenCalledTimes(2);
       expect(cursorSdkMock.close).toHaveBeenCalledTimes(3);
       expect(cursorSdkMock.create.mock.calls[0]?.[0]).toMatchObject({
@@ -329,7 +332,7 @@ describe("CursorTextGeneration", () => {
       status: "error",
       error: { message: "Raw Cursor usage text", code: "PRO_USER_USAGE_LIMIT" },
       detail:
-        "Cursor usage limit reached. Try again later or choose another text-generation provider.",
+        "Grok Build usage limit reached. Try again later or choose another text-generation provider.",
     },
     {
       status: "error",
@@ -405,7 +408,9 @@ describe("CursorTextGeneration", () => {
         }),
       );
 
-      expect(error.detail).toBe("Sign in with Cursor or add CURSOR_API_KEY in provider settings.");
+      expect(error.detail).toBe(
+        "Sign in with Grok Build or add CURSOR_API_KEY in provider settings.",
+      );
       expect(cursorSdkMock.prompt).not.toHaveBeenCalled();
     }).pipe(Effect.provide(layerTest)),
   );

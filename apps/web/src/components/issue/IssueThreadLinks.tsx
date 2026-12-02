@@ -10,7 +10,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { Link2Icon, Link2OffIcon, MessageSquareIcon } from "lucide-react";
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, plural, part } from "gt-react";
 import { useState } from "react";
 
 import { openCommandPalette } from "~/commandPaletteBus";
@@ -33,7 +33,7 @@ import { ThreadLinkPicker } from "../ThreadLinkPicker";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import { toastManager } from "../ui/toast";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 /**
  * The threads an issue is linked to, and the control that links it to one more: the thread it is
@@ -119,75 +119,72 @@ export function IssueThreadLinks({
   );
   const linkedThreadsLabel =
     linkedThreads.length > 0
-      ? gt(
-          "{count, plural, one {Linked from {count} thread} other {Linked from {count} threads}}",
+      ? gt`${plural(
           { count: linkedThreads.length },
-        )
-      : gt("Linked threads");
+          {
+            one: part`Linked from ${{ count: linkedThreads.length }} thread`,
+            other: part`Linked from ${{ count: linkedThreads.length }} threads`,
+          },
+        )}`
+      : gt`Linked threads`;
   // A failed read shows "?" and falls back to searching threads for the issue's link.
   const relationsKnown = (relations.data ?? lastRelations) !== null;
   return (
     <>
       {linkedThreads.length > 0 || (!relationsKnown && relations.error !== null) ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                size="xs"
-                variant="ghost"
-                aria-label={linkedThreadsLabel}
-                onClick={() =>
-                  openCommandPalette({
-                    query: issue.url,
-                    ...(relationsKnown
-                      ? { linkedThreads: { environmentId, threads: linkedThreads } }
-                      : {}),
-                  })
-                }
-              >
-                <MessageSquareIcon aria-hidden className="size-3.5" />
-                <span aria-hidden>{linkedThreads.length || "?"}</span>
-              </Button>
-            }
-          />
-          <TooltipPopup>
-            {gt("{label}. Search in the command palette.", { label: linkedThreadsLabel })}
-          </TooltipPopup>
-        </Tooltip>
+        <SharedTooltipTrigger
+          render={
+            <Button
+              size="xs"
+              variant="ghost"
+              aria-label={linkedThreadsLabel}
+              onClick={() =>
+                openCommandPalette({
+                  query: issue.url,
+                  ...(relationsKnown
+                    ? { linkedThreads: { environmentId, threads: linkedThreads } }
+                    : {}),
+                })
+              }
+            >
+              <MessageSquareIcon aria-hidden className="size-3.5" />
+              <span aria-hidden>{linkedThreads.length || "?"}</span>
+            </Button>
+          }
+          label={gt`${{ label: linkedThreadsLabel }}. Search in the command palette.`}
+        />
       ) : null}
       {canOperate ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label={linkedHere ? gt("Unlink from thread") : gt("Link to thread")}
-                aria-pressed={thread === null ? undefined : linkedHere}
-                disabled={pending}
-                onClick={() => {
-                  if (thread === null) setPickerOpen(true);
-                  else void changeLink(thread.id, linkedHere);
-                }}
-              />
-            }
-          >
-            {linkedHere ? (
-              <Link2OffIcon aria-hidden className="size-3.5" />
-            ) : (
-              <Link2Icon aria-hidden className="size-3.5" />
-            )}
-          </TooltipTrigger>
-          <TooltipPopup>
-            {linkedHere ? (
+        <SharedTooltipTrigger
+          render={
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label={linkedHere ? gt`Unlink from thread` : gt`Link to thread`}
+              aria-pressed={thread === null ? undefined : linkedHere}
+              disabled={pending}
+              onClick={() => {
+                if (thread === null) setPickerOpen(true);
+                else void changeLink(thread.id, linkedHere);
+              }}
+            />
+          }
+          label={
+            linkedHere ? (
               <T>Unlink from this thread</T>
             ) : thread === null ? (
-              gt("Link to thread")
+              gt`Link to thread`
             ) : (
               <T>Link to this thread</T>
-            )}
-          </TooltipPopup>
-        </Tooltip>
+            )
+          }
+        >
+          {linkedHere ? (
+            <Link2OffIcon aria-hidden className="size-3.5" />
+          ) : (
+            <Link2Icon aria-hidden className="size-3.5" />
+          )}
+        </SharedTooltipTrigger>
       ) : null}
       {pickerOpen ? (
         <Dialog open onOpenChange={setPickerOpen}>
