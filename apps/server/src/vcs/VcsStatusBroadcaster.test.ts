@@ -85,6 +85,7 @@ function layerTestFor(state: {
   refSnapshot?: string | null;
   worktreeStamp?: string | null;
   recheckPollStamp?: Effect.Effect<string | null>;
+  refsGeneration?: number;
   digestReads?: Array<string | undefined>;
   remoteStatusError?: GitManagerError;
   backgroundWorkEnabled?: boolean;
@@ -98,6 +99,7 @@ function layerTestFor(state: {
   pullCurrentBranch?: GitWorkflowService.GitWorkflowService["Service"]["pullCurrentBranch"];
   headPath?: string;
   headPathCalls?: number;
+  beforeHeadPath?: Effect.Effect<void>;
   failLocalStatus?: boolean;
   onLocalStatusFailure?: Effect.Effect<void>;
 }) {
@@ -157,6 +159,7 @@ function layerTestFor(state: {
                   inputStamp: state.refSnapshot ?? "refs",
                   inputStampAfterLookup:
                     state.recheckPollStamp ?? Effect.succeed(state.refSnapshot ?? "refs"),
+                  refsGeneration: state.refsGeneration ?? 1,
                   details: {
                     isRepo: state.currentLocalStatus.isRepo,
                     branch,
@@ -235,10 +238,14 @@ function layerTestFor(state: {
           }),
         ...(state.pullCurrentBranch ? { pullCurrentBranch: state.pullCurrentBranch } : {}),
         headPath: () =>
-          Effect.sync(() => {
-            state.headPathCalls = (state.headPathCalls ?? 0) + 1;
-            return state.headPath ?? null;
-          }),
+          (state.beforeHeadPath ?? Effect.void).pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                state.headPathCalls = (state.headPathCalls ?? 0) + 1;
+                return state.headPath ?? null;
+              }),
+            ),
+          ),
       }),
     ),
   );
@@ -351,17 +358,17 @@ describe("VcsStatusBroadcaster", () => {
       assert.deepStrictEqual(Option.getOrThrow(snapshot), {
         _tag: "snapshot",
         local: baseLocalStatus,
-        remote: remoteStatusWithPr,
+        remote: { ...remoteStatusWithPr, refsRevision: 1 },
       });
       assert.equal(state.localStatusCalls, localCalls);
       assert.equal(state.remoteStatusCalls, remoteCalls);
       // Turn completion skips a cwd it has no snapshot for.
       const turnEndRemote = { ...remoteStatusWithPr, aheadCount: 1 };
       state.currentRemoteStatus = turnEndRemote;
-      assert.deepStrictEqual(
-        yield* broadcaster.refreshPullRequestStatus("/active-repo"),
-        turnEndRemote,
-      );
+      assert.deepStrictEqual(yield* broadcaster.refreshPullRequestStatus("/active-repo"), {
+        ...turnEndRemote,
+        refsRevision: 1,
+      });
 
       yield* Scope.close(subscription, Exit.void);
       for (let index = 1_000; index < 2_000; index += 1) {
@@ -1449,6 +1456,45 @@ describe("VcsStatusBroadcaster", () => {
     }).pipe(Effect.provide(layerTestFor(state)));
   });
 
+  it.effect("a remote poll publishes a new ref revision when only refs moved", () => {
+    const state: Parameters<typeof layerTestFor>[0] = {
+      currentLocalStatus: baseLocalStatus,
+      currentRemoteStatus: baseRemoteStatus,
+      localStatusCalls: 0,
+      remoteStatusCalls: 0,
+      localInvalidationCalls: 0,
+      remoteInvalidationCalls: 0,
+      refsGeneration: 1,
+    };
+
+    return Effect.gen(function* () {
+      const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+      yield* broadcaster.getStatus({ cwd: "/repo" });
+      const remoteUpdates = yield* Queue.unbounded<VcsStatusRemoteResult | null>();
+      const subscribed = yield* Deferred.make<void>();
+      yield* broadcaster.streamStatus({ cwd: "/repo" }).pipe(
+        Stream.runForEach((event) => {
+          if (event._tag === "snapshot") return Deferred.succeed(subscribed, undefined);
+          if (event._tag === "remoteUpdated") return Queue.offer(remoteUpdates, event.remote);
+          return Effect.void;
+        }),
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(subscribed);
+      yield* TestClock.adjust("30 seconds");
+      assert.deepStrictEqual(yield* Queue.take(remoteUpdates), {
+        ...baseRemoteStatus,
+        refsRevision: 1,
+      });
+      state.refsGeneration = 2;
+      yield* TestClock.adjust("30 seconds");
+      assert.deepStrictEqual(yield* Queue.take(remoteUpdates), {
+        ...baseRemoteStatus,
+        refsRevision: 2,
+      });
+    }).pipe(Effect.provide(layerTestFor(state)));
+  });
+
   it.effect("a remote poll that moves no ref does not re-read local status", () => {
     const state: Parameters<typeof layerTestFor>[0] = {
       currentLocalStatus: baseLocalStatus,
@@ -2096,6 +2142,51 @@ describe("VcsStatusBroadcaster", () => {
         assert.equal(state.localStatusCalls, 0);
       }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.live("a terminal git init and checkout update a plain folder's subscribers", () =>
+    Effect.gen(function* () {
+      const cwd = "/project";
+      const gitDir = `${cwd}/.git`;
+      const projectEvents = yield* Queue.unbounded<FileSystem.WatchEvent>();
+      const gitDirEvents = yield* Queue.unbounded<FileSystem.WatchEvent>();
+      let headPathReads = 0;
+      const state: Parameters<typeof layerTestFor>[0] = {
+        currentLocalStatus: { ...baseLocalStatus, isRepo: false, refName: null },
+        currentRemoteStatus: null,
+        localStatusCalls: 0,
+        remoteStatusCalls: 0,
+        localInvalidationCalls: 0,
+        remoteInvalidationCalls: 0,
+        // The watch start, the probe once the project watch is ready, and the probe for the
+        // `.git` event find no repository: Git has not finished writing it.
+        beforeHeadPath: Effect.sync(() => {
+          if (++headPathReads > 3) state.headPath = `${gitDir}/HEAD`;
+        }),
+        fileSystem: FileSystem.makeNoop({
+          realPath: (target) => Effect.succeed(target),
+          watch: (target, options) =>
+            Stream.fromQueue(target === cwd ? projectEvents : gitDirEvents).pipe(
+              Stream.onStart(Effect.sync(() => options?.onReady?.())),
+            ),
+        }),
+      };
+
+      yield* Effect.gen(function* () {
+        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        const branches = yield* Stream.toPull(broadcaster.streamBranchStatus({ cwd }));
+        assert.deepEqual(yield* branches, [{ refName: null, isRepo: false }]);
+
+        // Git wrote HEAD before its directory was watched, so no HEAD event arrives.
+        state.currentLocalStatus = { ...baseLocalStatus, refName: "main" };
+        yield* Queue.offer(projectEvents, { _tag: "Create", path: gitDir });
+        assert.deepEqual(yield* branches, [{ refName: "main", isRepo: true }]);
+
+        state.currentLocalStatus = { ...baseLocalStatus, refName: "topic" };
+        yield* Queue.offer(gitDirEvents, { _tag: "Update", path: `${gitDir}/HEAD` });
+        assert.deepEqual(yield* branches, [{ refName: "topic", isRepo: true }]);
+      }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
+    }),
   );
 
   it.live("a terminal commit or soft reset refreshes local-only Changes totals", () =>
