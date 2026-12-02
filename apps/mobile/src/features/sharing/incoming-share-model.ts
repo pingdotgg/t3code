@@ -323,12 +323,12 @@ export async function buildIncomingShareDraft(input: {
       payload.mimeType ??
       (payload.shareType === "image" ? "image/png" : "application/octet-stream")
     ).toLowerCase();
+    const sharedName =
+      typeof payload.originalName === "string" && payload.originalName.trim().length > 0
+        ? payload.originalName
+        : undefined;
+    const name = resolved?.originalName ?? sharedName ?? fallbackName(uri, index, mimeType);
     if (payload.shareType !== "image") {
-      const sharedFileName =
-        typeof payload.originalName === "string" && payload.originalName.trim().length > 0
-          ? payload.originalName
-          : undefined;
-      const name = resolved?.originalName ?? sharedFileName ?? fallbackName(uri, index, mimeType);
       if (!uri) {
         warnings.push(m(msg("One shared file could not be read.")));
         continue;
@@ -417,11 +417,7 @@ export async function buildIncomingShareDraft(input: {
       continue;
     }
     if (!isProviderSendTurnSupportedImageMimeType(mimeType)) {
-      warnings.push(
-        m(
-          msg`'${{ name: resolved?.originalName ?? fallbackName(uri, index, mimeType) }}' is not a supported image type.`,
-        ),
-      );
+      warnings.push(m(msg`'${{ name }}' is not a supported image type.`));
       await releaseOwnedFiles(input.fileReader, [uri, payload.value]);
       continue;
     }
@@ -430,16 +426,11 @@ export async function buildIncomingShareDraft(input: {
       resolved?.contentSize !== undefined &&
       resolved.contentSize > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES
     ) {
-      warnings.push(
-        m(
-          msg`'${{ name: resolved.originalName ?? fallbackName(uri, index, mimeType) }}' exceeds the 10 MB attachment limit.`,
-        ),
-      );
+      warnings.push(m(msg`'${{ name }}' exceeds the 10 MB attachment limit.`));
       await releaseOwnedFiles(input.fileReader, [uri, payload.value]);
       continue;
     }
 
-    const name = resolved?.originalName ?? fallbackName(uri, index, mimeType);
     let persistedImageUri: string | undefined;
     let retainedImageUri: string | undefined;
     try {
