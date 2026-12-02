@@ -85,6 +85,7 @@ const makeSettings = Effect.fn(function* (
 const serveTunnel = (
   sessionInvalidated: Effect.Effect<void> = Effect.never,
   settings?: Layer.Layer<ServerSettingsService>,
+  onAwaitInvalidation?: (session: unknown) => void,
 ) =>
   Effect.gen(function* () {
     const settingsLayer = settings ?? (yield* makeSettings()).layer;
@@ -97,7 +98,10 @@ const serveTunnel = (
             cookieName: "t3_session",
             legacyCookieName: undefined,
             twoFactor: {} as never,
-            awaitInvalidation: () => sessionInvalidated,
+            awaitInvalidation: (session) => {
+              onAwaitInvalidation?.(session);
+              return sessionInvalidated;
+            },
           }),
         ),
         Layer.provide(
@@ -221,12 +225,17 @@ it.effect("closes an open tunnel when its session is revoked", () =>
     const upstreamClosed = Promise.withResolvers<void>();
     const upstream = yield* listen((socket) => socket.on("close", () => upstreamClosed.resolve()));
     const revoked = yield* Deferred.make<void>();
-    const tunnel = yield* serveTunnel(Deferred.await(revoked));
+    const watched: unknown[] = [];
+    const tunnel = yield* serveTunnel(Deferred.await(revoked), undefined, (session) =>
+      watched.push(session),
+    );
     const client = yield* openTunnel(`${tunnel.origin}/api/preview/tunnel?port=${upstream.port}`);
     yield* Effect.promise(() => new Promise((resolve) => client.once("open", resolve)));
     const clientClosed = new Promise((resolve) => client.once("close", resolve));
     yield* Deferred.succeed(revoked, undefined);
     yield* Effect.promise(() => Promise.all([clientClosed, upstreamClosed.promise]));
+    // Fork: the whole session is watched, so a lapsed 2FA verification also closes the tunnel.
+    expect(watched).toEqual([expect.objectContaining({ sessionId: "tunnel-test" })]);
   }),
 );
 

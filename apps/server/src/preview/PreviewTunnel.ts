@@ -179,16 +179,14 @@ const handler = Effect.gen(function* () {
     const clientReader = yield* client.reader;
     const clientWriter = yield* client.writer;
     // A tunnel is raw TCP into the host, so it closes with its session like the RPC socket.
-    // So does switching the tunnel off.
+    // So does switching the tunnel off. Fork: passing the session (not just its id) also closes
+    // it once the session's 2FA verification lapses.
     yield* Effect.raceFirst(
       Effect.raceFirst(
         pump(upstream.reader, clientWriter, drained(connection)),
         pump(clientReader, upstream.writer),
       ),
-      Effect.raceFirst(
-        sessions.awaitInvalidation(session.sessionId, session.proofKeyThumbprint),
-        turnedOff,
-      ),
+      Effect.raceFirst(sessions.awaitInvalidation(session, session.proofKeyThumbprint), turnedOff),
     ).pipe(Effect.ignoreCause);
     return HttpServerResponse.empty();
   }).pipe(
