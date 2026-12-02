@@ -100,10 +100,16 @@ const starPromptEnvironmentsAtom = Atom.make((get): ReadonlyArray<StarPromptEnvi
 );
 
 let shownThisSession = false;
+let promptCheckInFlight = false;
 let dismissedThisSession = false;
+let activeToastId: string | null = null;
 let syncToken = 0;
-let clientSettingsPersistPromise: Promise<boolean> | null = null;
-const inFlightServerSyncs = new Set<EnvironmentId>();
+let activeSyncToken: number | null = null;
+let clientSettingsPersistPromise: Promise<void> | null = null;
+const inFlightServerSyncs = new Map<
+  EnvironmentId,
+  { readonly generation: number; stale: boolean }
+>();
 // Servers that accept the patch but drop the unknown field are retried only on a new connection.
 const unsupportedSyncGenerations = new Map<EnvironmentId, number>();
 const transientRetryState = new Map<
@@ -128,6 +134,37 @@ function clearAllTransientRetries(): void {
     if (entry.timer !== null) clearTimeout(entry.timer);
   }
   transientRetryState.clear();
+}
+
+function pruneStaleConnectionState(targets: ReadonlyArray<StarPromptEnvironmentTarget>): void {
+  if (
+    unsupportedSyncGenerations.size === 0 &&
+    transientRetryState.size === 0 &&
+    inFlightServerSyncs.size === 0
+  ) {
+    return;
+  }
+  const connectedGenerations = new Map<EnvironmentId, number>();
+  for (const target of targets) {
+    if (target.generation !== null) {
+      connectedGenerations.set(target.environmentId, target.generation);
+    }
+  }
+  for (const [environmentId, inFlight] of inFlightServerSyncs) {
+    if (connectedGenerations.get(environmentId) !== inFlight.generation) {
+      inFlight.stale = true;
+    }
+  }
+  for (const [environmentId, generation] of unsupportedSyncGenerations) {
+    if (connectedGenerations.get(environmentId) !== generation) {
+      unsupportedSyncGenerations.delete(environmentId);
+    }
+  }
+  for (const [environmentId, retry] of transientRetryState) {
+    if (connectedGenerations.get(environmentId) !== retry.generation) {
+      clearTransientRetry(environmentId);
+    }
+  }
 }
 
 function scheduleTransientRetry(environmentId: EnvironmentId, generation: number): void {
@@ -174,34 +211,31 @@ function hasPendingConnectedServerSettings(): boolean {
     .some((target) => target.generation !== null && !target.settingsLoaded);
 }
 
-function writeLocalStorageDismissed(): boolean {
+function writeLocalStorageDismissed(): void {
   try {
     setLocalStorageItem(DISMISSED_KEY, true, Schema.Boolean);
-    return true;
-  } catch {
-    return false;
-  }
+  } catch {}
 }
 
-function persistClientSettingsDismissed(): Promise<boolean> {
-  if (getClientSettings().githubStarPromptDismissed) return Promise.resolve(true);
-  if (clientSettingsPersistPromise) return clientSettingsPersistPromise;
+function persistClientSettingsDismissed(): void {
+  if (getClientSettings().githubStarPromptDismissed || clientSettingsPersistPromise) return;
   const pending = persistClientSettingsUpdate((current) =>
     current.githubStarPromptDismissed ? current : { ...current, githubStarPromptDismissed: true },
   )
     .then(
-      () => true,
-      () => false,
+      () => undefined,
+      () => undefined,
     )
     .finally(() => {
       if (clientSettingsPersistPromise === pending) clientSettingsPersistPromise = null;
     });
   clientSettingsPersistPromise = pending;
-  return pending;
 }
 
-function stampConnectedServers(): ReadonlyArray<Promise<boolean>> {
-  const targets = appAtomRegistry.get(starPromptEnvironmentsAtom).filter((target) => {
+function stampConnectedServers(): void {
+  const targets = appAtomRegistry.get(starPromptEnvironmentsAtom);
+  pruneStaleConnectionState(targets);
+  const pending = targets.filter((target) => {
     if (
       target.generation === null ||
       !target.settingsLoaded ||
@@ -213,94 +247,99 @@ function stampConnectedServers(): ReadonlyArray<Promise<boolean>> {
       return false;
     }
     const retry = transientRetryState.get(target.environmentId);
-    if (retry !== undefined && retry.generation !== target.generation) {
-      clearTransientRetry(target.environmentId);
-    } else if (retry !== undefined && (retry.timer !== null || retry.exhausted)) {
-      return false;
-    }
-    return true;
+    return retry === undefined || (retry.timer === null && !retry.exhausted);
   });
-  return targets.map(async ({ environmentId, generation }) => {
+  for (const { environmentId, generation } of pending) {
     const token = syncToken;
-    let recheckAfterClear = false;
-    inFlightServerSyncs.add(environmentId);
-    try {
-      const result = await runAtomCommand(
-        appAtomRegistry,
-        serverEnvironment.updateSettings,
-        { environmentId, input: { patch: { githubStarPromptDismissed: true } } },
-        { label: "dismiss GitHub star prompt", reportFailure: false, reportDefect: false },
-      );
-      if (syncToken !== token) return false;
-      const current = appAtomRegistry
-        .get(starPromptEnvironmentsAtom)
-        .find((target) => target.environmentId === environmentId);
-      const generationChanged =
-        current !== undefined && current.generation !== null && current.generation !== generation;
-      if (result._tag !== "Success") {
-        if (generationChanged) {
-          recheckAfterClear = true;
-        } else {
-          scheduleTransientRetry(environmentId, generation!);
+    const inFlight = { generation: generation!, stale: false };
+    inFlightServerSyncs.set(environmentId, inFlight);
+    void (async () => {
+      let recheckAfterClear = false;
+      try {
+        const result = await runAtomCommand(
+          appAtomRegistry,
+          serverEnvironment.updateSettings,
+          { environmentId, input: { patch: { githubStarPromptDismissed: true } } },
+          { label: "dismiss GitHub star prompt", reportFailure: false, reportDefect: false },
+        );
+        const current = appAtomRegistry
+          .get(starPromptEnvironmentsAtom)
+          .find((target) => target.environmentId === environmentId);
+        const isSameConnection =
+          !inFlight.stale && current !== undefined && current.generation === generation;
+        if (syncToken !== token) {
+          if (
+            activeSyncToken !== null &&
+            (!isSameConnection ||
+              result._tag !== "Success" ||
+              result.value.githubStarPromptDismissed !== true)
+          ) {
+            recheckAfterClear = true;
+          }
+          return;
         }
-        return false;
+        const hasNewConnection =
+          current !== undefined && current.generation !== null && !isSameConnection;
+        if (result._tag !== "Success") {
+          if (isSameConnection) {
+            scheduleTransientRetry(environmentId, generation!);
+          } else if (hasNewConnection) {
+            recheckAfterClear = true;
+          }
+          return;
+        }
+        if (isSameConnection) clearTransientRetry(environmentId);
+        if (result.value.githubStarPromptDismissed === true) {
+          if (isSameConnection) {
+            unsupportedSyncGenerations.delete(environmentId);
+          } else if (hasNewConnection && !current.dismissed) {
+            recheckAfterClear = true;
+          }
+          return;
+        }
+        if (isSameConnection) {
+          unsupportedSyncGenerations.set(environmentId, generation!);
+        } else if (hasNewConnection) {
+          recheckAfterClear = true;
+        }
+      } finally {
+        inFlightServerSyncs.delete(environmentId);
+        if (recheckAfterClear) syncDismissal();
       }
-      clearTransientRetry(environmentId);
-      if (result.value.githubStarPromptDismissed === true) {
-        unsupportedSyncGenerations.delete(environmentId);
-        if (generationChanged && !current.dismissed) recheckAfterClear = true;
-        return true;
-      }
-      unsupportedSyncGenerations.set(environmentId, generation!);
-      if (generationChanged) recheckAfterClear = true;
-      return false;
-    } finally {
-      inFlightServerSyncs.delete(environmentId);
-      if (recheckAfterClear && syncToken === token) syncDismissal();
-    }
-  });
-}
-
-function anyResolvedTrue(promises: ReadonlyArray<Promise<boolean>>): Promise<boolean> {
-  if (promises.length === 0) return Promise.resolve(false);
-  return new Promise((resolve) => {
-    let remaining = promises.length;
-    for (const promise of promises) {
-      void promise.then((ok) => {
-        if (ok) resolve(true);
-        else if (--remaining === 0) resolve(false);
-      });
-    }
-  });
-}
-
-async function persistDismissal(): Promise<boolean> {
-  const savedLocalStorage = writeLocalStorageDismissed();
-  // Start server writes before client settings so subscriber notifications cannot claim them first.
-  const serverPromises = stampConnectedServers();
-  const clientPromise = persistClientSettingsDismissed();
-  if (savedLocalStorage) {
-    dismissedThisSession = true;
-    return true;
+    })();
   }
-  const saved = await anyResolvedTrue([clientPromise, ...serverPromises]);
-  if (saved) dismissedThisSession = true;
-  return saved;
+}
+
+function closeActiveStarPrompt(): void {
+  if (activeToastId === null) return;
+  const id = activeToastId;
+  activeToastId = null;
+  toastManager.close(id);
+}
+
+function dismiss(): void {
+  dismissedThisSession = true;
+  if (!readLocalStorageDismissed()) writeLocalStorageDismissed();
+  stampConnectedServers();
+  persistClientSettingsDismissed();
 }
 
 function syncDismissal(): void {
+  pruneStaleConnectionState(appAtomRegistry.get(starPromptEnvironmentsAtom));
   if (!isDismissedAnywhere()) return;
   dismissedThisSession = true;
   if (!readLocalStorageDismissed()) writeLocalStorageDismissed();
-  void stampConnectedServers();
+  stampConnectedServers();
   if (isClientSettingsHydrated() && !getClientSettings().githubStarPromptDismissed) {
-    void persistClientSettingsDismissed();
+    persistClientSettingsDismissed();
   }
+  closeActiveStarPrompt();
 }
 
 /** Propagates a star-prompt dismissal across local storage, client settings, and every server in the fleet. */
 export function startGitHubStarPromptSync(): () => void {
-  syncToken += 1;
+  const token = ++syncToken;
+  activeSyncToken = token;
   const unsubscribes = [
     appAtomRegistry.subscribe(starPromptEnvironmentsAtom, syncDismissal),
     subscribeClientSettings(syncDismissal),
@@ -309,13 +348,16 @@ export function startGitHubStarPromptSync(): () => void {
   ];
   syncDismissal();
   return () => {
+    if (activeSyncToken === token) activeSyncToken = null;
     syncToken += 1;
     clearAllTransientRetries();
     for (const unsubscribe of unsubscribes) unsubscribe();
   };
 }
 
+// Every close path (buttons, swipe, Escape, cross-tab sync) runs `onClose`; `dismiss` is idempotent.
 function showStarPrompt(environmentId: EnvironmentId) {
+  let closed = false;
   const close = () => toastManager.close(id);
   const openInBrowser = () => {
     close();
@@ -326,7 +368,10 @@ function showStarPrompt(environmentId: EnvironmentId) {
   const starInPlace = async () => {
     toastManager.update(id, { actionProps: { children: m(msg("Starring…")), disabled: true } });
     if (await starRepository(environmentId)) {
+      if (closed) return;
+      if (activeToastId === id) activeToastId = null;
       // Thank them in place: a closing and opening toast would slide under the confetti.
+      dismiss();
       toastManager.update(id, {
         type: "success",
         title: m(msg("Thanks for the star!")),
@@ -338,6 +383,7 @@ function showStarPrompt(environmentId: EnvironmentId) {
       celebrate();
       return;
     }
+    if (closed) return;
     // Browsers block new tabs once the click's activation expires; desktop opens through its bridge.
     if (window.desktopBridge || navigator.userActivation?.isActive !== false)
       return openInBrowser();
@@ -349,6 +395,11 @@ function showStarPrompt(environmentId: EnvironmentId) {
     title: m(msg("Enjoying T3 Code?")),
     description: m(msg("Give us a star on GitHub to let us know!")),
     timeout: 0,
+    onClose: () => {
+      closed = true;
+      if (activeToastId === id) activeToastId = null;
+      dismiss();
+    },
     actionProps: { children: m(msg("Star on GitHub")), onClick: () => void starInPlace() },
     data: {
       actionLayout: "stacked-end",
@@ -357,6 +408,7 @@ function showStarPrompt(environmentId: EnvironmentId) {
       secondaryActionVariant: "ghost",
     },
   });
+  activeToastId = id ?? null;
 }
 
 // One burst out of the toast. The library loads only here, and its canvas stops when done.
@@ -427,12 +479,12 @@ async function starRepository(environmentId: EnvironmentId) {
 }
 
 /**
- * Counts a sent prompt. After more than five, asks once for a star once the user is idle,
- * unless dismissed anywhere in client settings, local storage, or any server in the fleet,
+ * Counts a sent prompt. After more than five, asks once per session for a star once the user is
+ * idle until dismissed anywhere in client settings, local storage, or any server in the fleet,
  * or the environment's GitHub account already starred the repo.
  */
 export async function recordPromptSent(environmentId: EnvironmentId): Promise<void> {
-  if (shownThisSession) return;
+  if (shownThisSession || promptCheckInFlight) return;
   if (isDismissedAnywhere()) {
     syncDismissal();
     return;
@@ -442,38 +494,48 @@ export async function recordPromptSent(environmentId: EnvironmentId): Promise<vo
   } catch {
     return;
   }
-  if (shownThisSession) return;
+  if (shownThisSession || promptCheckInFlight) return;
   if (isDismissedAnywhere()) {
     syncDismissal();
     return;
   }
+  let sent: number;
+  try {
+    sent = (getLocalStorageItem(SENT_KEY, Schema.Number) ?? 0) + 1;
+    setLocalStorageItem(SENT_KEY, sent, Schema.Number);
+  } catch {
+    // Storage that cannot be read or written cannot track prompt counts reliably, so never ask.
+    return;
+  }
+  if (sent <= PROMPTS_BEFORE_ASKING) return;
   if (
     appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)) === null ||
     hasPendingConnectedServerSettings()
   ) {
     return;
   }
+  promptCheckInFlight = true;
   try {
-    const sent = (getLocalStorageItem(SENT_KEY, Schema.Number) ?? 0) + 1;
-    setLocalStorageItem(SENT_KEY, sent, Schema.Number);
-    if (sent <= PROMPTS_BEFORE_ASKING) return;
-  } catch {
-    // Storage that cannot be read or written cannot track prompt counts reliably, so never ask.
-    return;
+    const starred = await alreadyStarred(environmentId);
+    if (starred === undefined) return;
+    if (starred) {
+      dismiss();
+      return;
+    }
+    await waitForIdle();
+    if (isDismissedAnywhere()) {
+      syncDismissal();
+      return;
+    }
+    if (
+      appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId)) === null ||
+      hasPendingConnectedServerSettings()
+    ) {
+      return;
+    }
+    shownThisSession = true;
+    showStarPrompt(environmentId);
+  } finally {
+    promptCheckInFlight = false;
   }
-  shownThisSession = true;
-  const starred = await alreadyStarred(environmentId);
-  if (starred === undefined) return;
-  if (starred) {
-    await persistDismissal();
-    return;
-  }
-  await waitForIdle();
-  if (isDismissedAnywhere()) {
-    syncDismissal();
-    return;
-  }
-  if (hasPendingConnectedServerSettings()) return;
-  if (!(await persistDismissal())) return;
-  showStarPrompt(environmentId);
 }
