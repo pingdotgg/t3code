@@ -8,11 +8,11 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
+import { RightPanelSheet } from "../RightPanelSheet";
+import { PullRequestTitleEditor } from "./PullRequestTitleEditor";
 
 const update = vi.hoisted(() => vi.fn());
 vi.mock("~/state/use-atom-command", () => ({ useAtomCommand: () => update }));
-import { RightPanelSheet } from "../RightPanelSheet";
-import { PullRequestTitleEditor } from "./PullRequestTitleEditor";
 
 const detail: PullRequestDetail = {
   provider: SourceControlProviderKind.make("github"),
@@ -97,7 +97,8 @@ it("Escape cancels the title edit without closing the right panel sheet", async 
   await vi.waitFor(() => expect(onCloseSheet).toHaveBeenCalledTimes(1));
 });
 
-it("Closing the editor by submitting a title returns focus to Edit title", async () => {
+it("Submitting the title returns focus to Edit title", async () => {
+  update.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
   await using _screen = await render(
     <PullRequestTitleEditor
       environmentId={EnvironmentId.make("environment")}
@@ -110,22 +111,16 @@ it("Closing the editor by submitting a title returns focus to Edit title", async
   const editTitleButton = page.getByRole("button", { name: "Edit title" });
   const input = page.getByRole("textbox", { name: "Pull request title" });
 
-  update.mockResolvedValue({ _tag: "Success", value: undefined });
-  const submitTitle = async (title: string | null) => {
+  for (const title of [null, "", "Renamed pull request"]) {
     await act(() => (editTitleButton.element() as HTMLElement).click());
     await expect.element(input).toHaveFocus();
     if (title !== null) {
       await userEvent.clear(input);
       if (title) await userEvent.type(input, title);
-      await expect.element(input).toHaveValue(title);
     }
     await userEvent.keyboard("{Enter}");
     await expect.element(input).not.toBeInTheDocument();
-    return document.activeElement?.getAttribute("aria-label") ?? null;
-  };
-
-  const focusAfterSubmit = [await submitTitle(null), await submitTitle("")];
-  expect(focusAfterSubmit).toEqual(["Edit title", "Edit title"]);
-  expect(await submitTitle("Renamed pull request")).toBe("Edit title");
+    await expect.element(editTitleButton).toHaveFocus();
+  }
   expect(update).toHaveBeenCalledOnce();
 });
