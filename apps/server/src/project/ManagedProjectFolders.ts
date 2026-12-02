@@ -284,18 +284,37 @@ const make = Effect.gen(function* () {
     ),
     Effect.onInterrupt(() => invalidate),
   );
-  // A symlinked scratch folder lets the No project live at either the link or its target.
-  const scratchProjectRoot = (root: string) =>
-    fileSystem.realPath(root).pipe(
-      Effect.flatMap((target) =>
-        target === root
-          ? Effect.succeed(root)
-          : projects
-              .getByWorkspaceRoot(target)
-              .pipe(Effect.map((project) => (Option.isSome(project) ? target : root))),
-      ),
-      Effect.orElseSucceed(() => root),
-    );
+  const scratchProjectRoot = Effect.fn("ManagedProjectFolders.scratchProjectRoot")(
+    function* (root: string) {
+      const canonicalTarget = yield* fileSystem.realPath(root);
+      if (canonicalTarget === root) return root;
+      const canonicalProject = yield* projects.getByWorkspaceRoot(canonicalTarget);
+      if (Option.isSome(canonicalProject)) return canonicalTarget;
+
+      const link = yield* fileSystem.readLink(root);
+      const namedTarget = path.resolve(path.dirname(root), link);
+      if (namedTarget === canonicalTarget || namedTarget === root) return root;
+
+      // Lexically resolving '..' across a symlink can land in a different directory.
+      const rootInfo = yield* fileSystem.stat(root);
+      const targetInfo = yield* fileSystem.stat(namedTarget);
+      if (
+        targetInfo.type !== "Directory" ||
+        rootInfo.dev !== targetInfo.dev ||
+        Option.isNone(rootInfo.ino) ||
+        rootInfo.ino.value <= 0n ||
+        rootInfo.ino.value !== Option.getOrUndefined(targetInfo.ino)
+      ) {
+        return root;
+      }
+
+      const project = yield* projects.getByWorkspaceRoot(namedTarget);
+      return Option.exists(project, (project) => project.workspaceRoot === namedTarget)
+        ? namedTarget
+        : root;
+    },
+    (effect, root) => effect.pipe(Effect.orElseSucceed(() => root)),
+  );
   const scratchRoot = scratchProbe.pipe(
     Effect.flatMap((probed) =>
       Result.isSuccess(probed)

@@ -385,6 +385,86 @@ it.effect("still knows No project when its folder is the target of a symlinked S
   ),
 );
 
+it.effect.each(["absolute", "relative"] as const)(
+  "reuses a Scratch symlink's %s target through an ancestor alias",
+  (linkType) =>
+    withScratch(({ baseDir }) =>
+      Effect.gen(function* () {
+        const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
+        const projects = yield* ProjectService.ProjectService;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* requireRoot;
+        const targetParent = path.join(yield* fileSystem.realPath(baseDir), "chats");
+        const alias = path.join(baseDir, "alias");
+        const target = path.join(alias, "visible-chats");
+        const canonicalTarget = path.join(targetParent, "visible-chats");
+        yield* fileSystem.makeDirectory(canonicalTarget, { recursive: true });
+        yield* fileSystem.symlink(targetParent, alias);
+        yield* fileSystem.symlink(
+          linkType === "absolute" ? target : path.relative(path.dirname(root), target),
+          root,
+        );
+
+        const { projectId } = yield* scratch.ensureScratchProject;
+        assert.isTrue(yield* scratch.isScratchProject(projectId));
+        assert.equal(yield* requireRoot, root);
+        yield* projects.update({
+          commandId: CommandId.make("command:point-at-named-target"),
+          projectId,
+          workspaceRoot: target,
+        });
+
+        assert.equal((yield* scratch.ensureScratchProject).projectId, projectId);
+        assert.isTrue(yield* scratch.isScratchProject(projectId));
+        assert.equal(yield* requireRoot, target);
+
+        const canonical = yield* projects.create({
+          commandId: CommandId.make("command:register-canonical-target"),
+          projectId: ProjectId.make("project:canonical-target"),
+          title: "Canonical target",
+          workspaceRoot: canonicalTarget,
+        });
+        assert.isTrue(yield* scratch.isScratchProject(canonical.id));
+        assert.isFalse(yield* scratch.isScratchProject(projectId));
+        assert.equal((yield* scratch.ensureScratchProject).projectId, canonical.id);
+        assert.equal(yield* requireRoot, canonicalTarget);
+      }),
+    ),
+);
+
+it.effect("keeps Scratch separate when a symlink target's lexical path names another folder", () =>
+  withScratch(({ baseDir }) =>
+    Effect.gen(function* () {
+      const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
+      const projects = yield* ProjectService.ProjectService;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* requireRoot;
+      const actual = path.join(baseDir, "actual");
+      const alternate = path.join(baseDir, "alternate");
+      const alias = path.join(baseDir, "alias");
+      yield* fileSystem.makeDirectory(path.join(actual, "deep"), { recursive: true });
+      yield* fileSystem.makeDirectory(path.join(actual, "chats"));
+      yield* fileSystem.makeDirectory(alternate);
+      yield* fileSystem.symlink(alternate, alias);
+      yield* fileSystem.symlink(path.join(actual, "deep"), path.join(alternate, "deep"));
+      yield* fileSystem.symlink(["alias", "deep", "..", "chats"].join(path.sep), root);
+      const other = yield* projects.create({
+        commandId: CommandId.make("command:register-other-target"),
+        projectId: ProjectId.make("project:other-target"),
+        title: "Other",
+        workspaceRoot: path.join(alias, "chats"),
+        createWorkspaceRootIfMissing: true,
+      });
+      const { projectId } = yield* scratch.ensureScratchProject;
+      assert.notEqual(projectId, other.id);
+      assert.isFalse(yield* scratch.isScratchProject(other.id));
+      assert.equal(yield* requireRoot, root);
+    }),
+  ),
+);
+
 const GIT_IDENTITY_KEYS = [
   "GIT_AUTHOR_NAME",
   "GIT_AUTHOR_EMAIL",
