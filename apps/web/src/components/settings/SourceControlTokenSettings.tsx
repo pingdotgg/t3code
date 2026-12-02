@@ -39,12 +39,12 @@ export function SourceControlTokenSettings({
   const isAzureDevOps = definition.kind === "azure-devops";
   const tokenAccess =
     definition.kind === "github"
-      ? gt("read and write access to pull requests and contents")
+      ? gt`read and write access to pull requests and contents`
       : isAzureDevOps
-        ? gt("the Code (Read & write) scope in that organization")
+        ? gt`the Code (Read & write) scope in that organization`
         : credentials.tokenAccess;
   const savedTokenUse = isAzureDevOps
-    ? gt("each organization signs in with its own token, in az and in direct reads")
+    ? gt`each organization signs in with its own token, in az and in direct reads`
     : credentials.savedTokenUse;
   const { tokens } = useEnvironmentSettings(environmentId, (settings) =>
     readHostCredentialSettings(settings, definition.kind),
@@ -170,7 +170,7 @@ export function SourceControlTokenSettings({
             <SecretSourceInput
               id={`${definition.kind}-token-${environmentId}`}
               size="sm"
-              aria-label={gt("{host} token", { host: definition.label })}
+              aria-label={gt`${{ host: definition.label }} token`}
               environmentId={environmentId}
               configured={isSaved && !isSecretReference(savedToken)}
               value={draft}
@@ -183,15 +183,10 @@ export function SourceControlTokenSettings({
         <div className="flex items-center justify-between gap-3">
           <p className="text-xs text-muted-foreground">
             {unrecognized
-              ? gt("Not recognized. Try {example}.", {
-                  example: credentials.tokenKey?.placeholder ?? defaultHost,
-                })
+              ? gt`Not recognized. Try ${{ example: credentials.tokenKey?.placeholder ?? defaultHost }}.`
               : savedHosts.length === 0
-                ? gt("No token saved; the server uses {envVar} or the {cliName} login.", {
-                    envVar: credentials.tokenEnvVar,
-                    cliName: credentials.cliName,
-                  })
-                : gt("Saved for {hosts}.", { hosts: savedHosts.join(", ") })}
+                ? gt`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }} or the ${{ cliName: credentials.cliName }} login.`
+                : gt`Saved for ${{ hosts: savedHosts.join(", ") }}.`}
           </p>
           <div className="flex shrink-0 gap-2">
             {isSaved ? (

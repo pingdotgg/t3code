@@ -69,6 +69,19 @@ const pullRequestListData = {
       isDraft: false,
       updatedAt: "2026-07-02T00:00:00Z",
     },
+    {
+      projectId: ProjectId.make("project-1"),
+      host: "github.com",
+      repository: "owner/repo",
+      number: 8,
+      url: "https://github.com/owner/repo/pull/8",
+      title: "Έλεγχος σύνδεσης",
+      headBranch: "fix/connection",
+      baseBranch: "main",
+      state: "open",
+      isDraft: false,
+      updatedAt: "2026-07-02T00:00:00Z",
+    },
   ],
   errors: [],
 };
@@ -342,7 +355,10 @@ it("keeps the shown branches while a new search is pending, but not for another 
   expect(current!.data).toBeNull();
 });
 
-it("matches composer pull requests across NFC and NFD Unicode forms", () => {
+it.each([
+  ["cafe\u0301", 7],
+  ["έλεγχοσ", 8],
+])("matches project pull requests in the composer for query %s", (query, number) => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.useFakeTimers();
   const root = createRoot(document.createElement("div"));
@@ -362,7 +378,7 @@ it("matches composer pull requests across NFC and NFD Unicode forms", () => {
     });
     return null;
   }
-  act(() => root.render(<Probe query={"cafe\u0301"} />));
+  act(() => root.render(<Probe query={query} />));
   act(() => vi.advanceTimersByTime(180));
-  expect(latest!.entries.map((entry) => entry.number)).toEqual([7]);
+  expect(latest!.entries.map((entry) => entry.number)).toEqual([number]);
 });
