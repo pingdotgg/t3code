@@ -14,7 +14,6 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cache from "effect/Cache";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -26,10 +25,20 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Config from "../config.ts";
 import * as NativeTelemetryClient from "./NativeTelemetryClient.ts";
 
+export const HOST_SAMPLE_INTERVAL = "30 seconds";
+
+type HostObservation = {
+  readonly resources: HostResourcesSnapshot;
+  readonly darwinMemoryLevel: number | null;
+  readonly darwinAvailableMemoryBytes: number | null;
+  readonly loadOne: number | null;
+};
+
 export class HostResources extends Context.Service<
   HostResources,
   {
     readonly read: Effect.Effect<HostResourcesSnapshot>;
+    readonly observe: Effect.Effect<HostObservation>;
     /** Changes only; samples while someone listens. */
     readonly pressure: Stream.Stream<HostPressure>;
     /** The latest pressure, sampling once when nobody listens. */
@@ -280,12 +289,11 @@ export function nextPressureLevels(
   return { memory, cpu, io, disk };
 }
 
-const PRESSURE_INTERVAL = "5 seconds";
 // Sampling stops while nobody listens; after a longer gap a problem may have cleared and returned.
-const EPISODE_GAP_MS = 30_000;
-const MAX_UNREAD_PRESSURE_SAMPLES = 6;
+const EPISODE_GAP_MS = 75_000;
+const MAX_UNREAD_PRESSURE_SAMPLES = 2;
 const HEAVIEST_AGENT_COUNT = 3;
-const CPU_SAMPLE_MAX_AGE_MS = 30_000;
+const CPU_SAMPLE_MAX_AGE_MS = 75_000;
 
 /** Up to about an eighth coarser, so ordinary growth does not push an update every sample. */
 export function roundCoarsely(bytes: number): number {
@@ -442,8 +450,109 @@ const make = Effect.fn("makeHostResources")(function* () {
     );
   });
 
-  // Untraced: it runs every few seconds while a client listens.
+  const lastResourceCpu = yield* Ref.make<CpuReading | null>(null);
+  const sample = Effect.fn("HostResources.sample")(function* () {
+    const cgroup = yield* serverCgroup;
+    let cpu = yield* readServerCpu(cgroup);
+    let before = yield* Ref.get(lastResourceCpu);
+    if (cpuIdleBetween(before, cpu) === null) {
+      // Only a cold or expired counter needs a second read.
+      before = cpu;
+      yield* Effect.sleep("200 millis");
+      cpu = yield* readServerCpu(cgroup);
+    }
+    yield* Ref.set(lastResourceCpu, cpu);
+    const capacity = cpu.quota === null ? cpu.count : Math.min(cpu.quota, cpu.count);
+    const cpuCount = Math.max(1, Math.floor(capacity));
+    const hostIdleShare = cpuIdleBetween(before, { ...cpu, quota: null, ancestors: new Map() });
+    const hostIdle = hostIdleShare === null ? null : cpu.count * hostIdleShare;
+    const cgroupIdle =
+      cpu.quota !== null && before?.usage != null && cpu.usage !== null && cpu.at > before.at
+        ? capacity - (cpu.usage - before.usage) / ((cpu.at - before.at) * 1000)
+        : null;
+    // Agents can run in sibling cgroups, so count host contention against the server's capacity.
+    const idle =
+      hostIdle === null || cgroupIdle === null
+        ? (hostIdle ?? cgroupIdle)
+        : Math.min(hostIdle, cgroupIdle);
+    const cpuUtilization =
+      idle === null || capacity <= 0 ? null : Math.min(1, Math.max(0, 1 - idle / capacity));
+
+    let totalMemoryBytes = NodeOS.totalmem();
+    // On Windows libuv returns GlobalMemoryStatusEx.ullAvailPhys, including standby memory.
+    let availableMemoryBytes = NodeOS.freemem();
+    let darwinAvailableMemoryBytes: number | null = null;
+    // The running sidecar can still report pressure when a new process would stall.
+    const darwinMemoryLevel =
+      platform === "darwin"
+        ? yield* nativeTelemetry.memoryPressureLevel.pipe(Effect.orElseSucceed(() => null))
+        : null;
+    if (platform === "linux") {
+      const meminfo = yield* readFile("/proc/meminfo");
+      const available = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
+      if (available) availableMemoryBytes = Number(available) * 1024;
+    } else if (platform === "darwin" && (darwinMemoryLevel ?? 0) < 4) {
+      const output = yield* spawner
+        .string(ChildProcess.make("/usr/bin/vm_stat", [], { stdin: "ignore", stderr: "ignore" }))
+        .pipe(
+          Effect.timeout("1 second"),
+          Effect.orElseSucceed(() => ""),
+        );
+      darwinAvailableMemoryBytes = darwinAvailableMemory(output);
+      availableMemoryBytes = darwinAvailableMemoryBytes ?? availableMemoryBytes;
+    }
+    const memoryMax = cgroup
+      ? cgroupNumber(yield* readFile(`${cgroup}/memory.max`), /^(\d+)$/m)
+      : null;
+    const memoryCurrent =
+      memoryMax === null
+        ? null
+        : cgroupNumber(yield* readFile(`${cgroup}/memory.current`), /^(\d+)$/m);
+    // Without usage, a capped total would read as a near-empty cgroup; keep host values instead.
+    if (memoryMax !== null && memoryCurrent !== null) {
+      totalMemoryBytes = Math.min(totalMemoryBytes, memoryMax);
+      // inactive_file is page cache the kernel reclaims before hitting memory.max.
+      const stat = yield* readFile(`${cgroup}/memory.stat`);
+      const reclaimable = cgroupNumber(stat, /^inactive_file (\d+)$/m) ?? 0;
+      availableMemoryBytes = Math.min(
+        availableMemoryBytes,
+        memoryMax - (memoryCurrent - reclaimable),
+      );
+    }
+    const disk = yield* diskSpace;
+    return {
+      resources: {
+        sampledAt: yield* Clock.currentTimeMillis,
+        cpuUtilization,
+        cpuCount,
+        availableMemoryBytes: Math.min(totalMemoryBytes, Math.max(0, availableMemoryBytes)),
+        totalMemoryBytes,
+        diskFreeBytes: disk?.free ?? null,
+        diskTotalBytes: disk?.total ?? null,
+      },
+      darwinMemoryLevel,
+      darwinAvailableMemoryBytes,
+      loadOne: platform === "win32" ? null : (NodeOS.loadavg()[0] ?? null),
+    } satisfies HostObservation;
+  });
+
+  const cache = yield* Cache.make({
+    capacity: 1,
+    lookup: (_key: "host") => sample(),
+    timeToLive: HOST_SAMPLE_INTERVAL,
+  });
+  const observe = Cache.get(cache, "host");
+
+  const lastDarwinPressure = yield* Ref.make<{ sampledAt: number; value: HostPressure } | null>(
+    null,
+  );
+  // Untraced: the pressure stream shares the periodic host observations on macOS.
   const samplePressure = Effect.fnUntraced(function* () {
+    const observation = platform === "darwin" ? yield* observe : null;
+    if (observation !== null) {
+      const prior = yield* Ref.get(lastDarwinPressure);
+      if (prior?.sampledAt === observation.resources.sampledAt) return prior.value;
+    }
     const linux = platform === "linux";
     const agents = linux ? yield* agentScope.controlGroups : undefined;
     const memoryPsi = linux ? yield* readFile("/proc/pressure/memory") : "";
@@ -454,16 +563,13 @@ const make = Effect.fn("makeHostResources")(function* () {
     const meminfo = agents === undefined ? "" : yield* readFile("/proc/meminfo");
     const memoryAvailable = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
     const memoryTotal = /^MemTotal:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
-    // The running sidecar reads it: under pressure a newly spawned `sysctl` may never start.
-    const darwinMemoryLevel =
-      platform === "darwin"
-        ? yield* nativeTelemetry.memoryPressureLevel.pipe(Effect.orElseSucceed(() => null))
-        : null;
+    const darwinMemoryLevel = observation?.darwinMemoryLevel ?? null;
     const cpuSome = psiAverage(cpuPsi, "some", "avg60");
     // Windows reports a zero load average, which would read as calm.
     const loadPerCpu =
       cpuSome === null && platform !== "win32"
-        ? NodeOS.loadavg()[0]! / Math.max(1, NodeOS.availableParallelism())
+        ? (observation?.loadOne ?? NodeOS.loadavg()[0]!) /
+          Math.max(1, NodeOS.availableParallelism())
         : null;
     const previous = yield* Ref.get(levels);
     // Host PSI also counts tasks a cgroup outside T3 holds back at its own cpu.max, so a level it
@@ -475,7 +581,7 @@ const make = Effect.fn("makeHostResources")(function* () {
     // Load can far exceed busy CPUs (Linux counts disk waits; a swapping Mac read 9.6 on 8 cores
     // at 85% idle), so it means work waits for a CPU only while the CPUs are nearly all busy.
     let hostCpu =
-      loadPerCpu !== null
+      loadPerCpu !== null && observation === null
         ? {
             ...readCpu(),
             quota: null,
@@ -486,7 +592,9 @@ const make = Effect.fn("makeHostResources")(function* () {
         : cgroup !== undefined
           ? yield* readServerCpu(cgroup, { ancestors: true })
           : null;
-    let cpuIdle = cpuIdleBetween(yield* Ref.get(lastHostCpu), hostCpu);
+    const utilization = observation?.resources.cpuUtilization;
+    let cpuIdle =
+      utilization == null ? cpuIdleBetween(yield* Ref.get(lastHostCpu), hostCpu) : 1 - utilization;
     if (cgroup !== undefined && cpuIdle === null) {
       // No recent reading to compare with, as on the first sample: take a second one now.
       const earlier = hostCpu;
@@ -495,7 +603,16 @@ const make = Effect.fn("makeHostResources")(function* () {
       cpuIdle = cpuIdleBetween(earlier, hostCpu);
     }
     yield* Ref.set(lastHostCpu, hostCpu);
-    const disk = yield* diskSpace;
+    const disk =
+      observation === null
+        ? yield* diskSpace
+        : observation.resources.diskFreeBytes !== null &&
+            observation.resources.diskTotalBytes !== null
+          ? {
+              free: observation.resources.diskFreeBytes,
+              total: observation.resources.diskTotalBytes,
+            }
+          : null;
     const sample: PressureSample = {
       memorySome: psiAverage(memoryPsi, "some", "avg10"),
       memoryFull: psiAverage(memoryPsi, "full", "avg10"),
@@ -599,98 +716,21 @@ const make = Effect.fn("makeHostResources")(function* () {
               }),
             ),
           );
-    return {
+    const value = {
       ...next,
       diskFreeBytes: next.disk === "none" || disk === null ? null : roundCoarsely(disk.free),
       heaviestAgents: rankBy === null ? [] : heaviestAgents(agentUsage, rankBy),
       severeSince: since,
     } satisfies HostPressure;
+    if (observation !== null) {
+      yield* Ref.set(lastDarwinPressure, { sampledAt: observation.resources.sampledAt, value });
+    }
+    return value;
   });
 
-  const sample = Effect.fn("HostResources.sample")(function* () {
-    const cgroup = yield* serverCgroup;
-    const previousCpu = yield* readServerCpu(cgroup);
-    yield* Effect.sleep("200 millis");
-    const cpu = yield* readServerCpu(cgroup);
-    const elapsedMicros = (cpu.at - previousCpu.at) * 1000;
-    const totalDelta = cpu.total - previousCpu.total;
-    const idleDelta = cpu.idle - previousCpu.idle;
-    let cpuCount = cpu.count;
-    const hostUtilization =
-      previousCpu.count === cpu.count && totalDelta > 0 && idleDelta >= 0
-        ? Math.min(1, Math.max(0, 1 - idleDelta / totalDelta))
-        : null;
-    let cpuUtilization = hostUtilization;
-    if (cpu.quota !== null) {
-      const capacity = Math.min(cpu.quota, cpu.count);
-      cpuCount = Math.max(1, Math.floor(capacity));
-      const cgroupIdle =
-        previousCpu.usage !== null && cpu.usage !== null && elapsedMicros > 0
-          ? capacity - (cpu.usage - previousCpu.usage) / elapsedMicros
-          : null;
-      // Agents can run in sibling cgroups (agentScope.ts), so a busy host still counts.
-      const hostIdle = hostUtilization === null ? null : cpu.count * (1 - hostUtilization);
-      const idle =
-        cgroupIdle === null || hostIdle === null
-          ? (cgroupIdle ?? hostIdle)
-          : Math.min(cgroupIdle, hostIdle);
-      cpuUtilization = idle === null ? null : Math.min(1, Math.max(0, 1 - idle / capacity));
-    }
-
-    let totalMemoryBytes = NodeOS.totalmem();
-    // On Windows libuv returns GlobalMemoryStatusEx.ullAvailPhys, including standby memory.
-    let availableMemoryBytes = NodeOS.freemem();
-    if (platform === "linux") {
-      const meminfo = yield* readFile("/proc/meminfo");
-      const available = /^MemAvailable:\s+(\d+)\s+kB$/m.exec(meminfo)?.[1];
-      if (available) availableMemoryBytes = Number(available) * 1024;
-    } else if (platform === "darwin") {
-      const output = yield* spawner
-        .string(ChildProcess.make("/usr/bin/vm_stat", [], { stdin: "ignore", stderr: "ignore" }))
-        .pipe(
-          Effect.timeout("1 second"),
-          Effect.orElseSucceed(() => ""),
-        );
-      availableMemoryBytes = darwinAvailableMemory(output) ?? availableMemoryBytes;
-    }
-    const memoryMax = cgroup
-      ? cgroupNumber(yield* readFile(`${cgroup}/memory.max`), /^(\d+)$/m)
-      : null;
-    const memoryCurrent =
-      memoryMax === null
-        ? null
-        : cgroupNumber(yield* readFile(`${cgroup}/memory.current`), /^(\d+)$/m);
-    // Without usage, a capped total would read as a near-empty cgroup; keep host values instead.
-    if (memoryMax !== null && memoryCurrent !== null) {
-      totalMemoryBytes = Math.min(totalMemoryBytes, memoryMax);
-      // inactive_file is page cache the kernel reclaims before hitting memory.max.
-      const stat = yield* readFile(`${cgroup}/memory.stat`);
-      const reclaimable = cgroupNumber(stat, /^inactive_file (\d+)$/m) ?? 0;
-      availableMemoryBytes = Math.min(
-        availableMemoryBytes,
-        memoryMax - (memoryCurrent - reclaimable),
-      );
-    }
-    const disk = yield* diskSpace;
-    return {
-      sampledAt: DateTime.toEpochMillis(yield* DateTime.now),
-      cpuUtilization,
-      cpuCount,
-      availableMemoryBytes: Math.min(totalMemoryBytes, Math.max(0, availableMemoryBytes)),
-      totalMemoryBytes,
-      diskFreeBytes: disk?.free ?? null,
-      diskTotalBytes: disk?.total ?? null,
-    };
-  });
-
-  const cache = yield* Cache.make({
-    capacity: 1,
-    lookup: (_key: "host") => sample(),
-    timeToLive: "5 seconds",
-  });
   const pressure = yield* Stream.fromEffectSchedule(
     samplePressure(),
-    Schedule.spaced(PRESSURE_INTERVAL),
+    Schedule.spaced(HOST_SAMPLE_INTERVAL),
   ).pipe(
     Stream.changesWith((previous, next) => JSON.stringify(previous) === JSON.stringify(next)),
     Stream.share({ capacity: 1, strategy: "sliding", replay: 1 }),
@@ -698,7 +738,12 @@ const make = Effect.fn("makeHostResources")(function* () {
   const readPressure = Stream.runHead(pressure).pipe(
     Effect.map((latest) => (latest._tag === "Some" ? latest.value : CALM_HOST_PRESSURE)),
   );
-  return HostResources.of({ read: Cache.get(cache, "host"), pressure, readPressure });
+  return HostResources.of({
+    read: Effect.map(observe, (sample) => sample.resources),
+    observe,
+    pressure,
+    readPressure,
+  });
 });
 
 export const layer = Layer.effect(HostResources, make());

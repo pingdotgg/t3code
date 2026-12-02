@@ -1,0 +1,196 @@
+import { ThreadId, UsageDay } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Cache from "effect/Cache";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as Config from "../config.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as UsageService from "../usage/UsageService.ts";
+import * as HostResources from "./HostResources.ts";
+
+const TIME_ZONE = "Europe/Sofia";
+const REPORT_INTERVAL = "60 seconds";
+const dayFormat = new Intl.DateTimeFormat("sv-SE", { timeZone: TIME_ZONE });
+const encodeSnapshot = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+
+export const layer = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const platform = yield* HostProcess.Platform;
+    if (platform !== "darwin") return;
+    const config = yield* Config.ServerConfig;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* HostProcess.HomeDirectory;
+    const reportJob = path.join(home, "Library", "LaunchAgents", "com.caria.host-status.plist");
+    if (!(yield* fs.exists(reportJob).pipe(Effect.orElseSucceed(() => false)))) return;
+    const sql = yield* SqlClient.SqlClient;
+    const projects = yield* ProjectStore.ProjectStoreV2;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const providers = yield* ProviderRegistry.ProviderRegistry;
+    const usage = yield* UsageService.UsageService;
+    const host = yield* HostResources.HostResources;
+
+    const readShell = Effect.fn("HostStatusSnapshot.readShell")(function* () {
+      // Factory can still pair an older attempt with a registered worktree.
+      const ids = yield* sql<{ readonly thread_id: string }>`
+        SELECT thread_id FROM orchestration_v2_projection_threads
+        WHERE archived_at IS NULL AND deleted_at IS NULL
+          AND json_extract(payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+          AND (json_extract(payload_json, '$.branch') GLOB 'agent/issue-*'
+            OR json_extract(payload_json, '$.branch') GLOB 'supervisor/*'
+            OR title GLOB 'spec: ?*')
+      `.pipe(NodeSqliteClient.readOnly);
+      const projectShells = yield* projects.listShells();
+      const threadShells =
+        ids.length === 0
+          ? []
+          : yield* threads
+              .readShellSnapshot({
+                location: "active",
+                threadIds: ids.map(({ thread_id }) => ThreadId.make(thread_id)),
+              })
+              .pipe(
+                Effect.flatten,
+                Effect.map((snapshot) => snapshot.threads),
+              );
+      return {
+        projects: projectShells.map(({ id, workspaceRoot }) => ({ id, workspaceRoot })),
+        threads: threadShells.map((thread) => ({
+          id: thread.id,
+          projectId: thread.projectId,
+          title: thread.title,
+          status: thread.status,
+          branch: thread.branch,
+          worktreePath: thread.worktreePath,
+          createdAt: DateTime.formatIso(thread.createdAt),
+          updatedAt: DateTime.formatIso(thread.updatedAt),
+          modelSelection: { model: thread.modelSelection.model },
+          pendingRuntimeRequest: thread.pendingRuntimeRequest !== null,
+          lineage: { relationshipToParent: thread.lineage.relationshipToParent },
+        })),
+      };
+    });
+    // The full Factory report runs once per minute. Keep this projection off the host probe cadence.
+    const shellCache = yield* Cache.make({
+      capacity: 1,
+      lookup: (_key: "factory") => readShell(),
+      timeToLive: REPORT_INTERVAL,
+    });
+
+    const readUsage = Effect.fn("HostStatusSnapshot.readUsage")(function* () {
+      const day = UsageDay.make(dayFormat.format(yield* Clock.currentTimeMillis));
+      const summary = yield* usage.readSummary({
+        sinceDay: day,
+        untilDay: day,
+        timeZone: TIME_ZONE,
+        includeThreadUsage: true,
+      });
+      return {
+        day,
+        summary: {
+          readAt: summary.readAt,
+          threadUsage: summary.threadUsage?.map(({ threadId, costUsd, totals }) => ({
+            threadId,
+            costUsd,
+            totals,
+          })),
+          threadContexts: summary.threadContexts?.map(({ threadId, updatedAt, usage }) => ({
+            threadId,
+            updatedAt,
+            usage: { usedTokens: usage.usedTokens, maxTokens: usage.maxTokens },
+          })),
+        },
+      };
+    });
+    const usageSnapshot = yield* Ref.make<Effect.Success<ReturnType<typeof readUsage>> | null>(
+      null,
+    );
+    yield* readUsage().pipe(
+      Effect.flatMap((summary) => Ref.set(usageSnapshot, summary)),
+      Effect.ignore,
+      Effect.repeat(Schedule.spaced(REPORT_INTERVAL)),
+      Effect.forkScoped,
+    );
+
+    const publish = Effect.fn("HostStatusSnapshot.publish")(function* () {
+      const observation = yield* host.observe;
+      const shell = yield* Cache.get(shellCache, "factory").pipe(
+        Effect.orElseSucceed(() => undefined),
+      );
+      const threadIds = new Set(shell?.threads.map(({ id }) => String(id)));
+      const latestUsage = yield* Ref.get(usageSnapshot);
+      const refreshedProviders = (yield* providers.getProviders)
+        .filter(({ driver }) => ["claudeAgent", "codex", "antigravity"].includes(driver))
+        .map(({ instanceId, driver, enabled, status, auth, models, usageLimits }) => ({
+          instanceId,
+          driver,
+          enabled,
+          status,
+          auth: { status: auth.status },
+          models: driver === "antigravity" ? models.map(({ slug }) => ({ slug })) : [],
+          usageLimits: usageLimits && {
+            checkedAt: usageLimits.checkedAt,
+            windows: usageLimits.windows.map(({ id, kind, usedPercent, resetsAt }) => ({
+              id,
+              kind,
+              usedPercent,
+              resetsAt,
+            })),
+            resetCredits: usageLimits.resetCredits && {
+              availableCount: usageLimits.resetCredits.availableCount,
+              nextExpiresAt: usageLimits.resetCredits.nextExpiresAt,
+            },
+          },
+        }));
+      const snapshot = {
+        version: 1,
+        ...observation,
+        config: { providers: refreshedProviders },
+        shell,
+        usage: latestUsage && {
+          day: latestUsage.day,
+          summary: {
+            readAt: latestUsage.summary.readAt,
+            threadUsage: latestUsage.summary.threadUsage?.filter(({ threadId }) =>
+              threadIds.has(threadId),
+            ),
+            threadContexts: latestUsage.summary.threadContexts?.filter(({ threadId }) =>
+              threadIds.has(threadId),
+            ),
+          },
+        },
+      };
+      // The file is a disposable cache. A same-directory rename makes readers see a whole sample.
+      const bytes = yield* encodeSnapshot(snapshot);
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const directory = yield* fs.makeTempDirectoryScoped({
+            directory: config.stateDir,
+            prefix: "host-status-",
+          });
+          const staged = path.join(directory, "snapshot");
+          yield* fs.writeFileString(staged, bytes, { mode: 0o600 });
+          yield* fs.rename(staged, path.join(config.stateDir, "host-status-v1.json"));
+        }),
+      );
+    });
+
+    yield* publish().pipe(
+      Effect.ignore,
+      Effect.repeat(Schedule.spaced(HostResources.HOST_SAMPLE_INTERVAL)),
+      Effect.forkScoped,
+    );
+  }),
+);

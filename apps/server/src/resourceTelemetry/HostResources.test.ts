@@ -526,13 +526,13 @@ describe("HostResources pressure on Linux", () => {
         Stream.runCollect,
         Effect.forkScoped,
       );
-      yield* TestClock.adjust("6 seconds");
+      yield* TestClock.adjust("31 seconds");
       const [first, second] = yield* Fiber.join(samples);
       expect(first).toMatchObject({ cpu: "severe", memory: "none", disk: "none" });
-      // One reading cannot tell CPU use; the next one, 15 s of CPU in 5 s, can.
+      // One reading cannot tell CPU use; the next one, 15 s of CPU in 30 s, can.
       expect(first?.heaviestAgents).toEqual([]);
       expect(second?.heaviestAgents).toEqual([
-        { threadId: "thread-1", agent: "claude", memoryBytes: 960 * MiB, cpuCores: 3 },
+        { threadId: "thread-1", agent: "claude", memoryBytes: 960 * MiB, cpuCores: 0.5 },
       ]);
     }).pipe(Effect.provide(pressured({}))),
   );
@@ -565,9 +565,9 @@ describe("HostResources pressure on Linux", () => {
       setup(0.98);
       yield* TestClock.adjust("5 seconds");
       const first = (yield* readPressure).severeSince?.cpu;
-      yield* TestClock.adjust("1 minute");
+      yield* TestClock.adjust("90 seconds");
       const afterGap = (yield* readPressure).severeSince?.cpu;
-      expect([first, afterGap]).toEqual([5_200, 65_400]);
+      expect([first, afterGap]).toEqual([5_200, 95_400]);
     }).pipe(Effect.provide(pressured({}))),
   );
 
@@ -691,11 +691,13 @@ const layerDarwin = (memoryPressureLevel: Effect.Effect<number | null>) =>
         Layer.succeed(HostProcess.Platform, "darwin"),
         FileSystem.layerNoop({}),
         layerConfig,
-        // Under pressure a new process may never start, so sampling must not spawn one.
-        Layer.succeed(
-          ChildProcessSpawner.ChildProcessSpawner,
-          ChildProcessSpawner.make(() => Effect.die("sampling spawned a process")),
-        ),
+        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, {
+          ...ChildProcessSpawner.make(() => Effect.die("unexpected process")),
+          string: (command) => {
+            expect(command).toMatchObject({ command: "/usr/bin/vm_stat" });
+            return Effect.succeed("");
+          },
+        }),
       ),
     ),
   );
@@ -705,14 +707,12 @@ describe("HostResources pressure on macOS", () => {
     Effect.gen(function* () {
       setup();
       const hostResources = yield* HostResources.HostResources;
-      const [first] = yield* Stream.take(hostResources.pressure, 1).pipe(Stream.runCollect);
-      expect(first?.memory).toBe("severe");
       const later = yield* Stream.take(hostResources.pressure, 2).pipe(
         Stream.runCollect,
         Effect.forkScoped,
       );
-      // The sidecar stops answering: the warning must not outlive the pressure.
-      yield* TestClock.adjust("30 seconds");
+      // The sidecar stops answering: two unread observations expire the warning.
+      yield* TestClock.adjust("61 seconds");
       expect((yield* Fiber.join(later)).map((pressure) => pressure.memory)).toEqual([
         "severe",
         "none",
@@ -725,11 +725,18 @@ describe("HostResources pressure on macOS", () => {
       setup(0.15);
       host.load = 32;
       const hostResources = yield* HostResources.HostResources;
-      yield* hostResources.readPressure;
+      const start = yield* Effect.forkChild(hostResources.readPressure);
+      yield* TestClock.adjust("200 millis");
+      expect((yield* Fiber.join(start)).cpu).toBe("none");
+      const reads = host.reads;
       expect((yield* hostResources.readPressure).cpu).toBe("none");
+      expect((yield* hostResources.read).cpuUtilization).toBeCloseTo(0.15);
+      expect(host.reads).toBe(reads);
       host.busy = 0.98;
-      yield* hostResources.readPressure;
-      expect((yield* hostResources.readPressure).cpu).toBe("severe");
+      yield* TestClock.adjust("31 seconds");
+      const next = yield* Effect.forkChild(hostResources.readPressure);
+      yield* TestClock.adjust("200 millis");
+      expect((yield* Fiber.join(next)).cpu).toBe("severe");
     }).pipe(Effect.provide(layerDarwin(Effect.succeed(1)))),
   );
 });
