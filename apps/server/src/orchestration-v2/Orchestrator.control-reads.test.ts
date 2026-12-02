@@ -642,6 +642,7 @@ it.effect("mark unread retires an expired snooze so a dismissed wake stays dismi
     const dismissed = yield* projections.getThread(threadId);
     assert.deepEqual(dismissed.lastVisitedAt, snoozedUntil);
 
+    const markedAt = yield* DateTime.now;
     yield* orchestrator.dispatch({
       type: "thread.mark-unread",
       commandId: CommandId.make("mark-unread-expired-snooze"),
@@ -650,6 +651,7 @@ it.effect("mark unread retires an expired snooze so a dismissed wake stays dismi
     assert.deepEqual(yield* projections.getThread(threadId), {
       ...dismissed,
       lastVisitedAt: DateTime.subtract(completedAt, { milliseconds: 1 }),
+      markedUnreadAt: markedAt,
       snoozedUntil: null,
       snoozedAt: null,
       lastSnoozeWakeAt: snoozedUntil,
@@ -675,6 +677,7 @@ it.effect("mark unread leaves a future snooze untouched", () =>
     const visited = yield* projections.getThread(threadId);
     assert.isNotNull(visited.snoozedUntil);
 
+    const markedAt = yield* DateTime.now;
     yield* orchestrator.dispatch({
       type: "thread.mark-unread",
       commandId: CommandId.make("mark-unread-future-snooze"),
@@ -683,7 +686,102 @@ it.effect("mark unread leaves a future snooze untouched", () =>
     assert.deepEqual(yield* projections.getThread(threadId), {
       ...visited,
       lastVisitedAt: DateTime.subtract(completedAt, { milliseconds: 1 }),
+      markedUnreadAt: markedAt,
     });
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("mark unread excludes a thread from auto-settlement until a forward visit reads it", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:mark-unread-auto-settle");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-mark-unread-auto-settle"),
+      threadId,
+      projectId: ProjectId.make("project:mark-unread-auto-settle"),
+      title: "Unread thread",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("dispatch-mark-unread-auto-settle"),
+      threadId,
+      messageId: MessageId.make("dispatch-mark-unread-auto-settle"),
+      text: "Run in the background",
+      attachments: [],
+      dispatchMode: { type: "defer_start" },
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    yield* orchestrator.dispatch({
+      type: "run.interrupt",
+      commandId: CommandId.make("interrupt-mark-unread-auto-settle"),
+      threadId,
+      runId: (yield* projections.getThreadProjection(threadId)).runs[0]!.id,
+    });
+    const completedAt = (yield* projections.getThreadProjection(threadId)).runs.at(-1)?.completedAt;
+    assert.ok(completedAt);
+    yield* TestClock.adjust("1 second");
+    yield* orchestrator.dispatch({
+      type: "thread.visit",
+      commandId: CommandId.make("visit-before-mark-unread"),
+      threadId,
+      visitedAt: DateTime.formatIso(yield* DateTime.now),
+    });
+    const beforeMarkUnread = (yield* projections.getThread(threadId)).updatedAt;
+    assert.deepEqual(
+      (yield* projections.getSettlementCandidates(threadId)).map((row) => row.id),
+      [threadId],
+    );
+
+    yield* TestClock.adjust("1 second");
+    yield* orchestrator.dispatch({
+      type: "thread.mark-unread",
+      commandId: CommandId.make("mark-unread-auto-settle"),
+      threadId,
+    });
+    assert.deepEqual(yield* projections.getSettlementCandidates(threadId), []);
+
+    const autoSettleRace = yield* Effect.exit(
+      orchestrator.dispatch({
+        type: "thread.auto-settle",
+        commandId: CommandId.make("auto-settle-race-after-mark-unread"),
+        threadId,
+        snapshotAt: beforeMarkUnread,
+      }),
+    );
+    assert.equal(autoSettleRace._tag, "Failure");
+    assert.isNull((yield* projections.getThread(threadId)).settledOverride);
+
+    const rewoundVisitedAt = (yield* projections.getThread(threadId)).lastVisitedAt;
+    assert.ok(rewoundVisitedAt);
+    yield* orchestrator.dispatch({
+      type: "thread.visit",
+      commandId: CommandId.make("opens-only-after-mark-unread"),
+      threadId,
+      visitedAt: DateTime.formatIso(rewoundVisitedAt),
+      opened: true,
+    });
+    assert.deepEqual(yield* projections.getSettlementCandidates(threadId), []);
+
+    yield* orchestrator.dispatch({
+      type: "thread.visit",
+      commandId: CommandId.make("forward-visit-clears-mark-unread"),
+      threadId,
+      visitedAt: DateTime.formatIso(completedAt),
+    });
+    assert.deepEqual(
+      (yield* projections.getSettlementCandidates(threadId)).map((row) => row.id),
+      [threadId],
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 
