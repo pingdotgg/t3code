@@ -1,17 +1,24 @@
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
-import type { ModelSelection, RuntimeMode, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  CommandId,
+  type ModelSelection,
+  type RuntimeMode,
+  type ScopedThreadRef,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
+import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
+  isAtomCommandOutcomeUnknown,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { useRef } from "react";
 
-import { newMessageId, newThreadId } from "~/lib/utils";
+import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useRightPanelStore } from "../../rightPanelStore";
@@ -20,9 +27,14 @@ import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 
+export type SideChatMessage = Pick<
+  StartThreadTurnInput["message"],
+  "text" | "attachments" | "context"
+> & { readonly titleSeed: string };
+
 /**
  * Starts side chats from `threadRef`, or offers none when it is null. `open` forks the
- * thread's latest stable point, sends `prompt` there with `readSettings()`, the parent
+ * thread's latest stable point, sends `message` there with `readSettings()`, the parent
  * composer's settings, and shows the tab. It resolves false when the side chat did not
  * start, or another one is still starting.
  */
@@ -35,6 +47,12 @@ export function useSideChat(input: {
   readonly onError: (message: string) => void;
 }) {
   const pendingRef = useRef(false);
+  // A fork whose reply was lost may exist; the next attempt resends it instead of making another.
+  const unconfirmedForkRef = useRef<{
+    readonly threadRef: ScopedThreadRef;
+    readonly targetThreadId: ThreadId;
+    readonly commandId: CommandId;
+  } | null>(null);
   const forkSideChat = useAtomCommand(threadEnvironment.forkSideChat, { reportFailure: false });
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
   const setThreadRuntimeMode = useOrchestrationCommand(threadEnvironment.setRuntimeMode, {
@@ -51,14 +69,28 @@ export function useSideChat(input: {
     const error = squashAtomCommandFailure(failure);
     input.onError(thrownErrorMessage(error, m) ?? fallback);
   };
-  const start = async (threadRef: ScopedThreadRef, prompt: string | undefined) => {
+  const start = async (threadRef: ScopedThreadRef, message: SideChatMessage | undefined) => {
     const { runtimeMode, modelSelection } = input.readSettings();
-    const targetThreadId = newThreadId();
+    const unconfirmed = unconfirmedForkRef.current;
+    const { targetThreadId, commandId } =
+      unconfirmed !== null &&
+      unconfirmed.threadRef.environmentId === threadRef.environmentId &&
+      unconfirmed.threadRef.threadId === threadRef.threadId
+        ? unconfirmed
+        : { targetThreadId: newThreadId(), commandId: CommandId.make(randomUUID()) };
     const fork = await forkSideChat({
       environmentId: threadRef.environmentId,
-      // oxlint-disable-next-line t3code/no-untranslated-copy -- stored on the server as the thread title, shared by every viewer
-      input: { sourceThreadId: threadRef.threadId, targetThreadId, title: "Side chat" },
+      input: {
+        commandId,
+        sourceThreadId: threadRef.threadId,
+        targetThreadId,
+        // oxlint-disable-next-line t3code/no-untranslated-copy -- stored on the server as the thread title, shared by every viewer
+        title: "Side chat",
+      },
     });
+    unconfirmedForkRef.current = isAtomCommandOutcomeUnknown(fork)
+      ? { threadRef, targetThreadId, commandId }
+      : null;
     if (fork._tag === "Failure") {
       reportFailure(fork, m(msg("Could not start a side chat.")));
       return false;
@@ -92,16 +124,16 @@ export function useSideChat(input: {
         return false;
       }
     }
-    const text = prompt?.trim();
     // Send before showing the tab: closing a tab whose side chat has no run deletes it.
-    if (text) {
+    if (message) {
+      const { titleSeed, ...content } = message;
       const turn = await startThreadTurn({
         environmentId: threadRef.environmentId,
         input: {
           threadId: targetThreadId,
-          message: { messageId: newMessageId(), role: "user", text, attachments: [] },
+          message: { messageId: newMessageId(), role: "user", ...content },
           ...(modelSelection === undefined ? {} : { modelSelection }),
-          titleSeed: deriveThreadTitleSeed({ text, attachments: [] }, m),
+          titleSeed,
           runtimeMode,
           interactionMode: "default",
           createdAt: new Date().toISOString(),
@@ -115,14 +147,14 @@ export function useSideChat(input: {
     } else if (modelSelection !== undefined) {
       useComposerDraftStore.getState().setModelSelection(targetRef, modelSelection);
     }
-    useRightPanelStore.getState().openSideChat(threadRef, targetThreadId);
+    useRightPanelStore.getState().openThread(threadRef, targetThreadId);
     return true;
   };
-  const open = async (prompt?: string) => {
+  const open = async (message?: SideChatMessage) => {
     const { threadRef } = input;
     if (!threadRef || pendingRef.current) return false;
     pendingRef.current = true;
-    return start(threadRef, prompt).finally(() => {
+    return start(threadRef, message).finally(() => {
       pendingRef.current = false;
     });
   };

@@ -14,15 +14,17 @@ import { formatEnvironmentQueryError } from "./query";
 
 export const issueEnvironment = createIssueEnvironmentAtoms(connectionAtomRuntime);
 
-const mergedIssueLists = createMergedIssueListAtoms(
-  issueEnvironment.list,
-  formatEnvironmentQueryError,
-);
+const mergedIssueLists = createMergedIssueListAtoms(issueEnvironment, formatEnvironmentQueryError);
 
 /** One listing read across every environment asked. */
 export function useIssueList(targets: ReadonlyArray<IssueListTarget>) {
-  const view = useAtomValue(mergedIssueLists.atom(targets));
-  return { ...view, refresh: () => mergedIssueLists.refresh(appAtomRegistry, targets) };
+  const list = mergedIssueLists.atom(targets);
+  const view = useAtomValue(list);
+  return {
+    ...view,
+    readAnswers: () => appAtomRegistry.get(list).answers,
+    refresh: () => mergedIssueLists.refresh(appAtomRegistry, targets, "manual"),
+  };
 }
 
 /** After a write the list cannot see, such as a new issue filed from a sheet. */

@@ -43,7 +43,11 @@ function canReadHostMedia(environmentId: EnvironmentId | null): boolean {
   return result._tag !== "Failure" && allowsHostMedia(AsyncResult.getOrElse(result, () => null));
 }
 
-export function useMediaActions(source: MediaActionsSource | undefined, onOpenFile?: () => void) {
+export function useMediaActions(
+  source: MediaActionsSource | undefined,
+  onOpenFile?: () => void,
+  options?: { readonly getSaveImageSignal: () => AbortSignal },
+) {
   const navigation = useNavigation();
   const gt = useGT();
   const hostEnvironmentId =
@@ -64,7 +68,7 @@ export function useMediaActions(source: MediaActionsSource | undefined, onOpenFi
   );
   const controller = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState<"share" | "save-image" | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- aborts the in-flight media task when the component unmounts
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels page-owned work and stops updating busy state on unmount
   useEffect(() => () => controller.current?.abort(), []);
 
   const run = (
@@ -75,9 +79,10 @@ export function useMediaActions(source: MediaActionsSource | undefined, onOpenFi
     const request = new AbortController();
     controller.current = request;
     setBusy(kind);
-    return task(source, request.signal)
+    const signal = kind === "save-image" && options ? options.getSaveImageSignal() : request.signal;
+    return task(source, signal)
       .catch((error: unknown) => {
-        if (!request.signal.aborted) {
+        if (!signal.aborted) {
           Dialog.alert(
             kind === "share" ? m(msg("Could not share file")) : m(msg("Could not save image")),
             errorDisplayMessage(error, m) ?? m(msg("Try again.")),
@@ -157,7 +162,7 @@ export function useMediaActions(source: MediaActionsSource | undefined, onOpenFi
             ? [
                 {
                   id: "copy-full-path" as const,
-                  title: gt("Copy full path"),
+                  title: gt`Copy full path`,
                   run: () => copyTextWithHaptic(formatFilePathForClipboard(reference.path)),
                 },
               ]
@@ -166,7 +171,7 @@ export function useMediaActions(source: MediaActionsSource | undefined, onOpenFi
             ? [
                 {
                   id: "copy-relative-path" as const,
-                  title: gt("Copy relative path"),
+                  title: gt`Copy relative path`,
                   run: () =>
                     copyTextWithHaptic(formatFilePathForClipboard(relativePath, reference.path)),
                 },
@@ -176,7 +181,7 @@ export function useMediaActions(source: MediaActionsSource | undefined, onOpenFi
             ? [
                 {
                   id: "copy-url" as const,
-                  title: gt("Copy URL"),
+                  title: gt`Copy URL`,
                   run: () => copyTextWithHaptic(reference.url),
                 },
               ]
@@ -185,7 +190,7 @@ export function useMediaActions(source: MediaActionsSource | undefined, onOpenFi
             ? [
                 {
                   id: "open-file" as const,
-                  title: gt("Open in file viewer"),
+                  title: gt`Open in file viewer`,
                   disabled: !canReadMedia,
                   run: () => {
                     if (!canReadHostMedia(hostEnvironmentId)) return;
@@ -203,7 +208,7 @@ export function useMediaActions(source: MediaActionsSource | undefined, onOpenFi
             ? [
                 {
                   id: "save-image" as const,
-                  title: busy === "save-image" ? gt("Saving image…") : gt("Save image"),
+                  title: busy === "save-image" ? gt`Saving image…` : gt`Save image`,
                   run: saveImage,
                   disabled: busy !== null || !canReadMedia,
                 },
@@ -213,10 +218,10 @@ export function useMediaActions(source: MediaActionsSource | undefined, onOpenFi
             id: "save" as const,
             title:
               busy === "share"
-                ? gt("Opening share sheet…")
+                ? gt`Opening share sheet…`
                 : canSaveImageToLibrary(source.mimeType)
-                  ? gt("Share", { $context: "verb, opens the system share sheet" })
-                  : gt("Save or share"),
+                  ? gt({ context: "verb, opens the system share sheet" })`Share`
+                  : gt`Save or share`,
             run: share,
             disabled: busy !== null || !canReadMedia,
           },

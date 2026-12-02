@@ -15,6 +15,11 @@ export function isNetworkPath(value: string): boolean {
   return /^[\\/]{2}/.test(value);
 }
 
+/** A `\\wsl.localhost\<distro>` or `\\wsl$\<distro>` share: a WSL distro's files seen from Windows over 9P. */
+export function isWslSharePath(value: string): boolean {
+  return /^[\\/]{2}(?:[?.][\\/]UNC[\\/])?wsl(?:\.localhost|\$)[\\/]/i.test(value.trim());
+}
+
 export function isWindowsAbsolutePath(value: string): boolean {
   return isUncPath(value) || isWindowsDrivePath(value);
 }
@@ -67,7 +72,7 @@ const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/;
 const LATIN_FOLDS: Record<string, string> = {
   Ŀ: "L",
   ŀ: "l",
-  ŉ: "'n",
+  ŉ: "n",
   Đ: "D",
   đ: "d",
   Ð: "D",
@@ -122,10 +127,21 @@ export function stripSlashPrefixedWindowsDrive(path: string): string {
 }
 
 export function fileBasename(path: string): string {
-  const trimmed = path.replace(/[/\\]+$/, "");
+  const isPosix =
+    path.startsWith("/") &&
+    !isNetworkPath(path) &&
+    !SLASH_PREFIXED_WINDOWS_DRIVE_PATTERN.test(path);
+  const trimmed = path.replace(isPosix ? /\/+$/ : /[/\\]+$/, "");
   if (trimmed.length === 0) return path;
-  const separatorIndex = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  const separatorIndex = isPosix
+    ? trimmed.lastIndexOf("/")
+    : Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
   return separatorIndex >= 0 ? trimmed.slice(separatorIndex + 1) : trimmed;
+}
+
+/** A path's last segment composed to NFC for display: macOS stores many names in NFD. */
+export function fileDisplayName(path: string): string {
+  return fileBasename(path).normalize("NFC");
 }
 
 export function workspaceRelativeFilePath(
@@ -148,7 +164,7 @@ export function workspaceRelativeFilePath(
   const rootForCompare = caseInsensitive ? normalizedRoot.toLowerCase() : normalizedRoot;
   if (pathForCompare.replace(/\/+$/, "") === rootForCompare) return ".";
   if (!pathForCompare.startsWith(`${rootForCompare}/`)) return null;
-  const relativePath = normalizedPath.slice(normalizedRoot.length + 1);
+  const relativePath = normalizedPath.slice(normalizedRoot.length + 1).replace(/^\/+/, "");
   // `/repo/../x` starts with the root but escapes it; the server rejects that as a workspace path.
   let depth = 0;
   for (const segment of relativePath.split("/")) {
@@ -169,8 +185,12 @@ export function isHostPath(value: string): boolean {
 }
 
 // Finder and Explorer copy a path ready for a shell: `'/a b'`, `/a\'s\ b`, or `"C:\a b"`.
-const QUOTED_PATH_AT_END = /(?:'((?:[^']|'\\'')+)'|"([^"]+)")\s*$/;
+// Explorer's `"C:\"` ends in a backslash, so Windows paths are matched before shell escapes are.
+const QUOTED_PATH_AT_END =
+  /(?:'((?:[^']|'\\'')+)'|"([a-zA-Z]:[^"]*|\\\\[^"]*)"|"((?:[^"\\]|\\[\s\S])+)")\s*$/;
 const SHELL_ESCAPE = /\\([\s'"\\()[\]{}<>|&;$`!*?#~^=])/g;
+// Inside POSIX double quotes a backslash only escapes these; `"\q"` keeps its backslash.
+const DOUBLE_QUOTED_ESCAPE = /\\(["\\$`])/g;
 
 // Folder browsers only navigate `~/` home paths, so a pasted `~\` path is not a replacement.
 function isPastedFolderPath(value: string): boolean {
@@ -190,7 +210,11 @@ export function resolvePastedPath(previous: string, next: string): string {
   const match = QUOTED_PATH_AT_END.exec(next);
   // Text before the quote that wasn't in the box is a search, not a folder to paste after.
   if (match && previous.startsWith(next.slice(0, match.index).trimEnd())) {
-    const quoted = match[1]?.replaceAll("'\\''", "'") ?? match[2] ?? "";
+    const quoted =
+      match[1]?.replaceAll("'\\''", "'") ??
+      match[2] ??
+      match[3]?.replace(DOUBLE_QUOTED_ESCAPE, "$1") ??
+      "";
     if (isPastedFolderPath(quoted)) return quoted;
   }
 
@@ -204,8 +228,7 @@ export function resolvePastedPath(previous: string, next: string): string {
 
 export function resolveWorkspaceFilePath(path: string, workspaceRoot: string): string {
   if (isAbsolutePath(path) || path.startsWith("~/") || path.startsWith("~\\")) return path;
-  const base = workspaceRoot.replace(/[/\\]+$/, "");
-  return isWindowsAbsolutePath(workspaceRoot)
-    ? `${base}\\${path.replaceAll("/", "\\")}`
-    : `${base}/${path}`;
+  const isWindows = isWindowsAbsolutePath(workspaceRoot);
+  const base = workspaceRoot.replace(isWindows ? /[/\\]+$/ : /\/+$/, "");
+  return isWindows ? `${base}\\${path.replaceAll("/", "\\")}` : `${base}/${path}`;
 }

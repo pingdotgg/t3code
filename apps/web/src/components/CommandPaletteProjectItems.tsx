@@ -110,7 +110,7 @@ function ProjectLocationDescription(props: {
   const gt = useGT();
   const location: CommandPaletteProjectLocation = props.location ?? {
     kind: "remote",
-    label: gt("Remote", { $context: "machine location" }),
+    label: gt({ context: "machine location" })`Remote`,
     machine: "server",
   };
   return (

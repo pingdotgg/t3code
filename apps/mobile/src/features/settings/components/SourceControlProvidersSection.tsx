@@ -18,7 +18,8 @@ import * as Schema from "effect/Schema";
 import { useNavigation } from "@react-navigation/native";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
-import { Linking, Platform, View } from "react-native";
+import { Platform, View } from "react-native";
+import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
 
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Button } from "../../../components/ui/Button";
@@ -52,35 +53,26 @@ export function sourceControlProviderSummary(
 ): string {
   const installHint = sourceControlInstallHintText(item.installHint, resolve);
   if (item.status !== "available")
-    return resolve(msg("Not available on this server: {hint}", { hint: installHint }));
+    return resolve(msg`Not available on this server: ${{ hint: installHint }}`);
   const { auth } = item;
   const detail = Option.getOrNull(auth.detail);
   if (auth.status === "authenticated") {
     const account = Option.getOrNull(auth.account);
-    if (account && detail)
-      return resolve(msg("Authenticated as {account} · {detail}", { account, detail }));
-    if (account) return resolve(msg("Authenticated as {account}", { account }));
-    if (detail) return resolve(msg("Authenticated · {detail}", { detail }));
+    if (account && detail) return resolve(msg`Authenticated as ${{ account }} · ${{ detail }}`);
+    if (account) return resolve(msg`Authenticated as ${{ account }}`);
+    if (detail) return resolve(msg`Authenticated · ${{ detail }}`);
     return resolve(msg("Authenticated"));
   }
   if (auth.status === "unauthenticated") {
-    if (!item.executable) return resolve(msg("Available. {hint}", { hint: installHint }));
+    if (!item.executable) return resolve(msg`Available. ${{ hint: installHint }}`);
     if (auth.accounts?.some((entry) => entry.authenticated))
-      return (
-        detail ?? resolve(msg("Every {provider} host is turned off.", { provider: item.label }))
-      );
+      return detail ?? resolve(msg`Every ${{ provider: item.label }} host is turned off.`);
     return resolve(
-      msg(
-        "Not authenticated on this server. Sign in with the {tool} tool on the server host, or save a token here.",
-        { tool: item.executable },
-      ),
+      msg`Not authenticated on this server. Sign in with the ${{ tool: item.executable }} tool on the server host, or save a token here.`,
     );
   }
   return resolve(
-    msg("Could not verify {provider}. {detail}", {
-      provider: item.label,
-      detail: detail ?? installHint,
-    }),
+    msg`Could not verify ${{ provider: item.label }}. ${{ detail: detail ?? installHint }}`,
   );
 }
 
@@ -101,8 +93,8 @@ export function SourceControlProvidersSection(props: {
           environment={environment}
           title={
             props.environments.length > 1
-              ? gt("Source control providers · {environment}", { environment: environment.label })
-              : gt("Source control providers")
+              ? gt`Source control providers · ${{ environment: environment.label }}`
+              : gt`Source control providers`
           }
           disabled={!props.canWrite(environment.environmentId)}
         />
@@ -135,7 +127,7 @@ function EnvironmentProviders(props: {
     return discovery.error ? (
       <SettingsSection title={props.title} footer={discovery.error}>
         <View className="p-4">
-          <Button label={gt("Scan again")} tone="secondary" onPress={discovery.refresh} />
+          <Button label={gt`Scan again`} tone="secondary" onPress={discovery.refresh} />
         </View>
       </SettingsSection>
     ) : null;
@@ -169,9 +161,7 @@ function EnvironmentProviders(props: {
                 }
               : {})}
             toggle={{
-              accessibilityLabel: gt("Offer {provider} when adding or publishing a project", {
-                provider: item.label,
-              }),
+              accessibilityLabel: gt`Offer ${{ provider: item.label }} when adding or publishing a project`,
               value: isSourceControlProviderOffered(offered, item.kind),
               disabled,
               onValueChange: (value) =>
@@ -200,7 +190,7 @@ export function SourceControlTokenForm(props: {
   // Translates the GitHub definition's English `tokenAccess`, as the web settings do.
   const tokenAccess =
     definition.kind === "github"
-      ? gt("read and write access to pull requests and contents")
+      ? gt`read and write access to pull requests and contents`
       : credentials.tokenAccess;
   const { tokens } = readHostCredentialSettings(
     props.environment.serverConfig.settings,
@@ -245,19 +235,10 @@ export function SourceControlTokenForm(props: {
   return (
     <View className="gap-3 p-4">
       <Text className="text-xs leading-relaxed text-foreground-muted">
-        {gt(
-          "A token saved here is used before {envVar} and the {cliName} login, so {provider} works without the {cliLabel}. Give it {access}.",
-          {
-            envVar: credentials.tokenEnvVar,
-            cliName: credentials.cliName,
-            provider: definition.label,
-            cliLabel: credentials.cliLabel,
-            access: tokenAccess,
-          },
-        )}
+        {gt`A token saved here is used before ${{ envVar: credentials.tokenEnvVar }} and the ${{ cliName: credentials.cliName }} login, so ${{ provider: definition.label }} works without the ${{ cliLabel: credentials.cliLabel }}. Give it ${{ access: tokenAccess }}.`}
       </Text>
       <ConnectionFormField
-        label={gt("Host", { $context: "source control host name field" })}
+        label={gt({ context: "source control host name field" })`Host`}
         autoCapitalize="none"
         autoCorrect={false}
         keyboardType="url"
@@ -267,11 +248,11 @@ export function SourceControlTokenForm(props: {
         onChangeText={setHost}
       />
       <SecretTextInput
-        accessibilityLabel={gt("{provider} token", { provider: definition.label })}
+        accessibilityLabel={gt`${{ provider: definition.label }} token`}
         placeholder={
           saved
-            ? gt("Saved. Enter a new token to replace it")
-            : gt("Token", { $context: "access token field" })
+            ? gt`Saved. Enter a new token to replace it`
+            : gt({ context: "access token field" })`Token`
         }
         value={draft}
         onChangeText={setDraft}
@@ -282,11 +263,8 @@ export function SourceControlTokenForm(props: {
       />
       <Text className="text-xs text-foreground-muted">
         {savedHosts.length === 0
-          ? gt("No token saved; the server uses {envVar} or the {cliName} login.", {
-              envVar: credentials.tokenEnvVar,
-              cliName: credentials.cliName,
-            })
-          : gt("Saved for {hosts}.", { hosts: savedHosts.join(", ") })}
+          ? gt`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }} or the ${{ cliName: credentials.cliName }} login.`
+          : gt`Saved for ${{ hosts: savedHosts.join(", ") }}.`}
       </Text>
       {failure ? (
         <Text selectable className="text-xs text-danger-foreground">
@@ -296,19 +274,20 @@ export function SourceControlTokenForm(props: {
       <View className="flex-row flex-wrap justify-end gap-2">
         {target || defaultHost ? (
           <Button
-            label={gt("Create a token")}
+            label={gt`Create a token`}
             tone="text"
             size="compact"
             onPress={() =>
-              void Linking.openURL(credentials.newTokenUrl(target || defaultHost)).catch(
-                () => undefined,
+              void tryOpenExternalUrl(
+                credentials.newTokenUrl(target || defaultHost),
+                "provider-auth",
               )
             }
           />
         ) : null}
         {saved ? (
           <Button
-            label={gt("Remove", { $context: "verb, removes a saved token" })}
+            label={gt({ context: "verb, removes a saved token" })`Remove`}
             tone="secondary"
             size="compact"
             disabled={locked}
@@ -316,7 +295,7 @@ export function SourceControlTokenForm(props: {
           />
         ) : null}
         <Button
-          label={gt("Save")}
+          label={gt`Save`}
           tone="primary"
           size="compact"
           loading={saving}
@@ -412,7 +391,7 @@ export function SourceControlHostFieldsForm(props: {
               <SecretTextInput
                 accessibilityLabel={field.label}
                 placeholder={
-                  isSet(field.key) ? gt("Saved. Enter a new value to replace it") : field.label
+                  isSet(field.key) ? gt`Saved. Enter a new value to replace it` : field.label
                 }
                 value={drafts[field.key] ?? ""}
                 onChangeText={(value) => setDrafts({ ...drafts, [field.key]: value })}
@@ -449,7 +428,7 @@ export function SourceControlHostFieldsForm(props: {
       <View className="flex-row flex-wrap justify-end gap-2">
         {fields.some((field) => isSet(field.key)) ? (
           <Button
-            label={gt("Remove", { $context: "verb, removes saved credentials" })}
+            label={gt({ context: "verb, removes saved credentials" })`Remove`}
             tone="secondary"
             size="compact"
             disabled={locked}
@@ -457,7 +436,7 @@ export function SourceControlHostFieldsForm(props: {
           />
         ) : null}
         <Button
-          label={gt("Save")}
+          label={gt`Save`}
           tone="primary"
           size="compact"
           loading={saving}

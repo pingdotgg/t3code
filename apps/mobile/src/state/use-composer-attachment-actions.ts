@@ -45,12 +45,16 @@ export function useComposerAttachmentActions(props: {
       );
       return 0;
     }
-    return appendComposerDraftAttachments(key, attachments, { appendReference: true, insertion });
+    return appendComposerDraftAttachments(key, attachments, {
+      appendReference: true,
+      skipImageReferencesWithoutText: true,
+      insertion,
+    });
   };
   // A picker may finish after its draft was discarded or the composer moved off it.
-  const withDraftOperation = async (key: string, work: (signal: AbortSignal) => Promise<void>) => {
+  const withDraftOperation = async <T>(key: string, work: (signal: AbortSignal) => Promise<T>) => {
     const operation = startComposerDraftOperation(key);
-    await work(operation.signal).finally(operation.finish);
+    return work(operation.signal).finally(operation.finish);
   };
   const report = (title: string, error: string | null | undefined, rejected: number) => {
     const problems = [
@@ -58,9 +62,7 @@ export function useComposerAttachmentActions(props: {
       ...(rejected
         ? [
             m(
-              msg("You can attach up to {max} attachments per message.", {
-                max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-              }),
+              msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments per message.`,
             ),
           ]
         : []),
@@ -109,21 +111,23 @@ export function useComposerAttachmentActions(props: {
   };
   const onNativePasteImages = async (uris: ReadonlyArray<string>) => {
     const key = props.draftKey;
-    if (!key || props.locked || !uris.length) return;
+    if (!key || props.locked || !uris.length) return false;
     const insertion = captureComposerDraftInsertion(key);
-    await withDraftOperation(key, async (signal) => {
+    return withDraftOperation(key, async (signal) => {
       try {
         const result = await convertPastedImagesToAttachments({ uris });
-        report(
-          m(msg("Could not paste images")),
-          result.error,
-          await append(key, signal, result.attachments, insertion),
-        );
+        const rejected = await append(key, signal, result.attachments, insertion);
+        report(m(msg("Could not paste images")), result.error, rejected);
+        if (signal.aborted) return false;
+        if (result.error) return false;
+        if (rejected > 0) return false;
+        return result.attachments.length > 0;
       } catch (error) {
         Dialog.alert(
           m(msg("Could not paste images")),
           errorDisplayMessage(error, m) ?? m(msg("Try again.")),
         );
+        return false;
       }
     });
   };
