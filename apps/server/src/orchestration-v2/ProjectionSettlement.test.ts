@@ -733,3 +733,78 @@ it.effect("sql: a provider-native subagent with no run settles once its task end
     assert.deepEqual(new Set(yield* ids()), new Set([parent, child]));
   }).pipe(Effect.provide(layerSql)),
 );
+
+it.effect("sql: a subagent stopped by a usage limit stays open for its auto-resume", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const parent = yield* createThread("limit-parent");
+    const child = yield* createThread("limit-child", {
+      lineage: { parentThreadId: parent, relationshipToParent: "subagent", rootThreadId: parent },
+    });
+    const runId = yield* createRun(child, "failed");
+    yield* store.apply({
+      id: EventId.make("event:settlement:limit-child:error"),
+      type: "turn-item.updated",
+      threadId: child,
+      occurredAt: old,
+      payload: {
+        id: TurnItemId.make("item:settlement:limit-child:error"),
+        threadId: child,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "failed",
+        title: "Usage limit reached",
+        startedAt: old,
+        completedAt: old,
+        updatedAt: old,
+        type: "error",
+        failure: {
+          class: "usage_limit",
+          message: "Plan limit reached.",
+          resetAt: "2099-01-01T00:00:00.000Z",
+          code: "usageLimitExceeded",
+          retryable: null,
+        },
+      },
+    });
+    const taskId = NodeId.make("node:limit-task");
+    yield* store.apply({
+      id: EventId.make("event:settlement:limit-task:delivered"),
+      type: "subagent.updated",
+      threadId: parent,
+      nodeId: taskId,
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId,
+      occurredAt: now,
+      payload: {
+        id: taskId,
+        threadId: parent,
+        runId: null,
+        parentNodeId: NodeId.make("node:limit-parent"),
+        origin: "app_owned",
+        createdBy: "agent",
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId,
+        providerThreadId: null,
+        childThreadId: child,
+        nativeTaskRef: null,
+        prompt: "Build the feature",
+        title: null,
+        model: null,
+        completionDelivery: { state: "delivered", observedByRunId: null },
+        status: "failed",
+        result: null,
+        startedAt: old,
+        completedAt: old,
+        updatedAt: now,
+      },
+    });
+    const ids = (yield* store.getSettlementCandidates()).map((row) => row.id);
+    assert.deepEqual(ids, [parent]);
+  }).pipe(Effect.provide(layerSql)),
+);
