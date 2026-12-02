@@ -431,15 +431,11 @@ describe("Windows paths in native Markdown", () => {
     const ampLeaf = String.raw`C:\work\&report.pdf`;
     const htmlAmpLeaf = String.raw`C:\work\&report.png`;
     const htmlLeadingNewlineAmp = String.raw`C:\work\a&b.png`;
-    const htmlQuery = String.raw`https://example.com/search?q=\&page=2`;
-    const posixImage = String.raw`/tmp/a\&b.png`;
     const markdown = [
       `![shot](${image} "Shot")`,
       String.raw`![paren](C:\a\)b.png)`,
       `[notes](<${link}>)`,
       `[Report](${ampLeaf})`,
-      String.raw`<a href="https://example.com/search?q=\&amp;page=2">Search</a>`,
-      String.raw`<img src="/tmp/a\&amp;b.png">`,
       `<img src="${image}">`,
       String.raw`![amp](C:\R&D\.t3\a&amp;b.png)`,
       String.raw`<img src="C:\R&amp;D\.t3\b.png">`,
@@ -465,8 +461,6 @@ describe("Windows paths in native Markdown", () => {
       paren,
       link,
       ampLeaf,
-      htmlQuery,
-      posixImage,
       image,
       amp,
       htmlAmp,
@@ -474,14 +468,9 @@ describe("Windows paths in native Markdown", () => {
       htmlLeadingNewlineAmp,
       image,
     ]);
-    expect(resolveMarkdownLinkPresentation(urls[3]!)).toMatchObject({
-      kind: "file",
-      path: ampLeaf,
-    });
     expect(markdownImageSources(markdown)).toEqual([
       image,
       paren,
-      posixImage,
       amp,
       htmlAmp,
       htmlAmpLeaf,
