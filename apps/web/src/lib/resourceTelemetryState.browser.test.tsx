@@ -174,6 +174,7 @@ function setup({ retryFails = false, holdRetry = false } = {}) {
   return {
     registry,
     snapshot,
+    history,
     historyQueries,
     historyReads,
     releaseRetry,
@@ -189,12 +190,24 @@ describe("resource monitor retry", () => {
         <ResourceTelemetryDiagnostics environmentId={environmentId} />
       </RegistryContext.Provider>,
     );
-    await expect.element(screen.getByText(startError, { exact: true })).toBeVisible();
+    await expect
+      .element(
+        screen
+          .getByRole("region", { name: "Resource monitor" })
+          .getByText(startError, { exact: true }),
+      )
+      .toBeVisible();
     await expect.element(screen.getByText(historyError, { exact: true })).toBeVisible();
 
     await screen.getByRole("button", { name: "Retry monitor" }).click();
 
-    await expect.element(screen.getByText(startError, { exact: true })).not.toBeInTheDocument();
+    await expect
+      .element(
+        screen
+          .getByRole("region", { name: "Resource monitor" })
+          .getByText(startError, { exact: true }),
+      )
+      .not.toBeInTheDocument();
     await expect.element(screen.getByText(historyError, { exact: true })).not.toBeInTheDocument();
     await expect.element(screen.getByText("Native healthy", { exact: true })).toBeVisible();
     await expect
@@ -231,7 +244,13 @@ describe("resource monitor retry", () => {
         expect(fixture.registry.get(fixture.historyQueries(selectedKey))._tag).toBe("Failure");
         expect(fixture.historyReads).not.toHaveBeenCalled();
       } else {
-        await expect.element(screen.getByText(startError, { exact: true })).not.toBeInTheDocument();
+        await expect
+          .element(
+            screen
+              .getByRole("region", { name: "Resource monitor" })
+              .getByText(startError, { exact: true }),
+          )
+          .not.toBeInTheDocument();
         await expect
           .element(screen.getByText(historyError, { exact: true }))
           .not.toBeInTheDocument();
@@ -256,14 +275,26 @@ describe("resource monitor retry", () => {
         <ResourceTelemetryDiagnostics environmentId={environmentId} />
       </RegistryContext.Provider>,
     );
-    await expect.element(screen.getByText(startError, { exact: true })).toBeVisible();
+    await expect
+      .element(
+        screen
+          .getByRole("region", { name: "Resource monitor" })
+          .getByText(startError, { exact: true }),
+      )
+      .toBeVisible();
     await expect.element(screen.getByText(historyError, { exact: true })).toBeVisible();
 
     await screen.getByRole("button", { name: "Retry monitor" }).click();
 
     await expect.element(screen.getByRole("button", { name: "Retry monitor" })).toBeEnabled();
     expect(monitor.retry).toHaveBeenCalledExactlyOnceWith({ environmentId, input: {} });
-    await expect.element(screen.getByText(startError, { exact: true })).toBeVisible();
+    await expect
+      .element(
+        screen
+          .getByRole("region", { name: "Resource monitor" })
+          .getByText(startError, { exact: true }),
+      )
+      .toBeVisible();
     await expect.element(screen.getByText(historyError, { exact: true })).toBeVisible();
   });
 
@@ -305,7 +336,13 @@ describe("resource monitor retry", () => {
         <ResourceTelemetryDiagnostics environmentId={environmentId} />
       </RegistryContext.Provider>,
     );
-    await expect.element(screen.getByText(startError, { exact: true })).toBeVisible();
+    await expect
+      .element(
+        screen
+          .getByRole("region", { name: "Resource monitor" })
+          .getByText(startError, { exact: true }),
+      )
+      .toBeVisible();
     await expect
       .element(screen.getByRole("button", { name: "Refresh resource telemetry" }))
       .toBeEnabled();
@@ -369,4 +406,156 @@ it("shows process counts, I/O totals and the process scan in German", async () =
   await expect.element(screen.getByText("512 B beobachtet", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("300 B beobachtet", { exact: true })).toBeVisible();
   await expect.element(screen.getByText("12/40 gespeichert", { exact: true })).toBeVisible();
+});
+
+describe("loading states", () => {
+  const historyEmpty = "No retained process samples in this window.";
+  const attributionEmpty = "No instrumented application I/O has been recorded yet.";
+
+  function liveAtoms(fixture: ReturnType<typeof setup>) {
+    const telemetry = Atom.make<AsyncResult.AsyncResult<ResourceTelemetrySnapshot, MonitorError>>(
+      AsyncResult.initial(true),
+    ).pipe(Atom.keepAlive);
+    const history = Atom.make<AsyncResult.AsyncResult<ResourceTelemetryHistory, MonitorError>>(
+      AsyncResult.initial(true),
+    ).pipe(Atom.keepAlive);
+    monitor.telemetry.mockImplementation(() => telemetry);
+    monitor.history.mockImplementation(() => history);
+    return { telemetry, history, registry: fixture.registry };
+  }
+
+  const skeletonsIn = (section: string) =>
+    document.querySelectorAll(`section[aria-label="${section}"] [data-slot="skeleton"]`).length;
+
+  it("shows placeholders instead of empty copy until history and telemetry settle empty", async () => {
+    using fixture = setup();
+    const atoms = liveAtoms(fixture);
+    await using screen = await render(
+      <RegistryContext.Provider value={fixture.registry}>
+        <ResourceTelemetryDiagnostics environmentId={environmentId} />
+      </RegistryContext.Provider>,
+    );
+    await expect
+      .element(screen.getByRole("button", { name: "Refresh resource telemetry" }))
+      .toBeDisabled();
+    expect(skeletonsIn("Resource timeline")).toBeGreaterThan(0);
+    expect(skeletonsIn("Live process tree")).toBeGreaterThan(0);
+    expect(skeletonsIn("Instrumented application I/O")).toBeGreaterThan(0);
+    await expect.element(screen.getByText(historyEmpty)).not.toBeInTheDocument();
+    await expect.element(screen.getByText(attributionEmpty)).not.toBeInTheDocument();
+
+    await act(() => {
+      atoms.registry.set(atoms.history, AsyncResult.success(fixture.history));
+      atoms.registry.set(atoms.telemetry, AsyncResult.success(fixture.snapshot));
+    });
+
+    await expect.element(screen.getByText(historyEmpty)).toBeVisible();
+    await expect.element(screen.getByText(attributionEmpty)).toBeVisible();
+    expect(skeletonsIn("Resource timeline")).toBe(0);
+    expect(skeletonsIn("Live process tree")).toBe(0);
+    expect(skeletonsIn("Instrumented application I/O")).toBe(0);
+  });
+
+  it("keeps loaded rows visible while history and telemetry refresh", async () => {
+    using fixture = setup();
+    const atoms = liveAtoms(fixture);
+    const readAt = fixture.snapshot.readAt;
+    const history: ResourceTelemetryHistory = {
+      ...fixture.history,
+      topProcesses: [
+        {
+          identity: { pid: 42, startTimeMs: 1 },
+          ppid: 1,
+          depth: 0,
+          name: "history-process",
+          command: "history-process",
+          category: "server",
+          firstSeenAt: readAt,
+          lastSeenAt: readAt,
+          currentCpuPercent: 0,
+          avgCpuPercent: 0,
+          maxCpuPercent: 0,
+          cpuTimeMs: 0,
+          currentRssBytes: 0,
+          peakRssBytes: 0,
+          ioReadBytes: 0,
+          ioWriteBytes: 0,
+          ioSemantics: "storage",
+          sampleCount: 1,
+        },
+      ],
+    };
+    const snapshot: ResourceTelemetrySnapshot = {
+      ...fixture.snapshot,
+      attribution: {
+        readAt,
+        entries: [
+          {
+            component: "server-trace",
+            operation: "append",
+            logicalReadBytes: 0,
+            logicalWriteBytes: 10,
+            count: 1,
+            durationMs: 1,
+          },
+        ],
+      },
+    };
+    await act(() => {
+      atoms.registry.set(atoms.history, AsyncResult.success(history));
+      atoms.registry.set(atoms.telemetry, AsyncResult.success(snapshot));
+    });
+    await using screen = await render(
+      <RegistryContext.Provider value={fixture.registry}>
+        <ResourceTelemetryDiagnostics environmentId={environmentId} />
+      </RegistryContext.Provider>,
+    );
+    await expect.element(screen.getByText("history-process")).toBeVisible();
+    await expect.element(screen.getByText("server-trace")).toBeVisible();
+
+    await act(() => {
+      atoms.registry.set(atoms.history, AsyncResult.waiting(AsyncResult.success(history)));
+      atoms.registry.set(atoms.telemetry, AsyncResult.waiting(AsyncResult.success(snapshot)));
+    });
+
+    await expect
+      .element(screen.getByRole("button", { name: "Refresh resource history" }))
+      .toBeDisabled();
+    await expect.element(screen.getByText("history-process")).toBeVisible();
+    await expect.element(screen.getByText("server-trace")).toBeVisible();
+    expect(skeletonsIn("Resource timeline")).toBe(0);
+    expect(skeletonsIn("Instrumented application I/O")).toBe(0);
+  });
+
+  it("shows the errors instead of empty copy when the first reads fail", async () => {
+    using fixture = setup();
+    await using screen = await render(
+      <RegistryContext.Provider value={fixture.registry}>
+        <ResourceTelemetryDiagnostics environmentId={environmentId} />
+      </RegistryContext.Provider>,
+    );
+    await expect.element(screen.getByText(historyError, { exact: true })).toBeVisible();
+    await expect
+      .element(
+        screen
+          .getByRole("region", { name: "Live process tree" })
+          .getByText(startError, { exact: true }),
+      )
+      .toBeVisible();
+    await expect
+      .element(
+        screen
+          .getByRole("region", { name: "Instrumented application I/O" })
+          .getByText(startError, { exact: true }),
+      )
+      .toBeVisible();
+    await expect.element(screen.getByText(historyEmpty)).not.toBeInTheDocument();
+    await expect.element(screen.getByText(attributionEmpty)).not.toBeInTheDocument();
+    await expect
+      .element(screen.getByText("Waiting for the native process monitor."))
+      .not.toBeInTheDocument();
+    expect(skeletonsIn("Resource timeline")).toBe(0);
+    expect(skeletonsIn("Live process tree")).toBe(0);
+    expect(skeletonsIn("Instrumented application I/O")).toBe(0);
+  });
 });
