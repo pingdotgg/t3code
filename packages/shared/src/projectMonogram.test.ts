@@ -54,6 +54,16 @@ describe("projectMonogram", () => {
     expect(projectMonogram("\u1B05\u1B44")).toBe("\u1B05\u1B44\u1B05\u1B44");
   });
 
+  it("keeps Javanese stacked initials intact", () => {
+    expect(projectMonogram("ꦏ꧀ꦱ Alpha")).toBe("ꦏ꧀ꦱA");
+    expect(projectMonogram("ꦏ꧀ꦱ")).toBe("ꦏ꧀ꦱ");
+    expect(projectMonogram("ꦏ꧀")).toBe("ꦏ꧀ꦏ꧀");
+  });
+
+  it("does not join a Javanese independent vowel after a pangkon", () => {
+    expect(projectMonogram("ꦏ꧀ꦄ Alpha")).toBe("ꦏ꧀A");
+  });
+
   it("keeps Khmer subscript consonants in the first cluster", () => {
     expect(projectMonogram("ខ្មែរ")).toBe("ខ្មែរ");
     expect(projectMonogram("ថ្មី")).toBe("ថ្មី");
