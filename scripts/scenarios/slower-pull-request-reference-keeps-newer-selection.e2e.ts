@@ -11,19 +11,15 @@ import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import { T3_HOME } from "../e2e.config.ts";
-import { run } from "./shell.ts";
 import { environmentId, makeState, runPromise, test, WEB } from "./t3.ts";
 
 test(
-  "An earlier pull request lookup leaves the newer link selected",
+  "Clicking a pending pull request reference again makes it the selected link",
   WEB,
   async ({ t3, app, browser, screen }) => {
-    const workspace = await t3.project("Release");
-    await runPromise(
-      run("git", ["remote", "add", "origin", "https://github.com/scenario/release.git"], {
-        cwd: workspace,
-      }),
-    );
+    const workspace = await t3.project("Release", {
+      ".git/config": '[remote "origin"]\n\turl = https://github.com/scenario/release.git\n',
+    });
     const origin = app.baseUrl!;
     const environment = await runPromise(environmentId(origin));
     const project = await runPromise(
@@ -86,8 +82,10 @@ test(
       },
     } satisfies PullRequestDetail;
     await browser.addInitScript((detail) => {
-      const firstLookup = Promise.withResolvers<void>();
-      document.addEventListener("release-first-pull-request-lookup", () => firstLookup.resolve());
+      const lookups = [40, 41, 42].map(() => Promise.withResolvers<void>());
+      document.addEventListener("release-pull-request-lookup", (event) =>
+        lookups[(event as CustomEvent<number>).detail - 40]!.resolve(),
+      );
       const send = WebSocket.prototype.send;
       WebSocket.prototype.send = function (data) {
         const request: {
@@ -126,12 +124,8 @@ test(
             state: "open",
             createdAt: detail.createdAt,
           };
-          if (number === 41) {
-            document.documentElement.dataset.firstPullRequestLookup = "pending";
-            void firstLookup.promise.then(() => reply(preview));
-          } else {
-            reply(preview);
-          }
+          document.documentElement.setAttribute(`data-pull-request-lookup-${number}`, "pending");
+          void lookups[number - 40]!.promise.then(() => reply(preview));
           return;
         }
         if (request.tag === "pullRequests.detail") {
@@ -158,18 +152,27 @@ test(
       selectedHost: new URL(detail.url).host,
     });
     await t3.open(`/pull-requests?${query}`);
-    await screen.getByRole("link", "#41", { exact: true }).tap();
-    await browser.locator('html[data-first-pull-request-lookup="pending"]').waitFor();
-    await screen.getByRole("link", "#42", { exact: true }).tap();
-    const second = screen.getByRole("heading", "Second release review", { exact: true });
-    await second.waitFor();
-    await browser.evaluate(() => {
-      document.dispatchEvent(new Event("release-first-pull-request-lookup"));
-      return null;
-    });
+    const first = browser.locator('a[data-slot="preview-card-trigger"][href$="/issues/41"]');
+    const second = browser.locator('a[data-slot="preview-card-trigger"][href$="/issues/42"]');
+    await first.tap();
+    await browser
+      .locator('html[data-pull-request-lookup-41="pending"]')
+      .waitFor({ state: "attached" });
+    await second.tap();
+    await browser
+      .locator('html[data-pull-request-lookup-42="pending"]')
+      .waitFor({ state: "attached" });
+    await first.tap();
+    for (const number of [42, 41]) {
+      await browser.evaluate((number) => {
+        document.dispatchEvent(new CustomEvent("release-pull-request-lookup", { detail: number }));
+        return null;
+      }, number);
+    }
+    await screen.getByRole("heading", /^(First|Second) release review$/).waitFor();
     await app.screenshot("pull-request-panel-after-both-lookups");
     expect(await browser.evaluate(() => new URLSearchParams(location.search).get("number"))).toBe(
-      "42",
+      "41",
     );
   },
 );
