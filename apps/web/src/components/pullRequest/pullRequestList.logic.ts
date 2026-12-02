@@ -23,6 +23,7 @@ import type {
 
 import { isStalePullRequestReply } from "@t3tools/client-runtime/pull-request-reply";
 import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
+import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import type { PullRequestListSort } from "./pullRequestListPreferences";
 
 export interface EnvironmentPullRequestEntry extends PullRequestListEntry {
@@ -289,11 +290,12 @@ function isAuthoredByViewer(entry: ScopedEntry, viewers: PullRequestViewers): bo
 }
 
 export function matchesPullRequestQuery(entry: PullRequestListEntry, query: string): boolean {
-  const normalizedQuery = query.trim().toLowerCase();
+  const normalizedQuery = foldPullRequestCompletionSearch(query.trim());
   if (normalizedQuery.length === 0) return true;
-  return `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.author?.login ?? ""}`
-    .toLowerCase()
-    .includes(normalizedQuery);
+  const haystack = foldPullRequestCompletionSearch(
+    `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.author?.login ?? ""}`,
+  );
+  return normalizedQuery.split(/\s+/u).every((term) => haystack.includes(term));
 }
 
 export function filterPullRequestsByInvolvement<Entry extends ScopedEntry>(
@@ -752,19 +754,19 @@ export function resolveSelectedEnvironmentId<Id extends string>(
 
 /** Host search also matches bodies and commits absent from visible row fields. */
 export function scorePullRequestMatch(entry: PullRequestListEntry, query: string): number {
-  const needle = query.trim().toLowerCase();
+  const needle = foldPullRequestCompletionSearch(query.trim());
   if (needle.length === 0) return 0;
   const number = needle.replace(/^#/u, "");
   if (String(entry.number) === number) return 100;
 
-  const title = entry.title.toLowerCase();
+  const title = foldPullRequestCompletionSearch(entry.title);
   const terms = needle.split(/\s+/u).filter((term) => term.length > 0);
   if (title === needle) return 90;
   if (title.includes(needle)) return 80;
   if (terms.length > 1 && terms.every((term) => title.includes(term))) return 70;
-  if (entry.headBranch.toLowerCase().includes(needle)) return 60;
-  if ((entry.author?.login ?? "").toLowerCase().includes(needle)) return 50;
-  if (entry.repository.toLowerCase().includes(needle)) return 40;
+  if (foldPullRequestCompletionSearch(entry.headBranch).includes(needle)) return 60;
+  if (foldPullRequestCompletionSearch(entry.author?.login ?? "").includes(needle)) return 50;
+  if (foldPullRequestCompletionSearch(entry.repository).includes(needle)) return 40;
   if (terms.some((term) => title.includes(term))) return 30;
   return 10;
 }
