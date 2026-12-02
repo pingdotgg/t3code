@@ -52,7 +52,6 @@ import {
   useComposerDraft,
   useComposerDraftResetGeneration,
 } from "../../state/use-composer-drafts";
-import { keptQueuedEditAttachments, type QueuedRunEdit } from "../../state/queued-run-edit";
 import type { ComposerDocumentAttachment } from "../../lib/composerContext";
 import { useProject, useProjects, useVisibleThreadShells } from "../../state/entities";
 import { useMentionableEnvironments } from "../../state/environments";
@@ -110,7 +109,6 @@ import {
 import { useSubmitAfterNativeImages } from "./useSubmitAfterNativeImages";
 import { ComposerCommandPopover } from "./ComposerCommandPopover";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
-import { ComposerQueuedEditAttachments } from "./ComposerQueuedEdit";
 import { useComposerCommandMenu } from "./use-composer-command-menu";
 import type { ComposerEnvironmentCandidate } from "@t3tools/client-runtime/composerThreadItems";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
@@ -170,11 +168,6 @@ export interface ThreadComposerProps {
   readonly sendBlockedReason?: string | null;
   readonly interactionLocked?: boolean;
   readonly draftKey?: string;
-  readonly queuedEdit?: {
-    readonly edit: QueuedRunEdit;
-    readonly saving: boolean;
-    readonly onRemoveExistingAttachment: (attachmentId: string) => void;
-  } | null;
   readonly followUpBehavior: FollowUpBehavior;
   readonly canSteerActiveTurn: boolean;
   readonly hidden: boolean;
@@ -291,7 +284,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           : StackActions.push("ThreadSettingsSheet", {
               environmentId: props.environmentId,
               threadId: props.selectedThread.id,
-              draftKey: composerDraftKey,
             } satisfies ExistingThreadSettingsRouteParams),
       );
     },
@@ -310,18 +302,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     attachments: draftAttachments,
     context: draftContext,
   } = useComposerDraft(composerDraftKey);
-  const queuedEdit = props.queuedEdit ?? null;
-  const queuedEditAttachments =
-    queuedEdit === null ? [] : keptQueuedEditAttachments(queuedEdit.edit, draftContext);
-  const hasContent =
-    draftMessage.trim().length > 0 ||
-    draftAttachments.length > 0 ||
-    queuedEditAttachments.length > 0;
-  const showStopAction = !hasContent && props.canStopThread && queuedEdit === null;
+  const hasContent = draftMessage.trim().length > 0 || draftAttachments.length > 0;
+  const showStopAction = !hasContent && props.canStopThread;
   const onResumeQueue = props.onResumeQueue;
   const [resumingQueue, setResumingQueue] = useState(false);
-  const showResumeAction =
-    !hasContent && !showStopAction && queuedEdit === null && onResumeQueue !== null;
+  const showResumeAction = !hasContent && !showStopAction && onResumeQueue !== null;
   const handleResumeQueue = async () => {
     if (resumingQueue || onResumeQueue === null) return;
     setResumingQueue(true);
@@ -378,9 +363,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
   });
-  // Updating a queued message saves `/usage-limits` as its text.
   const usageLimitsOffered =
-    queuedEdit === null &&
     selectedProviderStatus !== null &&
     hasProviderUsageLimits(
       selectedProviderStatus.driver,
@@ -398,7 +381,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   });
   const sendPresentation = resolveComposerSendPresentation(
     {
-      editingQueuedMessage: queuedEdit !== null,
       running: props.activeThreadBusy && !draftRunsLocally,
       canSteer: props.canSteerActiveTurn,
       followUpBehavior: props.followUpBehavior,
@@ -472,8 +454,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     onChangeDraftMessage: (text) => setComposerDraftText(composerDraftKey, text),
     onChangeSelection: composerMenu.onSelectionChange,
   });
-  const isSubmissionLocked =
-    props.interactionLocked === true || queuedEdit?.saving === true || voiceInput.blocksSubmission;
+  const isSubmissionLocked = props.interactionLocked === true || voiceInput.blocksSubmission;
   const voicePresentation = resolveVoiceComposerPresentation(
     voiceInput.state,
     voiceInput.elapsedSeconds,
@@ -498,8 +479,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     focusStart,
     focusFinish,
   } = useDictationAccessibilityFocus();
-  const hasEditingAttachments =
-    queuedEditAttachments.length > 0 || stripAttachments.length > 0 || pendingNativeImageCount > 0;
+  const hasEditingAttachments = stripAttachments.length > 0 || pendingNativeImageCount > 0;
   const attachmentBlockReason = composerAttachmentUploadBlockReason(
     {
       environmentId: props.environmentId,
@@ -512,7 +492,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   );
   const contextImports = useAtomValue(composerContextImportsAtom);
   const sendBlockedReason =
-    (queuedEdit?.saving === true ? gt`Saving…` : null) ??
     props.sendBlockedReason ??
     (pendingPastedTextAttachmentCount > 0 ? gt`Attaching pasted text` : null) ??
     attachmentBlockReason;
@@ -669,20 +648,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   // Removable attachments: inside the card, or above the focused one-row composer.
   const editingAttachments = hasEditingAttachments ? (
     <>
-      {queuedEdit !== null && queuedEditAttachments.length > 0 ? (
-        <Animated.View
-          className="px-[14px] pb-2.5 pt-2"
-          entering={COMPOSER_ATTACHMENT_ENTERING}
-          exiting={FadeOut.duration(120)}
-        >
-          <ComposerQueuedEditAttachments
-            environmentId={props.environmentId}
-            attachments={queuedEditAttachments}
-            disabled={isSubmissionLocked}
-            onRemove={queuedEdit.onRemoveExistingAttachment}
-          />
-        </Animated.View>
-      ) : null}
       {stripAttachments.length > 0 || pendingNativeImageCount > 0 ? (
         <Animated.View
           className="px-[14px] pb-2.5 pt-2"
@@ -731,9 +696,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   );
 
   const compactBeforeSend =
-    props.compactBeforeSend && !showResumeAction && queuedEdit === null
-      ? props.compactBeforeSend
-      : null;
+    props.compactBeforeSend && !showResumeAction ? props.compactBeforeSend : null;
   const compactTokens = compactBeforeSend ? formatTokens(compactBeforeSend.tokens) : null;
   const compactControl =
     compactBeforeSend && compactTokens !== null ? (

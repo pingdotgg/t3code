@@ -18,6 +18,7 @@ import {
   parseComposerContextHref,
   projectComposerContextForProvider,
   restoreAttachmentOnlyBootstrapPrompt,
+  restoreAttachmentOnlyImageReferences,
   stripAttachmentOnlyBootstrapPrompt,
   threadContextRecord,
   threadContextsOutsideEnvironment,
@@ -154,6 +155,43 @@ describe("attachment-only bootstrap prompts", () => {
     `Ultrathink:\n${ATTACHMENT_ONLY_BOOTSTRAP_PROMPT}`,
   ])("keeps other text unchanged (%j)", (text) => {
     expect(restoreAttachmentOnlyBootstrapPrompt(text, true)).toBe(text);
+  });
+});
+
+describe("restoreAttachmentOnlyImageReferences", () => {
+  const image = {
+    version: 1,
+    kind: "image",
+    contextId: ctx("ctx-image"),
+    label: "photo.png",
+    attachmentId: "server-image",
+    name: "photo.png",
+    mimeType: "image/png",
+    sizeBytes: 10,
+  } as ComposerContextRecord;
+  const file = {
+    ...image,
+    kind: "file",
+    contextId: ctx("ctx-file"),
+    label: "notes.txt",
+  } as ComposerContextRecord;
+
+  it("puts the image chips of an images-only message back in its text", () => {
+    expect(
+      restoreAttachmentOnlyImageReferences(ATTACHMENT_ONLY_BOOTSTRAP_PROMPT, [image, file]),
+    ).toBe(formatComposerContextReference(image));
+  });
+
+  it("keeps the effort prefix", () => {
+    expect(
+      restoreAttachmentOnlyImageReferences(`Ultrathink:\n${ATTACHMENT_ONLY_BOOTSTRAP_PROMPT}`, [
+        image,
+      ]),
+    ).toBe(`Ultrathink: ${formatComposerContextReference(image)}`);
+  });
+
+  it("leaves a message with its own text unchanged", () => {
+    expect(restoreAttachmentOnlyImageReferences("Look at this", [image])).toBe("Look at this");
   });
 });
 

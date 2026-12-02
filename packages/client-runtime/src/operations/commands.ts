@@ -288,21 +288,6 @@ export interface RetryWorkspacePreparationInput extends ThreadCommandInput {
   readonly runId: RunId;
 }
 
-export interface EditQueuedRunInput extends ThreadCommandInput {
-  readonly modelSelection?: ModelSelection;
-  readonly runId: RunId;
-  readonly text: string;
-  /**
-   * Full replacement attachment list for the queued message. Omitted =
-   * text-only edit that leaves attachments untouched.
-   */
-  readonly edit?: {
-    readonly messageId: MessageId;
-    readonly attachments: ReadonlyArray<ChatAttachment | UploadChatAttachment>;
-    readonly context?: import("@t3tools/contracts").OrchestrationMessageContext;
-  };
-}
-
 const allocateCommandId = Effect.fn("EnvironmentCommands.allocateCommandId")(function* (
   input: CommandMetadata,
 ) {
@@ -1257,33 +1242,6 @@ export const retryWorkspacePreparation = Effect.fn("EnvironmentCommands.retryWor
     });
   },
 );
-
-export const editQueuedRun = Effect.fn("EnvironmentCommands.editQueuedRun")(function* (
-  input: EditQueuedRunInput,
-) {
-  const attachments =
-    input.edit === undefined
-      ? undefined
-      : yield* persistAttachments(input.threadId, input.edit.messageId, input.edit.attachments);
-  return yield* dispatch({
-    type: "queued-run.edit",
-    commandId: yield* allocateCommandId(input),
-    threadId: input.threadId,
-    runId: input.runId,
-    text: input.text,
-    ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
-    ...(attachments === undefined ? {} : { attachments }),
-    ...(input.edit?.context && attachments
-      ? {
-          context: remapComposerContextAttachments(
-            input.edit.context,
-            input.edit.attachments,
-            attachments,
-          ),
-        }
-      : {}),
-  });
-});
 
 export type LinkThreadPullRequestInput = Omit<
   Extract<OrchestrationV2Command, { type: "thread.pull-request.link" }>,

@@ -36,7 +36,6 @@ import { draftModelPickMatchesThread } from "@t3tools/shared/model";
 
 import { writeFileAtomically } from "../lib/atomic-file";
 import { createComposerContextHistory, referencedComposerContext } from "../lib/composerContext";
-import { isQueuedEditDraftKey } from "./queued-edit-draft-key";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
@@ -791,8 +790,8 @@ export function decodePersistedComposerState(value: unknown): {
         )
         // Retain contentless drafts with import receipts to prevent re-importing native shares after restart.
         .filter(([, draft]) => !isEmptyDraft(draft) || (draft.importedShareIds?.length ?? 0) > 0)
-        // Queued-edit sessions are memory-only; persisted drafts would outlive their run association and become unreachable.
-        .filter(([key]) => !isQueuedEditDraftKey(key)),
+        // Older builds saved drafts for editing a queued message, which nothing reads now.
+        .filter(([key]) => !key.includes("~queued-edit~")),
     ),
     stickyModelSelection: parsed.stickyModelSelection ?? null,
     modelOptionMemory: parsed.modelOptionMemory ?? {},
@@ -1708,7 +1707,7 @@ export function subscribeComposerDraftModelReconciliation(input: {
     const threadKeys = get(threadKeysAtom);
     const matches: Array<readonly [string, ComposerDraft]> = [];
     for (const [key, draft] of Object.entries(get(draftsAtom))) {
-      if (!draft.modelSelection || isNewTaskDraftKey(key) || isQueuedEditDraftKey(key)) continue;
+      if (!draft.modelSelection || isNewTaskDraftKey(key)) continue;
       const ref = parseScopedThreadKey(key);
       if (!ref || !threadKeys.has(key)) continue;
       const thread = get(input.threadShellAtom(ref));

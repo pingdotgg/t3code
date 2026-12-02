@@ -261,6 +261,20 @@ export function stripAttachmentOnlyBootstrapPrompt(text: string): string {
     : text;
 }
 
+/** An images-only message is sent as the bootstrap prompt, so its image chips come back from its context. */
+export function restoreAttachmentOnlyImageReferences(
+  text: string,
+  records: ReadonlyArray<ComposerContextRecord>,
+): string {
+  if (!isAttachmentOnlyBootstrapPrompt(text)) return text;
+  return [
+    stripAttachmentOnlyBootstrapPrompt(text),
+    ...records.filter((record) => record.kind === "image").map(formatComposerContextReference),
+  ]
+    .filter((part) => part.length > 0)
+    .join(" ");
+}
+
 export function restoreAttachmentOnlyBootstrapPrompt(
   text: string,
   hasAttachments: boolean,

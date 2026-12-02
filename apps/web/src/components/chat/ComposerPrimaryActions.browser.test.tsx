@@ -173,7 +173,6 @@ it("swaps the collapsed composer's send button for Stop while a turn can be stop
       canInterrupt={overrides.canInterrupt ?? true}
       runId="run"
       hasSendableContent={overrides.hasSendableContent ?? false}
-      isEditingQueuedMessage={false}
       onInterrupt={onInterrupt}
     >
       <button type="button">Send message</button>

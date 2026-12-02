@@ -87,7 +87,6 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
 import { AuthOrchestrationOperateScope, isProviderNativeSubagentThread } from "@t3tools/contracts";
-import type { QueuedRunEdit } from "../../state/queued-run-edit";
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
 import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
 import * as Haptics from "expo-haptics";
@@ -225,7 +224,6 @@ import { ComposerPopoverHost } from "./ComposerPopoverHost";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadTurnSubagents } from "./ThreadAgentsSheet";
-import { ComposerQueuedEditBanner } from "./ComposerQueuedEdit";
 import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
@@ -289,13 +287,9 @@ export interface ThreadDetailScreenProps {
   readonly historyControls?: ThreadFeedHistoryControls;
   readonly activeThreadBusy: boolean;
   readonly canStopThread: boolean;
-  readonly queuedRunEdit: QueuedRunEdit | null;
   readonly composerDraftKey: string | null;
   readonly followUpBehavior: FollowUpBehavior;
   readonly canSteerActiveTurn: boolean;
-  readonly isSavingQueuedEdit: boolean;
-  readonly onCancelQueuedRunEdit: () => void;
-  readonly onRemoveQueuedEditAttachment: (attachmentId: string) => void;
   readonly environmentId: EnvironmentId;
   readonly projectWorkspaceRoot: string | null;
   readonly threadCwd: string | null;
@@ -551,13 +545,6 @@ function ThreadDetailBody(
   const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
   const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
   const isProviderSubagent = isProviderNativeSubagentThread(props.selectedThread.source);
-  const editingRunId = props.queuedRunEdit?.runId ?? null;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the composer editor on the next animation frame when a queued run edit starts
-  useEffect(() => {
-    if (editingRunId === null) return;
-    const frame = requestAnimationFrame(() => composerEditorRef.current?.focus());
-    return () => cancelAnimationFrame(frame);
-  }, [editingRunId, composerEditorRef]);
   const listRef = useRef<LegendListRef>(null);
   const feedTouchStartRef = useRef<{ pageX: number; pageY: number } | null>(null);
   // Aborted when this thread's body unmounts, so async work started for it
@@ -997,11 +984,10 @@ function ThreadDetailBody(
     jumpMessageLoaded,
     selectedThreadKey,
   ]);
-  // A queued-run edit, question or approval owns the composer, and its send carries no fresh session.
+  // A question or approval owns the composer, and its send carries no fresh session.
   const freshSessionAvailable =
     !props.draftMode &&
     props.canOperateThread &&
-    props.queuedRunEdit === null &&
     props.activePendingApproval === null &&
     props.activePendingUserInput === null &&
     props.selectedThread.latestRun != null &&
@@ -1460,7 +1446,6 @@ function ThreadDetailBody(
     props.composerDraftKey !== null &&
     !isProviderSubagent &&
     !composerSlotHidden &&
-    !props.isSavingQueuedEdit &&
     !props.draftMode?.interactionLocked &&
     !(
       voiceInputSession.ownerKey === props.composerDraftKey &&
@@ -1760,21 +1745,6 @@ function ThreadDetailBody(
                     keyboardShouldPersistTaps="handled"
                     nestedScrollEnabled
                   >
-                    {props.queuedRunEdit !== null ? (
-                      <Animated.View
-                        className="shrink-0"
-                        entering={FadeInDown.duration(180)}
-                        exiting={FadeOut.duration(120)}
-                      >
-                        <ComposerQueuedEditBanner
-                          saving={props.isSavingQueuedEdit}
-                          onCancel={() => {
-                            voiceInputSession.cancel(props.composerDraftKey);
-                            props.onCancelQueuedRunEdit();
-                          }}
-                        />
-                      </Animated.View>
-                    ) : null}
                     <View
                       // With the composer closed, the card pads the home indicator itself.
                       style={
@@ -2006,7 +1976,6 @@ function ThreadDetailBody(
                           props.offersSideChat &&
                           !props.draftMode &&
                           props.canOperateThread &&
-                          props.queuedRunEdit === null &&
                           props.activePendingApproval === null &&
                           props.activePendingUserInput === null
                         }
@@ -2024,7 +1993,7 @@ function ThreadDetailBody(
                         sendBlockedReason={
                           props.draftMode
                             ? props.draftMode.sendBlockedReason
-                            : props.missingWorkspace && props.queuedRunEdit === null
+                            : props.missingWorkspace
                               ? gt`Workspace folder missing`
                               : props.creationState?.kind === "preparing" &&
                                   !props.creationState.serverOwned
@@ -2041,15 +2010,6 @@ function ThreadDetailBody(
                         }
                         canSteerActiveTurn={props.canSteerActiveTurn}
                         hidden={composerSlotHidden}
-                        queuedEdit={
-                          props.queuedRunEdit === null
-                            ? null
-                            : {
-                                edit: props.queuedRunEdit,
-                                saving: props.isSavingQueuedEdit,
-                                onRemoveExistingAttachment: props.onRemoveQueuedEditAttachment,
-                              }
-                        }
                         bottomInset={composerBottomInset}
                         onChangeDraftMessage={props.onChangeDraftMessage}
                         onPickDraftMedia={props.onPickDraftMedia}

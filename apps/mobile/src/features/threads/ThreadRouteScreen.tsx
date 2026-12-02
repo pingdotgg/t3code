@@ -1389,13 +1389,9 @@ function ThreadRouteContent(
         historyControls={historyControls}
         activeThreadBusy={composer.activeThreadBusy}
         canStopThread={stopTarget !== null}
-        queuedRunEdit={composer.queuedRunEdit}
         composerDraftKey={composer.composerDraftKey}
         followUpBehavior={composer.followUpBehavior}
         canSteerActiveTurn={composer.canSteerActiveTurn}
-        isSavingQueuedEdit={composer.isSavingQueuedEdit}
-        onCancelQueuedRunEdit={composer.cancelQueuedRunEdit}
-        onRemoveQueuedEditAttachment={composer.onRemoveQueuedEditAttachment}
         environmentId={selectedThread.environmentId}
         projectWorkspaceRoot={selectedThreadProject?.workspaceRoot ?? null}
         threadCwd={selectedThreadCwd}

@@ -15,7 +15,6 @@ export interface ThreadQueueRowControls {
   readonly canSend: boolean;
   readonly dismissAccessibilityLabel: string;
   readonly displayText: string;
-  readonly isEditing: boolean;
 }
 
 export function resolveThreadQueueRowControls(input: {
@@ -24,21 +23,15 @@ export function resolveThreadQueueRowControls(input: {
   readonly canSendNow: boolean;
   /** Something else holds the composer, such as an open question. */
   readonly editBlocked?: boolean;
-  readonly isEditing?: boolean;
   /** A guest's message keeps the guest's words; the owner can cancel it, not rewrite it. */
   readonly isGuestMessage?: boolean;
   readonly text: string;
 }): ThreadQueueRowControls {
   const mutationEnabled = !input.busy;
-  const isEditing = input.isEditing === true;
-
   return {
     canDismiss: !input.busy,
-    // Re-opening the row already in the composer would reload it and throw
-    // away whatever has been typed since.
-    canEdit:
-      mutationEnabled && !isEditing && input.isGuestMessage !== true && input.editBlocked !== true,
-    canSend: mutationEnabled && (input.canPromoteToSteer || input.canSendNow) && !isEditing,
+    canEdit: mutationEnabled && input.isGuestMessage !== true && input.editBlocked !== true,
+    canSend: mutationEnabled && (input.canPromoteToSteer || input.canSendNow),
     dismissAccessibilityLabel: REMOVE_QUEUED_MESSAGE_ACCESSIBILITY_LABEL,
     // Editing and sending keep the original text so quoted citations stay linked.
     displayText: isAttachmentOnlyBootstrapPrompt(input.text)
@@ -48,7 +41,6 @@ export function resolveThreadQueueRowControls(input: {
             replaceComposerContextReferences(input.text, (reference) => reference.label),
           ),
         ).trim(),
-    isEditing,
   };
 }
 

@@ -3,7 +3,6 @@ import { describe, expect, it } from "vite-plus/test";
 import { resolveComposerSendPresentation } from "./composerSendPresentation";
 
 const idle = {
-  editingQueuedMessage: false,
   running: false,
   canSteer: false,
   followUpBehavior: "queue",
