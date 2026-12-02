@@ -66,6 +66,7 @@ const USED_WORKBENCH_COLORS = new Set([
   "errorForeground",
   "focusBorder",
   "foreground",
+  "input.background",
   "input.border",
   "input.placeholderForeground",
   "list.activeSelectionBackground",
