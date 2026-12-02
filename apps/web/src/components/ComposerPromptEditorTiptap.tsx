@@ -18,7 +18,7 @@ import { Paragraph } from "@tiptap/extension-paragraph";
 import StarterKit from "@tiptap/starter-kit";
 import { useGT } from "gt-react";
 import { newlineInCode, splitBlockKeepMarks } from "@tiptap/pm/commands";
-import { isHistoryTransaction } from "@tiptap/pm/history";
+import { closeHistory, isHistoryTransaction } from "@tiptap/pm/history";
 import {
   EditorState,
   NodeSelection,
@@ -182,6 +182,8 @@ export interface ComposerPromptEditorHandle {
 
 export interface ComposerPromptEditorProps {
   draftKey?: string;
+  /** The value is a question answer that temporarily replaces the draft. */
+  answeringQuestion?: boolean;
   value: string;
   cursor: number;
   richTextEnabled?: boolean;
@@ -863,6 +865,8 @@ type TiptapEditor = NonNullable<ReturnType<typeof useEditor>>;
 
 const SILENT_SELECTION_META = "composerSilentSelection";
 
+const questionAnswerKey = (draftKey: string) => `${draftKey}\u0000answer`;
+
 function replaceSkillChips(
   editor: TiptapEditor,
   replacements: ReturnType<typeof skillChipReplacements>,
@@ -1116,7 +1120,9 @@ function ComposerPromptEditorTiptapInner(
   const [openCitation, setOpenCitation] = useState<OpenCitationComment | null>(null);
   const citationDraftRef = useRef<{ key: string; comment: string } | null>(null);
   const [isEmpty, setIsEmpty] = useState(value.length === 0);
-  const draftKey = props.draftKey ?? "";
+  const draftKey = props.answeringQuestion
+    ? questionAnswerKey(props.draftKey ?? "")
+    : (props.draftKey ?? "");
   const [renderedDraftKey, setRenderedDraftKey] = useState(draftKey);
   if (renderedDraftKey !== draftKey) {
     setRenderedDraftKey(draftKey);
@@ -1124,6 +1130,7 @@ function ComposerPromptEditorTiptapInner(
     setIsEmpty(value.length === 0);
   }
   const appliedDraftKeyRef = useRef(draftKey);
+  const draftSetAsideRef = useRef<{ key: string; state: EditorState } | null>(null);
 
   const citationCommentActions = {
     openComment: openCitation,
@@ -1783,7 +1790,7 @@ function ComposerPromptEditorTiptapInner(
 
   // Save citation drafts before controlled rewrites unmount their node views.
   const saveCitationDraft = useEffectEvent(
-    (current: TiptapEditor, replaced: string, key: string) => {
+    (current: TiptapEditor, replaced: string, key: string, keepsState = false) => {
       const draft = citationDraftRef.current;
       citationDraftRef.current = null;
       if (!draft || !onCitationDraftSave) return;
@@ -1801,14 +1808,17 @@ function ComposerPromptEditorTiptapInner(
       });
       if (dismissal.kind !== "commit") return;
       const next = withAssistantCitationComment(citation, dismissal.comment);
-      // The document is replaced next, so only the saved value is needed. Dispatching would run
-      // the update handlers against the outgoing document.
-      const saved = current.state.tr.setNodeMarkup(pos, undefined, {
-        ...node.attrs,
-        citation: next,
-        source: serializeAssistantCitation(next),
-      }).doc;
-      onCitationDraftSave(replaced, serializeEditorDoc(saved).value, key);
+      const tr = current.state.tr
+        .setNodeMarkup(pos, undefined, {
+          ...node.attrs,
+          citation: next,
+          source: serializeAssistantCitation(next),
+        })
+        .setMeta("addToHistory", false);
+      // Only a state set aside for later needs the comment applied. Otherwise the document is
+      // replaced next, and dispatching would run the update handlers against the outgoing one.
+      if (keepsState) current.view.dispatch(tr);
+      onCitationDraftSave(replaced, serializeEditorDoc(tr.doc).value, key);
     },
   );
 
@@ -1858,16 +1868,38 @@ function ComposerPromptEditorTiptapInner(
         ? citationRequestRef.current
         : null;
     if (draftChanged) {
+      // A question answer borrows the editor, so the draft's state, with its undo history, returns
+      // after it.
+      const setAside = draftSetAsideRef.current;
+      draftSetAsideRef.current = null;
+      if (draftKey === questionAnswerKey(previousDraftKey)) {
+        saveCitationDraft(editor, previousSnapshot.value, previousDraftKey, true);
+        draftSetAsideRef.current = { key: previousDraftKey, state: editor.state };
+      }
       citationRequestRef.current = null;
       saveCitationDraft(editor, previousSnapshot.value, previousDraftKey);
+      const restoresDraft =
+        setAside?.key === draftKey && serializeEditorDoc(setAside.state.doc).value === value;
       editor.view.updateState(
-        EditorState.create({
-          doc: editor.schema.nodeFromJSON(
-            buildDocJson(value, skillLabelFor, { styling: richText, literalText, isKnownModel }),
-          ),
-          plugins: editor.state.plugins,
-        }),
+        restoresDraft
+          ? setAside.state.reconfigure({ plugins: editor.state.plugins })
+          : EditorState.create({
+              doc: editor.schema.nodeFromJSON(
+                buildDocJson(value, skillLabelFor, {
+                  styling: richText,
+                  literalText,
+                  isKnownModel,
+                }),
+              ),
+              plugins: editor.state.plugins,
+            }),
       );
+      if (restoresDraft) {
+        // Answer edits were the last ones grouped, so the draft's next edit must start its own step.
+        editor.view.dispatch(closeHistory(editor.state.tr));
+        const replacements = skillChipReplacements(editor.state.doc, skillLabelFor, isKnownModel);
+        if (replacements.length > 0) replaceSkillChips(editor, replacements);
+      }
     } else if (previousSnapshot.value !== value) {
       saveCitationDraft(editor, previousSnapshot.value, draftKey);
       editor.commands.setContent(
@@ -2025,7 +2057,9 @@ function ComposerPromptEditorTiptapInner(
         return selectionRangeRef.current;
       },
       captureAttachmentInsertion: () =>
-        editor ? captureComposerAttachmentInsertion(editor) : undefined,
+        editor
+          ? captureComposerAttachmentInsertion(editor, () => appliedDraftKeyRef.current)
+          : undefined,
       requestCitationComment: (request) => {
         citationRequestRef.current = request;
         if (!editor) return;
