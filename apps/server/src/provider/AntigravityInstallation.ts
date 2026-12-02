@@ -638,6 +638,22 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     return candidates;
   });
 
+  const pathCandidates = Effect.fn("AntigravityInstallation.pathCandidates")(function* (
+    processEnvironment?: NodeJS.ProcessEnv,
+  ) {
+    const seen = new Set<string>();
+    const results: Array<string> = [];
+    for (const name of ["agy", "antigravity"] as const) {
+      for (const candidate of yield* commandCandidates(name, processEnvironment)) {
+        if (!seen.has(candidate)) {
+          seen.add(candidate);
+          results.push(candidate);
+        }
+      }
+    }
+    return results;
+  });
+
   const resolveUnlocked = Effect.fn("AntigravityInstallation.resolveUnlocked")(function* (
     binaryPath?: string,
     processEnvironment?: NodeJS.ProcessEnv,
@@ -653,6 +669,10 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         "The custom Antigravity executable is missing or not executable, or it is not the agy CLI.",
       );
     }
+    for (const candidate of yield* pathCandidates(processEnvironment)) {
+      const selected = yield* fromExternal(candidate, "path");
+      if (selected) return selected;
+    }
     if (yield* fs.exists(activePath)) {
       yield* ensureRealManagedRoot("resolve");
       const active = yield* readRecord(activePath, ActiveRelease);
@@ -664,14 +684,10 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
         );
       return installed;
     }
-    for (const candidate of yield* commandCandidates("agy", processEnvironment)) {
-      const selected = yield* fromExternal(candidate, "path");
-      if (selected) return selected;
-    }
     return yield* installationError(
       "resolve",
       supported
-        ? "Antigravity ACP runtime is not installed. Install it in this environment's provider settings or set a custom ACP executable path. The Antigravity app, IDE, and CLI are separate installations."
+        ? "Antigravity CLI (`agy`) was not found on PATH and no managed runtime is installed. Install the global `agy` CLI (recommended), set a custom executable path, or install the managed runtime in provider settings."
         : `Google does not publish an Antigravity runtime for ${platform}-${arch}. Use a supported environment or a custom executable.`,
     );
   });
@@ -687,23 +703,16 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           "override",
         );
         if (external !== null) return external;
+      } else {
+        const external = yield* findVerifiedExternal(
+          yield* pathCandidates(processEnvironment),
+          "path",
+        );
+        if (external !== null) return external;
       }
       const lookup = resolveUnlocked(binaryPath, processEnvironment);
       if (!(yield* fs.exists(managedDirectory))) return yield* lookup;
-      return yield* withManagedLock("resolve", lookup).pipe(
-        Effect.catch((cause) =>
-          Effect.gen(function* () {
-            if (!override && !(yield* fs.exists(activePath))) {
-              const external = yield* findVerifiedExternal(
-                yield* commandCandidates("agy", processEnvironment),
-                "path",
-              );
-              if (external !== null) return external;
-            }
-            return yield* cause;
-          }),
-        ),
-      );
+      return yield* withManagedLock("resolve", lookup);
     },
     Effect.mapError(
       wrapFailure(
