@@ -6,6 +6,7 @@ import { truncatePreviewTitle } from "./preview.ts";
 import {
   PreviewAutomationHost,
   PreviewAutomationInvalidSelectorError,
+  PreviewAutomationPressInput,
   PreviewAutomationStatus,
   PreviewAutomationUploadInput,
   PreviewAutomationWaitForInput,
@@ -14,7 +15,10 @@ import { ProviderInstanceId } from "./providerInstance.ts";
 
 const decodeAutomationHost = Schema.decodeUnknownSync(PreviewAutomationHost);
 const decodeAutomationStatus = Schema.decodeUnknownSync(PreviewAutomationStatus);
+const decodePressInput = Schema.decodeUnknownSync(PreviewAutomationPressInput);
 const decodeUploadInput = Schema.decodeUnknownSync(PreviewAutomationUploadInput);
+const decodeWaitForInput = Schema.decodeUnknownSync(PreviewAutomationWaitForInput);
+const encodeWaitForInput = Schema.encodeSync(PreviewAutomationWaitForInput);
 
 describe("PreviewAutomationHost", () => {
   it("accepts legacy hosts and current operation advertisements", () => {
@@ -62,19 +66,28 @@ describe("PreviewAutomationUploadInput", () => {
   });
 });
 
-describe("PreviewAutomationWaitForInput", () => {
-  const decode = Schema.decodeUnknownSync(PreviewAutomationWaitForInput);
-  const encode = Schema.encodeSync(PreviewAutomationWaitForInput);
-
-  it("preserves trailing whitespace in wait text", () => {
-    const input = { text: "READY ", timeoutMs: 60 };
-    expect(decode(input)).toEqual(input);
-    expect(encode(input)).toEqual(input);
+describe("PreviewAutomationPressInput", () => {
+  it("accepts the single-space key while rejecting empty and padded keys", () => {
+    expect(decodePressInput({ key: " " })).toEqual({ key: " " });
+    expect(decodePressInput({ key: " ", modifiers: ["Shift"] })).toEqual({
+      key: " ",
+      modifiers: ["Shift"],
+    });
+    expect(decodePressInput({ key: "Enter" })).toEqual({ key: "Enter" });
+    for (const key of ["", "  ", "\t", " Enter ", " a", "a "]) {
+      expect(() => decodePressInput({ key })).toThrow();
+    }
   });
+});
 
-  it("rejects blank wait text", () => {
-    expect(() => decode({ text: "" })).toThrow();
-    expect(() => decode({ text: "   " })).toThrow();
+describe("PreviewAutomationWaitForInput", () => {
+  it("keeps edge whitespace in wait text while rejecting blank text", () => {
+    const input = { text: "READY ", timeoutMs: 60 };
+    expect(decodeWaitForInput(input)).toEqual(input);
+    expect(encodeWaitForInput(input)).toEqual(input);
+    for (const text of ["", "   "]) {
+      expect(() => decodeWaitForInput({ text })).toThrow();
+    }
   });
 });
 
