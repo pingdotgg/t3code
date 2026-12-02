@@ -968,6 +968,50 @@ it.effect("calls a transient viewer failure a failed operation, not a signed-out
   }),
 );
 
+it.effect("lists a Bitbucket host whose access token cannot read the account", () =>
+  Effect.gen(function* () {
+    const bitbucket = SourceControlProviderKind.make("bitbucket");
+    const service = yield* makeService({
+      projects: [
+        project({
+          id: "p1",
+          title: "web",
+          workspaceRoot: "/a",
+          repository: "acme/web",
+          provider: bitbucket,
+          host: "bitbucket.org",
+        }),
+      ],
+      providers: [
+        fakePullRequestProvider(bitbucket, {
+          getViewer: () =>
+            Effect.fail(
+              new PullRequestProviderError({
+                provider: bitbucket,
+                operation: "getViewer",
+                reason: "forbidden",
+                detail: "Bitbucket returned HTTP 403.",
+              }),
+            ),
+          listChangeRequests: () =>
+            Effect.succeed({
+              items: [changeRequest(7, "2026-07-05T00:00:00Z")],
+              truncated: false,
+              continues: false,
+            }),
+        }),
+      ],
+    });
+
+    const all = yield* service.list({ state: "open" });
+
+    assert.deepStrictEqual(
+      all.entries.map((entry) => entry.number),
+      [7],
+    );
+  }),
+);
+
 it.effect("reports an unusable host over a merely failing one", () =>
   Effect.gen(function* () {
     const service = yield* makeService({
