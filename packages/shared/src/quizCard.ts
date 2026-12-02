@@ -58,7 +58,8 @@ export function cardReplyProblem(input: {
     const number = answer.trim().replace(/[−–]/gu, "-");
     if (/^-?\d{1,2}$/u.test(number))
       return new RegExp(
-        `(?:=|≈|\\\\approx\\b|\\b(?:exactly|equals|equal to)\\b)[\\s*_$]*${number}(?!\\d|[.,]\\d)`,
+        // A result: "= 2" after a computation, or "exactly 0"; not a given ($m = 2$) or 2t.
+        `(?:[\\d)}][\\s*_$]*(?:=|≈|\\\\approx\\b)|\\b(?:exactly|equals|equal to)\\b)[\\s*_$]*${number}(?![\\d\\p{L}]|[.,]\\d)`,
         "iu",
       ).test(shown.replace(/[−–]/gu, "-"));
     return /\d/u.test(answer)
