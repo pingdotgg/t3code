@@ -1,7 +1,17 @@
-import { describe, expect, it } from "@effect/vitest";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, describe, expect, it } from "@effect/vitest";
+import { ClaudeSettings, ProviderInstanceId } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import { parseRateTable, priceUsage } from "../../usage/usagePricing.ts";
-import { claudeUsageFormat, parseClaudeLine } from "./claudeUsage.ts";
+import { makeClaudeEnvironment } from "./ClaudeHome.ts";
+import { claudeUsageFormat, claudeUsageReader, parseClaudeLine } from "./claudeUsage.ts";
+
+const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
 
 function claudeLine(overrides: {
   messageId: string;
@@ -30,6 +40,45 @@ function claudeLine(overrides: {
     },
   });
 }
+
+it.layer(NodeServices.layer)("claudeUsageReader", (it) => {
+  it.effect("preserves trailing spaces in CLAUDE_CONFIG_DIR", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const home = path.join(root, "claude home ");
+      const projects = path.join(home, "projects");
+      const config = decodeClaudeSettings({ homePath: "" });
+      const environment = { CLAUDE_CONFIG_DIR: home };
+      const isPosix = (yield* HostProcess.Platform) !== "win32";
+      if (isPosix) {
+        yield* fs.makeDirectory(projects, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(projects, "session.jsonl"),
+          claudeLine({ messageId: "msg_1", contentType: "text" }) + "\n",
+        );
+      }
+
+      expect((yield* makeClaudeEnvironment(config, environment)).CLAUDE_CONFIG_DIR).toBe(home);
+      assert(claudeUsageReader.kind === "transcripts");
+      const directories = yield* claudeUsageReader.directories(
+        {
+          config,
+          environment,
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          configured: true,
+        },
+        { awaitRefresh: false },
+      );
+      expect(directories).toEqual([{ dir: projects }]);
+      if (isPosix && directories[0]) {
+        const transcript = yield* fs.readFileString(path.join(directories[0].dir, "session.jsonl"));
+        expect(parseClaudeLine(transcript)[0]?.totals.outputTokens).toBe(286);
+      }
+    }),
+  );
+});
 
 describe("parseClaudeLine", () => {
   it("extracts token totals and a dedupe key", () => {

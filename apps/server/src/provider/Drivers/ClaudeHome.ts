@@ -24,7 +24,7 @@ export const resolveClaudeHomePath = Effect.fn("resolveClaudeHomePath")(function
     return path.resolve(expandHomePath(homePath, home));
   }
   // Inherited env vars are not shell-expanded, so a literal `~` stays literal.
-  const inherited = environment?.CLAUDE_CONFIG_DIR?.trim() ?? "";
+  const inherited = environment?.CLAUDE_CONFIG_DIR ?? "";
   if (inherited.length > 0) {
     return path.resolve(inherited);
   }

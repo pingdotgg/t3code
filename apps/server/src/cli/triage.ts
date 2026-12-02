@@ -56,8 +56,11 @@ const TRIAGE_AGENTS: ReadonlyArray<TriageAgent> = [
   },
 ];
 
-const resolveAgentStateDir = (agent: TriageAgent) =>
-  process.env[agent.stateDirEnv]?.trim() || NodePath.join(NodeOS.homedir(), agent.defaultStateDir);
+const resolveAgentStateDir = (agent: TriageAgent) => {
+  const inherited = process.env[agent.stateDirEnv];
+  const configured = agent.id === "claude" ? inherited : inherited?.trim();
+  return configured || NodePath.join(NodeOS.homedir(), agent.defaultStateDir);
+};
 
 export class TriageAgentUnavailableError extends Schema.TaggedError<TriageAgentUnavailableError>()(
   "TriageAgentUnavailableError",
