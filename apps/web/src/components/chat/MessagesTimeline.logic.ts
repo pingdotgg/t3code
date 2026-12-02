@@ -2410,9 +2410,7 @@ export function deriveMessagesTimelineRows(
     const lateTurn =
       setupEndedAt === null
         ? -1
-        : userRows.findLastIndex(
-            (row, turn) => turn > 0 && row.sentAt < Date.parse(setupEndedAt),
-          );
+        : userRows.findLastIndex((row, turn) => turn > 0 && row.sentAt < Date.parse(setupEndedAt));
     if (lateTurn > 0) {
       nextRows.splice(userRows[lateTurn + 1]?.index ?? nextRows.length, 0, setupRow);
     } else if (workingRowIndex >= 0) {
