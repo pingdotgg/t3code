@@ -5534,5 +5534,6 @@
   "f691cb8ce43d69b8": "Arbeitszeit",
   "da143293b2d69fad": "Agentenzeit",
   "5b2b9f7296cddea8": "Blöcke",
-  "980ced59ef134a1a": "Keine Agentenarbeit an diesem Tag."
+  "980ced59ef134a1a": "Keine Agentenarbeit an diesem Tag.",
+  "6e84ecf5a4e51f07": "{count, plural, one {Mindestens {count} Thread} other {Mindestens {count} Threads}}"
 }

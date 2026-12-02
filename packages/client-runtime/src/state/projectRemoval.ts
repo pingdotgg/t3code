@@ -1,11 +1,10 @@
-import { isListedThreadLineage } from "@t3tools/contracts";
-
 import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
+import type { ProjectThreadCount } from "./olderSettledThreads.ts";
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 
 export function planProjectRemoval<
-  Thread extends Pick<EnvironmentThreadShell, "environmentId" | "projectId" | "lineage">,
+  Thread extends Pick<EnvironmentThreadShell, "environmentId" | "projectId">,
 >(
   options: {
     readonly members: ReadonlyArray<
@@ -17,42 +16,46 @@ export function planProjectRemoval<
     readonly hasOtherMembers: boolean;
     readonly displayName: string;
     readonly threads: ReadonlyArray<Thread>;
-    /** The members' threads this client does not hold: older settled threads its shell left out. */
-    readonly unloadedThreadCount?: number;
+    readonly threadCount: ProjectThreadCount;
   },
   resolve: MFunctionType = mFallback,
 ) {
-  const { members, groupMemberCount, hasOtherMembers, displayName, threads } = options;
+  const { members, groupMemberCount, hasOtherMembers, displayName, threads, threadCount } = options;
   const memberKeys = new Set(members.map((member) => `${member.environmentId}:${member.id}`));
   const projectThreads = threads.filter((thread) =>
     memberKeys.has(`${thread.environmentId}:${thread.projectId}`),
   );
-  // Side chats and subagents go with their parent but never show in thread lists.
-  const threadCount =
-    projectThreads.filter((thread) => isListedThreadLineage(thread.lineage)).length +
-    (options.unloadedThreadCount ?? 0);
   const isWholeGroup = members.length === groupMemberCount;
   const targetKind = hasOtherMembers || !isWholeGroup ? "checkout" : "project";
   const singleMember = members.length === 1 ? members[0]! : null;
   const targetLabel = singleMember?.title ?? displayName;
   const confirmationMessage = [
-    threadCount > 0
+    threadCount.complete && threadCount.count > 0
       ? targetKind === "checkout"
         ? resolve(
             msg(
               '{count, plural, one {Remove checkout "{label}" and delete its {count} thread?} other {Remove checkout "{label}" and delete its {count} threads?}}',
-              { count: threadCount, label: targetLabel },
+              { count: threadCount.count, label: targetLabel },
             ),
           )
         : resolve(
             msg(
               '{count, plural, one {Remove project "{label}" and delete its {count} thread?} other {Remove project "{label}" and delete its {count} threads?}}',
-              { count: threadCount, label: targetLabel },
+              { count: threadCount.count, label: targetLabel },
             ),
           )
       : targetKind === "checkout"
         ? resolve(msg('Remove checkout "{label}"?', { label: targetLabel }))
         : resolve(msg('Remove project "{label}"?', { label: targetLabel })),
+    ...(threadCount.complete
+      ? []
+      : [
+          resolve(
+            msg("{count, plural, one {At least {count} thread} other {At least {count} threads}}", {
+              count: threadCount.count,
+            }),
+          ),
+        ]),
     ...(singleMember
       ? [
           resolve(msg("Path: {path}", { path: singleMember.workspaceRoot })),
@@ -67,7 +70,7 @@ export function planProjectRemoval<
             : []),
         ]
       : [resolve(msg("This removes {count} grouped project entries.", { count: members.length }))]),
-    ...(threadCount > 0
+    ...(threadCount.count > 0 || !threadCount.complete
       ? [
           resolve(
             msg(

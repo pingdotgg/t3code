@@ -5534,5 +5534,6 @@
   "f691cb8ce43d69b8": "Arbetstid",
   "da143293b2d69fad": "Agenttid",
   "5b2b9f7296cddea8": "Block",
-  "980ced59ef134a1a": "Inget agentarbete den här dagen."
+  "980ced59ef134a1a": "Inget agentarbete den här dagen.",
+  "6e84ecf5a4e51f07": "{count, plural, one {Minst {count} tråd} other {Minst {count} trådar}}"
 }

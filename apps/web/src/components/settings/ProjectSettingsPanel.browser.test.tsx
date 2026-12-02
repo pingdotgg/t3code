@@ -28,12 +28,14 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render, type Screen } from "../../../test/render";
+import { makeThreadFixture } from "../../test-fixtures";
 import type { Project } from "../../types";
 
 type SessionResult = AsyncResult.AsyncResult<AuthSessionState, Error>;
 const state = vi.hoisted(() => ({
   sessions: new Map<EnvironmentId, Atom.Writable<SessionResult>>(),
   projects: [] as Project[],
+  threads: [] as ReturnType<typeof makeThreadFixture>[],
   update:
     vi.fn<
       (request: {
@@ -48,7 +50,7 @@ const state = vi.hoisted(() => ({
         input: DeleteProjectInput;
       }) => Promise<AsyncResult.Success<void> | AsyncResult.Failure<void, Error>>
     >(),
-  confirm: vi.fn<() => Promise<boolean>>(),
+  confirm: vi.fn<(message: string) => Promise<boolean>>(),
   releaseUploads: vi.fn(),
   clearDraft: vi.fn(),
   toast: vi.fn(),
@@ -77,7 +79,8 @@ vi.mock(import("~/state/environments"), async (original) => ({
 vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
   useProjects: (() => state.projects) as never,
-  useThreadShells: () => [],
+  useThreadShells: () => state.threads,
+  readThreadShells: () => state.threads,
   useServerConfigs: (() =>
     new Map(
       environments.map((environment) => [environment.environmentId, environment.serverConfig]),
@@ -181,6 +184,7 @@ function deferred<T>() {
 
 function setup() {
   vi.clearAllMocks();
+  state.threads = [];
   state.sessions.clear();
   for (const id of [primaryId, remoteId])
     state.sessions.set(id, Atom.make<SessionResult>(writable()).pipe(Atom.keepAlive));
@@ -404,12 +408,16 @@ describe("project settings permissions", () => {
 
   it("removes a writable checkout while removal of the mixed group stays denied", async () => {
     setup();
+    state.threads = state.projects.map(({ environmentId, id }) =>
+      makeThreadFixture({ environmentId, projectId: id }),
+    );
     await grant(remoteId, AsyncResult.success(session([])));
     await using screen = await mountPanel();
     const initialHref = screen.router.state.location.href;
     expect(removeAll(screen).disabled).toBe(true);
 
     await userEvent.click(removeCheckout(screen, "/work/primary"));
+    expect(state.confirm.mock.calls[0]?.[0]).toContain("At least 1 thread");
     await vi.waitFor(() => expect(state.delete).toHaveBeenCalledOnce());
     expect(state.delete).toHaveBeenCalledWith({
       environmentId: primaryId,
