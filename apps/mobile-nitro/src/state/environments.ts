@@ -48,3 +48,27 @@ export const connectPairingUrl = createRuntimeCommand(connectionAtomRuntime, {
       Effect.flatMap((onboarding) => onboarding.registerPairing({ pairingUrl })),
     ),
 });
+
+export const connectExpectedPairingUrl = createRuntimeCommand(connectionAtomRuntime, {
+  label: "nitro:connection:connect-expected-pairing-url",
+  concurrency: {
+    mode: "singleFlight",
+    key: (input: { readonly pairingUrl: string; readonly expectedEnvironmentId: EnvironmentId }) =>
+      input.pairingUrl,
+  },
+  execute: (input: {
+    readonly pairingUrl: string;
+    readonly expectedEnvironmentId: EnvironmentId;
+  }) =>
+    ConnectionOnboarding.ConnectionOnboarding.pipe(
+      Effect.flatMap((onboarding) => onboarding.registerPairing(input)),
+    ),
+});
+
+export const reachesEnvironment = createRuntimeCommand(connectionAtomRuntime, {
+  label: "nitro:connection:reaches-environment",
+  execute: (input: { readonly host: string; readonly environmentId: EnvironmentId }) =>
+    ConnectionOnboarding.ConnectionOnboarding.pipe(
+      Effect.flatMap((onboarding) => onboarding.reaches(input)),
+    ),
+});

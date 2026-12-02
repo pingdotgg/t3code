@@ -2,7 +2,6 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   ANOTHER_ADDRESS,
   type LinkableMachine,
-  linkableMachines,
   linkDestination,
   linkRequestAnswerInput,
   linkRequestDefaultAccess,
@@ -27,15 +26,18 @@ import {
 import { T3UIKit } from "app-t3uikit";
 import { msg } from "gt-i18n";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { Atom } from "effect/reactivity";
 import * as Result from "effect/Result";
 import { useRef, useState } from "react";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { relayEnvironmentDiscovery } from "../../state/cloud.ts";
-import { environmentPresentations } from "../../state/environments.ts";
-import { mintPairingCodeOn, peerLinkEnvironment } from "../../state/peerLinks.ts";
+import {
+  mintPairingCodeOn,
+  peerLinkEnvironment,
+  useLinkableMachines,
+} from "../../state/peerLinks.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentSession, useEnvironmentScope } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -55,7 +57,7 @@ import {
 } from "./RequestCards.tsx";
 
 /** apps/mobile's LINK_ACCESS_CHOICES: read-only, then the runtime modes. */
-const LINK_ACCESS_CHOICES: ReadonlyArray<{
+export const LINK_ACCESS_CHOICES: ReadonlyArray<{
   readonly access: AuthMcpClientAccess;
   readonly label: string;
   readonly description: string;
@@ -269,22 +271,6 @@ function LinkSheetContent() {
 }
 
 const NO_PREPARED_CONNECTION = Atom.make(Option.none<unknown>());
-
-/** apps/mobile's useLinkableMachines: the user's other machines, Connect-only ones included. */
-function useLinkableMachines(environmentId: EnvironmentId): ReadonlyArray<LinkableMachine> {
-  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
-  const discovery = useAtomValue(relayEnvironmentDiscovery.stateValueAtom);
-  const links = useAtomValue(peerLinkEnvironment.list({ environmentId, input: {} }));
-  return linkableMachines({
-    environments: [...presentations.entries()].map(([id, presentation]) => ({
-      ...presentation,
-      environmentId: id,
-    })),
-    threadEnvironmentId: environmentId,
-    links: AsyncResult.getOrElse(links, () => null)?.links ?? [],
-    connect: discovery.environments,
-  });
-}
 
 function LinkRequestSheet(props: {
   readonly environmentId: EnvironmentId;

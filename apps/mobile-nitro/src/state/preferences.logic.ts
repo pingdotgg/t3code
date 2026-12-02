@@ -1,3 +1,4 @@
+import { HostPressureDismissal } from "@t3tools/client-runtime/host-pressure-dismissals";
 import {
   PullRequestListControls,
   PullRequestSavedView,
@@ -90,6 +91,10 @@ const Preferences = Schema.Struct({
   terminalFontSize: Schema.Number,
   /** The chosen question kind filter on the Workflows Needs-you tab. */
   workflowQuestionKind: Schema.NullOr(Schema.String),
+  /** Dismissed host pressure notices, per environment and pressure kind. */
+  hostPressureDismissals: Schema.Array(HostPressureDismissal),
+  /** Per-environment watermark of T3 Connect devices already noticed on this phone. */
+  connectDevicesSeenThrough: Schema.Record(Schema.String, Schema.Number),
 });
 export type Preferences = typeof Preferences.Type;
 
@@ -114,6 +119,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   connectOnboardingOptOutAccounts: [],
   terminalFontSize: DEFAULT_TERMINAL_FONT_SIZE,
   workflowQuestionKind: null,
+  hostPressureDismissals: [],
+  connectDevicesSeenThrough: {},
 };
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
@@ -203,6 +210,14 @@ export function decodePreferences(raw: string | undefined): Preferences {
       Schema.NullOr(Schema.String),
       record.workflowQuestionKind,
       DEFAULT_PREFERENCES.workflowQuestionKind,
+    ),
+    hostPressureDismissals: Array.isArray(record.hostPressureDismissals)
+      ? record.hostPressureDismissals.filter(Schema.is(HostPressureDismissal))
+      : DEFAULT_PREFERENCES.hostPressureDismissals,
+    connectDevicesSeenThrough: fieldOr(
+      Schema.Record(Schema.String, Schema.Number),
+      record.connectDevicesSeenThrough,
+      DEFAULT_PREFERENCES.connectDevicesSeenThrough,
     ),
   };
 }

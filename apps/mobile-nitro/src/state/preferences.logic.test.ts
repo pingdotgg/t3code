@@ -69,6 +69,15 @@ describe("decodePreferences", () => {
       connectOnboardingOptOutAccounts: ["user_1"],
       terminalFontSize: 12.5,
       workflowQuestionKind: "approval",
+      hostPressureDismissals: [
+        {
+          environmentId: "env-1",
+          kind: "memory",
+          since: null,
+          until: 1_800_000_000_000,
+        },
+      ],
+      connectDevicesSeenThrough: { "env-1": 1_750_000_000_000 },
     } as const;
     expect(decodePreferences(encodePreferences(preferences))).toEqual(preferences);
   });

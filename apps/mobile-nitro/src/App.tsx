@@ -12,7 +12,9 @@ import {
 
 import pullRequestIcon from "./assets/pull-request.png";
 import { androidSymbolIcons } from "./ui/icons/androidSymbols.ts";
+import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator.tsx";
 import { HomeScreen } from "./features/home/HomeScreen.tsx";
+import { ThreadArrangementSheet } from "./features/home/ThreadArrangementSheet.tsx";
 import { IssueEditScreen } from "./features/issues/IssueEditScreen.tsx";
 import { IssueFilterSearchScreen } from "./features/issues/IssueFilterSearchScreen.tsx";
 import { IssueAssigneesScreen, IssueLabelsScreen } from "./features/issues/IssuePickerScreens.tsx";
@@ -55,6 +57,8 @@ import { WorkflowsScreen } from "./features/workflows/WorkflowsScreen.tsx";
 import { WorkflowRunScreen } from "./features/workflows/WorkflowRunScreen.tsx";
 import { WorkflowStepScreen } from "./features/workflows/WorkflowStepScreen.tsx";
 import { ThreadGuestShareScreen } from "./features/thread/ThreadGuestShareScreen.tsx";
+import { ThreadHandoffSheet } from "./features/thread/ThreadHandoffSheet.tsx";
+import { NativeChildWorkSheet } from "./features/thread/NativeChildWorkSheet.tsx";
 import { ThreadPullRequestsScreen } from "./features/thread/ThreadPullRequestsScreen.tsx";
 import { GitBranchesScreen } from "./features/thread/git/GitBranchesScreen.tsx";
 import { GitCommitScreen } from "./features/thread/git/GitCommitScreen.tsx";
@@ -305,6 +309,21 @@ function detailScreens(m: MessageResolver) {
         options={{ title: m(msg("Share with guest")) }}
       />
       <TabStack.Screen
+        name="ThreadHandoff"
+        component={ThreadHandoffSheet}
+        options={{ title: m(msg("Continue on another machine")) }}
+      />
+      <TabStack.Screen
+        name="NativeChildWork"
+        component={NativeChildWorkSheet}
+        options={{ title: m(msg("Subagent work")) }}
+      />
+      <TabStack.Screen
+        name="ThreadArrangement"
+        component={ThreadArrangementSheet}
+        options={{ title: m(msg("Arrange threads")) }}
+      />
+      <TabStack.Screen
         name="LinkedThread"
         component={LinkedThreadScreen}
         options={({ route }) => ({
@@ -411,6 +430,7 @@ export function App() {
 
   return (
     <RegistryContext.Provider value={appAtomRegistry}>
+      <ConnectDeviceApprovalCoordinator />
       <NavigationContainer
         ref={attachRootNavigation}
         onReady={flushRootNavigation}

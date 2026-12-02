@@ -1,10 +1,16 @@
-import { useAtomValue } from "@effect/atom-react";
-import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
+import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import {
+  resolveThreadWorkingStartedAt,
+  threadRuntimeCanArchive,
+} from "@t3tools/client-runtime/state/models";
+import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
+  deriveProviderSubagentStatus,
   deriveRunlessWorkStartedAt,
   deriveThreadActivityRun,
   deriveThreadStructureRuntime,
+  formatModelSelectionEffort,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { threadErrorText } from "@t3tools/client-runtime/state/threads";
 import {
@@ -18,17 +24,30 @@ import {
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
   AuthOrchestrationOperateScope,
+  isProviderNativeSubagentThread,
   type RunId,
   type ScopedThreadRef,
+  type ThreadGuestMessage,
 } from "@t3tools/contracts";
-import { msg, plural, part } from "gt-i18n";
+import { formatModelSlugName } from "@t3tools/shared/model";
+import { msg, part, plural } from "gt-i18n";
 import { useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
-import { createListDataSource, List, type ListItem, type ListRenderers } from "nitro-ui-renderer";
+import {
+  createListDataSource,
+  List,
+  type ListItem,
+  type ListRenderers,
+  View,
+} from "nitro-ui-renderer";
 
+import { useLocale, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { useThreadDevicePreviewCount } from "../../state/device.ts";
+import { useCanMoveThreads } from "../../state/peerLinks.ts";
+import { useServerBrowserEnabled, useThreadServerBrowserTabCount } from "../../state/preview.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { useEnvironmentScope } from "../../state/server.ts";
+import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { resumeThreadRun, stopThread, useThreadRunControls } from "../../state/threadRun.ts";
 import {
   composerSettingsAtom,
@@ -37,36 +56,53 @@ import {
   threadEnvironment,
   visitThread,
 } from "../../state/threads.ts";
+import { vcsEnvironment } from "../../state/vcs.ts";
 import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
-import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
+import { useOpenBrowserPreview } from "../browser/BrowserPreviewScreen.tsx";
+import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat.tsx";
 import { useThreadWorkspace } from "../files/threadWorkspace.ts";
+import { prewarmMarkdown } from "../markdown/Markdown.tsx";
 import { PendingReviewComments } from "../review/PendingReviewComments.tsx";
-import { Composer } from "./Composer.tsx";
-import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
+import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import { useThreadTerminalMenu } from "../terminal/useThreadTerminalMenu.ts";
+import { ChildThreadApprovals } from "./ChildThreadApprovals.tsx";
+import { Composer, insertComposerCitation } from "./Composer.tsx";
+import { useTimelineEmbedWidth } from "./embedWidth.ts";
+import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
+import { ProviderSubagentBar } from "./ProviderSubagentBar.tsx";
+import { PendingApprovalCard, PendingUserInputCard } from "./RequestCards.tsx";
 import { ThreadInlineWorkflowCards, ThreadStatusPills } from "./ThreadAgentsScreen.tsx";
 import { BackgroundWorkLine } from "./ThreadBackgroundWorkScreen.tsx";
+import { ThreadGuestShareBar, useThreadGuestShare } from "./ThreadGuestShareBar.tsx";
 import { useCanShareWithGuest } from "./ThreadGuestShareScreen.tsx";
-import { PendingApprovalCard, PendingUserInputCard } from "./RequestCards.tsx";
-import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard.tsx";
+import { ThreadHandoffCard } from "./ThreadHandoffCard.tsx";
+import {
+  showThreadHostPressureNote,
+  useThreadHostPressureNote,
+} from "./ThreadHostPressureIcon.tsx";
+import { ThreadSideChatsRow } from "./ThreadSideChatsRow.tsx";
+import { threadStreamHaptics } from "./threadStreamHaptics.ts";
 import {
   LoadEarlier,
+  PendingGuestMessageRow,
   type TimelineActions,
   TimelineContext,
   TimelineEntry,
   type TimelineRow,
 } from "./Timeline.tsx";
-import { useSafeArea } from "../../ui/safeArea.ts";
-import { useLocale, useMessages } from "../../i18n/messages.ts";
-import { useOpenBrowserPreview } from "../browser/BrowserPreviewScreen.tsx";
-import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat.tsx";
-import { useThreadDevicePreviewCount } from "../../state/device.ts";
-import { useServerBrowserEnabled, useThreadServerBrowserTabCount } from "../../state/preview.ts";
-import { prewarmMarkdown } from "../markdown/Markdown.tsx";
-import { useTimelineEmbedWidth } from "./embedWidth.ts";
+import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard.tsx";
+import {
+  syncWorktreeSetupDetails,
+  useWorktreeSetup,
+  WorktreePreparingHeader,
+  WorktreeSetupCard,
+  type WorktreeSetupCardProps,
+  worktreeSetupHandedOff,
+} from "./WorktreeSetupCard.tsx";
 
 // UIKit reuses a cell only for items of its type. One type per entry kind hands a scrolled-in
 // message a cell that already holds a message tree, so React updates it instead of rebuilding
@@ -105,6 +141,8 @@ function entryCellType(entry: TimelineRow["entry"]): EntryCellType {
 
 type Rows = { [Type in EntryCellType]: TimelineRow } & {
   history: { readonly loading: boolean; readonly error: string | null; readonly hasMore: boolean };
+  worktreeSetup: { readonly setup: WorktreeSetupCardProps | null };
+  pendingGuest: { readonly guestName: string; readonly message: ThreadGuestMessage };
 };
 
 const renderEntry = ({ item }: { readonly item: { readonly data: TimelineRow } }) => (
@@ -118,6 +156,8 @@ const sameEntryRow = (
   left.data.entry === right.data.entry &&
   left.data.showAssistantMeta === right.data.showAssistantMeta &&
   left.data.compactionActive === right.data.compactionActive &&
+  left.data.worktreeSetupFold?.snapshot === right.data.worktreeSetupFold?.snapshot &&
+  left.data.worktreeSetupFold?.turnStarted === right.data.worktreeSetupFold?.turnStarted &&
   sameIds(left.data.expandedRowIds, right.data.expandedRowIds);
 
 const sameHistoryRow = (
@@ -128,6 +168,18 @@ const sameHistoryRow = (
   left.data.error === right.data.error &&
   left.data.hasMore === right.data.hasMore;
 
+const sameWorktreeSetupRow = (
+  left: { readonly data: Rows["worktreeSetup"] },
+  right: { readonly data: Rows["worktreeSetup"] },
+) =>
+  left.data.setup?.snapshot === right.data.setup?.snapshot &&
+  left.data.setup?.turnStarted === right.data.setup?.turnStarted;
+
+const samePendingGuestRow = (
+  left: { readonly data: Rows["pendingGuest"] },
+  right: { readonly data: Rows["pendingGuest"] },
+) => left.data.guestName === right.data.guestName && left.data.message === right.data.message;
+
 const renderers = {
   ...(Object.fromEntries(ENTRY_CELL_TYPES.map((type) => [type, renderEntry])) as Record<
     EntryCellType,
@@ -135,6 +187,15 @@ const renderers = {
   >),
   history: ({ item }: { readonly item: { readonly data: Rows["history"] } }) => (
     <LoadEarlier {...item.data} />
+  ),
+  worktreeSetup: ({ item }: { readonly item: { readonly data: Rows["worktreeSetup"] } }) =>
+    item.data.setup === null ? (
+      <WorktreePreparingHeader />
+    ) : (
+      <WorktreeSetupCard {...item.data.setup} />
+    ),
+  pendingGuest: ({ item }: { readonly item: { readonly data: Rows["pendingGuest"] } }) => (
+    <PendingGuestMessageRow guestName={item.data.guestName} message={item.data.message} />
   ),
 } satisfies ListRenderers<Rows>;
 
@@ -175,9 +236,12 @@ export function ThreadScreen() {
     (targets) => targets.find((entry) => entry.environmentId === environmentId)?.label,
   );
   const [threadRef] = useState<ScopedThreadRef>(() => ({ environmentId, threadId }));
+  useAtomMount(threadStreamHaptics(threadRef));
+
   const items = useAtomValue(environmentThreadDetails.timelineVisibleTurnItemsAtom(threadRef));
   const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
   const shell = useAtomValue(environmentThreadShells.threadShellAtom(threadRef));
+  const providers = useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? [];
   const {
     hasMoreHistory,
     loading: historyLoading,
@@ -200,6 +264,8 @@ export function ThreadScreen() {
           typeof sameEntryRow
         >),
         history: sameHistoryRow,
+        worktreeSetup: sameWorktreeSetupRow,
+        pendingGuest: samePendingGuestRow,
       },
     }),
   );
@@ -220,6 +286,16 @@ export function ThreadScreen() {
   }, [threadRef]);
 
   const projection = thread?.projection ?? null;
+  const isProviderSubagent = shell !== null && isProviderNativeSubagentThread(shell.source);
+  const handoffClosesComposer = shell !== null && threadHandoffClosesComposer(shell.handoff);
+  const canMoveThreads = useCanMoveThreads(environmentId);
+  const hostPressure = useThreadHostPressureNote(environmentId, threadId);
+  const guestShare = useThreadGuestShare(threadRef);
+  const pendingGuestMessages = useMemo(
+    () => guestShare?.messages.filter((message) => message.status === "pending") ?? [],
+    [guestShare],
+  );
+
   const gitMenu = useThreadGitMenu({ threadRef, projection, navigation });
   const terminalMenuItems = useThreadTerminalMenu({ threadRef, navigation });
   const canShareWithGuest = useCanShareWithGuest(environmentId);
@@ -227,6 +303,14 @@ export function ThreadScreen() {
   const m = useMessages();
   const locale = useLocale();
   const embedWidth = useTimelineEmbedWidth();
+
+  const canContinueElsewhere =
+    canMoveThreads &&
+    shell !== null &&
+    !isProviderSubagent &&
+    shell.handoff?.state !== "departed" &&
+    shell.handoff?.state !== "departing";
+
   // apps/mobile reaches these from its command palette and the thread row; Nitro has no palette.
   const threadMenuItems = [
     ...(linkedPullRequests > 0
@@ -252,6 +336,17 @@ export function ThreadScreen() {
           },
         ]
       : []),
+    ...(canContinueElsewhere
+      ? [
+          {
+            id: "thread-handoff",
+            title: m(msg("Continue on another machine")),
+            icon: "arrow.up.right",
+            disabled: !threadRuntimeCanArchive(shell.runtime),
+            onPress: () => navigation.push("ThreadHandoff", threadRef),
+          },
+        ]
+      : []),
   ];
   const { cwd } = useThreadWorkspace(threadRef);
   const serverBrowserEnabled = useServerBrowserEnabled(environmentId);
@@ -266,6 +361,15 @@ export function ThreadScreen() {
     navigation.push("ThreadDevicePreview", { environmentId, threadId });
   // apps/mobile shows these beside its floating working control; here they are header buttons.
   const headerActions = [
+    ...(hostPressure === null
+      ? []
+      : [
+          {
+            id: "host-pressure",
+            title: hostPressure.title,
+            systemImage: "exclamationmark.triangle",
+          },
+        ]),
     ...(devicePreviewCount > 0
       ? [
           {
@@ -290,19 +394,68 @@ export function ThreadScreen() {
       : []),
     ...(cwd === null ? [] : [{ id: "files", title: m(msg("Files")), systemImage: "folder" }]),
   ];
-  const { latestRun, runlessWorkStartedAt, activeWorkStartedAt } = useMemo(() => {
-    if (projection === null)
-      return { latestRun: null, runlessWorkStartedAt: null, activeWorkStartedAt: null };
-    const latestRun = deriveThreadActivityRun(projection);
-    const runtime = deriveThreadStructureRuntime(projection);
-    const runlessWorkStartedAt = deriveRunlessWorkStartedAt(projection);
-    return {
-      latestRun,
-      runlessWorkStartedAt,
-      activeWorkStartedAt:
-        resolveThreadWorkingStartedAt({ latestRun, runtime }) ?? runlessWorkStartedAt,
-    };
-  }, [projection]);
+
+  const { latestRun, runlessWorkStartedAt, activeWorkStartedAt, providerSubagentStatus } =
+    useMemo(() => {
+      if (projection === null) {
+        return {
+          latestRun: null,
+          runlessWorkStartedAt: null,
+          activeWorkStartedAt: null,
+          providerSubagentStatus: null,
+        };
+      }
+      const latestRun = deriveThreadActivityRun(projection);
+      const runtime = deriveThreadStructureRuntime(projection);
+      const runlessWorkStartedAt = deriveRunlessWorkStartedAt(projection);
+      return {
+        latestRun,
+        runlessWorkStartedAt,
+        activeWorkStartedAt:
+          resolveThreadWorkingStartedAt({ latestRun, runtime }) ?? runlessWorkStartedAt,
+        providerSubagentStatus: deriveProviderSubagentStatus(projection),
+      };
+    }, [projection]);
+
+  const userMessageCount = useMemo(
+    () => items.filter((row) => row.item.type === "user_message").length,
+    [items],
+  );
+  const { visible: worktreeSetupSnapshot } = useWorktreeSetup({
+    environmentId,
+    threadId,
+    preparing: latestRun?.status === "preparing" || shell?.runtime?.status === "preparing",
+    hasWorktree: shell?.worktreePath != null,
+    runs: projection?.runs ?? [],
+    followUpSent: userMessageCount + runControls.queuedCount > 1,
+  });
+  const setupTurnStarted = latestRun?.startedAt != null;
+  const worktreeSetupProps = useMemo<WorktreeSetupCardProps | null>(
+    () =>
+      worktreeSetupSnapshot === null
+        ? null
+        : {
+            snapshot: worktreeSetupSnapshot,
+            turnStarted: setupTurnStarted,
+            onCancel: () =>
+              void runAtomCommand(
+                appAtomRegistry,
+                vcsEnvironment.cancelWorktreeSetup,
+                { environmentId, input: { threadId } },
+                { reportFailure: false },
+              ),
+            onWorkLocally: null,
+          },
+    [worktreeSetupSnapshot, setupTurnStarted, environmentId, threadId],
+  );
+  const preparingWorktree =
+    worktreeSetupProps === null &&
+    (latestRun?.status === "preparing" || shell?.runtime?.status === "preparing");
+
+  useEffect(() => {
+    syncWorktreeSetupDetails(worktreeSetupProps);
+  }, [worktreeSetupProps]);
+
   // The native List owns its rows outside React; the feed builder reuses its unchanged prefix.
   useEffect(() => {
     const feed = buildThreadFeed(items, {
@@ -316,7 +469,7 @@ export function ThreadScreen() {
       latestRun,
       expandedRuns,
       expandedGroups,
-      activeWorkStartedAt,
+      worktreeSetupProps !== null && !setupTurnStarted ? null : activeWorkStartedAt,
       runlessWorkStartedAt !== null,
       feedCache,
       { toolCallVisibility: "showAll", revealedMessageId: null },
@@ -331,6 +484,17 @@ export function ThreadScreen() {
         lastAnswerByRun.set(entry.message.runId, entry.message.id);
     }
     const terminalAnswers = new Set(lastAnswerByRun.values());
+    const showSetupFoldChip =
+      worktreeSetupProps !== null &&
+      worktreeSetupHandedOff(worktreeSetupProps) &&
+      worktreeSetupProps.snapshot.phase === "running";
+    const setupFoldRowId = showSetupFoldChip
+      ? presented.find((entry) => entry.type === "run-fold" && entry.workingSince !== undefined)?.id
+      : undefined;
+    const setupAnchorIndex = presented.findIndex(
+      (entry) => entry.type === "message" && entry.message.role === "user",
+    );
+
     const toRow = (entry: ThreadFeedEntry): ListItem<Rows> => {
       const message = entry.type === "message" ? entry.message : null;
       const showAssistantMeta =
@@ -354,10 +518,29 @@ export function ThreadScreen() {
           expandedRowIds: expandedIdsForEntry(entry, expandedRows),
           showAssistantMeta,
           compactionActive,
+          ...(entry.id === setupFoldRowId ? { worktreeSetupFold: worktreeSetupProps } : {}),
         },
       };
     };
-    const listed: Array<ListItem<Rows>> = presented.map(toRow);
+
+    const listed: Array<ListItem<Rows>> = [];
+    for (let index = 0; index < presented.length; index += 1) {
+      listed.push(toRow(presented[index]!));
+      if (index === setupAnchorIndex && (worktreeSetupProps !== null || preparingWorktree)) {
+        listed.push({
+          type: "worktreeSetup",
+          key: `worktree-setup:${threadId}`,
+          data: { setup: worktreeSetupProps },
+        });
+      }
+    }
+    if (setupAnchorIndex < 0 && (worktreeSetupProps !== null || preparingWorktree)) {
+      listed.push({
+        type: "worktreeSetup",
+        key: `worktree-setup:${threadId}`,
+        data: { setup: worktreeSetupProps },
+      });
+    }
     if (hasMoreHistory || historyError !== null) {
       listed.unshift({
         type: "history",
@@ -369,6 +552,17 @@ export function ThreadScreen() {
         },
       });
     }
+    for (const pending of pendingGuestMessages) {
+      listed.push({
+        type: "pendingGuest",
+        key: `pending-guest:${pending.id}`,
+        data: {
+          guestName: guestShare?.guestName ?? m(msg("Guest")),
+          message: pending,
+        },
+      });
+    }
+
     // Retaining row versions alone still queues a UIKit snapshot.
     if (
       rows.itemCount !== listed.length ||
@@ -380,6 +574,20 @@ export function ThreadScreen() {
             previous.type !== "history" ||
             item.type !== "history" ||
             !sameHistoryRow(previous, item)
+          );
+        }
+        if (previous.type === "worktreeSetup" || item.type === "worktreeSetup") {
+          return (
+            previous.type !== "worktreeSetup" ||
+            item.type !== "worktreeSetup" ||
+            !sameWorktreeSetupRow(previous, item)
+          );
+        }
+        if (previous.type === "pendingGuest" || item.type === "pendingGuest") {
+          return (
+            previous.type !== "pendingGuest" ||
+            item.type !== "pendingGuest" ||
+            !samePendingGuestRow(previous, item)
           );
         }
         return !sameEntryRow(previous, item);
@@ -419,6 +627,7 @@ export function ThreadScreen() {
     expandedRows,
     expandedRuns,
     feedCache,
+    guestShare?.guestName,
     hasMoreHistory,
     historyError,
     historyLoading,
@@ -426,15 +635,25 @@ export function ThreadScreen() {
     latestRun,
     locale,
     m,
+    pendingGuestMessages,
+    preparingWorktree,
     projection,
     rows,
     runlessWorkStartedAt,
+    setupTurnStarted,
     theme,
+    threadId,
+    worktreeSetupProps,
   ]);
+
+  const canQuote = !isProviderSubagent && !handoffClosesComposer && canOperate;
 
   const actions = useMemo<TimelineActions>(
     () => ({
       threadRef,
+      workspaceRoot: cwd,
+      canQuote,
+      onQuote: (citation) => insertComposerCitation(threadRef, citation),
       toggleRow: (rowId, groupId) => {
         setExpandedRows((current) => toggled(current, rowId));
         // A lone call stands in for its group: they open and close together.
@@ -448,7 +667,7 @@ export function ThreadScreen() {
           input: { threadId },
         }),
     }),
-    [environmentId, threadId, threadRef],
+    [canQuote, cwd, environmentId, threadId, threadRef],
   );
 
   const timeline = useMemo(
@@ -469,6 +688,18 @@ export function ThreadScreen() {
     ),
     [rows, insets.left, insets.right],
   );
+
+  const providerSubagentProvider =
+    isProviderSubagent && shell
+      ? (providers.find((candidate) => candidate.instanceId === shell.modelSelection.instanceId) ??
+        null)
+      : null;
+  const providerSubagentModel =
+    providerSubagentProvider && shell
+      ? (providerSubagentProvider.models.find(
+          (candidate) => candidate.slug === shell.modelSelection.model,
+        ) ?? null)
+      : null;
 
   return (
     <TimelineContext.Provider value={actions}>
@@ -495,9 +726,15 @@ export function ThreadScreen() {
                 actions: {
                   items: headerActions,
                   onSelect: (id) => {
-                    if (id === "devices") openDevicePreview();
-                    else if (id === "browser") openBrowserPreview();
-                    else navigation.push("ThreadFiles", { environmentId, threadId });
+                    if (id === "host-pressure" && hostPressure !== null) {
+                      showThreadHostPressureNote(hostPressure);
+                    } else if (id === "devices") {
+                      openDevicePreview();
+                    } else if (id === "browser") {
+                      openBrowserPreview();
+                    } else {
+                      navigation.push("ThreadFiles", { environmentId, threadId });
+                    }
                   },
                 },
               })}
@@ -509,50 +746,108 @@ export function ThreadScreen() {
           enabled={serverBrowserEnabled}
           onOpen={openBrowserPreview}
         />
-        <Composer
-          threadRef={threadRef}
-          bottomInset={insets.bottom}
-          run={{
-            controls: runControls,
-            approvals: userInput === null ? (requests?.approvals ?? []) : [],
-            onStop: stop,
-            onResume: resume,
-          }}
-          accessory={
-            <>
-              {shell ? (
-                <UsageLimitRecoveryCard
-                  key={shell.latestRun?.runId}
-                  thread={shell}
-                  environmentId={environmentId}
-                />
-              ) : null}
-              <BackgroundWorkLine threadRef={threadRef} canOperate={canOperate} />
-              <ThreadInlineWorkflowCards threadRef={threadRef} />
-              <ThreadStatusPills threadRef={threadRef} queuedCount={runControls.queuedCount} />
-              <PendingReviewComments
-                threadRef={threadRef}
-                onOpenReview={() => navigation.push("ThreadReview", { environmentId, threadId })}
-              />
-              {approval ? (
-                <PendingApprovalCard
-                  key={approval.requestId}
+        {isProviderSubagent && shell ? (
+          <View
+            layout={{
+              position: "absolute",
+              left: insets.left + 12,
+              right: insets.right + 12,
+              bottom: insets.bottom + 8,
+              gap: 6,
+            }}
+          >
+            <ThreadHandoffCard thread={shell} />
+            <ChildThreadApprovals threadRef={threadRef} />
+            <ProviderSubagentBar
+              provider={providerSubagentProvider}
+              modelLabel={
+                providerSubagentModel?.name ?? formatModelSlugName(shell.modelSelection.model)
+              }
+              effortLabel={formatModelSelectionEffort(
+                shell.modelSelection,
+                providerSubagentProvider?.models,
+              )}
+              status={providerSubagentStatus}
+              inspect={
+                providerSubagentProvider?.driver === "antigravity"
+                  ? { environmentId, threadId }
+                  : null
+              }
+              onOpenParent={
+                shell.lineage.parentThreadId === null
+                  ? null
+                  : () =>
+                      navigation.push("Thread", {
+                        environmentId,
+                        threadId: shell.lineage.parentThreadId!,
+                        title: "",
+                        subtitle: "",
+                      })
+              }
+            />
+          </View>
+        ) : handoffClosesComposer && shell ? (
+          <View
+            layout={{
+              position: "absolute",
+              left: insets.left + 12,
+              right: insets.right + 12,
+              bottom: insets.bottom + 8,
+              gap: 6,
+            }}
+          >
+            <ThreadHandoffCard thread={shell} />
+          </View>
+        ) : (
+          <Composer
+            threadRef={threadRef}
+            bottomInset={insets.bottom}
+            run={{
+              controls: runControls,
+              approvals: userInput === null ? (requests?.approvals ?? []) : [],
+              onStop: stop,
+              onResume: resume,
+            }}
+            accessory={
+              <>
+                {shell ? <ThreadHandoffCard thread={shell} /> : null}
+                {shell ? (
+                  <UsageLimitRecoveryCard
+                    key={shell.latestRun?.runId}
+                    thread={shell}
+                    environmentId={environmentId}
+                  />
+                ) : null}
+                <ChildThreadApprovals threadRef={threadRef} />
+                <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
+                <ThreadSideChatsRow environmentId={environmentId} threadId={threadId} />
+                <BackgroundWorkLine threadRef={threadRef} canOperate={canOperate} />
+                <ThreadInlineWorkflowCards threadRef={threadRef} />
+                <ThreadStatusPills threadRef={threadRef} queuedCount={runControls.queuedCount} />
+                <PendingReviewComments
                   threadRef={threadRef}
-                  approval={approval}
-                  canOperate={canOperate}
+                  onOpenReview={() => navigation.push("ThreadReview", { environmentId, threadId })}
                 />
-              ) : userInput ? (
-                <PendingUserInputCard
-                  key={userInput.requestId}
-                  threadRef={threadRef}
-                  request={userInput}
-                  canOperate={canOperate}
-                  onStop={runControls.interruptibleRunId === null ? null : stop}
-                />
-              ) : null}
-            </>
-          }
-        />
+                {approval ? (
+                  <PendingApprovalCard
+                    key={approval.requestId}
+                    threadRef={threadRef}
+                    approval={approval}
+                    canOperate={canOperate}
+                  />
+                ) : userInput ? (
+                  <PendingUserInputCard
+                    key={userInput.requestId}
+                    threadRef={threadRef}
+                    request={userInput}
+                    canOperate={canOperate}
+                    onStop={runControls.interruptibleRunId === null ? null : stop}
+                  />
+                ) : null}
+              </>
+            }
+          />
+        )}
       </KeyboardInset>
     </TimelineContext.Provider>
   );

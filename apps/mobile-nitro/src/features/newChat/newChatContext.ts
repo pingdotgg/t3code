@@ -92,16 +92,29 @@ export function useNewChatContext(draft: NewChatDraft) {
     null;
   const environmentId = target?.environmentId ?? null;
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
-  const projects = allProjects.filter(
-    (project) =>
-      project.environmentId === environmentId &&
-      !isScratchProject(project, config?.scratchWorkspaceRoot),
+  const environmentAllProjects = allProjects.filter(
+    (project) => project.environmentId === environmentId,
+  );
+  const scratchProject =
+    environmentAllProjects.find((project) =>
+      isScratchProject(project, config?.scratchWorkspaceRoot),
+    ) ?? null;
+  const projects = environmentAllProjects.filter(
+    (project) => !isScratchProject(project, config?.scratchWorkspaceRoot),
   );
   const fallbackProject = useDefaultProject(environmentId, projects);
-  const project = projects.find((entry) => entry.id === draft.projectId) ?? fallbackProject;
+  const explicitProject =
+    draft.projectId === null
+      ? null
+      : (environmentAllProjects.find((entry) => entry.id === draft.projectId) ?? null);
+  const project = explicitProject ?? fallbackProject;
+  const isScratchDraft =
+    project !== null && isScratchProject(project, config?.scratchWorkspaceRoot);
+  const scratchOffered = (config?.scratchWorkspaceRoot ?? null) !== null;
+  const scratchReady = scratchOffered && target?.connected === true;
 
   const branchesResult = useAtomValue(
-    environmentId !== null && project !== null && project.workspaceRoot !== ""
+    environmentId !== null && project !== null && !isScratchDraft && project.workspaceRoot !== ""
       ? vcsEnvironment.listRefs({
           environmentId,
           input: { cwd: project.workspaceRoot, refKind: "local", limit: 100 },
@@ -109,12 +122,12 @@ export function useNewChatContext(draft: NewChatDraft) {
       : NO_RESULT,
   );
   const branchList = AsyncResult.getOrElse(branchesResult, () => null);
-  const isGitRepo = branchList?.isRepo ?? false;
+  const isGitRepo = !isScratchDraft && (branchList?.isRepo ?? false);
   const currentBranch = branchList?.refs.find((branch) => branch.current)?.name ?? null;
   const defaultBranch = branchList?.refs.find((branch) => branch.isDefault)?.name ?? null;
-  const repositories = useWorktreeRepositoryChoices(project);
+  const repositories = useWorktreeRepositoryChoices(isScratchDraft ? null : project);
   // A non-Git project folder can still start a worktree of each tracked repository.
-  const canWorktree = isGitRepo || repositories.tracksGitRepositories;
+  const canWorktree = !isScratchDraft && (isGitRepo || repositories.tracksGitRepositories);
   const workspaceMode = canWorktree
     ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
     : "local";
@@ -134,6 +147,10 @@ export function useNewChatContext(draft: NewChatDraft) {
     environmentId,
     config,
     projects,
+    scratchProject,
+    scratchOffered,
+    scratchReady,
+    isScratchDraft,
     fallbackProject,
     project,
     branchesResult,

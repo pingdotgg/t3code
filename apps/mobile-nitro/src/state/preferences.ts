@@ -23,6 +23,11 @@ export const preferencesAtom = Atom.make<Preferences>(DEFAULT_PREFERENCES).pipe(
   Atom.withLabel("nitro:preferences"),
 );
 
+export const preferencesLoadedAtom = Atom.make(false).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:preferences-loaded"),
+);
+
 /** The device's languages in preference order, for the "system" language setting. */
 function systemLocales(): ReadonlyArray<string> {
   const locales: string[] = [];
@@ -46,11 +51,13 @@ export function loadPreferences(): Promise<void> {
     .readCacheFile(PREFERENCES_FILE)
     .catch(() => undefined)
     .then((raw) => {
-      if (changedBeforeLoad) return;
-      const preferences = raw === undefined ? DEFAULT_PREFERENCES : decodePreferences(raw);
-      if (preferences !== DEFAULT_PREFERENCES) appAtomRegistry.set(preferencesAtom, preferences);
-      Appearance.setColorScheme(preferences.theme);
-      void applyLanguage(preferences.language, systemLocales());
+      if (!changedBeforeLoad) {
+        const preferences = raw === undefined ? DEFAULT_PREFERENCES : decodePreferences(raw);
+        if (preferences !== DEFAULT_PREFERENCES) appAtomRegistry.set(preferencesAtom, preferences);
+        Appearance.setColorScheme(preferences.theme);
+        void applyLanguage(preferences.language, systemLocales());
+      }
+      appAtomRegistry.set(preferencesLoadedAtom, true);
     });
   return loaded;
 }

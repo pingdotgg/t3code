@@ -17,12 +17,18 @@ import {
   PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES,
 } from "@t3tools/client-runtime/text-paste";
 import {
+  type AssistantCitation,
   AuthOrchestrationOperateScope,
   type ChatAttachment,
   type OrchestrationMessageContext,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import {
+  collectAssistantCitations,
+  serializeAssistantCitation,
+  withAssistantCitationComment,
+} from "@t3tools/shared/assistantCitations";
 import {
   collectComposerContextReferences,
   restoreAttachmentOnlyBootstrapPrompt,
@@ -103,6 +109,10 @@ import { useTheme } from "../../ui/theme.ts";
 import { showAlert } from "../../ui/uikit.ts";
 import { openAttachment } from "../files/openAttachment.ts";
 import { AttachButton, AttachmentStrip } from "./AttachmentStrip.tsx";
+import {
+  assistantCitationDraftWithinLimit,
+  openAssistantCitationSheet,
+} from "./AssistantCitationSheet.tsx";
 import { CompactBeforeSendControl, useCompactBeforeSend } from "./CompactBeforeSend.tsx";
 import { composerChips } from "./composerChips.ts";
 import {
@@ -342,8 +352,9 @@ function ModelChip(props: { readonly threadRef: ScopedThreadRef; readonly compac
   );
 }
 
-// Each mounted thread composer, so the queue sheet's Edit can load a message into its draft.
+// Each mounted thread composer, so the queue sheet's Edit and quote actions can update its draft.
 const draftLoaders = new Map<string, (text: string) => void>();
+const citationInserters = new Map<string, (citation: AssistantCitation) => void>();
 
 const draftKeyOf = (ref: ScopedThreadRef) => `${ref.environmentId}:${ref.threadId}`;
 
@@ -357,6 +368,20 @@ export function queueComposerDraft(ref: ScopedThreadRef, text: string): void {
   const loader = draftLoaders.get(draftKeyOf(ref));
   if (loader) loader(text);
   else setComposerDraftText(draftKeyOf(ref), text);
+}
+
+/** Inserts an assistant citation chip into the thread's composer and focuses it. */
+export function insertComposerCitation(ref: ScopedThreadRef, citation: AssistantCitation): void {
+  const inserter = citationInserters.get(draftKeyOf(ref));
+  if (inserter) {
+    inserter(citation);
+    return;
+  }
+  const key = draftKeyOf(ref);
+  const current = readComposerDraft(key).text;
+  const prefix = current.length > 0 && !/\s$/.test(current) ? " " : "";
+  const next = `${current}${prefix}${serializeAssistantCitation(citation)} `;
+  if (assistantCitationDraftWithinLimit(next)) setComposerDraftText(key, next);
 }
 
 /** The thread's glass composer: a growing multi-line draft, dictation and send. */
@@ -834,8 +859,79 @@ export function Composer(props: {
     }
   };
 
-  // A file chip opens the file and a thread chip its thread, like apps/mobile's chip press.
-  const openChip = (source: string) => {
+  const insertCitation = (citation: AssistantCitation) => {
+    const current = draftRef.current;
+    const range = selection.current ?? { start: current.length, end: current.length };
+    const prefix = range.start > 0 && !/\s/.test(current[range.start - 1]!) ? " " : "";
+    const inserted = `${prefix}${serializeAssistantCitation(citation)} `;
+    const next = current.slice(0, range.start) + inserted + current.slice(range.end);
+    if (!assistantCitationDraftWithinLimit(next)) {
+      void showAlert(
+        m(msg("Could not add quote")),
+        m(
+          msg(
+            "This quote would make the message too long to send. Shorten the draft or select less text.",
+          ),
+        ),
+      );
+      return;
+    }
+    replaceDraft(next, range.start + inserted.length);
+    editor.current?.focus();
+  };
+  const latestInsertCitation = useRef(insertCitation);
+  useLayoutEffect(() => {
+    latestInsertCitation.current = insertCitation;
+  });
+
+  // A citation chip opens AssistantCitationSheet; file/thread chips open their target.
+  const openChip = (source: string, start: number, end: number) => {
+    const cited = collectAssistantCitations(source)[0];
+    if (cited !== undefined) {
+      const citation = cited.citation;
+      openAssistantCitationSheet({
+        citation,
+        onRemove: () => {
+          const current = draftRef.current;
+          const after = current[end] === " " ? end + 1 : end;
+          const next = current.slice(0, start) + current.slice(after);
+          replaceDraft(next, start);
+        },
+        onCommentChange: (comment) => {
+          const current = draftRef.current;
+          const updated = serializeAssistantCitation(
+            withAssistantCitationComment(citation, comment),
+          );
+          const next = current.slice(0, start) + updated + current.slice(end);
+          if (!assistantCitationDraftWithinLimit(next)) return;
+          replaceDraft(next, start + updated.length);
+        },
+        canChangeComment: (comment) => {
+          const current = draftRef.current;
+          const updated = serializeAssistantCitation(
+            withAssistantCitationComment(citation, comment),
+          );
+          return assistantCitationDraftWithinLimit(
+            current.slice(0, start) + updated + current.slice(end),
+          );
+        },
+        onOpenThread: (target) => {
+          if (
+            target.environmentId === props.threadRef.environmentId &&
+            target.threadId === props.threadRef.threadId
+          ) {
+            return;
+          }
+          navigation.push("Thread", {
+            environmentId: target.environmentId,
+            threadId: target.threadId,
+            title: "",
+            subtitle: "",
+          });
+        },
+      });
+      return;
+    }
     const reference = collectComposerContextReferences(source)[0];
     const found = reference
       ? readComposerDraft(composerKey).records.find(
@@ -902,8 +998,10 @@ export function Composer(props: {
       ref={(view) => {
         if (view === null || props.run === undefined) return;
         draftLoaders.set(composerKey, (text) => latestReplaceDraft.current(text));
+        citationInserters.set(composerKey, (citation) => latestInsertCitation.current(citation));
         return () => {
           draftLoaders.delete(composerKey);
+          citationInserters.delete(composerKey);
         };
       }}
       layout={{

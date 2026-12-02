@@ -76,6 +76,7 @@ import { randomUUID } from "../../platform/native.ts";
 import { addComposerDraftRecord, setFreshSessionPending } from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { pullRequests } from "../../state/forge.ts";
+import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { providerWorkspaceSnapshotRefresh } from "../../state/providerWorkspace.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
@@ -173,6 +174,14 @@ const NO_ENTRIES = Atom.make(AsyncResult.initial<ProjectSearchEntriesResult, nev
 const NO_PULL_REQUESTS = Atom.make(AsyncResult.initial<PullRequestListResult, never>(false));
 const NO_SHELLS = Atom.make([]);
 const NO_PRESENTATIONS = Atom.make(new Map());
+const NO_PEER_LINK_NAMES = Atom.make(
+  AsyncResult.initial<{
+    readonly links: ReadonlyArray<{
+      readonly environmentId: EnvironmentId;
+      readonly label: string;
+    }>;
+  }>(),
+);
 
 /** apps/mobile's composerSlashSkillSearch: lower is better, null when the skill does not match. */
 function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string): number | null {
@@ -706,8 +715,17 @@ function MenuPopover(props: {
       machine: resolveEnvironmentMachineKind(presentation.serverConfig),
     }),
   );
-  // Threads on machines this one links to are not offered: the trial does not list peer links yet.
-  const linkedEnvironments = new Map<EnvironmentId, string>();
+  const peerLinkNamesResult = useAtomValue(
+    trigger.kind === "path" && props.mentionsEnvironments
+      ? peerLinkEnvironment.names({ environmentId, input: {} })
+      : NO_PEER_LINK_NAMES,
+  );
+  const linkedEnvironments = new Map<EnvironmentId, string>(
+    (AsyncResult.getOrElse(peerLinkNamesResult, () => null)?.links ?? []).map((link) => [
+      link.environmentId,
+      link.label,
+    ]),
+  );
   const items: CommandItem[] =
     trigger.kind === "slash-command"
       ? slashItems({

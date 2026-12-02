@@ -38,6 +38,12 @@ export type AddProjectRoutes = {
     readonly remoteUrl: string;
     readonly repositoryTitle: string;
     readonly repositoryName: string;
+    /** Present when cloning to complete a thread handoff to this environment. */
+    readonly handoff?: {
+      readonly environmentId: EnvironmentId;
+      readonly threadId: ThreadId;
+      readonly turnItemId?: TurnItemId;
+    };
   };
   AddProjectLocal: { readonly environmentId: EnvironmentId };
   AddProjectNew: { readonly environmentId?: EnvironmentId } | undefined;
@@ -228,6 +234,9 @@ export type DetailRoutes = AddProjectRoutes & {
   ThreadBackgroundWork: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadPullRequests: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
   ThreadGuestShare: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  ThreadHandoff: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  NativeChildWork: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+  ThreadArrangement: undefined;
   /** apps/mobile's composer `/usage`: the limits behind the thread's current provider. */
   /** A linked environment's thread, read-only through `viaEnvironmentId`'s link. */
   LinkedThread: {

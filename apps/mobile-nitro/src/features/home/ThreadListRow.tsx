@@ -1,4 +1,5 @@
 import { toServerClock } from "@t3tools/client-runtime/clock";
+import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import {
   formatWorkingDurationLabel,
@@ -46,6 +47,7 @@ import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { beginNewChat, updateNewChat } from "../../state/newChat.ts";
+import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentServerConfigsAtom, useNowAfter } from "../../state/threadList.ts";
@@ -58,6 +60,10 @@ import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { alert, copyText } from "../../ui/uikit.ts";
 import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
+import {
+  ThreadHostPressureIcon,
+  useThreadHostPressureNote,
+} from "../thread/ThreadHostPressureIcon.tsx";
 import * as Actions from "./threadListActions.ts";
 import { threadPrBadge } from "./threadPrBadge.ts";
 
@@ -501,6 +507,9 @@ function ThreadListRowView(props: ThreadRowData) {
       case "move-down":
         void Actions.moveThread(thread, "down");
         return;
+      case "arrange":
+        navigation.push("ThreadArrangement", undefined);
+        return;
       case "rename":
         void Actions.renameThread(thread);
         return;
@@ -512,6 +521,12 @@ function ThreadListRowView(props: ThreadRowData) {
         return;
       case "share-guest":
         navigation.push("ThreadGuestShare", {
+          environmentId: thread.environmentId,
+          threadId: thread.id,
+        });
+        return;
+      case "continue-elsewhere":
+        navigation.push("ThreadHandoff", {
           environmentId: thread.environmentId,
           threadId: thread.id,
         });
@@ -550,6 +565,14 @@ function ThreadListRowView(props: ThreadRowData) {
     const sharePermitted = appAtomRegistry.get(
       serverEnvironment.createGuestShare.permissionAtom(thread.environmentId),
     );
+    const handoffPermitted = appAtomRegistry.get(
+      threadHandoffEnvironment.start.permissionAtom(thread.environmentId),
+    );
+    const canContinueElsewhere =
+      handoffPermitted &&
+      offersLinkedEnvironments(config) &&
+      thread.handoff?.state !== "departed" &&
+      thread.handoff?.state !== "departing";
     const snoozeEntries = resolveSnoozeMenu(swipeActions, snoozeGateNow)?.entries ?? [];
     const menu = threadRowMenu({
       thread,
@@ -562,6 +585,7 @@ function ThreadListRowView(props: ThreadRowData) {
       canMoveUp: item.canMoveUp,
       canMoveDown: item.canMoveDown,
       canShareWithGuest: canShareWithGuest(sharePermitted, config),
+      canContinueElsewhere,
       canTurnIntoProject:
         thread.worktreePath !== null &&
         project?.isScratch === true &&
@@ -600,6 +624,7 @@ function ThreadListRowView(props: ThreadRowData) {
     ];
   };
 
+  const hostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
   const projectTitle = project?.title ?? "";
   const recedeOpacity = recede ? RECEDE_OPACITY : 1;
   const recedeStyle = recede ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
@@ -643,6 +668,9 @@ function ThreadListRowView(props: ThreadRowData) {
             {item.item.pinned ? (
               <Icon name="pin" size={11} color={theme.muted} opacity={recedeOpacity} />
             ) : null}
+            {hostPressure === null ? null : (
+              <ThreadHostPressureIcon note={hostPressure} opacity={recedeOpacity} />
+            )}
             <Pressable
               isUserInteractionEnabled={showsWoke}
               onPress={() => {
@@ -945,6 +973,7 @@ function threadRowMenu(input: {
   readonly canMoveUp: boolean;
   readonly canMoveDown: boolean;
   readonly canShareWithGuest: boolean;
+  readonly canContinueElsewhere: boolean;
   readonly canTurnIntoProject: boolean;
   readonly resolve: MessageResolver;
 }): MenuEntry[] {
@@ -975,9 +1004,25 @@ function threadRowMenu(input: {
     ...(input.canShareWithGuest
       ? [{ id: "share-guest", title: m(msg("Share with guest")), image: "person.badge.plus" }]
       : []),
+    ...(input.canContinueElsewhere
+      ? [
+          {
+            id: "continue-elsewhere",
+            title: m(msg("Continue on another machine")),
+            image: "arrow.up.right",
+            disabled: !threadRuntimeCanArchive(thread.runtime),
+          },
+        ]
+      : []),
   ];
+  const arrangeAction: RowMenuAction = {
+    id: "arrange",
+    title: m(msg("Arrange threads")),
+    image: "line.3.horizontal",
+  };
   const reorder: RowMenuAction[] = context.reorderSupported
     ? [
+        arrangeAction,
         { id: "move-up", title: m(msg("Move up")), image: "arrow.up", disabled: !input.canMoveUp },
         {
           id: "move-down",
@@ -986,7 +1031,9 @@ function threadRowMenu(input: {
           disabled: !input.canMoveDown,
         },
       ]
-    : [];
+    : context.pinningSupported
+      ? [arrangeAction]
+      : [];
   const pin: RowMenuAction[] = context.pinningSupported
     ? [
         thread.pinnedAt != null
@@ -1074,7 +1121,7 @@ function threadRowMenu(input: {
           image: "arrow.uturn.backward",
         },
       ],
-      reorder: [],
+      reorder: reorder.filter((action) => action.id !== "move-up" && action.id !== "move-down"),
       pin,
       secondary: [...title, ...autoSettle, ARCHIVE, DELETE],
     });

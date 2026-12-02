@@ -57,6 +57,8 @@ import { openAppLink } from "../../navigation/rootNavigation.ts";
 import type { AddProjectRoutes } from "../../routes.ts";
 import { useFilesystemReadAccess, filesystemEnvironment } from "../../state/filesystem.ts";
 import { randomUUID } from "../../platform/native.ts";
+import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
+import { projectCloneAtom, type ProjectCloneState } from "../../state/projectClones.ts";
 import { projectEnvironment, waitForProject } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/server.ts";
@@ -641,7 +643,33 @@ export function AddProjectDestinationScreen() {
     ghqDirectoryPath ?? repositoryName,
   );
   const [submitting, setSubmitting] = useState(false);
+  const [clonedProject, setClonedProject] = useState<ProjectId | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const handoff = params.handoff;
+
+  const waitForHandoffClone = (envId: EnvironmentId, projId: ProjectId) =>
+    new Promise<import("@t3tools/contracts").ProjectCloneSnapshot | null>((resolve) => {
+      const atom = projectCloneAtom(envId, projId);
+      const done = (
+        state: ProjectCloneState,
+      ): state is import("@t3tools/contracts").ProjectCloneSnapshot =>
+        state !== null && state !== "pending" && state.phase !== "running";
+      const current = appAtomRegistry.get(atom);
+      if (done(current)) {
+        resolve(current);
+        return;
+      }
+      const timer = setTimeout(() => {
+        unsubscribe();
+        resolve(null);
+      }, 300_000);
+      const unsubscribe = appAtomRegistry.subscribe(atom, (next) => {
+        if (!done(next)) return;
+        clearTimeout(timer);
+        unsubscribe();
+        resolve(next);
+      });
+    });
 
   const submit = async () => {
     if (environment === null || submitting) return;
@@ -653,6 +681,35 @@ export function AddProjectDestinationScreen() {
     }
     dismissKeyboard();
     setError(null);
+    const finishHandoff = async (projectId: ProjectId) => {
+      if (!handoff) return;
+      const result = await runAtomCommand(
+        appAtomRegistry,
+        threadHandoffEnvironment.start,
+        {
+          environmentId: handoff.environmentId,
+          input: {
+            threadId: handoff.threadId,
+            environmentId: environment.environmentId,
+            projectId,
+            ...(handoff.turnItemId === undefined ? {} : { turnItemId: handoff.turnItemId }),
+          },
+        },
+        { reportFailure: false },
+      );
+      if (result._tag === "Failure") {
+        setError(failureMessage(result));
+      } else {
+        navigation.goBack();
+        if (handoff.turnItemId === undefined) navigation.goBack();
+      }
+    };
+    if (clonedProject !== null && handoff) {
+      setSubmitting(true);
+      await finishHandoff(clonedProject);
+      setSubmitting(false);
+      return;
+    }
     const resolved = resolveAddProjectPath(
       {
         rawPath: path,
@@ -667,12 +724,13 @@ export function AddProjectDestinationScreen() {
     }
     setSubmitting(true);
     if (
-      await openExistingProject(
+      !handoff &&
+      (await openExistingProject(
         navigation,
         environment.environmentId,
         await resolveHomePath(resolved.path),
         remoteUrl,
-      )
+      ))
     ) {
       setSubmitting(false);
       return;
@@ -699,6 +757,17 @@ export function AddProjectDestinationScreen() {
     }
     void suggestAppAccessForRemote(environment.environmentId, remoteUrl);
     const { projectId } = started.value;
+    if (handoff) {
+      const clone = await waitForHandoffClone(environment.environmentId, projectId);
+      if (clone?.phase === "done") {
+        setClonedProject(projectId);
+        await finishHandoff(projectId);
+      } else {
+        setError(clone?.error ?? mNow(msg("Could not start the clone.")));
+      }
+      setSubmitting(false);
+      return;
+    }
     // The clone runs in the background; the draft shows its progress once the project arrives.
     const project = await waitForProject({ environmentId: environment.environmentId, projectId });
     setSubmitting(false);

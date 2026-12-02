@@ -1,4 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import {
   formatSubagentDisplayTitle,
@@ -15,6 +21,7 @@ import {
 import {
   formatItemFullDetail,
   isContextCompactionActivityGroup,
+  isContextHandoffActivityGroup,
   type ThreadFeedActivity,
   type ThreadFeedEntry,
   workEntryRowLabel,
@@ -24,47 +31,73 @@ import {
   type ToolGroupSummaryKind,
   toolGroupAction,
 } from "@t3tools/client-runtime/work-log/presentation";
-import type {
-  ChatAttachment,
-  EnvironmentId,
-  OrchestrationV2ProjectedTurnItem,
-  RunId,
-  ScopedThreadRef,
+import {
+  type AssistantCitation,
+  type ChatAttachment,
+  type EnvironmentId,
+  isThreadMoveMessage,
+  type OrchestrationV2ProjectedTurnItem,
+  type RunId,
+  type ScopedThreadRef,
+  type ThreadGuestMessage,
 } from "@t3tools/contracts";
+import {
+  assistantCitationLabel,
+  assistantCitationsToPlainText,
+  collectAssistantCitations,
+} from "@t3tools/shared/assistantCitations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
-import { createContext, memo, useContext, useState } from "react";
+import { createContext, memo, useContext, useRef, useState } from "react";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrl } from "../../state/assets.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
+import { projectEnvironment } from "../../state/projects.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadDetails } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
+import { alert, prompt } from "../../ui/uikit.ts";
 import { openAttachment } from "../files/openAttachment.ts";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
+import {
+  openAssistantCitationSheet,
+  openQuoteAssistantMessageSheet,
+} from "./AssistantCitationSheet.tsx";
 import { ForkButton } from "./ForkButton.tsx";
+import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
 import { Markdown } from "../markdown/Markdown.tsx";
 import { MessageMarkdown } from "./MessageMarkdown.tsx";
 import { TimelineHtmlRender } from "./HtmlRender.tsx";
 import { TimelineMcpApp } from "./McpApp.tsx";
 import { useMcpSignIn } from "./McpSignInSheet.tsx";
+import { ThreadGuestPendingMessage } from "./ThreadGuestShareBar.tsx";
+import {
+  ThreadHandoffRow,
+  ThreadModelSwitchDivider,
+  ThreadMovedDivider,
+} from "./ThreadHandoffRow.tsx";
 import { ViewedImages } from "./ViewedImages.tsx";
+import { type WorktreeSetupCardProps, WorktreeSetupFoldChip } from "./WorktreeSetupCard.tsx";
 
 /** What a row needs from the screen besides its own entry: toggles, copy and history. */
 export interface TimelineActions {
   readonly threadRef: ScopedThreadRef;
+  readonly workspaceRoot: string | null;
+  readonly canQuote: boolean;
+  readonly onQuote: (citation: AssistantCitation) => void;
   readonly toggleRow: (rowId: string, groupId?: string) => void;
   readonly toggleGroup: (groupId: string) => void;
   readonly toggleFold: (runId: RunId) => void;
@@ -86,6 +119,7 @@ export interface TimelineRow {
   readonly expandedRowIds: ReadonlyArray<string>;
   readonly showAssistantMeta: boolean;
   readonly compactionActive: boolean;
+  readonly worktreeSetupFold?: WorktreeSetupCardProps | null;
 }
 
 // toLocaleString builds a new ICU formatter per call, which is slow on Hermes.
@@ -403,59 +437,117 @@ const UserMessage = memo(function UserMessage(props: {
   const m = useMessages();
   const { threadRef } = useActions();
   const { message } = props.entry;
+  if (isThreadMoveMessage(message)) {
+    return (
+      <ThreadMovedDivider
+        fromEnvironmentId={message.linkedSender?.environmentId}
+        toEnvironmentId={threadRef.environmentId}
+      />
+    );
+  }
+  const modelSwitch =
+    message.projectedItem?.item.type === "user_message"
+      ? message.projectedItem.item.modelSwitch
+      : undefined;
   const presentation = resolveUserMessagePresentation(message);
+  const citations = collectAssistantCitations(presentation.text);
   // Context chips, such as review comments, read as their labels.
-  const shown = replaceComposerContextReferences(
+  const withoutRefs = replaceComposerContextReferences(
     presentation.text,
     (reference) => reference.label || reference.kind,
   );
+  const shown = citations.length > 0 ? assistantCitationsToPlainText(withoutRefs) : withoutRefs;
   const text = shown.trim();
   const attachments = message.attachments ?? [];
   const images = attachments.filter(isImage);
   const files = attachments.filter((attachment) => !isImage(attachment));
   return (
-    <View layout={USER_OUTER_LAYOUT}>
-      {presentation.attribution === "t3code" ? (
-        <Text
-          fontSize={11}
-          fontWeight="medium"
-          color={theme.muted}
-          layout={USER_ATTRIBUTION_LAYOUT}
-        >
-          {m(msg("Sent by T3 Code"))}
-        </Text>
+    <View>
+      {modelSwitch ? (
+        <ThreadModelSwitchDivider
+          environmentId={threadRef.environmentId}
+          modelSwitch={modelSwitch}
+        />
       ) : null}
-      {images.length > 0 ? (
-        <View layout={USER_IMAGES_LAYOUT}>
-          {images.map((attachment) => (
-            <AttachmentImage
-              key={attachment.id}
-              environmentId={threadRef.environmentId}
-              attachment={attachment}
-              gallery={images}
-              width={180}
-              height={140}
-            />
-          ))}
+      <View layout={USER_OUTER_LAYOUT}>
+        {presentation.attribution === "t3code" ? (
+          <Text
+            fontSize={11}
+            fontWeight="medium"
+            color={theme.muted}
+            layout={USER_ATTRIBUTION_LAYOUT}
+          >
+            {m(msg("Sent by T3 Code"))}
+          </Text>
+        ) : presentation.attribution === "guest" ? (
+          <GuestMessageName name={presentation.guestName ?? m(msg("Guest"))} />
+        ) : null}
+        {images.length > 0 ? (
+          <View layout={USER_IMAGES_LAYOUT}>
+            {images.map((attachment) => (
+              <AttachmentImage
+                key={attachment.id}
+                environmentId={threadRef.environmentId}
+                attachment={attachment}
+                gallery={images}
+                width={180}
+                height={140}
+              />
+            ))}
+          </View>
+        ) : null}
+        {text.length > 0 || files.length > 0 || citations.length > 0 ? (
+          <View layout={USER_BUBBLE_LAYOUT} style={styles.userBubble}>
+            {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
+            {citations.length > 0 ? (
+              <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
+                {citations.map((match) => (
+                  <Pressable
+                    key={`${match.start}:${match.end}`}
+                    onPress={() => openAssistantCitationSheet({ citation: match.citation })}
+                    layout={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 4,
+                      paddingLeft: 8,
+                      paddingRight: 8,
+                      paddingTop: 4,
+                      paddingBottom: 4,
+                    }}
+                    style={{
+                      background: `${theme.userBubbleForeground}20`,
+                      cornerRadius: 10,
+                    }}
+                  >
+                    <Icon name="text.bubble" size={11} color={theme.userBubbleForeground} />
+                    <Text
+                      fontSize={12}
+                      fontWeight="medium"
+                      color={theme.userBubbleForeground}
+                      numberOfLines={1}
+                    >
+                      {assistantCitationLabel(match.citation)}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            ) : null}
+            {files.map((attachment) => (
+              <AttachmentFile key={attachment.id} attachment={attachment} onBubble />
+            ))}
+            {text.length > 0 ? (
+              <Text fontSize={16} lineHeight={22} color={theme.userBubbleForeground}>
+                {shown}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
+        <View layout={USER_META_LAYOUT}>
+          <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+            {formatMessageTime(message.createdAt)}
+          </Text>
+          {text.length > 0 ? <CopyButton text={shown} /> : null}
         </View>
-      ) : null}
-      {text.length > 0 || files.length > 0 ? (
-        <View layout={USER_BUBBLE_LAYOUT} style={styles.userBubble}>
-          {files.map((attachment) => (
-            <AttachmentFile key={attachment.id} attachment={attachment} onBubble />
-          ))}
-          {text.length > 0 ? (
-            <Text fontSize={16} lineHeight={22} color={theme.userBubbleForeground}>
-              {shown}
-            </Text>
-          ) : null}
-        </View>
-      ) : null}
-      <View layout={USER_META_LAYOUT}>
-        <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-          {formatMessageTime(message.createdAt)}
-        </Text>
-        {text.length > 0 ? <CopyButton text={shown} /> : null}
       </View>
     </View>
   );
@@ -468,7 +560,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
   readonly showMeta: boolean;
 }) {
   const theme = useTheme();
-  const { threadRef } = useActions();
+  const { threadRef, canQuote, onQuote } = useActions();
   const { message } = props.entry;
   const itemId = message.projectedItem?.item.id;
   const liveText = useAtomValue(
@@ -501,6 +593,22 @@ const AssistantMessage = memo(function AssistantMessage(props: {
       {props.showMeta ? (
         <View layout={ASSISTANT_META_LAYOUT}>
           <CopyButton text={message.text} size={30} />
+          {canQuote && hasText ? (
+            <Pressable
+              onPress={() =>
+                openQuoteAssistantMessageSheet({
+                  environmentId: threadRef.environmentId,
+                  threadId: threadRef.threadId,
+                  messageId: message.id,
+                  markdown: message.text,
+                  onCite: onQuote,
+                })
+              }
+              layout={COPY_LAYOUT_30}
+            >
+              <Icon name="text.bubble" size={13} color={theme.iconSubtle} />
+            </Pressable>
+          ) : null}
           {message.projectedItem ? (
             <ForkButton threadRef={threadRef} projectedItem={message.projectedItem} />
           ) : null}
@@ -536,6 +644,7 @@ function Chevron(props: {
 
 const RunFold = memo(function RunFold(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "run-fold" }>;
+  readonly worktreeSetupFold?: WorktreeSetupCardProps | null;
 }) {
   const theme = useTheme();
   const styles = getTimelineThemeStyles(theme);
@@ -552,23 +661,26 @@ const RunFold = memo(function RunFold(props: {
     : entry.label;
   return (
     <View layout={RUN_FOLD_OUTER}>
-      <Pressable
-        onPress={() => {
-          if (!working) toggleFold(entry.runId);
-        }}
-        layout={RUN_FOLD_ROW}
-      >
-        <Text
-          fontSize={14}
-          fontWeight="medium"
-          color={theme.muted}
-          numberOfLines={1}
-          layout={FLEX_SHRINK}
+      <View layout={RUN_FOLD_ROW}>
+        <Pressable
+          onPress={() => {
+            if (!working) toggleFold(entry.runId);
+          }}
+          layout={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1 }}
         >
-          {label}
-        </Text>
-        {working ? null : <Chevron expanded={entry.expanded} collapsed="right" size={13} />}
-      </Pressable>
+          <Text
+            fontSize={14}
+            fontWeight="medium"
+            color={theme.muted}
+            numberOfLines={1}
+            layout={FLEX_SHRINK}
+          >
+            {label}
+          </Text>
+          {working ? null : <Chevron expanded={entry.expanded} collapsed="right" size={13} />}
+        </Pressable>
+        {props.worktreeSetupFold ? <WorktreeSetupFoldChip {...props.worktreeSetupFold} /> : null}
+      </View>
       <View layout={RUN_FOLD_DIVIDER} style={styles.divider} />
     </View>
   );
@@ -894,8 +1006,45 @@ const WorkRow = memo(function WorkRow(props: {
 function ProposedPlan(props: { readonly markdown: string }) {
   const theme = useTheme();
   const m = useMessages();
-  const { threadRef } = useActions();
+  const { threadRef, workspaceRoot } = useActions();
+  const canWrite = useAtomValue(
+    projectEnvironment.writeFile.permissionAtom(threadRef.environmentId),
+  );
+  const inFlight = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const [lastPath, setLastPath] = useState("plan.md");
   const contents = `${props.markdown.trimEnd()}\n`;
+
+  const save = async (entered: string) => {
+    const relativePath = entered.trim();
+    if (!canWrite || !workspaceRoot || inFlight.current) return;
+    if (!relativePath) {
+      alert(mNow(msg("Enter a workspace path")), "");
+      return;
+    }
+    inFlight.current = true;
+    setSaving(true);
+    setLastPath(relativePath);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      projectEnvironment.writeFile,
+      {
+        environmentId: threadRef.environmentId,
+        input: { cwd: workspaceRoot, relativePath, contents },
+      },
+      { reportFailure: false },
+    ).finally(() => {
+      inFlight.current = false;
+      setSaving(false);
+    });
+    if (result._tag === "Success") {
+      alert(mNow(msg("Plan saved to workspace")), result.value.relativePath);
+    } else if (!isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      alert(mNow(msg("Could not save plan")), errorDisplayMessage(error, mNow) ?? String(error));
+    }
+  };
+
   return (
     <View layout={{ paddingLeft: 16, paddingRight: 16, paddingBottom: 12 }}>
       <View
@@ -909,6 +1058,23 @@ function ProposedPlan(props: { readonly markdown: string }) {
           <CopyButton text={contents} size={30} />
         </View>
         <MessageMarkdown threadRef={threadRef} text={stripDisplayedPlanMarkdown(props.markdown)} />
+        <View layout={{ flexDirection: "row" }}>
+          <Button
+            label={saving ? m(msg("Saving...")) : m(msg("Save to workspace"))}
+            tone="secondary"
+            compact
+            disabled={!canWrite || !workspaceRoot || saving}
+            onPress={() => {
+              void prompt({
+                title: m(msg("Save plan to workspace")),
+                initialValue: lastPath,
+                confirmText: m(msg({ context: "verb, confirm button" })`Save`),
+              }).then((entered) => {
+                if (entered !== undefined) void save(entered);
+              });
+            }}
+          />
+        </View>
       </View>
     </View>
   );
@@ -1072,6 +1238,14 @@ const ActivityGroup = memo(function ActivityGroup(props: {
   if (first === undefined) return null;
   const expanded = new Set(props.row.expandedRowIds);
   const item = first.projectedItem.item;
+  if (isContextHandoffActivityGroup(entry)) {
+    return (
+      <ThreadHandoffRow
+        environmentId={threadRef.environmentId}
+        projectedItem={first.projectedItem}
+      />
+    );
+  }
   if (isAgentRequestActivityGroup(entry)) {
     return (
       <AgentRequestCard
@@ -1127,7 +1301,7 @@ export const TimelineEntry = memo(function TimelineEntry(props: { readonly row: 
         <AssistantMessage entry={entry} showMeta={props.row.showAssistantMeta} />
       );
     case "run-fold":
-      return <RunFold entry={entry} />;
+      return <RunFold entry={entry} worktreeSetupFold={props.row.worktreeSetupFold} />;
     case "thinking":
       return <ThinkingRow entry={entry} />;
     case "work-toggle":
@@ -1181,6 +1355,46 @@ function McpAppEntry(props: { readonly entry: Extract<ThreadFeedEntry, { type: "
       itemId={entry.itemId}
       revision={entry.revision}
       app={entry.app}
+    />
+  );
+}
+
+/** Pending guest message row rendered at the bottom of the feed with attachments. */
+export function PendingGuestMessageRow(props: {
+  readonly guestName: string;
+  readonly message: ThreadGuestMessage;
+}) {
+  const { threadRef } = useActions();
+  return (
+    <ThreadGuestPendingMessage
+      threadRef={threadRef}
+      guestName={props.guestName}
+      message={props.message}
+      renderAttachments={(attachments) => {
+        if (attachments.length === 0) return null;
+        const images = attachments.filter(isImage);
+        const files = attachments.filter((attachment) => !isImage(attachment));
+        return (
+          <View layout={{ gap: 6 }}>
+            {images.length > 0 ? (
+              <View layout={USER_IMAGES_LAYOUT}>
+                {images.map((attachment) => (
+                  <AttachmentImage
+                    key={attachment.id}
+                    environmentId={threadRef.environmentId}
+                    attachment={attachment}
+                    width={180}
+                    height={140}
+                  />
+                ))}
+              </View>
+            ) : null}
+            {files.map((attachment) => (
+              <AttachmentFile key={attachment.id} attachment={attachment} onBubble={false} />
+            ))}
+          </View>
+        );
+      }}
     />
   );
 }

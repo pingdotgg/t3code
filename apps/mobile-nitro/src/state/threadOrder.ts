@@ -1,4 +1,5 @@
 import { createPendingThreadOrderHold } from "@t3tools/client-runtime/state/thread-order-hold";
+import { Atom } from "effect/reactivity";
 
 import { appAtomRegistry } from "./registry.ts";
 import { environmentServerConfigsAtom } from "./threadList.ts";
@@ -12,3 +13,9 @@ export const { pendingThreadOrderAtom, getPendingThreadOrder, beginPendingThread
     serverConfigsAtom: environmentServerConfigsAtom,
     label: "nitro:pending-thread-order",
   });
+
+/** True while a cross-section or reorder drop from the arrangement sheet is saving. */
+export const threadDropBusyAtom = Atom.make(false).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:thread-drop-busy"),
+);

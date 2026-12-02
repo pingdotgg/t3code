@@ -1,7 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { AuthFilesystemReadScope, type OrchestrationMessageContext } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -16,6 +22,8 @@ import {
   updateNewChat,
 } from "../../state/newChat.ts";
 import { projectCloneAtom } from "../../state/projectClones.ts";
+import { projectEnvironment } from "../../state/projects.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -23,7 +31,7 @@ import { KeyboardInset } from "../../ui/KeyboardInset.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { chooseOption, dismissKeyboard } from "../../ui/uikit.ts";
+import { alert, chooseOption, dismissKeyboard } from "../../ui/uikit.ts";
 import { Composer } from "../thread/Composer.tsx";
 import { useNewChatContext } from "./newChatContext.ts";
 import { ProjectCloneBanner } from "./ProjectCloneBanner.tsx";
@@ -78,9 +86,21 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const insets = useSafeArea("bottom", "left", "right", "top");
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const [submitting, setSubmitting] = useState(false);
+  const [openingScratch, setOpeningScratch] = useState(false);
+  const openingScratchRef = useRef(false);
   const context = useNewChatContext(draft);
-  const { targets, allProjects, target, environmentId, projects, fallbackProject, project } =
-    context;
+  const {
+    targets,
+    allProjects,
+    target,
+    environmentId,
+    projects,
+    scratchOffered,
+    scratchReady,
+    isScratchDraft,
+    fallbackProject,
+    project,
+  } = context;
   const { branchesResult, branchList, isGitRepo, currentBranch, workspaceMode, baseBranch } =
     context;
   const canReadFiles = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
@@ -106,15 +126,58 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     dismissKeyboard();
     navigation.push("AddProject", environmentId === null ? undefined : { environmentId });
   };
+  const selectScratch = async () => {
+    if (environmentId === null || !scratchReady || openingScratchRef.current) return;
+    openingScratchRef.current = true;
+    setOpeningScratch(true);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      projectEnvironment.openScratch,
+      { environmentId, input: {} },
+      { reportFailure: false },
+    );
+    openingScratchRef.current = false;
+    setOpeningScratch(false);
+    if (result._tag === "Failure") {
+      if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        alert(
+          mNow(msg("Could not start without a project")),
+          errorDisplayMessage(error, mNow) ??
+            mNow(msg("The folder for threads without a project could not be created.")),
+        );
+      }
+      return;
+    }
+    updateNewChat({
+      environmentId: result.value.environmentId,
+      projectId: result.value.id,
+      workspaceMode: "local",
+      baseBranch: null,
+      repositories: null,
+    });
+  };
   const chooseProject = () => {
     dismissKeyboard();
-    void chooseOption(m(msg("Choose project")), [
-      ...projects.map((entry) => ({ title: entry.title, selected: entry.id === project?.id })),
+    const scratchIndex = scratchReady ? 0 : -1;
+    const options = [
+      ...(scratchReady ? [{ title: m(msg("No project")), selected: isScratchDraft }] : []),
+      ...projects.map((entry) => ({
+        title: entry.title,
+        selected: !isScratchDraft && entry.id === project?.id,
+      })),
       { title: m(msg("Add project…")), selected: false },
-    ]).then((index) => {
-      const chosen = projects[index];
+    ];
+    void chooseOption(m(msg("Choose project")), options).then((index) => {
+      if (index < 0) return;
+      if (index === scratchIndex) {
+        void selectScratch();
+        return;
+      }
+      const projectIndex = scratchReady ? index - 1 : index;
+      const chosen = projects[projectIndex];
       if (chosen) updateNewChat({ projectId: chosen.id, baseBranch: null, repositories: null });
-      else if (index === projects.length) addProject();
+      else if (projectIndex === projects.length) addProject();
     });
   };
   const chooseEnvironment = () => {
@@ -159,7 +222,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     if (submitting) return m(msg("Starting the thread…"));
     if (cloning) return m(msg("Wait for the project clone to finish."));
     const ready = environmentId !== null && readEnvironmentReady(environmentId);
-    if (ready && branchesResult._tag === "Initial" && project !== null)
+    if (ready && branchesResult._tag === "Initial" && project !== null && !isScratchDraft)
       return m(msg("Still reading the project's branches."));
     setSubmitting(true);
     const result = await startNewChat({
@@ -168,7 +231,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       attachments,
       mentions,
       currentBranch,
-      isGitRepo: branchList === null && !ready ? null : isGitRepo,
+      isGitRepo: isScratchDraft ? false : branchList === null && !ready ? null : isGitRepo,
       tracksGitRepositories: context.tracksGitRepositories,
     });
     setSubmitting(false);
@@ -181,7 +244,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       environmentId,
       threadId: draft.threadId,
       title: text.split("\n")[0]!.slice(0, 60) || mNow(msg("New thread")),
-      subtitle: project?.title ?? "",
+      subtitle: isScratchDraft ? mNow(msg("No project")) : (project?.title ?? ""),
     });
     return null;
   };
@@ -189,12 +252,13 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const [headingBefore = "", headingAfter = ""] = m(
     msg`What should we build in ${{ project: HEADING_PROJECT_SLOT }}?`,
   ).split(HEADING_PROJECT_SLOT);
+  const projectLabel = isScratchDraft ? m(msg("No project")) : (project?.title ?? "");
 
   const accessory =
     project === null ? null : (
       <View layout={{ gap: 0, paddingLeft: 4, paddingRight: 4 }}>
         <View layout={{ flexDirection: "row", alignItems: "center" }}>
-          <InlineControl icon="folder" label={project.title} onPress={chooseProject} chevron />
+          <InlineControl icon="folder" label={projectLabel} onPress={chooseProject} chevron />
           <InlineControl
             icon={target?.connected === false ? "wifi.slash" : "desktopcomputer"}
             label={target?.label ?? m(msg("Environment"))}
@@ -276,8 +340,46 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
             <Text fontSize={17} color={theme.secondary} numberOfLines={0}>
               {m(msg`${{ environment: target.label }} has no projects yet.`)}
             </Text>
-            <Button label={m(msg("Add project"))} icon="plus" tone="primary" onPress={addProject} />
+            <View layout={{ flexDirection: "row", gap: 10 }}>
+              <Button
+                label={m(msg("Add project"))}
+                icon="plus"
+                tone="primary"
+                onPress={addProject}
+              />
+              {scratchOffered ? (
+                <Button
+                  label={openingScratch ? m(msg("Starting…")) : m(msg("No project"))}
+                  icon="text.bubble"
+                  tone="secondary"
+                  disabled={!scratchReady || openingScratch}
+                  onPress={() => void selectScratch()}
+                />
+              ) : null}
+            </View>
           </View>
+        ) : isScratchDraft ? (
+          <>
+            <Text fontSize={24} fontWeight="medium" color={theme.foreground}>
+              {m(msg("What should we work on?"))}
+            </Text>
+            <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+              <InlineControl
+                icon="folder"
+                label={m(msg("No project"))}
+                onPress={chooseProject}
+                chevron
+              />
+              {targets.length > 1 ? (
+                <InlineControl
+                  icon={target.connected === false ? "wifi.slash" : "desktopcomputer"}
+                  label={target.label}
+                  onPress={chooseEnvironment}
+                  chevron
+                />
+              ) : null}
+            </View>
+          </>
         ) : (
           <>
             <Text fontSize={24} fontWeight="medium" color={theme.foreground}>

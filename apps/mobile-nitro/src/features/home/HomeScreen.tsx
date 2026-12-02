@@ -51,7 +51,7 @@ import {
   markFirstThreadRowsSubmitted,
   markLiveThreadShellSubmitted,
 } from "../../platform/startupTrace.ts";
-import type { RootRoutes } from "../../routes.ts";
+import type { DetailRoutes, RootRoutes } from "../../routes.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import {
   environmentOperateScopesAtom,
@@ -75,6 +75,7 @@ import { MenuChips } from "../../ui/MenuChips.tsx";
 import { type FilterGroup, filterGroup, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
+import { HostPressurePill } from "./HostPressurePill.tsx";
 import { PendingTaskRow } from "./PendingTaskRow.tsx";
 import { HomeEmptyState, ListEmptyCard, ShelfHeader, ShowMoreRow } from "./ThreadListParts.tsx";
 import {
@@ -276,6 +277,7 @@ function ChatsContent() {
   const m = useMessages();
   const insets = useSafeArea("left", "right");
   const rootNavigation = useNavigation<StackNavigationProp<RootRoutes>>();
+  const stackNavigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const shells = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
   const launching = useAtomValue(launchingChatsAtom);
   const threads = useMemo(() => withLaunchingThreads(shells, launching), [shells, launching]);
@@ -817,6 +819,16 @@ function ChatsContent() {
             : {})}
         />
       )}
+      <HostPressurePill
+        onOpenThread={(target) =>
+          stackNavigation.push("Thread", {
+            environmentId: target.environmentId,
+            threadId: target.threadId,
+            title: target.title ?? "",
+            subtitle: "",
+          })
+        }
+      />
     </View>
   );
 }
