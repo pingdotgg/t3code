@@ -387,6 +387,48 @@ it.effect("lists pull requests with Bitbucket state and source branch query para
   }).pipe(Effect.provide(layer));
 });
 
+it.effect("follows Bitbucket's next cursor until the pull request limit", () => {
+  const next = "https://api.test.local/2.0/repositories/pingdotgg/t3code/pullrequests?page=2";
+  const afterNext = "https://api.test.local/2.0/repositories/pingdotgg/t3code/pullrequests?page=3";
+  let page = 0;
+  const { execute, layer } = makeLayer({
+    response: () => {
+      page += 1;
+      return Response.json(
+        page === 1
+          ? {
+              values: Array.from({ length: 50 }, (_, index) => ({
+                ...bitbucketPullRequest,
+                id: index + 1,
+              })),
+              next,
+            }
+          : {
+              values: [{ ...bitbucketPullRequest, id: 51 }],
+              next: afterNext,
+            },
+      );
+    },
+  });
+
+  return Effect.gen(function* () {
+    const bitbucket = yield* BitbucketApi.BitbucketApi;
+    const result = yield* bitbucket.listPullRequests({
+      cwd: "/repo",
+      headSelector: "origin:feature/source-control",
+      state: "open",
+      limit: 51,
+    });
+
+    assert.deepStrictEqual(
+      result.map((pullRequest) => pullRequest.number),
+      Array.from({ length: 51 }, (_, index) => index + 1),
+    );
+    assert.strictEqual(execute.mock.calls.length, 2);
+    assert.strictEqual(execute.mock.calls[1]?.[0].url, next);
+  }).pipe(Effect.provide(layer));
+});
+
 it.effect("reads repository clone URLs and default branch", () => {
   const { layer } = makeLayer({
     response: (request) =>
