@@ -25,9 +25,12 @@ import { environmentThreadShells } from "./threads";
 const severe = (pressure: HostPressure | undefined) =>
   pressure?.memory === "severe" || pressure?.cpu === "severe";
 
-// The server stamps each overload with when it began, so a new time is a new overload.
-const overloadKey = (environmentId: EnvironmentId, { severeSince }: HostPressure) =>
-  `${environmentId}:${severeSince?.memory ?? ""}:${severeSince?.cpu ?? ""}`;
+// The server stamps each severe kind with when it began. An overload is handled once any of
+// its stamps has been, so one kind recovering or joining does not start another move.
+const overloadStamps = (environmentId: EnvironmentId, { severeSince }: HostPressure) =>
+  (["memory", "cpu"] as const).flatMap((kind) =>
+    severeSince?.[kind] === undefined ? [] : [`${environmentId}:${kind}:${severeSince[kind]}`],
+  );
 
 const MOVED_KEY = "t3code:host-pressure-auto-moved";
 // Storage can throw where the browser blocks it; a lost entry only allows one more move.
@@ -38,9 +41,9 @@ const readMoved = (): string[] => {
     return [];
   }
 };
-const writeMoved = (moved: ReadonlySet<string>) => {
+const writeMoved = (moved: ReadonlyArray<string>) => {
   try {
-    localStorage.setItem(MOVED_KEY, JSON.stringify([...moved].slice(-20)));
+    localStorage.setItem(MOVED_KEY, JSON.stringify(moved.slice(-40)));
   } catch {}
 };
 
@@ -55,8 +58,17 @@ const allowed = (environmentId: EnvironmentId) => {
 
 /** With auto move on, each overload moves one thread to the linked machine with the most room. */
 export function startHostPressureAutoMove(): void {
-  // One move per overload, also across reloads, so a slow recovery does not empty the machine.
-  const handled = new Set(readMoved());
+  // One move per overload, across reloads and tabs, so a slow recovery does not empty the
+  // machine. Memory keeps it when storage is blocked.
+  const local = new Set<string>();
+  const handled = (stamps: ReadonlyArray<string>) => {
+    const stored = readMoved();
+    return stamps.some((stamp) => local.has(stamp) || stored.includes(stamp));
+  };
+  const markHandled = (stamps: ReadonlyArray<string>) => {
+    for (const stamp of stamps) local.add(stamp);
+    writeMoved([...new Set([...readMoved(), ...stamps])]);
+  };
   const check = () => {
     const settings = getClientSettings();
     const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
@@ -65,11 +77,16 @@ export function startHostPressureAutoMove(): void {
     )) {
       const pressure = config.hostPressure;
       if (pressure === undefined || !severe(pressure)) continue;
-      const overload = overloadKey(environmentId, pressure);
+      const stamps = overloadStamps(environmentId, pressure);
+      // A kind joining a handled overload joins its stamps, so it stays handled after the first
+      // kind recovers.
+      if (handled(stamps)) {
+        if (!stamps.every((stamp) => local.has(stamp))) markHandled(stamps);
+        continue;
+      }
       if (
         !settings.loadBalancingEnabled ||
         !settings.loadBalancingAutoMove ||
-        handled.has(overload) ||
         presentations.get(environmentId)?.connection.phase !== "connected" ||
         !appAtomRegistry.get(canMoveThreadsAtom(environmentId))
       ) {
@@ -81,8 +98,7 @@ export function startHostPressureAutoMove(): void {
         );
       const threadId = autoMoveCandidate(pressure, shellOf);
       if (threadId === null) continue;
-      handled.add(overload);
-      writeMoved(handled);
+      markHandled(stamps);
       void moveThread(environmentId, threadId, {
         source: config.environment.label,
         thread: shellOf(threadId)?.title ?? "",
@@ -92,7 +108,11 @@ export function startHostPressureAutoMove(): void {
           const now = appAtomRegistry
             .get(environmentPresentations.serverConfigsAtom)
             .get(environmentId)?.hostPressure;
-          return now !== undefined && severe(now) && overloadKey(environmentId, now) === overload;
+          return (
+            now !== undefined &&
+            severe(now) &&
+            overloadStamps(environmentId, now).some((stamp) => stamps.includes(stamp))
+          );
         },
       });
     }
@@ -169,7 +189,11 @@ async function moveThread(
   const chosen = chooseLoadBalancedEnvironment(candidates, Date.now());
   const target = movable.find((option) => option.environmentId === chosen);
   if (target === undefined) return noRoom(context);
-  if (!context.current() || !allowed(target.environmentId)) return;
+  // The target can become overloaded itself while the machines are asked.
+  const targetPressure = appAtomRegistry
+    .get(environmentPresentations.serverConfigsAtom)
+    .get(target.environmentId)?.hostPressure;
+  if (!context.current() || !allowed(target.environmentId) || severe(targetPressure)) return;
   const started = await runAtomCommand(
     appAtomRegistry,
     threadHandoffEnvironment.start,
