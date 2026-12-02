@@ -170,6 +170,22 @@ describe("beginQueuedRunEdit", () => {
     expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBeUndefined();
   });
 
+  it("keeps a trailing skill a chip and treats the edit as untouched", () => {
+    const threadKey = "env-exit:thread-trailing-skill";
+    const runId = RunId.make("run-1");
+    const runs = Atom.make<ReadonlyArray<{ readonly id: RunId; readonly status: string }> | null>([
+      { id: runId, status: "queued" },
+    ]);
+    beginQueuedRunEdit(threadKey, { ...edit([]), originalText: "polish it $ui-taste" }, runs);
+
+    expect(getComposerDraftSnapshot(queuedEditDraftKey(threadKey, runId)).text).toBe(
+      "polish it $ui-taste ",
+    );
+    appAtomRegistry.set(runs, [{ id: runId, status: "running" }]);
+    expect(getComposerDraftSnapshot(threadKey).text).toBe("");
+    expect(appAtomRegistry.get(threadComposerErrorsAtom)[threadKey]?.message).toBeUndefined();
+  });
+
   it("recovers text after a server attachment was removed", async () => {
     await waitForComposerDraftsLoaded();
     const threadKey = "env-exit:thread-removed-recover";
