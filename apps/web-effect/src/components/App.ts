@@ -18,7 +18,13 @@ import {
   ListPullRequests,
   RestoredPullRequestList,
 } from "./pullRequest/pullRequestListQueries.ts";
-import { DEFAULT_LOCALE, loadLocale, messagesFor, resolveUiLocale } from "../i18n/messages.ts";
+import {
+  currentLocale,
+  DEFAULT_LOCALE,
+  loadLocale,
+  messagesFor,
+  resolveUiLocale,
+} from "../i18n/messages.ts";
 import { applyT3ThemeColors } from "../lib/theme.ts";
 import {
   DEFAULT_PROJECT_GROUPING,
@@ -84,7 +90,7 @@ import { parseThreadToastId, threadToastIcon } from "./app/ThreadNotifications.t
 
 import { RunAccessAction } from "./settings/AgentsCommands.ts";
 import { OpenLocalWorkspace, PasteAsText } from "./app/desktopCommands.ts";
-import { desktopMenuMessage, desktopThemeOf, systemUiLanguages } from "./app/desktopShell.ts";
+import { desktopMenuMessage, desktopThemeOf, systemUiLanguageChanges } from "./app/desktopShell.ts";
 import * as DesktopShell from "../services/desktop/DesktopShell.ts";
 
 // The prefix of ConnectDeviceNotices' toast ids; that module stays its own chunk.
@@ -230,7 +236,8 @@ export const App = Html.component({
       const stored = SettingsCoreApi.readResolvedTheme();
       const step = $.set({
         route: $.props.route,
-        locale: DEFAULT_LOCALE,
+        // main.ts loads the saved language before mounting, so the first paint is already in it.
+        locale: currentLocale(),
         authState: "checking",
         authReason: "",
         connectionStatus: "connecting",
@@ -1058,8 +1065,8 @@ export const App = Html.component({
         "ui-language",
         Stream.unwrap(
           Effect.map(SettingsCoreApi.SettingsCoreApi, (api) =>
-            api.clientSettings.pipe(
-              Stream.map((settings) => resolveUiLocale(settings.language, systemUiLanguages())),
+            Stream.zipLatest(api.clientSettings, systemUiLanguageChanges).pipe(
+              Stream.map(([settings, languages]) => resolveUiLocale(settings.language, languages)),
               Stream.changes,
               Stream.mapEffect((requested) =>
                 loadLocale(requested).pipe(

@@ -1,5 +1,8 @@
 import type { DesktopTheme } from "@t3tools/contracts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
+import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 
 import { desktopBridge, isElectron } from "../../lib/desktop.ts";
 import { APP_SHORTCUT_COMMANDS } from "../../lib/keybindings.ts";
@@ -30,6 +33,22 @@ export const systemUiLanguages = (): ReadonlyArray<string> => {
   if (system.length > 0) return system;
   return typeof navigator === "undefined" ? [] : navigator.languages;
 };
+
+/** `systemUiLanguages` now and after each browser `languagechange`, as apps/web re-reads it. */
+export const systemUiLanguageChanges: Stream.Stream<ReadonlyArray<string>> = Stream.callback(
+  (queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        Queue.offerUnsafe(queue, systemUiLanguages());
+        if (typeof window === "undefined") return null;
+        const onChange = () => Queue.offerUnsafe(queue, systemUiLanguages());
+        window.addEventListener("languagechange", onChange);
+        return onChange;
+      }),
+      (onChange) =>
+        Effect.sync(() => onChange && window.removeEventListener("languagechange", onChange)),
+    ),
+);
 
 /**
  * The native appearance for menus, dialogs and the title bar: the theme's own appearance

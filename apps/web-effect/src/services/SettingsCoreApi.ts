@@ -644,6 +644,11 @@ const loadClientSettings = Effect.gen(function* () {
   return saved ?? stored;
 });
 
+/** The saved UI language, read before the app mounts so its first paint is in that language. */
+export const savedLanguage: Effect.Effect<string> = loadClientSettings.pipe(
+  Effect.map((settings) => settings.language),
+);
+
 const saveClientSettings = (settings: ClientSettings): Effect.Effect<void> => {
   const bridge = desktopBridge;
   return bridge === undefined

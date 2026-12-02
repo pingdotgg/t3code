@@ -11,11 +11,12 @@ import * as Layer from "effect/Layer";
 import { App } from "./components/App.ts";
 import { crashErrorOf, renderCrashPage } from "./components/app/CrashPage.ts";
 import { startWorkspaceFocusTracking } from "./components/app/workspaceFocus.ts";
-import { startWindowChrome } from "./components/app/desktopShell.ts";
+import { startWindowChrome, systemUiLanguages } from "./components/app/desktopShell.ts";
+import { loadLocale, resolveUiLocale } from "./i18n/messages.ts";
 import { applyT3ThemeColors } from "./lib/theme.ts";
 import { AppRoute } from "./routes.ts";
 import * as Layers from "./services/layers.ts";
-import { readResolvedTheme } from "./services/SettingsCoreApi.ts";
+import { readResolvedTheme, savedLanguage } from "./services/SettingsCoreApi.ts";
 
 const storedTheme = readResolvedTheme();
 applyT3ThemeColors(
@@ -40,8 +41,16 @@ const Main = BrowserHost.mount(App, Router.props(AppRoute), root).pipe(
   Layer.provide(import.meta.env.DEV ? DevTools.layer({ position: "BottomRight" }) : Layer.empty),
 );
 
+// As apps/web's startup: the saved language's catalog loads before the first render, so the
+// app (and the router's page announcement) never shows English first. A failed load renders English.
+const loadSavedLanguage = savedLanguage.pipe(
+  Effect.flatMap((language) => loadLocale(resolveUiLocale(language, systemUiLanguages()))),
+  Effect.ignore,
+);
+
 // apps/web's root error view: an app that stops on a failure shows what broke instead of a blank page.
-Layer.launch(Main).pipe(
+loadSavedLanguage.pipe(
+  Effect.andThen(Layer.launch(Main)),
   Effect.tapCause((cause) =>
     Cause.hasInterruptsOnly(cause)
       ? Effect.void

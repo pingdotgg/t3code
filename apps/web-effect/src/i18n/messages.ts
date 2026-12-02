@@ -1,6 +1,14 @@
 import { resolveLocale } from "@t3tools/client-runtime/locales";
 import * as Effect from "effect/Effect";
-import { initializeGT, isMsg, m as currentMessages, setLocale, type M, type Msg } from "gt-i18n";
+import {
+  getLocale,
+  initializeGT,
+  isMsg,
+  m as currentMessages,
+  setLocale,
+  type M,
+  type Msg,
+} from "gt-i18n";
 import { createMessages } from "gt-i18n/internal";
 
 import gtConfig from "../../gt.config.json";
@@ -67,6 +75,12 @@ export function messagesFor(locale: string | undefined): M {
   }
   return resolver;
 }
+
+/** The locale whose catalog GT last switched to: English until `loadLocale` loads another. */
+export const currentLocale = (): string => {
+  const locale = getLocale();
+  return loaded.has(locale) ? locale : DEFAULT_LOCALE;
+};
 
 /** The catalog locale for the `language` client setting; "system" follows the browser order. */
 export const resolveUiLocale = (language: string, browserLocales: ReadonlyArray<string>) =>
