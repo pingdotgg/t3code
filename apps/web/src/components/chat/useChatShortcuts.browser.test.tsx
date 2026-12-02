@@ -229,9 +229,11 @@ it.each([
 const sideChatKeybindings: ResolvedKeybindingsConfig = [
   ctrl("m", "modelPicker.toggle", true),
   ctrl("x", "thread.stop", true),
-  // The default find rule, with ctrl for mod so it matches on every platform.
+  // The default find and queue rules, with ctrl for mod so they match on every platform.
   ...compileResolvedKeybindingsConfig([
     { key: "ctrl+f", command: "chat.find", when: "!terminalFocus && !previewFocus" },
+    { key: "ctrl+shift+enter", command: "thread.steerQueuedMessage", when: "!terminalFocus" },
+    { key: "alt+arrowup", command: "thread.editQueuedMessage", when: "composerFocus" },
   ]),
 ];
 
@@ -242,6 +244,7 @@ function SideChat(props: {
   stops: string[];
   finds?: string[];
   findCloses?: string[];
+  queued?: string[];
 }) {
   const [composerElement, setComposerElement] = useState<HTMLDivElement | null>(null);
   useChatShortcuts({
@@ -250,7 +253,11 @@ function SideChat(props: {
     composerElement,
     keybindings: sideChatKeybindings,
     scriptKeybindings: [],
-    getShortcutContext: () => ({ ...shortcutContext, previewFocus: isPreviewFocused() }),
+    getShortcutContext: () => ({
+      ...shortcutContext,
+      previewFocus: isPreviewFocused(),
+      composerFocus: document.activeElement?.getAttribute("aria-label") === "Side chat composer",
+    }),
     threadFindActive: props.findCloses !== undefined,
     composerRef: {
       current: {
@@ -263,6 +270,8 @@ function SideChat(props: {
     commands: {
       "thread.stop": () => void props.stops.push("stop"),
       "chat.find": () => void props.finds?.push("side"),
+      "thread.steerQueuedMessage": () => void props.queued?.push("side steer"),
+      "thread.editQueuedMessage": () => void props.queued?.push("side edit"),
     },
     fallback: () => undefined,
   });
@@ -314,6 +323,19 @@ it("opens the side chat's own find for mod+F anywhere in its pane, not the main 
   await userEvent.keyboard("{Control>}f{/Control}");
 
   expect(finds).toEqual(["side", "side"]);
+});
+
+it("steers and edits the side chat's own queue from its pane", async () => {
+  const queued: string[] = [];
+  await using screen = await render(<SideChat toggles={[]} stops={[]} queued={queued} />, options);
+
+  await userEvent.click(screen.getByLabelText("Side chat composer"));
+  await userEvent.keyboard("{Control>}{Shift>}{Enter}{/Shift}{/Control}");
+  await userEvent.keyboard("{Alt>}{ArrowUp}{/Alt}");
+  await userEvent.click(screen.getByLabelText("Side chat timeline"));
+  await userEvent.keyboard("{Control>}{Shift>}{Enter}{/Shift}{/Control}");
+
+  expect(queued).toEqual(["side steer", "side edit", "side steer"]);
 });
 
 function PortalledPopup(props: { label: string; composerLayer?: boolean }) {
