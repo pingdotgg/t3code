@@ -526,8 +526,8 @@ export const make = Effect.gen(function* () {
     },
   );
 
-  const getOrLoadLocalStatus = (cwd: string) =>
-    localRefreshLocks.withLock(cwd, getOrLoadLocalStatusUnlocked(cwd));
+  const getOrLoadLocalStatus = (cwd: string, options?: { readonly reload?: boolean }) =>
+    localRefreshLocks.withLock(cwd, getOrLoadLocalStatusUnlocked(cwd, options));
 
   const getStatusParts = Effect.fn("VcsStatusBroadcaster.getStatusParts")(function* (cwd: string) {
     const cached = yield* getCachedStatus(cwd);
@@ -1330,10 +1330,7 @@ export const make = Effect.gen(function* () {
         yield* Effect.acquireRelease(retainHeadWatcher(cwd), () => releaseHeadWatcher(cwd));
         // Nothing reconciled index or worktree edits while no subscriber was open, so totals
         // cached here or in GitManager may predate them.
-        const initialLocal = yield* localRefreshLocks.withLock(
-          cwd,
-          getOrLoadLocalStatusUnlocked(cwd, { reload: firstSubscriber }),
-        );
+        const initialLocal = yield* getOrLoadLocalStatus(cwd, { reload: firstSubscriber });
         const cachedStatus = yield* getCachedStatus(cwd);
         const initialRemote = cachedStatus?.remote?.value ?? null;
         if (input.includeRemote !== false) {
