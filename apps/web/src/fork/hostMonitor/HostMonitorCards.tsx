@@ -7,6 +7,7 @@ import type {
 import type { ReactNode } from "react";
 
 import { formatBytes } from "../../lib/formatBytes";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { cn } from "../../lib/utils";
 import { formatPercent, metricValue, pressureLevel, sparklinePath } from "./hostMonitor.logic";
 
@@ -43,7 +44,7 @@ function Sparkline({
       aria-hidden
       viewBox={`0 0 ${SPARK_WIDTH} ${SPARK_HEIGHT}`}
       preserveAspectRatio="none"
-      className={cn("h-8 w-full sm:h-10", tone)}
+      className={cn("h-7 w-full sm:h-8", tone)}
     >
       {path ? (
         <>
@@ -78,7 +79,7 @@ function Card({
   return (
     <section
       aria-label={title}
-      className="flex min-w-0 flex-col gap-2 rounded-xl border bg-card p-3 text-card-foreground sm:gap-3 sm:p-4"
+      className="flex min-w-0 flex-col gap-1.5 rounded-xl border bg-card p-2.5 text-card-foreground sm:gap-2 sm:p-3"
     >
       <div className="flex min-w-0 items-baseline gap-2">
         <h2 className="text-sm font-medium">{title}</h2>
@@ -97,11 +98,15 @@ function Card({
   );
 }
 
-function Bar({ fraction, className }: { fraction: number | null; className?: string }) {
+function Bar({ fraction }: { fraction: number | null }) {
   return (
-    <div className={cn("h-1.5 w-full overflow-hidden rounded-full bg-muted", className)}>
+    <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
       <div
-        className={cn("h-full rounded-full", pressureFill(fraction))}
+        className={cn(
+          "h-full rounded-full",
+          pressureFill(fraction),
+          (fraction ?? 0) > 0 && "min-w-0.5",
+        )}
         style={{ width: `${Math.min(100, Math.max(0, (fraction ?? 0) * 100))}%` }}
       />
     </div>
@@ -131,7 +136,7 @@ function CpuCard({ snapshot, mode }: { snapshot: HostMonitorSnapshot; mode: Host
         tone={pressureText(cpu)}
       />
       {snapshot.cpuCores.length > 0 ? (
-        <div className="flex h-6 items-end gap-px" aria-hidden>
+        <div className="flex h-4.5 items-end gap-px" aria-hidden>
           {snapshot.cpuCores.map((core) => {
             const value = metricValue(core.utilization, mode);
             return (
@@ -228,13 +233,19 @@ function DiskCard({ snapshot, mode }: { snapshot: HostMonitorSnapshot; mode: Hos
       fraction={primaryFraction}
     >
       <Sparkline values={throughput} maxValue={peak} tone="text-primary" />
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-1.5">
         {mounts.map((mount) => {
           const fraction = mount.totalBytes > 0 ? mount.usedBytes / mount.totalBytes : null;
           return (
             <div key={mount.mountPoint} className="flex min-w-0 flex-col gap-1">
               <div className="flex min-w-0 items-baseline gap-2 text-xs">
-                <span className="min-w-0 flex-1 truncate font-mono">{mount.mountPoint}</span>
+                <SharedTooltipTrigger
+                  render={<span className="min-w-0 flex-1 truncate font-mono" />}
+                  label={mount.mountPoint}
+                  variant="code"
+                >
+                  {mount.mountPoint}
+                </SharedTooltipTrigger>
                 <span className="shrink-0 text-muted-foreground tabular-nums">
                   {`${formatBytes(mount.freeBytes)} free`}
                 </span>
@@ -256,7 +267,7 @@ export function HostMonitorCards({
   mode: HostMonitorMode;
 }) {
   return (
-    <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+    <div className="grid grid-cols-1 gap-2 md:grid-cols-3 md:gap-3">
       <CpuCard snapshot={snapshot} mode={mode} />
       <MemoryCard snapshot={snapshot} mode={mode} />
       <DiskCard snapshot={snapshot} mode={mode} />

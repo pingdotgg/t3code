@@ -290,8 +290,47 @@ describe("HostMonitorPage", () => {
 
     await dialog().getByRole("button", { name: "Expand all" }).click();
     await expect.element(dialog().getByText("claude", { exact: true })).toBeVisible();
+  });
+
+  it("shows each command line inline and keeps init open on collapse all", async () => {
+    reset(ready());
+    await using _screen = await render(<HostMonitorPage />, { router: "/system" });
+    // Arguments show in the row itself, before any detail tray opens.
+    await expect
+      .element(dialog().getByText("train.py --config configs/large.yaml --epochs 40"))
+      .toBeVisible();
+    await expect.element(dialog().getByRole("term")).not.toBeInTheDocument();
+    // pid 1 runs `/sbin/init splash`, so its row reads `init splash`.
+    await expect.element(dialog().getByText("splash", { exact: true })).toBeVisible();
+
     await dialog().getByRole("button", { name: "Collapse all" }).click();
-    await expect.element(dialog().getByText("t3-server")).not.toBeInTheDocument();
+    await expect
+      .element(dialog().getByRole("button", { name: "init", exact: true }))
+      .toHaveAttribute("aria-expanded", "true");
+    await expect
+      .element(dialog().getByRole("button", { name: "t3-server", exact: true }))
+      .toHaveAttribute("aria-expanded", "false");
+    await expect.element(dialog().getByText("+3", { exact: true })).toBeVisible();
+    await expect.element(dialog().getByText("+1", { exact: true })).toBeVisible();
+    await expect.element(dialog().getByText("claude", { exact: true })).not.toBeInTheDocument();
+    await expect.element(dialog().getByText("writer --serve")).not.toBeInTheDocument();
+  });
+
+  it("fits every process row on a phone without horizontal scroll", async () => {
+    reset(ready());
+    await using _viewport = await useViewport(361, 662);
+    await using _screen = await render(<HostMonitorPage />, { router: "/system" });
+    await expect.element(dialog().getByText("train.py", { exact: false })).toBeVisible();
+    const root = dialog().element() as HTMLElement;
+    const table = root.querySelector('[role="table"]') as HTMLElement;
+    expect(table.scrollWidth).toBeLessThanOrEqual(table.clientWidth);
+    for (const row of table.querySelectorAll<HTMLElement>('[role="row"]')) {
+      expect(row.getBoundingClientRect().right).toBeLessThanOrEqual(
+        table.getBoundingClientRect().right + 0.5,
+      );
+      expect(row.scrollWidth).toBeLessThanOrEqual(row.clientWidth);
+    }
+    expect(document.documentElement.scrollWidth).toBeLessThanOrEqual(window.innerWidth);
   });
 
   it("toggles a subtree from its chevron by keyboard without opening the tray", async () => {
@@ -317,7 +356,7 @@ describe("HostMonitorPage", () => {
     await using _screen = await render(<HostMonitorPage />, { router: "/system" });
     const search = dialog().getByRole("searchbox", { name: "Filter processes..." });
     await search.fill("writer");
-    await expect.element(dialog().getByText("postgres: writer")).toBeVisible();
+    await expect.element(dialog().getByText("writer --serve")).toBeVisible();
     await expect.element(dialog().getByText("claude", { exact: true })).not.toBeInTheDocument();
     // Collapse edits wait for the filter to clear, so they cannot change hidden state.
     await expect.element(dialog().getByRole("button", { name: "Collapse all" })).toBeDisabled();

@@ -179,7 +179,7 @@ function HostMonitorBody({
         <AppRouteModalClose />
       </header>
       <ScrollArea className="min-h-0 flex-1" observeContent>
-        <div className="flex min-w-0 flex-col gap-4 p-4 sm:p-5">
+        <div className="flex min-w-0 flex-col gap-3 p-3 sm:p-4">
           {unavailableText !== null ? (
             <CenteredText>{unavailableText}</CenteredText>
           ) : shown === null ? (

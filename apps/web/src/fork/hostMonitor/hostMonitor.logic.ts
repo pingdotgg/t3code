@@ -50,6 +50,27 @@ export function metricValue(
   return triplet?.[mode] ?? null;
 }
 
+export interface CommandDisplay {
+  readonly program: string;
+  readonly args: string;
+}
+
+/** The executable's basename and its arguments, read from the command line when it has one. */
+export function splitCommandDisplay(command: string, fallbackName: string): CommandDisplay {
+  const trimmed = command.trim();
+  if (trimmed === "") return { program: fallbackName, args: "" };
+  if (trimmed.startsWith("[")) {
+    const close = trimmed.indexOf("]");
+    if (close > 0) {
+      return { program: trimmed.slice(0, close + 1), args: trimmed.slice(close + 1).trim() };
+    }
+  }
+  const match = /^(\S+)\s*([\s\S]*)$/.exec(trimmed)!;
+  const firstToken = match[1]!;
+  const program = firstToken.split("/").findLast((segment) => segment.length > 0) ?? firstToken;
+  return { program, args: match[2]!.trim() };
+}
+
 function processRowKey(process: Pick<HostMonitorProcess, "pid" | "startTimeTicks">) {
   return `${process.pid}:${process.startTimeTicks}`;
 }
@@ -157,7 +178,10 @@ function compareNodes(
   const sign = sortDir === "asc" ? 1 : -1;
   if (sortBy === "pid") return sign * (left.process.pid - right.process.pid);
   if (sortBy === "name") {
-    const byName = left.process.name.localeCompare(right.process.name);
+    const byName =
+      splitCommandDisplay(left.process.command, left.process.name).program.localeCompare(
+        splitCommandDisplay(right.process.command, right.process.name).program,
+      ) || left.process.command.localeCompare(right.process.command);
     return byName === 0 ? left.process.pid - right.process.pid : sign * byName;
   }
   const leftValue = sortValue(useSubtree ? left.subtree : left.self, sortBy);
@@ -252,13 +276,23 @@ export function flattenVisibleProcesses(
   return rows;
 }
 
-export function collectCollapsibleKeys(forest: ReadonlyArray<ProcessNode>): ReadonlySet<string> {
+/** Init (`pid 1`) and a user `systemd` under it wrap every service, so collapsing them hides all. */
+function isInitWrapper(node: ProcessNode, depth: number): boolean {
+  const { pid, name } = node.process;
+  if (depth === 0) return pid === 1 || name === "systemd" || name === "init";
+  return depth === 1 && name === "systemd";
+}
+
+/** Rows that `Collapse all` folds: every row with children except the init wrappers. */
+export function collectServiceCollapsibleKeys(
+  forest: ReadonlyArray<ProcessNode>,
+): ReadonlySet<string> {
   const keys = new Set<string>();
-  const stack = [...forest];
+  const stack = forest.map((node) => ({ node, depth: 0 }));
   while (stack.length > 0) {
-    const node = stack.pop()!;
-    if (node.children.length > 0) keys.add(node.key);
-    stack.push(...node.children);
+    const { node, depth } = stack.pop()!;
+    if (node.children.length > 0 && !isInitWrapper(node, depth)) keys.add(node.key);
+    for (const child of node.children) stack.push({ node: child, depth: depth + 1 });
   }
   return keys;
 }
@@ -282,8 +316,10 @@ export function formatDuration(totalSeconds: number | null): string {
 /** Levels at which a gauge turns warning, then error. */
 export function pressureLevel(fraction: number | null): "normal" | "warning" | "critical" {
   if (fraction === null) return "normal";
-  if (fraction >= 0.9) return "critical";
-  if (fraction >= 0.75) return "warning";
+  // Rounded like the shown percent, so a gauge reading 90% is never still yellow.
+  const pct = Math.round(fraction * 100);
+  if (pct >= 90) return "critical";
+  if (pct >= 75) return "warning";
   return "normal";
 }
 

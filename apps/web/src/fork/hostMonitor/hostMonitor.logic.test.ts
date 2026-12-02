@@ -3,13 +3,14 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildProcessTree,
-  collectCollapsibleKeys,
+  collectServiceCollapsibleKeys,
   type FlattenOptions,
   flattenVisibleProcesses,
   formatDuration,
   pressureLevel,
   resolveSnapshotReceivedAt,
   sparklinePath,
+  splitCommandDisplay,
 } from "./hostMonitor.logic";
 
 function triplet(live: number | null, ewma30s = live, ewma5m = live) {
@@ -147,11 +148,12 @@ describe("flattenVisibleProcesses", () => {
     expect(pids({ viewMode: "list" })).toEqual([4, 3, 2, 1]);
     expect(pids({ viewMode: "list", sortBy: "memory", sortDir: "asc" })).toEqual([1, 2, 3, 4]);
     expect(pids({ viewMode: "list", sortBy: "pid", sortDir: "asc" })).toEqual([1, 2, 3, 4]);
-    expect(pids({ viewMode: "list", sortBy: "name", sortDir: "asc" })).toEqual([1, 2, 4, 3]);
+    // By the shown program, so pid 3 sorts as `proc-3` and pid 4 as `tool`.
+    expect(pids({ viewMode: "list", sortBy: "name", sortDir: "asc" })).toEqual([1, 2, 3, 4]);
   });
 
   it("searches name, command, user and pid, keeping ancestors open", () => {
-    const collapsed = { collapsedKeys: collectCollapsibleKeys(forest) };
+    const collapsed = { collapsedKeys: collectServiceCollapsibleKeys(forest) };
     expect(pids({ ...collapsed, searchQuery: "SERVE" })).toEqual([1, 2, 4]);
     expect(pids({ ...collapsed, searchQuery: "svc" })).toEqual([1, 3]);
     expect(pids({ searchQuery: "4" })).toEqual([1, 2, 4]);
@@ -159,8 +161,85 @@ describe("flattenVisibleProcesses", () => {
     expect(pids({ searchQuery: "nothing-matches" })).toEqual([]);
   });
 
-  it("collects every row that has children", () => {
-    expect([...collectCollapsibleKeys(forest)].toSorted()).toEqual(["1:10", "2:20"]);
+  it("collapses every row with children except the init root", () => {
+    expect([...collectServiceCollapsibleKeys(forest)].toSorted()).toEqual(["2:20"]);
+  });
+});
+
+describe("collectServiceCollapsibleKeys", () => {
+  it("keeps systemd and systemd --user open and folds each service tree", () => {
+    const forest = buildProcessTree(
+      [
+        makeProcess(1, 0, { name: "systemd" }),
+        makeProcess(10, 1, { name: "systemd", command: "/usr/lib/systemd/systemd --user" }),
+        makeProcess(11, 10, { name: "node" }),
+        makeProcess(12, 11, { name: "MainThread" }),
+        makeProcess(20, 1, { name: "containerd" }),
+        makeProcess(21, 20, { name: "containerd-shim" }),
+        makeProcess(30, 1, { name: "sshd" }),
+        makeProcess(31, 30, { name: "systemd" }),
+        makeProcess(32, 31, { name: "bash" }),
+      ],
+      "live",
+    );
+    expect([...collectServiceCollapsibleKeys(forest)].toSorted()).toEqual([
+      "11:110",
+      "20:200",
+      "30:300",
+      "31:310",
+    ]);
+    const rows = flattenVisibleProcesses(forest, {
+      ...defaults,
+      sortBy: "pid",
+      sortDir: "asc",
+      collapsedKeys: collectServiceCollapsibleKeys(forest),
+    });
+    expect(rows.map((row) => [row.process.pid, row.rolledUpCount])).toEqual([
+      [1, 0],
+      [10, 0],
+      [11, 1],
+      [20, 1],
+      [30, 2],
+    ]);
+  });
+
+  it("folds a root that is not init", () => {
+    const forest = buildProcessTree(
+      [makeProcess(5, 0, { name: "tmux" }), makeProcess(6, 5, { name: "zsh" })],
+      "live",
+    );
+    expect([...collectServiceCollapsibleKeys(forest)]).toEqual(["5:50"]);
+  });
+});
+
+describe("splitCommandDisplay", () => {
+  it("shows the executable basename and its arguments", () => {
+    expect(splitCommandDisplay("/usr/bin/node /srv/app.js --port 3000", "node")).toEqual({
+      program: "node",
+      args: "/srv/app.js --port 3000",
+    });
+    expect(splitCommandDisplay("python3 -m pytest", "python3")).toEqual({
+      program: "python3",
+      args: "-m pytest",
+    });
+  });
+
+  it("falls back to the process name for an empty command line", () => {
+    expect(splitCommandDisplay("   ", "kworker/0:1")).toEqual({ program: "kworker/0:1", args: "" });
+  });
+
+  it("replaces a thread comm such as MainThread with the executable", () => {
+    expect(splitCommandDisplay("  /opt/app/bin/agent  serve  --watch ", "MainThread")).toEqual({
+      program: "agent",
+      args: "serve  --watch",
+    });
+  });
+
+  it("keeps bracketed process titles together as the program label", () => {
+    expect(splitCommandDisplay("[lxc monitor] /var/lib/containers app", "lxc-monitord")).toEqual({
+      program: "[lxc monitor]",
+      args: "/var/lib/containers app",
+    });
   });
 });
 
@@ -174,6 +253,9 @@ describe("formatting helpers", () => {
     expect(pressureLevel(0.5)).toBe("normal");
     expect(pressureLevel(0.75)).toBe("warning");
     expect(pressureLevel(0.9)).toBe("critical");
+    // 0.896 shows as 90%, so it reads as critical like any other 90%.
+    expect(pressureLevel(0.896)).toBe("critical");
+    expect(pressureLevel(0.744)).toBe("normal");
   });
 
   it("draws sparklines only with two or more points", () => {
