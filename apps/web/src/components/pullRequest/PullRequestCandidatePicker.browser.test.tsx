@@ -43,6 +43,7 @@ it("holds the panel still while the picker is open", async () => {
     <div data-testid="panel" className="h-96 w-96 overflow-y-auto">
       <div data-testid="header" className="h-24" />
       <Picker />
+      <div data-testid="sticky" className="sticky top-0 z-10 h-10 bg-background" />
       <div className="h-[200vh]" />
     </div>,
     { router: false /* the picker does not route */ },
@@ -51,16 +52,20 @@ it("holds the panel still while the picker is open", async () => {
   const list = page.getByRole("listbox").element();
   const listViewport = list.closest("[data-slot=scroll-area-viewport]")!;
   const panel = screen.getByTestId("panel").element();
-  const header = screen.getByTestId("header").element().getBoundingClientRect();
   const frame = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
+  const wheelOver = (testId: string) => {
+    const box = screen.getByTestId(testId).element().getBoundingClientRect();
+    return cdp().send("Input.dispatchMouseEvent", {
+      type: "mouseWheel",
+      x: frame.left + box.right - 24,
+      y: frame.top + box.top + box.height / 2,
+      deltaX: 0,
+      deltaY: 300,
+    });
+  };
 
-  await cdp().send("Input.dispatchMouseEvent", {
-    type: "mouseWheel",
-    x: frame.left + header.left + header.width / 2,
-    y: frame.top + header.top + header.height / 2,
-    deltaX: 0,
-    deltaY: 300,
-  });
+  await wheelOver("header");
+  await wheelOver("sticky");
   await userEvent.wheel(list, { delta: { y: 300 } });
 
   await vi.waitFor(() => expect(listViewport.scrollTop).toBeGreaterThan(0));
