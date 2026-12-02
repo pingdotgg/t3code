@@ -54,11 +54,7 @@ it("offers snooze on an active thread row inside a boring sidebar folder", async
   const settle = row.getByRole("button", { name: "Settle thread" }).element();
   const label = settle.parentElement?.previousElementSibling;
   expect(label && getComputedStyle(label).pointerEvents).toBe("none");
-  // Layer 1's folder row slot is shorter than main's 24px; the actions still fill it.
-  const slotHeight = settle.parentElement!.parentElement!.getBoundingClientRect().height;
   for (const name of ["Settle thread", "Snooze thread"]) {
-    expect(row.getByRole("button", { name }).element().getBoundingClientRect().height).toBe(
-      slotHeight,
-    );
+    expect(row.getByRole("button", { name }).element().getBoundingClientRect().height).toBe(24);
   }
 });

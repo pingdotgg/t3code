@@ -945,7 +945,8 @@ it("updates the lineage row icon, badge, and hover card when a delegated child s
   await userEvent.hover(previousRow);
   await vi.waitFor(() => {
     const popup = document.querySelector('[data-slot="tooltip-popup"]');
-    expect(popup?.textContent).toContain("4 Neon · Gemini 2");
+    // Layer 1 shows the model and the provider as separate lines.
+    expect(popup?.textContent).toContain("4 NeonGemini 2");
     expect(popup?.querySelector('svg[viewBox="0 0 128 128"] image')).not.toBeNull();
   });
 });
