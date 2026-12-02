@@ -77,6 +77,7 @@ export function useThreadListV2(input: {
   readonly pinReorderEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly activeReorderEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly queuedThreadKeys: ReadonlySet<string>;
+  readonly unsentDraftThreadKeys: ReadonlySet<string>;
   readonly settledLimit: number;
   readonly now: string;
   readonly pendingOrder: LayoutInput["pendingOrder"];
@@ -249,6 +250,7 @@ export function useThreadListV2(input: {
         snoozeLabelNow: threadListMinute(input.now),
         snoozeEnvironmentIds: input.snoozeEnvironmentIds,
         queuedThreadKeys: input.queuedThreadKeys,
+        unsentDraftThreadKeys: input.unsentDraftThreadKeys,
         moveAvailability,
         shelfPreferencesLoading: !input.shelfPreferencesLoaded,
         resolve: messages,
@@ -262,6 +264,7 @@ export function useThreadListV2(input: {
       input.now,
       input.snoozeEnvironmentIds,
       input.queuedThreadKeys,
+      input.unsentDraftThreadKeys,
       moveAvailability,
       input.shelfPreferencesLoaded,
       messages,

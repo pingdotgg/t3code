@@ -353,6 +353,7 @@ describe("threadListV2RowAccessibilityLabel", () => {
     snoozeWakeLabel: undefined,
     providerNameLabel: "Codex",
     hasQueuedMessages: false,
+    hasUnsentDraft: false,
     regeneratingTitle: false,
   } as const;
 
@@ -372,6 +373,12 @@ describe("threadListV2RowAccessibilityLabel", () => {
         snoozeWakeLabel: "in 2h",
       }),
     ).toBe("Fix login, in 2h, Codex");
+  });
+
+  it("says when the thread holds an unsent draft", () => {
+    expect(threadListV2RowAccessibilityLabel({ ...row, hasUnsentDraft: true })).toBe(
+      "Fix login, 5m, Codex, unsent draft",
+    );
   });
 });
 
@@ -1474,6 +1481,7 @@ function buildTickList(
   options?: {
     readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
     readonly queuedThreadKeys?: ReadonlySet<string>;
+    readonly unsentDraftThreadKeys?: ReadonlySet<string>;
     readonly moveAvailability?: ReadonlyMap<string, ThreadMoveAvailability>;
     readonly shelfPreferencesLoading?: boolean;
   },
@@ -1499,6 +1507,9 @@ function buildTickList(
       ? { snoozeEnvironmentIds: options.snoozeEnvironmentIds }
       : {}),
     ...(options?.queuedThreadKeys ? { queuedThreadKeys: options.queuedThreadKeys } : {}),
+    ...(options?.unsentDraftThreadKeys
+      ? { unsentDraftThreadKeys: options.unsentDraftThreadKeys }
+      : {}),
     ...(options?.moveAvailability ? { moveAvailability: options.moveAvailability } : {}),
     ...(options?.shelfPreferencesLoading !== undefined
       ? { shelfPreferencesLoading: options.shelfPreferencesLoading }
@@ -1769,6 +1780,25 @@ describe("buildThreadListV2ListItems row-state stamps", () => {
     expect(readyPlain.type === "v2-thread" && readyPlain.hasQueuedMessages).toBe(false);
     expect(threadListV2ListItemsAreEqual(readyQueued, readyPlain)).toBe(false);
     expect(threadListV2ListItemsAreEqual(settledQueued, settledPlain)).toBe(true);
+  });
+
+  it("stamps unsent composer drafts onto the matching row and notices removal", () => {
+    const drafted = buildTickList([readyThread, settledThread], BASE_MS, [], {
+      unsentDraftThreadKeys: new Set([`${environmentId}:stamp-settled`]),
+      snoozeEnvironmentIds: allEnvironments,
+    });
+    const plain = buildTickList([readyThread, settledThread], BASE_MS, [], {
+      snoozeEnvironmentIds: allEnvironments,
+    });
+    const byKey = (items: ThreadListV2ListItem[]) => itemsByThreadKey(items);
+    const settledDrafted = byKey(drafted).get(`v2-thread:${environmentId}:stamp-settled`)!;
+    const settledPlain = byKey(plain).get(`v2-thread:${environmentId}:stamp-settled`)!;
+    const readyDrafted = byKey(drafted).get(`v2-thread:${environmentId}:stamp-ready`)!;
+    const readyPlain = byKey(plain).get(`v2-thread:${environmentId}:stamp-ready`)!;
+    expect(settledDrafted.type === "v2-thread" && settledDrafted.hasUnsentDraft).toBe(true);
+    expect(settledPlain.type === "v2-thread" && settledPlain.hasUnsentDraft).toBe(false);
+    expect(threadListV2ListItemsAreEqual(settledDrafted, settledPlain)).toBe(false);
+    expect(threadListV2ListItemsAreEqual(readyDrafted, readyPlain)).toBe(true);
   });
 
   it("notices move-availability changes on card rows without a shell update", () => {
