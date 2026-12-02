@@ -1,5 +1,5 @@
 import { EnvironmentId, ProjectId, SourceControlProviderKind, ThreadId } from "@t3tools/contracts";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({ openIssue: vi.fn() }));
 const environmentId = EnvironmentId.make("env");
@@ -36,6 +36,10 @@ const { useOpenIssueLink } = await import("./openIssueLink");
 const url = "https://github.com/owner/repo/issues/1";
 const threadRef = { environmentId, threadId: ThreadId.make("thread") };
 
+function setup() {
+  state.openIssue.mockReset();
+}
+
 function click(modifiers: { altKey?: boolean; shiftKey?: boolean } = {}) {
   return {
     metaKey: false,
@@ -47,9 +51,8 @@ function click(modifiers: { altKey?: boolean; shiftKey?: boolean } = {}) {
 }
 
 describe("useOpenIssueLink", () => {
-  beforeEach(() => state.openIssue.mockReset());
-
   it("opens a plain click on a bound repository's issue beside the thread", () => {
+    setup();
     const event = click();
     expect(useOpenIssueLink(threadRef)(event, url)).toBe(true);
     expect(event.preventDefault).toHaveBeenCalled();
@@ -60,6 +63,7 @@ describe("useOpenIssueLink", () => {
   });
 
   it.each(["altKey", "shiftKey"] as const)("leaves %s clicks to the ordinary link", (modifier) => {
+    setup();
     const event = click({ [modifier]: true });
     expect(useOpenIssueLink(threadRef)(event, url)).toBe(false);
     expect(event.preventDefault).not.toHaveBeenCalled();
