@@ -244,7 +244,8 @@ it("shows scroll arrows only when the panel tabs and add button cannot fit", asy
   // Layer 6's inline strip has the add button and arrows outside the viewport: growing by the
   // overflow alone is enough once the arrows' own room counts back.
   const fitWidth = container.clientWidth + viewport.scrollWidth - viewport.clientWidth;
-  container.style.width = `${fitWidth + 3}px`;
+  // An inline panel leaves 360px of its row to the chat beside it.
+  container.style.width = `${fitWidth + 3 + 360}px`;
   await expect.element(arrows).not.toBeInTheDocument();
 
   const visibleBounds = viewport.getBoundingClientRect();
