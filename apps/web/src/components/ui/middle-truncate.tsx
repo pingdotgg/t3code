@@ -2,6 +2,7 @@ import { type ComponentProps, useLayoutEffect, useRef } from "react";
 
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
+import { useSharedTooltip, withSharedTooltip } from "./shared-tooltip";
 
 export function MiddleTruncate({
   value,
@@ -11,6 +12,7 @@ export function MiddleTruncate({
   className,
   ...props
 }: Omit<ComponentProps<"span">, "children"> & {
+  title?: never;
   value: string;
   tail?: number;
   showTitle?: boolean;
@@ -20,6 +22,10 @@ export function MiddleTruncate({
   const split = raw && collapseSegments(raw);
   const headRef = useRef<HTMLSpanElement>(null);
   const head = split?.head;
+  const tooltip = useSharedTooltip(
+    { render: () => value, contentKey: value },
+    showTitle && !!value,
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fits the head span's DOM text and refits it through a ResizeObserver
   useLayoutEffect(() => {
     const element = headRef.current;
@@ -28,9 +34,8 @@ export function MiddleTruncate({
     scheduleFit(element);
     return observeResize(element, () => scheduleFit(element));
   }, [head]);
-  return (
+  const text = (
     <span
-      {...(showTitle ? { title: value } : {})}
       className={cn(
         "inline-flex min-w-0 max-w-full overflow-hidden whitespace-nowrap",
         variant === "cap-aligned" &&
@@ -58,6 +63,7 @@ export function MiddleTruncate({
       )}
     </span>
   );
+  return tooltip ? withSharedTooltip(text, tooltip) : text;
 }
 
 // Fitting heads one by one forces a layout per row, since each read follows the previous

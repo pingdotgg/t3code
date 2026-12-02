@@ -37,19 +37,24 @@ export function PullRequestCompactFilterMenu<Value extends string>({
   if (!current) return null;
   return (
     <Menu>
-      <MenuTrigger
-        aria-label={
-          triggerLabel || iconOnly ? gt`${{ label }}: ${{ value: current.label }}` : label
-        }
-        title={iconOnly ? gt`${{ label }}: ${{ value: current.label }}` : undefined}
+      <SharedTooltipTrigger
+        label={gt`${{ label }}: ${{ value: current.label }}`}
+        disabled={!iconOnly}
         render={
-          outlined ? (
-            <Button variant="outline" size={iconOnly ? "icon" : "default"} />
-          ) : (
-            <Button variant="ghost-muted" size="sm" />
-          )
+          <MenuTrigger
+            aria-label={
+              triggerLabel || iconOnly ? gt`${{ label }}: ${{ value: current.label }}` : label
+            }
+            render={
+              outlined ? (
+                <Button variant="outline" size={iconOnly ? "icon" : "default"} />
+              ) : (
+                <Button variant="ghost-muted" size="sm" />
+              )
+            }
+            className={cn("min-w-0", className)}
+          />
         }
-        className={cn("min-w-0", className)}
       >
         {iconOnly ? (
           <current.Icon aria-hidden className="size-4" />
@@ -64,7 +69,7 @@ export function PullRequestCompactFilterMenu<Value extends string>({
             <ChevronDownIcon aria-hidden className="size-3 shrink-0 text-muted-foreground/70" />
           </>
         )}
-      </MenuTrigger>
+      </SharedTooltipTrigger>
       <MenuPopup align="start" side="bottom">
         <MenuRadioGroup value={value} onValueChange={(next) => onChange(next as Value)}>
           {options.map((option) => {

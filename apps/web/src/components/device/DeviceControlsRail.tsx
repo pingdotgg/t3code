@@ -32,6 +32,7 @@ import {
   MenuRadioItemIndicator,
 } from "~/components/ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { DeviceStreamHandle, DeviceViewControls } from "./DeviceStreamView";
 import type { DeviceControls } from "./useDeviceControls";
 
@@ -147,19 +148,24 @@ export function DeviceControlsRail(props: {
               {settings?.appearance === "dark" ? <SunIcon /> : <MoonIcon />}
             </RailButton>
             <Menu>
-              <MenuTrigger
+              <SharedTooltipTrigger
+                label={gt`Device text size`}
+                side={popupSide}
                 render={
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    aria-label={gt`Device text size`}
-                    title={gt`Device text size`}
-                    disabled={controls.disabled || !settings?.textSize}
+                  <MenuTrigger
+                    render={
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        aria-label={gt`Device text size`}
+                        disabled={controls.disabled || !settings?.textSize}
+                      />
+                    }
                   />
                 }
               >
                 <Type />
-              </MenuTrigger>
+              </SharedTooltipTrigger>
               <MenuPopup side={popupSide} className="min-w-40">
                 <MenuRadioGroup
                   value={settings?.textSize ?? ""}
@@ -212,18 +218,19 @@ export function DeviceControlsRail(props: {
           </RailButton>
         )}
         <Menu>
-          <MenuTrigger
+          <SharedTooltipTrigger
+            label={gt`More device actions`}
+            side={popupSide}
             render={
-              <Button
-                size="icon-sm"
-                variant="ghost"
-                aria-label={gt`More device actions`}
-                title={gt`More device actions`}
+              <MenuTrigger
+                render={
+                  <Button size="icon-sm" variant="ghost" aria-label={gt`More device actions`} />
+                }
               />
             }
           >
             <MoreHorizontal />
-          </MenuTrigger>
+          </SharedTooltipTrigger>
           <MenuPopup side={popupSide} align="end">
             <MenuItem onClick={props.onFloat}>
               <PictureInPicture2 />

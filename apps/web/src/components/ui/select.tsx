@@ -53,7 +53,7 @@ function SelectTrigger({
   icon,
   ...props
 }: SelectPrimitive.Trigger.Props &
-  VariantProps<typeof selectTriggerVariants> & { icon?: React.ReactNode }) {
+  VariantProps<typeof selectTriggerVariants> & { icon?: React.ReactNode; title?: never }) {
   return (
     <SelectPrimitive.Trigger
       className={cn(selectTriggerVariants({ size, variant }), className)}
@@ -181,6 +181,7 @@ function SelectItem({
   hideIndicator: _hideIndicator = false,
   ...props
 }: SelectPrimitive.Item.Props & {
+  title?: never;
   hideIndicator?: boolean;
 }) {
   return (
