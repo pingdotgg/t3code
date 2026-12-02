@@ -632,28 +632,21 @@ function shortenSha(sha: string | undefined): string | null {
   return sha.slice(0, SHORT_SHA_LENGTH);
 }
 
-// Never cut a combining mark off its letter, or leave the first half of an emoji.
+const textGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+// Cut at a grapheme boundary: never a mark off its letter, half a flag or a joined emoji.
 function cutText(value: string, end: number): string {
-  let cut = value.slice(0, end).replace(/[\uD800-\uDBFF]$/u, "");
-  // Read one code point: a mark outside the BMP is two code units.
-  while (cut && /^\p{M}/u.test(value.slice(cut.length, cut.length + 2))) {
-    cut = Array.from(cut).slice(0, -1).join("");
+  const boundaries = [0];
+  for (const { index, segment } of textGraphemes.segment(value)) {
+    if (index + segment.length > end) break;
+    boundaries.push(index + segment.length);
   }
-  // Regional indicators pair up from the start of their run, so an odd count
-  // before the cut means it would split a flag.
-  const next = value.codePointAt(cut.length);
-  if (next !== undefined && /\p{RI}/u.test(String.fromCodePoint(next))) {
-    const chars = Array.from(cut);
-    let pairedIndicators = 0;
-    while (/\p{RI}/u.test(chars[chars.length - 1 - pairedIndicators] ?? "")) {
-      pairedIndicators += 1;
-    }
-    if (pairedIndicators % 2 === 1) {
-      chars.pop();
-      cut = chars.join("");
-    }
+  // Segmenter splits some dependent vowel signs (Myanmar ါ) off their letter; drop the letter too.
+  let cut = boundaries.pop() ?? 0;
+  while (cut > 0 && /^\p{M}/u.test(value.slice(cut, cut + 2))) {
+    cut = boundaries.pop() ?? 0;
   }
-  return cut;
+  return value.slice(0, cut);
 }
 
 function truncateText(

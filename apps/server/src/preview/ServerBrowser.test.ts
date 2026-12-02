@@ -17,6 +17,7 @@ import {
   type PreviewAutomationResizeResult,
   type PreviewAutomationSnapshot,
   type PreviewAutomationStatus,
+  type PreviewViewportSetting,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -435,6 +436,8 @@ const shownDesktopTabs = new (class extends Set<string> {
   }
 })();
 const releasedDesktopTabs: Array<string> = [];
+const desktopViewerSizes: Array<string | null> = [];
+const desktopViewerSizeOffers = new NodeEvents.EventEmitter();
 const desktopLoadFailures = new Map<string, PreviewAutomationLoadError>();
 const desktopTurns = new NodeEvents.EventEmitter();
 const desktopConnections: Array<{
@@ -541,6 +544,11 @@ const dependencies = Layer.mergeAll(
         }),
       ),
     pointer: () => Effect.void,
+    viewerSize: (_key, size) =>
+      Effect.sync(() => {
+        desktopViewerSizes.push(size && `${size.width}x${size.height}`);
+        desktopViewerSizeOffers.emit("offer");
+      }),
     turn: (threadId, active) => Effect.sync(() => desktopTurns.emit("turn", threadId, active)),
   }),
   PreviewAgentActivity.layer,
@@ -626,6 +634,7 @@ beforeEach(() => {
   desktopDetachReady = Promise.withResolvers<void>();
   desktopReleased = Promise.withResolvers<void>();
   releasedDesktopTabs.length = 0;
+  desktopViewerSizes.length = 0;
   desktopConnections.length = 0;
 });
 
@@ -1961,12 +1970,13 @@ it.effect("reports a pending dialog without evaluating the page and resolves it 
         Effect.sync(() => resolvedEvaluation.resolve({ result: { value: true } })),
       );
       yield* Effect.promise(() => started.promise);
-      // The 4,000-character cap falls between the halves of the emoji.
+      // The 4,000-character cap falls between the halves of the emoji, and of the flag.
       const message = `Delete row?${" ".repeat(3_988)}😀`;
+      const defaultValue = `Delete row?${" ".repeat(3_987)}🇺🇸`;
       const dialog = {
         type: () => "confirm",
         message: () => message,
-        defaultValue: () => "",
+        defaultValue: () => defaultValue,
         accept: vi.fn(async () => {
           resolvedEvaluation.resolve({ result: { value: true } });
         }),
@@ -1980,7 +1990,11 @@ it.effect("reports a pending dialog without evaluating the page and resolves it 
         operation: "status",
         input: {},
       });
-      expect(status.dialog).toMatchObject({ type: "confirm", message: message.slice(0, 3_999) });
+      expect(status.dialog).toMatchObject({
+        type: "confirm",
+        message: message.slice(0, 3_999),
+        defaultValue: defaultValue.slice(0, 3_998),
+      });
       expect(page.title).not.toHaveBeenCalled();
       expect(dialog.dismiss).not.toHaveBeenCalled();
       const reuse = yield* broker
@@ -3083,6 +3097,7 @@ it.live("a click on a native select offers its options to the viewer and takes i
       const { viewer, click, output, evaluate } = yield* realSelectPage(
         `<select style="position: absolute; left: 40px; top: 60px; width: 200px; height: 30px">
           <option>One</option><option disabled>Two</option><option selected>Three</option>
+          <option>${"a".repeat(149)}😀</option>
         </select>
         <script>
           for (const type of ["input", "change"])
@@ -3101,6 +3116,7 @@ it.live("a click on a native select offers its options to the viewer and takes i
             { label: "One", disabled: false },
             { label: "Two", disabled: true },
             { label: "Three", disabled: false },
+            { label: "a".repeat(149), disabled: false },
           ],
           selectedIndex: 2,
           x: 40,
@@ -3121,6 +3137,22 @@ it.live("a click on a native select offers its options to the viewer and takes i
       expect(yield* chosen()).toEqual({ value: "Three", events: "" });
       yield* viewer.input({ type: "selectMenu", id: offers[0]!.id, index: 0 });
       expect(yield* chosen()).toEqual({ value: "One", events: "input change " });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("a long paste into the streamed browser never ends in half an emoji", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { viewer, evaluate } = yield* realSelectPage(`<textarea autofocus></textarea>`);
+      yield* evaluate(`document.querySelector("textarea").focus()`);
+      yield* viewer.input({ type: "text", text: `${"a".repeat(9_999)}😀` });
+      const typed = (yield* evaluate(`document.querySelector("textarea").value`)) as string;
+      expect(typed).toBe("a".repeat(9_999));
+      yield* evaluate(`document.querySelector("textarea").value = ""`);
+      yield* viewer.input({ type: "text", text: `${"a".repeat(9_998)}🇺🇸` });
+      const flagged = (yield* evaluate(`document.querySelector("textarea").value`)) as string;
+      expect(flagged).toBe("a".repeat(9_998));
     }),
   ).pipe(Effect.provide(layer)),
 );
@@ -3692,6 +3724,74 @@ it.effect(
         ]);
       }),
     ).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "a desktop tab offers the desktop its newest viewer's size while the setting is fill",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const browser = yield* ServerBrowser.ServerBrowser;
+        // Lets the browser subscribe to manager events, as `ready` does.
+        yield* Effect.yieldNow;
+        const first = yield* Scope.make();
+        const { tabId, viewer } = yield* openDesktopViewer.pipe(Scope.provide(first));
+        yield* viewer.input({ type: "resize", width: 1200, height: 900 });
+        yield* viewer.input({
+          type: "viewport",
+          setting: { _tag: "freeform", width: 390, height: 844 },
+        });
+        // A fixed setting wins, and the viewer's size waits until fill returns.
+        yield* viewer.input({ type: "resize", width: 1000, height: 700 });
+        yield* viewer.input({ type: "viewport", setting: { _tag: "fill" } });
+        const [second, third] = [yield* Scope.make(), yield* Scope.make()];
+        yield* browser.attachViewer(viewerInput(tabId, false)).pipe(Scope.provide(second));
+        yield* browser.attachViewer(viewerInput(tabId, false)).pipe(Scope.provide(third));
+        yield* Scope.close(second, Exit.void);
+        yield* Scope.close(first, Exit.void);
+        expect(desktopViewerSizes).toEqual(["1200x900", null, "1000x700", "1000x700", null]);
+        // A released tab holds no size, so a viewer leaving after it offers none.
+        yield* Effect.promise(() => desktopDetachReady.promise);
+        desktopDetaches.emit("detach", { threadId: scope.thread.threadId, tabId });
+        yield* Effect.promise(() => desktopReleased.promise);
+        yield* Scope.close(third, Exit.void);
+        expect(desktopViewerSizes).toHaveLength(5);
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.effect("a desktop tab offers its viewer's size when the setting changes elsewhere", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const manager = yield* Manager.PreviewManager;
+      // Lets the browser subscribe to manager events, as `ready` does.
+      yield* Effect.yieldNow;
+      const { tabId, viewer } = yield* openDesktopViewer;
+      yield* viewer.input({ type: "resize", width: 1200, height: 900 });
+      // An agent or another client changes the setting through the manager, not this viewer.
+      const resize = (viewport: PreviewViewportSetting) =>
+        Effect.gen(function* () {
+          const offered = new Promise((resolve) => desktopViewerSizeOffers.once("offer", resolve));
+          yield* manager.resize({ threadId: scope.thread.threadId, tabId, viewport });
+          yield* Effect.promise(() => offered);
+        });
+      yield* resize({ _tag: "freeform", width: 390, height: 844 });
+      yield* viewer.input({ type: "resize", width: 1000, height: 700 });
+      yield* resize({ _tag: "fill" });
+      expect(desktopViewerSizes).toEqual(["1200x900", null, "1000x700"]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("a desktop tab stops using a viewer's size once that viewer releases control", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { viewer } = yield* openDesktopViewer;
+      yield* viewer.input({ type: "resize", width: 1200, height: 900 });
+      yield* viewer.input({ type: "releaseControl" });
+      expect(desktopViewerSizes).toEqual(["1200x900", null]);
+    }),
+  ).pipe(Effect.provide(layer)),
 );
 
 it.effect("a desktop tab reports the size the desktop draws after a resize", () =>
