@@ -121,17 +121,23 @@ describe("cloudAccountService", () => {
       return "account-1-token";
     });
     setSession({ user: { id: "account-1" }, getToken });
+    const activated = Promise.withResolvers<void>();
+    vi.mocked(setAgentAwarenessRelayTokenProvider).mockImplementation((provider) => {
+      if (provider) activated.resolve();
+    });
+    const unregistered = Promise.withResolvers<() => Promise<string | null>>();
+    vi.mocked(unregisterAgentAwarenessDeviceForCurrentUser).mockImplementation((provider) => {
+      unregistered.resolve(provider);
+      return undefined as never;
+    });
 
     emit("account-1");
-    await vi.waitFor(() => expect(cloudAccountService.getState()._tag).toBe("Active"));
+    await activated.promise;
     signedOut = true;
     setSession(null);
     emit(null);
 
-    await vi.waitFor(() =>
-      expect(vi.mocked(unregisterAgentAwarenessDeviceForCurrentUser)).toHaveBeenCalled(),
-    );
-    const tokenProvider = vi.mocked(unregisterAgentAwarenessDeviceForCurrentUser).mock.calls[0]![0];
+    const tokenProvider = await unregistered.promise;
     await expect(tokenProvider()).resolves.toBe("account-1-token");
   });
 
