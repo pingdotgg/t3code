@@ -64,6 +64,7 @@ import {
   type OrchestrationV2ThreadShellSnapshot,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2Subagent,
+  type OrchestrationV2StopResume,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   latestProviderTurnForAttempt,
@@ -471,6 +472,10 @@ export interface OrchestratorV2Shape {
     OrchestratorV2Error
   >;
   readonly restartContinuationPending: (run: OrchestrationV2Run) => Effect.Effect<boolean>;
+  /** Whether a later Stop on its thread cancelled this Resume's walk. */
+  readonly resumeSuperseded: (
+    resumeCommandId: CommandId,
+  ) => Effect.Effect<boolean, OrchestratorV2Error>;
   /** Declined continuations emit no thread event; this still wakes waiters. */
   readonly awaitRestartContinuation: (run: OrchestrationV2Run) => Effect.Effect<void>;
   readonly dispatch: (
@@ -836,11 +841,14 @@ function delegatedTasksStopEffect(command: {
   };
 }
 
+/** A Resume's walk; a later Stop on its thread cancels it, which supersedes the Resume. */
+const threadResumeEffectId = (commandId: CommandId) => `effect:${commandId}:thread.resume`;
+
 function threadResumeEffect(
   command: Extract<OrchestrationV2Command, { readonly type: "thread.resume" }>,
 ): PendingOrchestrationEffectV2 {
   return {
-    id: `effect:${command.commandId}:thread.resume`,
+    id: threadResumeEffectId(command.commandId),
     commandId: command.commandId,
     threadId: command.threadId,
     request: {
@@ -11840,6 +11848,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return { type: "redeliver" } as const;
   });
 
+  const resumeSuperseded = (resumeCommandId: CommandId) =>
+    effectOutbox
+      .get(threadResumeEffectId(resumeCommandId))
+      .pipe(
+        Effect.map(Option.exists((effect) => effect.status === "cancelled")),
+        mapDispatchError({ commandId: resumeCommandId, type: "thread.resume" }),
+      );
+
+  /**
+   * Whether a later Stop overtook a Resume: one on the Resume's thread cancels its walk, and one
+   * on the task's thread names itself on the task in place of the Stop the walk saw.
+   */
+  const stopResumeSuperseded = Effect.fnUntraced(function* (
+    command: OrchestrationV2ServerCommand,
+    stopResume: OrchestrationV2StopResume,
+  ) {
+    if (yield* resumeSuperseded(stopResume.commandId)) return true;
+    if (stopResume.task === undefined) return false;
+    const {
+      subagents: [task],
+    } = yield* projectionStore
+      .getThreadRecords(stopResume.task.parentThreadId, ["subagents"], {
+        subagentIds: [stopResume.task.taskId],
+      })
+      .pipe(mapDispatchError(command));
+    return task?.stoppedBy !== stopResume.task.stoppedBy;
+  });
+
   const dispatchDelegatedTaskResume = Effect.fn("orchestrationV2.dispatch.delegatedTaskResume")(
     function* (
       command: Extract<OrchestrationV2ServerCommand, { readonly type: "delegated_task.resume" }>,
@@ -11853,7 +11889,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         task === undefined ||
         task.origin !== "app_owned" ||
-        delegatedTaskLifecycle(task) !== "stopped"
+        delegatedTaskLifecycle(task) !== "stopped" ||
+        (yield* stopResumeSuperseded(command, {
+          commandId: command.resumeCommandId,
+          task: {
+            parentThreadId: command.parentThreadId,
+            taskId: command.taskId,
+            stoppedBy: command.stoppedBy,
+          },
+        }))
       )
         return undefined;
       return yield* reopenStoppedDelegatedTask({
@@ -14809,6 +14853,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         now: input.now,
       });
     }
+    // An earlier Stop disposed these already; this one names itself, so Resume undoes the latest.
+    for (const task of subagents) {
+      if (
+        task.origin !== "app_owned" ||
+        delegatedTaskLifecycle(task) !== "stopped" ||
+        task.stoppedBy === input.command.commandId
+      )
+        continue;
+      yield* emitEvent({
+        type: "subagent.updated",
+        threadId: thread.id,
+        ...(task.runId === null ? {} : { runId: task.runId }),
+        nodeId: task.id,
+        driver: task.driver,
+        providerInstanceId: task.providerInstanceId,
+        occurredAt: input.now,
+        payload: stopDelegatedTask(task, input.command.commandId, input.now),
+      });
+    }
     yield* closePendingLinkRequests({ ...input, threadId: thread.id });
   });
 
@@ -16650,7 +16713,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (transfer.sourcePoint.runId === childRun.id ||
             (options.task.id === forkedFrom.nodeId && transfer.sourcePoint.runId === undefined)),
       );
-      if (existingResultTransfer !== undefined) {
+      // A task Resume reopened has no result while its child's last result already went out;
+      // a second Stop that cut the continuation short before it ran settles it from that result.
+      if (existingResultTransfer !== undefined && task.result !== null) {
         return;
       }
 
@@ -16767,14 +16832,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 },
               },
             ]),
-        {
-          type: "context-transfer.created",
-          threadId: parentThreadId,
-          ...(parentRun === undefined ? {} : { runId: parentRun.id }),
-          providerInstanceId: childRun.providerInstanceId,
-          occurredAt: now,
-          payload: resultTransfer,
-        },
+        ...(existingResultTransfer === undefined
+          ? [
+              {
+                type: "context-transfer.created" as const,
+                threadId: parentThreadId,
+                ...(parentRun === undefined ? {} : { runId: parentRun.id }),
+                providerInstanceId: childRun.providerInstanceId,
+                occurredAt: now,
+                payload: resultTransfer,
+              },
+            ]
+          : []),
       ];
       yield* writeSystemEvents(completionEvents, [], { updateDelegatedCompletionOnly: true });
       yield* releaseFinishedDelegateSessions(childThreadId, childRun.id, task.id);
@@ -17414,6 +17483,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchThreadProjectAdoptFolder(command, events);
         break;
       case "message.dispatch": {
+        if (
+          command.stopResume !== undefined &&
+          (yield* stopResumeSuperseded(command, command.stopResume))
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `A later Stop superseded Resume ${command.stopResume.commandId}.`,
+          });
+        }
         const thread = yield* refuseNativeSubagentMessage(command);
         yield* refuseMovedThread(command, thread.handoff);
         const guestSend =
@@ -17493,9 +17572,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ]);
         }
         break;
-      case "thread.stop":
-        cancelUnsettledEffects = yield* dispatchThreadStop(command, events, effects);
+      case "thread.stop": {
+        const interrupted = yield* dispatchThreadStop(command, events, effects);
+        // A Stop supersedes a Resume of this thread whose walk has not finished.
+        cancelUnsettledEffects = {
+          effectTypes: [...(interrupted?.effectTypes ?? []), "thread.resume"],
+          reason: interrupted?.reason ?? `Stop ${command.commandId} superseded this Resume.`,
+        };
         break;
+      }
       case "thread.resume": {
         const thread = yield* projectionStore
           .getThread(command.threadId)
@@ -17989,6 +18074,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           status: "accepted",
           error: null,
         });
+        // A Stop that changes nothing still supersedes a Resume of its thread.
+        const cancelledEffectIds =
+          inserted && plan.cancelUnsettledEffects !== undefined
+            ? yield* effectOutbox.cancelUnsettled({
+                threadId: commandThreadId(command),
+                ...plan.cancelUnsettledEffects,
+              })
+            : [];
+        yield* effectOutbox.signalCancellations(cancelledEffectIds);
         return { resultSequence: sequence, inserted };
       }).pipe(
         Effect.mapError(
@@ -18828,6 +18922,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     cancelDelegatedTask,
     delegatedTaskResultPending,
     interruptRunFollowingRestart,
+    resumeSuperseded,
     restartContinuationPending: Effect.fn("OrchestratorV2.restartContinuationPending")(
       function (run) {
         return awaitsRestartContinuation(run).pipe(Effect.orElseSucceed(() => false));

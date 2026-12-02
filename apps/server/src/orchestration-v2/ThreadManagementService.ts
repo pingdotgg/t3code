@@ -22,6 +22,7 @@ import {
   type OrchestrationV2ForceStopThreadInput,
   type OrchestrationV2ForceStopThreadResult,
   type ModelSelection,
+  type OrchestrationV2StopResume,
   type OrchestrationV2Actor,
   type OrchestrationV2Command,
   type OrchestrationV2GetTurnItemResult,
@@ -2022,6 +2023,7 @@ const make = Effect.gen(function* () {
       readonly threadId: ThreadId;
       readonly commandId: CommandId;
       readonly modelSelection?: ModelSelection | undefined;
+      readonly stopResume: OrchestrationV2StopResume;
     }) {
       const records = yield* orchestrator.getThreadRecords(input.threadId, [
         "runs",
@@ -2057,6 +2059,7 @@ const make = Effect.gen(function* () {
           text: "",
           attachments: [],
           manualContinuationOfRunId: latest.id,
+          stopResume: input.stopResume,
           ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
           dispatchMode: { type: "start_immediately" },
           createdBy: "user",
@@ -2071,7 +2074,10 @@ const make = Effect.gen(function* () {
           ),
         );
       }
-      if (records.runs.some((run) => run.status === "queued" && run.queueHeld === true)) {
+      if (
+        records.runs.some((run) => run.status === "queued" && run.queueHeld === true) &&
+        !(yield* orchestrator.resumeSuperseded(input.stopResume.commandId))
+      ) {
         yield* dispatch({
           type: "queue.resume",
           commandId: CommandId.make(`${input.commandId}:queue:${input.threadId}`),
@@ -2091,6 +2097,8 @@ const make = Effect.gen(function* () {
   const resumeStoppedThread: ThreadManagementServiceShape["resumeStoppedThread"] = Effect.fn(
     "ThreadManagementService.resumeStoppedThread",
   )(function* (input) {
+    // A later Stop on the Resume's thread cancels its walk, so the walk stops where it is.
+    if (yield* orchestrator.resumeSuperseded(input.commandId)) return;
     const failures: Array<
       Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
     > = [];
@@ -2104,13 +2112,23 @@ const make = Effect.gen(function* () {
       const { subagents } = yield* orchestrator.getThreadRecords(threadId, ["subagents"]);
       for (const task of subagents) {
         if (task.origin !== "app_owned" || delegatedTaskLifecycle(task) !== "stopped") continue;
+        if (yield* orchestrator.resumeSuperseded(input.commandId)) return;
+        // Each step acts only while the task still carries the Stop this walk saw.
+        const stoppedBy = task.stoppedBy!;
         const childThreadId = task.childThreadId;
         if (childThreadId !== null && !visited.has(childThreadId)) {
           visited.add(childThreadId);
           // Deepest first, so a child's turn starts with its own tasks owed to it again.
           yield* resumeTasks(childThreadId).pipe(
             Effect.andThen(
-              continueStoppedThread({ threadId: childThreadId, commandId: input.commandId }),
+              continueStoppedThread({
+                threadId: childThreadId,
+                commandId: input.commandId,
+                stopResume: {
+                  commandId: input.commandId,
+                  task: { parentThreadId: threadId, taskId: task.id, stoppedBy },
+                },
+              }),
             ),
             Effect.catch((error) =>
               Effect.logWarning("Resume could not resume a stopped delegated task's thread", {
@@ -2126,6 +2144,8 @@ const make = Effect.gen(function* () {
           commandId: CommandId.make(`${input.commandId}:resume:${task.id}`),
           parentThreadId: threadId,
           taskId: task.id,
+          resumeCommandId: input.commandId,
+          stoppedBy,
         }).pipe(
           Effect.catch((error) =>
             Effect.logWarning("Resume could not reopen a stopped delegated task", {
@@ -2138,7 +2158,8 @@ const make = Effect.gen(function* () {
       }
     });
     yield* resumeTasks(input.threadId);
-    yield* continueStoppedThread(input);
+    if (yield* orchestrator.resumeSuperseded(input.commandId)) return;
+    yield* continueStoppedThread({ ...input, stopResume: { commandId: input.commandId } });
     if (failures[0] !== undefined) return yield* failures[0];
   });
 

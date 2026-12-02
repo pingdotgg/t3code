@@ -1119,6 +1119,19 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
 });
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
 
+/**
+ * The Resume a command acts for, and the Stop that Resume saw on the task it reopens. The command
+ * changes nothing once a later Stop on the Resume's thread cancelled it, or once a later Stop
+ * replaced `task.stoppedBy` on the task.
+ */
+export const OrchestrationV2StopResume = Schema.Struct({
+  commandId: CommandId,
+  task: Schema.optional(
+    Schema.Struct({ parentThreadId: ThreadId, taskId: NodeId, stoppedBy: CommandId }),
+  ),
+});
+export type OrchestrationV2StopResume = typeof OrchestrationV2StopResume.Type;
+
 export const OrchestrationV2Subagent = Schema.Struct({
   id: NodeId,
   threadId: ThreadId,
@@ -3886,6 +3899,11 @@ export const OrchestrationV2Command = Schema.Union([
     restartContinuationOfRunId: Schema.optional(RunId),
     usageLimitContinuationOfRunId: Schema.optional(RunId),
     manualContinuationOfRunId: Schema.optional(RunId),
+    /**
+     * The Resume this continuation acts for, and the Stop it undoes on the task it continues.
+     * Refused once a later Stop supersedes the Resume or replaces that Stop on the task.
+     */
+    stopResume: Schema.optional(OrchestrationV2StopResume),
     steerFollowUpOfRunId: Schema.optional(RunId),
     steerFollowUpAfterRunOrdinal: Schema.optional(NonNegativeInt),
     usageLimitRecoveryRequestId: Schema.optional(CommandId),
@@ -4289,13 +4307,17 @@ const OrchestrationV2InternalCommand = Schema.Union([
   /**
    * Reopens a task a Stop ended whose child is not continuing a cut-short run: it is live again
    * while its child still has work for it, else its result reaches the parent. A task no Stop
-   * ended is left as it is, so a repeat changes nothing.
+   * ended, or one a later Stop ended again, is left as it is, so a repeat changes nothing.
    */
   Schema.Struct({
     type: Schema.Literal("delegated_task.resume"),
     commandId: CommandId,
     parentThreadId: ThreadId,
     taskId: NodeId,
+    /** The Resume this acts for; a later Stop on its thread cancels it. */
+    resumeCommandId: CommandId,
+    /** The Stop the Resume saw on the task. */
+    stoppedBy: CommandId,
   }),
   Schema.Struct({
     type: Schema.Literal("checkpoint.rollback.fail"),
