@@ -55,7 +55,7 @@ test(
       import { unlinkSync } from "node:fs";
       const git = ${JSON.stringify(realGit)};
       const args = process.argv.slice(2);
-      if (process.cwd() === ${JSON.stringify(project)} && args.join(" ") === "rev-list --left-right --count HEAD...@{upstream}") {
+      if (process.cwd() === ${JSON.stringify(project)} && args.slice(0, 3).join(" ") === "rev-list --left-right --count") {
         unlinkSync(${JSON.stringify(`${T3_HOME}/bin/git`)});
         const moved = spawnSync(git, ["switch", "--quiet", "feature"], { stdio: "inherit" });
         if (moved.status !== 0) process.exit(1);
@@ -71,6 +71,7 @@ test(
         .getByText(/^Done$|^Action failed$|^Pushed /)
         .waitFor();
       await app.screenshot("push-after-checkout-moves-during-branch-status");
+      expect(await git("branch", "--show-current")).toBe("feature");
       if (await screen.getByText(/main is no longer checked out/).isVisible()) return;
       expect(await git("--git-dir", remote, "log", "-1", "--format=%s", "main")).toBe("Main work");
     } finally {
