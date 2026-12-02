@@ -1,14 +1,39 @@
 package com.margelo.nitro.app.t3platform
 
+import android.app.Activity
+import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.os.Trace
+import android.provider.Settings
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import android.util.Log
 import com.margelo.nitro.core.ArrayBuffer
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.Promise
+import com.margelo.nitro.core.callAndForget
+import com.margelo.nitro.renderer.AndroidHost
+import java.io.File
+import java.io.IOException
 import java.math.BigInteger
 import java.nio.ByteBuffer
 import java.security.AlgorithmParameters
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
+import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.Signature
@@ -19,18 +44,36 @@ import java.security.spec.ECParameterSpec
 import java.security.spec.ECPoint
 import java.security.spec.ECPrivateKeySpec
 import java.security.spec.ECPublicKeySpec
+import java.util.concurrent.ConcurrentHashMap
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import okhttp3.Call
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okio.BufferedSink
+import okio.source
 
 class HybridT3Platform : HybridT3PlatformSpec() {
   private val random = SecureRandom()
 
+  init {
+    AndroidDeviceSignals.ensureInitialized()
+  }
+
   override fun markStartupPhase(phase: String) {
     Trace.beginSection(phase)
     Trace.endSection()
+    Log.i(STARTUP_TAG, "phase=$phase t=${SystemClock.elapsedRealtime()}")
   }
 
   override fun markLiveThreadShellSubmitted() {
     Trace.beginSection("Live thread shell submitted")
     Trace.endSection()
+    Log.i(STARTUP_TAG, "phase=Live thread shell submitted t=${SystemClock.elapsedRealtime()}")
   }
 
   override fun takePrefetchedGetSync(url: String): PrefetchedHttpResponse? = null
@@ -50,12 +93,11 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     return ArrayBuffer.copy(ByteBuffer.wrap(output))
   }
 
-  // Android cannot be built for the trial yet (no JDK host with hermesc); Keystore storage comes with it.
-  override fun getSecureItem(key: String): String? = unsupported()
+  override fun getSecureItem(key: String): String? = AndroidSecureStore.get(key)
 
-  override fun setSecureItem(key: String, value: String) = unsupported()
+  override fun setSecureItem(key: String, value: String) = AndroidSecureStore.set(key, value)
 
-  override fun removeSecureItem(key: String) = unsupported()
+  override fun removeSecureItem(key: String) = AndroidSecureStore.remove(key)
 
   override fun generateDpopKey(): ArrayBuffer {
     val generator = KeyPairGenerator.getInstance("EC")
@@ -95,15 +137,46 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     return ArrayBuffer.copy(ByteBuffer.wrap(derToRaw(signer.sign())))
   }
 
-  // The cache is iOS-only for now; Android reads nothing, so every open loads from the server.
-  override fun readCacheFile(path: String): Promise<String?> = Promise.resolved(null)
+  override fun readCacheFile(path: String): Promise<String?> =
+    Promise.async {
+      val file = cacheFile(path)
+      if (!file.isFile) null else file.readText(Charsets.UTF_8)
+    }
 
-  override fun writeCacheFile(path: String, contents: String): Promise<Unit> = Promise.resolved(Unit)
+  override fun writeCacheFile(path: String, contents: String): Promise<Unit> =
+    Promise.async {
+      val file = cacheFile(path)
+      file.parentFile?.mkdirs()
+      val temp = File(file.parentFile, "${file.name}.tmp.${System.nanoTime()}")
+      try {
+        temp.writeText(contents, Charsets.UTF_8)
+        if (!temp.renameTo(file)) {
+          temp.copyTo(file, overwrite = true)
+          temp.delete()
+        }
+      } catch (error: Throwable) {
+        temp.delete()
+        throw error
+      }
+    }
 
-  override fun removeCacheFiles(path: String): Promise<Unit> = Promise.resolved(Unit)
+  override fun removeCacheFiles(path: String): Promise<Unit> =
+    Promise.async {
+      val file = cacheFile(path)
+      if (file.exists()) file.deleteRecursively()
+    }
 
   override fun readCacheFileBytes(path: String): Promise<ArrayBuffer> =
-    Promise.rejected(UnsupportedOperationException("Cache files are not implemented on Android yet"))
+    Promise.async {
+      val bytes = cacheFile(path).readBytes()
+      ArrayBuffer.copy(ByteBuffer.wrap(bytes))
+    }
+
+  override fun cacheFilesSize(path: String): Promise<Double> =
+    Promise.async {
+      val file = cacheFile(path)
+      if (!file.exists()) 0.0 else totalSize(file).toDouble()
+    }
 
   override fun uploadCacheFile(
     id: String,
@@ -111,32 +184,126 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     path: String,
     contentType: String,
     onProgress: Callback<(fraction: Double) -> Unit>,
-  ): Promise<Double> = Promise.resolved(0.0)
+  ): Promise<Double> =
+    Promise.async {
+      val file = cacheFile(path)
+      val total = file.length().coerceAtLeast(1L)
+      val body = object : RequestBody() {
+        override fun contentType() = contentType.toMediaTypeOrNull()
+        override fun contentLength() = file.length()
+        override fun writeTo(sink: BufferedSink) {
+          var sent = 0L
+          file.source().use { source ->
+            val buffer = okio.Buffer()
+            while (true) {
+              val read = source.read(buffer, 16_384L)
+              if (read == -1L) break
+              sink.write(buffer, read)
+              sent += read
+              onProgress.callAndForget((sent.toDouble() / total.toDouble()).coerceIn(0.0, 1.0))
+            }
+          }
+        }
+      }
+      val request = Request.Builder().url(url).post(body).build()
+      val call = uploadClient.newCall(request)
+      activeUploads[id] = call
+      try {
+        call.execute().use { response -> response.code.toDouble() }
+      } finally {
+        activeUploads.remove(id, call)
+      }
+    }
 
-  override fun cancelUpload(id: String) = Unit
+  override fun cancelUpload(id: String) {
+    activeUploads.remove(id)?.cancel()
+  }
 
-  override fun getAppState(): String = "active"
+  override fun appVersion(): String {
+    val context = AndroidHost.context
+    val info = context.packageManager.getPackageInfo(context.packageName, 0)
+    val version = info.versionName ?: "0.0.0"
+    val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
+    return "$version ($code)"
+  }
 
-  override fun getLastBackgroundDurationMs(): Double? = null
+  override fun getAppState(): String = AndroidDeviceSignals.appState
 
-  override fun setAppStateListener(listener: Callback<(state: String) -> Unit>?) = Unit
+  override fun getLastBackgroundDurationMs(): Double? = AndroidDeviceSignals.lastBackgroundDurationMs
 
-  override fun getNetworkPath(): NetworkPath = NetworkPath("unknown", "none")
+  override fun setAppStateListener(listener: Callback<(state: String) -> Unit>?) {
+    AndroidDeviceSignals.appStateListener = listener
+  }
 
-  override fun setNetworkPathListener(listener: Callback<(path: NetworkPath) -> Unit>?) = Unit
+  override fun getNetworkPath(): NetworkPath = AndroidDeviceSignals.networkPath
 
-  override fun openURL(url: String): Promise<Boolean> = Promise.resolved(false)
+  override fun setNetworkPathListener(listener: Callback<(path: NetworkPath) -> Unit>?) {
+    AndroidDeviceSignals.networkPathListener = listener
+  }
 
-  override fun openAppSettings() = Unit
+  override fun openURL(url: String): Promise<Boolean> =
+    Promise.async {
+      try {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        AndroidHost.context.startActivity(intent)
+        true
+      } catch (_: Throwable) {
+        false
+      }
+    }
 
-  override fun copyText(text: String) = Unit
+  override fun openAppSettings() {
+    mainHandler.post {
+      try {
+        val context = AndroidHost.context
+        val intent = Intent(
+          Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+          Uri.fromParts("package", context.packageName, null),
+        ).apply {
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+      } catch (_: Throwable) {
+        // Ignore if settings activity cannot be resolved.
+      }
+    }
+  }
 
-  override fun pastedText(): Promise<String?> = Promise.resolved(null)
+  override fun copyText(text: String) {
+    mainHandler.post {
+      val manager = AndroidHost.context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+      manager?.setPrimaryClip(ClipData.newPlainText("T3 Code", text))
+    }
+  }
 
-  // Deep links and FCM pushes come with the Android build of the trial.
-  override fun getAppBuild(): AppBuild = AppBuild("", "", "", "Android device", "")
+  override fun pastedText(): Promise<String?> =
+    Promise.async {
+      val manager = AndroidHost.context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+      val clip = manager?.primaryClip
+      if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(AndroidHost.context)?.toString() else null
+    }
 
-  override fun setOpenURLListener(listener: Callback<(url: String) -> Unit>?) = Unit
+  override fun getAppBuild(): AppBuild {
+    val context = AndroidHost.context
+    val version = try {
+      context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
+    } catch (_: Throwable) {
+      ""
+    }
+    return AppBuild(
+      bundleId = context.packageName,
+      version = version,
+      systemVersion = Build.VERSION.RELEASE ?: "",
+      deviceName = Build.MODEL ?: "Android device",
+      apsEnvironment = "",
+    )
+  }
+
+  override fun setOpenURLListener(listener: Callback<(url: String) -> Unit>?) {
+    AndroidAppEvents.setOpenURLListener(listener)
+  }
 
   override fun getNotificationPermission(): Promise<String> = Promise.resolved("denied")
 
@@ -152,17 +319,38 @@ class HybridT3Platform : HybridT3PlatformSpec() {
   private fun privateKey(scalar: ArrayBuffer) =
     KeyFactory.getInstance("EC").generatePrivate(ECPrivateKeySpec(BigInteger(1, scalar.toByteArray()), P256))
 
-  private fun unsupported(): Nothing =
-    throw UnsupportedOperationException("Secure storage is not implemented on Android yet")
-
   companion object : HybridT3PlatformSpec.Companion {
+    private const val STARTUP_TAG = "T3Startup"
     private val DIGESTS = setOf("MD5", "SHA-1", "SHA-256", "SHA-384", "SHA-512")
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val uploadClient = OkHttpClient()
+    private val activeUploads = ConcurrentHashMap<String, Call>()
 
     private val P256: ECParameterSpec =
       AlgorithmParameters.getInstance("EC").run {
         init(ECGenParameterSpec("secp256r1"))
         getParameterSpec(ECParameterSpec::class.java)
       }
+
+    fun handleOpenURL(url: String) {
+      AndroidAppEvents.emitURL(url)
+    }
+
+    private fun cacheFile(path: String): File {
+      val parts = path.split('/').filter { it.isNotEmpty() }
+      if (parts.isEmpty() || parts.any { it == "." || it == ".." }) {
+        throw IllegalArgumentException("Invalid cache path $path")
+      }
+      val base = File(AndroidHost.context.cacheDir, "t3code")
+      return parts.fold(base) { acc, segment -> File(acc, segment) }
+    }
+
+    private fun totalSize(file: File): Long {
+      if (file.isFile) return file.length()
+      var total = 0L
+      file.listFiles()?.forEach { child -> total += totalSize(child) }
+      return total
+    }
 
     private fun fixed(value: BigInteger): ByteArray {
       val bytes = value.toByteArray()
@@ -186,5 +374,229 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     }
 
     override fun constructor() = HybridT3Platform()
+  }
+}
+
+private object AndroidSecureStore {
+  private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
+  private const val KEY_ALIAS = "com.t3tools.nitrotrial.secure-store.v1"
+  private const val PREFS_NAME = "com.t3tools.nitrotrial.secure-store"
+  private const val AES_GCM = "AES/GCM/NoPadding"
+  private const val IV_BYTES = 12
+  private const val TAG_BITS = 128
+
+  private val lock = Any()
+  private val memoryCache = mutableMapOf<String, String?>()
+
+  private fun prefs() =
+    AndroidHost.context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+  private fun secretKey(): SecretKey {
+    val store = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+    (store.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
+    val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE_PROVIDER)
+    generator.init(
+      KeyGenParameterSpec.Builder(
+        KEY_ALIAS,
+        KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+      )
+        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+        .setKeySize(256)
+        .build(),
+    )
+    return generator.generateKey()
+  }
+
+  fun get(key: String): String? = synchronized(lock) {
+    if (memoryCache.containsKey(key)) return memoryCache[key]
+    val encoded = prefs().getString(key, null) ?: run {
+      memoryCache[key] = null
+      return null
+    }
+    return try {
+      val payload = Base64.decode(encoded, Base64.NO_WRAP)
+      if (payload.size <= IV_BYTES) return null
+      val iv = payload.copyOfRange(0, IV_BYTES)
+      val ciphertext = payload.copyOfRange(IV_BYTES, payload.size)
+      val cipher = Cipher.getInstance(AES_GCM)
+      cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(TAG_BITS, iv))
+      val plain = String(cipher.doFinal(ciphertext), Charsets.UTF_8)
+      memoryCache[key] = plain
+      plain
+    } catch (_: Throwable) {
+      null
+    }
+  }
+
+  fun set(key: String, value: String) = synchronized(lock) {
+    val cipher = Cipher.getInstance(AES_GCM)
+    cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+    val iv = cipher.iv
+    val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+    val payload = ByteArray(iv.size + encrypted.size)
+    System.arraycopy(iv, 0, payload, 0, iv.size)
+    System.arraycopy(encrypted, 0, payload, iv.size, encrypted.size)
+    val encoded = Base64.encodeToString(payload, Base64.NO_WRAP)
+    prefs().edit().putString(key, encoded).apply()
+    memoryCache[key] = value
+  }
+
+  fun remove(key: String) = synchronized(lock) {
+    prefs().edit().remove(key).apply()
+    memoryCache[key] = null
+  }
+}
+
+private object AndroidAppEvents {
+  private val lock = Any()
+  private var listener: Callback<(url: String) -> Unit>? = null
+  private val pending = mutableListOf<String>()
+
+  fun emitURL(url: String) {
+    val target = synchronized(lock) {
+      val current = listener
+      if (current == null) {
+        pending.add(url)
+        null
+      } else {
+        current
+      }
+    }
+    target?.callAndForget(url)
+  }
+
+  fun setOpenURLListener(next: Callback<(url: String) -> Unit>?) {
+    val queued = synchronized(lock) {
+      listener = next
+      if (next == null || pending.isEmpty()) emptyList()
+      else pending.toList().also { pending.clear() }
+    }
+    if (next != null) {
+      for (url in queued) next.callAndForget(url)
+    }
+  }
+}
+
+private object AndroidDeviceSignals {
+  private val lock = Any()
+  private var initialized = false
+  private var startedActivities = 1
+  private var state = "active"
+  private var backgroundedAtMs: Long? = null
+  private var completedBackgroundDurationMs: Double? = null
+  private var path = NetworkPath("unknown", "none")
+  private var onAppState: Callback<(state: String) -> Unit>? = null
+  private var onNetworkPath: Callback<(path: NetworkPath) -> Unit>? = null
+
+  val appState: String
+    get() = synchronized(lock) { state }
+
+  val lastBackgroundDurationMs: Double?
+    get() = synchronized(lock) { completedBackgroundDurationMs }
+
+  val networkPath: NetworkPath
+    get() = synchronized(lock) { path }
+
+  var appStateListener: Callback<(state: String) -> Unit>?
+    get() = synchronized(lock) { onAppState }
+    set(value) = synchronized(lock) { onAppState = value }
+
+  var networkPathListener: Callback<(path: NetworkPath) -> Unit>?
+    get() = synchronized(lock) { onNetworkPath }
+    set(value) = synchronized(lock) { onNetworkPath = value }
+
+  fun ensureInitialized() {
+    synchronized(lock) {
+      if (initialized) return
+      initialized = true
+    }
+    val app = AndroidHost.context.applicationContext as? Application ?: return
+    app.registerActivityLifecycleCallbacks(
+      object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+        override fun onActivityStarted(activity: Activity) {
+          val becameForeground = synchronized(lock) {
+            startedActivities += 1
+            startedActivities == 1
+          }
+          if (becameForeground) updateState("active")
+        }
+        override fun onActivityResumed(activity: Activity) {
+          updateState("active")
+        }
+        override fun onActivityPaused(activity: Activity) {}
+        override fun onActivityStopped(activity: Activity) {
+          if (activity.isChangingConfigurations) return
+          val wentBackground = synchronized(lock) {
+            startedActivities = (startedActivities - 1).coerceAtLeast(0)
+            startedActivities == 0
+          }
+          if (wentBackground) updateState("background")
+        }
+        override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+        override fun onActivityDestroyed(activity: Activity) {}
+      },
+    )
+
+    try {
+      val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+      updatePath(describeCapabilities(cm.getNetworkCapabilities(cm.activeNetwork)))
+      cm.registerDefaultNetworkCallback(
+        object : ConnectivityManager.NetworkCallback() {
+          override fun onAvailable(network: Network) {
+            updatePath(describeCapabilities(cm.getNetworkCapabilities(network)))
+          }
+          override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+            updatePath(describeCapabilities(capabilities))
+          }
+          override fun onLost(network: Network) {
+            updatePath(describeCapabilities(cm.getNetworkCapabilities(cm.activeNetwork)))
+          }
+        },
+      )
+    } catch (_: Throwable) {
+      // Missing ACCESS_NETWORK_STATE or restricted environment.
+    }
+  }
+
+  private fun updateState(next: String) {
+    val nowMs = SystemClock.elapsedRealtime()
+    val listener = synchronized(lock) {
+      if (state == next) return
+      state = next
+      if (next == "background") {
+        backgroundedAtMs = nowMs
+        completedBackgroundDurationMs = null
+      } else if (next == "active") {
+        val started = backgroundedAtMs
+        completedBackgroundDurationMs = if (started != null) (nowMs - started).coerceAtLeast(0L).toDouble() else null
+        backgroundedAtMs = null
+      }
+      onAppState
+    }
+    listener?.callAndForget(next)
+  }
+
+  private fun updatePath(next: NetworkPath) {
+    val listener = synchronized(lock) {
+      if (path.status == next.status && path.kind == next.kind) return
+      path = next
+      onNetworkPath
+    }
+    listener?.callAndForget(next)
+  }
+
+  private fun describeCapabilities(capabilities: NetworkCapabilities?): NetworkPath {
+    if (capabilities == null || !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+      return NetworkPath("offline", "none")
+    }
+    val kind = when {
+      capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+      capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+      capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "wired"
+      else -> "other"
+    }
+    return NetworkPath("online", kind)
   }
 }

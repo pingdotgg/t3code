@@ -2,5 +2,20 @@
   <style name="NitroUITheme" parent="Theme.Material3.DayNight.NoActionBar">
     <item name="android:windowLightStatusBar">true</item>
     <item name="android:windowLightNavigationBar">true</item>
+    <item name="android:windowBackground">@android:color/white</item>
+    <item name="colorPrimary">#18181B</item>
+    <item name="colorOnPrimary">#FFFFFF</item>
+    <item name="colorSecondary">#52525B</item>
+    <item name="colorOnSecondary">#FFFFFF</item>
+    <item name="colorSecondaryContainer">#F4F4F5</item>
+    <item name="colorOnSecondaryContainer">#18181B</item>
+    <item name="colorSurface">#FFFFFF</item>
+    <item name="colorSurfaceContainer">#FFFFFF</item>
+    <item name="colorSurfaceContainerLow">#FAFAFA</item>
+    <item name="colorSurfaceContainerHigh">#F4F4F5</item>
+    <item name="colorOnSurface">#18181B</item>
+    <item name="colorOnSurfaceVariant">#71717A</item>
+    <item name="colorOutline">#E4E4E7</item>
+    <item name="colorOutlineVariant">#F4F4F5</item>
   </style>
 </resources>

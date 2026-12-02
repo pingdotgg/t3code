@@ -1,6 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
 import { msg } from "gt-i18n";
 import { useEffect } from "react";
+import { Platform } from "nitro-ui-core";
 import {
   createBottomTabNavigator,
   createStackNavigator,
@@ -10,6 +11,7 @@ import {
 } from "nitro-ui-navigation";
 
 import pullRequestIcon from "./assets/pull-request.png";
+import { androidSymbolIcons } from "./ui/icons/androidSymbols.ts";
 import { HomeScreen } from "./features/home/HomeScreen.tsx";
 import { IssueEditScreen } from "./features/issues/IssueEditScreen.tsx";
 import { IssueFilterSearchScreen } from "./features/issues/IssueFilterSearchScreen.tsx";
@@ -437,7 +439,10 @@ function TabsScreen() {
         component={ChatsTab}
         options={{
           title: m(msg("Chats", { $context: "navigation tab, list of chat threads" })),
-          tabBarIcon: { sfSymbol: "text.bubble" },
+          tabBarIcon: Platform.select({
+            ios: { sfSymbol: "text.bubble" },
+            android: androidSymbolIcons["text.bubble"],
+          }),
         }}
       />
       <Tabs.Screen
@@ -453,13 +458,22 @@ function TabsScreen() {
         component={UsageTab}
         options={{
           title: m(msg("Usage", { $context: "navigation tab, provider usage limits" })),
-          tabBarIcon: { sfSymbol: "chart.bar.xaxis" },
+          tabBarIcon: Platform.select({
+            ios: { sfSymbol: "chart.bar.xaxis" },
+            android: androidSymbolIcons["chart.bar.xaxis"],
+          }),
         }}
       />
       <Tabs.Screen
         name="SettingsTab"
         component={SettingsTab}
-        options={{ title: m(msg("Settings")), tabBarIcon: { sfSymbol: "gearshape" } }}
+        options={{
+          title: m(msg("Settings")),
+          tabBarIcon: Platform.select({
+            ios: { sfSymbol: "gearshape" },
+            android: androidSymbolIcons["gearshape"],
+          }),
+        }}
       />
     </Tabs.Navigator>
   );

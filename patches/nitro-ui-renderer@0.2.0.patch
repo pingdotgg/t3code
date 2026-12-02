@@ -1,5 +1,5 @@
 diff --git a/Sources/NitroUIRenderer/Components/HybridLabel.swift b/Sources/NitroUIRenderer/Components/HybridLabel.swift
-index 017556a..9b7163e 100644
+index 017556ae92a66ec03a7ccdfa97b0748b9d5c0559..9b7163ed75d7549cac2ac3cf0e65001a19ee0281 100644
 --- a/Sources/NitroUIRenderer/Components/HybridLabel.swift
 +++ b/Sources/NitroUIRenderer/Components/HybridLabel.swift
 @@ -2,6 +2,116 @@ internal import NitroModules
@@ -375,7 +375,7 @@ index 017556a..9b7163e 100644
      needsTextUpdate = false
    }
 diff --git a/Sources/NitroUIRenderer/Components/Image/CustomImageView.swift b/Sources/NitroUIRenderer/Components/Image/CustomImageView.swift
-index 31757fd..a117407 100644
+index 31757fdd13a07189fb643fe0cad32a6bceb69b75..a11740702f999a79e3359573e3582a093fcda92f 100644
 --- a/Sources/NitroUIRenderer/Components/Image/CustomImageView.swift
 +++ b/Sources/NitroUIRenderer/Components/Image/CustomImageView.swift
 @@ -7,7 +7,16 @@ final class CustomImageView: UIImageView, ShadowContentHost {
@@ -426,7 +426,7 @@ index 31757fd..a117407 100644
      do {
        try delegate?.displayTraitsDidChange()
 diff --git a/Sources/NitroUIRenderer/Components/Image/HybridImageLoader.swift b/Sources/NitroUIRenderer/Components/Image/HybridImageLoader.swift
-index e3df4ec..892a0e8 100644
+index e3df4ec7f3291c59c5234de1329bb4c473cd08c4..892a0e8f1dd2d28007cc1ac3174594f7150d4599 100644
 --- a/Sources/NitroUIRenderer/Components/Image/HybridImageLoader.swift
 +++ b/Sources/NitroUIRenderer/Components/Image/HybridImageLoader.swift
 @@ -6,9 +6,23 @@
@@ -625,7 +625,7 @@ index e3df4ec..892a0e8 100644
          guard isCurrent() else { return }
          UIErrorHandler.report(error)
 diff --git a/Sources/NitroUIRenderer/Components/Image/HybridImageView.swift b/Sources/NitroUIRenderer/Components/Image/HybridImageView.swift
-index f4812f5..0a2f80f 100644
+index f4812f5494a8ef63f5961ac69f3c5985e6c4beb5..0a2f80fd37bf8fff1e3619d1d3a319258967ed29 100644
 --- a/Sources/NitroUIRenderer/Components/Image/HybridImageView.swift
 +++ b/Sources/NitroUIRenderer/Components/Image/HybridImageView.swift
 @@ -30,14 +30,20 @@ final class HybridImageView: HybridImageViewSpec, ViewLifecycleDelegate {
@@ -699,7 +699,7 @@ index f4812f5..0a2f80f 100644
      }
    }
 diff --git a/Sources/NitroUIRenderer/Components/Image/ImageDecodeTarget.swift b/Sources/NitroUIRenderer/Components/Image/ImageDecodeTarget.swift
-index ac64704..55d4c5f 100644
+index ac64704d592b58ccd93892d6ad761c7319eec60f..55d4c5fdfd33196cd4882199507c7b10e16ec12c 100644
 --- a/Sources/NitroUIRenderer/Components/Image/ImageDecodeTarget.swift
 +++ b/Sources/NitroUIRenderer/Components/Image/ImageDecodeTarget.swift
 @@ -2,7 +2,7 @@ internal import ImageIO
@@ -712,7 +712,7 @@ index ac64704..55d4c5f 100644
    let height: CGFloat
    let contain: Bool
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCell.swift b/Sources/NitroUIRenderer/Components/List/NativeListCell.swift
-index 7a200d3..6d091ee 100644
+index 7a200d3d72630a7b0c61063fe0391c5630e8ee88..6d091eecbb207aa358b17ccd8c5845a1deee4415 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCell.swift
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListCell.swift
 @@ -6,6 +6,9 @@ final class NativeListCell: UICollectionViewCell {
@@ -760,7 +760,7 @@ index 7a200d3..6d091ee 100644
    }
  
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
-index a48e0c6..27db2d4 100644
+index a48e0c60f771618bb1aa32484a32289e46fd1cab..27db2d496d759678b8669c06efce12548241c7fa 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 @@ -1,9 +1,56 @@
@@ -1254,7 +1254,7 @@ index a48e0c6..27db2d4 100644
    }
  }
 diff --git a/Sources/NitroUIRenderer/Components/View.swift b/Sources/NitroUIRenderer/Components/View.swift
-index a33af57..bd7020f 100644
+index a33af5723376a633dfe3ec16b48227fc13ef1091..bd7020ff6763c4039ad6a4fc31e969a2cbead026 100644
 --- a/Sources/NitroUIRenderer/Components/View.swift
 +++ b/Sources/NitroUIRenderer/Components/View.swift
 @@ -247,9 +247,14 @@ public extension View {
@@ -1275,8 +1275,1347 @@ index a33af57..bd7020f 100644
    }
  
    func afterUpdate() {}
+diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
+index 8c3d3672a02f8e2b8358146bd9e0ab2b9f5163da..c262b57b06eecad7139227bd330dfbb12a875a69 100644
+--- a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
++++ b/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
+@@ -22,9 +22,8 @@ private constructor(
+   private val requests = WeakHashMap<HybridImageViewSpec, Any>()
+   private var generation = Any()
+   private var source: Promise<DecodeImage>? = null
+-  private var cachedTarget: ImageDecodeTarget? = null
+-  private var cached: HybridImageSpec? = null
+-  private var loading: Promise<HybridImageSpec>? = null
++  private val decodedCache = HashMap<ImageDecodeTarget?, HybridImageSpec>()
++  private val loadingCache = HashMap<ImageDecodeTarget?, Promise<HybridImageSpec>>()
+ 
+   init {
+     RuntimeResources.register(this)
+@@ -76,11 +75,9 @@ private constructor(
+   override fun loadImage(): Promise<HybridImageSpec> = loadImage(null)
+ 
+   private fun loadImage(target: ImageDecodeTarget?): Promise<HybridImageSpec> {
+-    if (allowCaching && cachedTarget == target) {
+-      val image = cached
+-      if (image != null) return Promise.resolved(image)
+-      val pending = loading
+-      if (pending != null) return pending
++    if (allowCaching) {
++      decodedCache[target]?.let { return Promise.resolved(it) }
++      loadingCache[target]?.let { return it }
+     }
+     val input = loadSource()
+     val result = Promise.async {
+@@ -88,23 +85,22 @@ private constructor(
+       decode(target)
+     }
+     if (allowCaching) {
+-      val token = Any()
+-      generation = token
+-      cachedTarget = target
+-      cached = null
+-      loading = result
++      val token = generation
++      if (loadingCache.size >= 8) loadingCache.clear()
++      loadingCache[target] = result
+       result.then { image ->
+         onMain {
+           if (generation === token) {
+-            cached = image
+-            loading = null
++            if (decodedCache.size >= 8) decodedCache.clear()
++            decodedCache[target] = image
++            loadingCache.remove(target)
+           }
+         }
+       }
+       result.catch {
+         onMain {
+           if (generation === token) {
+-            loading = null
++            loadingCache.remove(target)
+             source = null
+           }
+         }
+@@ -113,15 +109,42 @@ private constructor(
+     return result
+   }
+ 
++  private fun decodeTarget(forView: HybridImageViewSpec): Pair<Boolean, ImageDecodeTarget?> {
++    if (forView.decodeSize != ImageDecodeSize.ORIGINAL && forView.resizeMode != ResizeMode.CENTER) {
++      val view = forView.nativeState.view
++      if (view.width <= 0 || view.height <= 0) return false to null
++      return true to ImageDecodeTarget(view.width, view.height, forView.resizeMode == ResizeMode.CONTAIN)
++    }
++    return true to null
++  }
++
++  internal fun applyCachedImageIfAvailable(forView: HybridImageViewSpec): Boolean {
++    if (!allowCaching) return false
++    val (valid, size) = decodeTarget(forView)
++    if (!valid) return false
++    val cachedImage = decodedCache[size] ?: return false
++    requests[forView] = Any()
++    forView.setLoadedImage(cachedImage)
++    return true
++  }
++
++  internal fun cancelRequest(forView: HybridImageViewSpec) {
++    requests.remove(forView)
++  }
++
+   override fun requestImage(forView: HybridImageViewSpec) {
+     val token = Any()
+     requests[forView] = token
++    val (valid, size) = decodeTarget(forView)
++    if (!valid) return
++    if (allowCaching) {
++      val cachedImage = decodedCache[size]
++      if (cachedImage != null) {
++        forView.setLoadedImage(cachedImage)
++        return
++      }
++    }
+     val target = WeakReference(forView)
+-    val size = if (forView.decodeSize != ImageDecodeSize.ORIGINAL && forView.resizeMode != ResizeMode.CENTER) {
+-      val view = forView.nativeState.view
+-      if (view.width <= 0 || view.height <= 0) return
+-      ImageDecodeTarget(view.width, view.height, forView.resizeMode == ResizeMode.CONTAIN)
+-    } else null
+     val result = loadImage(size)
+     result.then { image ->
+       onMain {
+@@ -151,8 +174,8 @@ private constructor(
+     RuntimeResources.unregister(this)
+     generation = Any()
+     requests.clear()
+-    cached = null
+-    loading = null
++    decodedCache.clear()
++    loadingCache.clear()
+     source = null
+     load = null
+   }
+diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridImageView.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridImageView.kt
+index 0893ec187eb029a354988ef627f38031374ca5ef..720857d53ac6b717f64c3adf83297d73dd71eb57 100644
+--- a/android/src/main/java/com/margelo/nitro/renderer/HybridImageView.kt
++++ b/android/src/main/java/com/margelo/nitro/renderer/HybridImageView.kt
+@@ -11,6 +11,8 @@ class HybridImageView
+ private constructor(private val imageView: VisibleImageView, override val nativeState: ViewState) :
+   HybridImageViewSpec(), ViewOperations by nativeState {
+   private var loader: HybridImageLoaderSpec? = null
++  private var loadedImage: HybridImageSpec? = null
++  private var tintColorValue: Double? = null
+   private var visible = false
+   private var needsUpdate = false
+   private var clearBeforeLoad = false
+@@ -23,14 +25,23 @@ private constructor(private val imageView: VisibleImageView, override val native
+       visible = next
+       val current = loader
+       if (current != null) {
+-        if (next) current.requestImage(this) else current.dropImage(this)
++        if (next) {
++          if (current !is HybridImageLoader || !current.applyCachedImageIfAvailable(this)) {
++            current.requestImage(this)
++          }
++        } else {
++          current.dropImage(this)
++        }
+       }
+     }
+   }
+ 
+   private fun requestSizedImage() {
+     val current = loader
+-    if (visible && decodeSize != ImageDecodeSize.ORIGINAL && resizeMode != ResizeMode.CENTER) current?.requestImage(this)
++    if (visible && decodeSize != ImageDecodeSize.ORIGINAL && resizeMode != ResizeMode.CENTER) {
++      if (current is HybridImageLoader && current.applyCachedImageIfAvailable(this)) return
++      current?.requestImage(this)
++    }
+   }
+ 
+   override var image: Variant_HybridImageSpec_HybridImageLoaderSpec? = null
+@@ -75,11 +86,15 @@ private constructor(private val imageView: VisibleImageView, override val native
+   }
+ 
+   override fun setTintColor(color: Double?) {
++    if (tintColorValue == color) return
++    tintColorValue = color
+     if (color == null) imageView.clearColorFilter()
+     else imageView.setColorFilter(ViewState.colorToArgb(color), PorterDuff.Mode.SRC_IN)
+   }
+ 
+   override fun setLoadedImage(image: HybridImageSpec?) {
++    if (loadedImage === image) return
++    loadedImage = image
+     if (image == null) imageView.setImageDrawable(null)
+     else {
+       val drawable = image.makeDrawable()
+@@ -93,24 +108,38 @@ private constructor(private val imageView: VisibleImageView, override val native
+     needsUpdate = false
+     val previous = loader
+     loader = null
+-    previous?.dropImage(this)
+-    if (clearBeforeLoad) {
+-      imageView.setImageDrawable(null)
+-      clearBeforeLoad = false
+-    }
++    val shouldClear = clearBeforeLoad
++    clearBeforeLoad = false
+     when (val source = image) {
+-      is Variant_HybridImageSpec_HybridImageLoaderSpec.First -> setLoadedImage(source.value)
++      is Variant_HybridImageSpec_HybridImageLoaderSpec.First -> {
++        if (previous is HybridImageLoader) previous.cancelRequest(this)
++        else previous?.dropImage(this)
++        setLoadedImage(source.value)
++      }
+       is Variant_HybridImageSpec_HybridImageLoaderSpec.Second -> {
+         loader = source.value
++        if (previous is HybridImageLoader) previous.cancelRequest(this)
++        else previous?.dropImage(this)
++        val nativeLoader = source.value as? HybridImageLoader
++        if (nativeLoader != null && nativeLoader.applyCachedImageIfAvailable(this)) {
++          return
++        }
++        if (previous != null || shouldClear) {
++          setLoadedImage(null)
++        }
+         if (visible) source.value.requestImage(this)
+       }
+-      null -> imageView.setImageDrawable(null)
++      null -> {
++        previous?.dropImage(this)
++        setLoadedImage(null)
++      }
+     }
+   }
+ 
+   override fun dispose() {
+     loader?.dropImage(this)
+     loader = null
++    loadedImage = null
+     image = null
+     imageView.onSizeChange = null
+     imageView.onVisibility = null
+diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridLabel.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridLabel.kt
+index 2181987c7366a0d9e158eaee701b8e7018860920..e87470c4d2cd4cebcfbb6ddb3ff35b41d54b7861 100644
+--- a/android/src/main/java/com/margelo/nitro/renderer/HybridLabel.kt
++++ b/android/src/main/java/com/margelo/nitro/renderer/HybridLabel.kt
+@@ -3,6 +3,7 @@ package com.margelo.nitro.renderer
+ import android.content.Context
+ import android.graphics.Color
+ import android.graphics.Typeface
++import android.os.Build
+ import android.text.Layout
+ import android.text.SpannableString
+ import android.text.Spanned
+@@ -14,8 +15,11 @@ import android.widget.TextView
+ import kotlin.math.ceil
+ 
+ class HybridLabel
+-private constructor(private val label: ParagraphTextView, override val nativeState: ViewState) :
+-  HybridLabelSpec(), NativeView, ViewOperations by nativeState, ActivityAttachment {
++private constructor(
++  private val label: ParagraphTextView,
++  override val nativeState: ViewState,
++  private val measureCache: LabelMeasureCache,
++) : HybridLabelSpec(), NativeView, ViewOperations by nativeState, ActivityAttachment {
+   init {
+     nativeState.bind(this)
+     AndroidHost.register(this)
+@@ -28,6 +32,7 @@ private constructor(private val label: ParagraphTextView, override val nativeSta
+     updateLineHeight()
+     if (label.textSize == pixels) return
+     label.setTextSize(TypedValue.COMPLEX_UNIT_PX, pixels)
++    measureCache.invalidate()
+     nativeState.layoutNode.markDirty()
+   }
+ 
+@@ -35,6 +40,7 @@ private constructor(private val label: ParagraphTextView, override val nativeSta
+ 
+   override var color: Double = 0x000000ff.toDouble()
+     set(value) {
++      if (field == value) return
+       val nativeColor = ViewState.colorToArgb(value)
+       field = value
+       label.setTextColor(nativeColor)
+@@ -42,9 +48,11 @@ private constructor(private val label: ParagraphTextView, override val nativeSta
+ 
+   override var fontSize: Double = 17.0
+     set(value) {
++      if (field == value) return
+       require(value.isFinite() && value > 0) { "fontSize must be positive and finite." }
+       field = value
+       label.textSize = value.toFloat()
++      syncStyleKey()
+       nativeState.layoutNode.markDirty()
+     }
+ 
+@@ -52,18 +60,21 @@ private constructor(private val label: ParagraphTextView, override val nativeSta
+ 
+   override var fontWeight: FontWeight = FontWeight.REGULAR
+     set(value) {
++      if (field == value) return
+       field = value
+       needsFontUpdate = true
+     }
+ 
+   override var font: String? = null
+     set(value) {
++      if (field == value) return
+       field = value
+       needsFontUpdate = true
+     }
+ 
+   override var lineHeight: Double? = null
+     set(value) {
++      if (field == value) return
+       if (value != null) {
+         require(value.isFinite() && value > 0) { "lineHeight must be positive and finite." }
+       }
+@@ -73,22 +84,29 @@ private constructor(private val label: ParagraphTextView, override val nativeSta
+ 
+   override var textAlign: TextAlignment?
+     get() = label.paragraphAlignment
+-    set(value) { label.paragraphAlignment = value }
++    set(value) {
++      if (label.paragraphAlignment == value) return
++      label.paragraphAlignment = value
++    }
+ 
+   override var numberOfLines: Double = 0.0
+     set(value) {
++      if (field == value) return
+       require(value.isFinite() && value >= 0 && value <= Int.MAX_VALUE && value % 1 == 0.0) {
+         "numberOfLines must be a nonnegative integer."
+       }
+       field = value
+       label.maxLines = if (value == 0.0) Int.MAX_VALUE else value.toInt()
++      syncStyleKey()
+       nativeState.layoutNode.markDirty()
+     }
+ 
+   override var ellipsizeMode: EllipsizeMode = EllipsizeMode.TAIL
+     set(value) {
++      if (field == value) return
+       field = value
+       label.ellipsize = if (value == EllipsizeMode.TAIL) TextUtils.TruncateAt.END else null
++      syncStyleKey()
+       nativeState.layoutNode.markDirty()
+     }
+ 
+@@ -97,10 +115,23 @@ private constructor(private val label: ParagraphTextView, override val nativeSta
+     if (needsFontUpdate) {
+       applyFont()
+       needsFontUpdate = false
++      syncStyleKey()
+       nativeState.layoutNode.markDirty()
+     }
+   }
+ 
++  private fun syncStyleKey() {
++    measureCache.styleKey = LabelStyleKey(
++      fontSize = fontSize,
++      fontWeight = fontWeight,
++      font = font,
++      lineHeight = lineHeight,
++      numberOfLines = numberOfLines.toInt(),
++      ellipsizeTail = ellipsizeMode == EllipsizeMode.TAIL,
++    )
++    measureCache.invalidate()
++  }
++
+   private fun applyFont() {
+     val asset = font
+     if (asset != null) {
+@@ -111,19 +142,14 @@ private constructor(private val label: ParagraphTextView, override val nativeSta
+       label.typeface = Typeface.DEFAULT
+       return
+     }
+-    check(android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
++    check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+       "Non-regular system font weights require Android 9 or later."
+     }
+-    val weight = when (fontWeight) {
+-      FontWeight.REGULAR -> 400
+-      FontWeight.MEDIUM -> 500
+-      FontWeight.SEMIBOLD -> 600
+-      FontWeight.BOLD -> 700
+-    }
+-    label.typeface = Typeface.create(Typeface.DEFAULT, weight, false)
++    label.typeface = cachedWeightTypeface(fontWeight)
+   }
+ 
+   private var heightSpan: TextLineHeightSpan? = null
++  private var rawText: String? = null
+ 
+   private fun updateLineHeight() {
+     val height = lineHeight
+@@ -134,7 +160,8 @@ private constructor(private val label: ParagraphTextView, override val nativeSta
+     }
+     if (heightSpan?.pixels == pixels) return
+     heightSpan = pixels?.let(::TextLineHeightSpan)
+-    setContent(text)
++    setContent(rawText)
++    syncStyleKey()
+     nativeState.layoutNode.markDirty()
+   }
+ 
+@@ -150,23 +177,55 @@ private constructor(private val label: ParagraphTextView, override val nativeSta
+   }
+ 
+   override var text: String?
+-    get() = label.text?.toString()
++    get() = rawText
+     set(value) {
+-      if (label.text?.toString() == value) return
++      if (rawText == value) return
++      rawText = value
++      val str = value ?: ""
++      measureCache.content = str
++      measureCache.hasNewline = str.indexOf('\n') >= 0
++      measureCache.invalidate()
+       setContent(value)
+       nativeState.layoutNode.markDirty()
+     }
+ 
+   companion object : HybridLabelSpec.Companion {
++    private val weightTypefaces = arrayOfNulls<Typeface>(4)
++
++    private fun cachedWeightTypeface(weight: FontWeight): Typeface {
++      val idx = when (weight) {
++        FontWeight.REGULAR -> 0
++        FontWeight.MEDIUM -> 1
++        FontWeight.SEMIBOLD -> 2
++        FontWeight.BOLD -> 3
++      }
++      val existing = weightTypefaces[idx]
++      if (existing != null) return existing
++      val numeric = when (weight) {
++        FontWeight.REGULAR -> 400
++        FontWeight.MEDIUM -> 500
++        FontWeight.SEMIBOLD -> 600
++        FontWeight.BOLD -> 700
++      }
++      val created = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
++        Typeface.create(Typeface.DEFAULT, numeric, false)
++      } else {
++        Typeface.DEFAULT
++      }
++      weightTypefaces[idx] = created
++      return created
++    }
++
+     override fun constructor(): HybridLabel {
+       val label = ParagraphTextView(AndroidHost.context)
+       label.setTextColor(Color.BLACK)
+       label.textSize = 17f
+       label.includeFontPadding = false
+       label.ellipsize = TextUtils.TruncateAt.END
+-      val measure = textMeasure(label)
++      val cache = LabelMeasureCache()
++      val measure = textMeasure(label, cache)
+       val state = ViewState(label, measure)
+-      return HybridLabel(label, state)
++      return HybridLabel(label, state, cache)
+     }
+   }
+ }
+diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
+index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..157ab26571e32602e2df342c3bc813005be0e52d 100644
+--- a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
++++ b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
+@@ -1,24 +1,59 @@
+ package com.margelo.nitro.renderer
+ 
+ import android.content.Context
++import android.graphics.Color
+ import android.view.View
+ import android.view.ViewGroup
+ import androidx.recyclerview.widget.DefaultItemAnimator
+ import androidx.recyclerview.widget.DiffUtil
+ import androidx.recyclerview.widget.LinearLayoutManager
+-import android.graphics.Color
+-import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+ import androidx.recyclerview.widget.RecyclerView
++import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+ import com.margelo.nitro.core.Callback
+ import com.margelo.nitro.core.RuntimeResources
+ import com.margelo.nitro.core.callSync
+ import com.margelo.nitro.core.createMainHandler
+ import kotlin.math.roundToInt
+ 
++/** A List that can pin to its end like a chat, set from native modules that wrap it. */
++interface EndAnchoredList {
++  var anchorsToEnd: Boolean
++  val isPinnedToEnd: Boolean
++  fun scrollToEnd(animated: Boolean)
++  fun setExtraBottomPaddingPx(pixels: Int)
++  fun setOnScrollDistanceFromEndChanged(listener: ((distancePx: Int) -> Unit)?)
++}
++
++/** Tracks whether any native List is currently dragging or flinging. */
++object ListScrollActivity {
++  private val activeLists = HashSet<RecyclerView>()
++  private val idleListeners = ArrayList<() -> Unit>()
++
++  val isScrolling: Boolean
++    get() = activeLists.isNotEmpty()
++
++  internal fun setScrolling(list: RecyclerView, scrolling: Boolean) {
++    val changed = if (scrolling) activeLists.add(list) else activeLists.remove(list)
++    if (changed && activeLists.isEmpty() && idleListeners.isNotEmpty()) {
++      val pending = idleListeners.toList()
++      idleListeners.clear()
++      for (listener in pending) listener()
++    }
++  }
++
++  fun whenIdle(listener: () -> Unit) {
++    if (activeLists.isEmpty()) {
++      listener()
++    } else {
++      idleListeners.add(listener)
++    }
++  }
++}
++
+ class HybridListView private constructor(
+   private val shell: ListViewShell,
+   override val nativeState: ViewState,
+-) : HybridListViewSpec(), NativeView, ViewOperations by nativeState, AutoCloseable {
++) : HybridListViewSpec(), NativeView, ViewOperations by nativeState, AutoCloseable, EndAnchoredList {
+   private val recyclerView = RecyclerView(shell.context)
+   private val layoutManager = LinearLayoutManager(shell.context)
+   private val horizontal: Boolean get() = layoutManager.orientation == RecyclerView.HORIZONTAL
+@@ -36,6 +71,8 @@ class HybridListView private constructor(
+   private var snapshotCompletion: Callback<() -> Unit>? = null
+   private var snapshotGeneration = 0L
+   private var appliedFrame: Frame? = null
++  private var appliedContentWidth = -1
++  private var appliedContentHeight = -1
+   private var contentPadding: EdgeInsets? = null
+   private var appliedPaddingDensity: Double? = null
+   private var appliedCrossAxisSize = 0.0
+@@ -48,16 +85,139 @@ class HybridListView private constructor(
+   private val viewTypes = mutableMapOf<String, Int>()
+   private val applyUpdate = Runnable { applyPendingUpdates() }
+ 
++  private var _anchorsToEnd = false
++  private var pinnedToEnd = false
++  private var userDragging = false
++  private var extraBottomPaddingPx = 0
++  private var distanceFromEndListener: ((Int) -> Unit)? = null
++
++  private fun scrollToEndNow() {
++    if (horizontal || items.isEmpty()) return
++    recyclerView.scrollToPosition(items.lastIndex)
++    recyclerView.post {
++      if (isClosed || !_anchorsToEnd || !pinnedToEnd || items.isEmpty()) return@post
++      val remaining = computeDistanceFromEndPx()
++      if (remaining > 0) {
++        recyclerView.scrollBy(0, remaining)
++      }
++      reportDistanceFromEnd()
++    }
++  }
++
++  override fun setExtraBottomPaddingPx(pixels: Int) {
++    val clamped = pixels.coerceAtLeast(0)
++    if (extraBottomPaddingPx == clamped) return
++    extraBottomPaddingPx = clamped
++    val wasPinned = isPinnedToEnd
++    appliedPaddingDensity = null
++    applyPaddingNow()
++    if (wasPinned && !horizontal && items.isNotEmpty()) {
++      scrollToEndNow()
++    }
++    reportDistanceFromEnd()
++  }
++
++  private fun applyPaddingNow(): Boolean {
++    val density = nativeState.density.toDouble()
++    val padding = contentPadding
++    val left = if (padding != null) (padding.left * density).roundToInt() else 0
++    val top = if (padding != null) (padding.top * density).roundToInt() else 0
++    val right = if (padding != null) (padding.right * density).roundToInt() else 0
++    val baseBottom = if (padding != null) (padding.bottom * density).roundToInt() else 0
++    val bottom = baseBottom + extraBottomPaddingPx
++    appliedPaddingDensity = density
++    if (
++      recyclerView.paddingLeft != left ||
++        recyclerView.paddingTop != top ||
++        recyclerView.paddingRight != right ||
++        recyclerView.paddingBottom != bottom
++    ) {
++      recyclerView.setPadding(left, top, right, bottom)
++      return true
++    }
++    return false
++  }
++
++  override var anchorsToEnd: Boolean
++    get() = _anchorsToEnd
++    set(value) {
++      if (_anchorsToEnd == value) return
++      _anchorsToEnd = value
++      if (value) {
++        pinnedToEnd = true
++        if (items.isNotEmpty()) {
++          scrollToEndNow()
++        }
++      } else {
++        pinnedToEnd = false
++      }
++      reportDistanceFromEnd()
++    }
++
++  override val isPinnedToEnd: Boolean
++    get() = _anchorsToEnd && pinnedToEnd
++
++  override fun scrollToEnd(animated: Boolean) {
++    if (horizontal || items.isEmpty()) return
++    pinnedToEnd = true
++    val last = items.lastIndex
++    if (animated) {
++      recyclerView.smoothScrollToPosition(last)
++    } else {
++      scrollToEndNow()
++    }
++    reportDistanceFromEnd()
++  }
++
++  override fun setOnScrollDistanceFromEndChanged(listener: ((distancePx: Int) -> Unit)?) {
++    distanceFromEndListener = listener
++    reportDistanceFromEnd()
++  }
++
++  private fun computeDistanceFromEndPx(): Int {
++    if (horizontal || items.isEmpty()) return 0
++    val extent = recyclerView.computeVerticalScrollExtent()
++    val range = recyclerView.computeVerticalScrollRange()
++    val offset = recyclerView.computeVerticalScrollOffset()
++    return (range - offset - extent).coerceAtLeast(0)
++  }
++
++  private fun reportDistanceFromEnd() {
++    distanceFromEndListener?.invoke(computeDistanceFromEndPx())
++  }
++
+   init {
+     nativeState.bind(this)
+     RuntimeResources.register(this)
++    shell.endAnchoredList = this
+     recyclerView.layoutManager = layoutManager
++    recyclerView.setHasFixedSize(true)
++    recyclerView.setItemViewCacheSize(12)
+     recyclerView.addOnScrollListener(object : RecyclerView.OnScrollListener() {
+       override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+-        if (newState == RecyclerView.SCROLL_STATE_IDLE) return
++        val scrolling = newState != RecyclerView.SCROLL_STATE_IDLE
++        ListScrollActivity.setScrolling(recyclerView, scrolling)
++        userDragging = newState == RecyclerView.SCROLL_STATE_DRAGGING
++        if (!scrolling) {
++          if (_anchorsToEnd) {
++            pinnedToEnd = computeDistanceFromEndPx() <= (24 * nativeState.density).roundToInt()
++          }
++          reportDistanceFromEnd()
++          return
++        }
+         anchorId = null
+         anchorPosition = RecyclerView.NO_POSITION
+       }
++
++      override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
++        if (_anchorsToEnd && dy != 0) {
++          val dist = computeDistanceFromEndPx()
++          if (userDragging || recyclerView.scrollState != RecyclerView.SCROLL_STATE_IDLE) {
++            pinnedToEnd = dist <= (24 * nativeState.density).roundToInt()
++          }
++          distanceFromEndListener?.invoke(dist)
++        }
++      }
+     })
+     recyclerView.clipToPadding = false
+     recyclerView.isVerticalScrollBarEnabled = true
+@@ -82,7 +242,9 @@ class HybridListView private constructor(
+ 
+   override fun setHorizontal(horizontal: Boolean) {
+     val orientation = if (horizontal) RecyclerView.HORIZONTAL else RecyclerView.VERTICAL
+-    layoutManager.orientation = orientation
++    if (layoutManager.orientation != orientation) {
++      layoutManager.orientation = orientation
++    }
+   }
+ 
+   override fun setRefreshControl(onRefresh: Callback<() -> Unit>, refreshing: Boolean, offset: Double, tint: Double?) {
+@@ -109,6 +271,8 @@ class HybridListView private constructor(
+     control.addView(recyclerView)
+     shell.addView(control)
+     refreshLayout = control
++    appliedContentWidth = -1
++    appliedContentHeight = -1
+     scheduleApply()
+     return control
+   }
+@@ -122,6 +286,8 @@ class HybridListView private constructor(
+     shell.addView(recyclerView)
+     refreshLayout = null
+     refreshOffset = null
++    appliedContentWidth = -1
++    appliedContentHeight = -1
+     scheduleApply()
+   }
+ 
+@@ -169,6 +335,7 @@ class HybridListView private constructor(
+     require(validTop && validRight && validBottom && validLeft) {
+       "List contentPadding edges must be finite and non-negative."
+     }
++    if (contentPadding == padding) return
+     contentPadding = padding
+     appliedPaddingDensity = null
+     scheduleApply()
+@@ -217,25 +384,29 @@ class HybridListView private constructor(
+     isApplyScheduled = false
+     isApplying = true
+     try {
++      val hadClear = needsClearDataSource
+       if (needsClearDataSource) clearNativeDataSource()
+       if (isClosed) return
+       val frame = nativeState.layoutFrame
++      var needsContentLayout = hadClear
+       if (appliedFrame != frame) {
+         appliedFrame = frame
+         nativeState.setFrame(frame)
++        needsContentLayout = true
+       }
+       val density = nativeState.density.toDouble()
+-      val padding = contentPadding
+-      if (padding != null && appliedPaddingDensity != density) {
+-        appliedPaddingDensity = density
+-        val left = (padding.left * density).roundToInt()
+-        val top = (padding.top * density).roundToInt()
+-        val right = (padding.right * density).roundToInt()
+-        val bottom = (padding.bottom * density).roundToInt()
+-        recyclerView.setPadding(left, top, right, bottom)
++      if (appliedPaddingDensity != density) {
++        if (applyPaddingNow()) {
++          needsContentLayout = true
++        }
+       }
+       val width = shell.width
+       val height = shell.height
++      if (appliedContentWidth != width || appliedContentHeight != height) {
++        appliedContentWidth = width
++        appliedContentHeight = height
++        needsContentLayout = true
++      }
+       val crossAxisPixels = if (horizontal) {
+         height.toDouble() - recyclerView.paddingTop - recyclerView.paddingBottom
+       } else {
+@@ -246,20 +417,33 @@ class HybridListView private constructor(
+       appliedCrossAxisSize = crossAxisSize
+       val snapshot = pendingSnapshot
+       pendingSnapshot = null
+-      if (snapshot != null) applySnapshotUpdate(snapshot)
++      if (snapshot != null) {
++        applySnapshotUpdate(snapshot)
++        needsContentLayout = true
++      }
+       val generation = snapshotGeneration
+-      if (crossAxisChanged) adapter.notifyItemRangeChanged(0, items.size)
++      if (crossAxisChanged) {
++        adapter.notifyItemRangeChanged(0, items.size)
++        needsContentLayout = true
++      }
+       val hasAnchor = width > 0 && height > 0 && anchorPosition != RecyclerView.NO_POSITION
+       // An offscreen self-sizing cell must be attached before its alignment is known.
+       if (hasAnchor && layoutManager.findViewByPosition(anchorPosition) == null) {
+         layoutManager.scrollToPositionWithOffset(anchorPosition, 0)
++        needsContentLayout = true
++      }
++      if (needsContentLayout || hasAnchor) {
++        val widthSpec = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
++        val heightSpec = View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
++        val content = refreshLayout ?: recyclerView
++        content.measure(widthSpec, heightSpec)
++        content.layout(0, 0, width, height)
++      }
++      if (hasAnchor) {
++        positionMeasuredAnchor()
++      } else if (_anchorsToEnd && pinnedToEnd && !horizontal && items.isNotEmpty() && snapshot != null) {
++        scrollToEndNow()
+       }
+-      val widthSpec = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
+-      val heightSpec = View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
+-      val content = refreshLayout ?: recyclerView
+-      content.measure(widthSpec, heightSpec)
+-      content.layout(0, 0, width, height)
+-      if (hasAnchor) positionMeasuredAnchor()
+       if (snapshot != null) {
+         val animator = recyclerView.itemAnimator
+         if (animator == null) {
+@@ -267,6 +451,7 @@ class HybridListView private constructor(
+         } else {
+           animator.isRunning { completeSnapshot(generation) }
+         }
++        reportDistanceFromEnd()
+       }
+     } finally {
+       isApplying = false
+@@ -276,6 +461,7 @@ class HybridListView private constructor(
+ 
+   private fun clearNativeDataSource() {
+     needsClearDataSource = false
++    ListScrollActivity.setScrolling(recyclerView, false)
+     recyclerView.stopScroll()
+     recyclerView.itemAnimator?.endAnimations()
+     val previousCount = items.size
+@@ -294,7 +480,11 @@ class HybridListView private constructor(
+     val next = snapshot.items.map { descriptor ->
+       val previousItem = previousById[descriptor.id]
+       val stableId = previousItem?.stableId ?: nextItemId++
+-      val viewType = viewTypes.getOrPut(descriptor.type) { viewTypes.size }
++      val viewType = viewTypes.getOrPut(descriptor.type) {
++        val id = viewTypes.size
++        recyclerView.recycledViewPool.setMaxRecycledViews(id, 16)
++        id
++      }
+       CellItem(descriptor, stableId, viewType)
+     }
+     val difference = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+@@ -334,6 +524,7 @@ class HybridListView private constructor(
+   override fun close() {
+     if (isClosed) return
+     isClosed = true
++    ListScrollActivity.setScrolling(recyclerView, false)
+     shell.onLayoutRequested = null
+     clearRefreshControl()
+     clearDataSource()
+@@ -377,13 +568,20 @@ class HybridListView private constructor(
+       val availableHeight = if (horizontal) appliedCrossAxisSize else null
+       val width = descriptor.width ?: availableWidth
+       val height = descriptor.height ?: availableHeight
+-      val layoutWidth = width?.toFloat() ?: Float.NaN
+-      val layoutHeight = height?.toFloat() ?: Float.NaN
+-      content.layoutNode.setLayoutConstraints(layoutWidth, layoutHeight)
+-      val frameWidth = width ?: content.layoutFrame.width
+-      val frameHeight = height ?: content.layoutFrame.height
+-      val frame = Frame(0.0, 0.0, frameWidth, frameHeight)
+-      content.setFrame(frame)
++      if (!holder.hasConstraints || holder.constrainedWidth != width || holder.constrainedHeight != height) {
++        holder.hasConstraints = true
++        holder.constrainedWidth = width
++        holder.constrainedHeight = height
++        val layoutWidth = width?.toFloat() ?: Float.NaN
++        val layoutHeight = height?.toFloat() ?: Float.NaN
++        content.layoutNode.setLayoutConstraints(layoutWidth, layoutHeight)
++        val frameWidth = width ?: content.layoutFrame.width
++        val frameHeight = height ?: content.layoutFrame.height
++        val frame = Frame(0.0, 0.0, frameWidth, frameHeight)
++        if (content.layoutFrame != frame) {
++          content.setFrame(frame)
++        }
++      }
+       renderer.callSync(cellId, holder.container, descriptor.id, index)
+     }
+   }
+@@ -405,7 +603,11 @@ class HybridListView private constructor(
+     view: CellView,
+     val container: HybridView,
+     val cellId: Int,
+-  ) : RecyclerView.ViewHolder(view)
++  ) : RecyclerView.ViewHolder(view) {
++    var hasConstraints = false
++    var constrainedWidth: Double? = null
++    var constrainedHeight: Double? = null
++  }
+ 
+   private class CellView(context: Context, private val content: ViewState) : ViewGroup(context) {
+     init {
+@@ -432,9 +634,12 @@ class HybridListView private constructor(
+     }
+   }
+ 
+-  private class ListViewShell(context: Context) : NitroViewGroup(context) {
++  class ListViewShell(context: Context) : NitroViewGroup(context) {
+     override var hasPendingLayout = false
+     var onLayoutRequested: (() -> Unit)? = null
++    var endAnchoredList: EndAnchoredList? = null
++    private var lastWidth = -1
++    private var lastHeight = -1
+ 
+     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+       val width = MeasureSpec.getSize(widthMeasureSpec)
+@@ -443,8 +648,13 @@ class HybridListView private constructor(
+     }
+ 
+     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+-      // Ancestor layout can run during React's commit; only the posted update drives cells.
+-      onLayoutRequested?.invoke()
++      val w = r - l
++      val h = b - t
++      if (changed || w != lastWidth || h != lastHeight) {
++        lastWidth = w
++        lastHeight = h
++        onLayoutRequested?.invoke()
++      }
+     }
+   }
+ 
+diff --git a/android/src/main/java/com/margelo/nitro/renderer/TextMeasurement.kt b/android/src/main/java/com/margelo/nitro/renderer/TextMeasurement.kt
+index d465380c57630e4480d2844a2f46eded33b1f394..db95a4d6bbea3dd1064d7c64dc4de0837de4cbc0 100644
+--- a/android/src/main/java/com/margelo/nitro/renderer/TextMeasurement.kt
++++ b/android/src/main/java/com/margelo/nitro/renderer/TextMeasurement.kt
+@@ -2,34 +2,192 @@ package com.margelo.nitro.renderer
+ 
+ import android.view.View
+ import android.widget.TextView
++import kotlin.math.ceil
+ 
+-internal fun textMeasure(label: TextView): LayoutNode.Measure =
+-  LayoutNode.Measure { width, widthMode, height, heightMode ->
+-    val density = label.resources.displayMetrics.density
+-    val widthSpec = measureSpec(width, widthMode, density)
+-    val heightSpec = measureSpec(height, heightMode, density)
+-    // The layout engine measures the content box. Padding is applied later for drawing.
++internal data class LabelStyleKey(
++  val fontSize: Double = 17.0,
++  val fontWeight: FontWeight = FontWeight.REGULAR,
++  val font: String? = null,
++  val lineHeight: Double? = null,
++  val numberOfLines: Int = 0,
++  val ellipsizeTail: Boolean = true,
++  val densityBits: Int = 0,
++  val fontScaleBits: Int = 0,
++)
++
++private data class GlobalLabelMeasureKey(
++  val text: String,
++  val style: LabelStyleKey,
++  val widthKey: Float,
++  val widthMode: Int,
++  val heightKey: Float,
++  val heightMode: Int,
++)
++
++internal class LabelMeasureCache {
++  var content: String = ""
++  var styleKey: LabelStyleKey = LabelStyleKey()
++  var hasNewline: Boolean = false
++
++  private var has0 = false
++  private var w0 = 0f
++  private var wm0 = 0
++  private var h0 = 0f
++  private var hm0 = 0
++  private var val0 = 0L
++
++  private var has1 = false
++  private var w1 = 0f
++  private var wm1 = 0
++  private var h1 = 0f
++  private var hm1 = 0
++  private var val1 = 0L
++
++  fun invalidate() {
++    has0 = false
++    has1 = false
++  }
++
++  fun measure(
++    label: TextView,
++    width: Float,
++    widthMode: Int,
++    height: Float,
++    heightMode: Int,
++  ): Long {
++    val wKey = if (widthMode == 0) -1f else width
++    val hKey = if (heightMode == 0) -1f else height
++    if (has0 && w0 == wKey && wm0 == widthMode && h0 == hKey && hm0 == heightMode) return val0
++    if (has1 && w1 == wKey && wm1 == widthMode && h1 == hKey && hm1 == heightMode) return val1
++
++    val metrics = label.resources.displayMetrics
++    val density = metrics.density
++    val fontScale = label.resources.configuration.fontScale
++    val effectiveStyle = styleKey.copy(
++      densityBits = density.toRawBits(),
++      fontScaleBits = fontScale.toRawBits(),
++    )
++
++    if (content.isEmpty() && effectiveStyle.lineHeight == null) {
++      val zero = packSize(0f, 0f)
++      setLocal(wKey, widthMode, hKey, heightMode, zero)
++      return zero
++    }
++
++    val globalKey = GlobalLabelMeasureKey(content, effectiveStyle, wKey, widthMode, hKey, heightMode)
++    val cached = sharedCache[globalKey]
++    if (cached != null) {
++      setLocal(wKey, widthMode, hKey, heightMode, cached)
++      return cached
++    }
++
++    val packed = measureUncached(label, density, width, widthMode, height, heightMode)
++    if (sharedCache.size >= 2048) {
++      sharedCache.clear()
++    }
++    sharedCache[globalKey] = packed
++    setLocal(wKey, widthMode, hKey, heightMode, packed)
++    return packed
++  }
++
++  private fun measureUncached(
++    label: TextView,
++    density: Float,
++    width: Float,
++    widthMode: Int,
++    height: Float,
++    heightMode: Int,
++  ): Long {
+     val left = label.paddingLeft
+     val top = label.paddingTop
+     val right = label.paddingRight
+     val bottom = label.paddingBottom
+-    label.setPadding(0, 0, 0, 0)
+-    label.measure(widthSpec, heightSpec)
+-    val measuredWidth = label.measuredWidth / density
+-    val measuredHeight = label.measuredHeight / density
+-    label.setPadding(left, top, right, bottom)
+-    val rawWidth = measuredWidth.toRawBits()
+-    val widthBits = rawWidth.toLong()
+-    val rawHeight = measuredHeight.toRawBits()
+-    val heightBits = rawHeight.toLong() and 0xffffffffL
+-    (widthBits shl 32) or heightBits
++    val hadPadding = (left or top or right or bottom) != 0
++    if (hadPadding) {
++      label.setPadding(0, 0, 0, 0)
++    }
++    try {
++      val widthSpec = measureSpec(width, widthMode, density)
++      val heightSpec = measureSpec(height, heightMode, density)
++      label.measure(widthSpec, heightSpec)
++      // Add 1px safety slop on intrinsic width so Yoga's float32 pixel-grid rounding never hands
++      // TextView a frame 1px narrower than StaticLayout's measured width (which would spuriously
++      // wrap short labels like "Add environment" onto a clipped second line).
++      val rawMeasuredWidth = label.measuredWidth
++      val paddedWidthPx = if (widthMode != 1 && rawMeasuredWidth > 0) rawMeasuredWidth + 1 else rawMeasuredWidth
++      var measuredWidth = paddedWidthPx / density
++      if (widthMode == 2 && measuredWidth > width) {
++        measuredWidth = width
++      }
++      val measuredHeight = label.measuredHeight / density
++      return packSize(measuredWidth, measuredHeight)
++    } finally {
++      if (hadPadding) {
++        label.setPadding(left, top, right, bottom)
++      }
++    }
++  }
++
++  private fun setLocal(w: Float, wm: Int, h: Float, hm: Int, packed: Long) {
++    if (has0 && w0 == w && wm0 == wm && h0 == h && hm0 == hm) {
++      val0 = packed
++      return
++    }
++    w1 = w0
++    wm1 = wm0
++    h1 = h0
++    hm1 = hm0
++    val1 = val0
++    has1 = has0
++    w0 = w
++    wm0 = wm
++    h0 = h
++    hm0 = hm
++    val0 = packed
++    has0 = true
++  }
++
++  companion object {
++    private val sharedCache = HashMap<GlobalLabelMeasureKey, Long>(512)
++
++    private fun packSize(width: Float, height: Float): Long {
++      val widthBits = width.toRawBits().toLong()
++      val heightBits = height.toRawBits().toLong() and 0xffffffffL
++      return (widthBits shl 32) or heightBits
++    }
++  }
++}
++
++internal fun textMeasure(label: TextView, cache: LabelMeasureCache? = null): LayoutNode.Measure =
++  LayoutNode.Measure { width, widthMode, height, heightMode ->
++    if (cache != null) {
++      cache.measure(label, width, widthMode, height, heightMode)
++    } else {
++      val density = label.resources.displayMetrics.density
++      val widthSpec = measureSpec(width, widthMode, density)
++      val heightSpec = measureSpec(height, heightMode, density)
++      val left = label.paddingLeft
++      val top = label.paddingTop
++      val right = label.paddingRight
++      val bottom = label.paddingBottom
++      val hadPadding = (left or top or right or bottom) != 0
++      if (hadPadding) label.setPadding(0, 0, 0, 0)
++      label.measure(widthSpec, heightSpec)
++      val rawMeasuredWidth = label.measuredWidth
++      val paddedWidthPx = if (widthMode != 1 && rawMeasuredWidth > 0) rawMeasuredWidth + 1 else rawMeasuredWidth
++      var measuredWidth = paddedWidthPx / density
++      if (widthMode == 2 && measuredWidth > width) measuredWidth = width
++      val measuredHeight = label.measuredHeight / density
++      if (hadPadding) label.setPadding(left, top, right, bottom)
++      (measuredWidth.toRawBits().toLong() shl 32) or (measuredHeight.toRawBits().toLong() and 0xffffffffL)
++    }
+   }
+ 
+ private fun measureSpec(value: Float, mode: Int, density: Float): Int {
+   val pixels: Int
+   if (mode == 0) pixels = 0
+   else {
+-    val rounded = kotlin.math.ceil(value * density)
++    val rounded = ceil(value * density)
+     val integer = rounded.toInt()
+     pixels = integer.coerceAtLeast(0)
+   }
+diff --git a/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt b/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt
+index 85f264f8f959fbc3bba8929c258570c8263f13ed..fd55692930c444016efcc754bf86d918ae417e0a 100644
+--- a/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt
++++ b/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt
+@@ -92,6 +92,7 @@ class ViewState(
+     get() = backgroundColorValue
+ 
+   override fun setBackgroundColor(color: Double?) {
++    if (backgroundColorValue == color && gradientBackground == null) return
+     val argb = color?.let(::colorToArgb)
+     HybridAnimator.record(this)
+     backgroundColorValue = color
+@@ -123,16 +124,20 @@ class ViewState(
+   override var opacity: Double
+     get() = view.alpha.toDouble()
+     set(value) {
++      val next = value.toFloat()
++      if (view.alpha == next) return
+       HybridAnimator.record(this)
+-      view.alpha = value.toFloat()
++      view.alpha = next
+     }
+ 
+   override fun setHidden(hidden: Boolean) {
+-    view.visibility = if (hidden) View.GONE else View.VISIBLE
++    val next = if (hidden) View.GONE else View.VISIBLE
++    if (view.visibility != next) view.visibility = next
+   }
+ 
+   override var borderWidth: Double? = null
+     set(value) {
++      if (field == value) return
+       HybridAnimator.record(this)
+       field = value
+       updateBorder()
+@@ -143,6 +148,7 @@ class ViewState(
+     get() = borderColorValue
+ 
+   override fun setBorderColor(color: Double?) {
++    if (borderColorValue == color) return
+     HybridAnimator.record(this)
+     if (color != null) colorToArgb(color)
+     borderColorValue = color
+@@ -157,6 +163,7 @@ class ViewState(
+ 
+   override var cornerRadius = 0.0
+     set(value) {
++      if (field == value) return
+       HybridAnimator.record(this)
+       field = value
+       updateCorners()
+@@ -164,6 +171,7 @@ class ViewState(
+ 
+   override var maskedCorners = Corner.entries.toTypedArray()
+     set(value) {
++      if (field.contentEquals(value)) return
+       HybridAnimator.record(this)
+       field = value
+       updateCorners()
+@@ -275,33 +283,53 @@ class ViewState(
+   }
+ 
+   override fun setFrame(frame: Frame) {
+-    HybridAnimator.record(this)
+-    this.layoutFrame = frame
+     val left = (frame.x * density).roundToInt()
+     val top = (frame.y * density).roundToInt()
+     val pixelWidth = (frame.width * density).roundToInt()
+     val pixelHeight = (frame.height * density).roundToInt()
+     val width = pixelWidth.coerceAtLeast(0)
+     val height = pixelHeight.coerceAtLeast(0)
+-    val widthSpec = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
+-    val heightSpec = View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
+-    val group = view as? NitroViewGroup
+-    group?.measuresChildren = false
+-    try {
+-      view.measure(widthSpec, heightSpec)
+-    } finally {
+-      group?.measuresChildren = true
++    val sizeChanged = view.width != width || view.height != height
++    val boundsChanged = sizeChanged || view.left != left || view.top != top
++    val frameChanged = this.layoutFrame != frame
++    if (frameChanged) {
++      HybridAnimator.record(this)
++      this.layoutFrame = frame
++    }
++    if (boundsChanged || view.isLayoutRequested) {
++      val widthSpec = View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY)
++      val heightSpec = View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY)
++      val group = view as? NitroViewGroup
++      group?.measuresChildren = false
++      try {
++        view.measure(widthSpec, heightSpec)
++      } finally {
++        group?.measuresChildren = true
++      }
++      view.layout(left, top, left + width, top + height)
+     }
+-    view.layout(left, top, left + width, top + height)
+     if (textInsets != null) {
+       layoutNode.readInsets(textInsets)
+       val insetLeft = (textInsets[3] * density).roundToInt()
+       val insetTop = (textInsets[0] * density).roundToInt()
+       val insetRight = (textInsets[1] * density).roundToInt()
+       val insetBottom = (textInsets[2] * density).roundToInt()
+-      view.setPadding(insetLeft, insetTop, insetRight, insetBottom)
++      if (
++        view.paddingLeft != insetLeft ||
++          view.paddingTop != insetTop ||
++          view.paddingRight != insetRight ||
++          view.paddingBottom != insetBottom
++      ) {
++        view.setPadding(insetLeft, insetTop, insetRight, insetBottom)
++      }
++    }
++    // Only propagate requestLayout up when hosted by a non-NitroViewGroup container (e.g. a
++    // self-sizing RecyclerView CellView or ScrollView) whose size actually changed. Calling
++    // requestLayout() on inner NitroViewGroup children cascades into full-window traversals
++    // on every recycled cell bind.
++    if (sizeChanged && view.parent !is NitroViewGroup) {
++      view.requestLayout()
+     }
+-    view.requestLayout()
+   }
+ 
+   override fun appendChild(child: HybridViewSpec) {
+@@ -342,7 +370,9 @@ class ViewState(
+       view.invalidate()
+     }
+ 
+-  override fun afterUpdate() = updateClipping()
++  override fun afterUpdate() {
++    updateClipping()
++  }
+ 
+   internal fun updateClipping() {
+     val paintsOutside = when (view) {
+@@ -350,13 +380,17 @@ class ViewState(
+       is VisibleImageView -> view.hasDropShadows
+       else -> false
+     }
+-    view.clipToOutline = clipsToBounds && cornerRadius > 0 && !paintsOutside
++    val nextClip = clipsToBounds && cornerRadius > 0 && !paintsOutside
++    if (view.clipToOutline != nextClip) view.clipToOutline = nextClip
+     // NitroViewGroup clips at its own edge while allowing each child to paint its shadow.
+-    if (view is ViewGroup && view !is NitroViewGroup) view.clipChildren = clipsToBounds
++    if (view is ViewGroup && view !is NitroViewGroup && view.clipChildren != clipsToBounds) {
++      view.clipChildren = clipsToBounds
++    }
+   }
+ 
+   override var isUserInteractionEnabled = true
+     set(value) {
++      if (field == value) return
+       field = value
+       view.isEnabled = value
+     }
+diff --git a/android/src/main/java/com/margelo/nitro/renderer/VisibleImageView.kt b/android/src/main/java/com/margelo/nitro/renderer/VisibleImageView.kt
+index 4f2fbccc95e69a4c6bd74996388b1dfc46f5dc87..decde0383e7eb5b47e2deec76adfab1f4c2a3324 100644
+--- a/android/src/main/java/com/margelo/nitro/renderer/VisibleImageView.kt
++++ b/android/src/main/java/com/margelo/nitro/renderer/VisibleImageView.kt
+@@ -8,6 +8,7 @@ import android.view.View
+ import android.view.ViewTreeObserver
+ import android.widget.ImageView
+ import androidx.annotation.RequiresApi
++import androidx.recyclerview.widget.RecyclerView
+ 
+ internal class VisibleImageView(context: Context) :
+   ImageView(context),
+@@ -16,6 +17,8 @@ internal class VisibleImageView(context: Context) :
+   private var shadows: DropShadowRenderer? = null
+   internal val hasDropShadows: Boolean get() = shadows != null
+   private var contentClip: ContentClip? = null
++  private var insideRecyclerView = false
++  private var observingTree = false
+ 
+   internal fun setDropShadows(options: Array<DropShadowOptions>) {
+     if (options.isEmpty()) {
+@@ -67,16 +70,35 @@ internal class VisibleImageView(context: Context) :
+   private val visibleRect = Rect()
+   private var visible = false
+ 
++  private fun hasRecyclerViewAncestor(): Boolean {
++    var current = parent
++    while (current is View) {
++      if (current is RecyclerView) return true
++      current = current.parent
++    }
++    return false
++  }
++
+   override fun onAttachedToWindow() {
+     super.onAttachedToWindow()
+-    viewTreeObserver.addOnScrollChangedListener(this)
+-    viewTreeObserver.addOnGlobalLayoutListener(this)
++    // RecyclerView already recycles and detaches off-screen cells, so attaching global scroll
++    // and layout listeners on every icon inside a list wastes CPU on every scroll frame.
++    insideRecyclerView = hasRecyclerViewAncestor()
++    if (!insideRecyclerView) {
++      observingTree = true
++      viewTreeObserver.addOnScrollChangedListener(this)
++      viewTreeObserver.addOnGlobalLayoutListener(this)
++    }
+     updateVisibility()
+   }
+ 
+   override fun onDetachedFromWindow() {
+-    viewTreeObserver.removeOnScrollChangedListener(this)
+-    viewTreeObserver.removeOnGlobalLayoutListener(this)
++    if (observingTree) {
++      observingTree = false
++      viewTreeObserver.removeOnScrollChangedListener(this)
++      viewTreeObserver.removeOnGlobalLayoutListener(this)
++    }
++    insideRecyclerView = false
+     setVisible(false)
+     super.onDetachedFromWindow()
+   }
+@@ -102,10 +124,14 @@ internal class VisibleImageView(context: Context) :
+ 
+   private fun updateVisibility() {
+     val next =
+-      isAttachedToWindow &&
+-        isShown &&
+-        windowVisibility == VISIBLE &&
+-        getGlobalVisibleRect(visibleRect)
++      if (insideRecyclerView) {
++        isAttachedToWindow && isShown && windowVisibility == VISIBLE
++      } else {
++        isAttachedToWindow &&
++          isShown &&
++          windowVisibility == VISIBLE &&
++          getGlobalVisibleRect(visibleRect)
++      }
+     setVisible(next)
+   }
+ 
 diff --git a/src/NitroRendererHostConfig.ts b/src/NitroRendererHostConfig.ts
-index ee393e2..63a4d6a 100644
+index ee393e2daec04508793b637ac9888b9dccded975..63a4d6aab61a8e932a3c525bdbb3f525c02a935d 100644
 --- a/src/NitroRendererHostConfig.ts
 +++ b/src/NitroRendererHostConfig.ts
 @@ -39,7 +39,8 @@ export function createNitroRenderer(rootView: View) {
@@ -1422,7 +2761,7 @@ index ee393e2..63a4d6a 100644
 -  view.afterUpdate();
  });
 diff --git a/src/components/List/List.tsx b/src/components/List/List.tsx
-index 9bc7e81..14e56a8 100644
+index 9bc7e81f45086005f5f9b4debdb17df793918b17..14e56a8a817582d08530fea77266c52a65bf4175 100644
 --- a/src/components/List/List.tsx
 +++ b/src/components/List/List.tsx
 @@ -1,4 +1,4 @@
@@ -1570,7 +2909,7 @@ index 9bc7e81..14e56a8 100644
  
    return (
 diff --git a/src/index.ts b/src/index.ts
-index be53b87..f62069c 100644
+index be53b8700520428a48d654c5a24bdbf793bab661..f62069c589ae7d4352bf710a1ecde451c0ac3e0b 100644
 --- a/src/index.ts
 +++ b/src/index.ts
 @@ -29,6 +29,7 @@ export {

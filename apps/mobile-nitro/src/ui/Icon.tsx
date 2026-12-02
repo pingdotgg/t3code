@@ -1,6 +1,7 @@
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
 import { SymbolIconView } from "app-t3uikit";
 import { memo } from "react";
+import { Platform } from "nitro-ui-core";
 import {
   type ColorValue,
   Image,
@@ -12,6 +13,7 @@ import {
 import type { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { sourceControlMarks } from "../features/settings/sourceControlIcons/index.ts";
+import { androidSymbolIcons } from "./icons/androidSymbols.ts";
 import { fileIcons, glyphIcons } from "./icons/index.ts";
 
 interface NativeSymbolIconProps extends SharedViewProps {
@@ -137,7 +139,10 @@ function IconView(props: {
     );
   }
   const name = ALIASES[props.name] ?? props.name;
-  const customImage: ImageLoader | undefined = mark?.image ?? glyphIcons[name];
+  const customImage: ImageLoader | undefined =
+    mark?.image ??
+    glyphIcons[name] ??
+    (Platform.OS === "android" ? androidSymbolIcons[name] : undefined);
   if (customImage === undefined) {
     return (
       <NativeSymbolIcon

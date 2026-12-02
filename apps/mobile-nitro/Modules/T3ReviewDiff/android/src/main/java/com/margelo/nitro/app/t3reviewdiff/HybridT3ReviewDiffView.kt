@@ -55,6 +55,10 @@ private constructor(
 
   override fun setOnPullToRefresh(listener: Callback<() -> Unit>?) = Unit
 
+  override fun setOnVisibleRowRange(
+    listener: Callback<(firstRowIndex: Double, lastRowIndex: Double) -> Unit>?
+  ) = Unit
+
   override fun setOnDebug(listener: Callback<(message: String, error: String) -> Unit>?) = Unit
 
   init {

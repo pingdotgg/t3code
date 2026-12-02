@@ -14,6 +14,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
+import { Platform } from "nitro-ui-core";
 
 import type { NetworkPath } from "app-t3platform";
 
@@ -176,8 +177,13 @@ const layerCapabilities = Layer.succeedContext(
     Context.add(
       ClientCapabilities.ClientPresentation,
       ClientCapabilities.ClientPresentation.of({
-        // oxlint-disable-next-line t3code/no-untranslated-copy -- product name, stored by the server
-        metadata: { label: "T3 Code Nitro", deviceType: "mobile", os: "iOS", surface: "mobile" },
+        metadata: {
+          // oxlint-disable-next-line t3code/no-untranslated-copy -- product name, stored by the server
+          label: "T3 Code Nitro",
+          deviceType: "mobile",
+          os: Platform.OS === "android" ? "Android" : "iOS",
+          surface: "mobile",
+        },
       }),
     ),
     Context.add(

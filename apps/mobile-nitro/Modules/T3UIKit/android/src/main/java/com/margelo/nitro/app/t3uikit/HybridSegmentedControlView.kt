@@ -11,6 +11,7 @@ import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.margelo.nitro.core.Callback
+import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.renderer.AndroidHost
 import com.margelo.nitro.renderer.NativeView
 import com.margelo.nitro.renderer.ViewOperations
@@ -93,7 +94,7 @@ private constructor(
       if (selectedIndex != rounded) {
         selectedIndex = rounded
         updateSegmentStyles()
-        onSelectionChange?.invoke(rounded)
+        onSelectionChange?.callAndForget(rounded)
       }
     }
   }
