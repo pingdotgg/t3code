@@ -7255,9 +7255,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             headCommit,
           ],
           { fallbackErrorDetail: "git failed to move the branch onto the pull request head" },
-        ).pipe(
-          Effect.tapError(() => checkout(input.targetCommit, headCommit).pipe(Effect.ignore)),
-        );
+        ).pipe(Effect.tapError(() => checkout(input.targetCommit, headCommit).pipe(Effect.ignore)));
         yield* Effect.try({
           try: () => {
             NodeFS.renameSync(lockPath, indexPath);
