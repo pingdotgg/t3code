@@ -14,7 +14,8 @@ const UPPERCASE = /\p{Lu}/u;
 const DIGIT = /\p{N}/u;
 const LETTER = /\p{L}/u;
 const COMBINING_MARKS = /\p{M}/gu;
-const LATIN_COMBINING_ACCENTS = /(?<=\p{Script=Latin})[\u0300-\u036f]+/gu;
+// Accents with no composed form ("ẹ́", "е́") survive NFC; Indic and Thai vowel signs are not among them.
+const COMBINING_ACCENTS = /[\u0300-\u036f]/g;
 // Emoji and other symbols can be searched for, so they start words too.
 const SYMBOL = /\p{So}/u;
 const APOSTROPHE = /['’]/;
@@ -74,8 +75,8 @@ function foldInPlace(text: string): string {
     .toLowerCase();
 }
 
-function stripLatinCombiningAccents(word: string): string {
-  return word.replace(LATIN_COMBINING_ACCENTS, "");
+function stripCombiningAccents(word: string): string {
+  return word.replace(COMBINING_ACCENTS, "");
 }
 
 // Chinese and Japanese text has no spaces, so each ideograph or kana starts a word.
@@ -769,7 +770,7 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
   const { long, short, words, exact } = messageSearchTokens(query);
   const tokens = [...long, ...short].map((token) => ({
     token,
-    folded: stripLatinCombiningAccents(foldInPlace(token)),
+    folded: stripCombiningAccents(foldInPlace(token)),
     nonAscii: NON_ASCII.test(token),
     mustStartWord: Array.from(token).length < MESSAGE_WORD_START_LENGTH,
     // Too short to search, so it only narrows: grading by it would reorder
@@ -780,7 +781,7 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
   // Accents typed or left out still read as written together: "cafe open"
   // in "Café open".
   const foldedPhrase = wordsTogether(
-    words.map((word) => stripLatinCombiningAccents(foldInPlace(word))),
+    words.map((word) => stripCombiningAccents(foldInPlace(word))),
     exact,
   );
   const queryNonAscii = NON_ASCII.test(query);
@@ -885,7 +886,7 @@ export function findSearchTokenRanges(text: string, query: string): SearchRange[
   // An exact query lights up only where its words are written together.
   if (exact && words.length > 1) {
     const folded = words.map((word) => foldInPlace(word));
-    const bare = folded.map(stripLatinCombiningAccents);
+    const bare = folded.map(stripCombiningAccents);
     const searched = foldInPlace(text);
     const ranges: SearchRange[] = [];
     for (const phraseWords of bare.join(" ") === folded.join(" ") ? [folded] : [folded, bare]) {
@@ -906,7 +907,7 @@ export function findSearchTokenRanges(text: string, query: string): SearchRange[
   for (const token of long) {
     const short = Array.from(token).length < MESSAGE_WORD_START_LENGTH;
     const word = foldWords(token);
-    for (const key of [word, stripLatinCombiningAccents(word)]) {
+    for (const key of [word, stripCombiningAccents(word)]) {
       // Some tokens fold to nothing ("´´´"), which would match everywhere.
       if (key.length > 0) tokens.set(key, short && (tokens.get(key) ?? true));
     }

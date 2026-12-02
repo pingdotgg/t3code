@@ -801,8 +801,9 @@ describe("findSearchTokenRanges", () => {
     expect(findSearchTokenRanges("Open handlers.ts", ".ts")).toEqual([{ start: 13, end: 16 }]);
   });
 
-  it("highlights plain text for Latin query accents that survive NFC", () => {
+  it("highlights plain text for query accents that survive NFC", () => {
     expect(findSearchTokenRanges("try eko sale", "ẹ\u0301ko")).toEqual([{ start: 4, end: 7 }]);
+    expect(findSearchTokenRanges("скажи привет", "приве\u0301т")).toEqual([{ start: 6, end: 12 }]);
     expect(findSearchTokenRanges("try eko sale", '"ẹ\u0301ko sale"')).toEqual([
       { start: 4, end: 12 },
     ]);
@@ -1023,8 +1024,9 @@ describe("scoreMessageMatch", () => {
     expect(scoreMessageMatch("बत करो", "बात करो")).toBeNull();
   });
 
-  it("matches plain text for Latin query accents that survive NFC", () => {
+  it("matches plain text for query accents that survive NFC", () => {
     expect(scoreMessageMatch("try eko sale", "ẹ\u0301ko")).toEqual({ quality: 1, offset: 4 });
+    expect(scoreMessageMatch("скажи привет", "приве\u0301т")).toEqual({ quality: 1, offset: 6 });
     expect(scoreMessageMatch("try eko sale", '"ẹ\u0301ko sale"')).toEqual({
       quality: 1.25,
       offset: 4,
