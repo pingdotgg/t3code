@@ -115,6 +115,38 @@ once you approve.
 
 ## Codex
 
+### Use the T3CodeJP plugin
+
+Copy the environment's MCP URL from T3CodeJP. Use its loopback URL on the host,
+or a reachable HTTPS URL from another computer. With the T3CodeJP CLI installed,
+generate the plugin in a new directory:
+
+```sh
+t3 mcp codex-plugin --url 'https://<environment-address>/mcp' --output t3codejp-codex
+```
+
+On the computer running Codex, add that directory by its absolute path. If you
+generated it on another computer, copy the entire directory, including `.agents`
+and the hidden files under `t3codejp`.
+
+```sh
+codex plugin marketplace add "<absolute-path-to-t3codejp-codex>"
+codex plugin add t3codejp@t3codejp-local
+codex mcp login t3codejp
+```
+
+Approve the connection and choose its access level. Start a new Codex session and
+select **T3CodeJP** from the plugin mentions. Keep the generated directory while
+the marketplace is registered.
+
+The plugin points at one environment. To switch, run `codex mcp logout t3codejp`,
+`codex plugin remove t3codejp@t3codejp-local`, and
+`codex plugin marketplace remove t3codejp-local`. Generate a new directory with
+the new URL, then install and approve it. To revoke access on the old
+environment, remove the connection in **Settings → Sharing & access**.
+
+### Register the MCP server directly
+
 ```sh
 codex mcp add t3 --url https://<environment-address>/mcp
 codex mcp login t3
