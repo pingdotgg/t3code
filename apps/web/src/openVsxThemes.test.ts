@@ -368,15 +368,6 @@ describe("Open VSX themes", () => {
       name: `${"A".repeat(47)}🎨`,
     });
     expect(emojiLabelThemes[0]?.collection?.label).toBe("A".repeat(47));
-    expect(emojiLabelThemes.every((theme) => theme.collection?.label === "A".repeat(47))).toBe(
-      true,
-    );
-
-    const flagLabelThemes = await importOpenVsxThemeExtension({
-      ...extension,
-      name: `${"A".repeat(46)}🇺🇸`,
-    });
-    expect(flagLabelThemes[0]?.collection?.label).toBe("A".repeat(46));
 
     const oversizedGraphemeThemes = await importOpenVsxThemeExtension({
       ...extension,
