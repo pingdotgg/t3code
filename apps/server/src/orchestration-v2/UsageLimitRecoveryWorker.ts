@@ -108,6 +108,25 @@ function isWaitingForEarlyClearance(
   return !snoozed || limitOwnedSnooze;
 }
 
+function deliveryRequestToken(requestId: string | undefined): string {
+  if (requestId === undefined) return "legacy";
+  // Rotating requestId after suppression stores the prior commandId; hash rotated IDs into a
+  // bounded generation token so repeated clear-to-exhausted cycles cannot grow IDs without bound.
+  if (!requestId.startsWith("limit-resume-early:") && !requestId.startsWith("limit-resume:")) {
+    return requestId;
+  }
+  const genMatch = /:g(\d+)-[0-9a-f]{16}$/.exec(requestId);
+  const nextGen = genMatch ? Number(genMatch[1]) + 1 : 1;
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < requestId.length; i++) {
+    const code = requestId.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ code, 0x85ebca6b) >>> 0;
+  }
+  return `g${nextGen}-${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
+}
+
 export function limitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
   autoResume: boolean,
@@ -171,7 +190,7 @@ export function limitRecoveryCommand(
   } else if (snoozed) {
     return null;
   }
-  const deliveryIdentity = `${identity}:${recovery.requestId ?? "legacy"}`;
+  const deliveryIdentity = `${identity}:${deliveryRequestToken(recovery.requestId)}`;
   // Early continuations use a separate command/message identity so an early rejection before run start
   // cannot leave a rejected receipt that blocks the scheduled reset-time delivery.
   const deliveryPrefix = usageLimitClearedAt === undefined ? "limit-resume" : "limit-resume-early";
@@ -292,12 +311,11 @@ const makeSweep = Effect.gen(function* () {
         ),
       );
     }
-    // A sweep that acted, or failed to, re-checks on the next tick.
-    if (acted) return;
-
     let nextRefreshAt = Infinity;
     if (waitingEarly.length === 0) {
-      yield* Ref.set(lastRefreshByTargetRef, new Map());
+      if (!acted) {
+        yield* Ref.set(lastRefreshByTargetRef, new Map());
+      }
     } else {
       const { providers: currentProviders, usageLimitSources: currentSources = [] } =
         clearance ?? (yield* readClearance());
@@ -379,6 +397,9 @@ const makeSweep = Effect.gen(function* () {
         }
       }
     }
+
+    // A sweep that acted, or failed to, re-checks on the next tick without starving waiting refreshes.
+    if (acted) return;
 
     const wakeAt = yield* projections.getLimitRecoveryWakeAt(now);
     yield* due.record(readVersion, Math.min(wakeAt ?? Infinity, nextRefreshAt), nowMs);

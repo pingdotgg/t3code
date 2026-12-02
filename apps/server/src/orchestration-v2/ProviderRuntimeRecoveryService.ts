@@ -652,6 +652,12 @@ export const make = Effect.gen(function* () {
           );
         }
         const { waitForReset: _waitForReset, ...restRecovery } = limitRecovery;
+        // Preserve waitForReset when targetRunId stays on the same retry run; clear it only
+        // when moving recovery back to the parent of an unsent early retry.
+        const baseRecovery =
+          cancelledEarly?.usageLimitContinuationOfRunId !== undefined
+            ? restRecovery
+            : limitRecovery;
         events.push({
           id: yield* allocateEventId(),
           type: "thread.metadata-updated",
@@ -661,19 +667,17 @@ export const make = Effect.gen(function* () {
             ...projection.thread,
             limitRecovery: capped
               ? {
-                  ...restRecovery,
+                  ...baseRecovery,
                   runId: targetRunId,
                   autoResume: false,
                   snooze: false,
                   requestId: commandId,
                 }
-              : cancelledEarly?.usageLimitContinuationOfRunId !== undefined
-                ? {
-                    ...restRecovery,
-                    runId: targetRunId,
-                    requestId: commandId,
-                  }
-                : { ...limitRecovery, requestId: commandId },
+              : {
+                  ...baseRecovery,
+                  runId: targetRunId,
+                  requestId: commandId,
+                },
             updatedAt: now,
           },
         });

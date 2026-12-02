@@ -571,6 +571,7 @@ it.effect.each([
   "running-resume",
   "running-resume-early",
   "running-resume-early-capped",
+  "running-resume-wait-capped",
 ] as const)("recovers $0 work after restart", (scenario) => {
   const status = scenario.startsWith("starting")
     ? "starting"
@@ -613,12 +614,13 @@ it.effect.each([
           : null,
       lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
       forkedFrom: null,
-      ...(scenario === "running-resume"
+      ...(scenario === "running-resume" || scenario === "running-resume-wait-capped"
         ? {
             limitRecovery: {
               runId: RunId.make("run_queued_restart_limited"),
               resetAt: "2026-11-01T19:34:00.000Z",
               autoResume: true,
+              ...(scenario === "running-resume-wait-capped" ? { waitForReset: true } : {}),
             },
           }
         : scenario === "running-resume-early" || scenario === "running-resume-early-capped"
@@ -771,7 +773,8 @@ it.effect.each([
             ),
           getThreadRecords: () =>
             Effect.succeed(
-              (scenario === "running-resume-early-capped"
+              (scenario === "running-resume-early-capped" ||
+              scenario === "running-resume-wait-capped"
                 ? {
                     ...projection,
                     runs: [
@@ -870,8 +873,11 @@ it.effect.each([
         rearmed?.type === "thread.metadata-updated" ? rearmed.payload.limitRecovery : null;
       assert.equal(recovery?.requestId, command.commandId);
       assert.equal(recovery?.runId, RunId.make("run_queued_restart_limited"));
-      assert.isUndefined(recovery?.waitForReset);
-      assert.equal(recovery?.autoResume, scenario !== "running-resume-early-capped");
+      assert.equal(
+        recovery?.waitForReset,
+        scenario === "running-resume-wait-capped" ? true : undefined,
+      );
+      assert.equal(recovery?.autoResume, !scenario.endsWith("-capped"));
     }
   }).pipe(Effect.provide(layer));
 });

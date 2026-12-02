@@ -284,7 +284,7 @@ it.effect(
         }),
       ]);
       const dispatched: Array<OrchestrationV2Command> = [];
-      const checked = yield* Queue.unbounded<void>();
+      const swept = yield* Queue.unbounded<void>();
       const waitingCandidate: ProjectionStore.ProjectionLimitRecoveryCandidate = {
         id: ThreadId.make("thread:superseded"),
         providerInstanceId: ProviderInstanceId.make("codex"),
@@ -324,11 +324,10 @@ it.effect(
                       ],
                     },
                   }),
-                ]).pipe(
-                  Effect.tap(() => Queue.offer(checked, undefined)),
-                  Effect.as([waitingCandidate]),
-                ),
-              getLimitRecoveryWakeAt: () => Effect.succeed(Date.parse(resetIso)),
+                ]).pipe(Effect.as([waitingCandidate])),
+              // Runs only after the sweep finishes evaluating candidates without dispatching.
+              getLimitRecoveryWakeAt: () =>
+                Queue.offer(swept, undefined).pipe(Effect.as(Date.parse(resetIso))),
             }),
             Layer.mock(ThreadManagement.ThreadManagementService)({
               dispatch: (command) =>
@@ -359,10 +358,111 @@ it.effect(
       );
 
       yield* Effect.gen(function* () {
-        yield* Queue.take(checked);
+        yield* Queue.take(swept);
         assert.isEmpty(dispatched);
       }).pipe(Effect.provide(layer));
     }),
+);
+
+it.effect("still refreshes waiting targets when another candidate's dispatch fails", () =>
+  Effect.gen(function* () {
+    const startIso = "2026-07-01T09:00:00.000Z";
+    const startMs = Date.parse(startIso);
+    const resetIso = "2026-07-01T12:00:00.000Z";
+    yield* TestClock.setTime(startMs);
+
+    const codexId = ProviderInstanceId.make("codex");
+    const claudeId = ProviderInstanceId.make("claudeAgent");
+    const refreshed = yield* Queue.unbounded<string>();
+    const failingCandidate: ProjectionStore.ProjectionLimitRecoveryCandidate = {
+      id: ThreadId.make("thread:failing"),
+      providerInstanceId: codexId,
+      modelSelection: { instanceId: codexId, model: "gpt-6.2-sol" },
+      status: "failed",
+      lastErrorClass: "usage_limit",
+      usageLimitResetAt: startIso,
+      latestRunId: RunId.make("run:failing"),
+      latestRunCompletedAt: DateTime.makeUnsafe(startMs - 60_000),
+      updatedAt: DateTime.makeUnsafe(startMs - 60_000),
+      archivedAt: null,
+      settledOverride: null,
+      pendingRuntimeRequest: null,
+      limitRecovery: {
+        runId: RunId.make("run:failing"),
+        resetAt: startIso,
+        autoResume: true,
+        snooze: false,
+        requestId: CommandId.make("arm:failing"),
+      },
+      snoozedUntil: null,
+    };
+    const waitingCandidate: ProjectionStore.ProjectionLimitRecoveryCandidate = {
+      ...failingCandidate,
+      id: ThreadId.make("thread:waiting"),
+      providerInstanceId: claudeId,
+      modelSelection: { instanceId: claudeId, model: "claude-sonnet-5-5" },
+      usageLimitResetAt: resetIso,
+      latestRunId: RunId.make("run:waiting"),
+      limitRecovery: {
+        runId: RunId.make("run:waiting"),
+        resetAt: resetIso,
+        autoResume: true,
+        snooze: false,
+        requestId: CommandId.make("arm:waiting"),
+      },
+    };
+    const layer = UsageLimitRecoveryWorker.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Scheduler.layer,
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getLimitRecoveryCandidates: () => Effect.succeed([failingCandidate, waitingCandidate]),
+            getLimitRecoveryWakeAt: () => Effect.succeed(Date.parse(resetIso)),
+          }),
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            dispatch: () => Effect.fail("persistent dispatch failure" as never),
+          }),
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            streamDomainEvents: Stream.never,
+          }),
+          ServerSettings.layerTest({
+            autoResumeLimitedThreads: true,
+            snoozeLimitedThreads: false,
+          }),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Effect.succeed([
+              makeProvider({
+                instanceId: claudeId,
+                driver: ProviderDriverKind.make("claudeAgent"),
+                checkedAt: startIso,
+                usageLimits: {
+                  checkedAt: startIso,
+                  windows: [
+                    { id: "five_hour", kind: "session", label: "Session", usedPercent: 100 },
+                  ],
+                },
+              }),
+            ]),
+            streamChanges: Stream.never,
+            refreshUsageLimits: (instanceId) =>
+              Queue.offer(refreshed, instanceId ?? "all").pipe(Effect.asVoid),
+          }),
+          Layer.mock(UsageLimitSources.UsageLimitSources)({
+            current: Effect.succeed([]),
+            streamChanges: Stream.never,
+          }),
+          Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+            shouldRunHostWork: Effect.succeed(true),
+          }),
+        ),
+      ),
+    );
+
+    yield* Effect.gen(function* () {
+      yield* TestClock.adjust("5 minutes");
+      assert.equal(yield* Queue.take(refreshed), "claudeAgent");
+    }).pipe(Effect.provide(layer));
+  }),
 );
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -992,5 +1092,189 @@ describe("limitRecoveryCommand early allowance restoration", () => {
     assert.isTrue(atResetCmd.commandId.startsWith("limit-resume:"));
     assert.isFalse(atResetCmd.commandId.startsWith("limit-resume-early:"));
     assert.notEqual(earlyCmd.commandId, atResetCmd.commandId);
+  });
+
+  it("reconciles duplicate hub account readings by latest timestamp and keeps rotated retry IDs bounded", () => {
+    const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
+    const thread = armedThread({
+      providerInstanceId: claudeInstanceId,
+      modelSelection: { instanceId: claudeInstanceId, model: "gpt-6.2-sol" },
+    });
+    const hubProvider = makeProvider({
+      instanceId: claudeInstanceId,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      auth: { status: "authenticated", endpoint: "https://hub.example" },
+      usageLimits: undefined,
+    });
+    const olderClearAt = DateTime.formatIso(DateTime.makeUnsafe(nowMs - 20_000));
+    const newerExhaustedAt = DateTime.formatIso(DateTime.makeUnsafe(nowMs - 5_000));
+    const conflictingSources: UsageLimitClearanceContext = {
+      providers: [hubProvider],
+      usageLimitSources: [
+        {
+          id: UsageLimitSourceId.make("hub-1"),
+          kind: "cliproxy",
+          label: "Hub 1",
+          origin: "https://hub.example",
+          checkedAt: olderClearAt,
+          accounts: [
+            {
+              id: "acct-a",
+              driver: ProviderDriverKind.make("codex"),
+              models: ["gpt-6.2-sol"],
+              usageLimits: {
+                checkedAt: olderClearAt,
+                windows: [{ id: "primary", kind: "session", label: "Session", usedPercent: 0 }],
+              },
+            },
+          ],
+        },
+        {
+          id: UsageLimitSourceId.make("hub-2"),
+          kind: "cliproxy",
+          label: "Hub 2",
+          origin: "https://hub.example",
+          checkedAt: newerExhaustedAt,
+          accounts: [
+            {
+              id: "acct-a",
+              driver: ProviderDriverKind.make("codex"),
+              models: ["gpt-6.2-sol"],
+              usageLimits: {
+                checkedAt: newerExhaustedAt,
+                windows: [{ id: "primary", kind: "session", label: "Session", usedPercent: 100 }],
+              },
+            },
+          ],
+        },
+      ],
+    };
+    assert.isNull(limitRecoveryCommand(thread, true, nowMs, false, conflictingSources));
+
+    // A newer reading that removes the requested model also supersedes an older routed reading,
+    // including for same-driver accounts where hubRoutes would otherwise fall back to the driver.
+    const codexHubProvider = makeProvider({
+      auth: { status: "authenticated", endpoint: "https://hub.example" },
+      usageLimits: undefined,
+    });
+    const codexHubThread = armedThread({
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.2-sol" },
+    });
+    const removedModelSources: UsageLimitClearanceContext = {
+      providers: [hubProvider, codexHubProvider],
+      usageLimitSources: [
+        conflictingSources.usageLimitSources![0]!,
+        {
+          id: UsageLimitSourceId.make("hub-2"),
+          kind: "cliproxy",
+          label: "Hub 2",
+          origin: "https://hub.example",
+          checkedAt: newerExhaustedAt,
+          accounts: [
+            {
+              id: "acct-a",
+              driver: ProviderDriverKind.make("codex"),
+              models: ["other-model"],
+              usageLimits: {
+                checkedAt: newerExhaustedAt,
+                windows: [{ id: "primary", kind: "session", label: "Session", usedPercent: 0 }],
+              },
+            },
+          ],
+        },
+      ],
+    };
+    assert.isNull(limitRecoveryCommand(thread, true, nowMs, false, removedModelSources));
+    assert.isNull(limitRecoveryCommand(codexHubThread, true, nowMs, false, removedModelSources));
+
+    // Equal-timestamp conflicting readings for a suffixed model stay blocked regardless of order.
+    const suffixedThread = armedThread({
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-6.2-sol(high)",
+      },
+    });
+    const tiedSourceA: UsageLimitSourceSnapshot = {
+      id: UsageLimitSourceId.make("hub-tie-a"),
+      kind: "cliproxy",
+      label: "Hub Tie A",
+      origin: "https://hub.example",
+      checkedAt: newerExhaustedAt,
+      accounts: [
+        {
+          id: "acct-a",
+          driver: ProviderDriverKind.make("codex"),
+          models: ["gpt-6.2-sol"],
+          usageLimits: {
+            checkedAt: newerExhaustedAt,
+            windows: [{ id: "primary", kind: "session", label: "Session", usedPercent: 0 }],
+          },
+        },
+      ],
+    };
+    const tiedSourceB: UsageLimitSourceSnapshot = {
+      ...tiedSourceA,
+      id: UsageLimitSourceId.make("hub-tie-b"),
+      label: "Hub Tie B",
+      accounts: [{ ...tiedSourceA.accounts[0]!, models: ["other-model"] }],
+    };
+    assert.isNull(
+      limitRecoveryCommand(suffixedThread, true, nowMs, false, {
+        providers: [codexHubProvider],
+        usageLimitSources: [tiedSourceA, tiedSourceB],
+      }),
+    );
+    assert.isNull(
+      limitRecoveryCommand(suffixedThread, true, nowMs, false, {
+        providers: [codexHubProvider],
+        usageLimitSources: [tiedSourceB, tiedSourceA],
+      }),
+    );
+
+    // Another routed account whose latest reading is clear still resumes early.
+    const withClearedPeer: UsageLimitClearanceContext = {
+      providers: [hubProvider],
+      usageLimitSources: [
+        ...conflictingSources.usageLimitSources!,
+        {
+          id: UsageLimitSourceId.make("hub-3"),
+          kind: "cliproxy",
+          label: "Hub 3",
+          origin: "https://hub.example",
+          checkedAt: olderClearAt,
+          accounts: [
+            {
+              id: "acct-b",
+              driver: ProviderDriverKind.make("codex"),
+              models: ["gpt-6.2-sol"],
+              usageLimits: {
+                checkedAt: olderClearAt,
+                windows: [{ id: "primary", kind: "session", label: "Session", usedPercent: 0 }],
+              },
+            },
+          ],
+        },
+      ],
+    };
+    let current = thread;
+    const seenIds = new Set<string>();
+    const lengths: Array<number> = [];
+    for (let i = 0; i < 6; i++) {
+      const cmd = limitRecoveryCommand(current, true, nowMs, false, withClearedPeer);
+      assert(cmd?.type === "message.dispatch");
+      assert.isFalse(seenIds.has(cmd.commandId));
+      seenIds.add(cmd.commandId);
+      lengths.push(cmd.commandId.length);
+      current = armedThread({
+        providerInstanceId: claudeInstanceId,
+        modelSelection: { instanceId: claudeInstanceId, model: "gpt-6.2-sol" },
+        limitRecovery: {
+          ...current.limitRecovery!,
+          requestId: cmd.commandId,
+        },
+      });
+    }
+    // Rotated generations keep a fixed bounded length instead of nesting identity prefixes.
+    assert.equal(lengths[1], lengths[5]);
   });
 });

@@ -15917,6 +15917,7 @@ it.effect(
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const events = yield* EventSink.EventSinkV2;
+        const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
         const threadId = ThreadId.make("early-recovery:lock-revalidation");
         const projectId = ProjectId.make("early-recovery:project:lock-revalidation");
         const start = yield* DateTime.now;
@@ -16016,21 +16017,60 @@ it.effect(
         );
         assert(earlyCmd?.type === "message.dispatch");
 
-        // Usage turns exhausted before the dispatch acquires the thread lock.
-        const exhaustedAt = DateTime.formatIso(DateTime.add(start, { seconds: 15 }));
-        yield* Ref.set(providerRef, [
-          {
-            ...clearSnapshot[0]!,
-            checkedAt: exhaustedAt,
-            usageLimits: {
+        // Hold the thread lock so earlyCmd is blocked waiting for the lock while usage is still
+        // clear, then flip usage to exhausted before releasing the lock.
+        const lockHeld = yield* Deferred.make<void>();
+        const releaseLock = yield* Deferred.make<void>();
+        const dispatchWaitingForLock = yield* Deferred.make<void>();
+        const rawWithLock = executor.withLock;
+        const holderFiber = yield* rawWithLock(
+          threadId,
+          Deferred.succeed(lockHeld, undefined).pipe(Effect.andThen(Deferred.await(releaseLock))),
+        ).pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(lockHeld);
+        const observeLock: ThreadCommandExecutor.ThreadCommandExecutor["Service"]["withLock"] = (
+          key,
+          effect,
+        ) =>
+          key === threadId
+            ? Deferred.succeed(dispatchWaitingForLock, undefined).pipe(
+                Effect.andThen(rawWithLock(key, effect)),
+              )
+            : rawWithLock(key, effect);
+        const lockSpy = vi.spyOn(executor, "withLock").mockImplementation(observeLock);
+        yield* Effect.gen(function* () {
+          const dispatchFiber = yield* orchestrator
+            .dispatch(earlyCmd)
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Effect.raceFirst(
+            Deferred.await(dispatchWaitingForLock),
+            Fiber.join(dispatchFiber).pipe(
+              Effect.andThen(Effect.die("Early dispatch completed without waiting on thread lock")),
+            ),
+          );
+          const exhaustedAt = DateTime.formatIso(DateTime.add(start, { seconds: 15 }));
+          yield* Ref.set(providerRef, [
+            {
+              ...clearSnapshot[0]!,
               checkedAt: exhaustedAt,
-              windows: [
-                { id: "primary", kind: "session" as const, label: "Session", usedPercent: 100 },
-              ],
+              usageLimits: {
+                checkedAt: exhaustedAt,
+                windows: [
+                  { id: "primary", kind: "session" as const, label: "Session", usedPercent: 100 },
+                ],
+              },
             },
-          },
-        ]);
-        yield* orchestrator.dispatch(earlyCmd);
+          ]);
+          yield* Deferred.succeed(releaseLock, undefined);
+          yield* Fiber.join(holderFiber);
+          yield* Fiber.join(dispatchFiber);
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              lockSpy.mockRestore();
+            }),
+          ),
+        );
         assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 1);
         const suppressedShell = (yield* orchestrator.getShellSnapshot()).threads.find(
           (thread) => thread.id === threadId,

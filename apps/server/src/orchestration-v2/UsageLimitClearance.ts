@@ -77,14 +77,44 @@ export function findClearedUsageAt(
     );
     if (hubSources.length > 0) {
       const routes = hubRoutes(hubSources, provider.driver, model);
+      // Reconcile duplicate readings for the same account across multiple hub sources before
+      // evaluating clearance; on an equal-timestamp tie, require every tied reading to agree.
+      const latestByAccount = new Map<
+        string,
+        {
+          readonly checkedMs: number;
+          readonly entries: Array<UsageLimitSourceSnapshot["accounts"][number]>;
+        }
+      >();
+      for (const account of hubSources.flatMap((source) => source.accounts)) {
+        const key = `${account.driver}:${account.id}`;
+        const parsed = Date.parse(account.usageLimits.checkedAt);
+        const checkedMs = Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY;
+        const existing = latestByAccount.get(key);
+        if (existing === undefined || checkedMs > existing.checkedMs) {
+          latestByAccount.set(key, { checkedMs, entries: [account] });
+        } else if (checkedMs === existing.checkedMs) {
+          existing.entries.push(account);
+        }
+      }
       let freshest: string | null = null;
-      for (const account of hubSources.flatMap((source) => source.accounts).filter(routes)) {
-        const clearedAt = clearedReadingAt(account.driver, account.usageLimits, model, failedAtMs);
+      for (const { entries } of latestByAccount.values()) {
+        let accountClearedAt: string | null = null;
+        for (const account of entries) {
+          const clearedAt = routes(account)
+            ? clearedReadingAt(account.driver, account.usageLimits, model, failedAtMs)
+            : null;
+          if (clearedAt === null) {
+            accountClearedAt = null;
+            break;
+          }
+          accountClearedAt = clearedAt;
+        }
         if (
-          clearedAt !== null &&
-          (freshest === null || Date.parse(clearedAt) > Date.parse(freshest))
+          accountClearedAt !== null &&
+          (freshest === null || Date.parse(accountClearedAt) > Date.parse(freshest))
         ) {
-          freshest = clearedAt;
+          freshest = accountClearedAt;
         }
       }
       return freshest;
