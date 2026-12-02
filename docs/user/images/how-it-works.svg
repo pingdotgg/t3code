@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="440" viewBox="0 0 960 440" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="410" viewBox="0 0 960 410" role="img" aria-labelledby="title desc">
   <title id="title">How T3 Code fits together</title>
   <desc id="desc">Desktop, web, and phone clients connect to a T3 Code server on your host machine over the same machine, your network, Tailscale, SSH, or T3 Connect. The server drives the coding agents installed on the host, which talk directly to your provider.</desc>
   <defs>
@@ -18,7 +18,7 @@
     .card { fill: #111113; stroke: rgba(255,255,255,0.14); }
     .host { fill: #0c0b14; stroke: #8b7bff; stroke-opacity: 0.55; }
   </style>
-  <rect width="960" height="440" rx="16" fill="#000"/>
+  <rect width="960" height="410" rx="16" fill="#000"/>
 
   <!-- Clients -->
   <text x="40" y="52" class="eyebrow">CLIENTS</text>
@@ -51,10 +51,8 @@
   <path d="M248 106 C 310 106, 310 126, 372 126" fill="none" stroke="#8b7bff" stroke-width="1.6" marker-end="url(#arrow)"/>
   <path d="M248 196 C 310 196, 310 126, 372 126" fill="none" stroke="#8b7bff" stroke-width="1.6" marker-end="url(#arrow)"/>
   <path d="M248 286 C 310 286, 310 126, 372 126" fill="none" stroke="#8b7bff" stroke-width="1.6" marker-end="url(#arrow)"/>
-  <text x="300" y="338" class="note" text-anchor="middle">Same machine,</text>
-  <text x="300" y="356" class="note" text-anchor="middle">LAN, Tailscale,</text>
-  <text x="300" y="374" class="note" text-anchor="middle">SSH, or</text>
-  <text x="300" y="392" class="note" text-anchor="middle">T3 Connect</text>
+  <text x="40" y="352" class="note">Over the same machine, LAN,</text>
+  <text x="40" y="370" class="note">Tailscale, SSH, or T3 Connect</text>
 
   <!-- Provider -->
   <text x="760" y="52" class="eyebrow">PROVIDER</text>
@@ -67,5 +65,4 @@
   <text x="760" y="316" class="note">prompts never pass</text>
   <text x="760" y="334" class="note">through T3 Code.</text>
 
-  <text x="40" y="414" class="note">Agents run on the host. Close every client and they keep working; if the host sleeps, they pause.</text>
 </svg>
