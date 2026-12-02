@@ -60,6 +60,7 @@ const ODF_DRAW_NS = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
 const ODF_DRAW_OOO_NS = "http://openoffice.org/2010/draw";
 const ODF_STYLE_NS = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
 const ODF_TEXT_NS = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
+const ODF_OFF_SCREEN_DISPLAY = /^[\t\n\r ]*(?:none|printer)[\t\n\r ]*$/u;
 const XML_SCHEMA_TRUE = /^[\t\n\r ]*(?:true|1)[\t\n\r ]*$/u;
 type TextPart =
   | string
@@ -322,6 +323,7 @@ function xml(
   extension: string,
   wordStyles?: WordStyleRunHidden | "definitions",
   odfTextStyles?: OdfTextStyles,
+  odfHiddenLayers?: Set<string>,
 ): XmlNode {
   const odf = [".odt", ".ods", ".odp"].includes(extension);
   const xlsx = extension === ".xlsx";
@@ -416,6 +418,15 @@ function xml(
         const display = odfAttribute(tag.attributes, "display", stack)?.trim();
         if (display === "none" || display === "true") parent.odfStyleHidden = display === "none";
       }
+    }
+    if (
+      odfHiddenLayers &&
+      node.name === "layer" &&
+      namespaceOf(tag.name, stack) === ODF_DRAW_NS &&
+      ODF_OFF_SCREEN_DISPLAY.test(odfAttribute(tag.attributes, "display", stack, ODF_DRAW_NS) ?? "")
+    ) {
+      const layer = odfAttribute(tag.attributes, "name", stack, ODF_DRAW_NS);
+      if (layer) odfHiddenLayers.add(layer);
     }
     if (odf && node.name === "text-box" && namespaceOf(tag.name, stack) === ODF_DRAW_NS)
       node.odfInlineParagraphs = true;
@@ -610,9 +621,12 @@ function xml(
       (odf && node.name === "annotation" && parent.name !== "semantics") ||
       // LibreOffice saves objects hidden on screen, such as hidden PowerPoint objects, this way.
       (odf &&
-        /^[\t\n\r ]*none[\t\n\r ]*$/u.test(
+        ODF_OFF_SCREEN_DISPLAY.test(
           odfAttribute(tag.attributes, "display", [...stack, node], ODF_DRAW_OOO_NS) ?? "",
         )) ||
+      odfHiddenLayers?.has(
+        odfAttribute(tag.attributes, "layer", [...stack, node], ODF_DRAW_NS) ?? "",
+      ) ||
       (isOdfHiddenText && isHiddenOdfField(tag.attributes, [...stack, node])) ||
       (extension === ".odt" &&
         node.name === "section" &&
@@ -989,6 +1003,16 @@ function wordStyleVisibility(styles: XmlNode): WordStyleRunHidden | undefined {
   };
 }
 
+function hasXhtmlHeadingText(node: XmlNode): boolean {
+  const visible = /[^\s\p{Cc}\p{Default_Ignorable_Code_Point}]/u;
+  return text(node).some((part) => {
+    if (typeof part === "string") return visible.test(part);
+    return (
+      typeof part === "object" && "imageDescription" in part && visible.test(part.imageDescription)
+    );
+  });
+}
+
 function* paragraphs(node: XmlNode): Generator<TextPart, void> {
   if (HIDDEN.has(node.name)) return;
   if (node.imageDescription !== undefined) {
@@ -1007,15 +1031,17 @@ function* paragraphs(node: XmlNode): Generator<TextPart, void> {
     } else if (["p", "h"].includes(child.name) || /^h[1-6]$/.test(child.name)) {
       yield THEMATIC_BREAK;
       const style = all(child, "pStyle", ["pPrChange", "txbxContent"]).next().value;
+      const xhtmlHeading = /^h[1-6]$/.test(child.name);
       const level =
         child.name === "h"
           ? Number(child.attrs["outline-level"]) || 1
-          : /^h[1-6]$/.test(child.name)
+          : xhtmlHeading
             ? Number(child.name[1])
             : (child.wordOutlineHeadingLevel ??
               style?.wordOutlineHeadingLevel ??
               (Number(style?.attrs.val?.match(/^Heading([1-6])$/i)?.[1]) || 0));
-      if (level) yield `${"#".repeat(Math.min(6, level))} `;
+      if (level && (!xhtmlHeading || hasXhtmlHeadingText(child)))
+        yield `${"#".repeat(Math.min(6, level))} `;
       yield* text(child);
       yield "\n";
     } else if (
@@ -1767,11 +1793,12 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       name: string,
       wordStyles?: WordStyleRunHidden | "definitions",
       odfTextStyles?: OdfTextStyles,
+      odfHiddenLayers?: Set<string>,
     ): XmlNode => {
       try {
         const data = files.get(part(name));
         if (!data) throw new Error("Missing document part");
-        return xml(data, extension, wordStyles, odfTextStyles);
+        return xml(data, extension, wordStyles, odfTextStyles, odfHiddenLayers);
       } catch (error) {
         if (error instanceof Truncation) throw error;
         skip(name);
@@ -1879,7 +1906,17 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           }
         }
       }
-      const content = read("content.xml", undefined, odfTextStyles);
+      // Layers are declared in styles.xml and referenced by draw:layer on each object.
+      const odfHiddenLayers = extension === ".odp" ? new Set<string>() : undefined;
+      const layerStyles = odfHiddenLayers && files.get(part("styles.xml"));
+      if (odfHiddenLayers && layerStyles !== undefined) {
+        try {
+          xml(layerStyles, extension, undefined, undefined, odfHiddenLayers);
+        } catch {
+          odfHiddenLayers.clear();
+        }
+      }
+      const content = read("content.xml", undefined, odfTextStyles, odfHiddenLayers);
       if (extension === ".odt")
         yield* paragraphs(
           children(children(content)[0]).find((child) => child.name === "body") ?? content,
@@ -2052,11 +2089,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           )
             continue;
           const notesPage = withoutNotesPagePlaceholders(
-            read(
-              target.startsWith("/")
-                ? target.slice(1)
-                : NodePath.posix.join(NodePath.posix.dirname(name), target),
-            ),
+            read(NodePath.posix.resolve(`/${NodePath.posix.dirname(name)}`, target).slice(1)),
           );
           if (!hasCellText(notesPage)) continue;
           yield "Notes:\n";
@@ -2116,6 +2149,14 @@ function endsMidLine(text: string) {
   return index < 0 ? undefined : text[index] !== "\n";
 }
 
+// Straight quotes and guillemets are left out: depending on the language they also close.
+const DESCRIPTION_QUOTE_PAIRS = new Map([
+  ["„", "“"],
+  ["“", "”"],
+  ["‚", "‘"],
+  ["‘", "’"],
+]);
+
 export async function extractDocumentText(path: string, extension: string): Promise<string> {
   let result = "";
   let remaining = MAX_OUTPUT;
@@ -2126,6 +2167,8 @@ export async function extractDocumentText(path: string, extension: string): Prom
   let pendingThematicBreak: string | undefined;
   let rtfNote: string | undefined;
   let endsAtDescriptionBoundary = false;
+  const quoteClosers: string[] = [];
+  let previousCharacter = "";
   // EPUB alt text can represent an inline glyph, such as the dollar sign in a price.
   const descriptionBoundaryEnd =
     extension === ".epub"
@@ -2156,6 +2199,8 @@ export async function extractDocumentText(path: string, extension: string): Prom
         if (cellDepth++ === 0) {
           started = false;
           space = false;
+          quoteClosers.length = 0;
+          previousCharacter = "";
         } else if (started) space = true;
         continue;
       }
@@ -2231,10 +2276,16 @@ export async function extractDocumentText(path: string, extension: string): Prom
       if (
         (isImageDescription || afterImageDescription) &&
         endsAtDescriptionBoundary &&
-        !(cellDepth > 0 && started && space) &&
-        /^\u00ad*[\p{L}\p{M}\p{N}_]/u.test(raw)
-      )
-        raw = " " + raw;
+        !(cellDepth > 0 && started && space)
+      ) {
+        const start = /^\u00ad*(\S)/u.exec(raw)?.[1];
+        if (
+          start !== undefined &&
+          (isImageDescription || start !== quoteClosers.at(-1)) &&
+          (/[\p{L}\p{M}\p{N}_\p{Ps}]/u.test(start) || DESCRIPTION_QUOTE_PAIRS.has(start))
+        )
+          raw = " " + raw;
+      }
       if (rtfNote === "" && /\S/u.test(raw.replaceAll("\0", ""))) result += takeRaw("[Note: ");
       let value = takeRaw(raw);
       if (cellDepth) {
@@ -2262,10 +2313,25 @@ export async function extractDocumentText(path: string, extension: string): Prom
         let end = value.length;
         while (value[end - 1] === "\u00ad") end--;
         if (end > 0) {
-          endsAtDescriptionBoundary = descriptionBoundaryEnd.test(
-            value.slice(Math.max(0, end - 3), end),
-          );
+          // Description quotes are independent of the surrounding prose.
+          const closers = isImageDescription ? [] : quoteClosers;
+          const precedingRun = isImageDescription ? "" : previousCharacter;
+          let endsWithOpeningQuote = false;
+          for (const match of value.matchAll(/[„“”‚‘’]/gu)) {
+            const mark = match[0];
+            if (mark === closers.at(-1)) closers.pop();
+            else {
+              const closer = DESCRIPTION_QUOTE_PAIRS.get(mark);
+              if (closer === undefined) continue;
+              closers.push(closer);
+              endsWithOpeningQuote = match.index === end - 1;
+            }
+          }
+          endsAtDescriptionBoundary =
+            !endsWithOpeningQuote &&
+            descriptionBoundaryEnd.test(precedingRun + value.slice(Math.max(0, end - 3), end));
           afterImageDescription = isImageDescription;
+          previousCharacter = value.charAt(end - 1);
         }
       }
       if (remaining === 0) throw new Truncation("Output budget");

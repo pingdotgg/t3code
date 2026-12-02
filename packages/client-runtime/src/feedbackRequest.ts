@@ -61,7 +61,10 @@ export function feedbackPreviewFields(
 ): ReadonlyArray<{ readonly label: string; readonly value: string }> {
   return [
     { label: resolve(msg("Kind")), value: resolve(KIND_LABELS[preview.kind]) },
-    { label: resolve(msg("About")), value: preview.subject },
+    {
+      label: resolve(msg("About", { $context: "feedback report field: its subject" })),
+      value: preview.subject,
+    },
     { label: resolve(msg("Expected")), value: preview.expected },
     { label: resolve(msg("Happened")), value: preview.actual },
     { label: resolve(msg("Did instead")), value: preview.workaround },
