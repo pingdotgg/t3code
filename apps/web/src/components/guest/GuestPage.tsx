@@ -632,7 +632,11 @@ function GuestComposer({
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     const pasted = Array.from(event.clipboardData.files);
     const hasImage = pasted.some((file) => file.type.startsWith("image/"));
-    if (pasted.length === 0 || (!hasImage && event.clipboardData.getData("text/plain") !== "")) {
+    const text = event.clipboardData.getData("text/plain");
+    // A file manager copy also puts the file names on the clipboard as text.
+    const names = new Set(pasted.map((file) => file.name));
+    const onlyNames = text.split(/\r?\n/).every((line) => line === "" || names.has(line));
+    if (pasted.length === 0 || (!hasImage && text !== "" && !onlyNames)) {
       return;
     }
     event.preventDefault();
