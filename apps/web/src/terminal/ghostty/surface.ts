@@ -379,12 +379,10 @@ function isTerminalPasteShortcut(
 ) {
   const keys = resolveEventKeys(event);
   if (keys.has("insert") && !isMacPlatform(platform)) {
-    return event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
+    return event.shiftKey && !event.ctrlKey && !event.metaKey;
   }
   if (!keys.has("v")) return false;
-  return isMacPlatform(platform)
-    ? event.metaKey && !event.ctrlKey
-    : event.ctrlKey && !event.metaKey && !event.altKey;
+  return isMacPlatform(platform) ? event.metaKey : event.ctrlKey && !event.metaKey && !event.altKey;
 }
 
 // X11/Wayland expects middle-click paste; macOS and Windows use it for autoscroll.
@@ -1374,9 +1372,10 @@ export class GhosttyTerminalSurface {
     const data = event.clipboardData?.getData("text/plain") ?? "";
     if (data.length === 0) return;
     const readText = this.pasteShortcutGesture?.readText;
+    // Native paste may normalize the clipboard's CRLF line endings to LF.
     if (
-      readText &&
-      (data === readText || data.replaceAll("\r\n", "\n") === readText.replaceAll("\r\n", "\n"))
+      readText !== undefined &&
+      data.replaceAll("\r\n", "\n") === readText.replaceAll("\r\n", "\n")
     ) {
       // The shortcut's clipboard read already sent this paste.
       this.pasteShortcutGesture = null;

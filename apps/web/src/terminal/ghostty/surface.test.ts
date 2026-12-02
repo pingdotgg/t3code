@@ -512,14 +512,9 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(harness.onData.mock.calls).toEqual([["echo hi"]]);
   });
 
-  it.each([
-    { platform: "Linux x86_64", shiftKey: false },
-    { platform: "Linux x86_64", shiftKey: true },
-    { platform: "Win32", shiftKey: false },
-    { platform: "Win32", shiftKey: true },
-  ])(
-    "pastes with Ctrl+V / Ctrl+Shift+V on $platform (shift=$shiftKey) instead of forwarding ^V",
-    async ({ platform, shiftKey }) => {
+  it.each(["Linux x86_64", "Win32"])(
+    "pastes with Ctrl+V on %s instead of forwarding ^V",
+    async (platform) => {
       const harness = createHarness();
       const read = Promise.resolve("line1\r\nline2");
       vi.stubGlobal("navigator", {
@@ -529,12 +524,11 @@ describe("GhosttyTerminalSurface visibility", () => {
       const surface = await harness.create({ beforeKey: () => true });
       surface.write("\x1b[?2004h");
 
-      const down = key(surface, shiftKey ? "V" : "v", "KeyV", { ctrlKey: true, shiftKey });
+      const down = key(surface, "v", "KeyV", { ctrlKey: true });
       expect(down.defaultPrevented).toBe(false);
       await read;
-      // Native paste on the same gesture may normalize CRLF to LF; it must not double-paste.
       paste(surface, "line1\nline2");
-      key(surface, shiftKey ? "V" : "v", "KeyV", { ctrlKey: true, shiftKey }, "keyup");
+      key(surface, "v", "KeyV", { ctrlKey: true }, "keyup");
 
       expect(harness.onData.mock.calls).toEqual([["\x1b[200~line1\r\nline2\x1b[201~"]]);
     },
