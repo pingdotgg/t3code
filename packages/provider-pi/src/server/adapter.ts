@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeOS from "node:os";
 import * as NodeUtil from "node:util";
@@ -28,7 +29,7 @@ import {
   type MessageId,
   type OrchestrationV2ProviderTurnTokenUsage,
 } from "@t3tools/contracts";
-import { PiSettings } from "../settings.ts";
+import { PiSettings, type CodeySettings } from "../settings.ts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -275,7 +276,7 @@ const codeyAutoFallbackStatus = {
 
 export interface PiAdapterV2Options {
   readonly instanceId: ProviderInstanceId;
-  readonly settings: PiSettings;
+  readonly settings: CodeySettings;
   readonly environment: NodeJS.ProcessEnv;
   readonly family?: PiFamily;
   readonly continuationRequests?: {
@@ -487,6 +488,7 @@ interface PendingPiPrompt {
   readonly questionId: string;
   readonly approvalKey: string;
   readonly worktreeTrustCwd?: string;
+  readonly planConfirmationToken?: string;
   readonly expiresAt: number | null;
   expirationFiber: Fiber.Fiber<void> | null;
   runtimeRequest: OrchestrationV2RuntimeRequest;
@@ -677,6 +679,12 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         : "";
       const nativeDirectory = path.join(nativeStore, workspaceKey);
       const fallbackDirectory = path.join(fallbackStore, workspaceKey);
+      const planDirectory = path.join(nativeStore, "plan-v1", workspaceKey);
+      const planEnabled =
+        auto &&
+        (input.initialNativeThreadId === undefined
+          ? options.settings.nativeAutoPlan === true
+          : path.dirname(input.initialNativeThreadId) === planDirectory);
       let lane: "ordinary" | "native" | "fallback" = auto ? "native" : "ordinary";
       const validateResume = Effect.fnUntraced(function* (file: string, initial = false) {
         if (family !== "codey") return;
@@ -704,8 +712,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           return yield* protocolError(codeyAutoResumeMessage);
         }
         const directory = path.dirname(resolved);
-        if (initial && directory === fallbackDirectory) lane = "fallback";
-        if (directory !== (lane === "native" ? nativeDirectory : fallbackDirectory)) {
+        if (initial && !planEnabled && directory === fallbackDirectory) lane = "fallback";
+        const expectedDirectory =
+          lane === "fallback" ? fallbackDirectory : planEnabled ? planDirectory : nativeDirectory;
+        if (directory !== expectedDirectory) {
           return yield* protocolError(codeyAutoResumeMessage);
         }
       });
@@ -763,6 +773,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
                 ? [
                     "--sandbox=workspace-write",
                     "--native-auto",
+                    ...(planEnabled ? ["--native-auto-plan"] : []),
                     "--no-extensions",
                     "--workspace",
                     canonicalCwd,
@@ -837,6 +848,14 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               return yield* protocolError(
                 "The Codey binary did not confirm native Auto for this workspace. Update Codey or choose Supervised.",
               );
+            if (
+              planEnabled &&
+              (recordNumber(state, "codeyPlanVersion") !== 1 ||
+                typeof recordField(state, "codeyPlanActive") !== "boolean")
+            )
+              return yield* protocolError(
+                "This Codey binary does not support native Auto Plan v1. Update Codey, or turn off Plan for new chats.",
+              );
             if (recordNumber(state, "codeyQuestionVersion") === 1) {
               const response = yield* connection.request(
                 { type: "enable_codey_question_ui", version: 1 },
@@ -887,6 +906,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           PiRpcError: (error) => {
             if (
               lane !== "native" ||
+              planEnabled ||
               input.initialNativeThreadId !== undefined ||
               input.runtimePolicy.maxRuntimeMode !== undefined ||
               !error.nativeAutoUnavailable
@@ -2069,7 +2089,10 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         notifyChild = true,
       ) {
         if (pending.expirationFiber !== null) yield* Fiber.interrupt(pending.expirationFiber);
-        if (notifyChild)
+        if (notifyChild && pending.planConfirmationToken !== undefined) {
+          // An idle abort invalidates only the Plan token. The draft stays read-only.
+          yield* connection.send({ type: "abort" }).pipe(Effect.ignore);
+        } else if (notifyChild) {
           yield* connection
             .send({
               ...(pending.worktreeTrustCwd !== undefined
@@ -2083,6 +2106,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               id: pending.nativeRequestId,
             })
             .pipe(Effect.ignore);
+        }
         pending.runtimeRequest = {
           ...pending.runtimeRequest,
           status: "cancelled",
@@ -2233,6 +2257,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       const handleExtensionUiRequest = Effect.fnUntraced(function* (
         event: PiRpcRecord,
         worktreeTrustCwd?: string,
+        planConfirmationToken?: string,
       ) {
         const worktreeTrustRunId =
           worktreeTrustCwd === undefined ? undefined : worktreePolicy?.runId;
@@ -2439,6 +2464,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           questionId: nativeRequestId,
           approvalKey,
           ...(worktreeTrustCwd === undefined ? {} : { worktreeTrustCwd }),
+          ...(planConfirmationToken === undefined ? {} : { planConfirmationToken }),
           expiresAt,
           expirationFiber: null,
           runtimeRequest,
@@ -3302,6 +3328,49 @@ Trust lets Codey load this worktree's project settings, extensions, skills, prom
             ) {
               responseTurn.promptMayBeCommandOnly = true;
             }
+            if (
+              planEnabled &&
+              event["success"] === true &&
+              pendingPrompt?.kind === "turn_start" &&
+              pendingPrompt.record["message"] === "/plan execute" &&
+              responseTurn !== null &&
+              !responseTurn.interrupted
+            ) {
+              const confirmation = recordField(event["data"], "codeyPlanConfirmation");
+              const token = recordString(confirmation, "token");
+              const timeout = recordNumber(confirmation, "timeout");
+              if (
+                responseId !== pendingPrompt.id ||
+                token === undefined ||
+                !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(token) ||
+                timeout === undefined ||
+                !Number.isSafeInteger(timeout) ||
+                timeout <= 0 ||
+                timeout > 120_000 ||
+                recordString(event["data"], "disposition") !== "handled"
+              ) {
+                responseTurn.failure = makeProviderFailure({
+                  message: "Codey did not return a valid Plan confirmation.",
+                  class: "provider_error",
+                });
+                if (state !== null) yield* finalizeTurn(state);
+                return;
+              }
+              yield* handleExtensionUiRequest(
+                {
+                  method: "select",
+                  id: randomUUID(),
+                  title: "Finish read-only Plan?",
+                  message:
+                    "Confirmation returns to Auto. Send a separate new message to start execution.",
+                  options: ["Return to Auto", "Stay in Plan"],
+                  timeout,
+                },
+                undefined,
+                token,
+              );
+              return;
+            }
             const consumedInputIsIdleCandidate =
               responseTurn !== null &&
               (responseTurn.settleWhenIdle ||
@@ -3372,6 +3441,8 @@ Trust lets Codey load this worktree's project settings, extensions, skills, prom
             if (pending === undefined || pending !== event["pending"]) return;
             pendingPrompts.delete(requestId);
             yield* cancelPrompt(pending, yield* DateTime.now);
+            if (pending.planConfirmationToken !== undefined && state !== null)
+              yield* finalizeTurn(state);
             return;
           }
           case "t3.flush_extension_errors": {
@@ -4210,6 +4281,12 @@ Trust lets Codey load this worktree's project settings, extensions, skills, prom
                 Effect.ignore,
               );
             }
+            const userText = turnInput.message.text.trim();
+            const planCommand =
+              planEnabled && turnInput.message.createdBy === "user"
+                ? /^\/plan(?:\s+([\s\S]*))?$/.exec(userText)
+                : null;
+            const promptText = planCommand?.[1] === "execute" ? "/plan execute" : userText;
             const currentReview =
               !continuation &&
               lane === "native" &&
@@ -4217,14 +4294,16 @@ Trust lets Codey load this worktree's project settings, extensions, skills, prom
               turnInput.message.attachments.length === 0;
             if (
               auto &&
-              !currentReview &&
-              (turnInput.message.attachments.length > 0 || /^\s*[/!@]/.test(turnInput.message.text))
+              (turnInput.message.attachments.length > 0 ||
+                (!currentReview && !planCommand && /^\s*[/!@]/.test(turnInput.message.text)))
             )
               return yield* protocolError(
                 turnInput.message.text.trim() === "/review" &&
                   turnInput.message.attachments.length === 0
                   ? "Review in Codey Auto requires the native macOS sandbox; use Supervised or start a native Auto session."
-                  : "Codey Auto accepts text and /review for current changes only, without attachments.",
+                  : /^\/plan(?:\s|$)/.test(userText) && !planEnabled
+                    ? "Enable Plan for new Auto chats in Codey settings, then start a new chat."
+                    : "Codey Auto accepts text and supported commands without attachments.",
               );
             if (currentReview) {
               const liveState = yield* request({ type: "get_state" }, 2_000);
@@ -4333,7 +4412,11 @@ Trust lets Codey load this worktree's project settings, extensions, skills, prom
                     kind: "turn_start",
                     record: {
                       type: "prompt",
-                      message: currentReview ? "/review" : payload.message,
+                      message: currentReview
+                        ? "/review"
+                        : planCommand
+                          ? promptText
+                          : payload.message,
                       streamingBehavior: "steer",
                       ...(payload.images.length === 0 ? {} : { images: payload.images }),
                     },
@@ -4549,9 +4632,53 @@ Trust lets Codey load this worktree's project settings, extensions, skills, prom
             ) {
               pendingPrompts.delete(String(requestInput.requestId));
               yield* cancelPrompt(pending, answeredAt);
+              if (pending.planConfirmationToken !== undefined && threadState !== null)
+                yield* finalizeTurn(threadState);
               return yield* protocolError(
                 `Pi extension request ${requestInput.requestId} has expired`,
               );
+            }
+            const planState = pending.planConfirmationToken === undefined ? null : threadState;
+            if (pending.planConfirmationToken !== undefined) {
+              const state = planState;
+              const turn = state?.activeTurn;
+              if (
+                state == null ||
+                turn == null ||
+                turn.interrupted ||
+                turn.providerTurn.id !== pending.runtimeRequest.providerTurnId
+              ) {
+                return yield* protocolError("The Codey Plan confirmation is no longer active.");
+              }
+              const answer = requestInput.answers?.[pending.questionId];
+              if (requestInput.decision !== undefined && requestInput.decision !== "cancel") {
+                return yield* protocolError("Use the Plan card to answer this request.");
+              }
+              if (
+                requestInput.decision === undefined &&
+                answer !== "Return to Auto" &&
+                answer !== "Stay in Plan"
+              ) {
+                return yield* protocolError("Choose Return to Auto or Stay in Plan.");
+              }
+              pendingPrompts.delete(String(requestInput.requestId));
+              if (requestInput.decision === "cancel" || answer === "Stay in Plan") {
+                yield* cancelPrompt(pending, answeredAt);
+                return yield* finalizeTurn(state);
+              }
+              const confirmed = yield* request({
+                type: "confirm_codey_plan",
+                token: pending.planConfirmationToken,
+              }).pipe(Effect.exit);
+              if (!Exit.isSuccess(confirmed) || recordField(confirmed.value, "active") !== false) {
+                yield* cancelPrompt(pending, answeredAt);
+                turn.failure = makeProviderFailure({
+                  message:
+                    "Codey could not confirm the Plan. Check the active mode before continuing.",
+                  class: "provider_error",
+                });
+                return yield* finalizeTurn(state);
+              }
             }
             let response: PiRpcRecord;
             if (pending.codeyQuestion !== undefined) {
@@ -4596,17 +4723,18 @@ Trust lets Codey load this worktree's project settings, extensions, skills, prom
               ]);
               response = { value: route.sentinel };
             }
-            yield* connection.send({
-              ...(pending.worktreeTrustCwd !== undefined
-                ? {
-                    type: "codey_worktree_trust_response",
-                    version: 1,
-                    cwd: pending.worktreeTrustCwd,
-                    allow: requestInput.decision === "accept",
-                  }
-                : { type: "extension_ui_response", ...response }),
-              id: pending.nativeRequestId,
-            });
+            if (pending.planConfirmationToken === undefined)
+              yield* connection.send({
+                ...(pending.worktreeTrustCwd !== undefined
+                  ? {
+                      type: "codey_worktree_trust_response",
+                      version: 1,
+                      cwd: pending.worktreeTrustCwd,
+                      allow: requestInput.decision === "accept",
+                    }
+                  : { type: "extension_ui_response", ...response }),
+                id: pending.nativeRequestId,
+              });
             pendingPrompts.delete(String(requestInput.requestId));
             if (pending.expirationFiber !== null) yield* Fiber.interrupt(pending.expirationFiber);
             if (
@@ -4644,6 +4772,15 @@ Trust lets Codey load this worktree's project settings, extensions, skills, prom
                 updatedAt: resolvedAt,
               },
             });
+            if (planState?.activeTurn != null) {
+              yield* emitSystemNotice(
+                planState.activeTurn,
+                `plan-confirmed:${pending.nativeRequestId}`,
+                "Auto execution mode. Send a new message to continue.",
+                "info",
+              );
+              yield* finalizeTurn(planState);
+            }
           },
           (effect, requestInput) =>
             effect.pipe(

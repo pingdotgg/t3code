@@ -42,6 +42,14 @@ export type PiSettings = typeof PiSettings.Type;
 export const CodeySettings = makeProviderSettingsSchema(
   {
     ...makePiFamilyFields("Codey", "codey"),
+    nativeAutoPlan: Schema.optionalKey(Schema.Boolean).pipe(
+      Schema.annotateKey({
+        title: "Enable Plan for new Auto chats",
+        description:
+          "Use read-only /plan in new native Auto chats on macOS. Requires a Codey binary with native Auto Plan v1.",
+        providerSettingsForm: { control: "switch" },
+      }),
+    ),
     homePath: Schema.optionalKey(TrimmedString).pipe(
       Schema.annotateKey({
         title: "Agent configuration directory",
@@ -57,6 +65,6 @@ export const CodeySettings = makeProviderSettingsSchema(
       }),
     ),
   },
-  { order: ["binaryPath", "homePath", "sessionDir", "launchArgs"] },
+  { order: ["binaryPath", "homePath", "sessionDir", "launchArgs", "nativeAutoPlan"] },
 );
 export type CodeySettings = typeof CodeySettings.Type;

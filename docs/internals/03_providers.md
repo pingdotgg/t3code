@@ -78,8 +78,8 @@ Choose **Codey** and **Auto** in the thread's existing Permissions menu. Auto ne
 installation that implements native Auto RPC v1, the default Codey agent and session directories,
 and a valid project working directory. A macOS Seatbelt worker runs the model's file tools and Bash
 with workspace writes, protected paths, and offline tools. The adapter does not inject T3 MCP into
-this session. Attachments, slash commands (including manual compaction), steering, and rollback
-are unavailable. Forks start a new conversation with portable context.
+this session. Attachments, steering, rollback, and most slash commands are unavailable.
+`/review` uses the native sandbox. Forks start a new conversation with portable context.
 
 When Codey reports that Seatbelt is unavailable at startup, a fresh Auto thread can use Supervised
 approvals instead. The chat displays this fallback, and each approved action requires its own
@@ -87,10 +87,20 @@ decision. This fallback does not use an operating-system sandbox. Other startup 
 managed approval or sandbox policies, and an existing Seatbelt Auto thread never trigger fallback.
 Use the thread's original mode and workspace to restore it. Start a new thread to switch between
 ordinary Codey and Auto. Structured questions reuse the existing input card after the native
-connection opts in; older Codey builds keep their original behavior. This does not enable Plan
-mode or change approval policy. An Auto thread created with the Supervised fallback retains that policy
+connection opts in. An Auto thread created with the Supervised fallback retains that policy
 after restart, including if Seatbelt becomes available. Pi and the other Codey permission modes
 keep their existing behavior.
+
+In Codey provider settings, enable **Enable Plan for new Auto chats** with a Codey binary that
+supports native Auto Plan v1. Start a new **Codey → Auto** chat and send `/plan` or
+`/plan <task>`. Follow-up messages stay in read-only Plan. Send `/plan cancel` to discard the
+draft and stay in Plan. Send `/plan execute` to open the existing answer card. Choose **Return to
+Auto** to leave Plan, then send a separate message to start execution. Choose **Stay in Plan**
+or cancel the card to keep planning. Confirmation grants no additional permissions.
+
+Existing Auto chats retain their original session directory. Previously enabled Plan chats
+resume in their own directory even when the setting is off. Codey builds without the required
+protocol and hosts without Seatbelt cannot open Plan-enabled chats.
 
 Run the native-adapter smoke test with an isolated HOME and a loopback model by passing absolute
 paths to pinned Codey and stock Pi binaries:
