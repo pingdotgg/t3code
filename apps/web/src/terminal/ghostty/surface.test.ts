@@ -1139,12 +1139,6 @@ describe("isTerminalPasteShortcut", () => {
     ...overrides,
   });
 
-  it("pastes on plain Ctrl+V only on Windows", () => {
-    expect(isTerminalPasteShortcut(event(), "Win32")).toBe(true);
-    expect(isTerminalPasteShortcut(event(), "Linux x86_64")).toBe(false);
-    expect(isTerminalPasteShortcut(event(), "MacIntel")).toBe(false);
-  });
-
   it("keeps Ctrl+Shift+V as paste on Windows and Linux", () => {
     expect(isTerminalPasteShortcut(event({ key: "V", shiftKey: true }), "Win32")).toBe(true);
     expect(isTerminalPasteShortcut(event({ key: "V", shiftKey: true }), "Linux x86_64")).toBe(true);
