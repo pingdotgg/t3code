@@ -4626,14 +4626,34 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const key = { host: "github.com", repository: "pingdotgg/t3code", number: 7 };
         const url = "https://github.com/pingdotgg/t3code/pull/7";
         // The web, desktop and mobile clients dispatch watch and link changes directly. Theirs land
-        // after every read the agent's start makes and ahead of its own registration. A link
-        // and unlink leave the thread as the start saw it, but must still keep it unlinked.
+        // after the agent's start first reads the thread: during its project lookup, or after every
+        // read and ahead of its own registration. A link and unlink leave the thread as the start
+        // saw it, but must still keep it unlinked.
         const cases = [
-          { name: "stop", linked: false, client: ["start", "stop"], pullRequests: 1 },
-          { name: "unlink", linked: true, client: ["unlink"], pullRequests: 0 },
-          { name: "relink", linked: false, client: ["link", "unlink"], pullRequests: 0 },
+          {
+            name: "stop",
+            linked: false,
+            client: ["start", "stop"],
+            pullRequests: 1,
+            at: "dispatch",
+          },
+          { name: "unlink", linked: true, client: ["unlink"], pullRequests: 0, at: "dispatch" },
+          {
+            name: "relink",
+            linked: false,
+            client: ["link", "unlink"],
+            pullRequests: 0,
+            at: "dispatch",
+          },
+          {
+            name: "lookup-unlink",
+            linked: true,
+            client: ["unlink"],
+            pullRequests: 0,
+            at: "lookup",
+          },
         ] as const;
-        for (const { name, linked, client, pullRequests } of cases) {
+        for (const { name, linked, client, pullRequests, at } of cases) {
           const threadId = ThreadId.make(`runtime-pull-request-watch-client-${name}`);
           yield* orchestrator.dispatch({
             type: "thread.create",
@@ -4695,12 +4715,17 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                   Layer.succeed(Orchestrator.OrchestratorV2, {
                     ...orchestrator,
                     dispatch: (command) =>
-                      clientCommands.pipe(Effect.andThen(orchestrator.dispatch(command))),
+                      at === "dispatch"
+                        ? clientCommands.pipe(Effect.andThen(orchestrator.dispatch(command)))
+                        : orchestrator.dispatch(command),
                   }),
                 ),
                 Layer.provide(
                   Layer.mock(PullRequestService.PullRequestService)({
-                    addressedProject: () => Effect.undefined,
+                    addressedProject: () =>
+                      at === "lookup"
+                        ? clientCommands.pipe(Effect.orDie, Effect.as(undefined))
+                        : Effect.undefined,
                     summary: (ref) =>
                       Effect.succeed({
                         ...ref,

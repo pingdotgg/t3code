@@ -127,6 +127,8 @@ const make = Effect.gen(function* () {
         for (const [key, stop] of lastStop) if (stop.through < oldest) lastStop.delete(key);
       }),
     );
+    // Taken before the thread read, so an unlink after it refuses the start.
+    const unlinkSequence = yield* engine.pullRequestUnlinkSequence;
     const thread = yield* requireThread(input.threadId);
     const project = yield* pullRequests
       .addressedProject(thread.projectId)
@@ -141,7 +143,6 @@ const make = Effect.gen(function* () {
     if (watching && thread.lineage.relationshipToParent === "subagent") {
       return yield* new PullRequestWatchFromSubagentError();
     }
-    const expectedUnlinks = yield* engine.pullRequestUnlinks(thread.id, target);
     const before = watchedLink(thread);
     const wasWatching = before?.watch !== undefined;
     // A watch on an ended PR could only report that it ended, so report it now instead.
@@ -209,7 +210,7 @@ const make = Effect.gen(function* () {
         watching,
         ...(watching ? { link: { url: target.url, source: "agent" as const } } : {}),
         ...(watching && input.until !== undefined && { until: input.until }),
-        ...(watching && { expectedEndedWatch, expectedUnlinks }),
+        ...(watching && { expectedEndedWatch, unlinkSequence }),
         ...(watching && checksPendingAtStart !== undefined
           ? { checksPending: checksPendingAtStart }
           : {}),

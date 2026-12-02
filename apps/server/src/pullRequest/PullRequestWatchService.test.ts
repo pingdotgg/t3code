@@ -136,7 +136,7 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
   const readsArrived = yield* Deferred.make<void>();
   const dependencies = Layer.mergeAll(
     Layer.mock(Orchestrator.OrchestratorV2)({
-      pullRequestUnlinks: () => Effect.succeed(0),
+      pullRequestUnlinkSequence: Effect.succeed(0),
       getThreadShell: (id) =>
         Effect.succeed(id === thread?.id ? v2PullRequestThread(thread) : null),
       dispatch: (command) =>

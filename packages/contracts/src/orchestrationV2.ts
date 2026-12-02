@@ -3688,8 +3688,8 @@ export const OrchestrationV2Command = Schema.Union([
      * looked. A stopped link whose last ended watch differs was stopped since, and stays stopped.
      */
     expectedEndedWatch: Schema.optional(Schema.NullOr(IsoDateTime)),
-    /** With `watching`, the server's unlink count for this pull request when the caller looked. A link removed since stays removed. */
-    expectedUnlinks: Schema.optional(Schema.Number),
+    /** With `watching`, the server's unlink sequence before the caller looked. A link removed after it stays removed. */
+    unlinkSequence: Schema.optional(Schema.Number),
     link: Schema.optional(
       Schema.Struct({
         url: TrimmedNonEmptyString,
