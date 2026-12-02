@@ -1,4 +1,6 @@
 {
+  "4c0c891c91aca1dd": "Não foi possível marcar a conversa como não lida",
+  "45540ec1786da032": "A conversa não pôde ser marcada como não lida. Tente novamente.",
   "58340a699c9ec941": "Chat paralelo",
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread em ", ["machine"]],
@@ -12793,7 +12795,5 @@
   "729aee320c60dae6": "Ocultar todas",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Chamadas de ferramentas no chat",
-  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
-  "4a0fe8fbac74b25f": "Não foi possível marcar a conversa como não lida",
-  "a5fe475c58fe2f23": "A conversa não pôde ser marcada como não lida. Tente novamente."
+  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem."
 }

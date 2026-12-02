@@ -1,4 +1,6 @@
 {
+  "4c0c891c91aca1dd": "Thread konnte nicht als ungelesen markiert werden",
+  "45540ec1786da032": "Der Thread konnte nicht als ungelesen markiert werden. Versuche es erneut.",
   "58340a699c9ec941": "Nebenchat",
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread auf ", ["machine"]],
@@ -12838,7 +12840,5 @@
   "729aee320c60dae6": "Alle ausblenden",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Tool-Aufrufe im Chat",
-  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
-  "4a0fe8fbac74b25f": "Thread konnte nicht als ungelesen markiert werden",
-  "a5fe475c58fe2f23": "Der Thread konnte nicht als ungelesen markiert werden. Versuche es erneut."
+  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt."
 }

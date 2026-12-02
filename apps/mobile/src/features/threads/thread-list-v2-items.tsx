@@ -1058,7 +1058,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
-  const canMarkUnread = canMarkThreadUnread(thread, status);
+  const canMarkUnread = Boolean(canMarkThreadUnread(thread, status));
   const handleMarkUnread = useCallback(async () => {
     if (!canMarkUnread) return;
     const result = await markThreadUnread({
