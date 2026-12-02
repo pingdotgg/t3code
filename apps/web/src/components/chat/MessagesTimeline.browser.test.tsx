@@ -2259,6 +2259,7 @@ describe("MessagesTimeline citations", () => {
   });
 
   it("opens a cited original response once and lets the user fold it again", async () => {
+    setup();
     const summary = "Stop hook asked Claude to continue";
     await using screen = await renderTimeline(
       [

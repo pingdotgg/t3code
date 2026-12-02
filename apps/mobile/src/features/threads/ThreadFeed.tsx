@@ -3958,12 +3958,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const { jumpToMessageId } = props;
   const jumpReady = !!jumpToMessageId && loadedListKey === feedThreadKey;
   if (jumpReady && revealedMessageId !== jumpToMessageId) {
-    const jumpGroupId = originalResponseGroupId(jumpToMessageId);
-    setInteractionState((current) => ({
-      ...current,
-      revealedMessageId: jumpToMessageId,
-      expandedWorkGroups: { ...current.expandedWorkGroups, [jumpGroupId]: true },
-    }));
+    setInteractionState((current) => ({ ...current, revealedMessageId: jumpToMessageId }));
   }
   const [appendPendingTurn] = useState(createPendingTurnAppender);
   const presentedFeed = appendGuestPendingMessages(
@@ -3986,6 +3981,19 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     setInteractionState((current) => ({
       ...current,
       expandedTurnIds: new Set(current.expandedTurnIds).add(jumpRunId),
+    }));
+  }
+  const jumpGroupId = jumpToMessageId ? originalResponseGroupId(jumpToMessageId) : null;
+  if (
+    jumpReady &&
+    jumpGroupId &&
+    presentedFeed.some(
+      (entry) => entry.type === "original-response" && entry.id === jumpGroupId && !entry.expanded,
+    )
+  ) {
+    setInteractionState((current) => ({
+      ...current,
+      expandedWorkGroups: { ...current.expandedWorkGroups, [jumpGroupId]: true },
     }));
   }
   const setupAnchorIndex = resolveWorktreeSetupAnchorIndex(
