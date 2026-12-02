@@ -169,6 +169,7 @@ const INTERPRETERS: Record<string, Interpreter> = {
     inline: flagIn("-e"),
     valueOptions: new Set(["-l", "-s"]),
     stdin: "without-script-file",
+    repeatable: true,
   },
   pwsh: {
     language: "powershell",
