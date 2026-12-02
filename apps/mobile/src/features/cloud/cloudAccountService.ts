@@ -45,13 +45,17 @@ export function activateCloudRelayAccount(
   });
 }
 
-// Keeps the account's last session after Clerk drops it: a native sign-out leaves
-// that session's cached token readable, which device unregistration needs.
+// Keeps the account's last session after Clerk drops it. Clerk cannot mint a
+// token for an ended session, but a native sign-out leaves its cached token
+// readable, which device unregistration needs.
 function accountTokenReader(clerk: ClerkInstance, accountId: string): () => Promise<string | null> {
   let session: ClerkInstance["session"] = null;
   return async () => {
-    if (clerk.session?.user.id === accountId) session = clerk.session;
-    return session ? await session.getToken(resolveRelayClerkTokenOptions()) : null;
+    const isCurrent = clerk.session?.user.id === accountId;
+    if (isCurrent) session = clerk.session;
+    if (!session) return null;
+    const options = resolveRelayClerkTokenOptions();
+    return await session.getToken(isCurrent ? options : { ...options, skipCache: false });
   };
 }
 

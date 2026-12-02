@@ -52,13 +52,16 @@ vi.mock("../../state/use-composer-drafts", () => ({
   restoreCloudComposerDrafts: vi.fn(async () => undefined),
 }));
 
-vi.mock("./publicConfig", () => ({
-  resolveCloudPublicConfig: vi.fn(() => ({
-    clerk: { publishableKey: null },
-    relay: { url: null },
-  })),
-  resolveRelayClerkTokenOptions: vi.fn(),
-}));
+vi.mock("./publicConfig", async () => {
+  const { relayClerkTokenOptions } = await import("@t3tools/shared/relayAuth");
+  return {
+    resolveCloudPublicConfig: vi.fn(() => ({
+      clerk: { publishableKey: null },
+      relay: { url: null },
+    })),
+    resolveRelayClerkTokenOptions: vi.fn(() => relayClerkTokenOptions("relay")),
+  };
+});
 
 vi.mock("../agent-awareness/remoteRegistration", () => ({
   releaseAgentAwarenessRelayTokenProvider: vi.fn(),
@@ -111,10 +114,17 @@ describe("cloudAccountService", () => {
   it("unregisters the device with the departing account's token after Clerk signs out", async () => {
     const { clerk, emit, setSession } = fakeClerk();
     using _detach = { [Symbol.dispose]: cloudAccountService.attach(clerk) };
-    setSession({ user: { id: "account-1" }, getToken: vi.fn(async () => "account-1-token") });
+    let signedOut = false;
+    // Clerk only mints for a live session; an ended one still serves its cached token.
+    const getToken = vi.fn(async (options?: { readonly skipCache?: boolean }) => {
+      if (signedOut && options?.skipCache) throw new Error("Session ended.");
+      return "account-1-token";
+    });
+    setSession({ user: { id: "account-1" }, getToken });
 
     emit("account-1");
     await vi.waitFor(() => expect(cloudAccountService.getState()._tag).toBe("Active"));
+    signedOut = true;
     setSession(null);
     emit(null);
 
