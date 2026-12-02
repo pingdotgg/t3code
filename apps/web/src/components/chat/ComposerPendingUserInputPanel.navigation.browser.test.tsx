@@ -38,7 +38,11 @@ const prompt = {
   })),
 };
 
-function questionProjection(threadId: ThreadId, requestIds = ["first", "second"]) {
+function questionProjection(
+  threadId: ThreadId,
+  requestIds = ["first", "second"],
+  questions: ReadonlyArray<(typeof prompt.questions)[number]> = prompt.questions,
+) {
   const projection = makeThreadProjectionFixture();
   return {
     ...projection,
@@ -71,7 +75,7 @@ function questionProjection(threadId: ThreadId, requestIds = ["first", "second"]
       updatedAt: projection.updatedAt,
       type: "user_input_request" as const,
       requestId: RuntimeRequestId.make(id),
-      questions: prompt.questions,
+      questions,
     })),
   } satisfies OrchestrationV2ThreadProjection;
 }
@@ -210,6 +214,39 @@ it("tells the user when an option click moves their typed answer into the hidden
   useComposerDraftStore.getState().setPrompt(draftTarget, "foo");
   await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", "foo"));
   expect(draftPrompt()).toBe("foo");
+});
+
+it("keeps the typed answer of a multi-select question alongside the checked options", async () => {
+  using _timers = fakeTimers();
+  const environmentId = EnvironmentId.make("multi-select-environment");
+  const draftTarget = { environmentId, threadId: threadRef.threadId };
+  using toast = vi.spyOn(toastManager, "add");
+  const questions = [
+    {
+      ...prompt.questions[0]!,
+      options: [
+        { label: "Incremental", description: "One module at a time" },
+        { label: "Big bang", description: "Everything at once" },
+      ],
+      multiSelect: true,
+    },
+  ];
+  await using _screen = await render(
+    <PendingRequestsProbe
+      environmentId={environmentId}
+      projection={questionProjection(threadRef.threadId, ["first"], questions)}
+    />,
+  );
+
+  await act(() => requests.onSelectActivePendingUserInputOption("question-0", "Incremental"));
+  await act(() => requests.onChangeActivePendingUserInputCustomAnswer("question-0", "Docs too"));
+  await act(() => requests.onSelectActivePendingUserInputOption("question-0", "Big bang"));
+
+  expect(toast).not.toHaveBeenCalled();
+  expect(useComposerDraftStore.getState().getComposerDraft(draftTarget)?.prompt ?? "").toBe("");
+  expect(requests.activePendingResolvedAnswers).toEqual({
+    "question-0": ["Incremental", "Big bang", "Docs too"],
+  });
 });
 
 function QuestionPositionProbe(props: ProbeProps) {

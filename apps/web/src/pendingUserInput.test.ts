@@ -29,6 +29,14 @@ describe("projectPendingUserInputAnswer", () => {
     );
   });
 
+  it("sends thread chips in the typed text of a multi-select answer as links", () => {
+    const typed = `Compare ${formatInlineContextReference(threadContextReference(record))}`;
+    expect(projectPendingUserInputAnswer(["Server", typed], [record])).toEqual([
+      "Server",
+      "Compare [Reference work](t3-thread://v2/env-answer/reference-thread)",
+    ]);
+  });
+
   // regression: #28022, #36293 review comment and preview annotation chips in an answer reached the agent as bare links
   it("sends thread draft chips with their full content", () => {
     const reviewComment = {
@@ -77,7 +85,7 @@ describe("projectPendingUserInputAnswer", () => {
   // regression: #18789 answers to pending questions lost exact text and option values
   it("preserves option values and exact answer text", () => {
     const options = [" first\t", "second"];
-    expect(projectPendingUserInputAnswer(options, [record])).toBe(options);
+    expect(projectPendingUserInputAnswer(options, [record])).toEqual(options);
     expect(projectPendingUserInputAnswer("  Edited answer\n", [record])).toBe("  Edited answer\n");
   });
 });
