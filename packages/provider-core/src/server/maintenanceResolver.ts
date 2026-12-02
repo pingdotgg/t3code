@@ -1266,18 +1266,29 @@ const resolveNpmGlobalPrefix = Effect.fn("resolveNpmGlobalPrefix")(function* (
   }
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const shimDir = path.dirname(context.resolvedCommandPath);
-  const manifestPath = path.join(
-    shimDir,
-    "node_modules",
-    ...packageName.split("/"),
-    "package.json",
-  );
   // Windows npm shims sit beside node_modules; POSIX project checkouts can mimic this layout.
-  const hasManifest = yield* fileSystem
-    .exists(manifestPath)
-    .pipe(Effect.orElseSucceed(() => false));
-  return hasManifest ? shimDir : null;
+  // A native binary instead sits below `<prefix>\node_modules\<pkg>\`, often in a nested platform package.
+  const packageSegment = `/node_modules/${packageName.toLowerCase()}/`;
+  const packageIndex = context.realCommandPath
+    .replaceAll("\\", "/")
+    .toLowerCase()
+    .indexOf(packageSegment);
+  const candidates = [
+    path.dirname(context.resolvedCommandPath),
+    ...(packageIndex > 0 ? [context.realCommandPath.slice(0, packageIndex)] : []),
+  ];
+  for (const prefix of candidates) {
+    const manifestPath = path.join(
+      prefix,
+      "node_modules",
+      ...packageName.split("/"),
+      "package.json",
+    );
+    if (yield* fileSystem.exists(manifestPath).pipe(Effect.orElseSucceed(() => false))) {
+      return prefix;
+    }
+  }
+  return null;
 });
 
 export function makePackageManagedProviderMaintenanceResolver(
