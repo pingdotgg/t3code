@@ -3210,6 +3210,46 @@ describe("MessagesTimeline thread find", () => {
     });
   });
 
+  it("opens the original response a Stop hook folded when find lands in it", async () => {
+    setup();
+    const summary = "Stop hook asked Claude to continue";
+    const answer = message("Needle in the original answer", { role: "assistant" }, "answer");
+    const props = {
+      ...baseProps(),
+      timelineEntries: [
+        message("Question"),
+        answer,
+        work("stop-hook", {
+          label: summary,
+          tone: "info",
+          itemType: "notification",
+          projectedItem: { item: { type: "notification", source: { kind: "system" }, summary } },
+        }),
+        message("Short rewrite", { role: "assistant" }, "rewrite"),
+      ],
+      liveFollowEnabled: false,
+      findOpen: true,
+      findExpanded: true,
+      findQuery: "Needle",
+    };
+    await using screen = await renderElement(<MessagesTimeline {...props} />);
+    await expect.element(screen.getByText("Short rewrite", { exact: true })).toBeVisible();
+    expect(screen.getByText("Needle in the original answer", { exact: true }).query()).toBeNull();
+
+    await screen.rerender(
+      <MessagesTimeline
+        {...props}
+        activeFindMatch={{ entryId: answer.id, runId: null, occurrence: 0 }}
+        findNavigationId={1}
+      />,
+    );
+    await vi.waitFor(() => {
+      const [match] = CSS.highlights.get("t3-thread-find-active") ?? [];
+      if (!(match instanceof Range)) throw new Error("Missing active match range");
+      expect(match.toString()).toBe("Needle");
+    });
+  });
+
   it("releases follow once when it starts showing a thread whose find is open", async () => {
     setup();
     const { navigations, element } = renderObserved();

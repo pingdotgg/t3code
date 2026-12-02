@@ -96,6 +96,7 @@ import {
   timelineTurnFoldRunIdsByEntryId,
   timelineRowHistoryEndOrdinal,
   liveAnswerPreview,
+  originalResponseGroupId,
   type MessagesTimelineRow,
   type TimelineLatestRun,
 } from "./MessagesTimeline.logic";
@@ -683,9 +684,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
       ? paintedExpandedRunIds
       : new Set(paintedExpandedRunIds).add(activeFindRunId);
 
-  const activeFindAttemptId = activeFindMatch
-    ? timelineEntries.find((entry) => entry.id === activeFindMatch.entryId)?.attempt?.id
+  const activeFindEntry = activeFindMatch
+    ? timelineEntries.find((entry) => entry.id === activeFindMatch.entryId)
     : undefined;
+  const activeFindAttemptId = activeFindEntry?.attempt?.id;
   const [expandedFindAttemptId, setExpandedFindAttemptId] = useState<RunAttemptId | undefined>();
   if (expandedFindAttemptId !== activeFindAttemptId) {
     setExpandedFindAttemptId(activeFindAttemptId);
@@ -700,6 +702,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
       ? new Set(paintedExpandedAttemptIds).add(activeFindAttemptId)
       : paintedExpandedAttemptIds;
 
+  const activeFindOriginalResponseId =
+    activeFindEntry?.kind === "message"
+      ? originalResponseGroupId(activeFindEntry.message.id)
+      : undefined;
+  const visibleExpandedWorkGroupIds =
+    activeFindOriginalResponseId && !expandedWorkGroupIds.has(activeFindOriginalResponseId)
+      ? new Set(expandedWorkGroupIds).add(activeFindOriginalResponseId)
+      : expandedWorkGroupIds;
+
   const isVisiblePendingApproval = (approval: PendingApproval) =>
     !heldApprovalRequestIds?.has(approval.requestId);
   const pendingApprovalRequestIds = new Set(
@@ -713,7 +724,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     runningRunId,
     expandedRunIds: visibleExpandedRunIds,
     expandedAttemptIds: visibleExpandedAttemptIds,
-    expandedWorkGroupIds,
+    expandedWorkGroupIds: visibleExpandedWorkGroupIds,
     isWorking,
     runlessWorkActive,
     activeTurnStartedAt,

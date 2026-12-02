@@ -992,6 +992,10 @@ function timelineEntryFoldRunId(entry: TimelineEntry, runlessKey: RunId | null):
   return null;
 }
 
+export function originalResponseGroupId(messageId: MessageId): string {
+  return `original-response:${messageId}`;
+}
+
 function stopHookOriginalResponseEntryIds(
   timelineEntries: ReadonlyArray<TimelineEntry>,
 ): ReadonlySet<string> {
@@ -2386,7 +2390,7 @@ export function deriveMessagesTimelineRows(
     }
 
     if (originalResponseEntryIds.has(timelineEntry.id)) {
-      const groupId = `original-response:${timelineEntry.message.id}`;
+      const groupId = originalResponseGroupId(timelineEntry.message.id);
       const expanded =
         input.expandedWorkGroupIds?.has(groupId) === true ||
         timelineEntry.message.id === input.revealedMessageId;
