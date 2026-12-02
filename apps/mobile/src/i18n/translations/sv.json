@@ -12666,5 +12666,8 @@
   "729aee320c60dae6": "Dölj alla",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Verktygsanrop i chatten",
-  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid."
+  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
+  "db2ab9179ba7afa9": "Kunde inte stoppa servern",
+  "09592a930d28bb13": "Servrar",
+  "09756246b4f00416": ["Stoppa localhost:", ["port"]]
 }

@@ -59,10 +59,7 @@ export function useThreadServersMenu(
     setStoppingKey(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
-      Dialog.alert(
-        gt`Could not stop server`,
-        thrownErrorMessage(error, messages) ?? String(error),
-      );
+      Dialog.alert(gt`Could not stop server`, thrownErrorMessage(error, messages) ?? String(error));
     }
   };
 
