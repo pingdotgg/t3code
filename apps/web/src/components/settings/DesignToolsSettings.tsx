@@ -2,10 +2,11 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   DESIGN_TOOL_PRESETS,
   DESIGN_TOOL_STATUS,
+  PEN_DESIGN_TOOL,
   designToolDescription,
   designToolNextStep,
   designToolStatus,
-  designToolTransport,
+  penDesignToolInstructions,
   type DesignToolPreset,
 } from "@t3tools/client-runtime/design-tools";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
@@ -38,15 +39,18 @@ export function DesignToolsSettingsPanel() {
     <SettingsPageContainer>
       <SettingsSearchTarget id="design-tools" className="flex flex-col gap-8">
         {environment?.connection.phase === "connected" && config ? (
-          DESIGN_TOOL_PRESETS.map((preset) => (
-            <DesignToolCard
-              key={preset.name}
-              preset={preset}
-              environment={environment}
-              config={config}
-              projectScoped={scope.kind === "project" || scope.kind === "checkout"}
-            />
-          ))
+          <>
+            {DESIGN_TOOL_PRESETS.map((preset) => (
+              <DesignToolCard
+                key={preset.name}
+                preset={preset}
+                environment={environment}
+                config={config}
+                projectScoped={scope.kind === "project" || scope.kind === "checkout"}
+              />
+            ))}
+            <PenDesignToolCard environment={environment.label} />
+          </>
         ) : (
           <SettingsSection title={gt("Design tools")} hideTitle>
             <SettingsRow title={gt("Select a connected environment.")} />
@@ -54,6 +58,34 @@ export function DesignToolsSettingsPanel() {
         )}
       </SettingsSearchTarget>
     </SettingsPageContainer>
+  );
+}
+
+function PenDesignToolCard({ environment }: { readonly environment: string }) {
+  const gt = useGT();
+  const m = useMessages();
+  const { setup, nextStep } = penDesignToolInstructions(environment);
+  return (
+    <SettingsSection title={m(PEN_DESIGN_TOOL.title)}>
+      <SettingsRow
+        title={m(PEN_DESIGN_TOOL.heading)}
+        description={
+          <>
+            {m(setup)}
+            <span className="block">{m(nextStep)}</span>
+          </>
+        }
+        control={
+          <Button
+            size="xs"
+            variant="outline"
+            render={<a href={PEN_DESIGN_TOOL.docsUrl} target="_blank" rel="noreferrer" />}
+          >
+            {gt("Docs")}
+          </Button>
+        }
+      />
+    </SettingsSection>
   );
 }
 
@@ -71,10 +103,9 @@ function DesignToolCard({
   const gt = useGT();
   const m = useMessages();
   const { environmentId, label } = environment;
-  const { name } = preset;
+  const { name, transport } = preset;
   const title = m(preset.title);
   const saved = config.settings.mcpServers[name];
-  const transport = designToolTransport(preset, config.environment.platform);
   const status = designToolStatus(saved, transport);
   const canWrite = useAtomValue(
     serverEnvironment.updateDesignTool.permissionAtom(environmentId, { patch: { mcpServers: {} } }),
@@ -112,7 +143,7 @@ function DesignToolCard({
         title={m(DESIGN_TOOL_STATUS[status])}
         description={
           <>
-            {m(designToolDescription(preset, transport, label, status))}
+            {m(designToolDescription(preset, label, status))}
             {status === "enabled" ? (
               <span className="block">{m(designToolNextStep(preset))}</span>
             ) : null}
@@ -154,8 +185,8 @@ function DesignToolCard({
                   size="xs"
                   variant="outline"
                   aria-label={gt("Add {tool}", { tool: title })}
-                  disabled={disabled || transport === null}
-                  onClick={() => transport && void save({ enabled: true, transport })}
+                  disabled={disabled}
+                  onClick={() => void save({ enabled: true, transport })}
                 >
                   <PlusIcon aria-hidden />
                   <T>Add</T>

@@ -5885,7 +5885,7 @@
   "62aecee3b03eb68a": "Impossible de charger le canevas.",
   "1794ed4c3f483044": "Les {limit} premiers cadres sont affichés. {count, plural, one {{count} cadre est masqué.} other {{count} cadres sont masqués.}}",
   "a5a7abeb2a814fb8": "Aucun canevas pour le moment",
-  "8e2febd04d6c71ee": "Demandez à l’agent de concevoir quelque chose. Un canevas est un tableau de fichiers HTML dans le dossier {folder} du dossier de travail de cette discussion.",
+  "8e2febd04d6c71ee": "Demandez à l’agent de concevoir quelque chose. Un canevas est un tableau de fichiers HTML dans le dossier {folder} du dossier de travail de ce fil.",
   "38093c11ce810ffb": "Canevas",
   "1c38875fd699d1fd": "Actualiser le canevas",
   "fd4fc1c8018cf2ea": "{file} est invalide. Les cadres utilisent la disposition par défaut.",
@@ -5898,9 +5898,7 @@
   "f83aba181abb9425": "Activé",
   "a4abd940ba3fe6d0": "Désactivé",
   "96aefba24f895248": "Configuré par vous",
-  "0cf841be1c28af84": "Pen n’est pas disponible sur la plateforme de {environment}.",
   "1218f24f8eae28f5": "Connectez-vous depuis {environment} au service hébergé de Paper. Paper Desktop peut rester fermé.",
-  "7890cffd4f13e570": "Ouvrez un fichier de design dans {app} sur {environment}. Assurez-vous que {command} figure dans le PATH de cette machine.",
   "fa3503855a7fcd3e": "Démarrez un fil et demandez à l’agent d’utiliser Paper. Connectez-vous depuis le fil lorsque vous y êtes invité.",
   "27cd7cb4b094ebf2": "Démarrez un fil et demandez à l’agent d’utiliser {app}.",
   "adc3a1bed315e30f": "Outils de design",
@@ -5908,5 +5906,9 @@
   "c0a040fb81d5cedb": "Cette connexion n’a pas l’autorisation de gérer les outils de design.",
   "a68c48d3650bcdcf": "Impossible d’enregistrer cet outil de design.",
   "5afde2d91aa0cda0": "Paper Desktop",
-  "120bde8886b8b16b": "Pen"
+  "120bde8886b8b16b": "Pen",
+  "564280513bb598a8": "Pen configure les agents de programmation compatibles.",
+  "4cdc6c2219c3a998": "Gardez {app} ouvert avec un fichier de conception sur la machine de {environment}.",
+  "644ae6cab5ccec85": "Sur la machine de {environment}, ouvrez {menu} dans Pen et activez votre agent.",
+  "fc6ae0b3875ef15f": "Avec un fichier {extension} ouvert dans Pen, démarrez un fil dans {environment} et demandez à l’agent d’utiliser Pen."
 }

@@ -13338,9 +13338,7 @@
   "f83aba181abb9425": "On",
   "a4abd940ba3fe6d0": "Off",
   "96aefba24f895248": "Configured by you",
-  "0cf841be1c28af84": "Pen isn’t available for {environment}’s platform.",
   "1218f24f8eae28f5": "Connect from {environment} to Paper’s hosted service. Paper Desktop can stay closed.",
-  "7890cffd4f13e570": "Open {app} with a design file on {environment}. Make {command} available on that machine’s PATH.",
   "fa3503855a7fcd3e": "Start a thread and ask the agent to use Paper. Sign in from the thread when prompted.",
   "27cd7cb4b094ebf2": "Start a thread and ask the agent to use {app}.",
   "adc3a1bed315e30f": "Design tools",
@@ -13351,5 +13349,10 @@
   "077063da1b931cdb": "Remove {tool}",
   "448fe0eefc8bdf4c": "Add {tool}",
   "5afde2d91aa0cda0": "Paper Desktop",
-  "120bde8886b8b16b": "Pen"
+  "120bde8886b8b16b": "Pen",
+  "564280513bb598a8": "Pen sets up supported coding agents.",
+  "4cdc6c2219c3a998": "Keep {app} open with a design file on the machine for {environment}.",
+  "644ae6cab5ccec85": "In Pen on the machine for {environment}, open {menu} and turn on your agent.",
+  "fc6ae0b3875ef15f": "With a {extension} file open in Pen, start a thread on {environment} and ask the agent to use Pen.",
+  "f2e393e1419f8c99": "Docs"
 }

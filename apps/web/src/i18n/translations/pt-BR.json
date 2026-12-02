@@ -13323,15 +13323,13 @@
       "i": 1,
       "c": "design.canvas"
     },
-    " dentro da pasta de trabalho desta conversa."
+    " dentro da pasta de trabalho desta thread."
   ],
   "24714066b5080d25": "Paper na nuvem",
   "f83aba181abb9425": "Ativado",
   "a4abd940ba3fe6d0": "Desativado",
   "96aefba24f895248": "Configurado por você",
-  "0cf841be1c28af84": "O Pen não está disponível na plataforma de {environment}.",
   "1218f24f8eae28f5": "Conecte-se de {environment} ao serviço hospedado do Paper. O Paper Desktop pode ficar fechado.",
-  "7890cffd4f13e570": "Abra um arquivo de design no {app} em {environment}. Verifique se {command} está no PATH dessa máquina.",
   "fa3503855a7fcd3e": "Inicie uma conversa e peça ao agente para usar o Paper. Entre na sua conta pela conversa quando solicitado.",
   "27cd7cb4b094ebf2": "Inicie uma conversa e peça ao agente para usar {app}.",
   "adc3a1bed315e30f": "Ferramentas de design",
@@ -13342,5 +13340,10 @@
   "077063da1b931cdb": "Remover {tool}",
   "448fe0eefc8bdf4c": "Adicionar {tool}",
   "5afde2d91aa0cda0": "Paper Desktop",
-  "120bde8886b8b16b": "Pen"
+  "120bde8886b8b16b": "Pen",
+  "564280513bb598a8": "O Pen configura os agentes de programação compatíveis.",
+  "4cdc6c2219c3a998": "Mantenha o {app} aberto com um arquivo de design na máquina do ambiente {environment}.",
+  "644ae6cab5ccec85": "Na máquina do ambiente {environment}, abra {menu} no Pen e ative seu agente.",
+  "fc6ae0b3875ef15f": "Com um arquivo {extension} aberto no Pen, inicie uma thread no ambiente {environment} e peça ao agente para usar o Pen.",
+  "f2e393e1419f8c99": "Documentação"
 }

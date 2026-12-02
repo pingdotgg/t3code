@@ -5898,9 +5898,7 @@
   "f83aba181abb9425": "Activado",
   "a4abd940ba3fe6d0": "Desactivado",
   "96aefba24f895248": "Configurado por ti",
-  "0cf841be1c28af84": "Pen no está disponible en la plataforma de {environment}.",
   "1218f24f8eae28f5": "Conéctate desde {environment} al servicio de Paper en la nube. Paper Desktop puede permanecer cerrado.",
-  "7890cffd4f13e570": "Abre un archivo de diseño en {app} en {environment}. Asegúrate de que {command} esté en el PATH de ese equipo.",
   "fa3503855a7fcd3e": "Inicia un hilo y pide al agente que use Paper. Inicia sesión desde el hilo cuando se te solicite.",
   "27cd7cb4b094ebf2": "Inicia un hilo y pide al agente que use {app}.",
   "adc3a1bed315e30f": "Herramientas de diseño",
@@ -5908,5 +5906,9 @@
   "c0a040fb81d5cedb": "Esta conexión no tiene permiso para gestionar herramientas de diseño.",
   "a68c48d3650bcdcf": "No se pudo guardar esta herramienta de diseño.",
   "5afde2d91aa0cda0": "Paper Desktop",
-  "120bde8886b8b16b": "Pen"
+  "120bde8886b8b16b": "Pen",
+  "564280513bb598a8": "Pen configura los agentes de programación compatibles.",
+  "4cdc6c2219c3a998": "Mantén {app} abierto con un archivo de diseño en el equipo de {environment}.",
+  "644ae6cab5ccec85": "Abre {menu} en Pen en el equipo de {environment} y activa tu agente.",
+  "fc6ae0b3875ef15f": "Con un archivo {extension} abierto en Pen, inicia un hilo en {environment} y pídele al agente que use Pen."
 }

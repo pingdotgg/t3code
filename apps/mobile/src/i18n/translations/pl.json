@@ -5906,9 +5906,7 @@
   "f83aba181abb9425": "Wł.",
   "a4abd940ba3fe6d0": "Wył.",
   "96aefba24f895248": "Skonfigurowane przez Ciebie",
-  "0cf841be1c28af84": "Pen jest niedostępny na platformie środowiska {environment}.",
   "1218f24f8eae28f5": "Połącz się ze środowiska {environment} z usługą Paper w chmurze. Paper Desktop może pozostać zamknięty.",
-  "7890cffd4f13e570": "Otwórz plik projektu w aplikacji {app} w środowisku {environment}. Upewnij się, że polecenie {command} jest dostępne w ścieżce PATH na tej maszynie.",
   "fa3503855a7fcd3e": "Rozpocznij wątek i poproś agenta o użycie Paper. Gdy pojawi się monit, zaloguj się z poziomu wątku.",
   "27cd7cb4b094ebf2": "Rozpocznij wątek i poproś agenta o użycie aplikacji {app}.",
   "adc3a1bed315e30f": "Narzędzia projektowe",
@@ -5916,5 +5914,9 @@
   "c0a040fb81d5cedb": "To połączenie nie ma uprawnień do zarządzania narzędziami projektowymi.",
   "a68c48d3650bcdcf": "Nie udało się zapisać tego narzędzia projektowego.",
   "5afde2d91aa0cda0": "Paper Desktop",
-  "120bde8886b8b16b": "Pen"
+  "120bde8886b8b16b": "Pen",
+  "564280513bb598a8": "Pen konfiguruje obsługiwanych agentów programistycznych.",
+  "4cdc6c2219c3a998": "Zostaw otwarty plik projektu w {app} na komputerze środowiska {environment}.",
+  "644ae6cab5ccec85": "Na komputerze środowiska {environment} otwórz w Pen menu {menu} i włącz swojego agenta.",
+  "fc6ae0b3875ef15f": "Otwórz plik {extension} w Pen, rozpocznij wątek w środowisku {environment} i poproś agenta o użycie Pen."
 }

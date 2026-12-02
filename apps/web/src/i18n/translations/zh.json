@@ -13331,7 +13331,7 @@
   "8bb1084cd2081ea7": "在文件标签页中打开 {name}",
   "ce0014ffb61ece75": "正在加载画布…",
   "c8dc50fabbe7c433": [
-    "请让智能体设计一些内容。画布由此对话工作文件夹下 ",
+    "请让智能体设计一些内容。画布由此会话工作文件夹下 ",
     {
       "t": "code",
       "i": 1,
@@ -13343,9 +13343,7 @@
   "f83aba181abb9425": "已开启",
   "a4abd940ba3fe6d0": "已关闭",
   "96aefba24f895248": "由你配置",
-  "0cf841be1c28af84": "{environment} 的平台不支持 Pen。",
   "1218f24f8eae28f5": "从 {environment} 连接到 Paper 的托管服务。Paper Desktop 无需保持打开。",
-  "7890cffd4f13e570": "在 {environment} 上用 {app} 打开一个设计文件。确保该机器的 PATH 中可以找到 {command}。",
   "fa3503855a7fcd3e": "开始一个会话，并请代理使用 Paper。收到提示后，在会话中登录。",
   "27cd7cb4b094ebf2": "开始一个会话，并请代理使用 {app}。",
   "adc3a1bed315e30f": "设计工具",
@@ -13356,5 +13354,10 @@
   "077063da1b931cdb": "移除 {tool}",
   "448fe0eefc8bdf4c": "添加 {tool}",
   "5afde2d91aa0cda0": "Paper Desktop",
-  "120bde8886b8b16b": "Pen"
+  "120bde8886b8b16b": "Pen",
+  "564280513bb598a8": "Pen 会配置受支持的编程智能体。",
+  "4cdc6c2219c3a998": "请在 {environment} 环境所在的机器上运行 {app}，并保持设计文件打开。",
+  "644ae6cab5ccec85": "在 {environment} 环境所在的机器上，打开 Pen 的“{menu}”，然后启用你使用的智能体。",
+  "fc6ae0b3875ef15f": "在 Pen 中打开 {extension} 文件后，在 {environment} 环境中开始会话，并让智能体使用 Pen。",
+  "f2e393e1419f8c99": "文档"
 }
