@@ -1004,7 +1004,7 @@ function wordStyleVisibility(styles: XmlNode): WordStyleRunHidden | undefined {
 }
 
 function hasXhtmlHeadingText(node: XmlNode): boolean {
-  const visible = /[^\s\p{Default_Ignorable_Code_Point}]/u;
+  const visible = /[^\s\p{Cc}\p{Default_Ignorable_Code_Point}]/u;
   return text(node).some((part) => {
     if (typeof part === "string") return visible.test(part);
     return (
