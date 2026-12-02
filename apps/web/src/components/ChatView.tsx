@@ -3441,10 +3441,13 @@ export default function ChatView(props: ChatViewProps) {
         !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
       )
         return;
-      const attached = await composerRef.current?.attachFilesToThread(routeThreadRef, [file], {
+      const staging = composerRef.current?.attachFilesToThread(routeThreadRef, [file], {
         focus: false,
       });
-      if (attached || currentRouteThreadKeyRef.current !== routeThreadKey) return;
+      if (staging) {
+        await staging;
+        return;
+      }
       toastManager.add({
         type: "error",
         title: gt`Unable to add to chat`,
