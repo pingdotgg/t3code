@@ -17,8 +17,7 @@ import {
   makeUnavailableUsageLimits,
   makeUsageLimits,
 } from "@t3tools/provider-core/server/usageLimits";
-import { FX_DEFAULT_MODEL_SLUG } from "./acpSupport.ts";
-import { readFxCli, runFxCli } from "./cli.ts";
+import { fxBackendEnv, normalizeFxBackendStatus, readFxCli, runFxCli } from "./cli.ts";
 
 /** Built-in fx backends that `fx usage --json` supports (fx 0.0.14+). */
 export const FX_USAGE_BACKENDS = ["gateway", "codex", "grok"] as const;
@@ -173,6 +172,36 @@ const budgetResetsAt = (
   return undefined;
 };
 
+const GATEWAY_BUDGET_METADATA = {
+  daily: {
+    kind: "other",
+    label: "AI Gateway · Daily budget",
+    windowDurationMins: 1440,
+  },
+  weekly: {
+    kind: "weekly",
+    label: "AI Gateway · Weekly budget",
+    windowDurationMins: 10_080,
+  },
+  monthly: {
+    kind: "monthly",
+    label: "AI Gateway · Monthly budget",
+    windowDurationMins: undefined,
+  },
+  none: {
+    kind: "other",
+    label: "AI Gateway · Budget",
+    windowDurationMins: undefined,
+  },
+} as const satisfies Record<
+  "daily" | "weekly" | "monthly" | "none",
+  {
+    readonly kind: ServerProviderUsageWindow["kind"];
+    readonly label: string;
+    readonly windowDurationMins: number | undefined;
+  }
+>;
+
 const codexWindowDescriptor = (
   windowSeconds: number,
 ): { readonly kind: ServerProviderUsageWindow["kind"]; readonly label: string } => {
@@ -247,19 +276,8 @@ export function parseFxUsageOutput(input: {
   if (input.backend === "gateway" && decoded.budget) {
     const { limit, spent, period } = decoded.budget;
     if (limit >= 0 && spent >= 0) {
-      const kind: ServerProviderUsageWindow["kind"] =
-        period === "monthly" ? "monthly" : period === "weekly" ? "weekly" : "other";
-      const label =
-        period === "daily"
-          ? "AI Gateway · Daily budget"
-          : period === "weekly"
-            ? "AI Gateway · Weekly budget"
-            : period === "monthly"
-              ? "AI Gateway · Monthly budget"
-              : "AI Gateway · Budget";
+      const { kind, label, windowDurationMins } = GATEWAY_BUDGET_METADATA[period];
       const resetsAt = budgetResetsAt(period, decoded.fetched_at_ms);
-      const windowDurationMins =
-        period === "daily" ? 1440 : period === "weekly" ? 10_080 : undefined;
       windows.push({
         id: "gateway_budget",
         kind,
@@ -454,49 +472,41 @@ export function combineFxUsageResults(input: {
  */
 export const probeFxBackendUsage = Effect.fn("probeFxBackendUsage")(function* (
   settings: FxSettings,
-  environment: NodeJS.ProcessEnv,
+  env: NodeJS.ProcessEnv,
   backend: FxUsageBackendId,
 ): Effect.fn.Return<
   ReadonlyArray<FxBackendUsageResult>,
   never,
   ChildProcessSpawner.ChildProcessSpawner
 > {
-  const timeoutMs = resolveProviderProbeTimeoutMs("fx", USAGE_PROBE_TIMEOUT_MS, environment);
-  const env = { ...environment, FX_PROVIDER: backend, FX_MODEL: FX_DEFAULT_MODEL_SLUG };
+  const timeoutMs = resolveProviderProbeTimeoutMs("fx", USAGE_PROBE_TIMEOUT_MS, env);
+  const runUsageCommand = (
+    args: ReadonlyArray<string>,
+    parse: (output: {
+      readonly code: number;
+      readonly stdout: string;
+      readonly stderr: string;
+    }) => FxBackendUsageResult,
+  ) =>
+    runFxCli(settings, args, env).pipe(
+      Effect.timeoutOption(timeoutMs),
+      Effect.result,
+      Effect.map((result): FxBackendUsageResult => {
+        if (Result.isFailure(result) || Option.isNone(result.success)) {
+          return { backend, windows: [], probeFailed: true };
+        }
+        return parse(result.success.value);
+      }),
+    );
 
-  const usageEffect = runFxCli(settings, ["usage", "--period", "today", "--json"], env).pipe(
-    Effect.timeoutOption(timeoutMs),
-    Effect.result,
-    Effect.map((result): FxBackendUsageResult => {
-      if (Result.isFailure(result) || Option.isNone(result.success)) {
-        return { backend, windows: [], probeFailed: true };
-      }
-      const output = result.success.value;
-      return parseFxUsageOutput({
-        backend,
-        code: output.code,
-        stdout: output.stdout,
-        stderr: output.stderr,
-      });
-    }),
+  const usageEffect = runUsageCommand(["usage", "--period", "today", "--json"], (output) =>
+    parseFxUsageOutput({ backend, ...output }),
   );
-
   if (backend !== "gateway") {
     return [yield* usageEffect];
   }
 
-  const creditsEffect = runFxCli(settings, ["credits", "--json"], env).pipe(
-    Effect.timeoutOption(timeoutMs),
-    Effect.result,
-    Effect.map((result): FxBackendUsageResult => {
-      if (Result.isFailure(result) || Option.isNone(result.success)) {
-        return { backend: "gateway", windows: [], probeFailed: true };
-      }
-      const output = result.success.value;
-      return parseFxCreditsOutput({ code: output.code, stdout: output.stdout });
-    }),
-  );
-
+  const creditsEffect = runUsageCommand(["credits", "--json"], parseFxCreditsOutput);
   return yield* Effect.all([usageEffect, creditsEffect], { concurrency: "unbounded" });
 });
 
@@ -522,15 +532,12 @@ export const readFxUsageLimits = Effect.fn("readFxUsageLimits")(function* (
     FX_USAGE_BACKENDS,
     (backend) =>
       Effect.gen(function* () {
-        const env = { ...probeEnvironment, FX_PROVIDER: backend, FX_MODEL: FX_DEFAULT_MODEL_SLUG };
+        const env = fxBackendEnv(probeEnvironment, backend);
         const status = Option.getOrUndefined(
           Option.flatMap(yield* readFxCli(settings, ["status", "--json"], env), decodeFxStatusAuth),
         );
-        const auth = nonEmptyTrimmed(status?.auth);
-        const signedIn = auth === undefined ? undefined : auth !== "missing";
-        const team = backend === "gateway" ? nonEmptyTrimmed(status?.team ?? undefined) : undefined;
-        const results =
-          signedIn === true ? yield* probeFxBackendUsage(settings, probeEnvironment, backend) : [];
+        const { signedIn, team } = normalizeFxBackendStatus(backend, status?.auth, status?.team);
+        const results = signedIn === true ? yield* probeFxBackendUsage(settings, env, backend) : [];
         return { backend, signedIn, team, results };
       }),
     { concurrency: "unbounded" },

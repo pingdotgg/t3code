@@ -23,7 +23,7 @@ import {
   type FxModelChoice,
   fxModelSlug,
 } from "./acpSupport.ts";
-import { readFxCli, runFxCli } from "./cli.ts";
+import { fxBackendEnv, normalizeFxBackendStatus, readFxCli, runFxCli } from "./cli.ts";
 import {
   buildServerProvider,
   isCommandMissingCause,
@@ -227,12 +227,11 @@ const probeFxBackend = Effect.fn("probeFxBackend")(function* (
   environment: NodeJS.ProcessEnv,
   backend: { readonly id: string; readonly name: string; readonly login?: string },
 ) {
-  const env = { ...environment, FX_PROVIDER: backend.id, FX_MODEL: FX_DEFAULT_MODEL_SLUG };
+  const env = fxBackendEnv(environment, backend.id);
   const status = Option.getOrUndefined(
     Option.flatMap(yield* readFxCli(settings, ["status", "--json"], env), decodeFxStatus),
   );
-  const auth = fxAuth(status?.auth).status;
-  const signedIn = auth === "unknown" ? undefined : auth === "authenticated";
+  const { signedIn, team } = normalizeFxBackendStatus(backend.id, status?.auth, status?.team);
   const models =
     signedIn === false
       ? undefined
@@ -248,7 +247,7 @@ const probeFxBackend = Effect.fn("probeFxBackend")(function* (
         ? (nonEmptyTrimmed(status?.auth_help) ?? "fx has no credential for this backend.")
         : `Signed out. Run \`${backend.login}\` on this machine.`,
     models,
-    team: backend.id === "gateway" ? nonEmptyTrimmed(status?.team ?? undefined) : undefined,
+    team,
   } satisfies FxBackendProbe;
 });
 

@@ -6,9 +6,32 @@ import * as ChildProcess from "effect/process/ChildProcess";
 
 import {
   AUTH_PROBE_TIMEOUT_MS,
+  nonEmptyTrimmed,
   resolveProviderProbeTimeoutMs,
   spawnAndCollect,
 } from "@t3tools/provider-core/server/snapshotProbe";
+import { FX_DEFAULT_MODEL_SLUG } from "./acpSupport.ts";
+
+export const fxBackendEnv = (
+  environment: NodeJS.ProcessEnv,
+  backend: string,
+): NodeJS.ProcessEnv => ({
+  ...environment,
+  FX_PROVIDER: backend,
+  FX_MODEL: FX_DEFAULT_MODEL_SLUG,
+});
+
+export const normalizeFxBackendStatus = (
+  backend: string,
+  auth: string | undefined,
+  team: string | null | undefined,
+) => {
+  const method = nonEmptyTrimmed(auth);
+  return {
+    signedIn: method === undefined ? undefined : method !== "missing",
+    team: backend === "gateway" ? nonEmptyTrimmed(team ?? undefined) : undefined,
+  };
+};
 
 export const runFxCli = Effect.fn("runFxCli")(function* (
   settings: FxSettings,
