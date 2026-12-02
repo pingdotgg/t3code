@@ -1,6 +1,6 @@
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { DEFAULT_LOCALE } from "../i18n/messages.ts";
 import { desktopBridge } from "./desktop.ts";
@@ -142,7 +142,7 @@ export function formatChatTimestampTooltip(
   isoDate: string,
   timestampFormat: TimestampFormat,
   uiLocale: string = DEFAULT_LOCALE,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   const date = parseTimestampDate(isoDate);
   if (!date) return "";
@@ -150,7 +150,7 @@ export function formatChatTimestampTooltip(
   if (uiLocale !== DEFAULT_LOCALE) {
     const longDate = longDateFormatter(uiLocale).format(wallClockAsUtc(date));
     return resolve(
-      msg("{time}, {date}", { time, date: longDate, $context: "message time, then its date" }),
+      msg({ context: "message time, then its date" })`${{ time }}, ${{ date: longDate }}`,
     );
   }
   const day = date.getDate();
@@ -255,7 +255,7 @@ export function formatDayAwareTimestamp(
   timestampFormat: TimestampFormat,
   nowMs: number = Date.now(),
   timeZone?: string,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   const date = parseTimestampDate(isoDate);
   if (!date) return "";
@@ -264,7 +264,7 @@ export function formatDayAwareTimestamp(
   const messageDay = calendarDay(date, timeZone);
   const dayDiff = today.index - messageDay.index;
   if (dayDiff <= 0) return time;
-  if (dayDiff === 1) return resolve(msg("yesterday at {time}", { time }));
+  if (dayDiff === 1) return resolve(msg`yesterday at ${{ time }}`);
   return `${formatNumericDate(date, messageDay.year === today.year, timeZone)} ${time}`;
 }
 
@@ -274,7 +274,7 @@ export function formatUpcomingTimestamp(
   timestampFormat: TimestampFormat,
   nowMs: number = Date.now(),
   timeZone?: string,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   const date = parseTimestampDate(isoDate);
   if (!date) return "";
@@ -286,7 +286,7 @@ export function formatUpcomingTimestamp(
     return formatDayAwareTimestamp(isoDate, timestampFormat, nowMs, timeZone, resolve);
   }
   if (dayDiff === 0) return time;
-  if (dayDiff === 1) return resolve(msg("tomorrow at {time}", { time }));
+  if (dayDiff === 1) return resolve(msg`tomorrow at ${{ time }}`);
   return `${formatNumericDate(date, targetDay.year === today.year, timeZone)} ${time}`;
 }
 
@@ -326,33 +326,33 @@ export function msUntilRelativeTimeChange(
   return Math.min(nextChangeMs - nowMs, DAY_MS);
 }
 
-const secondsLabel = (count: number, resolve: MFunctionType) =>
-  resolve(msg("{count}s", { count, $context: "seconds, abbreviated" }));
-const minutesLabel = (count: number, resolve: MFunctionType) =>
-  resolve(msg("{count}m", { count, $context: "minutes, abbreviated" }));
-const hoursLabel = (count: number, resolve: MFunctionType) =>
-  resolve(msg("{count}h", { count, $context: "hours, abbreviated" }));
-const daysLabel = (count: number, resolve: MFunctionType) =>
-  resolve(msg("{count}d", { count, $context: "days, abbreviated" }));
+const secondsLabel = (count: number, resolve: M) =>
+  resolve(msg({ context: "seconds, abbreviated" })`${{ count }}s`);
+const minutesLabel = (count: number, resolve: M) =>
+  resolve(msg({ context: "minutes, abbreviated" })`${{ count }}m`);
+const hoursLabel = (count: number, resolve: M) =>
+  resolve(msg({ context: "hours, abbreviated" })`${{ count }}h`);
+const daysLabel = (count: number, resolve: M) =>
+  resolve(msg({ context: "days, abbreviated" })`${{ count }}d`);
 
-function relativeElapsedLabel(elapsedMs: number, resolve: MFunctionType): string {
+function relativeElapsedLabel(elapsedMs: number, resolve: M): string {
   const seconds = Math.floor(elapsedMs / 1000);
   if (seconds < 60) return resolve(msg("just now"));
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return resolve(msg("{count}m ago", { count: minutes }));
+  if (minutes < 60) return resolve(msg`${{ count: minutes }}m ago`);
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return resolve(msg("{count}h ago", { count: hours }));
-  return resolve(msg("{count}d ago", { count: Math.floor(hours / 24) }));
+  if (hours < 24) return resolve(msg`${{ count: hours }}h ago`);
+  return resolve(msg`${{ count: Math.floor(hours / 24) }}d ago`);
 }
 
 export function formatRelativeElapsed(
   elapsedMs: number,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): RelativeTimeParts {
   const label = relativeElapsedLabel(elapsedMs, resolve);
   const seconds = Math.floor(elapsedMs / 1000);
   if (seconds < 60) return { value: label, suffix: null, label };
-  const ago = resolve(msg("ago", { $context: "follows an elapsed time such as 5m" }));
+  const ago = resolve(msg({ context: "follows an elapsed time such as 5m" })`ago`);
   const minutes = Math.floor(seconds / 60);
   if (minutes < 60) return { value: minutesLabel(minutes, resolve), suffix: ago, label };
   const hours = Math.floor(minutes / 60);
@@ -363,7 +363,7 @@ export function formatRelativeElapsed(
 export function formatRelativeTime(
   isoDate: string,
   nowMs: number = Date.now(),
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): RelativeTimeParts | null {
   const elapsedMs = relativeTimeElapsedMs(isoDate, nowMs);
   return elapsedMs === null ? null : formatRelativeElapsed(elapsedMs, resolve);
@@ -373,7 +373,7 @@ export function formatRelativeTime(
 export function formatRelativeTimeLabel(
   isoDate: string,
   nowMs: number = Date.now(),
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   const elapsedMs = relativeTimeElapsedMs(isoDate, nowMs);
   return elapsedMs === null ? "" : relativeElapsedLabel(elapsedMs, resolve);
@@ -383,7 +383,7 @@ export function formatRelativeTimeLabel(
 export function formatElapsedDurationLabel(
   isoDate: string,
   nowMs: number = Date.now(),
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   const date = parseTimestampDate(isoDate);
   if (!date) return "";
@@ -403,7 +403,7 @@ export function formatElapsedDurationLabel(
 export function formatExpiresInLabel(
   isoDate: string,
   nowMs: number = Date.now(),
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   const date = parseTimestampDate(isoDate);
   if (!date) return "";
@@ -412,7 +412,7 @@ export function formatExpiresInLabel(
   const totalSeconds = Math.floor(diffMs / 1000);
   if (totalSeconds < 5) return resolve(msg("Expires in a moment"));
   const expiresIn = (parts: ReadonlyArray<string>) =>
-    resolve(msg("Expires in {duration}", { duration: parts.join(" ") }));
+    resolve(msg`Expires in ${{ duration: parts.join(" ") }}`);
   const days = Math.floor(totalSeconds / 86_400);
   const hours = Math.floor((totalSeconds % 86_400) / 3600);
   const minutes = Math.floor((totalSeconds % 3600) / 60);

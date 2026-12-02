@@ -1,68 +1,68 @@
 import { resolveLocale } from "@t3tools/client-runtime/locales";
 import * as Effect from "effect/Effect";
-import { decodeOptions, gtFallback } from "gt-i18n";
-import { hashMessage } from "gt-i18n/internal";
-import type { MFunctionType } from "gt-i18n/types";
+import { initializeGT, isMsg, m as currentMessages, setLocale, type M, type Msg } from "gt-i18n";
+import { createMessages } from "gt-i18n/internal";
 
 import gtConfig from "../../gt.config.json";
-
-type Catalog = Readonly<Record<string, string>>;
 
 export const DEFAULT_LOCALE = gtConfig.defaultLocale;
 export const SUPPORTED_LOCALES: ReadonlyArray<string> = [DEFAULT_LOCALE, ...gtConfig.locales];
 
 // English is the source text and loads nothing; every other catalog is its own lazy chunk.
-const CATALOGS = import.meta.glob<Catalog>(["./translations/*.json", "!./translations/en.json"], {
+const CATALOGS = import.meta.glob<unknown>(["./translations/*.json", "!./translations/en.json"], {
   import: "default",
 });
 
-const catalogs = new Map<string, Catalog>([[DEFAULT_LOCALE, {}]]);
-const resolvers = new Map<string, MFunctionType>();
+// Sets GT up before it returns its promise, which only waits for English.
+void initializeGT({
+  defaultLocale: DEFAULT_LOCALE,
+  locales: [...SUPPORTED_LOCALES],
+  loadTranslations: async (locale) => (await CATALOGS[`./translations/${locale}.json`]?.()) ?? {},
+});
 
-function resolverFor(locale: string, catalog: Catalog): MFunctionType {
-  const resolve = (message: string, variables: Record<string, unknown> = {}) => {
-    const decoded = decodeOptions(message);
-    const encodedSource = decoded?.$_source;
-    const source = typeof encodedSource === "string" ? encodedSource : message;
-    const options = typeof encodedSource === "string" && decoded ? decoded : variables;
-    const target =
-      locale === DEFAULT_LOCALE
-        ? undefined
-        : catalog[hashMessage(source, { ...options, $format: "ICU" })];
-    // Untranslated text is English, so it takes English plural rules.
-    return target === undefined
-      ? gtFallback(source, { ...options, $locale: DEFAULT_LOCALE })
-      : gtFallback(target, { ...options, $locale: locale, $_fallback: source });
-  };
-  // A message without separate variables carries its options encoded, so its text is fixed:
-  // views resolve the same labels on every render, and decoding and ICU formatting add up.
-  const resolved = new Map<string, string>();
-  const cached = (message: string) => {
-    let text = resolved.get(message);
-    if (text === undefined) {
-      if (resolved.size >= 4096) resolved.clear();
-      text = resolve(message);
-      resolved.set(message, text);
-    }
-    return text;
-  };
-  return ((message, variables) =>
-    typeof message !== "string"
-      ? message
-      : variables === undefined
-        ? cached(message)
-        : resolve(message, variables)) as MFunctionType;
+const loaded = new Set([DEFAULT_LOCALE]);
+const resolvers = new Map<string, M>();
+
+// A message with values is an object, but models, rows and errors keep text: it travels as this
+// marker and its JSON, and every resolver here reads it back, so a language switch still
+// re-renders it. A plain `msg()` string needs no marker.
+const STORED = "\u0001msg:";
+
+/** A `msg()` message as text a model can store; `messagesFor` and `m` resolve it. */
+export function asText(message: string | Msg): string {
+  return typeof message === "string" ? message : STORED + JSON.stringify(message);
 }
 
 /**
- * Resolves `msg()` strings in `locale`, English when its catalog has not loaded. Views pass
+ * A resolver that keeps copy unresolved, for helpers that take one: what they return is stored
+ * text (see `asText`) that a view resolves later.
+ */
+export const storedMessages = ((message: string | Msg | null | undefined) =>
+  message == null ? message : asText(message)) as M;
+
+function readStored(text: string): string | Msg {
+  if (!text.startsWith(STORED)) return text;
+  try {
+    const value: unknown = JSON.parse(text.slice(STORED.length));
+    return isMsg(value) ? value : text;
+  } catch {
+    return text;
+  }
+}
+
+const readingStored = (resolve: M): M =>
+  ((message: string | Msg | null | undefined, values?: Record<string, unknown>) =>
+    resolve(typeof message === "string" ? readStored(message) : message, values)) as M;
+
+/**
+ * Resolves `msg()` messages in `locale`, English when its catalog has not loaded. Views pass
  * `h.reads.i18n.locale`, so a language switch re-renders them; see `I18n.ts`.
  */
-export function messagesFor(locale: string | undefined): MFunctionType {
-  const active = locale !== undefined && catalogs.has(locale) ? locale : DEFAULT_LOCALE;
+export function messagesFor(locale: string | undefined): M {
+  const active = locale !== undefined && loaded.has(locale) ? locale : DEFAULT_LOCALE;
   let resolver = resolvers.get(active);
   if (resolver === undefined) {
-    resolver = resolverFor(active, catalogs.get(active) ?? {});
+    resolver = readingStored(createMessages({ getLocale: () => active }));
     resolvers.set(active, resolver);
   }
   return resolver;
@@ -73,18 +73,24 @@ export const resolveUiLocale = (language: string, browserLocales: ReadonlyArray<
   resolveLocale(language, browserLocales, SUPPORTED_LOCALES, DEFAULT_LOCALE);
 
 /**
- * Loads `locale`'s catalog once. Vite's chunk import is a Promise, so it runs in
- * `Effect.tryPromise`; a failed load leaves the locale unloaded, so it renders English and the
- * next language change retries.
+ * Loads `locale`'s catalog once and makes it GT's current locale, which code outside a view
+ * (`m` from gt-i18n) reads. A failed load leaves the locale unloaded, so it renders English and
+ * the next language change retries.
  */
 export const loadLocale = Effect.fn("i18n.loadLocale")(function* (locale: string) {
-  if (catalogs.has(locale)) return true;
-  const load = CATALOGS[`./translations/${locale}.json`];
-  if (load === undefined) return false;
-  const catalog = yield* Effect.tryPromise({ try: load, catch: () => "catalog unavailable" }).pipe(
-    Effect.option,
-  );
-  if (catalog._tag === "None") return false;
-  catalogs.set(locale, catalog.value);
+  if (!SUPPORTED_LOCALES.includes(locale)) return false;
+  const switched = yield* Effect.tryPromise({
+    try: () => setLocale(locale),
+    catch: () => "catalog unavailable",
+  }).pipe(Effect.option);
+  if (switched._tag === "None") return false;
+  loaded.add(locale);
   return true;
 });
+
+/**
+ * Resolves a `msg()` message in the language on screen, at call time, for text made outside a
+ * view. Views resolve with `messagesFor` so they re-render on a switch. Import it from here, not
+ * gt-i18n: this module sets GT up.
+ */
+export const m: M = readingStored(currentMessages);

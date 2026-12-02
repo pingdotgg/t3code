@@ -30,7 +30,8 @@ import { FileCode2 } from "lucide";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { Marked } from "@t3tools/client-runtime/errors";
+import type { M as Messages } from "gt-i18n";
 
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
@@ -79,13 +80,13 @@ const EVERY_WORKFLOW = "";
 const EVERY_KIND = "*";
 
 const ListTab = Schema.Literals(["needs-you", "running", "all"]);
-const TABS: ReadonlyArray<{ readonly value: WorkflowListTab; readonly label: string }> = [
+const TABS: ReadonlyArray<{ readonly value: WorkflowListTab; readonly label: Marked }> = [
   {
     value: "needs-you",
-    label: msg("Needs you", { $context: "tab: workflow runs that wait on the user" }),
+    label: msg({ context: "tab: workflow runs that wait on the user" })`Needs you`,
   },
-  { value: "running", label: msg("Running", { $context: "tab: workflow runs under way" }) },
-  { value: "all", label: msg("All", { $context: "tab: every workflow run" }) },
+  { value: "running", label: msg({ context: "tab: workflow runs under way" })`Running` },
+  { value: "all", label: msg({ context: "tab: every workflow run" })`All` },
 ];
 const runPanelWidthStore = storedJson(
   "t3code:workflow-run-panel-width",
@@ -363,8 +364,8 @@ function listState(model: WorkflowsModel, snapshot: WorkflowRunsSnapshot): ListS
   };
 }
 
-const kindLabel = (candidate: WorkflowQuestionKind, m: MFunctionType) =>
-  candidate.label ?? m(msg("Other", { $context: "workflow questions that have no kind" }));
+const kindLabel = (candidate: WorkflowQuestionKind, m: Messages) =>
+  candidate.label ?? m(msg({ context: "workflow questions that have no kind" })`Other`);
 
 const WorkflowsViewBase = Html.component({
   name: "WorkflowsView",
@@ -587,7 +588,7 @@ const WorkflowsViewBase = Html.component({
   view: (h, stored) => {
     const model = opened(stored, h.props);
     const m = messagesFor(h.reads.i18n?.locale);
-    const definitionsLabel = m(msg("Definitions", { $context: "workflow definition files" }));
+    const definitionsLabel = m(msg({ context: "workflow definition files" })`Definitions`);
     const theme = h.props.theme ?? "dark";
     const nowMs = Date.now();
     // apps/web's WorkspaceBreadcrumb trail; an ancestor is a muted button back to it.
@@ -643,7 +644,7 @@ const WorkflowsViewBase = Html.component({
           }).class("flex-1"),
           (h.props.environments ?? []).length > 1
             ? NativeSelect(h, {
-                label: m(msg("Environment", { $context: "a T3 Code server to pick" })),
+                label: m(msg({ context: "a T3 Code server to pick" })`Environment`),
                 size: "sm",
                 value: h.props.environmentId,
                 options: (h.props.environments ?? []).map((environment) => ({
@@ -705,7 +706,7 @@ const WorkflowsViewBase = Html.component({
           icon: Icons.workflow(h, 16),
           title: m(msg("Workflows are off")),
           description: interleave(
-            m(msg("Turn them on for this server in {link}.", { link: part("link") })),
+            m(msg`Turn them on for this server in ${{ link: part("link") }}.`),
             {
               link: h.a
                 .attr("href", "/settings/labs")
@@ -782,10 +783,7 @@ const WorkflowsViewBase = Html.component({
                 title: m(msg("No workflow runs yet")),
                 description: interleave(
                   m(
-                    msg(
-                      "A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one under {definitions}, or ask an agent to. {guide}",
-                      { definitions: part("definitions"), guide: part("guide") },
-                    ),
+                    msg`A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one under ${{ definitions: part("definitions") }}, or ask an agent to. ${{ guide: part("guide") }}`,
                   ),
                   {
                     definitions: PlainButton(h, {
@@ -887,15 +885,13 @@ const WorkflowsViewBase = Html.component({
           ),
           state.groups.workflows.length > 1
             ? NativeSelect(h, {
-                label: m(msg("Workflow", { $context: "picker that filters runs by workflow" })),
+                label: m(msg({ context: "picker that filters runs by workflow" })`Workflow`),
                 size: "sm",
                 value: model.workflow,
                 options: [
                   {
                     value: EVERY_WORKFLOW,
-                    label: m(
-                      msg("All {count} workflows", { count: state.groups.workflows.length }),
-                    ),
+                    label: m(msg`All ${{ count: state.groups.workflows.length }} workflows`),
                   },
                   ...state.groups.workflows.map((candidate) => ({
                     value: candidate.name,
@@ -909,9 +905,9 @@ const WorkflowsViewBase = Html.component({
             ? null
             : NativeSelect(h, {
                 label: m(
-                  msg("Kind of question", {
-                    $context: "picker that filters workflow runs by the kind of question they ask",
-                  }),
+                  msg({
+                    context: "picker that filters workflow runs by the kind of question they ask",
+                  })`Kind of question`,
                 ),
                 size: "sm",
                 value: state.kind,
@@ -963,7 +959,7 @@ const WorkflowsViewBase = Html.component({
                   }).children(
                     model.showSkipped
                       ? m(msg("Hide skipped"))
-                      : m(msg("Show {count} skipped", { count: state.visible.skipped })),
+                      : m(msg`Show ${{ count: state.visible.skipped }} skipped`),
                   ),
                 )
               : null,
@@ -1107,7 +1103,7 @@ function SidePanel<M, C extends View.Children<M>>(
     readonly fallback: string;
     readonly inlineFrom: "md" | "xl";
     readonly onResize: (width: number) => M;
-    readonly m: MFunctionType;
+    readonly m: Messages;
     readonly children: C;
   },
 ) {

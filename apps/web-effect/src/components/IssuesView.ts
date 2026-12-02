@@ -15,7 +15,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-i18n";
+import { msg, plural, part } from "gt-i18n";
 import {
   ArrowDownUp,
   AtSign,
@@ -412,7 +412,7 @@ export const IssuesView = Html.component({
         const m = messagesFor($.reads.i18n?.locale);
         return $.evolve({
           notice: copied
-            ? m(msg("{label} copied", { label }))
+            ? m(msg`${{ label }} copied`)
             : m(msg("The clipboard is not available here.")),
         });
       },
@@ -607,13 +607,7 @@ export const IssuesView = Html.component({
                               .attr(
                                 "aria-label",
                                 m(
-                                  msg(
-                                    "{count, plural, one {{formatted} comment} other {{formatted} comments}}",
-                                    {
-                                      count: issue.commentCount,
-                                      formatted: issue.commentCount.toLocaleString(),
-                                    },
-                                  ),
+                                  msg`${plural({ count: issue.commentCount }, { one: part`${{ formatted: issue.commentCount.toLocaleString() }} comment`, other: part`${{ formatted: issue.commentCount.toLocaleString() }} comments` })}`,
                                 ),
                               )
                               .children(
@@ -663,16 +657,16 @@ export const IssuesView = Html.component({
       const filterGroups: ReadonlyArray<FilterGroup> = [
         {
           id: "state",
-          label: m(msg("State", { $context: "issue state filter" })),
+          label: m(msg({ context: "issue state filter" })`State`),
           value: search.status,
           options: [
-            { value: "open", label: m(msg("Open", { $context: "issue state" })), icon: CircleDot },
+            { value: "open", label: m(msg({ context: "issue state" })`Open`), icon: CircleDot },
             {
               value: "closed",
-              label: m(msg("Closed", { $context: "issue state" })),
+              label: m(msg({ context: "issue state" })`Closed`),
               icon: CircleCheck,
             },
-            { value: "all", label: m(msg("All", { $context: "issue filter" })), icon: Layers },
+            { value: "all", label: m(msg({ context: "issue filter" })`All`), icon: Layers },
           ],
         },
         {
@@ -680,7 +674,7 @@ export const IssuesView = Html.component({
           label: m(msg("Involvement")),
           value: search.who,
           options: [
-            { value: "all", label: m(msg("Everyone", { $context: "issue filter" })), icon: Users },
+            { value: "all", label: m(msg({ context: "issue filter" })`Everyone`), icon: Users },
             { value: "assigned", label: m(msg("Assigned to me")), icon: UserCheck },
             { value: "authored", label: m(msg("Opened by me")), icon: PenLine },
             { value: "mentioned", label: m(msg("Mentioning me")), icon: AtSign },
@@ -696,7 +690,7 @@ export const IssuesView = Html.component({
                 summary:
                   hiddenProjects.length === 0
                     ? m(msg("All projects"))
-                    : m(msg("{hidden} hidden", { hidden: hiddenProjects.length })),
+                    : m(msg`${{ hidden: hiddenProjects.length }} hidden`),
                 checked: [
                   ...(hiddenProjects.length === 0 ? [ALL] : []),
                   ...filterProjects
@@ -723,9 +717,9 @@ export const IssuesView = Html.component({
           value: search.label ?? ALL,
           icon: Tag,
           separatorBefore: true,
-          summary: search.label ?? m(msg("Any", { $context: "no label filter" })),
+          summary: search.label ?? m(msg({ context: "no label filter" })`Any`),
           options: [
-            { value: ALL, label: m(msg("Any", { $context: "no label filter" })), icon: Layers },
+            { value: ALL, label: m(msg({ context: "no label filter" })`Any`), icon: Layers },
             ...labels.map((label) => ({ value: label, label })),
           ],
         },
@@ -734,11 +728,11 @@ export const IssuesView = Html.component({
           label: m(msg("Assignee")),
           value: search.assignee ?? ALL,
           icon: User,
-          summary: search.assignee ?? m(msg("Anyone", { $context: "no assignee filter" })),
+          summary: search.assignee ?? m(msg({ context: "no assignee filter" })`Anyone`),
           options: [
             {
               value: ALL,
-              label: m(msg("Anyone", { $context: "no assignee filter" })),
+              label: m(msg({ context: "no assignee filter" })`Anyone`),
               icon: Layers,
             },
             ...assignees.map((login) => ({ value: login, label: login })),
@@ -756,14 +750,14 @@ export const IssuesView = Html.component({
             provider.name.toLowerCase() !== tracker.host
               ? h.span.class("font-normal").children(`· ${tracker.host}`)
               : null,
-            h.span.class("font-normal").children(
-              "· ",
-              m(
-                msg("{count, plural, one {{count} project} other {{count} projects}}", {
-                  count: tracker.projectCount,
-                }),
+            h.span
+              .class("font-normal")
+              .children(
+                "· ",
+                m(
+                  msg`${plural({ count: tracker.projectCount }, { one: part`${{ count: tracker.projectCount }} project`, other: part`${{ count: tracker.projectCount }} projects` })}`,
+                ),
               ),
-            ),
           );
       };
       const note = (text: string) => h.p.class("px-3 text-sm text-muted-foreground").children(text);
@@ -852,11 +846,7 @@ export const IssuesView = Html.component({
                           )
                           .children(
                             h.span.children(
-                              m(
-                                msg("{error} Showing the issues that loaded.", {
-                                  error: listError,
-                                }),
-                              ),
+                              m(msg`${{ error: listError }} Showing the issues that loaded.`),
                             ),
                             Button(h, {
                               size: "xs",
@@ -945,7 +935,7 @@ export const IssuesView = Html.component({
                               h.h1
                                 .class("truncate")
                                 .children(
-                                  m(msg("Issues", { $context: "page title, list of issues" })),
+                                  m(msg({ context: "page title, list of issues" })`Issues`),
                                 ),
                             ),
                         ),
@@ -1002,15 +992,13 @@ export const IssuesView = Html.component({
                           open: model.menu.open === "sort",
                           label: m(msg("Sort issues")),
                           triggerIcon: ArrowDownUp,
-                          triggerLabel: m(
-                            msg("Sort", { $context: "verb, button that sorts a list" }),
-                          ),
+                          triggerLabel: m(msg({ context: "verb, button that sorts a list" })`Sort`),
                           value: search.order,
                           options: [
                             { value: "updated", label: m(msg("Recently updated")), icon: Clock },
                             {
                               value: "created",
-                              label: m(msg("Newest", { $context: "sort order" })),
+                              label: m(msg({ context: "sort order" })`Newest`),
                               icon: CalendarArrowDown,
                             },
                           ],
@@ -1049,13 +1037,13 @@ export const IssuesView = Html.component({
                               open: model.menu.open === "host",
                               label: m(msg("Filter by tracker")),
                               triggerIcon: Plug2,
-                              triggerLabel: m(msg("All", { $context: "issue filter" })),
+                              triggerLabel: m(msg({ context: "issue filter" })`All`),
                               iconOnly: search.host !== undefined,
                               value: search.host ?? ALL,
                               options: [
                                 {
                                   value: ALL,
-                                  label: m(msg("All", { $context: "issue filter" })),
+                                  label: m(msg({ context: "issue filter" })`All`),
                                   icon: Plug2,
                                 },
                                 ...data.trackers.map((tracker) => {

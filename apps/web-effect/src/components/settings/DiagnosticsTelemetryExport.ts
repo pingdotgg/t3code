@@ -12,7 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -153,7 +153,7 @@ class SaveObservability extends Command.Service<SaveObservability>()(
 function runningOverride(
   running: ServerObservability | null,
   { key, sourceKey, variableKey }: SignalDescriptor,
-  m: MFunctionType,
+  m: M,
 ) {
   const url = running?.[key];
   const source = running?.[sourceKey];
@@ -165,9 +165,9 @@ function runningOverride(
   };
 }
 
-function endpointStatus(url: string, check: EndpointCheck | undefined, m: MFunctionType) {
+function endpointStatus(url: string, check: EndpointCheck | undefined, m: M) {
   if (url === "") {
-    return { label: m(msg("Off", { $context: "export disabled" })), dot: "bg-muted-foreground/40" };
+    return { label: m(msg({ context: "export disabled" })`Off`), dot: "bg-muted-foreground/40" };
   }
   if (check?.url !== url) return { label: m(msg("Not checked")), dot: "bg-muted-foreground/40" };
   const { result } = check;
@@ -175,12 +175,12 @@ function endpointStatus(url: string, check: EndpointCheck | undefined, m: MFunct
   switch (result._tag) {
     case "Accepted":
       return {
-        label: m(msg("Connected · {ms} ms", { ms: Math.round(result.latencyMs) })),
+        label: m(msg`Connected · ${{ ms: Math.round(result.latencyMs) }} ms`),
         dot: "bg-success",
       };
     case "Rejected":
       return {
-        label: m(msg("Rejected · HTTP {status}", { status: result.status })),
+        label: m(msg`Rejected · HTTP ${{ status: result.status }}`),
         dot: "bg-destructive",
       };
     case "Unreachable":
@@ -384,18 +384,11 @@ export const DiagnosticsTelemetryExport = Html.component({
                     ? override?.variable
                       ? running
                         ? m(
-                            msg("Running: {url} from {variable}", {
-                              url: running,
-                              variable: override.variable,
-                            }),
+                            msg`Running: ${{ url: running }} from ${{ variable: override.variable }}`,
                           )
-                        : m(
-                            msg("Running: Disabled from {variable}", {
-                              variable: override.variable,
-                            }),
-                          )
+                        : m(msg`Running: Disabled from ${{ variable: override.variable }}`)
                       : running
-                        ? m(msg("Running: {url}", { url: running }))
+                        ? m(msg`Running: ${{ url: running }}`)
                         : m(msg("Running: Disabled"))
                     : null;
                 const pending =

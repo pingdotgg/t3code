@@ -1,7 +1,7 @@
 import { Command, Component, Subscription, UiSchema, type View } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
-import { resolveMarkedText } from "@t3tools/client-runtime/errors";
+import { resolveMarkedText, MarkedText } from "@t3tools/client-runtime/errors";
 import {
   AuthMcpClientAccess,
   EnvironmentCloudLinkStateResult,
@@ -10,7 +10,7 @@ import {
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { Check, Copy, Eye, type IconNode, Lock, PenLine, ShieldCheck, ShieldOff } from "lucide";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -61,9 +61,9 @@ import { cloudAuthSubscription, type CloudLinkAccess } from "../cloud/t3ConnectC
 
 const OTHER_APP = "other";
 const STEPS = [
-  msg("App", { $context: "wizard step: choose the app" }),
-  msg("Access", { $context: "wizard step: choose the access level" }),
-  msg("Connect", { $context: "wizard step: connect the app" }),
+  msg({ context: "wizard step: choose the app" })`App`,
+  msg({ context: "wizard step: choose the access level" })`Access`,
+  msg({ context: "wizard step: connect the app" })`Connect`,
 ] as const;
 
 export const UseInAnotherAppDialogEvents = UiSchema.TaggedEnum({ Closed: {} });
@@ -127,21 +127,18 @@ const UseInAnotherAppModel = Schema.Struct({
   /** The link state from before the running check, for afterFailedCheck. */
   checkPrior: Schema.NullOr(EnvironmentCloudLinkStateResult),
   connecting: Schema.Boolean,
-  operationError: Schema.NullOr(Schema.Array(Schema.String)),
+  operationError: Schema.NullOr(MarkedText),
   tunnelLimit: Schema.NullOr(Schema.Number),
 });
 type UseInAnotherAppModel = typeof UseInAnotherAppModel.Type;
 
 type Queries = {
   readonly access: AsyncResult.AsyncResult<CloudLinkAccess, never>;
-  readonly link: AsyncResult.AsyncResult<
-    EnvironmentCloudLinkStateResult | null,
-    ReadonlyArray<string>
-  >;
+  readonly link: AsyncResult.AsyncResult<EnvironmentCloudLinkStateResult | null, MarkedText>;
 };
 
 /** apps/web's useGate for this machine; the wizard opens only from its own Sharing & access. */
-const gateOf = (model: UseInAnotherAppModel, queries: Queries, m: MFunctionType): McpGate => {
+const gateOf = (model: UseInAnotherAppModel, queries: Queries, m: M): McpGate => {
   const auth = model.auth;
   const signedIn =
     auth?.status === "signed-in" ? true : auth?.status === "signed-out" ? false : undefined;
@@ -184,7 +181,7 @@ const WizardPanel = (h: H) =>
     );
 
 /** apps/web's WizardSteps. */
-const WizardSteps = (h: H, current: number, m: MFunctionType) =>
+const WizardSteps = (h: H, current: number, m: M) =>
   h.ol
     .attr("role", "list")
     .attr("aria-label", m(msg("Setup progress")))
@@ -194,17 +191,14 @@ const WizardSteps = (h: H, current: number, m: MFunctionType) =>
     .children(
       STEPS.map((label, index) =>
         h.li
-          .key(label)
+          .key(String(index))
           .class("min-w-0")
           .children(
             h.button
               .attr("type", "button")
               .attr("disabled", index > current ? "" : undefined)
               .attr("aria-current", index === current ? "step" : undefined)
-              .attr(
-                "aria-label",
-                m(msg("{step}, step {number}", { step: m(label), number: index + 1 })),
-              )
+              .attr("aria-label", m(msg`${{ step: m(label) }}, step ${{ number: index + 1 }}`))
               .class(
                 "flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left outline-none hover:bg-card focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:hover:bg-transparent max-sm:justify-center max-sm:px-2",
                 index === current &&
@@ -234,14 +228,7 @@ const WizardSteps = (h: H, current: number, m: MFunctionType) =>
       ),
     );
 
-const CopyRow = (
-  h: H,
-  id: string,
-  label: string,
-  value: string,
-  copied: string | null,
-  m: MFunctionType,
-) =>
+const CopyRow = (h: H, id: string, label: string, value: string, copied: string | null, m: M) =>
   h.div
     .class("flex min-w-0 items-center gap-2 rounded-lg border border-border bg-muted/50 px-3 py-2")
     .children(
@@ -252,7 +239,7 @@ const CopyRow = (
         size: "icon-xs",
         onPress: UseInAnotherAppMessage.PressedCopy({ text: value, label: id }),
       })
-        .attr("aria-label", m(msg("Copy {label}", { label })))
+        .attr("aria-label", m(msg`Copy ${{ label }}`))
         .children(LucideIcon(h, copied === id ? Check : Copy, { size: 14 })),
     );
 
@@ -268,7 +255,7 @@ const TextButton = (h: H, onPress: Msg, label: string) =>
 const APP_TILE_CLASS =
   "outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:border-primary aria-pressed:bg-primary/8";
 
-const AppStep = (h: H, model: UseInAnotherAppModel, m: MFunctionType) =>
+const AppStep = (h: H, model: UseInAnotherAppModel, m: M) =>
   h.section.class("space-y-3").children(
     h.h3.class("text-sm font-medium").children(m(msg("Which app?"))),
     h.div.class("grid grid-cols-3 gap-2 sm:grid-cols-4").children(
@@ -313,11 +300,9 @@ const ACCESS_ICONS: Readonly<Record<AuthMcpClientAccess, IconNode>> = {
 };
 
 /** apps/web's Access step: one card per level, as its `AccessOption` radios. */
-const AccessStep = (h: H, model: UseInAnotherAppModel, m: MFunctionType) => {
+const AccessStep = (h: H, model: UseInAnotherAppModel, m: M) => {
   const app = appOf(model.appId);
-  const heading = app
-    ? m(msg("What can {app} do?", { app: app.name }))
-    : m(msg("What can the app do?"));
+  const heading = app ? m(msg`What can ${{ app: app.name }} do?`) : m(msg("What can the app do?"));
   return h.section.class("space-y-3").children(
     h.h3.class("text-sm font-medium").children(heading),
     RadioGroup.Root(h, {
@@ -380,14 +365,14 @@ const secondsLeft = (code: AgentsMcpCode, nowMs: number) =>
   Math.max(0, Math.floor((Date.parse(code.expiresAt) - nowMs) / 1000));
 
 /** apps/web's ApprovalCode. */
-const ApprovalCode = (h: H, model: UseInAnotherAppModel, m: MFunctionType) => {
+const ApprovalCode = (h: H, model: UseInAnotherAppModel, m: M) => {
   const left = model.code === null ? 0 : secondsLeft(model.code, model.nowMs);
   const live = model.code !== null && left > 0;
   return h.div.class("space-y-1.5").children(
     h.div.class("flex flex-wrap items-center justify-between gap-2").children(
       h.span
         .class("text-sm")
-        .children(m(msg("Code to approve {level}", { level: accessLevelLabel(model.access, m) }))),
+        .children(m(msg`Code to approve ${{ level: accessLevelLabel(model.access, m) }}`)),
       live
         ? null
         : Button(h, {
@@ -410,25 +395,25 @@ const ApprovalCode = (h: H, model: UseInAnotherAppModel, m: MFunctionType) => {
             CopyRow(
               h,
               "code",
-              m(msg("Code", { $context: "approval code" })),
+              m(msg({ context: "approval code" })`Code`),
               model.code.credential,
               model.copied,
               m,
             ),
-            h.p.class("text-xs text-muted-foreground").children(
-              m(
-                msg("Expires {time} · one use", {
-                  time: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`,
-                }),
+            h.p
+              .class("text-xs text-muted-foreground")
+              .children(
+                m(
+                  msg`Expires ${{ time: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}` }} · one use`,
+                ),
               ),
-            ),
           ]
         : h.p.class("text-xs text-muted-foreground").children(m(msg("The code expired."))),
     model.error ? h.p.class("text-xs text-destructive-foreground").children(model.error) : null,
   );
 };
 
-const ConnectStep = (h: H, model: UseInAnotherAppModel, url: string, m: MFunctionType) => {
+const ConnectStep = (h: H, model: UseInAnotherAppModel, url: string, m: M) => {
   const app = appOf(model.appId);
   const urlRow = CopyRow(h, "url", m(msg("URL")), url, model.copied, m);
   if (app === null || model.otherWay) {
@@ -441,7 +426,7 @@ const ConnectStep = (h: H, model: UseInAnotherAppModel, url: string, m: MFunctio
           ? CopyRow(
               h,
               "message",
-              m(msg("Message", { $context: "message to send" })),
+              m(msg({ context: "message to send" })`Message`),
               message,
               model.copied,
               m,
@@ -458,7 +443,7 @@ const ConnectStep = (h: H, model: UseInAnotherAppModel, url: string, m: MFunctio
               .children(m(msg("Apps that require their own client ID cannot connect.")))
           : app.docs
             ? LinkButton(h, { href: app.docs, variant: "link", size: "compact" }).children(
-                m(msg("{app} help", { app: app.name })),
+                m(msg`${{ app: app.name }} help`),
               )
             : null,
         ApprovalCode(h, model, m),
@@ -487,7 +472,7 @@ const ConnectStep = (h: H, model: UseInAnotherAppModel, url: string, m: MFunctio
                   CopyRow(
                     h,
                     `step-${index}`,
-                    m(msg("Step {number}", { number: index + 1 })),
+                    m(msg`Step ${{ number: index + 1 }}`),
                     command,
                     model.copied,
                     m,
@@ -540,15 +525,15 @@ const GateScreen = (
   model: UseInAnotherAppModel,
   queries: Queries,
   name: string,
-  m: MFunctionType,
+  m: M,
 ) => {
   const linkState = AsyncResult.isSuccess(queries.link) ? queries.link.value : null;
   const checkAgain = Button(h, {
     variant: "outline",
     onPress: UseInAnotherAppMessage.PressedCheckAgain({ prior: linkState }),
   }).children(m(msg("Check again")));
-  const offlineTitle = m(msg("{environment}''s T3 Connect is offline", { environment: name }));
-  const cannotCheckTitle = m(msg("Can't check T3 Connect on {environment}", { environment: name }));
+  const offlineTitle = m(msg`${{ environment: name }}'s T3 Connect is offline`);
+  const cannotCheckTitle = m(msg`Can't check T3 Connect on ${{ environment: name }}`);
   const connecting = model.connecting;
   switch (gate.kind) {
     case "checking":
@@ -562,18 +547,10 @@ const GateScreen = (
         m(msg("Sign in to T3 Connect")),
         [
           m(
-            msg(
-              "Apps like Poke and Claude run in the cloud. They need a public address to reach {environment}.",
-              { environment: name },
-            ),
+            msg`Apps like Poke and Claude run in the cloud. They need a public address to reach ${{ environment: name }}.`,
           ),
           m(
-            msg(
-              "T3 Connect gives {environment} that address. Each app still needs your approval.",
-              {
-                environment: name,
-              },
-            ),
+            msg`T3 Connect gives ${{ environment: name }} that address. Each app still needs your approval.`,
           ),
         ],
         Button(h, { onPress: UseInAnotherAppMessage.PressedSignIn() }).children(
@@ -581,16 +558,12 @@ const GateScreen = (
         ),
       );
     case "disconnected":
-      return GateMessage(h, m(msg("Connect to {environment} first.", { environment: name })));
+      return GateMessage(h, m(msg`Connect to ${{ environment: name }} first.`));
     case "update":
-      return GateMessage(h, m(msg("Update T3 Code on {environment}", { environment: name })));
+      return GateMessage(h, m(msg`Update T3 Code on ${{ environment: name }}`));
     case "no-relay-read":
       return GateMessage(h, cannotCheckTitle, [
-        m(
-          msg("This device needs the View relay permission on {environment}.", {
-            environment: name,
-          }),
-        ),
+        m(msg`This device needs the View relay permission on ${{ environment: name }}.`),
       ]);
     case "error":
       return GateMessage(h, cannotCheckTitle, [m(gate.message)], checkAgain);
@@ -601,9 +574,7 @@ const GateScreen = (
         return GateMessage(
           h,
           reachability ? offlineTitle : cannotCheckTitle,
-          reachability
-            ? [reachability.reason, m(msg("Fix: {fix}", { fix: reachability.fix }))]
-            : [],
+          reachability ? [reachability.reason, m(msg`Fix: ${{ fix: reachability.fix }}`)] : [],
           checkAgain,
         );
       }
@@ -618,13 +589,9 @@ const GateScreen = (
       });
       return GateMessage(
         h,
-        m(msg("Turn on T3 Connect for {environment}", { environment: name })),
+        m(msg`Turn on T3 Connect for ${{ environment: name }}`),
         [
-          m(
-            msg("{environment} gets a public https address, with no router setup.", {
-              environment: name,
-            }),
-          ),
+          m(msg`${{ environment: name }} gets a public https address, with no router setup.`),
           m(msg("Only apps you approve can use it. You can turn it off in Settings.")),
         ],
         turnOnHere.kind === "here"
@@ -677,7 +644,7 @@ const GateScreen = (
                       iconOnly: true,
                     }),
                   ),
-                h.p.children(m(msg("Restart T3 Code on {environment}.", { environment: name }))),
+                h.p.children(m(msg`Restart T3 Code on ${{ environment: name }}.`)),
                 checkAgain,
               ),
       );
@@ -839,9 +806,7 @@ export const UseInAnotherAppDialog = Html.component({
             error === null
               ? null
               : m(
-                  msg("Could not get a code from {environment}. Try again.", {
-                    environment: $.props.environmentLabel ?? "T3 Code",
-                  }),
+                  msg`Could not get a code from ${{ environment: $.props.environmentLabel ?? "T3 Code" }}. Try again.`,
                 ),
         });
       },

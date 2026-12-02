@@ -16,6 +16,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
+import type { Marked } from "@t3tools/client-runtime/errors";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -216,9 +217,9 @@ const guestRows = (projection: OrchestrationV2ThreadProjection) => {
 const attachmentUrl = (shareId: GuestShareId, id: string) =>
   `${GUEST_ATTACHMENT_ROUTE}?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}&id=${encodeURIComponent(id)}`;
 
-const STATUS_LABEL: Record<ThreadGuestMessage["status"], string> = {
+const STATUS_LABEL: Record<ThreadGuestMessage["status"], Marked> = {
   pending: msg("Waiting for approval"),
-  sent: msg("Sent", { $context: "guest message status" }),
+  sent: msg({ context: "guest message status" })`Sent`,
   dismissed: msg("Not sent"),
 };
 
@@ -393,7 +394,7 @@ export const GuestView = Html.component({
                 ? null
                 : Alert(h, { variant: "error", size: "sm" }).children(model.joinError),
               Button(h, { type: "submit", disabled: joining || model.name.trim() === "" }).children(
-                m(msg("Join", { $context: "verb, joins a shared thread" })),
+                m(msg({ context: "verb, joins a shared thread" })`Join`),
               ),
               h.p
                 .class("text-xs text-muted-foreground")
@@ -577,7 +578,7 @@ export const GuestView = Html.component({
                               size: "icon-xs",
                               onPress: GuestMessage.PressedRemoveFile({ index }),
                             })
-                              .attr("aria-label", m(msg("Remove {name}", { name: file.name })))
+                              .attr("aria-label", m(msg`Remove ${{ name: file.name }}`))
                               .children(Icons.x(h, 12)),
                           ),
                       ),

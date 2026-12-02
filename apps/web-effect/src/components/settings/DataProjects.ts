@@ -19,7 +19,8 @@ import {
 } from "../../ui/index.ts";
 import { DEFAULT_LUCIDE_PROJECT_ICON, LucideIcon } from "./DataLucideIcons.ts";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { Marked } from "@t3tools/client-runtime/errors";
+import type { M as Messages } from "gt-i18n";
 
 // Ports of apps/web's projectScripts.ts and projectIdentity.ts for the Projects section.
 
@@ -27,25 +28,25 @@ export const PROJECT_ICON_TEXT_CLASS: Record<ProjectIconColor, string> = PROJECT
 
 export const PROJECT_ICON_COLORS = ProjectIconColor.literals;
 
-export const PROJECT_ICON_COLOR_LABELS: Record<ProjectIconColor, string> = {
-  gray: msg("Gray", { $context: "colour name, project icon colour" }),
-  red: msg("Red", { $context: "colour name, project icon colour" }),
-  orange: msg("Orange", { $context: "colour name, project icon colour" }),
-  amber: msg("Amber", { $context: "colour name, project icon colour" }),
-  yellow: msg("Yellow", { $context: "colour name, project icon colour" }),
-  lime: msg("Lime", { $context: "colour name, project icon colour" }),
-  green: msg("Green", { $context: "colour name, project icon colour" }),
-  emerald: msg("Emerald", { $context: "colour name, project icon colour" }),
-  teal: msg("Teal", { $context: "colour name, project icon colour" }),
-  cyan: msg("Cyan", { $context: "colour name, project icon colour" }),
-  sky: msg("Sky", { $context: "colour name, project icon colour" }),
-  blue: msg("Blue", { $context: "colour name, project icon colour" }),
-  indigo: msg("Indigo", { $context: "colour name, project icon colour" }),
-  violet: msg("Violet", { $context: "colour name, project icon colour" }),
-  purple: msg("Purple", { $context: "colour name, project icon colour" }),
-  fuchsia: msg("Fuchsia", { $context: "colour name, project icon colour" }),
-  pink: msg("Pink", { $context: "colour name, project icon colour" }),
-  rose: msg("Rose", { $context: "colour name, project icon colour" }),
+export const PROJECT_ICON_COLOR_LABELS: Record<ProjectIconColor, Marked> = {
+  gray: msg({ context: "colour name, project icon colour" })`Gray`,
+  red: msg({ context: "colour name, project icon colour" })`Red`,
+  orange: msg({ context: "colour name, project icon colour" })`Orange`,
+  amber: msg({ context: "colour name, project icon colour" })`Amber`,
+  yellow: msg({ context: "colour name, project icon colour" })`Yellow`,
+  lime: msg({ context: "colour name, project icon colour" })`Lime`,
+  green: msg({ context: "colour name, project icon colour" })`Green`,
+  emerald: msg({ context: "colour name, project icon colour" })`Emerald`,
+  teal: msg({ context: "colour name, project icon colour" })`Teal`,
+  cyan: msg({ context: "colour name, project icon colour" })`Cyan`,
+  sky: msg({ context: "colour name, project icon colour" })`Sky`,
+  blue: msg({ context: "colour name, project icon colour" })`Blue`,
+  indigo: msg({ context: "colour name, project icon colour" })`Indigo`,
+  violet: msg({ context: "colour name, project icon colour" })`Violet`,
+  purple: msg({ context: "colour name, project icon colour" })`Purple`,
+  fuchsia: msg({ context: "colour name, project icon colour" })`Fuchsia`,
+  pink: msg({ context: "colour name, project icon colour" })`Pink`,
+  rose: msg({ context: "colour name, project icon colour" })`Rose`,
 };
 
 export function projectColor(projectName: string): ProjectIconColor {
@@ -91,7 +92,7 @@ export const ProjectBadge = <M>(
 /** apps/web's "Project icon" row description: the override, else the icon file or "Automatic". */
 export function projectIconDescription(
   project: Pick<DataProject, "projectIcon" | "faviconPath">,
-  resolve: MFunctionType = mFallback,
+  resolve: Messages = mFallback,
 ): string {
   const icon = project.projectIcon;
   if (icon?.kind === "lucide") return `${icon.name} · ${icon.color}`;
@@ -101,37 +102,37 @@ export function projectIconDescription(
 }
 
 /** apps/web's projectIconOptions.ts emoji set for the icon picker. */
-export const PROJECT_EMOJIS: ReadonlyArray<{ readonly emoji: string; readonly label: string }> = [
-  { emoji: "💻", label: msg("Computer", { $context: "emoji name, project icon" }) },
-  { emoji: "🛠️", label: msg("Tools", { $context: "emoji name, project icon" }) },
-  { emoji: "🚀", label: msg("Rocket", { $context: "emoji name, project icon" }) },
-  { emoji: "🤖", label: msg("Robot", { $context: "emoji name, project icon" }) },
-  { emoji: "✨", label: msg("Sparkles", { $context: "emoji name, project icon" }) },
-  { emoji: "⚡", label: msg("Lightning", { $context: "emoji name, project icon" }) },
-  { emoji: "🌐", label: msg("Web", { $context: "emoji name, project icon" }) },
-  { emoji: "📱", label: msg("Mobile", { $context: "emoji name, project icon" }) },
-  { emoji: "🖥️", label: msg("Desktop", { $context: "emoji name, project icon" }) },
-  { emoji: "⌨️", label: msg("Keyboard", { $context: "emoji name, project icon" }) },
-  { emoji: "⚙️", label: msg("Gear", { $context: "emoji name, project icon" }) },
-  { emoji: "🗄️", label: msg("Database", { $context: "emoji name, project icon" }) },
-  { emoji: "☁️", label: msg("Cloud", { $context: "emoji name, project icon" }) },
-  { emoji: "📦", label: msg("Package", { $context: "emoji name, project icon" }) },
-  { emoji: "📚", label: msg("Books", { $context: "emoji name, project icon" }) },
-  { emoji: "🧪", label: msg("Test tube", { $context: "emoji name, project icon" }) },
-  { emoji: "🔒", label: msg("Lock", { $context: "emoji name, project icon" }) },
-  { emoji: "🎮", label: msg("Game", { $context: "emoji name, project icon" }) },
-  { emoji: "🎵", label: msg("Music", { $context: "emoji name, project icon" }) },
-  { emoji: "🎬", label: msg("Movie", { $context: "emoji name, project icon" }) },
-  { emoji: "🖼️", label: msg("Picture", { $context: "emoji name, project icon" }) },
-  { emoji: "🛍️", label: msg("Shopping", { $context: "emoji name, project icon" }) },
-  { emoji: "🔥", label: msg("Fire", { $context: "emoji name, project icon" }) },
-  { emoji: "💡", label: msg("Idea", { $context: "emoji name, project icon" }) },
-  { emoji: "🧩", label: msg("Puzzle", { $context: "emoji name, project icon" }) },
-  { emoji: "📊", label: msg("Chart", { $context: "emoji name, project icon" }) },
-  { emoji: "🧠", label: msg("Brain", { $context: "emoji name, project icon" }) },
-  { emoji: "🦄", label: msg("Unicorn", { $context: "emoji name, project icon" }) },
-  { emoji: "🐙", label: msg("Octopus", { $context: "emoji name, project icon" }) },
-  { emoji: "🌱", label: msg("Seedling", { $context: "emoji name, project icon" }) },
+export const PROJECT_EMOJIS: ReadonlyArray<{ readonly emoji: string; readonly label: Marked }> = [
+  { emoji: "💻", label: msg({ context: "emoji name, project icon" })`Computer` },
+  { emoji: "🛠️", label: msg({ context: "emoji name, project icon" })`Tools` },
+  { emoji: "🚀", label: msg({ context: "emoji name, project icon" })`Rocket` },
+  { emoji: "🤖", label: msg({ context: "emoji name, project icon" })`Robot` },
+  { emoji: "✨", label: msg({ context: "emoji name, project icon" })`Sparkles` },
+  { emoji: "⚡", label: msg({ context: "emoji name, project icon" })`Lightning` },
+  { emoji: "🌐", label: msg({ context: "emoji name, project icon" })`Web` },
+  { emoji: "📱", label: msg({ context: "emoji name, project icon" })`Mobile` },
+  { emoji: "🖥️", label: msg({ context: "emoji name, project icon" })`Desktop` },
+  { emoji: "⌨️", label: msg({ context: "emoji name, project icon" })`Keyboard` },
+  { emoji: "⚙️", label: msg({ context: "emoji name, project icon" })`Gear` },
+  { emoji: "🗄️", label: msg({ context: "emoji name, project icon" })`Database` },
+  { emoji: "☁️", label: msg({ context: "emoji name, project icon" })`Cloud` },
+  { emoji: "📦", label: msg({ context: "emoji name, project icon" })`Package` },
+  { emoji: "📚", label: msg({ context: "emoji name, project icon" })`Books` },
+  { emoji: "🧪", label: msg({ context: "emoji name, project icon" })`Test tube` },
+  { emoji: "🔒", label: msg({ context: "emoji name, project icon" })`Lock` },
+  { emoji: "🎮", label: msg({ context: "emoji name, project icon" })`Game` },
+  { emoji: "🎵", label: msg({ context: "emoji name, project icon" })`Music` },
+  { emoji: "🎬", label: msg({ context: "emoji name, project icon" })`Movie` },
+  { emoji: "🖼️", label: msg({ context: "emoji name, project icon" })`Picture` },
+  { emoji: "🛍️", label: msg({ context: "emoji name, project icon" })`Shopping` },
+  { emoji: "🔥", label: msg({ context: "emoji name, project icon" })`Fire` },
+  { emoji: "💡", label: msg({ context: "emoji name, project icon" })`Idea` },
+  { emoji: "🧩", label: msg({ context: "emoji name, project icon" })`Puzzle` },
+  { emoji: "📊", label: msg({ context: "emoji name, project icon" })`Chart` },
+  { emoji: "🧠", label: msg({ context: "emoji name, project icon" })`Brain` },
+  { emoji: "🦄", label: msg({ context: "emoji name, project icon" })`Unicorn` },
+  { emoji: "🐙", label: msg({ context: "emoji name, project icon" })`Octopus` },
+  { emoji: "🌱", label: msg({ context: "emoji name, project icon" })`Seedling` },
 ];
 
 /** The first emoji of a pasted value, as apps/web's `firstEmoji`. */

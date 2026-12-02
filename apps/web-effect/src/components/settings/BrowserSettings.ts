@@ -28,7 +28,8 @@ import { isValidSearchUrlTemplate } from "@t3tools/shared/preview";
 import { PREVIEW_VIEWPORT_PRESETS } from "@t3tools/shared/previewViewport";
 import { EllipsisVertical, Plus } from "lucide";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { Marked } from "@t3tools/client-runtime/errors";
+import type { M as Messages } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -58,14 +59,14 @@ import {
 } from "../../ui/index.ts";
 import { SettingsSelect } from "./DataSelect.ts";
 
-const SEARCH_ENGINE_LABELS: Readonly<Record<BrowserSearchEngine, string>> = {
+const SEARCH_ENGINE_LABELS: Readonly<Record<BrowserSearchEngine, Marked>> = {
   duckduckgo: "DuckDuckGo",
   google: "Google",
   bing: "Bing",
   brave: "Brave Search",
   kagi: "Kagi",
   ecosia: "Ecosia",
-  custom: msg("Custom", { $context: "custom search engine" }),
+  custom: msg({ context: "custom search engine" })`Custom`,
 };
 
 /** Browser choices are device preferences, kept with apps/web's client settings. */
@@ -85,13 +86,13 @@ class SaveClientSettings extends Command.Service<SaveClientSettings>()(
   );
 }
 
-const APPEARANCE_LABELS: Readonly<Record<PreviewAppearancePreference, string>> = {
-  system: msg("System", { $context: "appearance follows the system" }),
-  light: msg("Light", { $context: "appearance" }),
-  dark: msg("Dark", { $context: "appearance" }),
+const APPEARANCE_LABELS: Readonly<Record<PreviewAppearancePreference, Marked>> = {
+  system: msg({ context: "appearance follows the system" })`System`,
+  light: msg({ context: "appearance" })`Light`,
+  dark: msg({ context: "appearance" })`Dark`,
 };
 
-const LINK_TARGET_LABELS: Readonly<Record<BrowserLinkTarget, string>> = {
+const LINK_TARGET_LABELS: Readonly<Record<BrowserLinkTarget, Marked>> = {
   system: msg("Your default browser"),
   app: "T3 Code",
 };
@@ -123,7 +124,7 @@ const viewportSelectValue = (viewport: PreviewViewportSetting): string =>
       ? viewport.presetId
       : RESPONSIVE_VALUE;
 
-function viewportLabel(viewport: PreviewViewportSetting, m: MFunctionType): string {
+function viewportLabel(viewport: PreviewViewportSetting, m: Messages): string {
   const value = viewportSelectValue(viewport);
   if (value === FILL_VALUE) return m(msg("Fill panel"));
   if (value === RESPONSIVE_VALUE) return m(msg("Responsive"));
@@ -226,7 +227,7 @@ const DisabledSelect = <M>(h: Html.H<M>, label: string, ariaLabel: string, width
     );
 
 /** apps/web's BrowserProfilesSetting, read-only: profiles live in the desktop app. */
-const BrowserProfilesRow = <M>(h: Html.H<M>, desktop: DesktopValues | null, m: MFunctionType) => {
+const BrowserProfilesRow = <M>(h: Html.H<M>, desktop: DesktopValues | null, m: Messages) => {
   const profiles = desktop?.profiles ?? [{ id: "default", name: m(msg("Default")) }];
   return Settings.Row(h, {
     id: "browser-profiles",
@@ -259,13 +260,13 @@ const BrowserProfilesRow = <M>(h: Html.H<M>, desktop: DesktopValues | null, m: M
                         .class("flex opacity-64")
                         .children(
                           Badge(h, { variant: "default" }).children(
-                            m(msg("Default", { $context: "default browser profile badge" })),
+                            m(msg({ context: "default browser profile badge" })`Default`),
                           ),
                         )
                     : null,
                 ),
               Button(h, { variant: "ghost-muted", size: "icon-xs", disabled: true })
-                .attr("aria-label", m(msg("{name} options", { name: profile.name })))
+                .attr("aria-label", m(msg`${{ name: profile.name }} options`))
                 .children(LucideIcon(h, EllipsisVertical)),
             ),
         ),
@@ -620,9 +621,7 @@ export const BrowserSettings = Html.component({
                                   value: preset.id,
                                   label: preset.label,
                                   detail: preset.detail,
-                                  group: m(
-                                    msg("Standard", { $context: "standard viewport sizes" }),
-                                  ),
+                                  group: m(msg({ context: "standard viewport sizes" })`Standard`),
                                 })),
                               ],
                               onChange: (value) => {

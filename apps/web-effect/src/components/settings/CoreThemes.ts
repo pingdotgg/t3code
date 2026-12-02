@@ -11,6 +11,8 @@ import {
 import { parseThemeSyntax } from "@t3tools/shared/themeFile";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
+import { m } from "../../i18n/messages.ts";
+import type { Marked } from "@t3tools/client-runtime/errors";
 
 import { ThemePaletteId } from "../../lib/theme.ts";
 
@@ -212,13 +214,12 @@ const COLOR_PATTERN =
   /^(#[0-9a-f]{3,8}|(rgb|rgba|hsl|hsla|oklch|oklab|lab|lch|color)\([^()]{1,120}\))$/i;
 
 function parseColors(value: unknown, label: string): Record<string, string> {
-  if (!isRecord(value))
-    throw new Error(msg("Theme {label} must be an object of colors.", { label }));
+  if (!isRecord(value)) throw new Error(m(msg`Theme ${{ label }} must be an object of colors.`));
   const colors: Record<string, string> = {};
   for (const [role, color] of Object.entries(value)) {
     if (!ROLE_SET.has(role)) continue;
     if (typeof color !== "string" || !COLOR_PATTERN.test(color.trim())) {
-      throw new Error(msg("The {role} color is not a valid CSS color.", { role }));
+      throw new Error(m(msg`The ${{ role }} color is not a valid CSS color.`));
     }
     colors[role] = color.trim();
   }
@@ -233,9 +234,9 @@ export function parseThemeFile(value: unknown): CoreThemeDefinition {
   if (!isRecord(value)) throw new Error(msg("Theme files must contain a JSON object."));
   if (value.version !== THEME_FILE_VERSION) {
     throw new Error(
-      msg("This theme file uses an unsupported version. Expected {version}.", {
-        version: THEME_FILE_VERSION,
-      }),
+      m(
+        msg`This theme file uses an unsupported version. Expected ${{ version: THEME_FILE_VERSION }}.`,
+      ),
     );
   }
   const name = typeof value.name === "string" ? value.name.trim() : "";
@@ -251,7 +252,7 @@ export function parseThemeFile(value: unknown): CoreThemeDefinition {
     throw new Error(msg("Theme ids may only contain lowercase letters, numbers, and hyphens."));
   }
   if (RESERVED_THEME_IDS.has(id) || STANDARD_PREFERENCES.has(id)) {
-    throw new Error(msg('The theme id "{id}" is reserved.', { id }));
+    throw new Error(m(msg`The theme id "${{ id }}" is reserved.`));
   }
   const seeds = {
     ...(typeof value.canvas === "string" ? { canvas: value.canvas } : {}),
@@ -270,7 +271,7 @@ export function parseThemeFile(value: unknown): CoreThemeDefinition {
       }
       if (mode === appearance) {
         throw new Error(
-          msg('Theme variants must not repeat the base appearance "{appearance}".', { appearance }),
+          m(msg`Theme variants must not repeat the base appearance "${{ appearance }}".`),
         );
       }
       variants[mode] = parseColors(variantColors, `${mode} variant`);
@@ -333,17 +334,17 @@ export function parseStoredThemes(raw: unknown): ReadonlyArray<CoreThemeDefiniti
 }
 
 /** The roles the theme editor offers; the rest follow the standard palette. */
-export const EDITABLE_THEME_ROLES: ReadonlyArray<readonly [ThemeColorRole, string]> = [
-  ["canvas", msg("Background", { $context: "theme color role" })],
-  ["surface", msg("Surface", { $context: "theme color role" })],
-  ["text", msg("Text", { $context: "theme color role" })],
-  ["textMuted", msg("Muted text", { $context: "theme color role" })],
-  ["border", msg("Border", { $context: "theme color role" })],
-  ["accent", msg("Accent", { $context: "theme color role" })],
-  ["accentForeground", msg("Accent text", { $context: "theme color role" })],
-  ["sidebar", msg("Sidebar", { $context: "theme color role" })],
-  ["sidebarForeground", msg("Sidebar text", { $context: "theme color role" })],
-  ["codeBackground", msg("Code background", { $context: "theme color role" })],
+export const EDITABLE_THEME_ROLES: ReadonlyArray<readonly [ThemeColorRole, Marked]> = [
+  ["canvas", msg({ context: "theme color role" })`Background`],
+  ["surface", msg({ context: "theme color role" })`Surface`],
+  ["text", msg({ context: "theme color role" })`Text`],
+  ["textMuted", msg({ context: "theme color role" })`Muted text`],
+  ["border", msg({ context: "theme color role" })`Border`],
+  ["accent", msg({ context: "theme color role" })`Accent`],
+  ["accentForeground", msg({ context: "theme color role" })`Accent text`],
+  ["sidebar", msg({ context: "theme color role" })`Sidebar`],
+  ["sidebarForeground", msg({ context: "theme color role" })`Sidebar text`],
+  ["codeBackground", msg({ context: "theme color role" })`Code background`],
 ];
 
 /** `#rrggbb` for a color input; non-hex colors fall back to black so the picker still opens. */

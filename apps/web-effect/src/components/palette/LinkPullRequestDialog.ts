@@ -18,7 +18,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -112,11 +112,7 @@ class LinkThreadPullRequest extends Command.Service<LinkThreadPullRequest>()(
   );
 }
 
-function resolveReference(
-  reference: string,
-  identity: RepositoryIdentity | null,
-  m: MFunctionType,
-) {
+function resolveReference(reference: string, identity: RepositoryIdentity | null, m: M) {
   return resolveLinkPullRequestInput(
     {
       reference,
@@ -238,7 +234,7 @@ export const LinkPullRequestDialogNoDeps = LinkPullRequestDialogDef.make({
                 disabled: model.pending || resolved === null || "error" in resolved,
                 onPress: LinkPullRequestDialogMessage.PressedLink(),
               }).children(
-                model.pending ? m(msg("Linking...")) : m(msg("Link", { $context: "verb, button" })),
+                model.pending ? m(msg("Linking...")) : m(msg({ context: "verb, button" })`Link`),
               ),
             ),
           ],

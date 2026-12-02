@@ -80,8 +80,9 @@ import {
 } from "@t3tools/shared/toolOutput";
 import { collectToolFilePaths } from "@t3tools/shared/toolActivity";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivityCopy";
-import { decodeOptions, mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, plural, part as gtPart } from "gt-i18n";
+import { asText, storedMessages } from "../../i18n/messages.ts";
+import type { M } from "gt-i18n";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
@@ -494,18 +495,7 @@ function entryTone(item: OrchestrationV2TurnItem): WorkLogPresentationEntry["ton
  * language, and store this; a view resolves it with `messagesFor(locale)`, so a language switch
  * re-renders it. Helpers that take `resolve` get this to return their copy unresolved.
  */
-// Not `msg` itself: the catalog scanner reads `msg` calls as source strings, and these are
-// strings already in the catalog through their own `msg` call.
-const encodeMessage: typeof msg = msg;
-
-const encode = ((message: string, variables?: Record<string, unknown>) => {
-  if (variables === undefined) return message;
-  const decoded = decodeOptions(message);
-  if (decoded === null || typeof decoded.$_source !== "string")
-    return encodeMessage(message, variables);
-  const { $_source: source, ...options } = decoded;
-  return encodeMessage(source as string, { ...options, ...variables });
-}) as MFunctionType;
+const encode = storedMessages;
 
 /** As apps/web session-logic providerErrorPresentation; `message` and `detail` are stored data. */
 function providerErrorPresentation(
@@ -527,30 +517,27 @@ function providerErrorPresentation(
   const counts = { progress, attempt: item.retry.attempt };
   const message =
     item.status === "running"
-      ? msg("Retrying provider ({progress})", { progress })
+      ? asText(msg`Retrying provider (${{ progress }})`)
       : item.status === "completed"
-        ? msg(
-            "{attempt, plural, one {Provider recovered ({progress} retries)} other {Provider recovered ({progress} retries)}}",
-            counts,
+        ? asText(
+            msg`${plural({ attempt: counts.attempt }, { one: gtPart`Provider recovered (${{ progress: counts.progress }} retries)`, other: gtPart`Provider recovered (${{ progress: counts.progress }} retries)` })}`,
           )
         : item.status === "failed"
           ? item.failure.class === "usage_limit"
-            ? msg(
-                "{attempt, plural, one {Usage limit reached after {progress} retries} other {Usage limit reached after {progress} retries}}",
-                counts,
+            ? asText(
+                msg`${plural({ attempt: counts.attempt }, { one: gtPart`Usage limit reached after ${{ progress: counts.progress }} retries`, other: gtPart`Usage limit reached after ${{ progress: counts.progress }} retries` })}`,
               )
-            : msg(
-                "{attempt, plural, one {Provider error after {progress} retries} other {Provider error after {progress} retries}}",
-                counts,
+            : asText(
+                msg`${plural({ attempt: counts.attempt }, { one: gtPart`Provider error after ${{ progress: counts.progress }} retries`, other: gtPart`Provider error after ${{ progress: counts.progress }} retries` })}`,
               )
-          : msg("Provider retry stopped ({progress})", { progress });
+          : asText(msg`Provider retry stopped (${{ progress }})`);
   return { message, detail: item.failure.message };
 }
 
 // Copy matches apps/web session-logic projectedWorkEntry, so its translations apply.
 function presentationEntry(
   item: OrchestrationV2TurnItem,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): WorkLogPresentationEntry {
   const title = item.title?.trim() || null;
   const common = {
@@ -566,7 +553,7 @@ function presentationEntry(
     case "reasoning":
       return {
         ...common,
-        label: title ?? resolve(msg("Thinking", { $context: "status of an agent reasoning" })),
+        label: title ?? resolve(msg({ context: "status of an agent reasoning" })`Thinking`),
         ...(item.text ? { detail: item.text } : {}),
       };
     case "command_execution":
@@ -575,7 +562,7 @@ function presentationEntry(
         label: title ?? resolve(msg("Ran command")),
         command: item.input,
         rawCommand: item.input,
-        toolTitle: title ?? resolve(msg("Command", { $context: "noun, a shell command tool" })),
+        toolTitle: title ?? resolve(msg({ context: "noun, a shell command tool" })`Command`),
         toolData: item,
       };
     case "file_change":
@@ -585,12 +572,11 @@ function presentationEntry(
           title ??
           (item.changes !== undefined && item.changes.length > 1
             ? resolve(
-                msg("{count, plural, one {Changed {count} file} other {Changed {count} files}}"),
-                { count: item.changes.length },
+                msg`${plural({ count: item.changes.length }, { one: gtPart`Changed ${{ count: item.changes.length }} file`, other: gtPart`Changed ${{ count: item.changes.length }} files` })}`,
               )
-            : resolve(msg("Changed {fileName}", { fileName: item.fileName }))),
+            : resolve(msg`Changed ${{ fileName: item.fileName }}`)),
         changedFiles: item.changes?.length ? item.changes.map((c) => c.path) : [item.fileName],
-        toolTitle: title ?? resolve(msg("File change", { $context: "noun, a tool title" })),
+        toolTitle: title ?? resolve(msg({ context: "noun, a tool title" })`File change`),
         toolData: item,
       };
     case "file_search":
@@ -599,7 +585,7 @@ function presentationEntry(
         label:
           title ?? formatSearchToolLabel(item as never, resolve) ?? resolve(msg("Searched files")),
         ...(item.pattern ? { detail: item.pattern } : {}),
-        toolTitle: title ?? resolve(msg("File search", { $context: "noun, a tool title" })),
+        toolTitle: title ?? resolve(msg({ context: "noun, a tool title" })`File search`),
         toolData: item,
       };
     case "web_search":
@@ -607,15 +593,14 @@ function presentationEntry(
         ...common,
         label: title ?? resolve(msg("Searched the web")),
         ...(item.patterns?.length ? { detail: item.patterns.join(", ") } : {}),
-        toolTitle: title ?? resolve(msg("Web search", { $context: "noun, a tool title" })),
+        toolTitle: title ?? resolve(msg({ context: "noun, a tool title" })`Web search`),
         toolData: item,
       };
     case "dynamic_tool":
       return {
         ...common,
-        label: title ?? item.toolName ?? resolve(msg("Tool call", { $context: "noun" })),
-        toolTitle:
-          title ?? item.toolName ?? resolve(msg("Tool", { $context: "noun, a tool title" })),
+        label: title ?? item.toolName ?? resolve(msg({ context: "noun" })`Tool call`),
+        toolTitle: title ?? item.toolName ?? resolve(msg({ context: "noun, a tool title" })`Tool`),
         toolData: { input: item.input, output: item.output },
       };
     case "todo_list": {
@@ -626,12 +611,10 @@ function presentationEntry(
       return {
         ...common,
         label: current
-          ? resolve(msg("Tasks {done}/{total} · {current}"), {
-              done,
-              total: item.steps.length,
-              current: current.text,
-            })
-          : resolve(msg("Tasks {done}/{total}"), { done, total: item.steps.length }),
+          ? resolve(
+              msg`Tasks ${{ done }}/${{ total: item.steps.length }} · ${{ current: current.text }}`,
+            )
+          : resolve(msg`Tasks ${{ done }}/${{ total: item.steps.length }}`),
       };
     }
     case "approval_request":
@@ -664,7 +647,7 @@ function presentationEntry(
   }
 }
 
-function displayLabel(entry: WorkLogPresentationEntry, resolve: MFunctionType = mFallback): string {
+function displayLabel(entry: WorkLogPresentationEntry, resolve: M = mFallback): string {
   if (entry.itemType === "reasoning") {
     // split/join, not a global replace: V8 returns the replace result as a rope with a node per
     // word, and a long reasoning label held in its row costs ~10x its text.
@@ -687,10 +670,7 @@ function displayLabel(entry: WorkLogPresentationEntry, resolve: MFunctionType = 
     return entry.changedFiles!.length === 1
       ? firstPath
       : resolve(
-          msg("{count, plural, one {{path} +{count} more} other {{path} +{count} more}}", {
-            path: firstPath,
-            count: entry.changedFiles!.length - 1,
-          }),
+          msg`${plural({ count: entry.changedFiles!.length - 1 }, { one: gtPart`${{ path: firstPath }} +${{ count: entry.changedFiles!.length - 1 }} more`, other: gtPart`${{ path: firstPath }} +${{ count: entry.changedFiles!.length - 1 }} more` })}`,
         );
   }
   return entry.label;
@@ -701,7 +681,7 @@ function displayLabel(entry: WorkLogPresentationEntry, resolve: MFunctionType = 
 const itemByEntry = new WeakMap<WorkEntry, OrchestrationV2TurnItem>();
 
 /** A work entry's label in `resolve`'s language; English for an entry with no item behind it. */
-export function workEntryLabel(entry: WorkEntry, resolve: MFunctionType): string {
+export function workEntryLabel(entry: WorkEntry, resolve: M): string {
   const item = itemByEntry.get(entry);
   if (item === undefined || entry.answer.length > 0) return entry.label;
   if (item.type === "web_search" && item.patterns?.length) return entry.label;
@@ -711,7 +691,7 @@ export function workEntryLabel(entry: WorkEntry, resolve: MFunctionType): string
 /** A work group's summary ("Ran 2 commands, read a file") in `resolve`'s language. */
 export function workGroupSummary(
   row: Extract<ThreadRow, { _tag: "WorkGroup" }>,
-  resolve: MFunctionType,
+  resolve: M,
 ): string {
   const items = row.entries.map((entry) => itemByEntry.get(entry));
   if (items.some((item) => item === undefined)) return row.summary;
@@ -1434,7 +1414,7 @@ export function projectThreadSnapshot(
             id: item.id,
             foldId: null,
             tone: "info",
-            message: msg("Context handed off ({strategy})", { strategy: item.strategy }),
+            message: asText(msg`Context handed off (${{ strategy: item.strategy }})`),
             detail: item.summary ?? "",
           }),
         );
@@ -1961,8 +1941,8 @@ export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
           label:
             text.trim().split(/\s+/).join(" ") ||
             (streaming
-              ? msg("Thinking", { $context: "status of an agent reasoning" })
-              : msg("Thought", { $context: "noun, a reasoning step" })),
+              ? asText(msg({ context: "status of an agent reasoning" })`Thinking`)
+              : asText(msg({ context: "noun, a reasoning step" })`Thought`)),
           status: streaming ? "running" : "completed",
           action: "other",
           output: text,
@@ -2006,10 +1986,9 @@ export function snapshotFromDetail(detail: ThreadDetail): ThreadSnapshot {
           ...blank,
           id,
           itemType: "todo_list",
-          label: msg("Tasks {done}/{total}", {
-            done: steps.filter((s) => s.status === "completed").length,
-            total: steps.length,
-          }),
+          label: asText(
+            msg`Tasks ${{ done: steps.filter((s) => s.status === "completed").length }}/${{ total: steps.length }}`,
+          ),
           status: "completed",
           action: "update",
           steps: steps.map((s) => ({ text: s.step, status: s.status })),

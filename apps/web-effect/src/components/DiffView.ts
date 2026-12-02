@@ -18,7 +18,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
@@ -420,7 +420,7 @@ const previewSurface = (tabId: string): Surface => ({
 const surfaceTitle = (
   surface: Surface,
   sessions: DiffViewModel["sessions"],
-  m: MFunctionType,
+  m: M,
   relations: ThreadRelations | null = null,
 ): string => {
   switch (surface.kind) {
@@ -582,7 +582,7 @@ const selectedSurfaceIds = (
 const tabMenuItems = (
   model: Pick<DiffViewModel, "surfaces" | "activeId" | "selection" | "sessions">,
   id: string,
-  m: MFunctionType,
+  m: M,
   browserAvailable: boolean,
 ): ReadonlyArray<ContextMenuItem> => {
   const surfaces = model.surfaces;
@@ -1353,7 +1353,7 @@ export const DiffViewNoDeps = Html.component({
     const editor = props.editor ?? "vscode";
     const projectName =
       props.projectName ??
-      (props.cwd.split("/").at(-1) || m(msg("Project", { $context: "a code project" })));
+      (props.cwd.split("/").at(-1) || m(msg({ context: "a code project" })`Project`));
     const browserAvailable = model.serverBrowser && threadId.length > 0;
     // apps/web offers devices from any thread; the device hub answers what it has.
     const deviceAvailable = devicePanelAvailable && threadId.length > 0;
@@ -1634,9 +1634,7 @@ export const DiffViewNoDeps = Html.component({
                 label: m(msg("Toggle terminal drawer")),
                 tooltip: shortcutLabelForCommand("terminal.toggle")
                   ? m(
-                      msg("Toggle terminal drawer ({shortcut})", {
-                        shortcut: shortcutLabelForCommand("terminal.toggle") ?? "",
-                      }),
+                      msg`Toggle terminal drawer (${{ shortcut: shortcutLabelForCommand("terminal.toggle") ?? "" }})`,
                     )
                   : m(msg("Toggle terminal drawer")),
                 pressed: props.terminalOpen,
@@ -1648,9 +1646,7 @@ export const DiffViewNoDeps = Html.component({
             label: m(msg("Toggle right panel")),
             tooltip: shortcutLabelForCommand("rightPanel.toggle")
               ? m(
-                  msg("Toggle right panel ({shortcut})", {
-                    shortcut: shortcutLabelForCommand("rightPanel.toggle") ?? "",
-                  }),
+                  msg`Toggle right panel (${{ shortcut: shortcutLabelForCommand("rightPanel.toggle") ?? "" }})`,
                 )
               : m(msg("Toggle right panel")),
             pressed: true,

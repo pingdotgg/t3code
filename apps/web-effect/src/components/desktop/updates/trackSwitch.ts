@@ -1,7 +1,7 @@
 import type { DesktopUpdateChannel, DesktopUpdateState } from "@t3tools/contracts";
 import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { channelLabel } from "./updateLogic.ts";
 
@@ -40,7 +40,7 @@ export function channelSwitchBlockReason(
   fromVersion: string,
   release: ChannelSwitchRelease,
   currentMigration: number | undefined,
-  m: MFunctionType,
+  m: M,
 ): string | null {
   const block = channelSwitchBlock(fromVersion, release, currentMigration);
   if (block === null) return null;
@@ -49,17 +49,12 @@ export function channelSwitchBlockReason(
   const version = release.version;
   switch (block) {
     case "server-predates-checks":
-      return m(msg("its server predates database checks; update it on {from} first", { from }));
+      return m(msg`its server predates database checks; update it on ${{ from }} first`);
     case "release-predates-checks":
-      return m(
-        msg("{version} predates database checks; wait for a newer {to} release", { version, to }),
-      );
+      return m(msg`${{ version }} predates database checks; wait for a newer ${{ to }} release`);
     case "unsupported":
       return m(
-        msg(
-          "its database has changes {version} does not support yet; stay on {from} until {to} has them",
-          { version, from, to },
-        ),
+        msg`its database has changes ${{ version }} does not support yet; stay on ${{ from }} until ${{ to }} has them`,
       );
   }
 }
@@ -74,7 +69,7 @@ export function localSwitchBlockReason(
   hosted: ReadonlyArray<HostedServer>,
   backendCount: number,
   localEnvironmentEnabled: boolean,
-  m: MFunctionType,
+  m: M,
 ): string | null {
   if (!localEnvironmentEnabled || desktopUpdateChannelOf(appVersion) === release.channel) {
     return null;
@@ -100,24 +95,15 @@ export function localSwitchBlockReason(
   switch (block) {
     case "server-predates-checks":
       return m(
-        msg(
-          "This app cannot switch: its server predates database checks; update it on {from} first.",
-          { from },
-        ),
+        msg`This app cannot switch: its server predates database checks; update it on ${{ from }} first.`,
       );
     case "release-predates-checks":
       return m(
-        msg(
-          "This app cannot switch: {version} predates database checks; wait for a newer {to} release.",
-          { version, to },
-        ),
+        msg`This app cannot switch: ${{ version }} predates database checks; wait for a newer ${{ to }} release.`,
       );
     case "unsupported":
       return m(
-        msg(
-          "This app cannot switch: its database has changes {version} does not support yet; stay on {from} until {to} has them.",
-          { version, from, to },
-        ),
+        msg`This app cannot switch: its database has changes ${{ version }} does not support yet; stay on ${{ from }} until ${{ to }} has them.`,
       );
   }
 }

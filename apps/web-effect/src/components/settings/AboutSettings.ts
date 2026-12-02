@@ -1,5 +1,6 @@
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { asText } from "../../i18n/messages.ts";
+import type { M as Messages } from "gt-i18n";
 
 import {
   CoreFormMessage,
@@ -79,7 +80,7 @@ const StoreIcon = (h: CoreFormH, store: (typeof MOBILE_STORES)[number]) =>
 /** apps/web's MobileAppSettingsRow: each store button opens a QR code for its link. */
 function StoreButton(
   h: CoreFormH,
-  m: MFunctionType,
+  m: Messages,
   store: (typeof MOBILE_STORES)[number],
   model: CoreFormContext["model"],
 ) {
@@ -113,11 +114,11 @@ function StoreButton(
                   size: 128,
                   level: "M",
                   marginSize: 1,
-                  title: m(msg("{store} link", { store: store.store })),
+                  title: m(msg`${{ store: store.store }} link`),
                 }),
               ),
               LinkButton(h, { href: store.url, variant: "outline", size: "sm" }).children(
-                m(msg("Open {store}", { store: store.store })),
+                m(msg`Open ${{ store: store.store }}`),
               ),
             ),
           ],
@@ -126,7 +127,7 @@ function StoreButton(
   });
 }
 
-function VersionTitle(h: CoreFormH, m: MFunctionType, version: string | null) {
+function VersionTitle(h: CoreFormH, m: Messages, version: string | null) {
   return h.span.class("inline-flex items-baseline gap-2").children(
     m(msg("Version")),
     version
@@ -141,10 +142,10 @@ function VersionTitle(h: CoreFormH, m: MFunctionType, version: string | null) {
                 size: "micro",
                 onPress: CoreFormMessage.PressedCopy({
                   text: version,
-                  label: msg("version", { $context: "the app version, as in Copied version" }),
+                  label: asText(msg({ context: "the app version, as in Copied version" })`version`),
                 }),
               })
-                .attr("aria-label", m(msg("Copy version {version}", { version })))
+                .attr("aria-label", m(msg`Copy version ${{ version }}`))
                 .class("px-0 font-mono text-muted-foreground hover:text-foreground")
                 .children(version),
           }),
@@ -164,10 +165,7 @@ function AboutSettingsView(h: CoreFormH, { m, model, server }: CoreFormContext) 
               m,
               title: m(msg("Organization")),
               description: m(
-                msg(
-                  "This environment is managed by {organization}. Some settings and features follow its policy.",
-                  { organization: server.managedOrganization },
-                ),
+                msg`This environment is managed by ${{ organization: server.managedOrganization }}. Some settings and features follow its policy.`,
               ),
               control: server.managedSupportUrl
                 ? LinkButton(h, {

@@ -31,7 +31,7 @@ import {
   WrapText,
   type IconNode,
 } from "lucide";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { FileManagerRevealKind, ThreadId } from "@t3tools/contracts";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
@@ -287,7 +287,7 @@ function highlightCodeElement(
   codeEl: Element,
   theme: "dark" | "light",
   isStale: () => boolean,
-  resolve: MFunctionType,
+  resolve: M,
   onRun: RunCommand,
 ): Effect.Effect<void> {
   const code = codeEl.textContent ?? "";
@@ -330,7 +330,7 @@ interface CodeFrameInput {
   readonly lang: string;
   /** The fence's text as written, which copy and run use. */
   readonly code: string;
-  readonly resolve: MFunctionType;
+  readonly resolve: M;
   readonly onRun: RunCommand;
   /** The markdown was drawn again since: a pending diagram stays undrawn. */
   readonly isStale: () => boolean;
@@ -432,7 +432,7 @@ function codeBlockFrame(highlightedPre: HTMLPreElement, input: CodeFrameInput): 
     const icon = document.createElement("span");
     icon.className = "inline-block shrink-0";
     icon.setAttribute("style", iconStyle);
-    language.setAttribute("aria-label", resolve(msg("Language: {language}", { language: lang })));
+    language.setAttribute("aria-label", resolve(msg`Language: ${{ language: lang }}`));
     language.title = lang;
     language.append(icon);
   }
@@ -532,7 +532,7 @@ function mermaidView(
   const fail = (message: string) => {
     state = "idle";
     showCode = true;
-    error.textContent = resolve(msg("Unable to render diagram: {message}", { message }));
+    error.textContent = resolve(msg`Unable to render diagram: ${{ message }}`);
     error.hidden = false;
     apply();
   };
@@ -732,7 +732,7 @@ let tableButtonCount = 0;
  */
 function tableFrame(
   table: HTMLTableElement,
-  resolve: MFunctionType,
+  resolve: M,
   onCopy: ((copy: TableCopy) => void) | null,
 ): HTMLDivElement {
   const frame = document.createElement("div");
@@ -765,7 +765,7 @@ function tableFrame(
   return frame;
 }
 
-function showTableCopied(button: Element, resolve: MFunctionType, copied: boolean) {
+function showTableCopied(button: Element, resolve: M, copied: boolean) {
   const label = copied ? resolve(msg("Copied")) : resolve(msg("Copy table"));
   if (button.getAttribute("aria-label") === label) return;
   button.setAttribute("aria-label", label);
@@ -997,7 +997,7 @@ function decorateThreadLink(
   anchor: HTMLAnchorElement,
   link: ThreadLink,
   href: string,
-  resolve: MFunctionType,
+  resolve: M,
   labels: Readonly<Record<string, string>> | undefined,
 ) {
   const machine = link.environmentId === null ? undefined : labels?.[link.environmentId];
@@ -1006,12 +1006,12 @@ function decorateThreadLink(
   const title = ownText
     ? written
     : machine !== undefined
-      ? resolve(msg("Thread on {label}", { label: machine }))
+      ? resolve(msg`Thread on ${{ label: machine }}`)
       : resolve(msg("Thread"));
   anchor.classList.add("t3-chat-thread-link");
-  anchor.setAttribute("aria-label", resolve(msg("Thread, {title}", { title })));
+  anchor.setAttribute("aria-label", resolve(msg`Thread, ${{ title }}`));
   if (machine !== undefined) {
-    anchor.title = resolve(msg("Read the thread on {label}", { label: machine }));
+    anchor.title = resolve(msg`Read the thread on ${{ label: machine }}`);
   }
   const icon = createElement(MessagesSquare, {
     width: "1em",
@@ -1023,7 +1023,7 @@ function decorateThreadLink(
   else anchor.replaceChildren(icon, title);
 }
 
-function decorateLinks(node: HTMLElement, input: MarkdownInput, resolve: MFunctionType) {
+function decorateLinks(node: HTMLElement, input: MarkdownInput, resolve: M) {
   for (const anchor of node.querySelectorAll<HTMLAnchorElement>("a[href]")) {
     if (anchor.dataset.fileChip !== undefined) continue;
     const href = anchor.getAttribute("href") ?? "";
@@ -1055,12 +1055,7 @@ type ChipMode = "link" | "menu" | "inert";
 const chipTargets = new WeakMap<Element, FileChipTarget>();
 
 /** File links and file-path code spans become file chips, as apps/web's ChatMarkdown draws them. */
-function fileChips(
-  node: HTMLElement,
-  cwd: string | undefined,
-  mode: ChipMode,
-  resolve: MFunctionType,
-) {
+function fileChips(node: HTMLElement, cwd: string | undefined, mode: ChipMode, resolve: M) {
   const found = findFileChips(node, cwd);
   if (found.length === 0) return;
   const labels = fileChipLabels(found.map(({ chip }) => chip));

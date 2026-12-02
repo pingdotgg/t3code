@@ -2,7 +2,7 @@ import { UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { ZIP_ERROR_MESSAGES } from "@t3tools/client-runtime/zip/error-messages";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 import * as Schema from "effect/Schema";
 
 import { I18n } from "../../i18n/I18n.ts";
@@ -126,13 +126,13 @@ const PREVIEW_FAILURE_MESSAGES: Readonly<Record<string, string>> = {
 };
 
 /** apps/web's `previewFailureText`: a worker's code in the reader's language, else its text. */
-export const previewFailureText = (m: MFunctionType, failure: PreviewFailure): string => {
+export const previewFailureText = (m: Messages, failure: PreviewFailure): string => {
   const message = failure.code === undefined ? undefined : PREVIEW_FAILURE_MESSAGES[failure.code];
   return message === undefined ? failure.message : m(message);
 };
 
 /** A thrown worker error (`PreviewError`/`ZipError` carry a `code`) as preview text. */
-export const previewErrorText = (m: MFunctionType, cause: unknown, fallback: string): string => {
+export const previewErrorText = (m: Messages, cause: unknown, fallback: string): string => {
   if (typeof cause === "object" && cause !== null && "code" in cause) {
     const code = cause.code;
     const message = typeof code === "string" ? PREVIEW_FAILURE_MESSAGES[code] : undefined;
@@ -151,7 +151,7 @@ export const SurfaceNotice = <M>(h: Html.H<M>, text: string) =>
     .children(text);
 
 /** apps/web's `FileSurfaceLoading`. */
-export const SurfaceLoading = <M>(h: Html.H<M>, m: MFunctionType) =>
+export const SurfaceLoading = <M>(h: Html.H<M>, m: Messages) =>
   h.div
     .attr("role", "status")
     .attr("aria-label", m(msg("Loading file")))
@@ -159,7 +159,7 @@ export const SurfaceLoading = <M>(h: Html.H<M>, m: MFunctionType) =>
     .children(Spinner(h, { size: 20, resolve: m }));
 
 /** apps/web's `FileSurfaceFailure`. */
-export const SurfaceFailure = <M>(h: Html.H<M>, m: MFunctionType, message: string, onRetry?: M) =>
+export const SurfaceFailure = <M>(h: Html.H<M>, m: Messages, message: string, onRetry?: M) =>
   h.div
     .attr("role", "alert")
     .class(
@@ -175,7 +175,7 @@ export const SurfaceFailure = <M>(h: Html.H<M>, m: MFunctionType, message: strin
     );
 
 /** apps/web's Office "No preview for this file" state. */
-export const NoPreview = <M>(h: Html.H<M>, m: MFunctionType, error: string) =>
+export const NoPreview = <M>(h: Html.H<M>, m: Messages, error: string) =>
   h.div
     .attr("role", "alert")
     .class("flex min-h-0 flex-1 flex-col items-center justify-center gap-1 px-6 text-center")
@@ -183,7 +183,7 @@ export const NoPreview = <M>(h: Html.H<M>, m: MFunctionType, error: string) =>
       h.p.class("text-sm font-medium").children(m(msg("No preview for this file"))),
       h.p
         .class("max-w-sm text-xs leading-relaxed text-muted-foreground")
-        .children(m(msg("{error} Save it or open it in another app.", { error }))),
+        .children(m(msg`${{ error }} Save it or open it in another app.`)),
     );
 
 /**
@@ -194,7 +194,7 @@ export async function readPreviewBytes(
   url: string,
   maxBytes: number,
   tooLarge: string,
-  m: MFunctionType,
+  m: Messages,
   signal: AbortSignal,
 ): Promise<ArrayBuffer> {
   const response = await fetch(url, { signal });

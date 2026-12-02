@@ -1,7 +1,7 @@
 import type { View } from "@effect/ui";
 import type { Html } from "@effect/ui/html";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 import { ToastProvider as KitToastProvider, type ToastItem } from "@effect/ui-kit";
 import { CircleAlert, CircleCheck, Info, TriangleAlert, X } from "lucide";
 
@@ -129,7 +129,7 @@ export const Provider = <M, C extends View.Children<M>>(
       | undefined;
     readonly onDismissed?: ((id: string) => M | undefined) | undefined;
     /** Resolves this primitive's own copy; pass `messagesFor(h.reads.i18n.locale)`. */
-    readonly resolve?: MFunctionType | undefined;
+    readonly resolve?: Messages | undefined;
   },
 ) => {
   const { action, leadingIcon, onDismissed } = options;
@@ -144,7 +144,7 @@ export const Provider = <M, C extends View.Children<M>>(
           .viewport(withBaseClass(h.div.attr("data-slot", "toast-viewport"), VIEWPORT))
           .attr(
             "aria-label",
-            m(msg("Notifications", { $context: "screen reader name of the toast area" })),
+            m(msg({ context: "screen reader name of the toast area" })`Notifications`),
           )
           .children(
             toastProvider.toasts.map((toast, index) => {

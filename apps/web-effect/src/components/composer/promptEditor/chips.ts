@@ -188,7 +188,7 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
     chip.dir = "ltr";
     chip.title = path;
     chip.dataset.composerMentionChip = "true";
-    chip.setAttribute("aria-label", m(msg("Preview {path}", { path })));
+    chip.setAttribute("aria-label", m(msg`Preview ${{ path }}`));
     const glyph = el("span", "inline-block shrink-0 self-center");
     glyph.setAttribute("aria-hidden", "true");
     glyph.setAttribute("style", fileTypeIconStyle(path, 14) ?? "");
@@ -239,7 +239,7 @@ export function chipView(props: NodeViewRendererProps, context: ChipContext): No
       Object.assign(el("span", `${CHIP_LABEL} max-w-[16em]`, label), { dir: "auto" }),
     );
     link.href = path;
-    link.setAttribute("aria-label", m(msg("View cited assistant text: {label}", { label })));
+    link.setAttribute("aria-label", m(msg`View cited assistant text: ${{ label }}`));
     link.addEventListener("click", (event) => {
       event.preventDefault();
       context.emit({ _tag: "PressedCitationSource", path });

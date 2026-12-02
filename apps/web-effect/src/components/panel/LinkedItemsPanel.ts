@@ -15,8 +15,9 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Link2, MoreHorizontal, Plus } from "lucide";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part } from "gt-i18n";
+import type { Marked } from "@t3tools/client-runtime/errors";
+import type { M } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -128,20 +129,19 @@ class UnlinkPullRequest extends Command.Service<UnlinkPullRequest>()("t3/panel/U
 const ROW =
   "group relative flex min-h-11 w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-accent/60";
 
-const SOURCE_LABELS: Record<ThreadPullRequestLink["source"], string> = {
+const SOURCE_LABELS: Record<ThreadPullRequestLink["source"], Marked> = {
   manual: msg("Linked by you"),
   created: msg("Created from this thread"),
   agent: msg("Linked by the agent"),
   stack: msg("Found in the stack"),
-  "stack-dismissed": msg("Dismissed", { $context: "pull request link source" }),
+  "stack-dismissed": msg({ context: "pull request link source" })`Dismissed`,
 };
 
-const sourceLabel = (link: ThreadPullRequestLink, m: MFunctionType) =>
-  m(SOURCE_LABELS[link.source]);
+const sourceLabel = (link: ThreadPullRequestLink, m: M) => m(SOURCE_LABELS[link.source]);
 
-const linkActions = (link: ThreadPullRequestLink, m: MFunctionType) => [
+const linkActions = (link: ThreadPullRequestLink, m: M) => [
   { value: "copy", label: m(msg("Copy link")) },
-  { value: "open", label: m(msg("Open", { $context: "verb, open a link" })) },
+  { value: "open", label: m(msg({ context: "verb, open a link" })`Open`) },
   {
     value: "unlink",
     label: link.source === "stack" ? m(msg("Dismiss from thread")) : m(msg("Unlink from thread")),
@@ -228,7 +228,7 @@ export const LinkedItemsPanelNoDeps = Html.component({
         LucideIcon(h, Plus, { size: 14 }).attr("class", "size-3.5"),
         variant === "outline"
           ? m(msg("Link pull request"))
-          : m(msg("Link pull request", { $context: "verb, button" })),
+          : m(msg({ context: "verb, button" })`Link pull request`),
       );
 
     if (links.length === 0 && issues.length === 0) {
@@ -271,7 +271,7 @@ export const LinkedItemsPanelNoDeps = Html.component({
               size: "icon-xs",
               element: menu.trigger({ element: h.button }),
             })
-              .attr("aria-label", m(msg("Actions for #{number}", { number: link.number })))
+              .attr("aria-label", m(msg`Actions for #${{ number: link.number }}`))
               .class("shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100")
               .children(LucideIcon(h, MoreHorizontal, { size: 14 })),
             Menu.Popup(h, menu).children(
@@ -417,15 +417,12 @@ export const LinkedItemsPanelNoDeps = Html.component({
           h.span.children(
             links.length > 0
               ? m(
-                  msg(
-                    "{openCount, plural, one {{openCount} open} other {{openCount} open}} · {linkCount, plural, one {{linkCount} linked} other {{linkCount} linked}}",
-                    { openCount, linkCount: links.length },
-                  ),
+                  msg`${plural({ openCount }, { one: part`${{ openCount }} open`, other: part`${{ openCount }} open` })} · ${plural({ linkCount: links.length }, { one: part`${{ linkCount: links.length }} linked`, other: part`${{ linkCount: links.length }} linked` })}`,
                 )
               : null,
             synced === undefined
               ? null
-              : ` · ${m(msg("synced {time}", { time: formatRelativeTimeLabel(synced, undefined, m) }))}`,
+              : ` · ${m(msg`synced ${{ time: formatRelativeTimeLabel(synced, undefined, m) }}`)}`,
           ),
           linkButton("ghost"),
         ),

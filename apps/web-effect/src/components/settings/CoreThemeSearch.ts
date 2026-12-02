@@ -6,7 +6,7 @@ import {
   searchOpenVsxThemes,
   type OpenVsxThemeExtension,
 } from "@t3tools/shared/openVsxThemes";
-import { msg } from "gt-i18n";
+import { msg, plural, part } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -354,10 +354,7 @@ const ThemeSearchBase = Html.component({
               ? m(msg("Searching themes..."))
               : results
                 ? m(
-                    msg(
-                      "{count, plural, one {{count} supported theme found.} other {{count} supported themes found.}}",
-                      { count: results.length },
-                    ),
+                    msg`${plural({ count: results.length }, { one: part`${{ count: results.length }} supported theme found.`, other: part`${{ count: results.length }} supported themes found.` })}`,
                   )
                 : "",
           ),
@@ -399,33 +396,36 @@ const ThemeSearchBase = Html.component({
                       "group flex min-w-0 flex-col gap-3 rounded-xl border border-border/70 bg-card/60 p-3 transition-colors hover:bg-accent/20",
                     )
                     .children(
-                      h.div.class("flex min-w-0 gap-3").children(
-                        h.div
-                          .class(
-                            "flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted text-muted-foreground",
-                          )
-                          .children(
-                            extension.iconUrl
-                              ? h.img
-                                  .attr("alt", "")
-                                  .attr("loading", "lazy")
-                                  .attr("referrerpolicy", "no-referrer")
-                                  .attr("src", extension.iconUrl)
-                                  .class("size-full object-cover")
-                              : CoreIcon(h, "paintbrush", 16),
-                          ),
-                        h.div.class("min-w-0 flex-1").children(
-                          h.h4.class("truncate text-sm font-medium").children(name),
-                          h.p.class("truncate text-xs text-muted-foreground").children(
-                            m(
-                              msg("{publisher} · {downloads} downloads", {
-                                publisher: extension.publisher,
-                                downloads: DOWNLOAD_FORMAT.format(extension.downloadCount),
-                              }),
+                      h.div
+                        .class("flex min-w-0 gap-3")
+                        .children(
+                          h.div
+                            .class(
+                              "flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-muted text-muted-foreground",
+                            )
+                            .children(
+                              extension.iconUrl
+                                ? h.img
+                                    .attr("alt", "")
+                                    .attr("loading", "lazy")
+                                    .attr("referrerpolicy", "no-referrer")
+                                    .attr("src", extension.iconUrl)
+                                    .class("size-full object-cover")
+                                : CoreIcon(h, "paintbrush", 16),
                             ),
-                          ),
+                          h.div
+                            .class("min-w-0 flex-1")
+                            .children(
+                              h.h4.class("truncate text-sm font-medium").children(name),
+                              h.p
+                                .class("truncate text-xs text-muted-foreground")
+                                .children(
+                                  m(
+                                    msg`${{ publisher: extension.publisher }} · ${{ downloads: DOWNLOAD_FORMAT.format(extension.downloadCount) }} downloads`,
+                                  ),
+                                ),
+                            ),
                         ),
-                      ),
                       h.p
                         .class("line-clamp-2 min-h-8 text-xs leading-4 text-muted-foreground")
                         .children(
@@ -439,7 +439,7 @@ const ThemeSearchBase = Html.component({
                                 .attr("href", extension.sourceUrl)
                                 .attr("target", "_blank")
                                 .attr("rel", "noreferrer")
-                                .attr("aria-label", m(msg("View source for {name}", { name })))
+                                .attr("aria-label", m(msg`View source for ${{ name }}`))
                                 .class(
                                   "inline-flex size-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground",
                                 )
@@ -456,11 +456,11 @@ const ThemeSearchBase = Html.component({
                             "aria-label",
                             installed
                               ? installing
-                                ? m(msg("Updating {name}", { name }))
-                                : m(msg("Update {name}", { name }))
+                                ? m(msg`Updating ${{ name }}`)
+                                : m(msg`Update ${{ name }}`)
                               : installing
-                                ? m(msg("Installing {name}", { name }))
-                                : m(msg("Install {name}", { name })),
+                                ? m(msg`Installing ${{ name }}`)
+                                : m(msg`Install ${{ name }}`),
                           )
                           .children(
                             installing

@@ -22,7 +22,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { msg } from "gt-i18n";
+import { msg, plural, part } from "gt-i18n";
 import { RefreshCw, X } from "lucide";
 
 import { I18n } from "../i18n/I18n.ts";
@@ -1025,13 +1025,13 @@ const UsageViewBase = Html.component({
                             (provider) => PROVIDER_PRESENTATION[provider].label,
                             m,
                           )
-                        : m(msg("Ready", { $context: "environment usage status" })),
+                        : m(msg({ context: "environment usage status" })`Ready`),
         };
       });
       const failed = statuses.filter((status) => status.error !== null);
       const coverage = [
         ...failed.map((status) =>
-          m(msg("{environment}: {error}", { environment: status.label, error: status.error })),
+          m(msg`${{ environment: status.label }}: ${{ error: status.error }}`),
         ),
         ...(merged?.contractMismatches ?? []).flatMap((mismatch) => {
           const status = statuses.find((entry) => entry.environmentId === mismatch.environmentId);
@@ -1042,9 +1042,7 @@ const UsageViewBase = Html.component({
         ...((merged?.duplicateSources.length ?? 0) > 0
           ? [
               m(
-                msg("Counted once across environments sharing a transcript directory: {sources}", {
-                  sources: merged?.duplicateSources.join(", ") ?? "",
-                }),
+                msg`Counted once across environments sharing a transcript directory: ${{ sources: merged?.duplicateSources.join(", ") ?? "" }}`,
               ),
             ]
           : []),
@@ -1055,9 +1053,7 @@ const UsageViewBase = Html.component({
           : statuses.length === 1
             ? (statuses[0]?.label ?? primaryLabel)
             : m(
-                msg("{count, plural, one {{count} environments} other {{count} environments}}", {
-                  count: statuses.length,
-                }),
+                msg`${plural({ count: statuses.length }, { one: part`${{ count: statuses.length }} environments`, other: part`${{ count: statuses.length }} environments` })}`,
               );
 
       const windowLabel =
@@ -1065,16 +1061,10 @@ const UsageViewBase = Html.component({
           ? null
           : window.resolution === "hour" && window.sinceTime && window.untilTime
             ? m(
-                msg("{start} to {end}", {
-                  start: formatDateTimeShort(window.sinceTime, window.timeZone, hour12, locale),
-                  end: formatDateTimeShort(window.untilTime, window.timeZone, hour12, locale),
-                }),
+                msg`${{ start: formatDateTimeShort(window.sinceTime, window.timeZone, hour12, locale) }} to ${{ end: formatDateTimeShort(window.untilTime, window.timeZone, hour12, locale) }}`,
               )
             : m(
-                msg("{start} to {end}", {
-                  start: formatDayShort(window.sinceDay, locale),
-                  end: formatDayShort(window.untilDay, locale),
-                }),
+                msg`${{ start: formatDayShort(window.sinceDay, locale) }} to ${{ end: formatDayShort(window.untilDay, locale) }}`,
               );
 
       const refreshButton = () =>
@@ -1301,16 +1291,15 @@ const UsageViewBase = Html.component({
                       .class("space-y-2 py-12 text-center text-sm text-muted-foreground")
                       .children(
                         failed.map((status) =>
-                          h.p.key(status.environmentId).children(
-                            failed.length > 1
-                              ? m(
-                                  msg("{environment}: {error}", {
-                                    environment: status.label,
-                                    error: status.error,
-                                  }),
-                                )
-                              : (status.error ?? ""),
-                          ),
+                          h.p
+                            .key(status.environmentId)
+                            .children(
+                              failed.length > 1
+                                ? m(
+                                    msg`${{ environment: status.label }}: ${{ error: status.error }}`,
+                                  )
+                                : (status.error ?? ""),
+                            ),
                         ),
                       )
                   : UsageSkeleton(h, m)

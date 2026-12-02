@@ -5,7 +5,7 @@ import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { TimestampFormat } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -83,17 +83,17 @@ type ThreadTimelineMessage = typeof ThreadTimelineMessage.Type;
 type H = Html.H<ThreadTimelineMessage>;
 
 /** As apps/web MessagesTimeline.logic turn folds. */
-function foldLabel(header: TurnFoldRow, m: MFunctionType) {
+function foldLabel(header: TurnFoldRow, m: M) {
   const duration = header.durationMs === null ? null : formatDuration(header.durationMs, m);
   switch (header.variant) {
     case "stopped":
       return duration
-        ? m(msg("You stopped after {duration}", { duration }))
+        ? m(msg`You stopped after ${{ duration }}`)
         : m(msg("You stopped this response"));
     case "continued":
-      return duration ? m(msg("Continued for {duration}", { duration })) : m(msg("Continued"));
+      return duration ? m(msg`Continued for ${{ duration }}`) : m(msg("Continued"));
     default:
-      return duration ? m(msg("Worked for {duration}", { duration })) : m(msg("Worked"));
+      return duration ? m(msg`Worked for ${{ duration }}`) : m(msg("Worked"));
   }
 }
 
@@ -221,7 +221,7 @@ function row(h: H, value: ThreadRow, props: ThreadTimelineProps, hits: ReadonlyS
 
 function fold(
   h: H,
-  m: MFunctionType,
+  m: M,
   header: TurnFoldRow,
   folded: ReadonlyArray<ThreadRow>,
   props: ThreadTimelineProps,
@@ -300,7 +300,7 @@ function fold(
 
 function item(
   h: H,
-  m: MFunctionType,
+  m: M,
   value: TimelineItem,
   props: ThreadTimelineProps,
   expanded: Readonly<Record<string, boolean>>,

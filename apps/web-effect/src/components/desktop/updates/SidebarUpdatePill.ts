@@ -6,7 +6,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import { Check, CircleArrowUp, Download, RefreshCw, RotateCw } from "lucide";
 
 import { I18n } from "../../../i18n/I18n.ts";
@@ -165,7 +165,7 @@ function StatusIcon(h: H, status: IconStatus, percent: number | null) {
 }
 
 /** apps/web's SidebarUpdateReleaseNotes, read-only: links live in Settings → About. */
-function ReleaseNotes(h: H, state: DesktopUpdateState, tooltip: string, m: MFunctionType) {
+function ReleaseNotes(h: H, state: DesktopUpdateState, tooltip: string, m: M) {
   const now = Date.now();
   const releasedAt = state.releaseNotes.find(
     (note) => note.version === state.availableVersion,
@@ -212,7 +212,7 @@ function ReleaseNotes(h: H, state: DesktopUpdateState, tooltip: string, m: MFunc
                   .children(
                     index === 0
                       ? m(msg("What's changed"))
-                      : m(msg("Changes in {version}", { version: note.version })),
+                      : m(msg`Changes in ${{ version: note.version }}`),
                   ),
             note.intro
               ? h.p.class("break-words text-xs leading-5").children(note.intro)
@@ -256,7 +256,7 @@ const PillModel = Schema.Struct({
 type PillModel = typeof PillModel.Type;
 
 /** What "update everything" would do now, with this app's own update folded in. */
-function everythingOf(model: PillModel, m: MFunctionType) {
+function everythingOf(model: PillModel, m: M) {
   const state = model.state;
   const action = state === null ? "none" : resolveUpdateAction(state);
   const localUpdateVersion =
@@ -282,11 +282,7 @@ const restartIds = (plan: ReturnType<typeof planUpdateEverything>) => ({
     .map((m) => m.environmentId),
 });
 
-function runMachineViews(
-  run: UpdateEverythingRun,
-  machines: ReadonlyArray<FleetMachine>,
-  m: MFunctionType,
-) {
+function runMachineViews(run: UpdateEverythingRun, machines: ReadonlyArray<FleetMachine>, m: M) {
   return run.machines.map((machine) => ({
     machine,
     status: resolveUpdateRunMachineStatus(
@@ -306,7 +302,7 @@ function Capsule(
   model: PillModel,
   run: UpdateEverythingRun,
   icon: ReturnType<typeof StatusIcon>,
-  m: MFunctionType,
+  m: M,
 ) {
   const state = model.state;
   const views = runMachineViews(run, model.machines, m);
@@ -339,7 +335,7 @@ function Capsule(
               .class("text-muted-foreground tabular-nums")
               .children(
                 restartSeconds !== null
-                  ? m(msg("Restart in {seconds}s", { seconds: restartSeconds }))
+                  ? m(msg`Restart in ${{ seconds: restartSeconds }}s`)
                   : local?.status === "downloading"
                     ? m(msg("downloading"))
                     : m(msg("waiting")),
@@ -632,9 +628,7 @@ export const SidebarUpdatePill = Html.component({
               ? m(msg("Updates unavailable"))
               : m(msg("Check for updates"));
       const label =
-        disabledReason === null
-          ? tooltip
-          : m(msg("{tooltip}: {detail}", { tooltip, detail: disabledReason }));
+        disabledReason === null ? tooltip : m(msg`${{ tooltip }}: ${{ detail: disabledReason }}`);
       const tipContent =
         !runsEverything && showsUpdate && state !== null && state.releaseNotes.length > 0
           ? ReleaseNotes(h, state, tooltip, m)

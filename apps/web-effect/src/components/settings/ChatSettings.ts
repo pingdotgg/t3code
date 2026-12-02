@@ -1,5 +1,6 @@
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { Marked } from "@t3tools/client-runtime/errors";
+import type { M } from "gt-i18n";
 import {
   DEFAULT_CLIENT_SETTINGS,
   ScreenReaderAnnouncements,
@@ -21,11 +22,11 @@ import { Settings, Switch } from "../../ui/index.ts";
 
 // Port of ChatSettingsPanel in apps/web/src/components/settings/SettingsPanels.tsx.
 
-const TOOL_CALL_VISIBILITY_LABELS: Record<ToolCallVisibility, string> = {
+const TOOL_CALL_VISIBILITY_LABELS: Record<ToolCallVisibility, Marked> = {
   showAll: msg("Show all"),
   hideSuccessful: msg("Hide successful"),
   hideAll: msg("Hide all"),
-  zen: msg("Zen", { $context: "tool call visibility" }),
+  zen: msg({ context: "tool call visibility" })`Zen`,
 };
 
 const SCREEN_READER_ANNOUNCEMENTS_LABELS: Record<ScreenReaderAnnouncements, string> = {
@@ -38,28 +39,19 @@ const isToolCallVisibility = Schema.is(ToolCallVisibility);
 const isScreenReaderAnnouncements = Schema.is(ScreenReaderAnnouncements);
 const DEFAULTS = DEFAULT_CLIENT_SETTINGS;
 
-function followUpDescription(m: MFunctionType, sendShortcut: string, modifier: string): string {
+function followUpDescription(m: M, sendShortcut: string, modifier: string): string {
   if (sendShortcut === "mod-enter-multiline") {
     return m(
-      msg(
-        "Queue follow-ups while the agent runs or steer the current run. Press {modifier} + Enter for single-line prompts or {modifier} + Shift + Enter for multiline prompts to do the opposite for one message.",
-        { modifier },
-      ),
+      msg`Queue follow-ups while the agent runs or steer the current run. Press ${{ modifier }} + Enter for single-line prompts or ${{ modifier }} + Shift + Enter for multiline prompts to do the opposite for one message.`,
     );
   }
   if (sendShortcut === "mod-enter") {
     return m(
-      msg(
-        "Queue follow-ups while the agent runs or steer the current run. Press {modifier} + Shift + Enter to do the opposite for one message.",
-        { modifier },
-      ),
+      msg`Queue follow-ups while the agent runs or steer the current run. Press ${{ modifier }} + Shift + Enter to do the opposite for one message.`,
     );
   }
   return m(
-    msg(
-      "Queue follow-ups while the agent runs or steer the current run. Press {modifier} + Enter to do the opposite for one message.",
-      { modifier },
-    ),
+    msg`Queue follow-ups while the agent runs or steer the current run. Press ${{ modifier }} + Enter to do the opposite for one message.`,
   );
 }
 
@@ -69,11 +61,11 @@ function ChatSettingsView(h: CoreFormH, { m, client, model }: CoreFormContext) {
     { value: "enter", label: "Enter" },
     {
       value: "mod-enter-multiline",
-      label: m(msg("{modifierLabel} + Enter for multiline prompts", { modifierLabel: modifier })),
+      label: m(msg`${{ modifierLabel: modifier }} + Enter for multiline prompts`),
     },
     {
       value: "mod-enter",
-      label: m(msg("{modifierLabel} + Enter always", { modifierLabel: modifier })),
+      label: m(msg`${{ modifierLabel: modifier }} + Enter always`),
     },
   ] as const;
   return [
@@ -194,16 +186,10 @@ function ChatSettingsView(h: CoreFormH, { m, client, model }: CoreFormContext) {
           description:
             client.sideThreadOpenTarget === "panel"
               ? m(
-                  msg(
-                    "Where a click opens a subagent, a side chat, or a thread on a linked environment. {modifier}-click or middle-click opens it in the main view instead.",
-                    { modifier },
-                  ),
+                  msg`Where a click opens a subagent, a side chat, or a thread on a linked environment. ${{ modifier }}-click or middle-click opens it in the main view instead.`,
                 )
               : m(
-                  msg(
-                    "Where a click opens a subagent, a side chat, or a thread on a linked environment. {modifier}-click or middle-click opens it in the side panel instead.",
-                    { modifier },
-                  ),
+                  msg`Where a click opens a subagent, a side chat, or a thread on a linked environment. ${{ modifier }}-click or middle-click opens it in the side panel instead.`,
                 ),
           reset:
             client.sideThreadOpenTarget !== DEFAULTS.sideThreadOpenTarget

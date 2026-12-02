@@ -11,14 +11,14 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { asText, messagesFor } from "../../i18n/messages.ts";
+import type { M as Messages } from "gt-i18n";
 import { ChevronDown, ChevronRight, FolderOpen, Info, TriangleAlert } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { preferredEditor } from "../../services/SettingsCoreApi.ts";
 import * as FilesApi from "../../services/FilesApi.ts";
 import * as ServerConfig from "../../services/ServerConfig.ts";
-import { messagesFor } from "../../i18n/messages.ts";
 import * as SettingsDataApi from "../../services/SettingsDataApi.ts";
 import {
   Alert,
@@ -282,7 +282,7 @@ class OpenLogsFolder extends Command.Service<OpenLogsFolder>()("settingsData/Ope
           const editor = yield* preferredEditor(editors);
           if (editor === null) {
             return DiagnosticsSettingsMessage.FailedOpenLogsFolder({
-              message: msg("No available editor can open {targetPath}.", { targetPath: path }),
+              message: asText(msg`No available editor can open ${{ targetPath: path }}.`),
             });
           }
           return yield* files.openInEditor({ path, editor }).pipe(
@@ -362,11 +362,11 @@ function formatShortProcessName(command: string): string {
   return name.length > 42 ? `${name.slice(0, 39)}...` : name;
 }
 
-function formatProcessType(process: SettingsDataApi.DataProcess, m: MFunctionType): string {
+function formatProcessType(process: SettingsDataApi.DataProcess, m: Messages): string {
   if (process.depth > 0) return m(msg("Subprocess"));
   if (/\b(codex|claude|opencode|cursor)\b/i.test(process.command))
-    return m(msg("Agent", { $context: "process type" }));
-  return m(msg("Process", { $context: "process type" }));
+    return m(msg({ context: "process type" })`Agent`);
+  return m(msg({ context: "process type" })`Process`);
 }
 
 function shortenTraceId(traceId: string): string {
@@ -391,10 +391,10 @@ function visibleProcessTree(
   return visible;
 }
 
-const RelativeNoWrap = (iso: string, m: MFunctionType) =>
+const RelativeNoWrap = (iso: string, m: Messages) =>
   formatRelativeTimeLabel(iso, Date.now(), m).replaceAll(" ", " ");
 
-const LastChecked = <M>(h: Html.H<M>, at: string | null, m: MFunctionType) => {
+const LastChecked = <M>(h: Html.H<M>, at: string | null, m: Messages) => {
   if (at === null) {
     return h.span.class("text-2xs text-muted-foreground/50").children(m(msg("Checking")));
   }
@@ -404,21 +404,20 @@ const LastChecked = <M>(h: Html.H<M>, at: string | null, m: MFunctionType) => {
       .class("text-2xs text-muted-foreground/50")
       .children(m(msg("Checked unavailable")));
   }
-  return h.span.class("text-2xs text-muted-foreground/60").children(
-    relative.suffix !== null
-      ? withMonoTime(
-          h,
-          (time) =>
-            m(
-              msg("Checked {time} ago", {
-                time,
-                $context: "the time is an elapsed time such as 5m",
-              }),
-            ),
-          relative.value,
-        )
-      : m(msg("Checked {time}", { time: relative.value })),
-  );
+  return h.span
+    .class("text-2xs text-muted-foreground/60")
+    .children(
+      relative.suffix !== null
+        ? withMonoTime(
+            h,
+            (time) =>
+              m(
+                msg({ context: "the time is an elapsed time such as 5m" })`Checked ${{ time }} ago`,
+              ),
+            relative.value,
+          )
+        : m(msg`Checked ${{ time: relative.value }}`),
+    );
 };
 
 const DiagnosticsRefreshButton = <M>(h: Html.H<M>, pending: boolean, label: string, onPress: M) =>
@@ -434,7 +433,7 @@ const StatBlock = <M>(
     readonly value: string;
     readonly tooltip?: string | undefined;
     readonly tone?: "default" | "warning" | "danger" | undefined;
-    readonly m: MFunctionType;
+    readonly m: Messages;
   },
 ) =>
   h.div.class("min-w-0 border-border/60 px-4 py-3 sm:px-5").children(
@@ -448,7 +447,7 @@ const StatBlock = <M>(
           ? h.span
               .attr("role", "img")
               .attr("title", options.tooltip)
-              .attr("aria-label", options.m(msg("{label} details", { label: options.label })))
+              .attr("aria-label", options.m(msg`${{ label: options.label }} details`))
               .class(
                 "cursor-pointer inline-flex size-3.5 shrink-0 items-center justify-center rounded-sm text-muted-foreground/60 hover:text-foreground",
               )
@@ -565,7 +564,7 @@ const DiagnosticsTable = <M, C extends View.Children<M>>(
 const ExpandableText = (
   h: Html.H<DiagnosticsSettingsMessage>,
   options: {
-    readonly m: MFunctionType;
+    readonly m: Messages;
     readonly key: string;
     readonly text: string;
     readonly expanded: ReadonlyArray<string>;
@@ -603,7 +602,7 @@ const logTraceId = (log: SettingsDataApi.DataTraceDiagnostics["logs"][number]) =
   return typeof traceId === "string" && traceId.length > 0 ? traceId : null;
 };
 
-const TraceIdCell = <M>(h: Html.H<M>, key: string, traceId: string, m: MFunctionType) =>
+const TraceIdCell = <M>(h: Html.H<M>, key: string, traceId: string, m: Messages) =>
   h.div.class("flex w-full min-w-0 max-w-full items-center gap-2").children(
     h.span
       .class("min-w-0 flex-1 truncate font-mono text-2xs")
@@ -719,11 +718,7 @@ export const DiagnosticsSettings = Html.component({
             signal,
             confirmTitle:
               signal === "SIGKILL"
-                ? m(
-                    msg("Send SIGKILL to process {pid}? This cannot be handled by the process.", {
-                      pid,
-                    }),
-                  )
+                ? m(msg`Send SIGKILL to process ${{ pid }}? This cannot be handled by the process.`)
                 : null,
           }),
         );
@@ -736,7 +731,7 @@ export const DiagnosticsSettings = Html.component({
           source === "processes"
             ? [FetchDiagnostics.make({ kind: "processes" })]
             : ([] as ReadonlyArray<ReturnType<typeof FetchDiagnostics.make>>);
-        const couldNotSend = m(msg("Could not send {signal}", { signal }));
+        const couldNotSend = m(msg`Could not send ${{ signal }}`);
         if (error !== null) {
           return $.evolve({
             signalingKey: null,
@@ -764,8 +759,8 @@ export const DiagnosticsSettings = Html.component({
             description:
               message ??
               (source === "processes"
-                ? m(msg("Failed to send {signal}.", { signal }))
-                : m(msg("Failed to send {signal} to process {pid}.", { signal, pid }))),
+                ? m(msg`Failed to send ${{ signal }}.`)
+                : m(msg`Failed to send ${{ signal }} to process ${{ pid }}.`)),
           },
         }).run(...refresh);
       },
@@ -894,9 +889,7 @@ export const DiagnosticsSettings = Html.component({
                       })
                         .attr(
                           "aria-label",
-                          isExpanded
-                            ? m(msg("Collapse {name}", { name }))
-                            : m(msg("Expand {name}", { name })),
+                          isExpanded ? m(msg`Collapse ${{ name }}`) : m(msg`Expand ${{ name }}`),
                         )
                         .children(icon(h, isExpanded ? ChevronDown : ChevronRight, "size-3.5"))
                     : h.span.class("size-5 shrink-0").attr("aria-hidden", "true"),
@@ -1175,25 +1168,24 @@ export const DiagnosticsSettings = Html.component({
                       // apps/web shows this in a tooltip; the src/ui Tooltip takes only a <button>.
                       return h.div
                         .key(`${bucket.startedAt}:${index}`)
-                        .attr("title", m(msg("Avg {average}%, peak {peak}%", { average, peak })))
+                        .attr("title", m(msg`Avg ${{ average }}%, peak ${{ peak }}%`))
                         .class("flex h-full min-w-1 flex-1 items-end")
                         .children(
-                          h.div.class("relative h-full w-full").children(
-                            h.span.class("sr-only").children(
-                              m(
-                                msg("Average CPU {average}%, peak CPU {peak}%", {
-                                  average,
-                                  peak,
-                                }),
-                              ),
+                          h.div
+                            .class("relative h-full w-full")
+                            .children(
+                              h.span
+                                .class("sr-only")
+                                .children(
+                                  m(msg`Average CPU ${{ average }}%, peak CPU ${{ peak }}%`),
+                                ),
+                              h.div
+                                .class("absolute inset-x-0 bottom-0 rounded-t-sm bg-foreground/15")
+                                .attr("style", `height:${peakHeight}%`),
+                              h.div
+                                .class("absolute inset-x-0 bottom-0 rounded-t-sm bg-foreground/60")
+                                .attr("style", `height:${averageHeight}%`),
                             ),
-                            h.div
-                              .class("absolute inset-x-0 bottom-0 rounded-t-sm bg-foreground/15")
-                              .attr("style", `height:${peakHeight}%`),
-                            h.div
-                              .class("absolute inset-x-0 bottom-0 rounded-t-sm bg-foreground/60")
-                              .attr("style", `height:${averageHeight}%`),
-                          ),
                         );
                     }),
                   ),
@@ -1270,8 +1262,8 @@ export const DiagnosticsSettings = Html.component({
                             .attr(
                               "aria-label",
                               process.isServerRoot
-                                ? m(msg("Root process {name}", { name }))
-                                : m(msg("Child process {name}", { name })),
+                                ? m(msg`Root process ${{ name }}`)
+                                : m(msg`Child process ${{ name }}`),
                             )
                             .children(
                               h.span.class("size-5 shrink-0").attr("aria-hidden", "true"),
@@ -1353,9 +1345,7 @@ export const DiagnosticsSettings = Html.component({
                   value: trace ? formatCount(trace.slowSpanCount) : "...",
                   tooltip: trace
                     ? m(
-                        msg("Spans with a duration of {duration} or longer.", {
-                          duration: formatDiagnosticsDuration(trace.slowSpanThresholdMs),
-                        }),
+                        msg`Spans with a duration of ${{ duration: formatDiagnosticsDuration(trace.slowSpanThresholdMs) }} or longer.`,
                       )
                     : m(msg("Spans at or above the configured slow-span threshold.")),
                   tone: trace && trace.slowSpanCount > 0 ? "warning" : "default",

@@ -12,8 +12,8 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part as gtPart, select } from "gt-i18n";
+import type { M } from "gt-i18n";
 import {
   ArrowUpRight,
   CircleCheck,
@@ -247,26 +247,24 @@ function checksRollup(checks: ReadonlyArray<PullRequestCheck>) {
 }
 
 /** apps/web pullRequestPresentation `pullRequestChecksCountLabel`. */
-function checksCountLabel(checks: ReadonlyArray<PullRequestCheck>, m: MFunctionType) {
+function checksCountLabel(checks: ReadonlyArray<PullRequestCheck>, m: M) {
   const count = (test: (check: PullRequestCheck) => boolean) => checks.filter(test).length;
   const failed = count(failing);
   if (failed > 0) {
     return m(
-      msg("{count, plural, one {{count} failed} other {{count} failed}}", { count: failed }),
+      msg`${plural({ count: failed }, { one: gtPart`${{ count: failed }} failed`, other: gtPart`${{ count: failed }} failed` })}`,
     );
   }
   const awaiting = count((check) => check.status === "action-required");
   if (awaiting > 0) {
     return m(
-      msg("{count, plural, one {{count} awaiting action} other {{count} awaiting action}}", {
-        count: awaiting,
-      }),
+      msg`${plural({ count: awaiting }, { one: gtPart`${{ count: awaiting }} awaiting action`, other: gtPart`${{ count: awaiting }} awaiting action` })}`,
     );
   }
   const running = count((check) => check.status === "pending");
   if (running > 0) {
     return m(
-      msg("{count, plural, one {{count} running} other {{count} running}}", { count: running }),
+      msg`${plural({ count: running }, { one: gtPart`${{ count: running }} running`, other: gtPart`${{ count: running }} running` })}`,
     );
   }
   return null;
@@ -379,16 +377,10 @@ export const DetailsPullRequest = Html.component({
           : PullRequestStateGlyph(h, { state, isDraft }, m, 16);
       const openLabel = title
         ? m(
-            msg(
-              "{term, select, mr {Merge request} cr {Change request} other {Pull request}} #{number}: {title}",
-              { term, number: props.number, title },
-            ),
+            msg`${select({ term }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} #${{ number: props.number }}: ${{ title }}`,
           )
         : m(
-            msg(
-              "{term, select, mr {Merge request} cr {Change request} other {Pull request}} #{number}",
-              { term, number: props.number },
-            ),
+            msg`${select({ term }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} #${{ number: props.number }}`,
           );
       const watching = props.watching && (state ?? "open") === "open";
       const action = rowAction(detail);
@@ -434,7 +426,7 @@ export const DetailsPullRequest = Html.component({
               element: trigger(h.button),
               onPress: DetailsPullRequestMessage.PressedStopWatching(),
             })
-              .attr("aria-label", m(msg("Stop watching #{number}", { number: props.number })))
+              .attr("aria-label", m(msg`Stop watching #${{ number: props.number }}`))
               .class(part === "icon" ? ICON_ACTION : SPLIT_SECONDARY, "group/watch")
               .children(
                 LucideIcon(h, Eye, { size: 14 }).attr(
@@ -524,16 +516,11 @@ export const DetailsPullRequest = Html.component({
     Component.provide(StopWatching.layer),
   );
 
-function chipFor(
-  m: MFunctionType,
-  action: RowAction,
-  term: "mr" | "cr" | "pr",
-  inThisThread: boolean,
-) {
+function chipFor(m: M, action: RowAction, term: "mr" | "cr" | "pr", inThisThread: boolean) {
   switch (action) {
     case "resolve":
       return {
-        label: m(msg("Resolve", { $context: "verb, resolves merge conflicts" })),
+        label: m(msg({ context: "verb, resolves merge conflicts" })`Resolve`),
         tooltip: inThisThread
           ? m(msg("Resolve the conflicts in this thread"))
           : m(msg("Check the branch out and resolve the conflicts in a new thread")),
@@ -542,7 +529,7 @@ function chipFor(
       };
     case "fix":
       return {
-        label: m(msg("Fix", { $context: "verb, fixes failing checks" })),
+        label: m(msg({ context: "verb, fixes failing checks" })`Fix`),
         tooltip: inThisThread
           ? m(msg("Fix the failing checks in this thread"))
           : m(msg("Fix the failing checks in a new thread")),
@@ -551,24 +538,18 @@ function chipFor(
       };
     case "ready":
       return {
-        label: m(msg("Ready", { $context: "verb, marks a draft pull request ready for review" })),
+        label: m(msg({ context: "verb, marks a draft pull request ready for review" })`Ready`),
         tooltip: m(
-          msg(
-            "Mark this {term, select, mr {merge request} cr {change request} other {pull request}} as ready for review",
-            { term },
-          ),
+          msg`Mark this ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })} as ready for review`,
         ),
         destructive: false,
         external: false,
       };
     case "merge":
       return {
-        label: m(msg("Merge", { $context: "verb, merges a pull request" })),
+        label: m(msg({ context: "verb, merges a pull request" })`Merge`),
         tooltip: m(
-          msg(
-            "Merge this {term, select, mr {merge request} cr {change request} other {pull request}} ({method, select, merge {merge} squash {squash} rebase {rebase} fastForward {fast-forward} other {merge}})",
-            { term, method: "merge" },
-          ),
+          msg`Merge this ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })} (${select({ method: "merge" }, { merge: "merge", squash: "squash", rebase: "rebase", fastForward: "fast-forward", other: "merge" })})`,
         ),
         destructive: false,
         external: false,
@@ -578,7 +559,7 @@ function chipFor(
 
 function checksPopover(
   h: H,
-  m: MFunctionType,
+  m: M,
   model: { readonly overlay: typeof Overlay.Type },
   checks: ReadonlyArray<PullRequestCheck>,
   state: "passing" | "failing" | "pending",
@@ -596,7 +577,7 @@ function checksPopover(
       h.div.class("contents").children(
         popover
           .trigger({ element: h.button })
-          .attr("aria-label", m(msg("Open checks: {summary}", { summary })))
+          .attr("aria-label", m(msg`Open checks: ${{ summary }}`))
           .class(META, "min-w-0 shrink")
           .children(
             checksIcon(h, state),
@@ -627,7 +608,7 @@ function checksPopover(
 
 function mergeDialog(
   h: H,
-  m: MFunctionType,
+  m: M,
   number: number,
   term: "mr" | "cr" | "pr",
   detail: PullRequestDetail | null,
@@ -646,18 +627,12 @@ function mergeDialog(
           Dialog.Header(h).children(
             Dialog.Title(h, dialog).children(
               m(
-                msg(
-                  "Merge {term, select, mr {merge request} cr {change request} other {pull request}}?",
-                  { term },
-                ),
+                msg`Merge ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}?`,
               ),
             ),
             Dialog.Description(h, dialog).children(
               m(
-                msg(
-                  "This merges #{number} using {method, select, merge {merge} squash {squash} rebase {rebase} fastForward {fast-forward} other {merge}}.",
-                  { number, method: methodKey },
-                ),
+                msg`This merges #${{ number }} using ${select({ method: methodKey }, { merge: "merge", squash: "squash", rebase: "rebase", fastForward: "fast-forward", other: "merge" })}.`,
               ),
             ),
           ),
@@ -668,7 +643,7 @@ function mergeDialog(
               onPress: DetailsPullRequestMessage.RequestedOverlay({ overlay: null }),
             }).children(m(msg("Cancel"))),
             Button(h, { size: "sm", onPress: DetailsPullRequestMessage.ConfirmedMerge() }).children(
-              m(msg("Merge", { $context: "verb, merges a pull request" })),
+              m(msg({ context: "verb, merges a pull request" })`Merge`),
             ),
           ),
         ],

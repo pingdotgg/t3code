@@ -188,17 +188,14 @@ export class PlanTrackSwitch extends Command.Service<PlanTrackSwitch>()(
         Effect.gen(function* () {
           const m = messagesFor(locale);
           const label = channelLabel(channel, m);
-          const title = m(msg("Could not switch to {label}", { label }));
+          const title = m(msg`Could not switch to ${{ label }}`);
           const release = yield* tracks.latestRelease(channel, m);
           if (release === null) {
             return {
               _tag: "Failed",
               title,
               reason: m(
-                msg(
-                  "Could not find the latest {label} release in this environment's npm registry.",
-                  { label },
-                ),
+                msg`Could not find the latest ${{ label }} release in this environment's npm registry.`,
               ),
             } as const;
           }
@@ -230,9 +227,7 @@ export class PlanTrackSwitch extends Command.Service<PlanTrackSwitch>()(
             Effect.succeed({
               _tag: "Failed",
               title: messagesFor(locale)(
-                msg("Could not switch to {label}", {
-                  label: channelLabel(channel, messagesFor(locale)),
-                }),
+                msg`Could not switch to ${{ label: channelLabel(channel, messagesFor(locale)) }}`,
               ),
               reason: error.message,
             } as const),
@@ -265,9 +260,7 @@ export class StartTrackSwitch extends Command.Service<StartTrackSwitch>()(
         Effect.gen(function* () {
           const m = messagesFor(locale);
           const { release, switchesLocal } = plan;
-          const title = m(
-            msg("Could not switch to {label}", { label: channelLabel(release.channel, m) }),
-          );
+          const title = m(msg`Could not switch to ${{ label: channelLabel(release.channel, m) }}`);
           // A build on another track re-checks the feed, older releases allowed down to the
           // checked one. The saved track is the user's intent and stays even when no such build
           // is ready yet.
@@ -290,16 +283,11 @@ export class StartTrackSwitch extends Command.Service<StartTrackSwitch>()(
                 description:
                   found !== null
                     ? m(
-                        msg(
-                          "This app found {found}, which is older than {version}. Try again in a few minutes.",
-                          { found, version: release.version },
-                        ),
+                        msg`This app found ${{ found }}, which is older than ${{ version: release.version }}. Try again in a few minutes.`,
                       )
                     : (state.message ??
                       m(
-                        msg("This app found no build of {version} to install.", {
-                          version: release.version,
-                        }),
+                        msg`This app found no build of ${{ version: release.version }} to install.`,
                       )),
               };
             }

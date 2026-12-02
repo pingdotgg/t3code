@@ -1,6 +1,6 @@
 import type { UsageModelPriceOverride } from "@t3tools/contracts";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import * as Schema from "effect/Schema";
 
 export const USAGE_PRICE_FIELDS = [
@@ -144,14 +144,12 @@ const hasRates = (row: UsagePriceRow) =>
   USAGE_PRICE_FIELDS.some((field) => row[field.key].trim() !== "");
 
 /** Why a row's rates cannot be saved, or null. Blank cache prices use the input rate. */
-function priceProblem(row: UsagePriceRow, target: string, resolve: MFunctionType) {
+function priceProblem(row: UsagePriceRow, target: string, resolve: M) {
   for (const field of USAGE_PRICE_FIELDS) {
     const raw = row[field.key].trim().replace(",", ".");
     if (raw === "") {
       if (field.optional) continue;
-      return resolve(
-        msg("{field} is required on {target}.", { field: resolve(field.label), target }),
-      );
+      return resolve(msg`${{ field: resolve(field.label) }} is required on ${{ target }}.`);
     }
     const value = Number(raw);
     if (
@@ -205,7 +203,7 @@ export function usagePricePatch(
     readonly prices: Readonly<Record<string, UsageModelPriceOverride>>;
     readonly aliases: Readonly<Record<string, string>>;
   },
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ):
   | {
       readonly _tag: "patch";
@@ -263,7 +261,7 @@ export function usagePriceRowErrors(
   targets: ReadonlyArray<
     UsagePriceSource & { readonly label: string; readonly unavailable: string | null }
   >,
-  resolve: MFunctionType,
+  resolve: M,
 ): { readonly errors: ReadonlyMap<string, string>; readonly waiting: ReadonlySet<string> } {
   const errors = new Map<string, string>();
   const waiting = new Set<string>();
@@ -302,10 +300,7 @@ export function usagePriceRowErrors(
           errors.set(
             row.id,
             resolve(
-              msg(
-                '{target} maps this model. Remove it from "Apply to" or clear its mapping first.',
-                { target: target.label },
-              ),
+              msg`${{ target: target.label }} maps this model. Remove it from "Apply to" or clear its mapping first.`,
             ),
           );
         }
@@ -335,9 +330,7 @@ export function usagePriceRowErrors(
         if (seen.has(model)) {
           errors.set(
             row.id,
-            resolve(
-              msg("Model mappings cannot form a cycle on {target}.", { target: target.label }),
-            ),
+            resolve(msg`Model mappings cannot form a cycle on ${{ target: target.label }}.`),
           );
           break;
         }

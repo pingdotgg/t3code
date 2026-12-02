@@ -17,7 +17,7 @@ import {
   EnvironmentId,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import { ChevronsLeftRightEllipsis, Plus, Terminal } from "lucide";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -355,7 +355,7 @@ const AddEnvironmentDialog = (
     readonly hosts: ReadonlyArray<DesktopDiscoveredSshHost> | null;
     readonly error: string | null;
   },
-  m: MFunctionType,
+  m: M,
 ) => {
   const modeCard = (
     mode: typeof AddMode.Type,
@@ -507,7 +507,7 @@ const AddEnvironmentDialog = (
               empty:
                 ssh.hosts === null
                   ? m(msg("Loading hosts…"))
-                  : m(msg('No hosts match "{query}".', { query: draft.sshHost.trim() })),
+                  : m(msg`No hosts match "${{ query: draft.sshHost.trim() }}".`),
               children: hosts.map((host) => {
                 const value = sshHostSuggestionValue(host);
                 const address = formatSshTarget(host);
@@ -577,11 +577,7 @@ const AddEnvironmentDialog = (
             Dialog.Title(h, dialog).children(
               draft.routeTarget === null
                 ? m(msg("Add Environment"))
-                : m(
-                    msg("Add a route to {environment}", {
-                      environment: draft.routeTarget.label,
-                    }),
-                  ),
+                : m(msg`Add a route to ${{ environment: draft.routeTarget.label }}`),
             ),
             Dialog.Description(h, dialog).children(
               draft.routeTarget === null
@@ -650,7 +646,7 @@ function linkPlan(
 const T3_CONNECT_NAME = "T3 Connect";
 
 /** apps/web's LinkMachineBadge: linked already, or how this app knows a machine it is not on. */
-const LinkMachineBadge = (h: H, machine: LinkMachine, linked: boolean, m: MFunctionType) =>
+const LinkMachineBadge = (h: H, machine: LinkMachine, linked: boolean, m: M) =>
   linked
     ? Badge(h, { variant: "success", size: "sm" }).children(m(msg("Linked")))
     : machine.connected
@@ -667,7 +663,7 @@ const LinkMachineSelect = (
   machines: ReadonlyArray<LinkMachine>,
   linkedIds: ReadonlyArray<string>,
   disabled: boolean,
-  m: MFunctionType,
+  m: M,
 ) => {
   const another = m(msg("Another address…"));
   const picked = machines.find((machine) => machine.environmentId === selected) ?? null;
@@ -732,7 +728,7 @@ const LinkMachineSelect = (
 };
 
 /** apps/web's LinkAddressWarning: where a typed address leads, and that the code goes there. */
-const LinkAddressWarning = (h: H, address: string, m: MFunctionType) =>
+const LinkAddressWarning = (h: H, address: string, m: M) =>
   Alert(h, { variant: "warning", size: "lg" }).children(
     AlertLayout(h, {
       content: [
@@ -759,7 +755,7 @@ const LinkDialog = (
     readonly linkedIds: ReadonlyArray<string>;
     readonly sourceLabel: string | null;
   },
-  m: MFunctionType,
+  m: M,
 ) => {
   const plan = linkPlan(draft, context.machines, context.mintable);
   const { machine, selected, needsAddress, canMint } = plan;
@@ -780,8 +776,8 @@ const LinkDialog = (
               source === null
                 ? m(msg("Link an environment"))
                 : machine === null
-                  ? m(msg("Link {label} to another machine", { label: source }))
-                  : m(msg("Link {source} to {target}", { source, target: machine.label })),
+                  ? m(msg`Link ${{ label: source }} to another machine`)
+                  : m(msg`Link ${{ source }} to ${{ target: machine.label }}`),
             ),
             Dialog.Description(h, dialog).children(
               m(
@@ -828,10 +824,7 @@ const LinkDialog = (
                         .class("block text-xs text-muted-foreground")
                         .children(
                           m(
-                            msg(
-                              "This app has no address for {label} that another machine can reach. Enter its https or Tailscale address.",
-                              { label: machine.label },
-                            ),
+                            msg`This app has no address for ${{ label: machine.label }} that another machine can reach. Enter its https or Tailscale address.`,
                           ),
                         ),
                 )
@@ -865,10 +858,7 @@ const LinkDialog = (
                         .class("block text-xs text-muted-foreground")
                         .children(
                           m(
-                            msg(
-                              "Create a link on {label}: Settings → Sharing & access → Authorized clients → Create link, then paste its code here.",
-                              { label: machine.label },
-                            ),
+                            msg`Create a link on ${{ label: machine.label }}: Settings → Sharing & access → Authorized clients → Create link, then paste its code here.`,
                           ),
                         ),
                 ),
@@ -907,7 +897,7 @@ const LinkDialog = (
             }).children(
               linking
                 ? m(msg("Linking…"))
-                : m(msg("Link", { $context: "verb, links an environment" })),
+                : m(msg({ context: "verb, links an environment" })`Link`),
             ),
           ),
         ],
@@ -915,7 +905,7 @@ const LinkDialog = (
   });
 };
 
-const LinkedRow = (h: H, link: AgentsPeerLink, forgetting: boolean, m: MFunctionType) => {
+const LinkedRow = (h: H, link: AgentsPeerLink, forgetting: boolean, m: M) => {
   const status =
     link.status === "expired"
       ? m(msg("Expired. Link it again with a new pairing code."))
@@ -959,14 +949,14 @@ const LinkedRow = (h: H, link: AgentsPeerLink, forgetting: boolean, m: MFunction
               environmentId: link.environmentId,
             }),
           })
-            .attr("aria-label", m(msg("Forget {label}", { label: link.label })))
+            .attr("aria-label", m(msg`Forget ${{ label: link.label }}`))
             .children(forgetting ? m(msg("Forgetting…")) : m(msg("Forget"))),
         ),
       ),
     );
 };
 
-const ViewSwitch = (h: H, view: typeof EnvironmentsView.Type, m: MFunctionType) =>
+const ViewSwitch = (h: H, view: typeof EnvironmentsView.Type, m: M) =>
   SegmentedControl(h, {
     key: "environments-view",
     label: m(msg("Show environments as")),
@@ -974,9 +964,9 @@ const ViewSwitch = (h: H, view: typeof EnvironmentsView.Type, m: MFunctionType) 
     options: [
       {
         value: "map",
-        label: m(msg("Map", { $context: "view switch: show machines as a diagram" })),
+        label: m(msg({ context: "view switch: show machines as a diagram" })`Map`),
       },
-      { value: "list", label: m(msg("List", { $context: "view switch: show items as a list" })) },
+      { value: "list", label: m(msg({ context: "view switch: show items as a list" })`List`) },
     ],
     onChange: (picked) => ConnectionsSettingsMessage.PickedView({ view: picked }),
   });
@@ -1362,11 +1352,7 @@ export const ConnectionsSettings = Html.component({
             description:
               target === null
                 ? m(msg("The environment is saved and will reconnect on app startup."))
-                : m(
-                    msg("{environment} now has another way to connect.", {
-                      environment: target.label,
-                    }),
-                  ),
+                : m(msg`${{ environment: target.label }} now has another way to connect.`),
           }),
         );
       },
@@ -1462,13 +1448,8 @@ export const ConnectionsSettings = Html.component({
             title: target === null ? m(msg("Environment connected")) : m(msg("Route added")),
             description:
               target === null
-                ? m(msg("{host} is ready over an SSH-managed tunnel.", { host }))
-                : m(
-                    msg("{environment} can now be reached over SSH {host}.", {
-                      environment: target.label,
-                      host,
-                    }),
-                  ),
+                ? m(msg`${{ host }} is ready over an SSH-managed tunnel.`)
+                : m(msg`${{ environment: target.label }} can now be reached over SSH ${{ host }}.`),
           }),
         );
       },
@@ -1798,7 +1779,7 @@ export const ConnectionsSettings = Html.component({
             Toast.add({
               id: "link-environment",
               variant: "success",
-              title: m(msg("Linked {label}", { label })),
+              title: m(msg`Linked ${{ label }}`),
             }),
           );
         }
@@ -1870,9 +1851,7 @@ export const ConnectionsSettings = Html.component({
             variant: "success",
             title: m(msg("Route added")),
             description: m(
-              msg("{environment} falls back to T3 Connect when its other routes are unreachable.", {
-                environment: label,
-              }),
+              msg`${{ environment: label }} falls back to T3 Connect when its other routes are unreachable.`,
             ),
           }),
         );
@@ -2114,7 +2093,7 @@ export const ConnectionsSettings = Html.component({
                 .attr("aria-label", m(msg("Link environment")))
                 .children(
                   LucideIcon(h, Plus, { size: 12 }),
-                  m(msg("Link", { $context: "verb, links an environment" })),
+                  m(msg({ context: "verb, links an environment" })`Link`),
                 ),
               children: AsyncResult.match(peerLinks, {
                 onInitial: () => [

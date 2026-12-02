@@ -6,7 +6,7 @@ import type { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3t
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 
 import * as WorkflowsApi from "../../services/WorkflowsApi.ts";
 import { Button, Dialog, Switch } from "../../ui/index.ts";
@@ -76,7 +76,7 @@ export class SaveUsageAccess extends Command.Service<SaveUsageAccess>()("usage/S
 }
 
 /** What turning on usage access lets T3 Code read for this agent. Keep in step with its usage reader. */
-export const usageAccessReadsText = (driver: string, m: MFunctionType): string => {
+export const usageAccessReadsText = (driver: string, m: Messages): string => {
   switch (driver) {
     case "claudeAgent":
       return m(
@@ -98,7 +98,7 @@ export const usageAccessReadsText = (driver: string, m: MFunctionType): string =
 };
 
 interface UsageAccessOptions<M> {
-  readonly m: MFunctionType;
+  readonly m: Messages;
   readonly prompts: ReadonlyArray<UsageAccessPrompt>;
   /** Each environment's providers, for the agents' names and accent colors. */
   readonly contexts: Readonly<Record<string, Pick<UsageAccessContext, "providers"> | undefined>>;

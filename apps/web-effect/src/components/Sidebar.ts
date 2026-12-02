@@ -14,7 +14,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { msg } from "gt-i18n";
+import { msg, plural, part } from "gt-i18n";
 import {
   ArrowLeft,
   ArrowRight,
@@ -330,7 +330,7 @@ export class AttachDroppedFiles extends Command.Service<AttachDroppedFiles>()(
           HtmlFiles.readAsBytes(file).pipe(
             Effect.mapError(() =>
               file.name
-                ? messagesFor(locale)(msg("Could not read {name}.", { name: file.name }))
+                ? messagesFor(locale)(msg`Could not read ${{ name: file.name }}.`)
                 : messagesFor(locale)(msg("Could not read the file.")),
             ),
             Effect.flatMap((bytes) =>
@@ -1230,23 +1230,17 @@ export const SidebarNoDeps = SidebarDef.make({
                       ]
                     : scoped.length > 0
                       ? [
-                          h.span.key("t").children(
-                            derived.settledCount > 0
-                              ? scoped.length > 1
-                                ? m(msg("No active threads in these projects"))
-                                : m(
-                                    msg("No active threads in {project}", {
-                                      project: scoped[0]!.title,
-                                    }),
-                                  )
-                              : scoped.length > 1
-                                ? m(msg("No threads in these projects yet"))
-                                : m(
-                                    msg("No threads in {project} yet", {
-                                      project: scoped[0]!.title,
-                                    }),
-                                  ),
-                          ),
+                          h.span
+                            .key("t")
+                            .children(
+                              derived.settledCount > 0
+                                ? scoped.length > 1
+                                  ? m(msg("No active threads in these projects"))
+                                  : m(msg`No active threads in ${{ project: scoped[0]!.title }}`)
+                                : scoped.length > 1
+                                  ? m(msg("No threads in these projects yet"))
+                                  : m(msg`No threads in ${{ project: scoped[0]!.title }} yet`),
+                            ),
                           Button(h, {
                             variant: "outline",
                             size: "micro",
@@ -1264,17 +1258,17 @@ export const SidebarNoDeps = SidebarDef.make({
                               onPress: SidebarMessage.PressedNewThread({ project: project.ref }),
                             })
                               .key(projectKey(project.ref))
-                              .children(m(msg("New in {project}", { project: project.title }))),
+                              .children(m(msg`New in ${{ project: project.title }}`)),
                           ),
                         ],
                 )
             : null,
           partition.pinned.length > 0
-            ? DragBoundary(h, rows, "pinned", m(msg("Pinned", { $context: "sidebar section" })))
+            ? DragBoundary(h, rows, "pinned", m(msg({ context: "sidebar section" })`Pinned`))
             : null,
           ...partition.pinned.map((thread) => ThreadCard(h, rows, thread, jumpOf(thread.ref))),
           partition.pinned.length > 0 || model.dragging !== null
-            ? DragBoundary(h, rows, "active", m(msg("Active", { $context: "sidebar section" })))
+            ? DragBoundary(h, rows, "active", m(msg({ context: "sidebar section" })`Active`))
             : null,
           ...(derived.folders === null
             ? partition.active.map((thread) => ThreadCard(h, rows, thread, jumpOf(thread.ref)))
@@ -1301,7 +1295,7 @@ export const SidebarNoDeps = SidebarDef.make({
           partition.working.length > 0
             ? SectionHeader(h, rows, {
                 section: "working",
-                label: m(msg("Working", { $context: "sidebar section" })),
+                label: m(msg({ context: "sidebar section" })`Working`),
                 count: partition.working.length,
                 expanded: model.workingExpanded,
                 onToggle: SidebarMessage.ToggledWorking(),
@@ -1314,7 +1308,7 @@ export const SidebarNoDeps = SidebarDef.make({
           partition.snoozed.length > 0 || model.dragging !== null
             ? SectionHeader(h, rows, {
                 section: "snoozed",
-                label: m(msg("Snoozed", { $context: "sidebar section" })),
+                label: m(msg({ context: "sidebar section" })`Snoozed`),
                 count: partition.snoozed.length,
                 expanded: model.snoozedExpanded,
                 onToggle: SidebarMessage.ToggledSnoozed(),
@@ -1326,7 +1320,7 @@ export const SidebarNoDeps = SidebarDef.make({
           ),
           SectionHeader(h, rows, {
             section: "settled",
-            label: m(msg("Settled", { $context: "sidebar section" })),
+            label: m(msg({ context: "sidebar section" })`Settled`),
             count: derived.settledCount,
             expanded: model.settledExpanded,
             onToggle: SidebarMessage.ToggledSettled(),
@@ -1355,10 +1349,7 @@ export const SidebarNoDeps = SidebarDef.make({
                       : model.olderSettled.failed
                         ? m(msg("Could not load older threads. Retry"))
                         : m(
-                            msg(
-                              "{count, plural, one {Show {count} more} other {Show {count} more}}",
-                              { count: Math.min(derived.hiddenSettledCount, 25) },
-                            ),
+                            msg`${plural({ count: Math.min(derived.hiddenSettledCount, 25) }, { one: part`Show ${{ count: Math.min(derived.hiddenSettledCount, 25) }} more`, other: part`Show ${{ count: Math.min(derived.hiddenSettledCount, 25) }} more` })}`,
                           ),
                   }),
                 )
@@ -1460,7 +1451,7 @@ export const SidebarNoDeps = SidebarDef.make({
                 LucideIcon(h, Search, { size: 16 }),
                 h.input
                   .attr("type", "search")
-                  .attr("placeholder", m(msg("Search", { $context: "search field placeholder" })))
+                  .attr("placeholder", m(msg({ context: "search field placeholder" })`Search`))
                   .attr("aria-label", m(msg("Search threads")))
                   .attr("role", "combobox")
                   .attr("aria-autocomplete", "list")
@@ -1516,9 +1507,7 @@ export const SidebarNoDeps = SidebarDef.make({
                         label:
                           scoped.length > 0
                             ? m(
-                                msg("Projects: {projects}", {
-                                  projects: scoped.map((project) => project.title).join(", "),
-                                }),
+                                msg`Projects: ${{ projects: scoped.map((project) => project.title).join(", ") }}`,
                               )
                             : m(msg("Projects")),
                         element: SidebarIconButton(h, {
@@ -1550,11 +1539,7 @@ export const SidebarNoDeps = SidebarDef.make({
               sidebarTip(h, model, {
                 id: "new-thread",
                 label: shortcutLabelForCommand("chat.new")
-                  ? m(
-                      msg("New thread ({shortcut})", {
-                        shortcut: shortcutLabelForCommand("chat.new"),
-                      }),
-                    )
+                  ? m(msg`New thread (${{ shortcut: shortcutLabelForCommand("chat.new") }})`)
                   : m(msg("New thread")),
                 element: SidebarIconButton(h, {
                   label: m(msg("New thread")),
@@ -1624,9 +1609,9 @@ export const SidebarNoDeps = SidebarDef.make({
                 }),
                 sidebarTip(h, model, {
                   id: "issues",
-                  label: m(msg("Issues", { $context: "sidebar link to the list of issues" })),
+                  label: m(msg({ context: "sidebar link to the list of issues" })`Issues`),
                   element: SidebarIconButton(h, {
-                    label: m(msg("Issues", { $context: "sidebar link to the list of issues" })),
+                    label: m(msg({ context: "sidebar link to the list of issues" })`Issues`),
                     onPress: SidebarMessage.PressedNavigate({ target: "issues" }),
                     active: h.props.activeRouteTag === "Issues",
                   }).children(LucideIcon(h, CircleDot, { size: 16 })),

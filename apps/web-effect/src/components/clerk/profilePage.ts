@@ -2,7 +2,7 @@ import type { View } from "@effect/ui";
 import type { Html } from "@effect/ui/html";
 import { T3CHAT_PLAN_TUNNEL_LIMITS } from "@t3tools/contracts/relay";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 import { RotateCw } from "lucide";
 
 import type { ManagedTunnelUpgrade } from "../../cloud/t3ConnectState.ts";
@@ -50,7 +50,7 @@ export const ProfileRefreshButton = <M>(
     readonly pending: boolean;
     readonly disabled?: boolean | undefined;
     readonly onPress: M;
-    readonly m: MFunctionType;
+    readonly m: Messages;
   },
 ) =>
   Button(h, {
@@ -92,26 +92,20 @@ export const ProfileRow = <M>(
 /** apps/web's tunnelUpgradeCopy. */
 export function tunnelUpgradeCopy(
   upgrade: Exclude<ManagedTunnelUpgrade, null>,
-  m: MFunctionType,
+  m: Messages,
 ): string {
   const { pro, premier } = T3CHAT_PLAN_TUNNEL_LIMITS;
   switch (upgrade) {
     case "link":
       return m(
-        msg("Link T3 Chat Pro for up to {pro} tunnels, or Premier for up to {premier}.", {
-          pro,
-          premier,
-        }),
+        msg`Link T3 Chat Pro for up to ${{ pro }} tunnels, or Premier for up to ${{ premier }}.`,
       );
     case "pro":
       return m(
-        msg("Upgrade to T3 Chat Pro for up to {pro} tunnels, or Premier for up to {premier}.", {
-          pro,
-          premier,
-        }),
+        msg`Upgrade to T3 Chat Pro for up to ${{ pro }} tunnels, or Premier for up to ${{ premier }}.`,
       );
     case "premier":
-      return m(msg("Upgrade to T3 Chat Premier for up to {premier} tunnels.", { premier }));
+      return m(msg`Upgrade to T3 Chat Premier for up to ${{ premier }} tunnels.`);
   }
 }
 
@@ -121,7 +115,7 @@ const MAX_SEGMENTS = 10;
 /** apps/web's TunnelUsageMeter: "2 of 3 tunnels in use" with one bar slot per tunnel. */
 export const TunnelUsageMeter = <M>(
   h: Html.H<M>,
-  options: { readonly used: number; readonly limit: number; readonly m: MFunctionType },
+  options: { readonly used: number; readonly limit: number; readonly m: Messages },
 ) => {
   const { used, limit, m } = options;
   const full = used >= limit;
@@ -132,7 +126,7 @@ export const TunnelUsageMeter = <M>(
       .children(
         h.span
           .class("tabular-nums", full ? "text-warning-foreground" : "text-foreground")
-          .children(m(msg("{used} of {limit} tunnels in use", { used, limit }))),
+          .children(m(msg`${{ used }} of ${{ limit }} tunnels in use`)),
       ),
     h.div
       .attr("role", "meter")

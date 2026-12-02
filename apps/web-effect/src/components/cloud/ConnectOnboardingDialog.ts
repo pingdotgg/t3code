@@ -6,7 +6,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import { Check } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
@@ -118,7 +118,7 @@ const Steps = (
   steps: ReadonlyArray<OnboardingStep>,
   current: OnboardingStep,
   disabled: boolean,
-  m: MFunctionType,
+  m: M,
 ) => {
   const currentIndex = steps.indexOf(current);
   return h.ol
@@ -139,7 +139,7 @@ const Steps = (
               .attr("aria-current", index === currentIndex ? "step" : undefined)
               .attr(
                 "aria-label",
-                m(msg("{step}, step {number}", { step: m(STEP_LABELS[step]), number: index + 1 })),
+                m(msg`${{ step: m(STEP_LABELS[step]) }}, step ${{ number: index + 1 }}`),
               )
               .class(
                 "flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left outline-none hover:bg-card focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:hover:bg-transparent max-sm:justify-center max-sm:px-2",

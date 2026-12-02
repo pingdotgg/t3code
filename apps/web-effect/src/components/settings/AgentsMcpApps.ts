@@ -7,7 +7,7 @@ import instinctLogo from "../../../../web/src/components/mcp/logos/instinct.png"
 import museLogo from "../../../../web/src/components/mcp/logos/muse.png";
 import openclawLogo from "../../../../web/src/components/mcp/logos/openclaw.png";
 import pokeLogo from "../../../../web/src/components/mcp/logos/poke.png";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 /**
  * apps/web/src/components/mcp/mcpApps.ts. Steps and notes are `msg()` strings; logos are apps/web's
@@ -155,28 +155,24 @@ export const AGENTS_MCP_APPS: readonly AgentsMcpApp[] = [
 export const OTHER_MCP_APP_STEPS = [msg("Add a remote MCP server with OAuth.")] as const;
 
 /** The primary action for `app`: its label, the page it opens, and what it copies first. */
-export function mcpHandoffAction(
-  app: AgentsMcpApp,
-  mcpUrl: string,
-  resolve: MFunctionType = mFallback,
-) {
+export function mcpHandoffAction(app: AgentsMcpApp, mcpUrl: string, resolve: M = mFallback) {
   const { handoff } = app;
   switch (handoff.kind) {
     case "open":
       return {
-        label: resolve(msg("Open in {app}", { app: app.name })),
+        label: resolve(msg`Open in ${{ app: app.name }}`),
         link: handoff.link(mcpUrl),
         copy: null,
       };
     case "copy-url":
       return {
-        label: resolve(msg("Copy URL and open {app}", { app: app.name })),
+        label: resolve(msg`Copy URL and open ${{ app: app.name }}`),
         link: handoff.link,
         copy: mcpUrl,
       };
     case "copy-message":
       return {
-        label: resolve(msg("Copy message and open {app}", { app: app.name })),
+        label: resolve(msg`Copy message and open ${{ app: app.name }}`),
         link: handoff.link,
         copy: handoff.message(mcpUrl),
       };

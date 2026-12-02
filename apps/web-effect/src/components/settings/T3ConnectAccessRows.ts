@@ -12,7 +12,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
 import {
@@ -149,12 +149,12 @@ const CloudLinkSwitch = (
 const reachabilityStatus = (
   h: H,
   reachability: EnvironmentCloudLinkStateResult["reachability"],
-  m: MFunctionType,
+  m: M,
 ) => {
   if (reachability?.status === "reachable") return formatConnectReachable(reachability);
   if (reachability?.status !== "unreachable") return null;
   return h.span.class("block text-destructive").children(
-    `${[reachability.reason, reachability.hint, m(msg("Fix: {fix}", { fix: reachability.fix }))]
+    `${[reachability.reason, reachability.hint, m(msg`Fix: ${{ fix: reachability.fix }}`)]
       .filter(Boolean)
       .join(" ")} `,
     h.a

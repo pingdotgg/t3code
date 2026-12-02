@@ -5,8 +5,8 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
 import { ChevronLeft, ChevronRight, Headphones, Minus, Pause, Plus, RotateCcw } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
@@ -575,7 +575,7 @@ export const OfficePreview = Html.component({
       const chapterLabel = (i: number) =>
         book.chapters[i]?.title ??
         (i === index ? chapter?.page?.title : undefined) ??
-        m(msg("Chapter {number}", { number: String(i + 1) }));
+        m(msg`Chapter ${{ number: String(i + 1) }}`);
       const named = new Set(book.contents.map((item) => item.index));
       const options = [
         ...book.contents,
@@ -609,7 +609,7 @@ export const OfficePreview = Html.component({
                 ),
                 h.div.class("min-w-0 flex-1").children(
                   NativeSelect(h, {
-                    label: m(msg("Chapter", { $context: "noun, book chapter picker" })),
+                    label: m(msg({ context: "noun, book chapter picker" })`Chapter`),
                     value: selected === undefined ? `${index}#` : optionValue(selected),
                     size: "compact",
                     options: [
@@ -634,10 +634,7 @@ export const OfficePreview = Html.component({
           : null,
         zoomBar(
           `${m(
-            msg("Chapter {page} of {count}", {
-              page: String(index + 1),
-              count: String(book.chapters.length),
-            }),
+            msg`Chapter ${{ page: String(index + 1) }} of ${{ count: String(book.chapters.length) }}`,
           )}${model.sizeBytes ? ` · ${formatAttachmentSize(model.sizeBytes, m)}` : ""}`,
         ),
         chapter?.page && chapter.page.narration.length > 0
@@ -723,11 +720,7 @@ export const OfficePreview = Html.component({
                   .class("tabular-nums")
                   .children(
                     m(
-                      msg("{start}–{end} of {total}", {
-                        start: numbers.format(first + 1),
-                        end: numbers.format(Math.min(sheet.rowCount, first + PREVIEW_PAGE_ROWS)),
-                        total: numbers.format(sheet.rowCount),
-                      }),
+                      msg`${{ start: numbers.format(first + 1) }}–${{ end: numbers.format(Math.min(sheet.rowCount, first + PREVIEW_PAGE_ROWS)) }} of ${{ total: numbers.format(sheet.rowCount) }}`,
                     ),
                   ),
                 action(
@@ -748,7 +741,7 @@ export const OfficePreview = Html.component({
                 h.table
                   .attr(
                     "aria-label",
-                    `${props.name}: ${sheet.name ?? m(msg("Sheet {number}", { number: String(model.page + 1) }))}`,
+                    `${props.name}: ${sheet.name ?? m(msg`Sheet ${{ number: String(model.page + 1) }}`)}`,
                   )
                   .class("min-w-full border-separate border-spacing-0 text-xs")
                   .children(
@@ -810,20 +803,16 @@ export const OfficePreview = Html.component({
       const navigation = sheets !== null ? "sheet" : (document?.navigation ?? "slide");
       const documentCount = document?.pages.length ?? 0;
       const sheetName = (index: number) =>
-        sheets?.[index]?.name ?? m(msg("Sheet {number}", { number: String(index + 1) }));
+        sheets?.[index]?.name ?? m(msg`Sheet ${{ number: String(index + 1) }}`);
       const pageTitle = (index: number) =>
-        document?.pages[index]?.title ?? m(msg("Page {number}", { number: String(index + 1) }));
+        document?.pages[index]?.title ?? m(msg`Page ${{ number: String(index + 1) }}`);
       const documentDetails =
         navigation === "slide"
           ? m(
-              msg("{count, plural, one {{count} slide} other {{count} slides}}", {
-                count: documentCount,
-              }),
+              msg`${plural({ count: documentCount }, { one: part`${{ count: documentCount }} slide`, other: part`${{ count: documentCount }} slides` })}`,
             )
           : m(
-              msg("{count, plural, one {{count} page} other {{count} pages}}", {
-                count: documentCount,
-              }),
+              msg`${plural({ count: documentCount }, { one: part`${{ count: documentCount }} page`, other: part`${{ count: documentCount }} pages` })}`,
             );
       const previousLabel =
         navigation === "sheet"
@@ -852,7 +841,7 @@ export const OfficePreview = Html.component({
                 sheets !== null
                   ? h.div.class("min-w-0 flex-1").children(
                       NativeSelect(h, {
-                        label: m(msg("Sheet", { $context: "noun, spreadsheet sheet picker" })),
+                        label: m(msg({ context: "noun, spreadsheet sheet picker" })`Sheet`),
                         value: String(page),
                         size: "compact",
                         options: sheets.map((item, index) => ({
@@ -869,16 +858,10 @@ export const OfficePreview = Html.component({
                       .children(
                         navigation === "slide"
                           ? m(
-                              msg("Slide {page} of {count}", {
-                                page: String(page + 1),
-                                count: String(count),
-                              }),
+                              msg`Slide ${{ page: String(page + 1) }} of ${{ count: String(count) }}`,
                             )
                           : m(
-                              msg("Page {page} of {count}", {
-                                page: String(page + 1),
-                                count: String(count),
-                              }),
+                              msg`Page ${{ page: String(page + 1) }} of ${{ count: String(count) }}`,
                             ),
                       ),
                 action(
@@ -898,17 +881,11 @@ export const OfficePreview = Html.component({
               )
               .children(
                 `${m(
-                  msg("Sheet {page} of {count}", { page: String(page + 1), count: String(count) }),
+                  msg`Sheet ${{ page: String(page + 1) }} of ${{ count: String(count) }}`,
                 )} · ${m(
-                  msg("{count, plural, one {{formatted} row} other {{formatted} rows}}", {
-                    count: sheet.rowCount,
-                    formatted: sheet.rowCount.toLocaleString(),
-                  }),
+                  msg`${plural({ count: sheet.rowCount }, { one: part`${{ formatted: sheet.rowCount.toLocaleString() }} row`, other: part`${{ formatted: sheet.rowCount.toLocaleString() }} rows` })}`,
                 )} · ${m(
-                  msg("{count, plural, one {{formatted} column} other {{formatted} columns}}", {
-                    count: sheet.columns,
-                    formatted: sheet.columns.toLocaleString(),
-                  }),
+                  msg`${plural({ count: sheet.columns }, { one: part`${{ formatted: sheet.columns.toLocaleString() }} column`, other: part`${{ formatted: sheet.columns.toLocaleString() }} columns` })}`,
                 )}${sizeDetails}`,
               )
           : null,
@@ -953,7 +930,7 @@ export const OfficePreview = Html.component({
   },
 });
 
-const sheetNotice = (m: MFunctionType, kind: typeof OfficeKind.Type, sheet: Sheet) =>
+const sheetNotice = (m: M, kind: typeof OfficeKind.Type, sheet: Sheet) =>
   sheet.truncated
     ? kind === "ods"
       ? m(

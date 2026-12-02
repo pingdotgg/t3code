@@ -1,7 +1,7 @@
 import type { View } from "@effect/ui";
 import type { Html } from "@effect/ui/html";
 
-import type { MFunctionType } from "gt-i18n/types";
+import type { M, Msg as GtMsg } from "gt-i18n";
 
 import { Settings, Slider as UiSlider } from "../../ui/index.ts";
 import { settingTitle } from "./CoreSettingsSearch.ts";
@@ -21,7 +21,7 @@ export function SettingsRow<Msg, C extends View.Children<Msg> = []>(
     readonly children?: C;
     readonly disabled?: boolean;
     /** Resolves the search index title named by `id`. */
-    readonly m?: MFunctionType;
+    readonly m?: M;
   },
 ) {
   return Settings.Row(h, {
@@ -79,22 +79,26 @@ export function Slider<Msg>(
 const LINK_SLOT = "\u0000";
 
 /**
- * A translated sentence with elements inside it: each `{name}` in the message becomes the element
- * given for it, so translators keep the whole sentence and its word order.
+ * A translated sentence with elements inside it: `message` places each link's slot where the
+ * element goes, so translators keep the whole sentence and its word order.
  */
-export function InlineLinks<Msg>(
-  m: MFunctionType,
-  message: string,
-  links: Readonly<Record<string, View.Content<Msg>>>,
+export function InlineLinks<Msg, const K extends string = string>(
+  m: M,
+  message: (slot: Readonly<Record<K, string>>) => string | GtMsg,
+  links: Readonly<Record<K, View.Content<Msg>>>,
 ): Array<View.Content<Msg> | string> {
-  const names = Object.keys(links);
+  const names = Object.keys(links) as Array<K>;
   const text = m(
-    message,
-    Object.fromEntries(names.map((name) => [name, `${LINK_SLOT}${name}${LINK_SLOT}`])),
+    message(
+      Object.fromEntries(names.map((name) => [name, `${LINK_SLOT}${name}${LINK_SLOT}`])) as Record<
+        K,
+        string
+      >,
+    ),
   );
   return text
     .split(LINK_SLOT)
-    .map((part, index) => (index % 2 === 1 ? (links[part] ?? part) : part));
+    .map((part, index) => (index % 2 === 1 ? (links[part as K] ?? part) : part));
 }
 
 /**

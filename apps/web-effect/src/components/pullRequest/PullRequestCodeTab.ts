@@ -12,8 +12,8 @@ import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part as gtPart } from "gt-i18n";
+import type { M as Messages } from "gt-i18n";
 import {
   ChevronDown,
   ChevronRight,
@@ -355,7 +355,7 @@ function toReviewComment(
   file: PullRequestFile,
   draft: LineDraft,
   canRange: boolean,
-  m: MFunctionType,
+  m: Messages,
 ): { readonly comment: PullRequestReviewCommentDraft; readonly label: string } | string {
   const end = draft.lineText.length > 0 ? Number.parseInt(draft.lineText, 10) : draft.end;
   if (!Number.isFinite(end) || end < 1) return m(msg("Enter the line to comment on."));
@@ -370,8 +370,8 @@ function toReviewComment(
   return {
     label:
       draft.side === "left"
-        ? m(msg("{file}, old line {line}", { file: name, line: lines }))
-        : m(msg("{file}, line {line}", { file: name, line: lines })),
+        ? m(msg`${{ file: name }}, old line ${{ line: lines }}`)
+        : m(msg`${{ file: name }}, line ${{ line: lines }}`),
     comment: {
       path: file.path,
       ...(file.previousPath ? { oldPath: file.previousPath } : {}),
@@ -762,7 +762,7 @@ export const PullRequestCodeTab = Html.component({
                     element: menu.trigger({ element: h.button }),
                   })
                     .class("min-w-0 max-w-64 shrink-[999]")
-                    .attr("aria-label", m(msg("Diff scope: {scope}", { scope: scopeLabel })))
+                    .attr("aria-label", m(msg`Diff scope: ${{ scope: scopeLabel }}`))
                     .children(
                       h.span
                         .class("truncate", selectedCommit ? "hidden @xl:inline" : "")
@@ -809,10 +809,7 @@ export const PullRequestCodeTab = Html.component({
                                 .class("text-muted-foreground")
                                 .children(
                                   m(
-                                    msg(
-                                      "{count, plural, one {Show more ({count} left)} other {Show more ({count} left)}}",
-                                      { count: commits.length - model.visibleCommitCount },
-                                    ),
+                                    msg`${plural({ count: commits.length - model.visibleCommitCount }, { one: gtPart`Show more (${{ count: commits.length - model.visibleCommitCount }} left)`, other: gtPart`Show more (${{ count: commits.length - model.visibleCommitCount }} left)` })}`,
                                   ),
                                 ),
                             )
@@ -826,14 +823,14 @@ export const PullRequestCodeTab = Html.component({
           .key("files")
           .class("flex shrink-0 items-center gap-1.5")
           .children(
-            h.span.class("tabular-nums").children(
-              m(
-                msg("{count, plural, one {{count} file} other {{count} files}}", {
-                  count: files.length,
-                }),
+            h.span
+              .class("tabular-nums")
+              .children(
+                m(
+                  msg`${plural({ count: files.length }, { one: gtPart`${{ count: files.length }} file`, other: gtPart`${{ count: files.length }} files` })}`,
+                ),
+                model.nextCursor === null ? "" : "+",
               ),
-              model.nextCursor === null ? "" : "+",
-            ),
             hiddenTestFileCount > 0 && (files.length > 0 || model.nextCursor !== null)
               ? h.span.class("hidden items-center gap-1.5 @2xl:flex").children(
                   h.span
@@ -846,10 +843,7 @@ export const PullRequestCodeTab = Html.component({
                     onPress: PullRequestCodeTabMessage.ToggledHideTests(),
                   }).children(
                     m(
-                      msg(
-                        "{count, plural, one {{count} test file hidden} other {{count} test files hidden}}",
-                        { count: hiddenTestFileCount },
-                      ),
+                      msg`${plural({ count: hiddenTestFileCount }, { one: gtPart`${{ count: hiddenTestFileCount }} test file hidden`, other: gtPart`${{ count: hiddenTestFileCount }} test files hidden` })}`,
                     ),
                   ),
                 )
@@ -867,7 +861,7 @@ export const PullRequestCodeTab = Html.component({
                   ),
                 h.span
                   .class("truncate")
-                  .children(m(msg("viewed", { $context: "files marked as viewed" }))),
+                  .children(m(msg({ context: "files marked as viewed" })`viewed`)),
               )
           : null,
       ].filter((segment) => segment !== null);
@@ -885,12 +879,12 @@ export const PullRequestCodeTab = Html.component({
             { value: "wrap", label: m(msg("Wrap lines")), checked: wrap },
             {
               value: "stacked",
-              label: m(msg("Stacked", { $context: "diff layout" })),
+              label: m(msg({ context: "diff layout" })`Stacked`),
               checked: layout === "stacked",
             },
             {
               value: "split",
-              label: m(msg("Split", { $context: "diff layout" })),
+              label: m(msg({ context: "diff layout" })`Split`),
               checked: layout === "split",
             },
           ],
@@ -925,10 +919,10 @@ export const PullRequestCodeTab = Html.component({
               menu.radioGroup(h.div).children(
                 Menu.RadioItem(h, menu, { value: "stacked", closeOnClick: true })
                   .key("stacked")
-                  .children(m(msg("Stacked", { $context: "diff layout" }))),
+                  .children(m(msg({ context: "diff layout" })`Stacked`)),
                 Menu.RadioItem(h, menu, { value: "split", closeOnClick: true })
                   .key("split")
-                  .children(m(msg("Split", { $context: "diff layout" }))),
+                  .children(m(msg({ context: "diff layout" })`Split`)),
               ),
             ),
           ),
@@ -1071,10 +1065,7 @@ export const PullRequestCodeTab = Html.component({
                 .children(
                   h.p.children(
                     m(
-                      msg(
-                        "{count, plural, one {{count} test file hidden} other {{count} test files hidden}}",
-                        { count: hiddenTestFileCount },
-                      ),
+                      msg`${plural({ count: hiddenTestFileCount }, { one: gtPart`${{ count: hiddenTestFileCount }} test file hidden`, other: gtPart`${{ count: hiddenTestFileCount }} test files hidden` })}`,
                     ),
                   ),
                   Button(h, {
@@ -1105,19 +1096,17 @@ export const PullRequestCodeTab = Html.component({
         h.div.class("flex flex-col gap-2 border-y border-border bg-card px-4 py-3").children(
           h.div.class(`flex flex-wrap items-center gap-2 text-[11px] ${MUTED}`).children(
             draft.end > 0
-              ? h.span.class("font-mono").children(
-                  draft.side === "left"
-                    ? m(
-                        msg("Commenting on old line {line}", {
-                          line: draft.start < draft.end ? `${draft.start}-${draft.end}` : draft.end,
-                        }),
-                      )
-                    : m(
-                        msg("Commenting on line {line}", {
-                          line: draft.start < draft.end ? `${draft.start}-${draft.end}` : draft.end,
-                        }),
-                      ),
-                )
+              ? h.span
+                  .class("font-mono")
+                  .children(
+                    draft.side === "left"
+                      ? m(
+                          msg`Commenting on old line ${{ line: draft.start < draft.end ? `${draft.start}-${draft.end}` : draft.end }}`,
+                        )
+                      : m(
+                          msg`Commenting on line ${{ line: draft.start < draft.end ? `${draft.start}-${draft.end}` : draft.end }}`,
+                        ),
+                  )
               : [
                   NativeSelect(h, {
                     label: m(msg("Diff side")),
@@ -1184,9 +1173,7 @@ export const PullRequestCodeTab = Html.component({
                   h.span
                     .class("font-mono")
                     .children(
-                      thread.line === null
-                        ? m(msg("File"))
-                        : m(msg("Line {line}", { line: thread.line })),
+                      thread.line === null ? m(msg("File")) : m(msg`Line ${{ line: thread.line }}`),
                     ),
                   thread.isResolved
                     ? Badge(h, { variant: "success", size: "sm" }).children(m(msg("Resolved")))
@@ -1272,10 +1259,7 @@ export const PullRequestCodeTab = Html.component({
                       onPress: PullRequestCodeTabMessage.PressedCommentOnLine({ path: file.path }),
                     })
                       .class("opacity-0 group-hover/header:opacity-100 focus-visible:opacity-100")
-                      .attr(
-                        "aria-label",
-                        m(msg("Comment on a line of {path}", { path: file.path })),
-                      )
+                      .attr("aria-label", m(msg`Comment on a line of ${{ path: file.path }}`))
                       .children(LucideIcon(h, Plus).attr("class", "size-3"))
                   : null,
               ),
@@ -1293,13 +1277,13 @@ export const PullRequestCodeTab = Html.component({
                         Checkbox(h, {
                           key: `viewed:${file.path}`,
                           checked: isViewed,
-                          label: m(msg("Viewed", { $context: "file marked as viewed" })),
+                          label: m(msg({ context: "file marked as viewed" })`Viewed`),
                           onCheckedChange: () =>
                             PullRequestCodeTabMessage.ToggledViewed({ path: file.path }),
                         }),
                         h.span
                           .class("@max-xs:hidden")
-                          .children(m(msg("Viewed", { $context: "file marked as viewed" }))),
+                          .children(m(msg({ context: "file marked as viewed" })`Viewed`)),
                       )
                   : null,
               ),
@@ -1402,10 +1386,7 @@ export const PullRequestCodeTab = Html.component({
           );
       };
       const fileTree = h.aside
-        .attr(
-          "aria-label",
-          m(msg("Pull request #{number} files", { number: h.props.reference.number })),
-        )
+        .attr("aria-label", m(msg`Pull request #${{ number: h.props.reference.number }} files`))
         .class("relative flex min-h-0 shrink-0 flex-col border-l border-border/60")
         // apps/web's FileExplorerPane: 320px, or 40% of the tab when that is less, until dragged.
         .style({

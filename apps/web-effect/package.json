@@ -8,7 +8,7 @@
     "build": "vp build",
     "typecheck": "effect-tsgo tsrs --noEmit",
     "test": "vp test run --passWithNoTests",
-    "i18n:generate": "node scripts/i18n-generate.mjs && node scripts/i18n-seed-from-web.ts"
+    "i18n:generate": "gt generate && node scripts/i18n-seed-from-web.ts"
   },
   "dependencies": {
     "@betteroffice/xlsx": "0.6.1",
@@ -32,7 +32,7 @@
     "@tiptap/starter-kit": "^3.31.3",
     "dompurify": "^3.4.17",
     "effect": "catalog:",
-    "gt-i18n": "1.0.40",
+    "gt-i18n": "2.0.0-samsara.15",
     "heic-to": "^1.5.2",
     "lucide": "catalog:",
     "pele": "catalog:",
@@ -40,8 +40,9 @@
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
+    "@generaltranslation/compiler": "2.0.0-samsara.14",
     "@tailwindcss/vite": "catalog:",
-    "gt": "2.27.0",
+    "gt": "3.0.0-samsara.16",
     "tailwindcss": "catalog:",
     "vite": "catalog:",
     "vite-plus": "catalog:"

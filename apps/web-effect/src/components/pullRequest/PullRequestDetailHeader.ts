@@ -4,8 +4,8 @@ import type {
   PullRequestMergeMethod,
   PullRequestStack,
 } from "@t3tools/contracts";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, select, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import {
   ArrowLeft,
@@ -183,12 +183,7 @@ export function stackMergePlan(stack: PullRequestStack, number: number) {
   };
 }
 
-function armedLabel(
-  model: PullRequestDetailPanelModel,
-  key: string,
-  label: string,
-  m: MFunctionType,
-) {
+function armedLabel(model: PullRequestDetailPanelModel, key: string, label: string, m: M) {
   const confirm = CONFIRM_LABEL[key];
   return model.armed === key && confirm !== undefined ? m(confirm) : label;
 }
@@ -198,7 +193,7 @@ function StackPopover(
   model: PullRequestDetailPanelModel,
   detail: PullRequestDetail,
   stack: PullRequestStack,
-  m: MFunctionType,
+  m: M,
 ) {
   const plan = stackMergePlan(stack, detail.number);
   const canAct =
@@ -220,36 +215,23 @@ function StackPopover(
           .attr(
             "aria-label",
             m(
-              msg("Stack {number}, layer {position} of {size}", {
-                number: stack.number,
-                position: plan.position,
-                size: stack.layers.length,
-              }),
+              msg`Stack ${{ number: stack.number }}, layer ${{ position: plan.position }} of ${{ size: stack.layers.length }}`,
             ),
           )
           .children(
             Icons.layers(h, 11),
-            m(
-              msg("Stack {position}/{size}", {
-                position: plan.position,
-                size: stack.layers.length,
-              }),
-            ),
+            m(msg`Stack ${{ position: plan.position }}/${{ size: stack.layers.length }}`),
           ),
         Popover.Content(h, popover, {
           popupClass: "w-80",
           children: [
             h.div.class("mb-2 flex items-center justify-between gap-2").children(
-              Popover.Title(h, popover).children(
-                m(msg("Stack #{number}", { number: stack.number })),
-              ),
+              Popover.Title(h, popover).children(m(msg`Stack #${{ number: stack.number }}`)),
               LinkButton(h, { href: stack.url, variant: "ghost-muted", size: "micro" })
                 .attr("aria-label", m(msg("Open stack on host")))
                 .children(Icons.externalLink(h, 10)),
             ),
-            Popover.Description(h, popover).children(
-              m(msg("Based on {branch}", { branch: stack.base })),
-            ),
+            Popover.Description(h, popover).children(m(msg`Based on ${{ branch: stack.base }}`)),
             h.ol.class("mt-2 flex flex-col gap-0.5").children(
               stack.layers.toReversed().map((layer) =>
                 Button(h, {
@@ -259,10 +241,7 @@ function StackPopover(
                   onPress: Msg.PressedStackLayer({ number: layer.number }),
                 })
                   .key(String(layer.number))
-                  .attr(
-                    "aria-label",
-                    m(msg("Open #{number} from the stack", { number: layer.number })),
-                  )
+                  .attr("aria-label", m(msg`Open #${{ number: layer.number }} from the stack`))
                   .class("w-full justify-start")
                   .attr("aria-current", layer.number === detail.number ? "true" : "false")
                   .children(
@@ -287,7 +266,7 @@ function StackPopover(
                       : armedLabel(
                           model,
                           "stack:merge",
-                          m(msg("Merge stack through #{number}", { number: detail.number })),
+                          m(msg`Merge stack through #${{ number: detail.number }}`),
                           m,
                         ),
                   ),
@@ -333,7 +312,7 @@ interface HeaderAction {
 function headerActions(
   model: PullRequestDetailPanelModel,
   detail: PullRequestDetail,
-  m: MFunctionType,
+  m: M,
 ): ReadonlyArray<HeaderAction> {
   const actions = allowedActions(detail);
   const isOpen = detail.state === "open";
@@ -344,7 +323,7 @@ function headerActions(
     { value: "link-thread", label: m(msg("Link to thread")), icon: Link2 },
     {
       value: "refresh",
-      label: m(msg("Refresh", { $context: "verb, menu item" })),
+      label: m(msg({ context: "verb, menu item" })`Refresh`),
       icon: RefreshCw,
       disabled: model.refreshing,
     },
@@ -353,16 +332,13 @@ function headerActions(
       label: m(msg("Ask a question")),
       icon: MessageCircleQuestion,
       description: m(
-        msg(
-          "Opens a thread that knows which {term, select, mr {merge request} cr {change request} other {pull request}} you mean.",
-          { term: "pr" },
-        ),
+        msg`Opens a thread that knows which ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })} you mean.`,
       ),
     },
     {
       value: "explain",
       label: m(
-        msg("Explain this {term, select, mr {MR} cr {change request} other {PR}}", { term: "pr" }),
+        msg`Explain this ${select({ term: "pr" }, { mr: "MR", cr: "change request", other: "PR" })}`,
       ),
       icon: BookOpen,
       description: m(msg("A walk through the diff and what to read closely.")),
@@ -435,7 +411,7 @@ function headerActions(
     {
       value: "copy-number",
       label: m(
-        msg("Copy {term, select, mr {MR} cr {change request} other {PR}} number", { term: "pr" }),
+        msg`Copy ${select({ term: "pr" }, { mr: "MR", cr: "change request", other: "PR" })} number`,
       ),
       icon: Hash,
       shortcut: shortcutLabelForCommand("pullRequest.copyNumber"),
@@ -450,7 +426,7 @@ function headerActions(
     isOpen && actions.has("close")
       ? {
           value: "close",
-          label: armed("close", m(msg("Close", { $context: "close a pull request" }))),
+          label: armed("close", m(msg({ context: "close a pull request" })`Close`)),
           icon: GitPullRequestClosed,
           destructive: true,
           separatorBefore: true,
@@ -493,7 +469,7 @@ function headerActionMessage(
   value: string,
   detail: PullRequestDetail,
   methods: ReadonlyArray<PullRequestMergeMethod>,
-  m: MFunctionType,
+  m: M,
 ): PullRequestDetailPanelMessage | undefined {
   const method = methods.find((candidate) => `method:${candidate}` === value);
   if (method !== undefined) return Msg.SelectedMergeMethod({ method });
@@ -577,7 +553,7 @@ function BaseBranch(
   h: DetailH,
   model: PullRequestDetailPanelModel,
   detail: PullRequestDetail,
-  m: MFunctionType,
+  m: M,
 ) {
   const label = h.code
     .class("flex min-w-0")
@@ -602,16 +578,9 @@ function BaseBranch(
   const baseBranch = detail.baseBranch;
   const summary =
     detail.behindBy === undefined
-      ? m(msg("This branch is out-of-date with {baseBranch}.", { baseBranch }))
+      ? m(msg`This branch is out-of-date with ${{ baseBranch }}.`)
       : m(
-          msg(
-            "{count, plural, one {This branch is out-of-date with {baseBranch} by {formatted} commit.} other {This branch is out-of-date with {baseBranch} by {formatted} commits.}}",
-            {
-              count: detail.behindBy,
-              formatted: detail.behindBy.toLocaleString(),
-              baseBranch,
-            },
-          ),
+          msg`${plural({ count: detail.behindBy }, { one: part`This branch is out-of-date with ${{ baseBranch }} by ${{ formatted: detail.behindBy.toLocaleString() }} commit.`, other: part`This branch is out-of-date with ${{ baseBranch }} by ${{ formatted: detail.behindBy.toLocaleString() }} commits.` })}`,
         );
   return Popover.Root(h, {
     key: "base-freshness",
@@ -667,7 +636,7 @@ function BaseBranch(
 export function CheckoutMenu(
   h: DetailH,
   model: Pick<PullRequestDetailPanelModel, "headerMenu" | "pending">,
-  m: MFunctionType,
+  m: M,
 ) {
   const pending = model.pending;
   return Menu.Root(h, {
@@ -722,11 +691,7 @@ export function CheckoutMenu(
   });
 }
 
-export function PullRequestDetailHeader(
-  h: DetailH,
-  model: PullRequestDetailPanelModel,
-  m: MFunctionType,
-) {
+export function PullRequestDetailHeader(h: DetailH, model: PullRequestDetailPanelModel, m: M) {
   const loaded = model.loaded;
   if (loaded === null) return null;
   const { detail, stack } = loaded;
@@ -785,9 +750,7 @@ export function PullRequestDetailHeader(
   const armedBadge = Tooltip.Trigger(h, {
     key: "auto-merge-armed",
     label: m(
-      msg("{label}: the host will merge this on its own once its requirements are met", {
-        label: autoMergeLabel,
-      }),
+      msg`${{ label: autoMergeLabel }}: the host will merge this on its own once its requirements are met`,
     ),
     render: (trigger) =>
       trigger(h.span)
@@ -891,10 +854,7 @@ export function PullRequestDetailHeader(
           .attr(
             "aria-label",
             m(
-              msg(
-                "More {term, select, mr {merge request} cr {change request} other {pull request}} actions",
-                { term: "pr" },
-              ),
+              msg`More ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })} actions`,
             ),
           )
           .children(LucideIcon(h, Ellipsis, { size: 16 })),
@@ -968,10 +928,7 @@ export function PullRequestDetailHeader(
               url: detail.url.replace(/\/(pull|merge_requests)\/\d+.*$/, ""),
             }),
           })
-            .attr(
-              "aria-label",
-              m(msg("Open {repository} repository", { repository: detail.repository })),
-            )
+            .attr("aria-label", m(msg`Open ${{ repository: detail.repository }} repository`))
             .class(
               "min-w-0 cursor-pointer truncate text-left font-medium text-muted-foreground underline-offset-2 hover:text-foreground hover:underline",
             )
@@ -980,10 +937,7 @@ export function PullRequestDetailHeader(
             .attr(
               "aria-label",
               m(
-                msg(
-                  "Open {term, select, mr {merge request} cr {change request} other {pull request}} #{number} on host",
-                  { term: "pr", number: detail.number },
-                ),
+                msg`Open ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })} #${{ number: detail.number }} on host`,
               ),
             )
             .class(
@@ -1064,10 +1018,9 @@ export function PullRequestDetailHeader(
                 .children("·"),
               h.span.children(
                 m(
-                  msg("updated {time}", {
-                    $context: "followed by a relative time such as 5m ago or just now",
-                    time: formatRelativeTimeLabel(detail.updatedAt, nowMs, m),
-                  }),
+                  msg({
+                    context: "followed by a relative time such as 5m ago or just now",
+                  })`updated ${{ time: formatRelativeTimeLabel(detail.updatedAt, nowMs, m) }}`,
                 ),
               ),
             ),
@@ -1097,20 +1050,17 @@ export function PullRequestDetailHeader(
                 LucideIcon(h, ArrowLeft, {
                   size: 14,
                   label: m(
-                    msg("receives changes from", {
-                      $context:
+                    msg({
+                      context:
                         "screen reader label for an arrow between the base branch, read before it, and the head branch, read after it",
-                    }),
+                    })`receives changes from`,
                   ),
                 }).attr("class", "size-3.5 shrink-0 opacity-60"),
                 CopyableCode(h, {
                   key: "copy-head",
                   value: detail.headBranch,
                   copyLabel: m(
-                    msg(
-                      "Copy {term, select, mr {merge request} cr {change request} other {pull request}} branch",
-                      { term: "pr" },
-                    ),
+                    msg`Copy ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })} branch`,
                   ),
                   onCopy: Msg.PressedCopy({
                     text: detail.headBranch,
@@ -1118,20 +1068,19 @@ export function PullRequestDetailHeader(
                   }),
                 }),
               ),
-            h.span.class("ml-auto inline-flex shrink-0 items-baseline justify-end gap-2").children(
-              h.span
-                .class("inline-flex min-w-16 items-baseline justify-end gap-1.5 tabular-nums")
-                .children(
-                  LucideIcon(h, FileDiff, { size: 14 }),
-                  m(
-                    msg("{count, plural, one {{formatted} file} other {{formatted} files}}", {
-                      count: detail.changedFiles,
-                      formatted: detail.changedFiles.toLocaleString(),
-                    }),
+            h.span
+              .class("ml-auto inline-flex shrink-0 items-baseline justify-end gap-2")
+              .children(
+                h.span
+                  .class("inline-flex min-w-16 items-baseline justify-end gap-1.5 tabular-nums")
+                  .children(
+                    LucideIcon(h, FileDiff, { size: 14 }),
+                    m(
+                      msg`${plural({ count: detail.changedFiles }, { one: part`${{ formatted: detail.changedFiles.toLocaleString() }} file`, other: part`${{ formatted: detail.changedFiles.toLocaleString() }} files` })}`,
+                    ),
                   ),
-                ),
-              DiffStat(h, detail, "shrink-0 font-mono text-2xs"),
-            ),
+                DiffStat(h, detail, "shrink-0 font-mono text-2xs"),
+              ),
           ),
       ),
       model.questionOpen
@@ -1164,11 +1113,7 @@ export function PullRequestDetailHeader(
     );
 }
 
-export function PullRequestDetailBanners(
-  h: DetailH,
-  model: PullRequestDetailPanelModel,
-  m: MFunctionType,
-) {
+export function PullRequestDetailBanners(h: DetailH, model: PullRequestDetailPanelModel, m: M) {
   const detail = model.loaded?.detail;
   const dismiss = Button(h, {
     variant: "ghost-muted",
@@ -1185,9 +1130,7 @@ export function PullRequestDetailBanners(
           .children(
             h.span.children(
               m(
-                msg("New commits were pushed. A merge or review still applies to {sha}.", {
-                  sha: detail.headSha.slice(0, 7),
-                }),
+                msg`New commits were pushed. A merge or review still applies to ${{ sha: detail.headSha.slice(0, 7) }}.`,
               ),
             ),
             Button(h, {
@@ -1218,11 +1161,7 @@ export function PullRequestDetailBanners(
           .key("queue")
           .children(
             detail.mergeQueueRemoval.reason
-              ? m(
-                  msg("Removed from the merge queue: {reason}", {
-                    reason: detail.mergeQueueRemoval.reason,
-                  }),
-                )
+              ? m(msg`Removed from the merge queue: ${{ reason: detail.mergeQueueRemoval.reason }}`)
               : m(msg("Removed from the merge queue.")),
           )
       : null,

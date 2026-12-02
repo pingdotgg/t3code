@@ -18,8 +18,8 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part } from "gt-i18n";
+import type { M as Messages } from "gt-i18n";
 import * as Schema from "effect/Schema";
 
 import { I18n } from "../../i18n/I18n.ts";
@@ -349,10 +349,10 @@ class LoadOlderComments extends Command.Service<LoadOlderComments>()("issues/Loa
   );
 }
 
-function writeNotice(write: IssueWrite, m: MFunctionType): string {
+function writeNotice(write: IssueWrite, m: Messages): string {
   switch (write._tag) {
     case "SetState":
-      return m(msg("Moved to {state}", { state: write.state }));
+      return m(msg`Moved to ${{ state: write.state }}`);
     case "Comment":
       return m(msg("Comment posted"));
     case "Reaction":
@@ -368,7 +368,7 @@ function writeNotice(write: IssueWrite, m: MFunctionType): string {
   }
 }
 
-function writeFailure(write: IssueWrite, detail: string, m: MFunctionType): string {
+function writeFailure(write: IssueWrite, detail: string, m: Messages): string {
   const title = (() => {
     switch (write._tag) {
       case "SetState":
@@ -385,7 +385,7 @@ function writeFailure(write: IssueWrite, detail: string, m: MFunctionType): stri
             : m(msg("The issue could not be updated"));
     }
   })();
-  return m(msg("{title}. {detail}", { title, detail }));
+  return m(msg`${{ title }}. ${{ detail }}`);
 }
 
 class WriteIssue extends Command.Service<WriteIssue>()("issues/WriteIssue", {
@@ -495,7 +495,7 @@ function ThreadPickerDialog(
   h: Html.H<IssueDetailPanelMessage>,
   picker: typeof ThreadPicker.Type,
   issueKey: ThreadIssueKey,
-  m: MFunctionType,
+  m: Messages,
 ) {
   const query = picker.query.trim().toLocaleLowerCase();
   const candidates = (picker.candidates ?? []).filter((thread) =>
@@ -565,7 +565,7 @@ function ThreadPickerDialog(
                                   LucideIcon(h, Check, { size: 14 }),
                                   h.span
                                     .class("text-xs text-muted-foreground")
-                                    .children(m(msg("Linked", { $context: "thread is linked" }))),
+                                    .children(m(msg({ context: "thread is linked" })`Linked`)),
                                 ]
                               : null,
                           );
@@ -635,7 +635,7 @@ export const IssueDetailPanel = Html.component({
         $.evolve(
           copied
             ? {
-                notice: messagesFor($.reads.i18n?.locale)(msg("{label} copied", { label })),
+                notice: messagesFor($.reads.i18n?.locale)(msg`${{ label }} copied`),
                 writeError: null,
               }
             : {
@@ -674,7 +674,7 @@ export const IssueDetailPanel = Html.component({
         $.evolve({
           loadingOlder: false,
           writeError: messagesFor($.reads.i18n?.locale)(
-            msg("Older comments could not be read. {detail}", { detail: message }),
+            msg`Older comments could not be read. ${{ detail: message }}`,
           ),
         }),
       SucceededWriteIssue: ($, { write }) =>
@@ -776,7 +776,7 @@ export const IssueDetailPanel = Html.component({
         $.evolve({
           threadPicker: (picker) => (picker === null ? null : { ...picker, linking: false }),
           writeError: messagesFor($.reads.i18n?.locale)(
-            msg("Could not link the issue. {detail}", { detail: message }),
+            msg`Could not link the issue. ${{ detail: message }}`,
           ),
         }),
       PressedEditTitle: ($) => $.evolve({ editingTitle: $.model.detail?.title ?? "" }),
@@ -1119,10 +1119,7 @@ export const IssueDetailPanel = Html.component({
                     disabled: pending === "state",
                     element: menu.trigger({ element: h.button }),
                   })
-                    .attr(
-                      "aria-label",
-                      m(msg("Issue state, {state}", { state: detail.state.name })),
-                    )
+                    .attr("aria-label", m(msg`Issue state, ${{ state: detail.state.name }}`))
                     .children(
                       IssueStateGlyph(h, detail.state, 14),
                       detail.state.name,
@@ -1174,7 +1171,7 @@ export const IssueDetailPanel = Html.component({
             entry.reactions !== undefined
               ? ReactionBar(h, {
                   reactions: entry.reactions,
-                  subject: m(msg("{login}'s comment", { login: entry.author?.login ?? "ghost" })),
+                  subject: m(msg`${{ login: entry.author?.login ?? "ghost" }}'s comment`),
                   m,
                   canReact: access.react,
                   pickerOpen: model.reactionPickerFor === entry.id,
@@ -1220,7 +1217,7 @@ export const IssueDetailPanel = Html.component({
                   .attr("href", detail.url)
                   .attr("target", "_blank")
                   .attr("rel", "noopener noreferrer")
-                  .attr("aria-label", m(msg("Open {issue} on host", { issue: detail.displayKey })))
+                  .attr("aria-label", m(msg`Open ${{ issue: detail.displayKey }} on host`))
                   .class(
                     "inline-flex shrink-0 items-center gap-0.5 font-medium hover:underline",
                     detail.state.category === "open"
@@ -1239,10 +1236,7 @@ export const IssueDetailPanel = Html.component({
                       .attr(
                         "aria-label",
                         m(
-                          msg(
-                            "{count, plural, one {Linked from {count} thread} other {Linked from {count} threads}}",
-                            { count: model.linkedThreads.length },
-                          ),
+                          msg`${plural({ count: model.linkedThreads.length }, { one: part`Linked from ${{ count: model.linkedThreads.length }} thread`, other: part`Linked from ${{ count: model.linkedThreads.length }} threads` })}`,
                         ),
                       )
                       .children(
@@ -1279,7 +1273,7 @@ export const IssueDetailPanel = Html.component({
                     .class("mt-2")
                     .children(
                       Alert(h, { variant: "error", size: "sm" }).children(
-                        m(msg("Could not refresh this issue. {detail}", { detail: model.error })),
+                        m(msg`Could not refresh this issue. ${{ detail: model.error }}`),
                       ),
                     )
                 : null,
@@ -1326,38 +1320,34 @@ export const IssueDetailPanel = Html.component({
                         .children(detail.title),
                       access.edit ? editButton(m(msg("Edit title")), Msg.PressedEditTitle()) : null,
                     ),
-              h.span.class(META_LINE_CLASS, "mt-2 min-h-5 text-xs text-muted-foreground").children(
-                ActorLabel(h, detail.author, { emphasis: true }),
-                MetaDot(h),
-                h.span.children(
-                  m(
-                    msg("opened {time}", {
-                      time: formatRelativeTimeLabel(detail.createdAt, nowMs, m),
-                    }),
+              h.span
+                .class(META_LINE_CLASS, "mt-2 min-h-5 text-xs text-muted-foreground")
+                .children(
+                  ActorLabel(h, detail.author, { emphasis: true }),
+                  MetaDot(h),
+                  h.span.children(
+                    m(msg`opened ${{ time: formatRelativeTimeLabel(detail.createdAt, nowMs, m) }}`),
                   ),
+                  detail.closedAt ? MetaDot(h) : null,
+                  detail.closedAt
+                    ? h.span.children(
+                        m(
+                          msg`closed ${{ time: formatRelativeTimeLabel(detail.closedAt, nowMs, m) }}`,
+                        ),
+                      )
+                    : null,
+                  detail.writable ? null : MetaDot(h),
+                  detail.writable
+                    ? null
+                    : h.span.attr("title", access.blocked ?? "").children(m(msg("Read-only"))),
                 ),
-                detail.closedAt ? MetaDot(h) : null,
-                detail.closedAt
-                  ? h.span.children(
-                      m(
-                        msg("closed {time}", {
-                          time: formatRelativeTimeLabel(detail.closedAt, nowMs, m),
-                        }),
-                      ),
-                    )
-                  : null,
-                detail.writable ? null : MetaDot(h),
-                detail.writable
-                  ? null
-                  : h.span.attr("title", access.blocked ?? "").children(m(msg("Read-only"))),
-              ),
               h.div.class("mt-4 space-y-2").children(
                 metaRow(Tag, m(msg("Labels")), [
                   h.span.class("flex min-w-0 flex-wrap items-center gap-1").children(
                     detail.labels.length === 0
                       ? h.span
                           .class("text-muted-foreground")
-                          .children(m(msg("None", { $context: "no labels" })))
+                          .children(m(msg({ context: "no labels" })`None`))
                       : h.span.class("contents").children(
                           detail.labels.map((label) =>
                             LabelChip(h, label, {
@@ -1376,7 +1366,7 @@ export const IssueDetailPanel = Html.component({
                       detail.assignees.length === 0
                         ? h.span
                             .class("text-muted-foreground")
-                            .children(m(msg("None", { $context: "no assignees" })))
+                            .children(m(msg({ context: "no assignees" })`None`))
                         : h.span
                             .class("contents")
                             .children(
@@ -1482,7 +1472,7 @@ export const IssueDetailPanel = Html.component({
             section(
               "activity",
               detail.commentCount > 0
-                ? m(msg("Activity ({count})", { count: detail.commentCount }))
+                ? m(msg`Activity (${{ count: detail.commentCount }})`)
                 : m(msg("Activity")),
               [],
               [
@@ -1553,7 +1543,7 @@ export const IssueDetailPanel = Html.component({
                             "aria-label",
                             pending === "comment"
                               ? m(msg("Posting comment"))
-                              : m(msg("Comment", { $context: "verb, posts the comment" })),
+                              : m(msg({ context: "verb, posts the comment" })`Comment`),
                           )
                           .children(
                             pending === "comment"

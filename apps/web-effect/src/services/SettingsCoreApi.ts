@@ -36,6 +36,7 @@ import {
   thirdPartyLicenseEntryKey,
 } from "@t3tools/shared/thirdPartyLicenses";
 import { msg } from "gt-i18n";
+import { asText } from "../i18n/messages.ts";
 import * as Context from "effect/Context";
 import * as Queue from "effect/Queue";
 import * as Effect from "effect/Effect";
@@ -148,7 +149,7 @@ class TextFileReadError extends Schema.TaggedError<TextFileReadError>()("TextFil
   cause: Schema.Defect(),
 }) {
   override get message(): string {
-    return msg("Couldn't read {file}.", { file: this.fileName });
+    return asText(msg`Couldn't read ${{ file: this.fileName }}.`);
   }
 }
 
@@ -202,11 +203,11 @@ export function coreErrorText(
 ): string {
   switch (error._tag) {
     case "SettingsServerStateError":
-      return msg("Settings stream error: {error}", { error: String(error.cause) });
+      return asText(msg`Settings stream error: ${{ error: String(error.cause) }}`);
     case "SpeechReadError":
-      return msg("Couldn't reach transcription on this environment. {error}", {
-        error: errorMessage(error.cause),
-      });
+      return asText(
+        msg`Couldn't reach transcription on this environment. ${{ error: errorMessage(error.cause) }}`,
+      );
     case "SettingsCoreRequestError":
     case "LicenseManifestInvalidError":
     case "SpeechRequestError":
@@ -563,10 +564,10 @@ const checkFontFamily = (input: { readonly family: string; readonly monospace: b
   Effect.sync(() => {
     if (input.family.trim().length === 0) return null;
     if (!isFontFamilyAvailable(input.family)) {
-      return msg("{family} isn't installed on this device.", { family: input.family.trim() });
+      return asText(msg`${{ family: input.family.trim() }} isn't installed on this device.`);
     }
     if (input.monospace && !isMonospaceFamily(input.family)) {
-      return msg("{family} isn't a monospace font.", { family: input.family.trim() });
+      return asText(msg`${{ family: input.family.trim() }} isn't a monospace font.`);
     }
     return null;
   });
@@ -903,7 +904,7 @@ export const MEMORY_CORE_SERVER_STATE: CoreServerState = {
 const checkFontFamilyMemory = (input: { readonly family: string; readonly monospace: boolean }) =>
   Effect.succeed(
     input.family.trim() === "Missing Font"
-      ? msg("{family} isn't installed on this device.", { family: "Missing Font" })
+      ? asText(msg`${{ family: "Missing Font" }} isn't installed on this device.`)
       : null,
   );
 

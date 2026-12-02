@@ -2,8 +2,9 @@ import { isMacPlatform } from "@t3tools/shared/keybindings";
 
 import { isElectron } from "../../lib/desktop.ts";
 import { STATIC_KEYBINDING_COMMANDS } from "@t3tools/contracts";
-import { decodeMsg, mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg } from "gt-i18n";
+import type { Marked } from "@t3tools/client-runtime/errors";
+import type { M as Messages } from "gt-i18n";
 import { DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
 
 import { commandLabel } from "./CoreKeybindingsLogic.ts";
@@ -12,11 +13,11 @@ import { CORE_SETTINGS_SEARCH_INDEX } from "./CoreSettingsSearchIndex.ts";
 // Ported from apps/web/src/components/settings/settingsSearch.ts: sidebar order, labels and search.
 // Labels and titles hold `msg()` text, resolved where they render.
 
-const untranslated = ((message: string) => message) as MFunctionType;
+const untranslated = ((message: string) => message) as Messages;
 
 export interface CoreSettingsSearchEntry {
   readonly id: string;
-  readonly title: string;
+  readonly title: Marked;
   /** The route section, such as "general". */
   readonly to: string;
   readonly targetId?: string;
@@ -122,7 +123,7 @@ export function settingsNavGroups(
       }));
 }
 
-export const SETTINGS_SECTION_LABELS: Readonly<Record<string, string>> = {
+export const SETTINGS_SECTION_LABELS: Readonly<Record<string, Marked>> = {
   diagnostics: msg("Diagnostics"),
   projects: msg("Projects"),
   general: msg("General"),
@@ -149,14 +150,14 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<string, string>> = {
 };
 
 /** Sidebar labels; an entry of its own lets a translator shorten one below its page title. */
-export const SETTINGS_NAV_LABELS: Readonly<Record<string, string>> = {
+export const SETTINGS_NAV_LABELS: Readonly<Record<string, Marked>> = {
   ...SETTINGS_SECTION_LABELS,
-  "source-control": msg("Source control & issues", { $context: "settings navigation item" }),
-  access: msg("Sharing & access", { $context: "settings navigation item" }),
+  "source-control": msg({ context: "settings navigation item" })`Source control & issues`,
+  access: msg({ context: "settings navigation item" })`Sharing & access`,
 };
 
 /** Breadcrumb titles also cover detail pages that have no sidebar entry. */
-export const SETTINGS_BREADCRUMB_LABELS: Readonly<Record<string, string>> = {
+export const SETTINGS_BREADCRUMB_LABELS: Readonly<Record<string, Marked>> = {
   ...SETTINGS_SECTION_LABELS,
   "open-source-licenses": msg("Open source licenses"),
 };
@@ -243,12 +244,12 @@ export const SETTINGS_SEARCH_ITEMS: ReadonlyArray<CoreSettingsSearchEntry> = [
 const TITLES_BY_ID = new Map(SETTINGS_SEARCH_ITEMS.map((item) => [item.id, item.title]));
 
 /** A row's title, shared with its search result, in `resolve`'s language. */
-export function settingTitle(id: string, resolve: MFunctionType = mFallback): string {
+export function settingTitle(id: string, resolve: Messages = mFallback): string {
   const title = TITLES_BY_ID.get(id);
   return title === undefined ? id : resolve(title);
 }
 
-export function sectionLabel(section: string, resolve: MFunctionType = mFallback): string {
+export function sectionLabel(section: string, resolve: Messages = mFallback): string {
   const label = SETTINGS_BREADCRUMB_LABELS[section];
   return label === undefined ? section : resolve(label);
 }
@@ -261,21 +262,21 @@ export function normalizeSearchText(value: string): string {
 export function searchSettings(
   query: string,
   items: ReadonlyArray<CoreSettingsSearchEntry> = SETTINGS_SEARCH_ITEMS,
-  translate: MFunctionType = mFallback,
+  translate: Messages = mFallback,
 ): ReadonlyArray<CoreSettingsSearchEntry> {
   const normalizedQuery = normalizeSearchText(query);
   if (normalizedQuery.length === 0) return [];
   const tokens = normalizedQuery.split(" ");
   return items
     .flatMap((item, index) => {
-      const title = normalizeSearchText(decodeMsg(item.title));
+      const title = normalizeSearchText(mFallback(item.title));
       const section = SETTINGS_SECTION_LABELS[item.to] ?? item.to;
       const fields = [
         title,
-        normalizeSearchText(decodeMsg(section)),
+        normalizeSearchText(mFallback(section)),
         normalizeSearchText(translate(item.title)),
         normalizeSearchText(translate(section)),
-        ...(item.searchTerms ?? []).map((term) => normalizeSearchText(decodeMsg(term))),
+        ...(item.searchTerms ?? []).map((term) => normalizeSearchText(mFallback(term))),
         ...(item.searchTerms ?? []).map((term) => normalizeSearchText(translate(term))),
       ];
       if (!tokens.every((token) => fields.some((field) => field.includes(token)))) return [];

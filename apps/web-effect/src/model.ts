@@ -30,6 +30,7 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { RepositoryIdentity } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
+import { asText, storedMessages } from "./i18n/messages.ts";
 
 /** Stands, in a linked-thread route, for the environment of the message a thread link was in. */
 export const LINK_HERE = "here";
@@ -666,7 +667,7 @@ function projectTurnItem(
     case "compaction":
       return TimelineItem.SystemNotice({
         id: item.id,
-        message: contextCompactionLabel(item, msg),
+        message: contextCompactionLabel(item, storedMessages),
       });
     case "handoff":
       return TimelineItem.SystemNotice({ id: item.id, message: msg("Context handoff") });
@@ -686,7 +687,7 @@ function projectTurnItem(
       return TimelineItem.SystemNotice({
         id: item.id,
         message: item.title
-          ? msg("Created thread · {title}", { title: item.title })
+          ? asText(msg`Created thread · ${{ title: item.title }}`)
           : msg("Created thread"),
       });
     default:

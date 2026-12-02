@@ -1,11 +1,11 @@
 import type { Html } from "@effect/ui/html";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 
 import { Button } from "../../ui/index.ts";
 
 /** Environments words failures as marked messages; a raw detail resolves to itself. */
-const resolveError = (error: string, resolve: MFunctionType): string => resolve(error);
+const resolveError = (error: string, resolve: Messages): string => resolve(error);
 
 /**
  * The notice above the composer while the server connection is down, worded as the React
@@ -20,7 +20,7 @@ export const ConnectionBanner = <M>(
     /** The parent's message for Retry now / Reconnect; omitted, the banner has no action. */
     readonly onRetry?: M;
     /** The caller's resolver, `messagesFor(h.reads.i18n.locale)`; English without one. */
-    readonly resolve?: MFunctionType;
+    readonly resolve?: Messages;
   },
 ) => {
   if (input.status !== "disconnected" && input.status !== "reconnecting") return null;
@@ -40,8 +40,8 @@ export const ConnectionBanner = <M>(
             .class("font-medium text-foreground")
             .children(
               reconnecting
-                ? resolve(msg("{environment} is reconnecting", { environment }))
-                : resolve(msg("{environment} is offline", { environment })),
+                ? resolve(msg`${{ environment }} is reconnecting`)
+                : resolve(msg`${{ environment }} is offline`),
             ),
           input.error
             ? h.p

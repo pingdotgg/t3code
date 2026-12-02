@@ -19,8 +19,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part as gtPart } from "gt-i18n";
+import type { M } from "gt-i18n";
 import {
   ArrowRight,
   Bot,
@@ -364,19 +364,19 @@ class RunLineageAction extends Command.Service<RunLineageAction>()(
 }
 
 /** apps/web editorLabelForPlatform: the file manager is named for the platform. */
-function editorLabel(editor: EditorId, m: MFunctionType) {
+function editorLabel(editor: EditorId, m: M) {
   if (editor !== "file-manager") {
     return (
       EDITORS.find((entry) => entry.id === editor)?.label ??
-      m(msg("Editor", { $context: "noun, a code editor app" }))
+      m(msg({ context: "noun, a code editor app" })`Editor`)
     );
   }
   const platform = typeof navigator === "undefined" ? "" : navigator.platform;
   if (isMacPlatform(platform)) return "Finder";
   if (/win/i.test(platform)) {
-    return m(msg("File Explorer", { $context: "the Windows file manager app" }));
+    return m(msg({ context: "the Windows file manager app" })`File Explorer`);
   }
-  return m(msg("Files", { $context: "the Linux file manager app" }));
+  return m(msg({ context: "the Linux file manager app" })`Files`);
 }
 
 /** apps/web preferred editor: the last one picked while the server still offers it, else the first in EDITORS order. */
@@ -961,7 +961,7 @@ const hasVisibleItem = (visible: ThreadDetailsVisibility) =>
 /** apps/web ThreadDetailsItemsMenu: what the card shows, shared with Settings → Appearance. */
 function itemsMenu(
   h: H,
-  m: MFunctionType,
+  m: M,
   at: { readonly x: number; readonly y: number } | null,
   visible: ThreadDetailsVisibility,
   /** The empty card's "Choose what to show" row opens it from itself instead of a pointer. */
@@ -1032,12 +1032,7 @@ function itemsMenu(
 }
 
 /** apps/web ThreadDetailsIssueRows (compact): the first linked issue, the rest behind "Show N more". */
-function issueRows(
-  h: H,
-  m: MFunctionType,
-  issues: ReadonlyArray<ThreadIssueLink>,
-  expanded: boolean,
-) {
+function issueRows(h: H, m: M, issues: ReadonlyArray<ThreadIssueLink>, expanded: boolean) {
   const [first, ...rest] = issues;
   if (first === undefined) return null;
   const row = (link: ThreadIssueLink) =>
@@ -1046,10 +1041,7 @@ function issueRows(
       .class("pb-1.5")
       .children(
         PlainButton(h, { onPress: ThreadDetailsCardMessage.PressedIssue({ url: link.url }) })
-          .attr(
-            "aria-label",
-            m(msg("Issue {key}: {title}", { key: link.displayKey, title: link.title })),
-          )
+          .attr("aria-label", m(msg`Issue ${{ key: link.displayKey }}: ${{ title: link.title }}`))
           .attr("title", link.title)
           .class(ROW, "h-auto min-h-8 items-start pt-1.5 pb-0")
           .children(
@@ -1081,9 +1073,7 @@ function issueRows(
       .class(ROW, TONE_MUTED, "w-full active:scale-100")
       .children(
         moreIcon(h, expanded),
-        expanded
-          ? m(msg("Show less"))
-          : m(msg("Show {remaining} more", { remaining: rest.length })),
+        expanded ? m(msg("Show less")) : m(msg`Show ${{ remaining: rest.length }} more`),
       ),
   );
 }
@@ -1144,7 +1134,7 @@ function split(
 
 function environmentRow(
   h: H,
-  m: MFunctionType,
+  m: M,
   environmentLabel: string,
   worktreePath: string | null,
   isRepo: boolean,
@@ -1154,15 +1144,7 @@ function environmentRow(
     (worktreePath === null ? undefined : worktreePath.split(/[\\/]/).findLast(Boolean)) ??
     m(msg("Local checkout"));
   return h.span
-    .attr(
-      "aria-label",
-      m(
-        msg("Run context: {environment}, {mode}", {
-          environment: environmentLabel,
-          mode,
-        }),
-      ),
-    )
+    .attr("aria-label", m(msg`Run context: ${{ environment: environmentLabel }}, ${{ mode }}`))
     .class(
       "inline-flex h-8 w-full min-w-0 items-center justify-start gap-2.5 rounded-lg border border-transparent px-2.5 text-left text-[13px] font-medium text-foreground/80 dark:text-muted-foreground",
     )
@@ -1177,12 +1159,12 @@ function environmentRow(
 }
 
 /** apps/web OpenInPicker in the panel: the detected editors, the file manager, and the ⌘O hint. */
-function editorRow(h: H, m: MFunctionType, model: Model) {
+function editorRow(h: H, m: M, model: Model) {
   const preferred = preferredEditor(model.editors, model.editor);
   const label =
     preferred === null
       ? m(msg("Open in editor"))
-      : m(msg("Open in {editor}", { editor: editorLabel(preferred, m) }));
+      : m(msg`Open in ${{ editor: editorLabel(preferred, m) }}`);
   const shortcut = shortcutLabelForCommand("editor.openFavorite");
   const choose = m(msg("Choose editor"));
   const empty = model.editors.length === 0;
@@ -1256,7 +1238,7 @@ function editorRow(h: H, m: MFunctionType, model: Model) {
 }
 
 /** apps/web ProjectScriptsControl in the panel: run the primary script, the rest in its menu. */
-function scriptsRow(h: H, m: MFunctionType, model: Model, scripts: ReadonlyArray<ProjectScript>) {
+function scriptsRow(h: H, m: M, model: Model, scripts: ReadonlyArray<ProjectScript>) {
   const primary = primaryScript(scripts);
   if (primary === null && scripts.length === 0) {
     const label = m(msg("Add project script"));
@@ -1276,7 +1258,7 @@ function scriptsRow(h: H, m: MFunctionType, model: Model, scripts: ReadonlyArray
           ),
     });
   }
-  const runLabel = primary === null ? "" : m(msg("Run {name}", { name: primary.name }));
+  const runLabel = primary === null ? "" : m(msg`Run ${{ name: primary.name }}`);
   return Menu.Root(h, {
     key: "scripts",
     props: {
@@ -1313,7 +1295,7 @@ function scriptsRow(h: H, m: MFunctionType, model: Model, scripts: ReadonlyArray
                   icon(h, Plus),
                   h.span
                     .class("min-w-0 truncate", LABEL)
-                    .children(m(msg("Actions", { $context: "project actions menu" }))),
+                    .children(m(msg({ context: "project actions menu" })`Actions`)),
                 )
             : Tooltip.Trigger(h, {
                 key: "run-script",
@@ -1386,7 +1368,7 @@ function branchRow(model: Model, cwd: string, knownBranch: string | null) {
 /** apps/web ThreadDetailsThreadPrRows: the current pull request, then the rest behind "Show N more". */
 function pullRequestRows(
   h: H,
-  m: MFunctionType,
+  m: M,
   model: Model,
   threadId: ThreadId,
   environmentId: EnvironmentId,
@@ -1451,15 +1433,13 @@ function pullRequestRows(
       .class(ROW, TONE_MUTED, "w-full active:scale-100")
       .children(
         moreIcon(h, expanded),
-        expanded
-          ? m(msg("Show less"))
-          : m(msg("Show {remaining} more", { remaining: others.length })),
+        expanded ? m(msg("Show less")) : m(msg`Show ${{ remaining: others.length }} more`),
       ),
   );
 }
 
 /** apps/web GitActionsControl's quick action and its menu. */
-function gitRow(h: H, m: MFunctionType, status: VcsStatusResult, open: boolean) {
+function gitRow(h: H, m: M, status: VcsStatusResult, open: boolean) {
   const quick = resolveQuickAction(status, m);
   const items = gitMenuItems(status, m);
   const quickIcon = icon(h, QUICK_ACTION_ICONS[quick.icon]);
@@ -1501,9 +1481,9 @@ function gitRow(h: H, m: MFunctionType, status: VcsStatusResult, open: boolean) 
   });
 }
 
-function changesRow(h: H, m: MFunctionType, changes: VcsChanges) {
+function changesRow(h: H, m: M, changes: VcsChanges) {
   const base =
-    changes.baseRef === null ? m(msg("Uncommitted")) : m(msg("vs {ref}", { ref: changes.baseRef }));
+    changes.baseRef === null ? m(msg("Uncommitted")) : m(msg`vs ${{ ref: changes.baseRef }}`);
   return PlainButton(h, { onPress: ThreadDetailsCardMessage.PressedChanges() })
     .class(ROW)
     .children(
@@ -1530,34 +1510,34 @@ function changesRow(h: H, m: MFunctionType, changes: VcsChanges) {
 }
 
 /** apps/web threadRelationshipStatusLabel. */
-function statusLabel(status: string | null, m: MFunctionType) {
+function statusLabel(status: string | null, m: M) {
   switch (status) {
     case "preparing":
     case "starting":
-      return m(msg("Starting", { $context: "agent status" }));
+      return m(msg({ context: "agent status" })`Starting`);
     case "running":
     case "in_progress":
-      return m(msg("Running", { $context: "agent status" }));
+      return m(msg({ context: "agent status" })`Running`);
     case "pending":
     case "queued":
-      return m(msg("Queued", { $context: "agent status" }));
+      return m(msg({ context: "agent status" })`Queued`);
     case "waiting":
     case "blocked":
-      return m(msg("Waiting", { $context: "agent status" }));
+      return m(msg({ context: "agent status" })`Waiting`);
     case "completed":
-      return m(msg("Done", { $context: "agent status" }));
+      return m(msg({ context: "agent status" })`Done`);
     case "failed":
     case "error":
-      return m(msg("Failed", { $context: "agent status" }));
+      return m(msg({ context: "agent status" })`Failed`);
     case "cancelled":
     case "interrupted":
-      return m(msg("Stopped", { $context: "agent status" }));
+      return m(msg({ context: "agent status" })`Stopped`);
     case "rolled_back":
-      return m(msg("Reverted", { $context: "agent status" }));
+      return m(msg({ context: "agent status" })`Reverted`);
     case "idle":
-      return m(msg("Idle", { $context: "agent status" }));
+      return m(msg({ context: "agent status" })`Idle`);
     default:
-      return m(msg("Unknown", { $context: "agent status" }));
+      return m(msg({ context: "agent status" })`Unknown`);
   }
 }
 
@@ -1571,19 +1551,19 @@ const statusDot = (status: string | null) =>
         : "bg-muted-foreground/45";
 
 /** apps/web ThreadLineageWorkflowRow `phaseStatusLabel`. */
-function phaseStatus(phase: WorkflowPhase, m: MFunctionType) {
-  if (phase.state === "running") return m(msg("running", { $context: "workflow phase status" }));
+function phaseStatus(phase: WorkflowPhase, m: M) {
+  if (phase.state === "running") return m(msg({ context: "workflow phase status" })`running`);
   if (phase.members.some((member) => member.status === "failed")) {
-    return m(msg("failed", { $context: "workflow phase status" }));
+    return m(msg({ context: "workflow phase status" })`failed`);
   }
   if (
     phase.members.some((member) => member.status === "cancelled" || member.status === "interrupted")
   ) {
-    return m(msg("stopped", { $context: "workflow phase status" }));
+    return m(msg({ context: "workflow phase status" })`stopped`);
   }
   return phase.state === "done"
-    ? m(msg("done", { $context: "workflow phase status" }))
-    : m(msg("not started", { $context: "workflow phase status" }));
+    ? m(msg({ context: "workflow phase status" })`done`)
+    : m(msg({ context: "workflow phase status" })`not started`);
 }
 
 const statusGlyph = (h: H, glyph: IconNode, status: string | null) =>
@@ -1618,7 +1598,7 @@ const stopButton = (
         : LucideIcon(h, Square, { size: 12 }).attr("class", "size-3 fill-current"),
     );
 
-function workflowMemberRow(h: H, m: MFunctionType, member: WorkflowMember) {
+function workflowMemberRow(h: H, m: M, member: WorkflowMember) {
   const threadId = member.childThreadId;
   return h.li.key(member.id).children(
     PlainButton(h, {
@@ -1627,7 +1607,7 @@ function workflowMemberRow(h: H, m: MFunctionType, member: WorkflowMember) {
           ? ThreadDetailsCardMessage.CompletedAction()
           : ThreadDetailsCardMessage.PressedSideChatRow({ threadId }),
     })
-      .attr("aria-label", m(msg("Open {title} chat", { title: member.title })))
+      .attr("aria-label", m(msg`Open ${{ title: member.title }} chat`))
       .attr("disabled", threadId === null ? "" : undefined)
       .class(ROW)
       .children(
@@ -1638,7 +1618,7 @@ function workflowMemberRow(h: H, m: MFunctionType, member: WorkflowMember) {
   );
 }
 
-function lineageRow(h: H, m: MFunctionType, row: LineageRow, model: Model) {
+function lineageRow(h: H, m: M, row: LineageRow, model: Model) {
   const failed = row.status === "failed" || row.status === "error";
   const sideChat = row.group === "sideChats";
   const glyph = sideChat
@@ -1710,7 +1690,7 @@ function lineageRow(h: H, m: MFunctionType, row: LineageRow, model: Model) {
               .children(
                 stopButton(
                   h,
-                  m(msg("Stop workflow {label}", { label: workflow.label })),
+                  m(msg`Stop workflow ${{ label: workflow.label }}`),
                   m(msg("Stop entire workflow")),
                   ThreadDetailsCardMessage.PressedStopWorkflow({ threadId: row.threadId }),
                   busy === row.threadId,
@@ -1725,8 +1705,8 @@ function lineageRow(h: H, m: MFunctionType, row: LineageRow, model: Model) {
             .attr(
               "aria-label",
               open
-                ? m(msg("Collapse {label}", { label: workflow.label }))
-                : m(msg("Expand {label}", { label: workflow.label })),
+                ? m(msg`Collapse ${{ label: workflow.label }}`)
+                : m(msg`Expand ${{ label: workflow.label }}`),
             )
             .class(SPLIT_SECONDARY)
             .children(icon(h, ChevronDown, `transition-transform ${open ? "rotate-180" : ""}`)),
@@ -1746,8 +1726,8 @@ function lineageRow(h: H, m: MFunctionType, row: LineageRow, model: Model) {
                   .attr(
                     "aria-label",
                     phaseOpen
-                      ? m(msg("Collapse {title} phase, {status}", { title: phase.title, status }))
-                      : m(msg("Expand {title} phase, {status}", { title: phase.title, status })),
+                      ? m(msg`Collapse ${{ title: phase.title }} phase, ${{ status }}`)
+                      : m(msg`Expand ${{ title: phase.title }} phase, ${{ status }}`),
                   )
                   .class(ROW, phase.state === "running" ? "" : TONE_MUTED)
                   .children(
@@ -1756,15 +1736,12 @@ function lineageRow(h: H, m: MFunctionType, row: LineageRow, model: Model) {
                     phaseFailed &&
                       h.span
                         .class("shrink-0 text-2xs font-normal text-destructive")
-                        .children(m(msg("Failed", { $context: "workflow phase status" }))),
+                        .children(m(msg({ context: "workflow phase status" })`Failed`)),
                     h.span
                       .class("shrink-0 text-2xs font-normal tabular-nums text-muted-foreground")
                       .children(
                         m(
-                          msg(
-                            "{count, plural, one {{settled}/{count} agent} other {{settled}/{count} agents}}",
-                            { count: phase.members.length, settled: phase.settledCount },
-                          ),
+                          msg`${plural({ count: phase.members.length }, { one: gtPart`${{ settled: phase.settledCount }}/${{ count: phase.members.length }} agent`, other: gtPart`${{ settled: phase.settledCount }}/${{ count: phase.members.length }} agents` })}`,
                         ),
                       ),
                   ),
@@ -1796,7 +1773,7 @@ function lineageRow(h: H, m: MFunctionType, row: LineageRow, model: Model) {
               .attr(
                 "aria-label",
                 parentTitle
-                  ? m(msg("Merge back to {parentTitle}", { parentTitle }))
+                  ? m(msg`Merge back to ${{ parentTitle }}`)
                   : m(msg("Merge back to source conversation")),
               )
               .attr(
@@ -1804,7 +1781,7 @@ function lineageRow(h: H, m: MFunctionType, row: LineageRow, model: Model) {
                 merge.runId === null
                   ? m(msg("Complete a run in this fork before merging it back"))
                   : parentTitle
-                    ? m(msg("Merge this conversation back into {parentTitle}", { parentTitle }))
+                    ? m(msg`Merge this conversation back into ${{ parentTitle }}`)
                     : m(msg("Merge this conversation back into its source")),
               )
               .attr("aria-disabled", merge.runId === null || busy !== null ? "true" : undefined)
@@ -1825,7 +1802,7 @@ function lineageRow(h: H, m: MFunctionType, row: LineageRow, model: Model) {
           .children(
             stopButton(
               h,
-              m(msg("Stop subagent {threadTitle}", { threadTitle: title })),
+              m(msg`Stop subagent ${{ threadTitle: title }}`),
               m(msg("Stop subagent")),
               ThreadDetailsCardMessage.PressedStopSubagent({ threadId: row.threadId }),
               busy === row.threadId,
@@ -1837,7 +1814,7 @@ function lineageRow(h: H, m: MFunctionType, row: LineageRow, model: Model) {
 
 /** apps/web ThreadRelationshipsPanel's side chats: their own section after the lineage. */
 /** apps/web ThreadRelationshipsPanel's heading menu: disconnect the thread's agent session. */
-function disconnectMenu(h: H, m: MFunctionType, model: Model) {
+function disconnectMenu(h: H, m: M, model: Model) {
   const DETACH = "detach";
   const label = m(msg("More thread actions"));
   return Menu.Root(h, {
@@ -1874,7 +1851,7 @@ function disconnectMenu(h: H, m: MFunctionType, model: Model) {
   });
 }
 
-function sideChatsSection(h: H, m: MFunctionType, model: Model, relations: ThreadRelations) {
+function sideChatsSection(h: H, m: M, model: Model, relations: ThreadRelations) {
   const rows = relations.lineage.filter((row) => row.group === "sideChats");
   if (rows.length === 0) return null;
   const running = rows.filter((row) => row.status === "running").length;
@@ -1891,7 +1868,7 @@ function sideChatsSection(h: H, m: MFunctionType, model: Model, relations: Threa
           .class("min-w-0 truncate text-2xs font-medium text-muted-foreground select-none")
           .children(
             running > 0
-              ? m(msg("Side chats · {runningSideChats} running", { runningSideChats: running }))
+              ? m(msg`Side chats · ${{ runningSideChats: running }} running`)
               : m(msg("Side chats")),
           ),
       ),
@@ -1908,7 +1885,7 @@ function sideChatsSection(h: H, m: MFunctionType, model: Model, relations: Threa
           )
           .children(
             LucideIcon(h, Plus, { size: 16 }).attr("class", "size-4 shrink-0"),
-            m(msg("Show {remaining} more", { remaining: Math.min(hidden, LINEAGE_PAGE_COUNT) })),
+            m(msg`Show ${{ remaining: Math.min(hidden, LINEAGE_PAGE_COUNT) }} more`),
           ),
     );
 }
@@ -1916,7 +1893,7 @@ function sideChatsSection(h: H, m: MFunctionType, model: Model, relations: Threa
 /** apps/web ThreadRelationshipsPanel's lineage section. */
 function lineageSection(
   h: H,
-  m: MFunctionType,
+  m: M,
   model: Model,
   relations: ThreadRelations,
   facts: ThreadFacts | null,
@@ -1952,7 +1929,7 @@ function lineageSection(
       "aria-label",
       showHeading
         ? undefined
-        : m(msg("Lineage", { $context: "thread details section: parent and child agents" })),
+        : m(msg({ context: "thread details section: parent and child agents" })`Lineage`),
     )
     .attr("aria-labelledby", showHeading ? "thread-details-lineage-heading" : undefined)
     .class(SECTION, SECTION_RULE)
@@ -1964,14 +1941,8 @@ function lineageSection(
             .class("min-w-0 truncate text-2xs font-medium text-muted-foreground select-none")
             .children(
               relations.runningCount > 0
-                ? m(
-                    msg("Lineage · {runningCount} running", {
-                      runningCount: relations.runningCount,
-                    }),
-                  )
-                : m(
-                    msg("Lineage", { $context: "thread details section: parent and child agents" }),
-                  ),
+                ? m(msg`Lineage · ${{ runningCount: relations.runningCount }} running`)
+                : m(msg({ context: "thread details section: parent and child agents" })`Lineage`),
             ),
           canDetach && disconnectMenu(h, m, model),
         ),
@@ -1996,7 +1967,7 @@ function lineageSection(
                 failedCount > 0 &&
                   h.span
                     .class("shrink-0 text-2xs font-normal text-destructive")
-                    .children(m(msg("{count} failed", { count: failedCount }))),
+                    .children(m(msg`${{ count: failedCount }} failed`)),
                 !open &&
                   h.span
                     .class("shrink-0 text-xs font-normal tabular-nums text-muted-foreground")
@@ -2021,11 +1992,7 @@ function lineageSection(
                   )
                   .children(
                     LucideIcon(h, Plus, { size: 16 }).attr("class", "size-4 shrink-0"),
-                    m(
-                      msg("Show {remaining} more", {
-                        remaining: Math.min(hidden, LINEAGE_PAGE_COUNT),
-                      }),
-                    ),
+                    m(msg`Show ${{ remaining: Math.min(hidden, LINEAGE_PAGE_COUNT) }} more`),
                   ),
             ),
         );

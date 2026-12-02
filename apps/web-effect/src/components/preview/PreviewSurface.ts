@@ -27,7 +27,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { resolveHandledCommand } from "../../lib/keybindings.ts";
@@ -795,7 +795,7 @@ export const PreviewSurfaceNoDeps = Html.component({
           .children(
             IconButton(h, tips, {
               id: "back",
-              label: m(msg("Back", { $context: "browser navigation" })),
+              label: m(msg({ context: "browser navigation" })`Back`),
               onPress: PreviewSurfaceMessage.PressedBack(),
               disabled: !snapshot.canGoBack,
               size: "icon-xs",
@@ -803,7 +803,7 @@ export const PreviewSurfaceNoDeps = Html.component({
             }),
             IconButton(h, tips, {
               id: "forward",
-              label: m(msg("Forward", { $context: "browser navigation" })),
+              label: m(msg({ context: "browser navigation" })`Forward`),
               onPress: PreviewSurfaceMessage.PressedForward(),
               disabled: !snapshot.canGoForward,
               size: "icon-xs",
@@ -812,7 +812,7 @@ export const PreviewSurfaceNoDeps = Html.component({
             loading
               ? IconButton(h, tips, {
                   id: "stop",
-                  label: m(msg("Stop", { $context: "stop loading the page" })),
+                  label: m(msg({ context: "stop loading the page" })`Stop`),
                   onPress: PreviewSurfaceMessage.PressedStop(),
                   size: "icon-xs",
                   children: navIcon(X),
@@ -871,7 +871,7 @@ export const PreviewSurfaceNoDeps = Html.component({
       {
         value: "responsive",
         label: m(
-          msg("Responsive", { $context: "browser viewport preset that follows the panel size" }),
+          msg({ context: "browser viewport preset that follows the panel size" })`Responsive`,
         ),
       },
       ...(viewport?._tag === "freeform"
@@ -1072,13 +1072,13 @@ export const PreviewSurfaceNoDeps = Html.component({
                   model.download
                     ? [
                         h.span.children(
-                          m(msg("Downloaded {fileName}", { fileName: model.download.fileName })),
+                          m(msg`Downloaded ${{ fileName: model.download.fileName }}`),
                         ),
                         Button(h, {
                           variant: "outline",
                           size: "micro",
                           onPress: PreviewSurfaceMessage.PressedSaveDownload(),
-                        }).children(m(msg("Save", { $context: "verb, saves a downloaded file" }))),
+                        }).children(m(msg({ context: "verb, saves a downloaded file" })`Save`)),
                       ]
                     : model.notice,
                 )
@@ -1192,7 +1192,7 @@ function MoreMenu(
   colorScheme: "system" | "light" | "dark",
   zoom: PreviewZoomFactor,
   native: boolean,
-  m: MFunctionType,
+  m: M,
 ) {
   const items = [
     { value: "hard-reload", label: m(msg("Hard reload")) },
@@ -1205,17 +1205,17 @@ function MoreMenu(
     { value: "zoom-in", label: m(msg("Zoom in")) },
     {
       value: "appearance:system",
-      label: m(msg("System", { $context: "color scheme" })),
+      label: m(msg({ context: "color scheme" })`System`),
       checked: colorScheme === "system",
     },
     {
       value: "appearance:light",
-      label: m(msg("Light", { $context: "color scheme" })),
+      label: m(msg({ context: "color scheme" })`Light`),
       checked: colorScheme === "light",
     },
     {
       value: "appearance:dark",
-      label: m(msg("Dark", { $context: "color scheme" })),
+      label: m(msg({ context: "color scheme" })`Dark`),
       checked: colorScheme === "dark",
     },
     { value: "clear-cache", label: m(msg("Clear cache")) },
@@ -1271,13 +1271,13 @@ function MoreMenu(
               .radioGroup(h.div)
               .children(
                 Menu.RadioItem(h, menu, { value: "appearance:system" }).children(
-                  m(msg("System", { $context: "color scheme" })),
+                  m(msg({ context: "color scheme" })`System`),
                 ),
                 Menu.RadioItem(h, menu, { value: "appearance:light" }).children(
-                  m(msg("Light", { $context: "color scheme" })),
+                  m(msg({ context: "color scheme" })`Light`),
                 ),
                 Menu.RadioItem(h, menu, { value: "appearance:dark" }).children(
-                  m(msg("Dark", { $context: "color scheme" })),
+                  m(msg({ context: "color scheme" })`Dark`),
                 ),
               ),
             Menu.Separator(h, menu),
@@ -1297,7 +1297,7 @@ function PreviewTools(
   h: Html.H<PreviewSurfaceMessage>,
   tips: Tips<PreviewSurfaceMessage>,
   model: PreviewSurfaceModel,
-  options: { readonly blank: boolean; readonly unreachable: boolean; readonly m: MFunctionType },
+  options: { readonly blank: boolean; readonly unreachable: boolean; readonly m: M },
 ) {
   const { m } = options;
   const unavailable = options.blank || options.unreachable;
@@ -1359,7 +1359,7 @@ function PreviewTools(
   ];
 }
 
-const revealLabel = (m: MFunctionType) => {
+const revealLabel = (m: M) => {
   const platform = typeof navigator === "undefined" ? "" : navigator.platform.toLowerCase();
   if (platform.includes("mac")) return m(msg("Reveal in Finder"));
   if (platform.includes("win")) return m(msg("Reveal in File Explorer"));
@@ -1367,11 +1367,7 @@ const revealLabel = (m: MFunctionType) => {
 };
 
 /** apps/web's capture and annotation toasts, as a row under the page's chrome. */
-function CaptureStatus(
-  h: Html.H<PreviewSurfaceMessage>,
-  model: PreviewSurfaceModel,
-  m: MFunctionType,
-) {
+function CaptureStatus(h: Html.H<PreviewSurfaceMessage>, model: PreviewSurfaceModel, m: M) {
   const capture = model.capture;
   if (capture === null && model.pickOutcome === null) return null;
   const dismiss = Button(h, {
@@ -1677,7 +1673,7 @@ export const PreviewSurface = PreviewSurfaceNoDeps.pipe(
 const FindBar = (
   h: Html.H<PreviewSurfaceMessage>,
   find: NonNullable<PreviewSurfaceModel["find"]>,
-  m: MFunctionType,
+  m: M,
 ) => {
   const hasQuery = find.query.length > 0;
   const noResults = hasQuery && find.counted && find.matches === 0;

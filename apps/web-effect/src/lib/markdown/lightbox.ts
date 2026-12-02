@@ -1,5 +1,5 @@
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import { ChevronLeft, ChevronRight, createElement, X, type IconNode } from "lucide";
 
 // apps/web ExpandedImageDialog + ZoomableImage, drawn into a native modal <dialog>, which owns the
@@ -41,14 +41,14 @@ interface Zoomable {
 
 function zoomableImage(
   item: LightboxItem & { readonly src: string },
-  resolve: MFunctionType,
+  resolve: M,
   onError: () => void,
 ): Zoomable {
   const wrapper = document.createElement("div");
   wrapper.className = "min-w-0";
   const viewport = document.createElement("div");
   viewport.setAttribute("role", "region");
-  viewport.setAttribute("aria-label", resolve(msg("{name}, zoomable image", { name: item.name })));
+  viewport.setAttribute("aria-label", resolve(msg`${{ name: item.name }}, zoomable image`));
   viewport.setAttribute(
     "aria-description",
     resolve(
@@ -109,7 +109,7 @@ function zoomableImage(
     layout();
     viewport.scrollLeft = anchorX * zoom - x;
     viewport.scrollTop = anchorY * zoom - y;
-    live.textContent = resolve(msg("{percent}% zoom", { percent: Math.round(zoom * 100) }));
+    live.textContent = resolve(msg`${{ percent: Math.round(zoom * 100) }}% zoom`);
   };
 
   img.addEventListener("load", () => {
@@ -209,7 +209,7 @@ function zoomableImage(
   };
 }
 
-function failure(item: LightboxItem, resolve: MFunctionType): HTMLElement {
+function failure(item: LightboxItem, resolve: M): HTMLElement {
   const box = document.createElement("div");
   box.setAttribute("role", "alert");
   box.className =
@@ -226,7 +226,7 @@ function failure(item: LightboxItem, resolve: MFunctionType): HTMLElement {
 export function openLightbox(
   items: ReadonlyArray<LightboxItem>,
   startIndex: number,
-  resolve: MFunctionType,
+  resolve: M,
 ): void {
   if (items.length === 0 || typeof document === "undefined") return;
   let index = Math.min(Math.max(0, startIndex), items.length - 1);

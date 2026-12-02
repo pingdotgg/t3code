@@ -18,10 +18,10 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { asText, messagesFor } from "../../i18n/messages.ts";
+import type { M as Messages } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
-import { messagesFor } from "../../i18n/messages.ts";
 
 import * as ThreadApi from "../../services/ThreadApi.ts";
 import { Check, Link as LinkIcon } from "lucide";
@@ -175,7 +175,7 @@ class AnswerLink extends Command.Service<AnswerLink>()("t3/thread/AnswerLink", {
 /** apps/web's settled request: one work-log line, "title · status". */
 function answered<M>(
   h: Html.H<M>,
-  m: MFunctionType,
+  m: Messages,
   title: string,
   statusLabel: string,
   icon: LucideIconNode = Check,
@@ -250,7 +250,7 @@ export const SecretRequestCard = Html.component({
       if (!row.pending) return answered(h, m, row.label, row.statusLabel || msg("Answered"));
       const busy = h.isRunning(AnswerSecret);
       return Card.Root(h)
-        .attr("aria-label", m(msg("Secret request: {label}", { label: row.label })))
+        .attr("aria-label", m(msg`Secret request: ${{ label: row.label }}`))
         .class("gap-3 p-4 text-xs")
         .children(
           h.div
@@ -268,10 +268,7 @@ export const SecretRequestCard = Html.component({
               .class(
                 "inline-flex w-fit items-center gap-1 text-foreground underline-offset-4 hover:underline",
               )
-              .children(
-                ThreadIcons.externalLink(h, 11),
-                m(msg("Open {host}", { host: row.link.host })),
-              ),
+              .children(ThreadIcons.externalLink(h, 11), m(msg`Open ${{ host: row.link.host }}`)),
           h.div.class("flex flex-col gap-2").children(
             row.inputs.map((input) =>
               h.label
@@ -404,7 +401,7 @@ export const FeedbackRequestCard = Html.component({
               size: "xs",
               disabled: busy,
               onPress: FeedbackCardMessage.PressedAnswer({ answer: "send" }),
-            }).children(m(msg("Send", { $context: "verb, sends the feedback report" }))),
+            }).children(m(msg({ context: "verb, sends the feedback report" })`Send`)),
           ),
         );
     },
@@ -418,7 +415,7 @@ const ACCESS_OPTIONS: ReadonlyArray<{
   { value: "read-only", label: msg("Read only") },
   { value: "approval-required", label: msg("Approval required") },
   { value: "auto-accept-edits", label: msg("Auto-accept edits") },
-  { value: "auto", label: msg("Auto", { $context: "access level" }) },
+  { value: "auto", label: asText(msg({ context: "access level" })`Auto`) },
   { value: "full-access", label: msg("Full access") },
 ];
 
@@ -491,21 +488,21 @@ export const LinkRequestCard = Html.component({
         return answered(
           h,
           m,
-          m(msg("Link {targetName}", { targetName })),
+          m(msg`Link ${{ targetName }}`),
           row.pending ? (display.kind === "pending" ? "" : display.label) : row.statusLabel,
           LinkIcon,
         );
       }
       const busy = h.isRunning(AnswerLink);
       return Card.Root(h)
-        .attr("aria-label", m(msg("Link {targetName}", { targetName })))
+        .attr("aria-label", m(msg`Link ${{ targetName }}`))
         .class("gap-3 p-4 text-xs")
         .children(
           h.div
             .class("flex items-center gap-2 text-sm font-medium text-foreground")
             .children(
               h.span.class("text-muted-foreground").children(ThreadIcons.externalLink(h, 13)),
-              h.span.children(m(msg("Link {targetName}", { targetName }))),
+              h.span.children(m(msg`Link ${{ targetName }}`)),
             ),
           row.reason.length > 0 && h.p.class("text-muted-foreground").children(row.reason),
           h.div.class("grid gap-2 sm:grid-cols-2").children(
@@ -546,7 +543,7 @@ export const LinkRequestCard = Html.component({
               size: "xs",
               disabled: busy || model.pairingCode.trim().length === 0,
               onPress: LinkCardMessage.PressedLink(),
-            }).children(m(msg("Link", { $context: "verb, links the machine" }))),
+            }).children(m(msg({ context: "verb, links the machine" })`Link`)),
           ),
         );
     },

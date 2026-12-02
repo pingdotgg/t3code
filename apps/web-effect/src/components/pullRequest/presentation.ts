@@ -17,8 +17,9 @@ import {
   pullRequestReactionEmoji,
   pullRequestReactionName,
 } from "@t3tools/client-runtime/pull-request-reactions";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, plural, part, select } from "gt-i18n";
+import type { Marked } from "@t3tools/client-runtime/errors";
+import type { M as Messages } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -72,11 +73,11 @@ export function pullRequestStateKey(state: PullRequestState, isDraft: boolean): 
   return state === "open" && isDraft ? "draft" : state;
 }
 
-const STATE_LABEL: Record<StateKey, string> = {
-  open: msg("Open", { $context: "pull request state" }),
-  draft: msg("Draft", { $context: "pull request state" }),
-  closed: msg("Closed", { $context: "pull request state" }),
-  merged: msg("Merged", { $context: "pull request state" }),
+const STATE_LABEL: Record<StateKey, Marked> = {
+  open: msg({ context: "pull request state" })`Open`,
+  draft: msg({ context: "pull request state" })`Draft`,
+  closed: msg({ context: "pull request state" })`Closed`,
+  merged: msg({ context: "pull request state" })`Merged`,
 };
 
 const STATE_BADGE: Record<StateKey, "success" | "outline" | "info" | "error"> = {
@@ -89,7 +90,7 @@ const STATE_BADGE: Record<StateKey, "success" | "outline" | "info" | "error"> = 
 export function pullRequestStateLabel(
   state: PullRequestState,
   isDraft: boolean,
-  m: MFunctionType = mFallback,
+  m: Messages = mFallback,
 ): string {
   return m(STATE_LABEL[pullRequestStateKey(state, isDraft)]);
 }
@@ -97,7 +98,7 @@ export function pullRequestStateLabel(
 export function StateBadge<M>(
   h: Html.H<M>,
   input: { readonly state: PullRequestState; readonly isDraft: boolean },
-  m: MFunctionType = mFallback,
+  m: Messages = mFallback,
 ) {
   const key = pullRequestStateKey(input.state, input.isDraft);
   return Badge(h, { variant: STATE_BADGE[key], size: "sm" }).children(m(STATE_LABEL[key]));
@@ -112,27 +113,27 @@ export function IssueStateBadge<M>(
   );
 }
 
-const CHECK_STATUS: Record<PullRequestCheckStatus, { label: string; tone: string; glyph: string }> =
+const CHECK_STATUS: Record<PullRequestCheckStatus, { label: Marked; tone: string; glyph: string }> =
   {
     success: {
-      label: msg("Passed", { $context: "check status" }),
+      label: msg({ context: "check status" })`Passed`,
       tone: "text-success-foreground",
       glyph: "✓",
     },
     failure: {
-      label: msg("Failed", { $context: "check status" }),
+      label: msg({ context: "check status" })`Failed`,
       tone: "text-destructive",
       glyph: "✕",
     },
     pending: {
-      label: msg("Running", { $context: "check status" }),
+      label: msg({ context: "check status" })`Running`,
       tone: "text-warning",
       glyph: "●",
     },
     "action-required": { label: msg("Awaiting action"), tone: "text-warning", glyph: "!" },
-    skipped: { label: msg("Skipped", { $context: "check status" }), tone: MUTED, glyph: "-" },
-    neutral: { label: msg("Neutral", { $context: "check status" }), tone: MUTED, glyph: "○" },
-    cancelled: { label: msg("Cancelled", { $context: "check status" }), tone: MUTED, glyph: "⊘" },
+    skipped: { label: msg({ context: "check status" })`Skipped`, tone: MUTED, glyph: "-" },
+    neutral: { label: msg({ context: "check status" })`Neutral`, tone: MUTED, glyph: "○" },
+    cancelled: { label: msg({ context: "check status" })`Cancelled`, tone: MUTED, glyph: "⊘" },
   };
 
 export function checkStatusPresentation(status: PullRequestCheckStatus) {
@@ -156,7 +157,7 @@ export function checksStatePresentation(state: PullRequestChecksState) {
 
 export function checksSummary(
   checks: ReadonlyArray<PullRequestCheck>,
-  m: MFunctionType = mFallback,
+  m: Messages = mFallback,
 ): {
   readonly state: PullRequestChecksState | null;
   readonly summary: string;
@@ -171,35 +172,32 @@ export function checksSummary(
   const pending = real.filter((check) => check.status === "pending").length;
   const passed = real.filter((check) => check.status === "success").length;
   if (failed > 0)
-    return { state: "failing", summary: m(msg("{failed} of {total} failing", { failed, total })) };
+    return { state: "failing", summary: m(msg`${{ failed }} of ${{ total }} failing`) };
   if (awaiting > 0) {
     return {
       state: "pending",
       summary: m(
-        msg(
-          "{count, plural, one {{count} check awaiting action} other {{count} checks awaiting action}}",
-          { count: awaiting },
-        ),
+        msg`${plural({ count: awaiting }, { one: part`${{ count: awaiting }} check awaiting action`, other: part`${{ count: awaiting }} checks awaiting action` })}`,
       ),
     };
   }
   if (pending > 0)
     return {
       state: "pending",
-      summary: m(msg("{pending} of {total} running", { pending, total })),
+      summary: m(msg`${{ pending }} of ${{ total }} running`),
     };
   return {
     state: "passing",
     summary:
       passed === total
         ? m(msg("All checks passed"))
-        : m(msg("{passed} of {total} passing", { passed, total })),
+        : m(msg`${{ passed }} of ${{ total }} passing`),
   };
 }
 
-const REVIEW_DECISION: Record<PullRequestReviewDecision, { label: string; tone: string }> = {
+const REVIEW_DECISION: Record<PullRequestReviewDecision, { label: Marked; tone: string }> = {
   approved: {
-    label: msg("Approved", { $context: "review decision" }),
+    label: msg({ context: "review decision" })`Approved`,
     tone: "text-success-foreground",
   },
   "changes-requested": { label: msg("Changes requested"), tone: "text-destructive" },
@@ -337,7 +335,7 @@ export function ReactionBar<M>(
     readonly pickerOpen: boolean;
     readonly onToggle: (content: PullRequestReactionContent, reacted: boolean) => M;
     readonly onTogglePicker: M;
-    readonly m: MFunctionType;
+    readonly m: Messages;
   },
 ) {
   const m = input.m;
@@ -358,23 +356,17 @@ export function ReactionBar<M>(
           "aria-label",
           reaction.viewerHasReacted
             ? m(
-                msg("{reaction}, {count}, you reacted", {
-                  reaction: pullRequestReactionName(reaction.content, m),
-                  count: reaction.count,
-                }),
+                msg`${{ reaction: pullRequestReactionName(reaction.content, m) }}, ${{ count: reaction.count }}, you reacted`,
               )
             : m(
-                msg("{reaction}, {count}", {
-                  reaction: pullRequestReactionName(reaction.content, m),
-                  count: reaction.count,
-                }),
+                msg`${{ reaction: pullRequestReactionName(reaction.content, m) }}, ${{ count: reaction.count }}`,
               ),
         )
         .children(`${pullRequestReactionEmoji(reaction.content)} ${reaction.count}`),
     ),
     input.canReact
       ? Button(h, { variant: "ghost-muted", size: "micro", onPress: input.onTogglePicker })
-          .attr("aria-label", m(msg("Add reaction to {subject}", { subject: input.subject })))
+          .attr("aria-label", m(msg`Add reaction to ${{ subject: input.subject }}`))
           .attr("aria-expanded", input.pickerOpen ? "true" : "false")
           .children("☺+")
       : null,
@@ -391,9 +383,7 @@ export function ReactionBar<M>(
                 .key(`pick:${content}`)
                 .attr(
                   "aria-label",
-                  m(
-                    msg("React with {reaction}", { reaction: pullRequestReactionName(content, m) }),
-                  ),
+                  m(msg`React with ${{ reaction: pullRequestReactionName(content, m) }}`),
                 )
                 .children(pullRequestReactionEmoji(content)),
             ),
@@ -424,53 +414,32 @@ export class CopyToClipboard extends Command.Service<CopyToClipboard>()(
 }
 
 // The web app words these per host ("merge request" on GitLab); this app reads one host kind.
-const TERM = { term: "pr" } as const;
+const TERM: { readonly term: string } = { term: "pr" };
 
-export const ACTION_SUCCESS: Record<PullRequestAction, string> = {
+export const ACTION_SUCCESS: Record<PullRequestAction, Marked> = {
   merge: msg("Merge requested"),
   ready: msg("Marked ready for review"),
   draft: msg("Converted to draft"),
-  close: msg(
-    "{term, select, mr {Merge request} cr {Change request} other {Pull request}} closed",
-    TERM,
-  ),
-  reopen: msg(
-    "{term, select, mr {Merge request} cr {Change request} other {Pull request}} reopened",
-    TERM,
-  ),
+  close: msg`${select({ term: TERM.term }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} closed`,
+  reopen: msg`${select({ term: TERM.term }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} reopened`,
   "update-branch": msg("Branch updated with the base branch"),
   "enable-auto-merge": msg("Auto-merge enabled"),
   "disable-auto-merge": msg("Auto-merge disabled"),
-  revert: msg(
-    "Revert {term, select, mr {merge request} cr {change request} other {pull request}} opened",
-    TERM,
-  ),
+  revert: msg`Revert ${select({ term: TERM.term }, { mr: "merge request", cr: "change request", other: "pull request" })} opened`,
   "delete-branch": msg("Branch deleted"),
   "approve-workflows": msg("Workflows approved"),
 };
 
-export const ACTION_FAILURE: Record<PullRequestAction, string> = {
-  merge: msg(
-    "Could not merge this {term, select, mr {merge request} cr {change request} other {pull request}}",
-    TERM,
-  ),
+export const ACTION_FAILURE: Record<PullRequestAction, Marked> = {
+  merge: msg`Could not merge this ${select({ term: TERM.term }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
   ready: msg("Could not mark this ready for review"),
   draft: msg("Could not convert this to a draft"),
-  close: msg(
-    "Could not close this {term, select, mr {merge request} cr {change request} other {pull request}}",
-    TERM,
-  ),
-  reopen: msg(
-    "Could not reopen this {term, select, mr {merge request} cr {change request} other {pull request}}",
-    TERM,
-  ),
+  close: msg`Could not close this ${select({ term: TERM.term }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
+  reopen: msg`Could not reopen this ${select({ term: TERM.term }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
   "update-branch": msg("Could not update this branch"),
   "enable-auto-merge": msg("Could not enable auto-merge"),
   "disable-auto-merge": msg("Could not disable auto-merge"),
-  revert: msg(
-    "Could not open a revert {term, select, mr {merge request} cr {change request} other {pull request}}",
-    TERM,
-  ),
+  revert: msg`Could not open a revert ${select({ term: TERM.term }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
   "delete-branch": msg("Could not delete this branch"),
   "approve-workflows": msg("Could not approve workflows"),
 };
@@ -509,7 +478,7 @@ const STATE_GLYPH = {
 export function PullRequestStateGlyph<M>(
   h: Html.H<M>,
   input: { readonly state: PullRequestState; readonly isDraft: boolean },
-  m: MFunctionType = mFallback,
+  m: Messages = mFallback,
   size = 16,
 ) {
   const key = pullRequestStateKey(input.state, input.isDraft);
@@ -530,11 +499,11 @@ export function ConflictGlyph<M>(
     readonly mergeability?: string | undefined;
     readonly baseBranch?: string | undefined;
   },
-  m: MFunctionType = mFallback,
+  m: Messages = mFallback,
 ) {
   if (entry.state !== "open" || entry.isDraft || entry.mergeability !== "conflicting") return null;
   const label = entry.baseBranch
-    ? m(msg("Conflicts with {baseBranch}", { baseBranch: entry.baseBranch }))
+    ? m(msg`Conflicts with ${{ baseBranch: entry.baseBranch }}`)
     : m(msg("Has conflicts"));
   return h.span.class("absolute -right-1 -bottom-1 inline-flex").children(
     Tooltip.Trigger(h, {
@@ -586,7 +555,7 @@ const CHECKS_GLYPH = {
 export function ChecksStateGlyph<M>(
   h: Html.H<M>,
   state: PullRequestChecksState,
-  m: MFunctionType = mFallback,
+  m: Messages = mFallback,
 ) {
   const label = m(CHECKS_STATE[state].label);
   return h.span
@@ -604,7 +573,7 @@ const REVIEW_GLYPH = {
 export function ReviewDecisionGlyph<M>(
   h: Html.H<M>,
   decision: PullRequestReviewDecision,
-  m: MFunctionType = mFallback,
+  m: Messages = mFallback,
 ) {
   const label = m(REVIEW_DECISION[decision].label);
   return h.span

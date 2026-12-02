@@ -8,6 +8,7 @@ import {
 import { projectKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentId, SidebarProjectGroupingMode } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
+import type { Marked } from "@t3tools/client-runtime/errors";
 
 import { type ProjectItem, projectRefOf } from "../../model.ts";
 import type { DataProject } from "../../services/SettingsDataApi.ts";
@@ -30,10 +31,10 @@ export interface DataProjectGroup {
   readonly archived: boolean;
 }
 
-export const PROJECT_GROUPING_MODE_LABELS: Record<SidebarProjectGroupingMode, string> = {
-  repository: msg("Group by repository", { $context: "sidebar project grouping mode" }),
-  repository_path: msg("Group by repository path", { $context: "sidebar project grouping mode" }),
-  separate: msg("Keep separate", { $context: "sidebar project grouping mode" }),
+export const PROJECT_GROUPING_MODE_LABELS: Record<SidebarProjectGroupingMode, Marked> = {
+  repository: msg({ context: "sidebar project grouping mode" })`Group by repository`,
+  repository_path: msg({ context: "sidebar project grouping mode" })`Group by repository path`,
+  separate: msg({ context: "sidebar project grouping mode" })`Keep separate`,
 };
 
 export function withProjectGroupingOverride(

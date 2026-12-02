@@ -1,7 +1,7 @@
 import { Command, Component, Mount, Renderer, Router, Subscription } from "@effect/ui";
 import { Html, HtmlFiles, HtmlSubscription } from "@effect/ui/html";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, plural, part } from "gt-i18n";
+import type { M as Messages } from "gt-i18n";
 import { formatComposerModelMention } from "@t3tools/client-runtime/composer-model-mentions";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
@@ -58,7 +58,7 @@ import {
   resolveShortcutCommand,
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
-import { messagesFor } from "../i18n/messages.ts";
+import { asText, messagesFor } from "../i18n/messages.ts";
 import { prepareImageForAttachment } from "../lib/imageCompression.ts";
 import type { UploadedAttachment } from "../model.ts";
 import { AppRoute, threadRoute } from "../routes.ts";
@@ -225,10 +225,10 @@ const fitImageForUpload = (file: File) => {
             ? Effect.succeed(result.file)
             : Effect.fail(
                 result.reason === "unreadable"
-                  ? msg("''{name}'' could not be read as an image.", { name: file.name })
-                  : msg("''{name}'' is too large to attach, even after compression.", {
-                      name: file.name,
-                    }),
+                  ? asText(msg`'${{ name: file.name }}' could not be read as an image.`)
+                  : asText(
+                      msg`'${{ name: file.name }}' is too large to attach, even after compression.`,
+                    ),
               ),
         ),
       );
@@ -252,7 +252,7 @@ class UploadFile extends Command.Service<UploadFile>()("t3/ComposerUploadFile", 
             HtmlFiles.readAsBytes(file).pipe(
               Effect.mapError(() =>
                 file.name
-                  ? msg("Could not read {name}.", { name: file.name })
+                  ? asText(msg`Could not read ${{ name: file.name }}.`)
                   : msg("Could not read the file."),
               ),
               Effect.flatMap((bytes) =>
@@ -878,7 +878,7 @@ function menuStateOf(
   model: ComposerModel,
   props: ComposerProps,
   pullRequests: MentionablePullRequests,
-  resolve: MFunctionType = mFallback,
+  resolve: Messages = mFallback,
 ) {
   const trigger = activeTrigger(
     model.draft,
@@ -1122,7 +1122,7 @@ const footerModelFrom = (inputs: ReadonlyArray<unknown>) =>
 function ComposerFooter(
   h: Html.H<ComposerMessage>,
   props: ComposerProps,
-  m: MFunctionType,
+  m: Messages,
   hasContent: boolean,
   ...inputs: ReadonlyArray<unknown>
 ) {
@@ -1183,11 +1183,11 @@ function ComposerFooter(
   const sendTitle =
     sendStatus ??
     (compactsBeforeSend
-      ? m(msg("Summarize {tokens} tokens of history, then send", { tokens: compactTokens }))
+      ? m(msg`Summarize ${{ tokens: compactTokens }} tokens of history, then send`)
       : props.isRunning
         ? runningAction === "queue"
-          ? m(msg("Click to queue, {modifier}-click to steer", { modifier: mod }))
-          : m(msg("Click to steer, {modifier}-click to queue", { modifier: mod }))
+          ? m(msg`Click to queue, ${{ modifier: mod }}-click to steer`)
+          : m(msg`Click to steer, ${{ modifier: mod }}-click to queue`)
         : sendLabel);
   const runtimeModes = compatibleRuntimeModes(catalogProvider?.supportedRuntimeModes);
   const providers = model.catalog?.providers ?? [];
@@ -1248,7 +1248,7 @@ function ComposerFooter(
                       .attr("aria-label", m(msg("Toggle plan mode")))
                       .class(COMPOSER_CONTROL, "bg-accent text-accent-foreground")
                       .on("click", ComposerMessage.ToggledInteractionMode())
-                      .children(m(msg("Plan", { $context: "interaction mode" }))),
+                      .children(m(msg({ context: "interaction mode" })`Plan`)),
                   ModelPicker(h, {
                     m,
                     open: model.panel === "model",
@@ -1286,7 +1286,7 @@ function ComposerFooter(
               props.isRunning &&
                 WithTooltip(h, {
                   id: "stop",
-                  label: m(msg("Interrupt", { $context: "verb, stops the running agent" })),
+                  label: m(msg({ context: "verb, stops the running agent" })`Interrupt`),
                   element: h.button
                     .attr("type", "button")
                     .attr("aria-label", m(msg("Stop generation")))
@@ -1323,19 +1323,15 @@ function ComposerFooter(
                     WithTooltip(h, {
                       id: "compact",
                       label: [
-                        h.div.key("state").children(
-                          model.keepFullHistory
-                            ? m(
-                                msg("Next send keeps all {tokens} tokens.", {
-                                  tokens: compactTokens,
-                                }),
-                              )
-                            : m(
-                                msg("Next send compacts {tokens} tokens first.", {
-                                  tokens: compactTokens,
-                                }),
-                              ),
-                        ),
+                        h.div
+                          .key("state")
+                          .children(
+                            model.keepFullHistory
+                              ? m(msg`Next send keeps all ${{ tokens: compactTokens }} tokens.`)
+                              : m(
+                                  msg`Next send compacts ${{ tokens: compactTokens }} tokens first.`,
+                                ),
+                          ),
                         h.div
                           .key("hint")
                           .children(
@@ -1349,9 +1345,7 @@ function ComposerFooter(
                         .attr(
                           "aria-label",
                           m(
-                            msg("Compact {tokens} tokens of history before sending", {
-                              tokens: compactTokens,
-                            }),
+                            msg`Compact ${{ tokens: compactTokens }} tokens of history before sending`,
                           ),
                         )
                         .attr("aria-pressed", model.keepFullHistory ? "false" : "true")
@@ -1361,15 +1355,9 @@ function ComposerFooter(
                           LucideIcon(h, Minimize2, { size: 16 }),
                           h.span.children(
                             model.keepFullHistory
-                              ? m(
-                                  msg("Keep", {
-                                    $context: "keep full history instead of compacting",
-                                  }),
-                                )
+                              ? m(msg({ context: "keep full history instead of compacting" })`Keep`)
                               : m(
-                                  msg("Compact", {
-                                    $context: "verb, compact history before sending",
-                                  }),
+                                  msg({ context: "verb, compact history before sending" })`Compact`,
                                 ),
                           ),
                           h.span.class("text-muted-foreground").children(compactTokens),
@@ -1438,7 +1426,7 @@ function ComposerFooter(
 }
 
 // Marked once: `msg` encodes its message on every call, and the view runs on every keystroke.
-const PROMPT_LABEL = msg("Prompt", { $context: "composer text field" });
+const PROMPT_LABEL = msg({ context: "composer text field" })`Prompt`;
 
 const listboxLabelOf = (kind: string | undefined) =>
   kind === "path"
@@ -1851,12 +1839,7 @@ const blockedSideChat = ($: ComposerStep) =>
 
 type SendVariant = "background" | "newThread" | undefined;
 
-const sendOrWarn = (
-  $: ComposerStep,
-  alternate: boolean,
-  m: MFunctionType,
-  variant?: SendVariant,
-) => {
+const sendOrWarn = ($: ComposerStep, alternate: boolean, m: Messages, variant?: SendVariant) => {
   const reason = blockedSideChat($);
   return reason === null
     ? submit($, alternate, variant)
@@ -3287,7 +3270,7 @@ export const ComposerNoDeps = ComposerDef.make({
                         const preview = model.previews[att.id];
                         const remove = h.button
                           .attr("type", "button")
-                          .attr("aria-label", m(msg("Remove {name}", { name: att.name })))
+                          .attr("aria-label", m(msg`Remove ${{ name: att.name }}`))
                           .class(
                             "inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground",
                           )
@@ -3350,10 +3333,7 @@ export const ComposerNoDeps = ComposerDef.make({
                           )
                           .children(
                             m(
-                              msg(
-                                "{count, plural, one {Uploading {count} file...} other {Uploading {count} files...}}",
-                                { count: uploadingCount },
-                              ),
+                              msg`${plural({ count: uploadingCount }, { one: part`Uploading ${{ count: uploadingCount }} file...`, other: part`Uploading ${{ count: uploadingCount }} files...` })}`,
                             ),
                           ),
                     ),
@@ -3390,7 +3370,7 @@ export const ComposerNoDeps = ComposerDef.make({
                       )
                       .children(
                         suggestion !== null
-                          ? m(msg("{suggestion}  (Tab)", { suggestion }))
+                          ? m(msg`${{ suggestion }}  (Tab)`)
                           : m(props.placeholder ?? DEFAULT_COMPOSER_PLACEHOLDER),
                       ),
                 ),

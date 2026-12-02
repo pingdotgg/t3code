@@ -3,7 +3,7 @@ import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { Check, ChevronDown, Info } from "lucide";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import {
   Alert,
@@ -52,9 +52,9 @@ export const WIZARD_DRIVERS = ADDABLE_DRIVERS.filter(
   (definition) => definition.driverKind !== ACP_REGISTRY_DRIVER,
 );
 export const ADD_STEPS = [
-  msg("Provider", { $context: "wizard step" }),
-  msg("Identity", { $context: "wizard step" }),
-  msg("Config", { $context: "wizard step" }),
+  msg({ context: "wizard step" })`Provider`,
+  msg({ context: "wizard step" })`Identity`,
+  msg({ context: "wizard step" })`Config`,
 ];
 const MULTIPLE_ACCOUNTS_FAQ_URL =
   "https://github.com/pingdotgg/t3code/blob/main/docs/user/faq.md#can-i-add-a-bunch-of-accounts-for-one-provider";
@@ -118,12 +118,7 @@ const ProviderOptionGrid = (
       }),
     );
 
-const MultipleAccountsNote = (
-  h: H,
-  m: MFunctionType,
-  driver: string,
-  environment: AgentsEnvironment,
-) => {
+const MultipleAccountsNote = (h: H, m: M, driver: string, environment: AgentsEnvironment) => {
   const providerName = MULTIPLE_ACCOUNT_DRIVERS[driver];
   const signedIn =
     providerName !== undefined &&
@@ -140,10 +135,7 @@ const MultipleAccountsNote = (
               AlertDescription(h).children(
                 h.p.children(
                   m(
-                    msg(
-                      "We do not recommend managing multiple {providerName} accounts in T3 Code.",
-                      { providerName },
-                    ),
+                    msg`We do not recommend managing multiple ${{ providerName }} accounts in T3 Code.`,
                   ),
                   " ",
                   h.a
@@ -160,7 +152,7 @@ const MultipleAccountsNote = (
     : null;
 };
 
-const WizardSteps = (h: H, m: MFunctionType, step: number) =>
+const WizardSteps = (h: H, m: M, step: number) =>
   h.ol
     .attr("role", "list")
     .attr("aria-label", m(msg("Setup progress")))
@@ -176,10 +168,7 @@ const WizardSteps = (h: H, m: MFunctionType, step: number) =>
             h.button
               .attr("type", "button")
               .attr("aria-current", index === step ? "step" : undefined)
-              .attr(
-                "aria-label",
-                m(msg("{step}, step {number}", { step: m(label), number: index + 1 })),
-              )
+              .attr("aria-label", m(msg`${{ step: m(label) }}, step ${{ number: index + 1 }}`))
               .class(
                 "flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left outline-none hover:bg-card focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring max-sm:justify-center max-sm:px-2",
                 index === step
@@ -215,7 +204,7 @@ export const chatGptAccountLabel = (name: string) => `ChatGPT - ${name.trim()}`;
 /** apps/web's AddCodexAccountDialog: names a managed Codex instance for one ChatGPT account. */
 const ChatGptAccountDialog = (
   h: H,
-  m: MFunctionType,
+  m: M,
   name: string,
   environment: AgentsEnvironment,
   model: ProvidersSettingsModel,
@@ -313,7 +302,7 @@ const ChatGptAccountDialog = (
 
 export const AddProviderDialog = (
   h: H,
-  m: MFunctionType,
+  m: M,
   model: ProvidersSettingsModel,
   environment: AgentsEnvironment,
   settings: AgentsProviderSettings | null,
@@ -358,9 +347,7 @@ export const AddProviderDialog = (
             Dialog.Title(h, dialog).children(m(msg("Add provider"))),
             Dialog.Description(h, dialog).children(
               m(
-                msg("Add an account or configure a provider on {environment}.", {
-                  environment: environment.environmentLabel,
-                }),
+                msg`Add an account or configure a provider on ${{ environment: environment.environmentLabel }}.`,
               ),
             ),
             WizardSteps(h, m, step),
@@ -377,7 +364,7 @@ export const AddProviderDialog = (
                       h.div
                         .attr("id", "add-instance-driver-label")
                         .class("text-sm font-medium text-foreground")
-                        .children(m(msg("Provider", { $context: "wizard step" }))),
+                        .children(m(msg({ context: "wizard step" })`Provider`)),
                       ProviderOptionGrid(h, featured, model.addDriver, {
                         labelledBy: "add-instance-driver-label",
                       }),
@@ -453,11 +440,11 @@ export const AddProviderDialog = (
                 : step === 1
                   ? h.div.children(
                       Settings.Row(h, {
-                        title: m(msg("Label", { $context: "noun, display name" })),
+                        title: m(msg({ context: "noun, display name" })`Label`),
                         description: m(msg("Shown in the provider list.")),
                         control: h.input
                           .attr("type", "text")
-                          .attr("aria-label", m(msg("Label", { $context: "noun, display name" })))
+                          .attr("aria-label", m(msg({ context: "noun, display name" })`Label`))
                           .attr("placeholder", m(msg("e.g. Work")))
                           .class(textInput)
                           .value(model.addLabel)

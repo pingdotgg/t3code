@@ -438,29 +438,26 @@ export const DevicePanel = Html.component({
             .class("border-b px-3 py-1 text-xs text-muted-foreground")
             .children(
               h.div.class("flex flex-wrap items-center gap-x-2 gap-y-0.5").children(
-                h.span.class("flex min-w-0 flex-1 basis-56 items-start gap-2").children(
-                  h.span
-                    .class("mt-px inline-flex shrink-0 text-warning-foreground")
-                    .children(DeviceIcons.circleAlert(h, 14)),
-                  h.span.class("min-w-0").children(
-                    platforms.length > 1
-                      ? m(
-                          msg("{first} and {second} lists on {host} may be incomplete.", {
-                            first: platforms[0],
-                            second: platforms[1],
-                            host,
-                          }),
-                        )
-                      : platforms.length === 1
-                        ? m(
-                            msg("{platform} list on {host} may be incomplete.", {
-                              platform: platforms[0],
-                              host,
-                            }),
-                          )
-                        : m(msg("Device discovery on {host} reported a warning.", { host })),
+                h.span
+                  .class("flex min-w-0 flex-1 basis-56 items-start gap-2")
+                  .children(
+                    h.span
+                      .class("mt-px inline-flex shrink-0 text-warning-foreground")
+                      .children(DeviceIcons.circleAlert(h, 14)),
+                    h.span
+                      .class("min-w-0")
+                      .children(
+                        platforms.length > 1
+                          ? m(
+                              msg`${{ first: platforms[0] }} and ${{ second: platforms[1] }} lists on ${{ host }} may be incomplete.`,
+                            )
+                          : platforms.length === 1
+                            ? m(
+                                msg`${{ platform: platforms[0] }} list on ${{ host }} may be incomplete.`,
+                              )
+                            : m(msg`Device discovery on ${{ host }} reported a warning.`),
+                      ),
                   ),
-                ),
                 h.span.class("ml-auto flex shrink-0 items-center gap-0.5").children(
                   platforms.length > 0
                     ? Button(h, {
@@ -471,7 +468,7 @@ export const DevicePanel = Html.component({
                           hostId: diagnostic.hostId,
                         }),
                       })
-                        .attr("aria-label", m(msg("Retry device discovery on {host}", { host })))
+                        .attr("aria-label", m(msg`Retry device discovery on ${{ host }}`))
                         .children(model.listing ? m(msg("Retrying…")) : m(msg("Retry")))
                     : null,
                   Button(h, {
@@ -481,7 +478,7 @@ export const DevicePanel = Html.component({
                       hostId: diagnostic.hostId,
                     }),
                   })
-                    .attr("aria-label", m(msg("Details for {host}", { host })))
+                    .attr("aria-label", m(msg`Details for ${{ host }}`))
                     .attr("aria-expanded", detailsOpen ? "true" : "false")
                     .children(m(msg("Details"))),
                   Button(h, {
@@ -492,7 +489,7 @@ export const DevicePanel = Html.component({
                       cause,
                     }),
                   })
-                    .attr("aria-label", m(msg("Dismiss device warning for {host}", { host })))
+                    .attr("aria-label", m(msg`Dismiss device warning for ${{ host }}`))
                     .children(DeviceIcons.x(h, 12)),
                 ),
               ),
@@ -528,9 +525,7 @@ export const DevicePanel = Html.component({
                 .class("border-b px-3 py-2 text-xs text-muted-foreground")
                 .children(
                   m(
-                    msg("Starting {devices}… This can take a minute.", {
-                      devices: bootingDevices.map((device) => device.name).join(", "),
-                    }),
+                    msg`Starting ${{ devices: bootingDevices.map((device) => device.name).join(", ") }}… This can take a minute.`,
                   ),
                 )
             : null,
@@ -559,8 +554,8 @@ export const DevicePanel = Html.component({
                   .children(
                     `${hostLabel(device.hostId)} · ${device.version} · ${
                       device.booted
-                        ? m(msg("Running", { $context: "device state" }))
-                        : m(msg("Stopped", { $context: "device state" }))
+                        ? m(msg({ context: "device state" })`Running`)
+                        : m(msg({ context: "device state" })`Stopped`)
                     }`,
                   ),
               ),
@@ -571,8 +566,8 @@ export const DevicePanel = Html.component({
                   disabled: stopping || opening === key,
                   onPress: DevicePanelMessage.PressedStopDevice({ key }),
                 })
-                  .attr("aria-label", m(msg("Stop {name}", { name: device.name })))
-                  .attr("title", m(msg("Stop", { $context: "verb, powers off a running device" })))
+                  .attr("aria-label", m(msg`Stop ${{ name: device.name }}`))
+                  .attr("title", m(msg({ context: "verb, powers off a running device" })`Stop`))
                   .children(stopping ? Spinner(h, { size: 12, resolve: m }) : DeviceIcons.square(h))
               : null,
             Button(h, {
@@ -584,8 +579,8 @@ export const DevicePanel = Html.component({
               .attr(
                 "aria-label",
                 device.booted
-                  ? m(msg("Open {name}", { name: device.name }))
-                  : m(msg("Start {name}", { name: device.name })),
+                  ? m(msg`Open ${{ name: device.name }}`)
+                  : m(msg`Start ${{ name: device.name }}`),
               )
               .children(
                 opening === key
@@ -594,8 +589,8 @@ export const DevicePanel = Html.component({
                     ? DeviceIcons.arrowUpRight(h)
                     : DeviceIcons.play(h),
                 device.booted
-                  ? m(msg("Open", { $context: "verb, opens a running device" }))
-                  : m(msg("Start", { $context: "verb, boots a device" })),
+                  ? m(msg({ context: "verb, opens a running device" })`Open`)
+                  : m(msg({ context: "verb, boots a device" })`Start`),
               ),
           );
       };

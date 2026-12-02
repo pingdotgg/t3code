@@ -31,7 +31,7 @@ import {
   VirtualList as VirtualListUi,
 } from "../../ui/index.ts";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { cachedThenFresh } from "../panel/diffQueries.ts";
@@ -220,10 +220,7 @@ const storedExpanded = (cwd: string) =>
 const editorLabel = (id: EditorId) => EDITORS.find((editor) => editor.id === id)?.label ?? id;
 
 // apps/web's file context menu, then the tree's own mention actions.
-const rowMenuItems = (
-  model: Pick<FileBrowserModel, "editors" | "revealKind">,
-  m: MFunctionType,
-) => {
+const rowMenuItems = (model: Pick<FileBrowserModel, "editors" | "revealKind">, m: M) => {
   const revealLabel =
     model.revealKind === "finder"
       ? m(msg("Reveal in Finder"))
@@ -232,7 +229,7 @@ const rowMenuItems = (
         : m(msg("Reveal in Files"));
   return [
     ...(model.editors.includes("file-manager")
-      ? [{ value: "open", label: m(msg("Open", { $context: "verb, opens a file" })) }]
+      ? [{ value: "open", label: m(msg({ context: "verb, opens a file" })`Open`) }]
       : []),
     ...(model.revealKind !== null ? [{ value: "reveal-in-folder", label: revealLabel }] : []),
     ...(model.editors.some((id) => id !== "file-manager")
@@ -826,10 +823,7 @@ export const FileBrowserNoDeps = Html.component({
                   .ref(SearchInput)
                   .attr("type", "search")
                   .attr("name", "project-files-search")
-                  .attr(
-                    "aria-label",
-                    m(msg("Search {projectName} files", { projectName: props.projectName })),
-                  )
+                  .attr("aria-label", m(msg`Search ${{ projectName: props.projectName }} files`))
                   .attr("placeholder", m(msg("Search files")))
                   .attr("data-workspace-focus-default", "")
                   .class(
@@ -861,7 +855,7 @@ export const FileBrowserNoDeps = Html.component({
               .attr("type", "button")
               .class("p-4 text-left text-xs leading-relaxed text-destructive")
               .on("click", () => FileBrowserMessage.PressedRefresh())
-              .children(m(msg("{error} Click to retry.", { error: model.error })))
+              .children(m(msg`${{ error: model.error }} Click to retry.`))
           : null,
         model.notice !== null
           ? h.div
@@ -933,10 +927,7 @@ export const FileBrowserNoDeps = Html.component({
                       .viewport(
                         h.div
                           .attr("role", "tree")
-                          .attr(
-                            "aria-label",
-                            m(msg("{projectName} files", { projectName: props.projectName })),
-                          )
+                          .attr("aria-label", m(msg`${{ projectName: props.projectName }} files`))
                           .class("min-h-0 flex-1 overflow-y-auto px-4 pb-1"),
                       )
                       .children(
@@ -969,7 +960,7 @@ export const FileBrowserNoDeps = Html.component({
               }),
               view: (rowMenu) =>
                 Menu.Popup(h, rowMenu)
-                  .attr("aria-label", m(msg("{path} actions", { path: menu.path })))
+                  .attr("aria-label", m(msg`${{ path: menu.path }} actions`))
                   .children(
                     menuItems.map((item) =>
                       item.value === "open-with"

@@ -28,6 +28,7 @@ import {
   withProviderUsageAccess,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
+import { asText } from "../i18n/messages.ts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -210,7 +211,7 @@ export const onboardingErrorText = (error: {
   isOnboardingRequestError(error)
     ? causeMessage(error.cause)
     : isPairingRequestError(error)
-      ? msg("Authentication failed: {error}", { error: causeMessage(error.cause) })
+      ? asText(msg`Authentication failed: ${{ error: causeMessage(error.cause) }}`)
       : error.message;
 
 export class OnboardingApi extends Context.Service<

@@ -1,6 +1,6 @@
 import { parse, type ParseError } from "jsonc-parser";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import {
   createVividThemeColors,
@@ -229,10 +229,7 @@ export function isVsCodeThemeFile(value: unknown): boolean {
   return hasWorkbenchColors || Array.isArray(value.tokenColors);
 }
 
-export function parseThemeImport(
-  source: string,
-  resolve: MFunctionType = mFallback,
-): ThemeDefinition {
+export function parseThemeImport(source: string, resolve: M = mFallback): ThemeDefinition {
   const errors: ParseError[] = [];
   const value: unknown = parse(source, errors, { allowTrailingComma: true });
   if (errors.length > 0) throw new Error(resolve(msg("That theme file is not valid JSON.")));
@@ -273,7 +270,7 @@ export function truncateThemeName(value: string): string {
   return value;
 }
 
-function resolveName(value: Record<string, unknown>, resolve: MFunctionType): string {
+function resolveName(value: Record<string, unknown>, resolve: M): string {
   for (const candidate of [value.displayName, value.name]) {
     if (typeof candidate !== "string") continue;
     const truncated = truncateThemeName(humanizeThemeName(candidate));
@@ -282,10 +279,7 @@ function resolveName(value: Record<string, unknown>, resolve: MFunctionType): st
   return resolve(msg("VS Code theme"));
 }
 
-export function parseVsCodeThemeFile(
-  value: unknown,
-  resolve: MFunctionType = mFallback,
-): ThemeDefinition {
+export function parseVsCodeThemeFile(value: unknown, resolve: M = mFallback): ThemeDefinition {
   if (!isRecord(value)) throw new Error(resolve(msg("Theme files must contain a JSON object.")));
   const colors = isRecord(value.colors) ? value.colors : {};
 

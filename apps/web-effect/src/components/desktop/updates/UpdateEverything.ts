@@ -13,7 +13,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { storedJson } from "../../../lib/storage.ts";
 import * as DesktopHost from "../../../services/DesktopHost.ts";
@@ -50,7 +50,7 @@ export interface UpdateNotice {
 
 /** What one run does; `local` is null when this app stays as it is. */
 export interface UpdateEverythingStart {
-  readonly m: MFunctionType;
+  readonly m: M;
   readonly appVersion: string;
   readonly servers: ReadonlyArray<ServerUpdateTarget>;
   readonly providerMachines: ReadonlyArray<{
@@ -101,12 +101,12 @@ export class UpdateEverything extends Context.Service<
     readonly start: (input: UpdateEverythingStart) => Effect.Effect<void>;
     /** "Later" during the restart countdown: this app stays, the servers carry on. */
     readonly postponeRestart: Effect.Effect<void>;
-    readonly retryFailed: (m: MFunctionType) => Effect.Effect<void>;
+    readonly retryFailed: (m: M) => Effect.Effect<void>;
     readonly dismissSettled: Effect.Effect<void>;
     /** Installs a build already downloaded, saving the run so the relaunched app reports it. */
-    readonly restartToInstall: (m: MFunctionType) => Effect.Effect<void>;
+    readonly restartToInstall: (m: M) => Effect.Effect<void>;
     /** Once per launch: reports the run that restarted this app and follows its servers. */
-    readonly restoreAfterLaunch: (m: MFunctionType) => Effect.Effect<void>;
+    readonly restoreAfterLaunch: (m: M) => Effect.Effect<void>;
   }
 >()("@t3tools/web-effect/components/desktop/updates/UpdateEverything") {}
 
@@ -145,7 +145,7 @@ const make = Effect.gen(function* () {
     Stream.runHead,
     Effect.map(Option.getOrElse((): ReadonlyArray<FleetMachine> => [])),
   );
-  const notify = (result: UpdateEverythingResult, appVersion: string, m: MFunctionType) => {
+  const notify = (result: UpdateEverythingResult, appVersion: string, m: M) => {
     const view = getUpdateEverythingToastView(result, appVersion, m);
     return view === null ? Effect.void : PubSub.publish(notices, view);
   };
@@ -188,7 +188,7 @@ const make = Effect.gen(function* () {
   /** Installs this app's build; true when the app is restarting. */
   const installLocal = Effect.fn("UpdateEverything.installLocal")(function* (
     reportError: (title: string, description: string) => void,
-    m: MFunctionType,
+    m: M,
     switchRelease?: { readonly channel: DesktopUpdateChannel; readonly version: string },
   ) {
     let expected: string | undefined;
@@ -206,15 +206,10 @@ const make = Effect.gen(function* () {
           m(msg("Could not install update")),
           downloaded === null
             ? m(
-                msg("This app downloaded nothing, not {version} or newer.", {
-                  version: switchRelease.version,
-                }),
+                msg`This app downloaded nothing, not ${{ version: switchRelease.version }} or newer.`,
               )
             : m(
-                msg("This app downloaded {downloaded}, not {version} or newer.", {
-                  downloaded,
-                  version: switchRelease.version,
-                }),
+                msg`This app downloaded ${{ downloaded }}, not ${{ version: switchRelease.version }} or newer.`,
               ),
         );
         return false;
@@ -442,7 +437,7 @@ const make = Effect.gen(function* () {
     servers: ReadonlyArray<HandedOffServer>,
     trackSwitch: boolean,
     appVersion: string,
-    m: MFunctionType,
+    m: M,
   ) {
     const now = yield* Clock.currentTimeMillis;
     if (servers.length === 0) return;
@@ -492,14 +487,10 @@ const make = Effect.gen(function* () {
           yield* fleet.setUpdateState(server.environmentId, { status: "idle" });
           const failure = back
             ? null
-            : m(
-                msg("Not back after {minutes} minutes", {
-                  minutes: HANDOFF_TIMEOUT_MS / 60_000,
-                }),
-              );
+            : m(msg`Not back after ${{ minutes: HANDOFF_TIMEOUT_MS / 60_000 }} minutes`);
           yield* settle(server.environmentId, failure);
           if (failure === null) updatedServers += 1;
-          else failures.push(m(msg("{machine}: {failure}", { machine: server.label, failure })));
+          else failures.push(m(msg`${{ machine: server.label }}: ${{ failure }}`));
         }),
       { concurrency: "unbounded", discard: true },
     );

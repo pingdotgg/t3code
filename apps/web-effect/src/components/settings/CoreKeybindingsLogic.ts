@@ -8,7 +8,8 @@ import {
   type ServerRemoveKeybindingInput,
 } from "@t3tools/contracts";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { Marked } from "@t3tools/client-runtime/errors";
+import type { M } from "gt-i18n";
 import {
   DEFAULT_RESOLVED_KEYBINDINGS,
   isMacPlatform,
@@ -35,7 +36,7 @@ export interface KeybindingRow {
 
 export interface KeybindingGroup {
   readonly id: string;
-  readonly title: string;
+  readonly title: Marked;
   readonly rows: ReadonlyArray<KeybindingRow>;
 }
 
@@ -260,22 +261,18 @@ function titleCaseCommandSegment(segment: string): string {
   return words.join(" ");
 }
 
-export function commandLabel(command: string, resolve: MFunctionType = mFallback): string {
+export function commandLabel(command: string, resolve: M = mFallback): string {
   const label = COMMAND_LABELS[command];
   if (label) return resolve(label);
   if (command.startsWith("thread.jump.")) {
-    return resolve(msg("Thread: Jump: {n}", { n: command.slice("thread.jump.".length) }));
+    return resolve(msg`Thread: Jump: ${{ n: command.slice("thread.jump.".length) }}`);
   }
   if (command.startsWith("modelPicker.jump.")) {
-    return resolve(
-      msg("Model Picker: Jump: {n}", { n: command.slice("modelPicker.jump.".length) }),
-    );
+    return resolve(msg`Model Picker: Jump: ${{ n: command.slice("modelPicker.jump.".length) }}`);
   }
   if (command.startsWith("script.") && command.endsWith(".run")) {
     return resolve(
-      msg("Run Script: {name}", {
-        name: titleCaseCommandSegment(command.slice("script.".length, -".run".length)),
-      }),
+      msg`Run Script: ${{ name: titleCaseCommandSegment(command.slice("script.".length, -".run".length)) }}`,
     );
   }
   return command.split(".").map(titleCaseCommandSegment).join(": ");
@@ -368,7 +365,7 @@ export function keybindingConflictLabels(
   rows: ReadonlyArray<KeybindingRow>,
   input: { readonly rowId: string; readonly key: string; readonly when: string },
   platform: string,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ReadonlyArray<string> {
   if (input.key.trim().length === 0) return [];
   const shortcut = parseKeybindingShortcut(input.key);
@@ -390,7 +387,7 @@ export function keybindingConflictLabels(
 export function buildKeybindingRows(
   keybindings: ResolvedKeybindingsConfig,
   platform: string,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ReadonlyArray<KeybindingRow> {
   const rowsById = new Map<string, KeybindingRow>();
   for (const binding of keybindings) {
@@ -434,7 +431,7 @@ export function buildKeybindingRows(
 export function filterKeybindingRows(
   rows: ReadonlyArray<KeybindingRow>,
   query: string,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ReadonlyArray<KeybindingRow> {
   const normalized = query.trim().toLowerCase();
   if (normalized.length === 0) return rows;
@@ -463,7 +460,7 @@ const KEYBINDING_GROUPS = [
 ];
 const OTHER_KEYBINDING_GROUP = {
   id: "other",
-  title: msg("Other", { $context: "keybinding group" }),
+  title: msg({ context: "keybinding group" })`Other`,
   prefixes: [],
 };
 
@@ -488,7 +485,7 @@ export function groupKeybindingRows(
 
 export function keybindingCommandOptions(
   keybindings: ResolvedKeybindingsConfig,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ReadonlyArray<KeybindingCommand> {
   const commands = new Set<KeybindingCommand>(STATIC_KEYBINDING_COMMANDS);
   for (const binding of keybindings) commands.add(binding.command);

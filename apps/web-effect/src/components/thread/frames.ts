@@ -98,7 +98,7 @@ export const MountHtmlRender = Mount.make(
       if (url._tag === "None") {
         showUnavailable(
           node,
-          messagesFor(initial.locale)(msg("Unable to load {title}", { title: initial.title })),
+          messagesFor(initial.locale)(msg`Unable to load ${{ title: initial.title }}`),
         );
         return Component.noop;
       }
@@ -260,7 +260,7 @@ export const MountMcpApp = Mount.make(
         })
         .pipe(Effect.option);
       if (url._tag === "None") {
-        showUnavailable(node, m(msg("Unable to load the {server} app", { server: app.server })));
+        showUnavailable(node, m(msg`Unable to load the ${{ server: app.server }} app`));
         return Component.noop;
       }
       const toolDefinition = yield* api.mcpToolInfo({ ...target, name: app.tool }).pipe(
@@ -308,13 +308,7 @@ export const MountMcpApp = Mount.make(
           showUnavailable(
             node,
             m(
-              msg(
-                "The {server} app needs a newer {app} server on this environment. Update the server to use it.",
-                {
-                  server: app.server,
-                  app: "T3 Code",
-                },
-              ),
+              msg`The ${{ server: app.server }} app needs a newer ${{ app: "T3 Code" }} server on this environment. Update the server to use it.`,
             ),
           ),
       );
@@ -329,12 +323,7 @@ export const MountMcpApp = Mount.make(
             throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
           if (!info.readOnly) {
             await confirm(
-              m(
-                msg("Allow {server} to run {tool}?", {
-                  server: app.server,
-                  tool: info.title ?? name,
-                }),
-              ),
+              m(msg`Allow ${{ server: app.server }} to run ${{ tool: info.title ?? name }}?`),
               JSON.stringify(args, null, 2),
             );
           }
@@ -362,10 +351,7 @@ export const MountMcpApp = Mount.make(
         downloadFile: async (files) => {
           await confirm(
             m(
-              msg("Save {names} from {server}?", {
-                names: files.map((file) => file.name).join(", "),
-                server: app.server,
-              }),
+              msg`Save ${{ names: files.map((file) => file.name).join(", ") }} from ${{ server: app.server }}?`,
             ),
           );
           for (const file of files) {
@@ -391,7 +377,7 @@ export const MountMcpApp = Mount.make(
         },
         onRequestTeardown: () => {
           void host.teardown();
-          showUnavailable(node, m(msg("The {server} app was closed", { server: app.server })));
+          showUnavailable(node, m(msg`The ${{ server: app.server }} app was closed`));
         },
         onSizeChanged: (size) => {
           if (size.height !== undefined) node.style.height = `${clampMcpAppHeight(size.height)}px`;

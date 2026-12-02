@@ -33,7 +33,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { Marked } from "@t3tools/client-runtime/errors";
+import type { M } from "gt-i18n";
 import { Folder, Plus } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
@@ -55,10 +56,10 @@ import {
 
 const BROWSE_SUGGESTION_LIMIT = 100;
 
-const FOLDER_STATE_LABELS: Record<WorkspaceFolderState, string> = {
+const FOLDER_STATE_LABELS: Record<WorkspaceFolderState, Marked> = {
   git: msg("Git repository"),
-  plain: msg("Folder", { $context: "a plain folder that is not a Git repository" }),
-  missing: msg("Missing", { $context: "folder state: not found on disk" }),
+  plain: msg({ context: "a plain folder that is not a Git repository" })`Folder`,
+  missing: msg({ context: "folder state: not found on disk" })`Missing`,
 };
 
 class ListFolders extends Query.Service<ListFolders>()("settingsData/ListFolders", {
@@ -383,7 +384,7 @@ type FolderResult = AsyncResult.AsyncResult<ReadonlyArray<WorkspaceFolder>, stri
 
 function memberRows(
   h: H,
-  m: MFunctionType,
+  m: M,
   member: DataProjectRepositoriesMember,
   options: {
     readonly result: FolderResult;
@@ -458,10 +459,7 @@ function memberRows(
                       path: folder.path,
                     }),
                   })
-                    .attr(
-                      "aria-label",
-                      m(msg("Remove {name} from the project", { name: folder.name })),
-                    )
+                    .attr("aria-label", m(msg`Remove ${{ name: folder.name }} from the project`))
                     .children(m(msg("Remove"))),
           })
             .key(`${key}:${folder.path}`)
@@ -485,7 +483,7 @@ function memberRows(
             folder,
           }),
         })
-          .attr("aria-label", m(msg("Add {name} to the project", { name: folder.name })))
+          .attr("aria-label", m(msg`Add ${{ name: folder.name }} to the project`))
           .children(m(msg("Add"))),
       })
         .key(`${key}:suggested:${folder.path}`)
@@ -506,7 +504,7 @@ const BROWSE_ROW =
 
 function AddFolderDialog(
   h: H,
-  m: MFunctionType,
+  m: M,
   model: typeof Model.Type,
   members: ReadonlyArray<DataProjectRepositoriesMember>,
   result: AsyncResult.AsyncResult<FilesystemBrowseResult, string> | undefined,
@@ -601,13 +599,11 @@ function AddFolderDialog(
                           .class("px-2 py-1.5 text-sm text-muted-foreground")
                           .children(m(msg("Loading folders…")))
                       : hiddenCount > 0
-                        ? h.p.class("px-2 py-1.5 text-xs text-muted-foreground").children(
-                            m(
-                              msg("{hiddenCount} more. Keep typing to narrow the list.", {
-                                hiddenCount,
-                              }),
-                            ),
-                          )
+                        ? h.p
+                            .class("px-2 py-1.5 text-xs text-muted-foreground")
+                            .children(
+                              m(msg`${{ hiddenCount }} more. Keep typing to narrow the list.`),
+                            )
                         : null,
                 ),
               ),

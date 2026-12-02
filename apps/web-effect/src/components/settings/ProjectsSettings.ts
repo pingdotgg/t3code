@@ -431,7 +431,7 @@ export const ProjectsSettings = Html.component({
             })),
             title,
             description: rest.join("\n"),
-            confirmLabel: m(msg("Remove", { $context: "verb, removes a checkout" })),
+            confirmLabel: m(msg({ context: "verb, removes a checkout" })`Remove`),
             leftGroup: isWholeGroup,
           }),
         );
@@ -520,7 +520,7 @@ export const ProjectsSettings = Html.component({
           : groups.filter((entry) =>
               entry.members.some((member) => member.environmentId === machine),
             );
-      const archivedLabel = m(msg("Archived", { $context: "project state" }));
+      const archivedLabel = m(msg({ context: "project state" })`Archived`);
       return Settings.Page(h).children(
         errorAlert,
         h.div.class("space-y-3").children(

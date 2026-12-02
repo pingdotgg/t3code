@@ -2,7 +2,8 @@ import { Command, Component, Subscription } from "@effect/ui";
 import { Html, HtmlSubscription } from "@effect/ui/html";
 import type { ProjectId, ScopedProjectRef } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import { msg } from "gt-i18n";
+import { msg, plural, part } from "gt-i18n";
+import type { Marked } from "@t3tools/client-runtime/errors";
 import * as Stream from "effect/Stream";
 
 import { I18n } from "../../i18n/I18n.ts";
@@ -67,11 +68,11 @@ const projectOf = (
 const Events = PullRequestDetailPanelEvents;
 const COPY_NUMBER_SHORTCUT: ReadonlySet<string> = new Set(["pullRequest.copyNumber"]);
 
-const TABS: ReadonlyArray<{ readonly value: DetailTab; readonly label: string }> = [
-  { value: "summary", label: msg("Summary", { $context: "pull request tab" }) },
-  { value: "guide", label: msg("Guide", { $context: "pull request tab" }) },
-  { value: "timeline", label: msg("Timeline", { $context: "pull request tab" }) },
-  { value: "code", label: msg("Code", { $context: "pull request tab" }) },
+const TABS: ReadonlyArray<{ readonly value: DetailTab; readonly label: Marked }> = [
+  { value: "summary", label: msg({ context: "pull request tab" })`Summary` },
+  { value: "guide", label: msg({ context: "pull request tab" })`Guide` },
+  { value: "timeline", label: msg({ context: "pull request tab" })`Timeline` },
+  { value: "code", label: msg({ context: "pull request tab" })`Code` },
 ];
 
 const load = (
@@ -283,7 +284,7 @@ export const PullRequestDetailPanel = Html.component({
               nextCursor: replies[threadId]?.nextCursor ?? null,
               loading: false,
               error: messagesFor($.reads.i18n?.locale)(
-                msg("Older replies could not be read. {detail}", { detail: message }),
+                msg`Older replies could not be read. ${{ detail: message }}`,
               ),
             },
           }),
@@ -296,12 +297,10 @@ export const PullRequestDetailPanel = Html.component({
           writeError: null,
           notice: onHead
             ? worktreePath === null
-              ? m(msg("Checked out {branch} here", { branch }))
-              : m(msg("Checked out {branch} in its own worktree", { branch }))
+              ? m(msg`Checked out ${{ branch }} here`)
+              : m(msg`Checked out ${{ branch }} in its own worktree`)
             : m(
-                msg("Checked out {branch}, but local changes kept it off the pull request's head", {
-                  branch,
-                }),
+                msg`Checked out ${{ branch }}, but local changes kept it off the pull request's head`,
               ),
         });
         return detail
@@ -319,7 +318,7 @@ export const PullRequestDetailPanel = Html.component({
         $.evolve({
           pending: null,
           writeError: messagesFor($.reads.i18n?.locale)(
-            msg("Could not prepare the checkout. {detail}", { detail: message }),
+            msg`Could not prepare the checkout. ${{ detail: message }}`,
           ),
           notice: null,
         }),
@@ -327,7 +326,7 @@ export const PullRequestDetailPanel = Html.component({
         $.evolve(
           copied
             ? {
-                notice: messagesFor($.reads.i18n?.locale)(msg("{label} copied", { label })),
+                notice: messagesFor($.reads.i18n?.locale)(msg`${{ label }} copied`),
                 writeError: null,
               }
             : {
@@ -772,9 +771,7 @@ export const PullRequestDetailPanel = Html.component({
           pendingComments: (list) => [...list, comment],
           composerMode: "review",
           notice: messagesFor($.reads.i18n?.locale)(
-            msg("Added to your review ({count} pending)", {
-              count: $.model.pendingComments.length + 1,
-            }),
+            msg`Added to your review (${{ count: $.model.pendingComments.length + 1 }} pending)`,
           ),
         }),
       RemovedPendingComment: ($, { id }) =>
@@ -831,7 +828,7 @@ export const PullRequestDetailPanel = Html.component({
                 .class(
                   "ml-auto flex h-4 min-w-0 flex-1 flex-wrap content-start items-center justify-end gap-x-1.5 overflow-hidden text-xs text-muted-foreground",
                 )
-                .attr("aria-label", m(msg("Checks: {summary}", { summary: checks.summary })))
+                .attr("aria-label", m(msg`Checks: ${{ summary: checks.summary }}`))
                 .children(
                   checks.state === null
                     ? LucideIcon(h, CircleDot, { size: 14 })
@@ -848,13 +845,7 @@ export const PullRequestDetailPanel = Html.component({
                         .attr(
                           "aria-label",
                           m(
-                            msg(
-                              "{count, plural, one {{formatted} comment} other {{formatted} comments}}",
-                              {
-                                count: activity.commentCount,
-                                formatted: activity.commentCount.toLocaleString(),
-                              },
-                            ),
+                            msg`${plural({ count: activity.commentCount }, { one: part`${{ formatted: activity.commentCount.toLocaleString() }} comment`, other: part`${{ formatted: activity.commentCount.toLocaleString() }} comments` })}`,
                           ),
                         )
                         .children(
@@ -866,13 +857,7 @@ export const PullRequestDetailPanel = Html.component({
                         .attr(
                           "aria-label",
                           m(
-                            msg(
-                              "{count, plural, one {{formatted} commit} other {{formatted} commits}}",
-                              {
-                                count: activity.commits.length,
-                                formatted: activity.commits.length.toLocaleString(),
-                              },
-                            ),
+                            msg`${plural({ count: activity.commits.length }, { one: part`${{ formatted: activity.commits.length.toLocaleString() }} commit`, other: part`${{ formatted: activity.commits.length.toLocaleString() }} commits` })}`,
                           ),
                         )
                         .children(

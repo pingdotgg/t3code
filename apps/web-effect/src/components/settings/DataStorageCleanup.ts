@@ -20,8 +20,8 @@ import {
   RETENTION_DRAFT_DAYS,
 } from "./DataUi.ts";
 import { Button, Settings } from "../../ui/index.ts";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part } from "gt-i18n";
+import type { M as Messages } from "gt-i18n";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 
@@ -126,7 +126,7 @@ function hasCleanupRules(settings: SettingsDataApi.DataServerSettings): boolean 
   );
 }
 
-function entryName(entry: StorageCleanupReportEntry, resolve: MFunctionType): string {
+function entryName(entry: StorageCleanupReportEntry, resolve: Messages): string {
   if (entry.kind === "logs") return resolve(msg("Rotated logs"));
   if (entry.kind === "browser-artifacts") return resolve(msg("Browser artifacts"));
   const path = entry.threadId === null ? entry.path : entry.path?.split(/[\\/]/).findLast(Boolean);
@@ -136,7 +136,7 @@ function entryName(entry: StorageCleanupReportEntry, resolve: MFunctionType): st
 /** apps/web's CleanupResults: one row per cleaned or kept item of a run. */
 const cleanupResults = <M>(
   h: Html.H<M>,
-  m: MFunctionType,
+  m: Messages,
   report: StorageCleanupReport,
   environmentLabel: string,
 ) => {
@@ -170,60 +170,49 @@ const cleanupResults = <M>(
           ),
         control:
           entry.outcome === "removed" || (entry.outcome === "kept" && entry.bytes !== null)
-            ? h.span.class("text-xs text-muted-foreground").children(
-                [
-                  entry.kind !== "worktree" && entry.files !== null
-                    ? m(
-                        msg("{count, plural, one {{formatted} file} other {{formatted} files}}", {
-                          count: entry.files,
-                          formatted: entry.files.toLocaleString(),
-                        }),
-                      )
-                    : null,
-                  entry.bytes !== null ? formatBytes(entry.bytes) : null,
-                ]
-                  .filter(Boolean)
-                  .join(" · "),
-              )
+            ? h.span
+                .class("text-xs text-muted-foreground")
+                .children(
+                  [
+                    entry.kind !== "worktree" && entry.files !== null
+                      ? m(
+                          msg`${plural({ count: entry.files }, { one: part`${{ formatted: entry.files.toLocaleString() }} file`, other: part`${{ formatted: entry.files.toLocaleString() }} files` })}`,
+                        )
+                      : null,
+                    entry.bytes !== null ? formatBytes(entry.bytes) : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · "),
+                )
             : null,
       }).key(`${entry.path ?? entry.kind}:${entry.threadId ?? index}`),
     ),
     report.omittedCount > 0
-      ? h.p.class("px-3 py-2.5 text-xs text-muted-foreground sm:px-4").children(
-          m(
-            msg(
-              "{omitted, plural, one {{environment}: {count} more result.} other {{environment}: {count} more results.}}",
-              {
-                omitted: report.omittedCount,
-                environment: environmentLabel,
-                count: report.omittedCount.toLocaleString(),
-              },
+      ? h.p
+          .class("px-3 py-2.5 text-xs text-muted-foreground sm:px-4")
+          .children(
+            m(
+              msg`${plural({ omitted: report.omittedCount }, { one: part`${{ environment: environmentLabel }}: ${{ count: report.omittedCount.toLocaleString() }} more result.`, other: part`${{ environment: environmentLabel }}: ${{ count: report.omittedCount.toLocaleString() }} more results.` })}`,
             ),
-          ),
-        )
+          )
       : null,
     report.entries.length === 0 && report.omittedCount === 0
       ? h.p
           .class("px-3 py-2.5 text-xs text-muted-foreground sm:px-4")
-          .children(
-            m(msg("{environment}: Nothing needed cleanup.", { environment: environmentLabel })),
-          )
+          .children(m(msg`${{ environment: environmentLabel }}: Nothing needed cleanup.`))
       : null,
   ];
 };
 
-function reportSummary(report: StorageCleanupReport, resolve: MFunctionType): string {
+function reportSummary(report: StorageCleanupReport, resolve: Messages): string {
   const when = formatRelativeTimeLabel(report.finishedAt, Date.now(), resolve);
   const bytes = formatBytes(report.bytesFreed);
   if (report.counts.failed > 0) {
     return resolve(
-      msg(
-        "{count, plural, one {Last run {when}. {bytes} recovered. {count} item couldn't be removed.} other {Last run {when}. {bytes} recovered. {count} items couldn't be removed.}}",
-        { count: report.counts.failed, when, bytes },
-      ),
+      msg`${plural({ count: report.counts.failed }, { one: part`Last run ${{ when }}. ${{ bytes }} recovered. ${{ count: report.counts.failed }} item couldn't be removed.`, other: part`Last run ${{ when }}. ${{ bytes }} recovered. ${{ count: report.counts.failed }} items couldn't be removed.` })}`,
     );
   }
-  return resolve(msg("Last run {when}. {bytes} recovered.", { when, bytes }));
+  return resolve(msg`Last run ${{ when }}. ${{ bytes }} recovered.`);
 }
 
 export const DataStorageCleanup = Html.component({
@@ -294,9 +283,7 @@ export const DataStorageCleanup = Html.component({
           report,
           reportLoaded: true,
           error: failure
-            ? messagesFor($.reads.i18n?.locale)(
-                msg("Cleanup failed: {reason}", { reason: failure.reason }),
-              )
+            ? messagesFor($.reads.i18n?.locale)(msg`Cleanup failed: ${{ reason: failure.reason }}`)
             : null,
         });
       },
@@ -311,7 +298,7 @@ export const DataStorageCleanup = Html.component({
         const minutes = $.model.database ? databaseReclaimMinutes($.model.database) : 1;
         return $.evolve({
           notice: messagesFor($.reads.i18n?.locale)(
-            msg("T3 Code there restarts and is back in about {minutes} min.", { minutes }),
+            msg`T3 Code there restarts and is back in about ${{ minutes }} min.`,
           ),
         });
       },
@@ -442,8 +429,12 @@ export const DataStorageCleanup = Html.component({
                 title: m(msg("Last run")),
                 summary:
                   report.counts.failed > 0
-                    ? m(msg("{removed} removed, {kept} kept, {failed} failed", report.counts))
-                    : m(msg("{removed} removed, {kept} kept", report.counts)),
+                    ? m(
+                        msg`${{ removed: report.counts.removed }} removed, ${{ kept: report.counts.kept }} kept, ${{ failed: report.counts.failed }} failed`,
+                      )
+                    : m(
+                        msg`${{ removed: report.counts.removed }} removed, ${{ kept: report.counts.kept }} kept`,
+                      ),
                 open: model.lastRunOpen,
                 onToggle: DataStorageCleanupMessage.ToggledLastRun(),
                 children: cleanupResults(h, m, report, h.props.environmentLabel),
@@ -455,25 +446,14 @@ export const DataStorageCleanup = Html.component({
               id: "storage-database",
               children: [
                 Settings.Row(h, {
-                  title: m(
-                    msg("{amount} reclaimable", { amount: formatBytes(database.reclaimableBytes) }),
-                  ),
+                  title: m(msg`${{ amount: formatBytes(database.reclaimableBytes) }} reclaimable`),
                   description:
                     database.canReclaim === true
                       ? database.reclaimFailure === undefined
                         ? m(
-                            msg(
-                              "Restarts T3 Code there. It will be offline for about {minutes} min.",
-                              {
-                                minutes: databaseReclaimMinutes(database),
-                              },
-                            ),
+                            msg`Restarts T3 Code there. It will be offline for about ${{ minutes: databaseReclaimMinutes(database) }} min.`,
                           )
-                        : m(
-                            msg("The last attempt failed: {reason}", {
-                              reason: database.reclaimFailure,
-                            }),
-                          )
+                        : m(msg`The last attempt failed: ${{ reason: database.reclaimFailure }}`)
                       : m(
                           msg(
                             "This database still holds space freed by history cleanup. Run the command on the machine to reclaim it. It restarts the background service. Quit the desktop app first if it hosts the environment.",

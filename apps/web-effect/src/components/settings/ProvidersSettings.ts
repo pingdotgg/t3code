@@ -14,7 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { formatRelativeTime, msUntilRelativeTimeChange } from "../../lib/time.ts";
@@ -285,7 +285,7 @@ const PROVIDER_RAIL_CLASS =
 const SKELETON_ROWS = [0, 1, 2] as const;
 
 /** The page's frame with rows standing in for the providers until the environment answers. */
-const ProvidersSkeleton = (h: H, m: MFunctionType) =>
+const ProvidersSkeleton = (h: H, m: M) =>
   Settings.Section(h, {
     id: "providers",
     title: m(msg("Providers")),
@@ -328,7 +328,7 @@ const ProvidersSkeleton = (h: H, m: MFunctionType) =>
 
 const ListRow = (
   h: H,
-  m: MFunctionType,
+  m: M,
   row: AgentsProviderRow,
   selected: boolean,
   updating: boolean,
@@ -355,7 +355,7 @@ const ListRow = (
         .children(
           h.button
             .attr("type", "button")
-            .attr("aria-label", m(msg("Select {provider}", { provider: row.displayName })))
+            .attr("aria-label", m(msg`Select ${{ provider: row.displayName }}`))
             .attr("aria-pressed", selected ? "true" : "false")
             .class(
               "pointer-events-auto absolute inset-0 cursor-pointer rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
@@ -393,24 +393,24 @@ const ListRow = (
               )
               .children(
                 updating ? null : StatusDot(h, row),
-                h.span.class("line-clamp-2 [overflow-wrap:anywhere]").children(
-                  updating
-                    ? m(
-                        msg("Updating · {progress}", {
-                          progress: row.live?.updateMessage ?? m(msg("Starting update")),
-                        }),
-                      )
-                    : needsAttention && summary.detail
-                      ? `${summary.headline} · ${summary.detail}`
-                      : summary.headline,
-                ),
+                h.span
+                  .class("line-clamp-2 [overflow-wrap:anywhere]")
+                  .children(
+                    updating
+                      ? m(
+                          msg`Updating · ${{ progress: row.live?.updateMessage ?? m(msg("Starting update")) }}`,
+                        )
+                      : needsAttention && summary.detail
+                        ? `${summary.headline} · ${summary.detail}`
+                        : summary.headline,
+                  ),
               ),
           ),
         ),
       h.span.class("relative flex h-5 shrink-0 items-center gap-1").children(
         Switch(h, {
           checked: row.enabled,
-          label: m(msg("Enable {provider}", { provider: row.displayName })),
+          label: m(msg`Enable ${{ provider: row.displayName }}`),
           disabled: switchDisabled,
           onToggle: Msg.ToggledProviderEnabled({
             instanceId: row.instanceId,
@@ -429,28 +429,27 @@ const lastCheckedAt = (environment: AgentsEnvironment) =>
   );
 
 /** apps/web's ProviderLastChecked: "Checked 2m ago" from the newest provider check. */
-const LastChecked = (h: H, m: MFunctionType, environment: AgentsEnvironment, nowMs: number) => {
+const LastChecked = (h: H, m: M, environment: AgentsEnvironment, nowMs: number) => {
   const checkedAt = lastCheckedAt(environment);
   if (checkedAt === null) return null;
   const relative = formatRelativeTime(checkedAt, nowMs, m);
   if (relative === null) return h.span.children(m(msg("Checked unavailable")));
   return h.span.children(
     relative.suffix === null
-      ? m(msg("Checked {time}", { time: relative.value }))
+      ? m(msg`Checked ${{ time: relative.value }}`)
       : MonoText(
           h,
           m(
-            msg("Checked {time} ago", {
-              $context: "the time is an elapsed time such as 5m",
-              time: MONO_SLOT,
-            }),
+            msg({
+              context: "the time is an elapsed time such as 5m",
+            })`Checked ${{ time: MONO_SLOT }} ago`,
           ),
           relative.value,
         ),
   );
 };
 
-const StatusRow = (h: H, m: MFunctionType, row: AgentsProviderRow, updating: boolean) => {
+const StatusRow = (h: H, m: M, row: AgentsProviderRow, updating: boolean) => {
   const summary = providerSummary(row, m);
   const advisory = providerVersionPresentation(row, m);
   return Settings.Row(h, {
@@ -464,7 +463,7 @@ const StatusRow = (h: H, m: MFunctionType, row: AgentsProviderRow, updating: boo
             ? [
                 h.span
                   .class("min-w-0 max-w-full")
-                  .children(m(msg("Authenticated as {email}", { email: row.live.authEmail }))),
+                  .children(m(msg`Authenticated as ${{ email: row.live.authEmail }}`)),
                 row.live.authLabel ? h.span.children(`· ${row.live.authLabel}`) : null,
               ]
             : h.span.children(summary.headline),
@@ -510,7 +509,7 @@ const StatusRow = (h: H, m: MFunctionType, row: AgentsProviderRow, updating: boo
 };
 
 /** apps/web's inline ProviderAccentColorPicker: a plus that becomes a swatch once set. */
-const AccentColorPicker = (h: H, m: MFunctionType, row: AgentsProviderRow) =>
+const AccentColorPicker = (h: H, m: M, row: AgentsProviderRow) =>
   h.span.class("inline-flex shrink-0 items-center gap-0.5").children(
     h.label
       .class(buttonClass({ variant: "ghost-muted", size: "icon-xs" }), "relative overflow-hidden")
@@ -541,7 +540,7 @@ const AccentColorPicker = (h: H, m: MFunctionType, row: AgentsProviderRow) =>
 const readsUsage = (driver: string) =>
   Object.values(PROVIDER_PRESENTATION).some((presentation) => presentation.driver === driver);
 
-const IdentityRows = (h: H, m: MFunctionType, row: AgentsProviderRow) => [
+const IdentityRows = (h: H, m: M, row: AgentsProviderRow) => [
   Settings.Row(h, {
     title: m(msg("Display name")),
     control: h.div.class("flex w-full min-w-0 items-center justify-end gap-2 sm:w-auto").children(
@@ -560,7 +559,7 @@ const IdentityRows = (h: H, m: MFunctionType, row: AgentsProviderRow) => [
         description: usageAccessReadsText(row.driver, m),
         control: Switch(h, {
           checked: row.instance.usageAccess === "allowed",
-          label: m(msg("Usage access for {provider}", { provider: row.displayName })),
+          label: m(msg`Usage access for ${{ provider: row.displayName }}`),
           onCheckedChange: (allowed) =>
             Msg.ToggledUsageAccess({ instanceId: row.instanceId, allowed }),
         }),
@@ -570,7 +569,7 @@ const IdentityRows = (h: H, m: MFunctionType, row: AgentsProviderRow) => [
 
 const Editor = (
   h: H,
-  m: MFunctionType,
+  m: M,
   row: AgentsProviderRow,
   environment: AgentsEnvironment,
   settings: AgentsProviderSettings | null,
@@ -610,11 +609,7 @@ const Editor = (
             })
               .attr(
                 "aria-label",
-                m(
-                  msg("Reset {provider} provider settings to default", {
-                    provider: row.driverLabel,
-                  }),
-                ),
+                m(msg`Reset ${{ provider: row.driverLabel }} provider settings to default`),
               )
               .children(Icons.rotateCcw(h, 12))
           : null,
@@ -625,10 +620,7 @@ const Editor = (
               size: "icon-xs",
               onPress: Msg.PressedDelete({ instanceId: row.instanceId }),
             })
-              .attr(
-                "aria-label",
-                m(msg("Delete instance {instanceId}", { instanceId: row.instanceId })),
-              )
+              .attr("aria-label", m(msg`Delete instance ${{ instanceId: row.instanceId }}`))
               .children(Icons.trash(h, 12)),
       ],
       children: [
@@ -638,22 +630,20 @@ const Editor = (
               .attr("aria-label", m(msg("Confirm removal")))
               .class("m-2 flex flex-wrap items-center justify-between gap-2")
               .children(
-                h.span.class("text-foreground").children(
-                  removal.kind === "delete"
-                    ? m(
-                        msg("Remove the {provider} provider instance?", {
-                          provider: row.displayName,
-                        }),
-                      )
-                    : `${m(msg("Reset the {provider} provider to its defaults?", { provider: row.displayName }))}${
-                        row.enabled &&
-                        !buildProviderRows({ ...environment, providerInstances: {} }).find(
-                          (entry) => entry.instanceId === row.instanceId,
-                        )?.enabled
-                          ? ` ${m(msg("It will also be turned off."))}`
-                          : ""
-                      }`,
-                ),
+                h.span
+                  .class("text-foreground")
+                  .children(
+                    removal.kind === "delete"
+                      ? m(msg`Remove the ${{ provider: row.displayName }} provider instance?`)
+                      : `${m(msg`Reset the ${{ provider: row.displayName }} provider to its defaults?`)}${
+                          row.enabled &&
+                          !buildProviderRows({ ...environment, providerInstances: {} }).find(
+                            (entry) => entry.instanceId === row.instanceId,
+                          )?.enabled
+                            ? ` ${m(msg("It will also be turned off."))}`
+                            : ""
+                        }`,
+                  ),
                 h.span.class("flex gap-2").children(
                   Button(h, {
                     variant: "ghost-muted",
@@ -667,7 +657,7 @@ const Editor = (
                   }).children(
                     removal.kind === "delete"
                       ? m(msg("Remove"))
-                      : m(msg("Reset", { $context: "verb" })),
+                      : m(msg({ context: "verb" })`Reset`),
                   ),
                 ),
               )
@@ -685,10 +675,7 @@ const Editor = (
           children: [
             Settings.Note(h).children(
               m(
-                msg(
-                  "This instance uses {driver}, which is not available in this build. Its configuration is preserved.",
-                  { driver: row.driver },
-                ),
+                msg`This instance uses ${{ driver: row.driver }}, which is not available in this build. Its configuration is preserved.`,
               ),
             ),
           ],
@@ -1020,7 +1007,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
         }
         if (variables.some((variable, position) => position !== index && variable.name === name)) {
           return $.evolve({
-            error: messagesFor($.reads.i18n.locale)(msg("{name} is already set.", { name })),
+            error: messagesFor($.reads.i18n.locale)(msg`${{ name }} is already set.`),
           });
         }
         return $.run(
@@ -1107,7 +1094,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
           row.definition?.environmentFields?.some((field) => field.name === name)
         ) {
           return $.evolve({
-            error: messagesFor($.reads.i18n.locale)(msg("{name} is already set.", { name })),
+            error: messagesFor($.reads.i18n.locale)(msg`${{ name }} is already set.`),
           });
         }
         return $.evolve({ variableDraft: null, error: null }).run(
@@ -1217,9 +1204,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
               ? t(msg("That model is already built in."))
               : slug.length > MAX_CUSTOM_MODEL_LENGTH
                 ? t(
-                    msg("Model slugs must be {max} characters or less.", {
-                      max: MAX_CUSTOM_MODEL_LENGTH,
-                    }),
+                    msg`Model slugs must be ${{ max: MAX_CUSTOM_MODEL_LENGTH }} characters or less.`,
                   )
                 : existing.some((model) => model.slug === slug)
                   ? t(msg("That custom model is already saved."))
@@ -1444,7 +1429,7 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
     PressedContinueWithChatGpt: ($) =>
       $.evolve({
         chatGptAccountName: messagesFor($.reads.i18n.locale)(
-          msg("Personal", { $context: "default name for a ChatGPT account" }),
+          msg({ context: "default name for a ChatGPT account" })`Personal`,
         ),
       }),
     ChangedChatGptAccountName: ($, { value }) => $.evolve({ chatGptAccountName: value }),
@@ -1684,13 +1669,13 @@ export const ProvidersSettingsNoDeps = ProvidersSettingsDefinition.make({
               ),
               children: [
                 policy
-                  ? h.p.class("px-3 py-2 text-xs text-muted-foreground sm:px-4").children(
-                      m(
-                        msg("Some provider settings are managed by {organization}.", {
-                          organization: policy.organization,
-                        }),
-                      ),
-                    )
+                  ? h.p
+                      .class("px-3 py-2 text-xs text-muted-foreground sm:px-4")
+                      .children(
+                        m(
+                          msg`Some provider settings are managed by ${{ organization: policy.organization }}.`,
+                        ),
+                      )
                   : null,
                 h.div.class(PROVIDER_LIST_CLASS).children(
                   h.div.class(PROVIDER_RAIL_CLASS).children(

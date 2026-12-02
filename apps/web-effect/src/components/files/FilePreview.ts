@@ -741,7 +741,7 @@ export const FilePreviewNoDeps = Html.component({
                 .attr("aria-label", m(msg("Find text")))
                 .attr(
                   "placeholder",
-                  m(msg("Find", { $context: "placeholder of the find-in-file field" })),
+                  m(msg({ context: "placeholder of the find-in-file field" })`Find`),
                 )
                 .class(
                   "min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-placeholder",
@@ -764,7 +764,7 @@ export const FilePreviewNoDeps = Html.component({
                     ? ""
                     : total === 0
                       ? m(msg("No results"))
-                      : m(msg("{current} of {total}", { current: model.activeMatch + 1, total })),
+                      : m(msg`${{ current: model.activeMatch + 1 }} of ${{ total }}`),
                 ),
               IconButton(h, tips, {
                 id: "find-previous",
@@ -803,10 +803,8 @@ export const FilePreviewNoDeps = Html.component({
               .class("font-mono text-[10px] text-muted-foreground")
               .children(
                 draft.start === draft.end
-                  ? m(msg("Comment on line {line}", { line: draft.start }))
-                  : m(
-                      msg("Comment on lines {start}-{end}", { start: draft.start, end: draft.end }),
-                    ),
+                  ? m(msg`Comment on line ${{ line: draft.start }}`)
+                  : m(msg`Comment on lines ${{ start: draft.start }}-${{ end: draft.end }}`),
               ),
             Textarea(h, { size: "sm" })
               .attr("aria-label", m(msg("Review comment")))

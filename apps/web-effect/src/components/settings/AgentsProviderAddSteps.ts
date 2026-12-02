@@ -1,8 +1,8 @@
 import type { Html } from "@effect/ui/html";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { ExternalLink, Plus } from "lucide";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import {
   Alert,
@@ -80,7 +80,7 @@ export function draftConfig(
 }
 
 /** Why an ACP instance configured by hand can't be added yet, or null. */
-export function acpSelectionError(model: ProvidersSettingsModel, m: MFunctionType): string | null {
+export function acpSelectionError(model: ProvidersSettingsModel, m: M): string | null {
   if (model.addAcpMode === null) return null;
   const value = (key: string) => {
     const raw = model.addConfig[key];
@@ -94,7 +94,7 @@ export function acpSelectionError(model: ProvidersSettingsModel, m: MFunctionTyp
 
 const fieldControl = (
   h: H,
-  m: MFunctionType,
+  m: M,
   field: AgentsRuntimeField,
   value: string | boolean | undefined,
   locked: boolean,
@@ -148,7 +148,7 @@ const fieldControl = (
 /** The driver's settings form over the wizard's draft config. */
 export const AddConfigFields = (
   h: H,
-  m: MFunctionType,
+  m: M,
   definition: ProviderClientDefinition | undefined,
   draft: Draft,
   policy: ManagedPolicySummary | null,
@@ -177,7 +177,7 @@ export const AddConfigFields = (
 };
 
 /** apps/web's ProviderAccentColorPicker (inline): a plus that becomes a swatch once set. */
-export const AddAccentColorPicker = (h: H, m: MFunctionType, value: string) =>
+export const AddAccentColorPicker = (h: H, m: M, value: string) =>
   h.span.class("inline-flex shrink-0 items-center gap-0.5").children(
     h.label
       .class(buttonClass({ variant: "ghost-muted", size: "icon-xs" }), "relative overflow-hidden")
@@ -218,7 +218,7 @@ const isConfiguredAgent = (environment: AgentsEnvironment, agentId: string) =>
 /** apps/web's AcpRegistrySearchStep. */
 export const AcpRegistryStep = (
   h: H,
-  m: MFunctionType,
+  m: M,
   model: ProvidersSettingsModel,
   environment: AgentsEnvironment,
   agents: ReadonlyArray<AgentsAcpAgent> | null,
@@ -261,10 +261,7 @@ export const AcpRegistryStep = (
             ? ""
             : m(msg("Searching the ACP Registry."))
           : m(
-              msg(
-                "{count, plural, one {{count} compatible agent found.} other {{count} compatible agents found.}}",
-                { count: results.length },
-              ),
+              msg`${plural({ count: results.length }, { one: part`${{ count: results.length }} compatible agent found.`, other: part`${{ count: results.length }} compatible agents found.` })}`,
             ),
       ),
     failed
@@ -326,8 +323,8 @@ export const AcpRegistryStep = (
                           variant: "ghost-muted",
                           size: "icon-xs",
                         })
-                          .attr("aria-label", m(msg("About {name}", { name: agent.name })))
-                          .attr("title", m(msg("About {name}", { name: agent.name })))
+                          .attr("aria-label", m(msg`About ${{ name: agent.name }}`))
+                          .attr("title", m(msg`About ${{ name: agent.name }}`))
                           .children(LucideIcon(h, ExternalLink, { size: 14 }))
                       : null,
                     Button(h, {
@@ -343,17 +340,17 @@ export const AcpRegistryStep = (
                       .attr(
                         "aria-label",
                         added
-                          ? m(msg("Already added {name}", { name: agent.name }))
+                          ? m(msg`Already added ${{ name: agent.name }}`)
                           : preparing
-                            ? m(msg("Preparing {name}", { name: agent.name }))
-                            : m(msg("Add {name}", { name: agent.name })),
+                            ? m(msg`Preparing ${{ name: agent.name }}`)
+                            : m(msg`Add ${{ name: agent.name }}`),
                       )
                       .children(
                         added
                           ? m(msg("Added"))
                           : preparing
                             ? m(msg("Preparing"))
-                            : m(msg("Add", { $context: "verb, adds an agent" })),
+                            : m(msg({ context: "verb, adds an agent" })`Add`),
                       ),
                   ),
                 );
@@ -365,7 +362,7 @@ export const AcpRegistryStep = (
 /** apps/web's manual ACP form: a registry id or a local executable, typed by hand. */
 export const AcpManualStep = (
   h: H,
-  m: MFunctionType,
+  m: M,
   model: ProvidersSettingsModel,
   environment: AgentsEnvironment,
   definition: ProviderClientDefinition | undefined,
@@ -379,15 +376,15 @@ export const AcpManualStep = (
         h.h3
           .class("text-sm font-medium text-foreground")
           .children(local ? m(msg("Local ACP command")) : m(msg("Enter manually"))),
-        h.p.class("mt-0.5 text-xs text-muted-foreground").children(
-          local
-            ? m(
-                msg("Run an installed ACP executable on {environment}.", {
-                  environment: environment.environmentLabel,
-                }),
-              )
-            : m(msg("Enter an official registry ID and any local executable or auth override.")),
-        ),
+        h.p
+          .class("mt-0.5 text-xs text-muted-foreground")
+          .children(
+            local
+              ? m(
+                  msg`Run an installed ACP executable on ${{ environment: environment.environmentLabel }}.`,
+                )
+              : m(msg("Enter an official registry ID and any local executable or auth override.")),
+          ),
       ),
       Button(h, {
         variant: "ghost",

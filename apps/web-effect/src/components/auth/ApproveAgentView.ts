@@ -23,7 +23,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -248,7 +248,7 @@ class ArmConnectApprove extends Command.Service<ArmConnectApprove>()(
 const ceilingReason = (
   details: AuthMcpApprovalDetails,
   access: AuthMcpClientAccess,
-  resolve: MFunctionType,
+  resolve: M,
 ) => {
   const ceiling = details.runtimeModeCeiling;
   return ceiling === undefined ||
@@ -484,44 +484,37 @@ export const ApproveAgentView = Html.component({
       return StandalonePage(h, [
         StandalonePageHeader(h, {
           context,
-          title: m(msg("Connect {app}", { app: details.clientName })),
+          title: m(msg`Connect ${{ app: details.clientName }}`),
           description: environment
             ? m(
-                msg(
-                  "This agent wants to use the threads in every project on {environmentLabel} ({environmentHost}).",
-                  { environmentLabel: environment.label, environmentHost: details.environmentHost },
-                ),
+                msg`This agent wants to use the threads in every project on ${{ environmentLabel: environment.label }} (${{ environmentHost: details.environmentHost }}).`,
               )
             : m(
-                msg("This agent wants to use the threads in every project on {environmentHost}.", {
-                  environmentHost: details.environmentHost,
-                }),
+                msg`This agent wants to use the threads in every project on ${{ environmentHost: details.environmentHost }}.`,
               ),
         }),
-        h.dl.class("mt-4 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm").children(
-          h.dt
-            .class("text-muted-foreground")
-            .children(m(msg("App", { $context: "the app requesting access" }))),
-          h.dd
-            .class("min-w-0 break-words")
-            .children(
-              m(msg("{clientName} · name set by the app", { clientName: details.clientName })),
-            ),
-          h.dt.class("text-muted-foreground").children(m(msg("Access goes to"))),
-          h.dd.class("min-w-0 font-medium break-words").children(
-            toThisComputer
-              ? m(
-                  msg("{redirectHost} on the computer that opened this page", {
-                    redirectHost: details.redirectHost,
-                  }),
-                )
-              : m(
-                  msg("{redirectHost} · whoever runs it gets this access", {
-                    redirectHost: details.redirectHost,
-                  }),
-                ),
+        h.dl
+          .class("mt-4 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm")
+          .children(
+            h.dt
+              .class("text-muted-foreground")
+              .children(m(msg({ context: "the app requesting access" })`App`)),
+            h.dd
+              .class("min-w-0 break-words")
+              .children(m(msg`${{ clientName: details.clientName }} · name set by the app`)),
+            h.dt.class("text-muted-foreground").children(m(msg("Access goes to"))),
+            h.dd
+              .class("min-w-0 font-medium break-words")
+              .children(
+                toThisComputer
+                  ? m(
+                      msg`${{ redirectHost: details.redirectHost }} on the computer that opened this page`,
+                    )
+                  : m(
+                      msg`${{ redirectHost: details.redirectHost }} · whoever runs it gets this access`,
+                    ),
+              ),
           ),
-        ),
         h.p
           .class("mt-2 text-xs text-muted-foreground")
           .children(m(msg("Only approve a sign-in you just started."))),
@@ -599,7 +592,7 @@ export const ApproveAgentView = Html.component({
                   ? m(msg("Approving…"))
                   : access === null
                     ? m(msg("Choose what it may do"))
-                    : m(msg("Approve {level}", { level: m(ACCESS_CONFIG[access].label) })),
+                    : m(msg`Approve ${{ level: m(ACCESS_CONFIG[access].label) }}`),
               ),
               Button(h, {
                 variant: "outline",

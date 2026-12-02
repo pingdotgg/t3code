@@ -1,7 +1,7 @@
 import type { View } from "@effect/ui";
 import type { Html } from "@effect/ui/html";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 
 import { Spinner } from "../../ui/index.ts";
 import { DeviceIcons } from "./deviceIcons.ts";
@@ -15,7 +15,7 @@ export const DeviceLoading = <M>(
     readonly stage: "opening" | "stream";
     readonly message: string;
     readonly error: boolean;
-    readonly m: MFunctionType;
+    readonly m: Messages;
     readonly action?: View.Input<M>;
   },
 ) =>

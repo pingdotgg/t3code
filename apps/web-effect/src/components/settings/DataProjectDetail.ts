@@ -1,6 +1,6 @@
 import type { Html } from "@effect/ui/html";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
 import { Info, Trash2 } from "lucide";
 
 import {
@@ -48,7 +48,7 @@ type H = Html.H<ProjectsSettingsMessage>;
 
 export function ProjectDetail(
   h: H,
-  m: MFunctionType,
+  m: M,
   model: ProjectsSettingsModel,
   group: DataProjectGroup,
   props: SettingsSectionProps,
@@ -139,7 +139,7 @@ export function ProjectDetail(
         }).children(
           group.archived
             ? m(msg("Unarchive"))
-            : m(msg("Archive", { $context: "verb, archives a project" })),
+            : m(msg({ context: "verb, archives a project" })`Archive`),
         ),
       }),
     ],
@@ -156,7 +156,7 @@ export function ProjectDetail(
         badge: layers("defaultModelSelection"),
         reset: overrides.some((entry) => entry?.defaultModelSelection != null)
           ? Settings.ResetButton(h, {
-              label: m(msg("Reset {title} to default", { title: m(msg("Model")) })),
+              label: m(msg`Reset ${{ title: m(msg("Model")) }} to default`),
               resolve: m,
               onPress: ProjectsSettingsMessage.PressedResetModel(),
             })
@@ -175,10 +175,7 @@ export function ProjectDetail(
                   optionValues: traitValues(modelSelection),
                   showOptions: true,
                   optionsLabel: m(
-                    msg("{model} {option}", {
-                      model: m(msg("Project model")),
-                      option: m(msg("Options", { $context: "heading for model options" })),
-                    }),
+                    msg`${{ model: m(msg("Project model")) }} ${{ option: m(msg({ context: "heading for model options" })`Options`) }}`,
                   ),
                 },
                 onEmit: {
@@ -196,7 +193,7 @@ export function ProjectDetail(
         description: m(msg("Where new threads in this project start.")),
         reset: overrides.some((entry) => entry?.defaultThreadEnvMode != null)
           ? Settings.ResetButton(h, {
-              label: m(msg("Reset {title} to default", { title: m(msg("Workspace")) })),
+              label: m(msg`Reset ${{ title: m(msg("Workspace")) }} to default`),
               resolve: m,
               onPress: ProjectsSettingsMessage.PressedResetWorkspace(),
             })
@@ -243,19 +240,18 @@ export function ProjectDetail(
     return SettingsSelect(h, {
       key: `grouping-${member.physicalProjectKey}`,
       label: m(
-        msg("Grouping rule for {path} on {environment}", {
-          path: member.workspaceRoot,
+        msg`Grouping rule for ${{ path: member.workspaceRoot }} on ${{
           environment: member.environmentLabel
             ? `${member.environmentLabel} (${member.environmentId})`
             : member.environmentId,
-        }),
+        }}`,
       ),
       value: selection,
       width: "w-full",
       options: [
         {
           value: "inherit",
-          label: m(msg("Default ({mode})", { mode: m(labels[model.grouping.mode]) })),
+          label: m(msg`Default (${{ mode: m(labels[model.grouping.mode]) }})`),
           menuLabel: m(msg("Use global default")),
         },
         { value: "repository", label: m(labels.repository) },
@@ -280,8 +276,8 @@ export function ProjectDetail(
             size: "sm",
             onPress: ProjectsSettingsMessage.PressedRemoveMembers({ memberIds: [member.id] }),
           })
-            .attr("aria-label", m(msg("Remove checkout {path}", { path: member.workspaceRoot })))
-            .children(m(msg("Remove", { $context: "verb, removes a checkout" })))
+            .attr("aria-label", m(msg`Remove checkout ${{ path: member.workspaceRoot }}`))
+            .children(m(msg({ context: "verb, removes a checkout" })`Remove`))
         : null,
     );
   const environments = Array.from(new Set(members.map((member) => member.environmentId)));
@@ -355,10 +351,7 @@ export function ProjectDetail(
           : m(msg("Remove project")),
         description: hasMultipleCheckouts
           ? m(
-              msg(
-                "{count, plural, other {Deletes all {count} checkout entries and their threads on every machine. Files on disk are not touched.}}",
-                { count: members.length },
-              ),
+              msg`${plural({ count: members.length }, { other: part`Deletes all ${{ count: members.length }} checkout entries and their threads on every machine. Files on disk are not touched.` })}`,
             )
           : m(msg("Deletes the project entry and its threads. Files on disk are not touched.")),
         control: Button(h, {

@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -44,7 +44,7 @@ type Msg = typeof DesktopNetworkAccessRowsMessage.Type;
 const isTailscaleHttps = (endpoint: AdvertisedEndpoint) =>
   endpoint.id.startsWith("tailscale-magicdns:");
 
-const errorText = (error: DesktopHost.DesktopHostError, m: MFunctionType, fallback: string) =>
+const errorText = (error: DesktopHost.DesktopHostError, m: M, fallback: string) =>
   (error._tag === "DesktopHostCallError" ? thrownErrorMessage(error.cause, m) : null) ?? fallback;
 
 const loadAccess = Effect.gen(function* () {
@@ -168,7 +168,7 @@ class ChangeNetworkAccess extends Command.Service<ChangeNetworkAccess>()(
   );
 }
 
-function networkDescription(access: NetworkAccess | null, m: MFunctionType): string {
+function networkDescription(access: NetworkAccess | null, m: M): string {
   if (access === null) return m(msg("Loading…"));
   const { exposure, endpoints } = access;
   if (exposure.mode !== "network-accessible") return m(msg("Limited to this machine."));
@@ -183,14 +183,10 @@ function networkDescription(access: NetworkAccess | null, m: MFunctionType): str
         entry.status !== "unavailable" &&
         entry.reachability !== "loopback",
     );
-  if (endpoint !== undefined) return m(msg("Reachable at {url}", { url: endpoint.httpBaseUrl }));
-  if (exposure.endpointUrl) return m(msg("Reachable at {url}", { url: exposure.endpointUrl }));
+  if (endpoint !== undefined) return m(msg`Reachable at ${{ url: endpoint.httpBaseUrl }}`);
+  if (exposure.endpointUrl) return m(msg`Reachable at ${{ url: exposure.endpointUrl }}`);
   return exposure.advertisedHost
-    ? m(
-        msg("Exposed on all interfaces. Pairing links use {host}.", {
-          host: exposure.advertisedHost,
-        }),
-      )
+    ? m(msg`Exposed on all interfaces. Pairing links use ${{ host: exposure.advertisedHost }}.`)
     : m(msg("Exposed on all interfaces."));
 }
 

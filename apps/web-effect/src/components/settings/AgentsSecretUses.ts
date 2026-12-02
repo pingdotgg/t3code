@@ -14,7 +14,7 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 export interface AgentsSecretUse {
   readonly id: string;
@@ -46,7 +46,7 @@ function fieldLabel(schema: SettingsSchema, field: string): string {
 export function secretProviderUses(
   settings: ServerSettings,
   providerId: SecretProviderId,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ReadonlyArray<AgentsSecretUse> {
   const uses = (
     schema: SettingsSchema,
@@ -118,9 +118,7 @@ export function secretProviderUses(
         ? [
             {
               id: `voice:${provider}`,
-              label: resolve(
-                msg("Voice · {provider}", { provider: CLOUD_SPEECH_LABELS[provider] }),
-              ),
+              label: resolve(msg`Voice · ${{ provider: CLOUD_SPEECH_LABELS[provider] }}`),
             },
           ]
         : [];

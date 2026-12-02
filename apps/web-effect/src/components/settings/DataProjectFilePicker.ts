@@ -4,7 +4,7 @@ import { Html } from "@effect/ui/html";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 import { ArrowDown, ArrowUp, FileImage, Search } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
@@ -92,12 +92,7 @@ class PickExternalProjectFavicon extends Command.Service<PickExternalProjectFavi
 
 const fileName = (path: string) => path.split("/").findLast(Boolean) ?? path;
 
-function emptyMessage(
-  query: string,
-  error: string | null,
-  pending: boolean,
-  m: MFunctionType,
-): string {
+function emptyMessage(query: string, error: string | null, pending: boolean, m: Messages): string {
   if (error !== null) return error;
   if (pending) {
     return query.trim() ? m(msg("Searching project files…")) : m(msg("Indexing project files…"));
@@ -326,13 +321,7 @@ export const DataProjectFilePicker = Html.component({
                         .class(
                           "shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default disabled:opacity-64",
                         )
-                        .children(
-                          m(
-                            msg("Open in {fileManager}", {
-                              fileManager: localFileManagerName(m),
-                            }),
-                          ),
-                        )
+                        .children(m(msg`Open in ${{ fileManager: localFileManagerName(m) }}`))
                     : null,
                 ),
             ],

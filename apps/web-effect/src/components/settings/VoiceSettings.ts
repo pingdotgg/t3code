@@ -1,8 +1,9 @@
 import { Command, Component, Mount, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { msg } from "gt-i18n";
+import type { Marked } from "@t3tools/client-runtime/errors";
 import { appleSpeechBridge } from "../desktop/speech/appleSpeech.ts";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import { cloudSpeechLanguages, effectiveSpeechLanguage } from "@t3tools/shared/speech";
 import { cloudSpeechDisclosure } from "@t3tools/shared/speechCopy";
 import {
@@ -297,7 +298,7 @@ const CloudVoiceDialog = Html.component({
       const state = cloudDialogState(h.props, model);
       const { routed, saved } = state;
       const askAdmin = h.p.children(
-        m(msg("Ask an administrator on {environment} to add an API key.", { environment })),
+        m(msg`Ask an administrator on ${{ environment }} to add an API key.`),
       );
       const keyInput = Input(h, {
         value: model.draft,
@@ -310,7 +311,7 @@ const CloudVoiceDialog = Html.component({
         .attr("autocomplete", "off")
         .attr("spellcheck", "false")
         .attr("maxlength", "4096")
-        .attr("aria-label", m(msg("{company} API key", { company })))
+        .attr("aria-label", m(msg`${{ company }} API key`))
         .attr(
           "placeholder",
           saved === true
@@ -326,19 +327,17 @@ const CloudVoiceDialog = Html.component({
           .children(routed && saved ? m(msg("Replace API key")) : m(msg("API key"))),
         // apps/web's autoFocus: the field mounts once the saved-key check answers.
         routed ? keyInput : keyInput.onMount(FocusKeyField({})),
-        h.p.class("text-sm text-muted-foreground").children(
-          model.draft.trim() && state.credential === undefined
-            ? m(msg("Enter an API key, not a URL or secret reference."))
-            : active && !routed
-              ? m(msg("Updating the key keeps dictation enabled."))
-              : routed && saved
-                ? m(msg("Leave blank to keep the saved key."))
-                : m(
-                    msg("Anyone with dictation access to {environment} can bill this key.", {
-                      environment,
-                    }),
-                  ),
-        ),
+        h.p
+          .class("text-sm text-muted-foreground")
+          .children(
+            model.draft.trim() && state.credential === undefined
+              ? m(msg("Enter an API key, not a URL or secret reference."))
+              : active && !routed
+                ? m(msg("Updating the key keeps dictation enabled."))
+                : routed && saved
+                  ? m(msg("Leave blank to keep the saved key."))
+                  : m(msg`Anyone with dictation access to ${{ environment }} can bill this key.`),
+          ),
       ];
       const query = model.modelQuery.trim().toLowerCase();
       const picked = model.models?.find((entry) => entry.id === model.model);
@@ -423,10 +422,7 @@ const CloudVoiceDialog = Html.component({
                     .class("text-sm text-destructive")
                     .children(
                       m(
-                        msg(
-                          "OpenRouter no longer lists {current}. Dictation stays off until you choose another model.",
-                          { current: h.props.currentModel ?? "" },
-                        ),
+                        msg`OpenRouter no longer lists ${{ current: h.props.currentModel ?? "" }}. Dictation stays off until you choose another model.`,
                       ),
                     )
                 : picked
@@ -441,9 +437,7 @@ const CloudVoiceDialog = Html.component({
               onPress: CloudVoiceDialogMessage.PressedRetryCloudKeys(),
             }).children(m(msg("Retry loading API key")))
           : routed && model.keys !== null && saved === undefined
-            ? h.p.children(
-                m(msg("Update {environment} to use OpenRouter dictation.", { environment })),
-              )
+            ? h.p.children(m(msg`Update ${{ environment }} to use OpenRouter dictation.`))
             : saved === undefined
               ? h.p.attr("role", "status").children(m(msg("Checking for an API key…")))
               : routed
@@ -461,10 +455,7 @@ const CloudVoiceDialog = Html.component({
                               .class("text-sm text-muted-foreground")
                               .children(
                                 m(
-                                  msg(
-                                    "Uses the API key saved on {environment}. This choice applies only to this device.",
-                                    { environment },
-                                  ),
+                                  msg`Uses the API key saved on ${{ environment }}. This choice applies only to this device.`,
                                 ),
                               ),
                     )
@@ -494,7 +485,7 @@ const CloudVoiceDialog = Html.component({
                 size: "sm",
                 disabled: model.busy || !state.canSubmit,
                 onPress: CloudVoiceDialogMessage.PressedSubmitCloud(),
-              }).children(active ? m(msg("Save", { $context: "verb" })) : m(msg("Save and enable")))
+              }).children(active ? m(msg({ context: "verb" })`Save`) : m(msg("Save and enable")))
             : null
           : state.editingKey
             ? Button(h, {
@@ -507,7 +498,7 @@ const CloudVoiceDialog = Html.component({
                   size: "sm",
                   disabled: model.busy,
                   onPress: CloudVoiceDialogMessage.PressedUseSavedKey(),
-                }).children(m(msg("Use {name}", { name })))
+                }).children(m(msg`Use ${{ name }}`))
               : null;
       return Dialog.Root(h, {
         key: "voice-cloud-dialog",
@@ -522,27 +513,21 @@ const CloudVoiceDialog = Html.component({
               Dialog.Header(h).children(
                 Dialog.Title(h, dialog).children(
                   model.remove
-                    ? m(msg("Remove the {company} key?", { company }))
+                    ? m(msg`Remove the ${{ company }} key?`)
                     : active
                       ? routed
                         ? m(msg("Manage OpenRouter dictation"))
-                        : m(msg("Manage {company} key", { company }))
-                      : m(msg("Use {name} for dictation?", { name })),
+                        : m(msg`Manage ${{ company }} key`)
+                      : m(msg`Use ${{ name }} for dictation?`),
                 ),
                 Dialog.Description(h, dialog).children(
                   model.remove
                     ? m(
-                        msg(
-                          "Everyone using {name} for dictation on {environment} will lose access.",
-                          { name, environment },
-                        ),
+                        msg`Everyone using ${{ name }} for dictation on ${{ environment }} will lose access.`,
                       )
                     : active && !routed
                       ? m(
-                          msg(
-                            "Anyone with dictation access to {environment} can use this API key.",
-                            { environment },
-                          ),
+                          msg`Anyone with dictation access to ${{ environment }} can use this API key.`,
                         )
                       : cloudSpeechDisclosure(provider, environment, m),
                 ),
@@ -723,10 +708,7 @@ const CleanupModelControl = Html.component({
                     : [],
                   showOptions: true,
                   optionsLabel: m(
-                    msg("{model} {option}", {
-                      model: m(msg("Cleanup model")),
-                      option: m(msg("Options", { $context: "heading for model options" })),
-                    }),
+                    msg`${{ model: m(msg("Cleanup model")) }} ${{ option: m(msg({ context: "heading for model options" })`Options`) }}`,
                   ),
                 },
                 onEmit: {
@@ -782,17 +764,17 @@ function cloudDialogState(props: typeof CloudVoiceDialogProps.Type, model: Cloud
 // Port of apps/web/src/components/settings/VoiceSettingsPanel.tsx for what a browser can set:
 // microphone order, dictation shortcut, where audio goes, filtering, the dictionary and cleanup.
 
-const SHORTCUT_MODES: Record<VoiceShortcutMode, { label: string; hint: string }> = {
+const SHORTCUT_MODES: Record<VoiceShortcutMode, { label: Marked; hint: string }> = {
   auto: {
-    label: msg("Auto", { $context: "dictation shortcut mode" }),
+    label: msg({ context: "dictation shortcut mode" })`Auto`,
     hint: msg("Tap to toggle, hold to talk"),
   },
   hold: {
-    label: msg("Hold", { $context: "dictation shortcut mode: record while the key is held" }),
+    label: msg({ context: "dictation shortcut mode: record while the key is held" })`Hold`,
     hint: msg("Record while held"),
   },
   toggle: {
-    label: msg("Toggle", { $context: "dictation shortcut mode: tap to start and stop" }),
+    label: msg({ context: "dictation shortcut mode: tap to start and stop" })`Toggle`,
     hint: msg("Tap to start, tap to stop"),
   },
 };
@@ -880,7 +862,7 @@ const MICROPHONE_DRAG_TYPE = "application/x-t3code-microphone";
 
 function MicrophoneList(
   h: CoreFormH,
-  m: MFunctionType,
+  m: M,
   order: ReadonlyArray<VoiceMicrophoneEntry>,
   devices: ReadonlyArray<CoreMicrophone>,
 ) {
@@ -949,7 +931,7 @@ function MicrophoneList(
                 disabled: index === 0,
                 onPress: move(-1),
               })
-                .attr("aria-label", m(msg("Move {name} up", { name })))
+                .attr("aria-label", m(msg`Move ${{ name }} up`))
                 .children(LucideIcon(h, ArrowUp)),
               Button(h, {
                 variant: "ghost-muted",
@@ -957,7 +939,7 @@ function MicrophoneList(
                 disabled: index === order.length - 1,
                 onPress: move(1),
               })
-                .attr("aria-label", m(msg("Move {name} down", { name })))
+                .attr("aria-label", m(msg`Move ${{ name }} down`))
                 .children(LucideIcon(h, ArrowDown)),
               entry.kind === "device"
                 ? Button(h, {
@@ -969,7 +951,7 @@ function MicrophoneList(
                       ),
                     }),
                   })
-                    .attr("aria-label", m(msg("Forget {name}", { name })))
+                    .attr("aria-label", m(msg`Forget ${{ name }}`))
                     .children(LucideIcon(h, X))
                 : h.span.attr("aria-hidden", "true").class("size-7 sm:size-6"),
             ),
@@ -1008,7 +990,7 @@ function ProjectDictionaryRow(h: CoreFormH, context: CoreFormContext, server: Co
     title: projectScoped ? m(msg("Project dictionary")) : m(msg("Shared dictionary")),
     badge: InheritanceBadge(h, m, props, server.settings, "speechProjectCustomWords"),
     description: projectScoped
-      ? m(msg("Used by everyone who dictates in {label}.", { label: label ?? "" }))
+      ? m(msg`Used by everyone who dictates in ${{ label: label ?? "" }}.`)
       : m(msg("Used by everyone who dictates on this environment.")),
     children: [
       h.div.class("mt-3 pb-2").children(
@@ -1029,7 +1011,7 @@ const normalizeTerm = (value: string) => value.replace(/\s+/g, " ").trim().norma
 /** apps/web's DictionaryEditor: comma-separated words in, chips out, each with its own aliases. */
 function DictionaryEditor(
   h: CoreFormH,
-  m: MFunctionType,
+  m: M,
   model: CoreFormContext["model"],
   options: {
     readonly draftId: string;
@@ -1100,7 +1082,7 @@ function DictionaryEditor(
           .attr("maxlength", "5100")
           .attr("disabled", disabled ? "" : undefined)
           .attr("placeholder", m(msg("Add words, separated by commas")))
-          .attr("aria-label", m(msg("Add a word or phrase to the {label}", { label })))
+          .attr("aria-label", m(msg`Add a word or phrase to the ${{ label }}`))
           .class("field-sizing-content max-h-64 min-h-0 max-sm:min-h-0")
           .value(termDraft)
           .on("input", ({ value }) => CoreFormMessage.UpdatedDraft({ id: draftId, value }))
@@ -1141,7 +1123,7 @@ function DictionaryEditor(
                         .attr("type", "text")
                         .attr("autofocus", "")
                         .attr("maxlength", "50")
-                        .attr("aria-label", m(msg("Alias for {term}", { term })))
+                        .attr("aria-label", m(msg`Alias for ${{ term }}`))
                         .attr("placeholder", m(msg("Misspelling")))
                         .class(inputClass(), "ms-auto w-32")
                         .value(aliasValue)
@@ -1161,7 +1143,7 @@ function DictionaryEditor(
                         disabled: disabled || aliases.length >= 8,
                         onPress: CoreFormMessage.UpdatedDraft({ id: aliasTermId, value: term }),
                       })
-                        .attr("aria-label", m(msg("Add an alias for {term}", { term })))
+                        .attr("aria-label", m(msg`Add an alias for ${{ term }}`))
                         .class("ms-auto")
                         .children(m(msg("Alias"))),
                   Button(h, {
@@ -1173,7 +1155,7 @@ function DictionaryEditor(
                       ...options.change(words.filter((entry) => entry.term !== term)),
                     }),
                   })
-                    .attr("aria-label", m(msg("Remove {term}", { term })))
+                    .attr("aria-label", m(msg`Remove ${{ term }}`))
                     .children(Icons.x(h, 16)),
                 ),
             ),
@@ -1205,7 +1187,7 @@ function formatBytes(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / 1_000_000))} MB`;
 }
 
-function SpeechModelRow(h: CoreFormH, m: MFunctionType, model: CoreSpeechModel, busy: boolean) {
+function SpeechModelRow(h: CoreFormH, m: M, model: CoreSpeechModel, busy: boolean) {
   const action =
     model.state === "installed"
       ? model.active
@@ -1218,7 +1200,7 @@ function SpeechModelRow(h: CoreFormH, m: MFunctionType, model: CoreSpeechModel, 
               action: { _tag: "Select", modelId: model.id },
             }),
           })
-            .attr("aria-label", m(msg("Use {name}", { name: model.name })))
+            .attr("aria-label", m(msg`Use ${{ name: model.name }}`))
             .children(m(msg("Use")))
       : model.state === "downloadable"
         ? Button(h, {
@@ -1229,7 +1211,7 @@ function SpeechModelRow(h: CoreFormH, m: MFunctionType, model: CoreSpeechModel, 
               action: { _tag: "Download", modelId: model.id },
             }),
           })
-            .attr("aria-label", m(msg("Download {name}", { name: model.name })))
+            .attr("aria-label", m(msg`Download ${{ name: model.name }}`))
             .children(m(msg("Download")))
         : Button(h, {
             variant: "outline",
@@ -1238,7 +1220,7 @@ function SpeechModelRow(h: CoreFormH, m: MFunctionType, model: CoreSpeechModel, 
               action: { _tag: "Cancel", modelId: model.id },
             }),
           })
-            .attr("aria-label", m(msg("Cancel downloading {name}", { name: model.name })))
+            .attr("aria-label", m(msg`Cancel downloading ${{ name: model.name }}`))
             .children(m(msg("Cancel")));
   return h.li
     .key(model.id)
@@ -1285,7 +1267,7 @@ function SpeechModelRow(h: CoreFormH, m: MFunctionType, model: CoreSpeechModel, 
                 action: { _tag: "Remove", modelId: model.id },
               }),
             })
-              .attr("aria-label", m(msg("Remove {name}", { name: model.name })))
+              .attr("aria-label", m(msg`Remove ${{ name: model.name }}`))
               .children(Icons.trash(h, 12))
           : null,
       ),
@@ -1295,7 +1277,7 @@ function SpeechModelRow(h: CoreFormH, m: MFunctionType, model: CoreSpeechModel, 
 /** The language picker, for an environment model or a cloud provider's language list. */
 function LanguageRow(
   h: CoreFormH,
-  m: MFunctionType,
+  m: M,
   client: ClientSettings,
   options: {
     readonly languages: ReadonlyArray<string>;
@@ -1309,18 +1291,18 @@ function LanguageRow(
   const effective = resolved === "auto" ? m(msg("Auto-detect")) : languageName(resolved);
   const unavailable =
     preference !== "auto" && preference !== resolved
-      ? m(msg("{language} unavailable", { language: languageName(preference) }))
+      ? m(msg`${{ language: languageName(preference) }} unavailable`)
       : null;
   const preferenceLabel = unavailable
-    ? m(msg("{language} ({unavailable})", { language: effective, unavailable }))
+    ? m(msg`${{ language: effective }} (${{ unavailable }})`)
     : preference === "auto" && resolved !== "auto"
-      ? m(msg("Auto ({language})", { language: effective }))
+      ? m(msg`Auto (${{ language: effective }})`)
       : effective;
   const languageOptions = [
     {
       value: "auto",
       label: preference === "auto" ? preferenceLabel : m(msg("Auto-detect")),
-      menuLabel: m(msg("Auto", { $context: "automatic language detection" })),
+      menuLabel: m(msg({ context: "automatic language detection" })`Auto`),
     },
     ...(unavailable === null
       ? []
@@ -1370,8 +1352,8 @@ function SpeechRows(h: CoreFormH, context: CoreFormContext, catalog: CoreSpeechC
       languages: status.languages,
       supportsLanguageDetection: status.supportsLanguageDetection,
       description: status.supportsLanguageDetection
-        ? m(msg("{model} detects the language automatically.", { model: status.model }))
-        : m(msg("{model} uses one fixed language.", { model: status.model })),
+        ? m(msg`${{ model: status.model }} detects the language automatically.`)
+        : m(msg`${{ model: status.model }} uses one fixed language.`),
     }),
     status.supportsTranslation
       ? SettingsRow(h, {
@@ -1492,13 +1474,10 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
       ? CloudSpeechProvider.literals.map((provider) => ({
           value: `cloud:${provider}`,
           label: m(
-            msg("{name} via {environment}", {
-              name: CLOUD_SPEECH_LABELS[provider],
-              environment: environmentLabel,
-            }),
+            msg`${{ name: CLOUD_SPEECH_LABELS[provider] }} via ${{ environment: environmentLabel }}`,
           ),
           menuLabel: CLOUD_SPEECH_LABELS[provider],
-          group: m(msg("Cloud via {environment}", { environment: environmentLabel })),
+          group: m(msg`Cloud via ${{ environment: environmentLabel }}`),
         }))
       : [];
   const destinationOptions = [
@@ -1604,9 +1583,7 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
           title: m(msg("Transcribe with")),
           description: unsupported
             ? m(
-                msg("{label} can’t transcribe audio locally. Choose another destination.", {
-                  label: environmentLabel,
-                }),
+                msg`${{ label: environmentLabel }} can’t transcribe audio locally. Choose another destination.`,
               )
             : destinationValue === "other"
               ? m(msg("Chosen in the T3 Code app. Pick Off or an environment to change it here."))

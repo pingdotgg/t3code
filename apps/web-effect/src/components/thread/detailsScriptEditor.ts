@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Struct from "effect/Struct";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -311,13 +311,7 @@ const optionRow = (
     }),
   );
 
-function form(
-  h: H,
-  m: MFunctionType,
-  draft: ScriptDraft,
-  iconPickerOpen: boolean,
-  error: string | null,
-) {
+function form(h: H, m: M, draft: ScriptDraft, iconPickerOpen: boolean, error: string | null) {
   const iconPicker = Popover.Root(h, {
     key: "script-icon",
     props: { open: iconPickerOpen, side: "bottom", align: "start" },
@@ -360,7 +354,7 @@ function form(
         Input(h, { value: draft.name, onUpdate: text("name") })
           .attr("id", "details-script-name")
           .attr("autofocus", "")
-          .attr("placeholder", m(msg("Test", { $context: "example action name" }))),
+          .attr("placeholder", m(msg({ context: "example action name" })`Test`)),
       ),
     ),
     h.div.class("space-y-1.5").children(

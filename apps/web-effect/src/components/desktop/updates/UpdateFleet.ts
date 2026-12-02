@@ -26,7 +26,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { isElectron } from "../../../lib/desktop.ts";
 import * as Environments from "../../../services/Environments.ts";
@@ -59,16 +59,13 @@ export class UpdateFleet extends Context.Service<
     /** Every registered environment, primary first, with its config and update state. */
     readonly machines: Stream.Stream<ReadonlyArray<FleetMachine>>;
     /** Updates one server and waits until it is back on the target; never fails. */
-    readonly updateServer: (
-      target: ServerUpdateTarget,
-      m: MFunctionType,
-    ) => Effect.Effect<ServerUpdateOutcome>;
+    readonly updateServer: (target: ServerUpdateTarget, m: M) => Effect.Effect<ServerUpdateOutcome>;
     /** Asks a server to download its update ahead of the restart; failures are ignored. */
     readonly stageServer: (target: ServerUpdateTarget) => Effect.Effect<void>;
     readonly updateProvider: (
       machine: { readonly environmentId: EnvironmentId; readonly label: string },
       candidate: ProviderUpdateCandidate,
-      m: MFunctionType,
+      m: M,
     ) => Effect.Effect<ProviderUpdateOutcome>;
     /** Drops each manageable machine's cached latest provider versions, so new updates show. */
     readonly refreshProviders: Effect.Effect<void>;
@@ -217,7 +214,7 @@ const make = Effect.gen(function* () {
     );
 
   const updateServer = Effect.fn("UpdateFleet.updateServer")(
-    function* (target: ServerUpdateTarget, m: MFunctionType) {
+    function* (target: ServerUpdateTarget, m: M) {
       const id = target.environmentId;
       const context = yield* Effect.context<never>();
       if (pending.has(id)) return { status: "skipped" } as const;

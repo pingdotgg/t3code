@@ -3,7 +3,7 @@ import type { Html } from "@effect/ui/html";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { isWorkspaceFontPreviewPath } from "@t3tools/shared/filePreview";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -24,7 +24,7 @@ export const renderedKindOf = (path: string, markdown: boolean): RenderedKind | 
 export const isFontPath = (path: string) => isWorkspaceFontPreviewPath(path.toLowerCase());
 
 /** apps/web's preview-mode toggle labels. */
-export const renderedToggleLabel = (m: MFunctionType, kind: RenderedKind, rendered: boolean) =>
+export const renderedToggleLabel = (m: Messages, kind: RenderedKind, rendered: boolean) =>
   kind === "table"
     ? rendered
       ? m(msg("Show source"))
@@ -53,7 +53,7 @@ const parseTable = (path: string, text: string) => {
 };
 
 /** A CSV or TSV file as a table: its first row as the header, as apps/web's table preview. */
-export function DelimitedTable<M>(h: Html.H<M>, m: MFunctionType, path: string, text: string) {
+export function DelimitedTable<M>(h: Html.H<M>, m: Messages, path: string, text: string) {
   const { rows, truncated } = parseTable(path, text);
   const [head = [], ...body] = rows;
   const columns = Math.max(head.length, ...body.map((row) => row.length));
@@ -96,14 +96,13 @@ export function DelimitedTable<M>(h: Html.H<M>, m: MFunctionType, path: string, 
         ),
       ),
       truncated
-        ? h.p.class("px-3 py-2 text-xs text-muted-foreground").children(
-            m(
-              msg("Showing the first {rows} rows and {columns} columns.", {
-                rows: TABLE_LIMITS.maxRows,
-                columns: TABLE_LIMITS.maxColumns,
-              }),
-            ),
-          )
+        ? h.p
+            .class("px-3 py-2 text-xs text-muted-foreground")
+            .children(
+              m(
+                msg`Showing the first ${{ rows: TABLE_LIMITS.maxRows }} rows and ${{ columns: TABLE_LIMITS.maxColumns }} columns.`,
+              ),
+            )
         : null,
     );
 }
@@ -194,11 +193,7 @@ function readNotebook(text: string): ReadonlyArray<NotebookCell> | null {
  * A notebook's cells in order: Markdown and code as their source, then each code cell's text
  * and image outputs. A saved notebook never loads URLs or runs its HTML outputs here.
  */
-export function NotebookView<M>(
-  h: Html.H<M>,
-  m: MFunctionType,
-  cells: ReadonlyArray<NotebookCell>,
-) {
+export function NotebookView<M>(h: Html.H<M>, m: Messages, cells: ReadonlyArray<NotebookCell>) {
   return h.div
     .attr("aria-label", m(msg("Notebook preview")))
     .class("flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto bg-background p-4")
@@ -266,7 +261,7 @@ const MountFontFace = Mount.make(
 );
 
 /** apps/web's font specimen: the alphabet and a sample line at several sizes. */
-export function FontSpecimen<M>(h: Html.H<M>, m: MFunctionType, url: string) {
+export function FontSpecimen<M>(h: Html.H<M>, m: Messages, url: string) {
   const family = fontFamilyFor(url);
   const sample = m(msg("The quick brown fox jumps over the lazy dog."));
   return h.div

@@ -10,7 +10,8 @@ import {
 } from "@t3tools/contracts";
 import { isLoopbackHost } from "@t3tools/shared/preview";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { Marked } from "@t3tools/client-runtime/errors";
+import type { M } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -25,14 +26,14 @@ const UNSAFE_REDIRECT = msg("The environment returned an address this page will 
 
 export const ACCESS_CONFIG: Record<
   AuthMcpClientAccess,
-  { readonly label: string; readonly description: string }
+  { readonly label: Marked; readonly description: string }
 > = {
   "read-only": {
     label: msg("Read only"),
     description: msg("Read projects and threads. Cannot start, message or change anything."),
   },
   "approval-required": {
-    label: msg("Supervised", { $context: "permission mode, agent asks before acting" }),
+    label: msg({ context: "permission mode, agent asks before acting" })`Supervised`,
     description: msg("Ask before commands and file changes."),
   },
   "auto-accept-edits": {
@@ -40,7 +41,7 @@ export const ACCESS_CONFIG: Record<
     description: msg("Auto-approve edits, ask before other actions."),
   },
   auto: {
-    label: msg("Auto", { $context: "permission mode, provider approves routine actions" }),
+    label: msg({ context: "permission mode, provider approves routine actions" })`Auto`,
     description: msg("Supported providers approve routine actions; others still ask."),
   },
   "full-access": {
@@ -223,7 +224,7 @@ class ArmApprove extends Command.Service<ArmApprove>()("auth/ArmApprove", {
 const ceilingReason = (
   details: AuthMcpApprovalDetails,
   access: AuthMcpClientAccess,
-  resolve: MFunctionType,
+  resolve: M,
 ) => {
   const ceiling = details.runtimeModeCeiling;
   return ceiling === undefined ||
@@ -322,37 +323,33 @@ export const ConnectAgentView = Html.component({
       return StandalonePage(h, [
         StandalonePageHeader(h, {
           context,
-          title: m(msg("Connect {app}", { app: details.clientName })),
+          title: m(msg`Connect ${{ app: details.clientName }}`),
           description: m(
-            msg("This agent wants to use the threads in every project on {environmentHost}.", {
-              environmentHost: details.environmentHost,
-            }),
+            msg`This agent wants to use the threads in every project on ${{ environmentHost: details.environmentHost }}.`,
           ),
         }),
-        h.dl.class("mt-4 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm").children(
-          h.dt
-            .class("text-muted-foreground")
-            .children(m(msg("App", { $context: "the app requesting access" }))),
-          h.dd
-            .class("min-w-0 break-words")
-            .children(
-              m(msg("{clientName} · name set by the app", { clientName: details.clientName })),
-            ),
-          h.dt.class("text-muted-foreground").children(m(msg("Access goes to"))),
-          h.dd.class("min-w-0 font-medium break-words").children(
-            toThisComputer
-              ? m(
-                  msg("{redirectHost} on the computer that opened this page", {
-                    redirectHost: details.redirectHost,
-                  }),
-                )
-              : m(
-                  msg("{redirectHost} · whoever runs it gets this access", {
-                    redirectHost: details.redirectHost,
-                  }),
-                ),
+        h.dl
+          .class("mt-4 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm")
+          .children(
+            h.dt
+              .class("text-muted-foreground")
+              .children(m(msg({ context: "the app requesting access" })`App`)),
+            h.dd
+              .class("min-w-0 break-words")
+              .children(m(msg`${{ clientName: details.clientName }} · name set by the app`)),
+            h.dt.class("text-muted-foreground").children(m(msg("Access goes to"))),
+            h.dd
+              .class("min-w-0 font-medium break-words")
+              .children(
+                toThisComputer
+                  ? m(
+                      msg`${{ redirectHost: details.redirectHost }} on the computer that opened this page`,
+                    )
+                  : m(
+                      msg`${{ redirectHost: details.redirectHost }} · whoever runs it gets this access`,
+                    ),
+              ),
           ),
-        ),
         h.p
           .class("mt-2 text-xs text-muted-foreground")
           .children(m(msg("Only approve a sign-in you just started."))),
@@ -381,10 +378,7 @@ export const ConnectAgentView = Html.component({
                 .class("text-xs text-muted-foreground")
                 .children(
                   m(
-                    msg(
-                      "Get one from Use T3 Code in another app (MCP), Settings → Sharing & access, or {command} on this machine.",
-                      { command: "t3 auth pairing create" },
-                    ),
+                    msg`Get one from Use T3 Code in another app (MCP), Settings → Sharing & access, or ${{ command: "t3 auth pairing create" }} on this machine.`,
                   ),
                 ),
             ),
@@ -394,7 +388,7 @@ export const ConnectAgentView = Html.component({
                   .children(
                     h.span
                       .class("text-muted-foreground")
-                      .children(m(msg("Access", { $context: "access level" }))),
+                      .children(m(msg({ context: "access level" })`Access`)),
                     " ",
                     h.span.class("font-medium").children(m(ACCESS_CONFIG[codeAccess].label)),
                   )
@@ -468,7 +462,7 @@ export const ConnectAgentView = Html.component({
               }).children(
                 model.pending === "approve"
                   ? m(msg("Approving…"))
-                  : m(msg("Approve {level}", { level: m(ACCESS_CONFIG[approveLevel].label) })),
+                  : m(msg`Approve ${{ level: m(ACCESS_CONFIG[approveLevel].label) }}`),
               ),
               Button(h, {
                 variant: "outline",

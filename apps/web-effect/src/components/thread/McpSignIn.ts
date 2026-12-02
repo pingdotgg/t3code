@@ -146,7 +146,7 @@ export const McpSignIn = Html.component({
       const open = model.phase !== "idle";
       return h.span.class("contents").children(
         InlineButton(h, { onPress: McpSignInMessage.PressedSignIn() })
-          .attr("aria-label", m(msg("Sign in to {server}", { server })))
+          .attr("aria-label", m(msg`Sign in to ${{ server }}`))
           .class("shrink-0")
           .children(m(msg("Sign in"))),
         open &&
@@ -164,7 +164,7 @@ export const McpSignIn = Html.component({
                     })
                     .children(
                       Dialog.Header(h).children(
-                        Dialog.Title(h, dialog).children(m(msg("Sign in to {server}", { server }))),
+                        Dialog.Title(h, dialog).children(m(msg`Sign in to ${{ server }}`)),
                         Dialog.Description(h, dialog).children(
                           m(
                             msg(

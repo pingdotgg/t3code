@@ -2,8 +2,8 @@ import { Command, Component, Mount } from "@effect/ui";
 import type { View } from "@effect/ui";
 import type { Html } from "@effect/ui/html";
 import * as Effect from "effect/Effect";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, select } from "gt-i18n";
+import type { M as Messages } from "gt-i18n";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -135,7 +135,7 @@ export function FiltersMenu<M>(
     readonly onOpenSubmenu: (id: string) => M;
     readonly onCloseSubmenu: M;
     readonly onPick: (group: string, value: string) => M;
-    readonly m: MFunctionType;
+    readonly m: Messages;
   },
 ) {
   const m = input.m;
@@ -259,7 +259,7 @@ export function ChoiceMenu<M>(
     readonly onOpen: M;
     readonly onClose: M;
     readonly onPick: (value: string) => M;
-    readonly m: MFunctionType;
+    readonly m: Messages;
   },
 ) {
   const current = input.options.find((option) => option.value === input.value) ?? input.options[0];
@@ -285,7 +285,7 @@ export function ChoiceMenu<M>(
       h.div.class("contents").children(
         Tooltip.Trigger(h, {
           key: `${input.key}:tip`,
-          label: input.m(msg("{label}: {value}", { label: input.label, value })),
+          label: input.m(msg`${{ label: input.label }}: ${{ value }}`),
           disabled: input.iconOnly !== true,
           render: (trigger) =>
             Button(h, {
@@ -294,7 +294,7 @@ export function ChoiceMenu<M>(
               element: menu.trigger({ element: trigger(h.button) }),
             })
               .class("min-w-0")
-              .attr("aria-label", input.m(msg("{label}: {value}", { label: input.label, value })))
+              .attr("aria-label", input.m(msg`${{ label: input.label }}: ${{ value }}`))
               .children(
                 input.iconOnly === true
                   ? LucideIcon(h, current?.icon ?? input.triggerIcon ?? ListFilter, { size: 16 })
@@ -345,12 +345,12 @@ export function SavedViewsMenu<M>(
     readonly onPick: (id: string) => M;
     readonly onStartNaming: M;
     readonly onDelete: M;
-    readonly m: MFunctionType;
+    readonly m: Messages;
   },
 ) {
   const m = input.m;
   const active = input.views.find((view) => view.id === input.activeId);
-  const label = m(msg("Views", { $context: "saved filter views menu" }));
+  const label = m(msg({ context: "saved filter views menu" })`Views`);
   return Menu.Root(h, {
     key: input.key,
     props: {
@@ -418,7 +418,7 @@ export function SaveViewDialog<M>(
     readonly onUpdateName: (value: string) => M;
     readonly onSave: M;
     readonly onCancel: M;
-    readonly m: MFunctionType;
+    readonly m: Messages;
   },
 ) {
   const m = input.m;
@@ -433,9 +433,7 @@ export function SaveViewDialog<M>(
           Dialog.Header(h).children(
             Dialog.Title(h, dialog).children(
               m(
-                msg("{list, select, pullRequest {Save PR view} other {Save issue view}}", {
-                  list: input.list,
-                }),
+                msg`${select({ list: input.list }, { pullRequest: "Save PR view", other: "Save issue view" })}`,
               ),
             ),
             Dialog.Description(h, dialog).children(
@@ -562,7 +560,7 @@ export function PanelTabStrip<M>(
     readonly onClose: M;
     readonly onToggleMaximized: M;
     readonly onTogglePanel: M;
-    readonly m: MFunctionType;
+    readonly m: Messages;
   },
 ) {
   const m = input.m;
@@ -608,7 +606,7 @@ export function PanelToggle<M>(
     /** The hint while there is nothing to show, such as "Select a pull request first". */
     readonly unavailableLabel: string;
     readonly onToggle: M;
-    readonly m: MFunctionType;
+    readonly m: Messages;
   },
 ) {
   const label = input.m(msg("Toggle right panel"));
@@ -639,7 +637,7 @@ export function ListPanel<M, C extends View.Children<M>>(
     readonly width: number | null;
     readonly maximized: boolean;
     readonly onResize: (width: number) => M;
-    readonly m: MFunctionType;
+    readonly m: Messages;
     readonly children: C;
   },
 ) {

@@ -2,7 +2,7 @@
 import type { DeviceScreenSize } from "@t3tools/client-runtime/device/stream";
 import type { DevicePlatform, DeviceServiceState, DeviceSummary } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 export const deviceKey = (device: { readonly hostId: string; readonly id: string }) =>
   `${device.hostId}\u0000${device.id}`;
@@ -72,7 +72,7 @@ export function deviceDiagnostics(state: DeviceServiceState) {
 export function platformSetupStatus(
   state: DeviceServiceState,
   platform: DevicePlatform,
-  resolve: MFunctionType,
+  resolve: M,
 ) {
   const hasDevices = state.devices.some((device) => device.platform === platform);
   if (platform === "android" && !hasDevices && isAndroidDiscoveryUncertain(state)) {
@@ -96,7 +96,7 @@ export function platformSetupStatus(
       ready: false,
       message:
         availabilities[0]?.reason ??
-        resolve(msg("{platform} support was not detected.", { platform: platformName(platform) })),
+        resolve(msg`${{ platform: platformName(platform) }} support was not detected.`),
     };
   }
   const readyHosts = supportingHosts.filter(
@@ -113,9 +113,7 @@ export function platformSetupStatus(
       return {
         ready: false,
         message: resolve(
-          msg("No {platform} devices were listed because device discovery reported a problem.", {
-            platform: platformName(platform),
-          }),
+          msg`No ${{ platform: platformName(platform) }} devices were listed because device discovery reported a problem.`,
         ),
       };
     }
@@ -144,18 +142,14 @@ export function platformSetupStatus(
     message:
       remoteHost?.kind === "eas"
         ? platform === "ios"
-          ? resolve(
-              msg("{host} starts iOS Simulators in the cloud with Expo Simulators.", { host }),
-            )
-          : resolve(
-              msg("{host} starts Android emulators in the cloud with Expo Simulators.", { host }),
-            )
+          ? resolve(msg`${{ host }} starts iOS Simulators in the cloud with Expo Simulators.`)
+          : resolve(msg`${{ host }} starts Android emulators in the cloud with Expo Simulators.`)
         : platform === "ios"
           ? host
-            ? resolve(msg("Xcode and iOS Simulator are available on {host}.", { host }))
+            ? resolve(msg`Xcode and iOS Simulator are available on ${{ host }}.`)
             : resolve(msg("Xcode and iOS Simulator are available."))
           : host
-            ? resolve(msg("The Android SDK and Emulator are available on {host}.", { host }))
+            ? resolve(msg`The Android SDK and Emulator are available on ${{ host }}.`)
             : resolve(msg("The Android SDK is available.")),
   };
 }

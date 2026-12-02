@@ -6,7 +6,7 @@ import type { GhosttyColor, GhosttyTheme } from "@t3tools/terminal-ghostty/core"
 import { GhosttyTerminalSurface } from "@t3tools/terminal-ghostty/surface";
 import { Box } from "lucide";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -49,7 +49,7 @@ const PROMPT_PREVIEW_TEXT =
 const PROMPT_PREVIEW_PARTS = PROMPT_PREVIEW_TEXT.split(/(\$[\w-]+|\[[^\]]+\]\([^)]+\))/u);
 
 /** The prompt apps/web types into its preview composer, drawn with the same chips. */
-export const PromptFontPreview = <M>(h: Html.H<M>, m: MFunctionType) =>
+export const PromptFontPreview = <M>(h: Html.H<M>, m: Messages) =>
   h.div
     .key("prompt-preview")
     .class("mt-1 mb-2 rounded-lg border border-border bg-background px-3 py-2")
@@ -266,7 +266,7 @@ const DrawTerminalPreview = Mount.make(
 
 export const TerminalFontPreview = <M>(
   h: Html.H<M>,
-  m: MFunctionType,
+  m: Messages,
   options: { readonly family: string; readonly size: number; readonly theme: "dark" | "light" },
 ) =>
   h.div

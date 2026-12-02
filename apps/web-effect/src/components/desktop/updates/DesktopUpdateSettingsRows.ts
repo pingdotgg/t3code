@@ -9,8 +9,8 @@ import {
 import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part as gtPart } from "gt-i18n";
+import type { M } from "gt-i18n";
 import { TriangleAlert } from "lucide";
 
 import { I18n } from "../../../i18n/I18n.ts";
@@ -110,7 +110,7 @@ type RowsModel = {
 function TrackSwitchDialog(
   h: Html.H<typeof DesktopUpdateSettingsRowsMessage.Type>,
   model: RowsModel,
-  m: MFunctionType,
+  m: M,
   appVersion: string,
 ) {
   const switching = model.switching;
@@ -141,7 +141,7 @@ function TrackSwitchDialog(
     key: "track-switch",
     open: true,
     m,
-    title: m(msg("Switch to {label}?", { label })),
+    title: m(msg`Switch to ${{ label }}?`),
     version: release.version,
     providerCount: 0,
     rows: everything.rows,
@@ -155,7 +155,7 @@ function TrackSwitchDialog(
         ? [m(msg("If T3 Code does not reopen after it restarts, open it again."))]
         : []),
     ],
-    confirmLabel: busy ? m(msg("Checking…")) : m(msg("Switch to {label}", { label })),
+    confirmLabel: busy ? m(msg("Checking…")) : m(msg`Switch to ${{ label }}`),
     busy,
     disabledReason: switchesLocal && localBlocked !== null ? localBlocked : idle.disabledReason,
     onConfirm: DesktopUpdateSettingsRowsMessage.PressedConfirmSwitch(),
@@ -380,7 +380,7 @@ export const DesktopUpdateSettingsRows = Html.component({
                   CopyButton(h, {
                     key: "copy-version",
                     text: version,
-                    label: m(msg("Copy version {version}", { version })),
+                    label: m(msg`Copy version ${{ version }}`),
                     tooltip: m(msg("Copy version")),
                     variant: "ghost-muted",
                     size: "icon-micro",
@@ -419,16 +419,23 @@ export const DesktopUpdateSettingsRows = Html.component({
                 unswitchedMachines > 0
                   ? h.span.children(
                       m(
-                        msg(
-                          "{count, plural, one {{count} machine still runs {track}.} other {{count} machines still run {track}.}}",
+                        msg`${plural(
+                          { count: unswitchedMachines },
                           {
-                            count: unswitchedMachines,
-                            track: channelLabel(
-                              state.channel === "nightly" ? "latest" : "nightly",
-                              m,
-                            ),
+                            one: gtPart`${{ count: unswitchedMachines }} machine still runs ${{
+                              track: channelLabel(
+                                state.channel === "nightly" ? "latest" : "nightly",
+                                m,
+                              ),
+                            }}.`,
+                            other: gtPart`${{ count: unswitchedMachines }} machines still run ${{
+                              track: channelLabel(
+                                state.channel === "nightly" ? "latest" : "nightly",
+                                m,
+                              ),
+                            }}.`,
                           },
-                        ),
+                        )}`,
                       ),
                       " ",
                       Button(h, {

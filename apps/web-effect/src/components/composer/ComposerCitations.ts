@@ -3,7 +3,7 @@ import type { Html } from "@effect/ui/html";
 import { ASSISTANT_CITATION_MAX_COMMENT_LENGTH } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { Button, Popover } from "../../ui/index.ts";
 import { citationCommentAnchorId } from "./promptEditor/citationAnchor.ts";
@@ -30,7 +30,7 @@ const FocusCommentField = Mount.make("FocusCitationComment", { args: {} }, (node
   }),
 );
 
-const commentEditor = (h: H, m: MFunctionType, draft: string) => {
+const commentEditor = (h: H, m: M, draft: string) => {
   const tooLong = draft.length > ASSISTANT_CITATION_MAX_COMMENT_LENGTH;
   return h.div.attr("data-citation-comment-editor", "true").children(
     h.textarea
@@ -67,9 +67,7 @@ const commentEditor = (h: H, m: MFunctionType, draft: string) => {
         .class("pt-1 text-xs text-destructive")
         .children(
           m(
-            msg("Comments can contain up to {count} characters.", {
-              count: ASSISTANT_CITATION_MAX_COMMENT_LENGTH.toLocaleString(),
-            }),
+            msg`Comments can contain up to ${{ count: ASSISTANT_CITATION_MAX_COMMENT_LENGTH.toLocaleString() }} characters.`,
           ),
         ),
     h.div.class("mt-2 flex flex-wrap items-center justify-end gap-2").children(
@@ -93,7 +91,7 @@ const commentEditor = (h: H, m: MFunctionType, draft: string) => {
           .children(
             tooLong
               ? m(msg("Shorten comment"))
-              : m(msg("Save", { $context: "verb, saves the comment" })),
+              : m(msg({ context: "verb, saves the comment" })`Save`),
           ),
       ),
     ),
@@ -106,7 +104,7 @@ const commentEditor = (h: H, m: MFunctionType, draft: string) => {
  */
 export const CitationCommentPopover = (
   h: H,
-  m: MFunctionType,
+  m: M,
   open: ComposerModel["citationComment"],
   draftKey: string | null,
 ) =>

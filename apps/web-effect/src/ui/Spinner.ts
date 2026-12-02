@@ -1,13 +1,13 @@
 import type { Html } from "@effect/ui/html";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 
 import { withBaseClass } from "./internal.ts";
 
 /** A busy indicator. The rotation is a compositor-only transform and stops under reduced motion. */
 export const Spinner = <M>(
   h: Html.H<M>,
-  options: { readonly size?: number; readonly resolve?: MFunctionType | undefined } = {},
+  options: { readonly size?: number; readonly resolve?: Messages | undefined } = {},
 ) =>
   withBaseClass(
     h.span

@@ -8,7 +8,7 @@ import { ChevronRight } from "lucide";
 
 import { LucideIcon, NumberField, Switch } from "../../ui/index.ts";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 
 /** apps/web's `RetentionControl`: turning a rule on opens an unsaved 8-day draft. */
 export const RETENTION_DRAFT_DAYS = 8;
@@ -27,7 +27,7 @@ const FocusRetentionInput = Mount.make(
 export const DataRetentionControl = <M>(
   h: Html.H<M>,
   options: {
-    readonly m: MFunctionType;
+    readonly m: Messages;
     readonly key: string;
     readonly label: string;
     readonly value: number | null;
@@ -65,7 +65,7 @@ export const DataRetentionControl = <M>(
               view: (numberField) =>
                 numberField.root(h.div.class("flex items-center gap-2")).children(
                   NumberField.Group(h, numberField, {
-                    label: options.m(msg("{label} in days", { label: options.label })),
+                    label: options.m(msg`${{ label: options.label }} in days`),
                     size: "sm",
                     resolve: options.m,
                   }).class("w-28"),

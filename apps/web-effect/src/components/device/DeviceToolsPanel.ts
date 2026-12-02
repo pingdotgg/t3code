@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -137,14 +137,14 @@ const ANDROID_PERMISSIONS: ReadonlyArray<{ value: DevicePermission; label: strin
 
 const LOCATION_PRESETS = [
   {
-    label: msg("San Francisco", { $context: "city name" }),
+    label: msg({ context: "city name" })`San Francisco`,
     latitude: 37.7749,
     longitude: -122.4194,
   },
-  { label: msg("New York", { $context: "city name" }), latitude: 40.7128, longitude: -74.006 },
-  { label: msg("London", { $context: "city name" }), latitude: 51.5074, longitude: -0.1278 },
-  { label: msg("Stockholm", { $context: "city name" }), latitude: 59.3293, longitude: 18.0686 },
-  { label: msg("Tokyo", { $context: "city name" }), latitude: 35.6762, longitude: 139.6503 },
+  { label: msg({ context: "city name" })`New York`, latitude: 40.7128, longitude: -74.006 },
+  { label: msg({ context: "city name" })`London`, latitude: 51.5074, longitude: -0.1278 },
+  { label: msg({ context: "city name" })`Stockholm`, latitude: 59.3293, longitude: 18.0686 },
+  { label: msg({ context: "city name" })`Tokyo`, latitude: 35.6762, longitude: 139.6503 },
 ] as const;
 
 const emit = (
@@ -400,9 +400,9 @@ export const DeviceToolsPanel = Html.component({
               )
             : null,
           Section(
-            m(msg("App", { $context: "section heading for the foreground app" })),
+            m(msg({ context: "section heading for the foreground app" })`App`),
             Row(
-              m(msg("Foreground", { $context: "the app currently in the foreground" })),
+              m(msg({ context: "the app currently in the foreground" })`Foreground`),
               h.span.class("truncate font-mono text-xs").children(foreground ?? "-"),
             ),
             foreground
@@ -424,12 +424,12 @@ export const DeviceToolsPanel = Html.component({
             SubmitRow(
               "url",
               m(msg("https://… or myapp://")),
-              m(msg("Open", { $context: "verb, opens a URL" })),
+              m(msg({ context: "verb, opens a URL" })`Open`),
             ),
             SubmitRow(
               "launch",
               isIos ? m(msg("Bundle ID to launch")) : m(msg("Package name to launch")),
-              m(msg("Launch", { $context: "verb, launches an app" })),
+              m(msg({ context: "verb, launches an app" })`Launch`),
             ),
           ),
           Section(
@@ -443,8 +443,8 @@ export const DeviceToolsPanel = Html.component({
                 size: "sm",
                 disabled,
                 options: [
-                  { value: "light", label: m(msg("Light", { $context: "appearance mode" })) },
-                  { value: "dark", label: m(msg("Dark", { $context: "appearance mode" })) },
+                  { value: "light", label: m(msg({ context: "appearance mode" })`Light`) },
+                  { value: "dark", label: m(msg({ context: "appearance mode" })`Dark`) },
                 ],
                 onChange: (value) => action("setAppearance", { value }),
               }),
@@ -468,11 +468,11 @@ export const DeviceToolsPanel = Html.component({
                       options: [
                         {
                           value: "clear",
-                          label: m(msg("Clear", { $context: "Liquid Glass style" })),
+                          label: m(msg({ context: "Liquid Glass style" })`Clear`),
                         },
                         {
                           value: "tinted",
-                          label: m(msg("Tinted", { $context: "Liquid Glass style" })),
+                          label: m(msg({ context: "Liquid Glass style" })`Tinted`),
                         },
                       ],
                       onChange: (value) => action("setLiquidGlass", { value }),
@@ -545,13 +545,13 @@ export const DeviceToolsPanel = Html.component({
                 disabled,
                 options: [
                   { value: "", label: m(msg("Preset…")) },
-                  ...LOCATION_PRESETS.map((preset) => ({
-                    value: preset.label,
+                  ...LOCATION_PRESETS.map((preset, index) => ({
+                    value: String(index),
                     label: m(preset.label),
                   })),
                 ],
                 onChange: (value) => {
-                  const preset = LOCATION_PRESETS.find((candidate) => candidate.label === value);
+                  const preset = value === "" ? undefined : LOCATION_PRESETS[Number(value)];
                   return preset
                     ? DeviceToolsPanelMessage.PickedLocationPreset({
                         latitude: preset.latitude,
@@ -565,14 +565,14 @@ export const DeviceToolsPanel = Html.component({
                 variant: "outline",
                 disabled: disabled || location === null,
                 onPress: DeviceToolsPanelMessage.PressedSetLocation(),
-              }).children(m(msg("Set", { $context: "verb, applies the location" }))),
+              }).children(m(msg({ context: "verb, applies the location" })`Set`)),
               isIos
                 ? Button(h, {
                     size: "xs",
                     variant: "ghost",
                     disabled,
                     onPress: DeviceToolsPanelMessage.PressedClearLocation(),
-                  }).children(m(msg("Clear", { $context: "verb, clears the location" })))
+                  }).children(m(msg({ context: "verb, clears the location" })`Clear`))
                 : null,
             ),
           ),
@@ -604,7 +604,7 @@ export const DeviceToolsPanel = Html.component({
                     variant: "ghost",
                     disabled: disabled || !appId,
                     onPress: DeviceToolsPanelMessage.PressedPermission({ decision: "reset" }),
-                  }).children(m(msg("Reset", { $context: "verb, resets the permission" })))
+                  }).children(m(msg({ context: "verb, resets the permission" })`Reset`))
                 : null,
             ),
           ),
@@ -614,7 +614,7 @@ export const DeviceToolsPanel = Html.component({
                 SubmitRow(
                   "push",
                   m(msg("Alert text")),
-                  m(msg("Send", { $context: "verb, sends a push notification" })),
+                  m(msg({ context: "verb, sends a push notification" })`Send`),
                   disabled || !foreground,
                 ),
                 foreground
@@ -630,11 +630,7 @@ export const DeviceToolsPanel = Html.component({
   },
 });
 
-const EventLog = (
-  h: Html.H<DeviceToolsPanelMessage>,
-  model: DeviceToolsPanelModel,
-  m: MFunctionType,
-) =>
+const EventLog = (h: Html.H<DeviceToolsPanelMessage>, model: DeviceToolsPanelModel, m: M) =>
   h.div.children(
     h.button
       .attr("type", "button")

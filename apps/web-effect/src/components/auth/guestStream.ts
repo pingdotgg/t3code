@@ -17,7 +17,7 @@ import {
   type ThreadGuestMessage,
 } from "@t3tools/contracts";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 // The guest page's reducer, as apps/web/src/components/guest/guestStream.logic.ts has it: the
 // share's thread items go through the reducer every stream-only view of a thread shares.
@@ -130,14 +130,14 @@ export function unplacedGuestMessages(
 export function formatGuestExpiry(
   expiresAt: string,
   nowMs: number,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   const remainingMs = Date.parse(expiresAt) - nowMs;
   if (remainingMs <= 0) return resolve(msg("Expired"));
   const minutes = Math.max(1, Math.floor(remainingMs / 60_000));
   return minutes >= 60
-    ? resolve(msg("{hours}h left", { hours: Math.floor(minutes / 60) }))
-    : resolve(msg("{minutes}m left", { minutes }));
+    ? resolve(msg`${{ hours: Math.floor(minutes / 60) }}h left`)
+    : resolve(msg`${{ minutes }}m left`);
 }
 
 /** The share an invite (`<shareId>.<signature>`) opens; the server checks the signature. */
@@ -149,11 +149,11 @@ export function inviteShareId(credential: string): string | null {
 /** Why these files cannot go with one message, or null. The server checks the same limits. */
 export function guestFilesProblem(
   files: ReadonlyArray<Pick<File, "type" | "size">>,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string | null {
   if (files.length > GUEST_MESSAGE_MAX_ATTACHMENTS) {
     return resolve(
-      msg("Attach up to {count} files to a message.", { count: GUEST_MESSAGE_MAX_ATTACHMENTS }),
+      msg`Attach up to ${{ count: GUEST_MESSAGE_MAX_ATTACHMENTS }} files to a message.`,
     );
   }
   if (files.reduce((total, file) => total + file.size, 0) > GUEST_MESSAGE_MAX_ATTACHMENT_BYTES) {

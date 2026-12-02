@@ -1,7 +1,7 @@
 import type { View } from "@effect/ui";
 import type { Html } from "@effect/ui/html";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import {
   deriveLogicalProjectKeyFromSettings,
@@ -163,7 +163,7 @@ const ChoiceLabel = <Msg>(h: Html.H<Msg>, choice: ScopeChoice<Msg>) => [
 
 function ScopeMenu<Msg>(
   h: Html.H<Msg>,
-  m: MFunctionType,
+  m: M,
   options: {
     readonly id: ScopeMenuId;
     readonly ariaLabel: string;
@@ -269,7 +269,7 @@ function ScopeMenu<Msg>(
 
 export function CoreScopeSentence<Msg>(
   h: Html.H<Msg>,
-  m: MFunctionType,
+  m: M,
   options: {
     readonly projects: ReadonlyArray<ProjectItem>;
     readonly project: string | null;
@@ -375,7 +375,7 @@ export function CoreScopeSentence<Msg>(
     )
     .children(
       phrase(
-        m(msg("Applying settings for", { $context: "settings scope sentence" })),
+        m(msg({ context: "settings scope sentence" })`Applying settings for`),
         ScopeMenu(h, m, {
           ...shared("project"),
           ariaLabel: m(msg("Project scope")),
@@ -407,7 +407,7 @@ export function CoreScopeSentence<Msg>(
               value: choice.value,
               label: choice.label,
               secondary: archived
-                ? [m(msg("Archived", { $context: "project state" })), location]
+                ? [m(msg({ context: "project state" })`Archived`), location]
                     .filter(Boolean)
                     .join(" · ")
                 : location,
@@ -419,8 +419,8 @@ export function CoreScopeSentence<Msg>(
       ),
       phrase(
         options.environment !== null || options.singleEnvironment
-          ? m(msg("on", { $context: "settings scope sentence" }))
-          : m(msg("across", { $context: "settings scope sentence" })),
+          ? m(msg({ context: "settings scope sentence" })`on`)
+          : m(msg({ context: "settings scope sentence" })`across`),
         ScopeMenu(h, m, {
           ...shared("environment"),
           ariaLabel: m(msg("Environment scope")),
@@ -442,7 +442,7 @@ export function CoreScopeSentence<Msg>(
       checkouts.length === 0
         ? null
         : phrase(
-            m(msg("in", { $context: "settings scope sentence" })),
+            m(msg({ context: "settings scope sentence" })`in`),
             ScopeMenu(h, m, {
               ...shared("checkout"),
               ariaLabel: m(msg("Checkout scope")),

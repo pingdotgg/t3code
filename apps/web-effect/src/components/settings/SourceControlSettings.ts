@@ -18,7 +18,7 @@ import {
 import { sourceControlInstallHintText } from "@t3tools/client-runtime/contract-labels";
 import * as Effect from "effect/Effect";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 
@@ -223,13 +223,7 @@ const SENTINEL_1 = String.fromCharCode(1);
 const SENTINEL_2 = String.fromCharCode(2);
 
 /** apps/web's RedactedSensitiveText: the account blurred until clicked. */
-const RedactedAccount = (
-  h: H,
-  m: MFunctionType,
-  kind: string,
-  account: string,
-  revealed: boolean,
-) =>
+const RedactedAccount = (h: H, m: M, kind: string, account: string, revealed: boolean) =>
   h.button
     .attr("type", "button")
     .attr("aria-label", m(msg("Toggle source control account visibility")))
@@ -241,10 +235,10 @@ const RedactedAccount = (
     .on("click", SourceControlSettingsMessage.ToggledRevealAccounts({ kind: `summary:${kind}` }))
     .children(revealed ? account : redactedPlaceholder(account));
 
-function itemSummary(h: H, item: AgentsSourceControlItem, m: MFunctionType, revealed: boolean) {
+function itemSummary(h: H, item: AgentsSourceControlItem, m: M, revealed: boolean) {
   if (item.isProvider && item.status === "available" && item.authStatus === "authenticated") {
     const parts = item.account
-      ? m(msg("Authenticated as {account}", { account: "\u0000" })).split("\u0000")
+      ? m(msg`Authenticated as ${{ account: "\u0000" }}`).split("\u0000")
       : [m(msg("Authenticated"))];
     return [
       h.span.children(
@@ -263,10 +257,7 @@ function itemSummary(h: H, item: AgentsSourceControlItem, m: MFunctionType, reve
     !item.accounts?.some((entry) => entry.authenticated)
   ) {
     const parts = m(
-      msg(
-        "{label} is not authenticated on this server. Sign in or configure credentials using the {executable} tool on the server host to enable change request features.",
-        { label: item.label, executable: "\u0000" },
-      ),
+      msg`${{ label: item.label }} is not authenticated on this server. Sign in or configure credentials using the ${{ executable: "\u0000" }} tool on the server host to enable change request features.`,
     ).split("\u0000");
     return [
       h.span.children(
@@ -280,38 +271,32 @@ function itemSummary(h: H, item: AgentsSourceControlItem, m: MFunctionType, reve
   return [h.span.children(itemSummaryText(item, m)), null];
 }
 
-function itemSummaryText(item: AgentsSourceControlItem, m: MFunctionType): string {
+function itemSummaryText(item: AgentsSourceControlItem, m: M): string {
   const installHint = sourceControlInstallHintText(item.installHint, m);
   if (!item.isProvider && !item.implemented) {
-    return m(msg("Support for {label} is coming soon.", { label: item.label }));
+    return m(msg`Support for ${{ label: item.label }} is coming soon.`);
   }
   if (item.status !== "available") {
-    return m(msg("Not available on this server: {installHint}", { installHint }));
+    return m(msg`Not available on this server: ${{ installHint }}`);
   }
   if (!item.isProvider) return m(msg("Available"));
   if (item.authStatus === "authenticated") {
     const who = item.account
-      ? m(msg("Authenticated as {account}", { account: item.account }))
+      ? m(msg`Authenticated as ${{ account: item.account }}`)
       : m(msg("Authenticated"));
     return item.authDetail ? `${who} · ${item.authDetail}` : who;
   }
   if (item.authStatus === "unauthenticated") {
-    if (!item.executable) return m(msg("Available. {installHint}", { installHint }));
+    if (!item.executable) return m(msg`Available. ${{ installHint }}`);
     if (item.accounts?.some((entry) => entry.authenticated)) {
-      return item.authDetail ?? m(msg("Every {label} host is turned off.", { label: item.label }));
+      return item.authDetail ?? m(msg`Every ${{ label: item.label }} host is turned off.`);
     }
     return m(
-      msg(
-        "{label} is not authenticated on this server. Sign in or configure credentials using the {executable} tool on the server host to enable change request features.",
-        { label: item.label, executable: item.executable },
-      ),
+      msg`${{ label: item.label }} is not authenticated on this server. Sign in or configure credentials using the ${{ executable: item.executable }} tool on the server host to enable change request features.`,
     );
   }
   return m(
-    msg("Could not verify {label}. {detail}", {
-      label: item.label,
-      detail: item.authDetail ?? installHint,
-    }),
+    msg`Could not verify ${{ label: item.label }}. ${{ detail: item.authDetail ?? installHint }}`,
   );
 }
 
@@ -382,7 +367,7 @@ const ItemRowsSkeleton = (h: H, label: string | null) =>
 
 const ItemRow = (
   h: H,
-  m: MFunctionType,
+  m: M,
   options: {
     readonly item: AgentsSourceControlItem;
     readonly offered: Readonly<Record<string, boolean>> | null;
@@ -438,7 +423,7 @@ const ItemRow = (
                   onPress: SourceControlSettingsMessage.ToggledDetails({ key }),
                 })
                   .attr("aria-expanded", options.expanded ? "true" : "false")
-                  .attr("aria-label", m(msg("Toggle {label} details", { label: item.label })))
+                  .attr("aria-label", m(msg`Toggle ${{ label: item.label }} details`))
                   .children(
                     h.span
                       .class("inline-flex transition-transform", options.expanded && "rotate-180")
@@ -447,9 +432,7 @@ const ItemRow = (
             offered !== null
               ? Switch(h, {
                   checked: isOffered(offered, item.kind),
-                  label: m(
-                    msg("Offer {label} when adding or publishing a project", { label: item.label }),
-                  ),
+                  label: m(msg`Offer ${{ label: item.label }} when adding or publishing a project`),
                   onToggle: SourceControlSettingsMessage.ToggledOffered({
                     kind: item.kind,
                     offered: !isOffered(offered, item.kind),
@@ -460,7 +443,7 @@ const ItemRow = (
                 : Switch(h, {
                     checked: item.status === "available",
                     disabled: true,
-                    label: m(msg("{label} availability", { label: item.label })),
+                    label: m(msg`${{ label: item.label }} availability`),
                   }),
           ),
         ),
@@ -472,7 +455,7 @@ const ItemRow = (
 
 const AppSignInCard = (
   h: H,
-  m: MFunctionType,
+  m: M,
   item: AgentsSourceControlItem,
   settings: AgentsSourceControlSettings,
   signIn: SignIn | undefined,
@@ -598,12 +581,12 @@ const AppSignInCard = (
                 h.p.class("flex items-center gap-1.5 text-xs text-muted-foreground").children(
                   h.span.attr("aria-hidden", "true").class("size-1.5 rounded-full bg-warning"),
                   m(
-                    msg("Waiting for approval · code expires at {time}", {
+                    msg`Waiting for approval · code expires at ${{
                       time: new Date(waiting.expiresAt).toLocaleTimeString(undefined, {
                         hour: "numeric",
                         minute: "2-digit",
                       }),
-                    }),
+                    }}`,
                   ),
                 ),
               ),
@@ -647,7 +630,7 @@ const AppSignInCard = (
 
 const TokenForm = (
   h: H,
-  m: MFunctionType,
+  m: M,
   item: AgentsSourceControlItem,
   settings: AgentsSourceControlSettings,
   model: SourceControlSettingsModel,
@@ -664,22 +647,13 @@ const TokenForm = (
     .map(([entry]) => entry);
   const linkHost = host || definition.publicHost || "";
   return h.div
-    .attr("aria-label", m(msg("{host} token", { host: definition.label })))
+    .attr("aria-label", m(msg`${{ host: definition.label }} token`))
     .class("grid gap-3")
     .children(
       h.p.class("max-w-2xl text-xs leading-relaxed text-muted-foreground").children(
         ...withNodes(
           m(
-            msg(
-              "A token saved here is used before {envVar} and the {cliName} login, so {host} works without the {cliLabel}. Give it {access}.",
-              {
-                envVar: SENTINEL_1,
-                cliName: SENTINEL_2,
-                host: definition.label,
-                cliLabel: credentials.cliLabel,
-                access: credentials.tokenAccess,
-              },
-            ),
+            msg`A token saved here is used before ${{ envVar: SENTINEL_1 }} and the ${{ cliName: SENTINEL_2 }} login, so ${{ host: definition.label }} works without the ${{ cliLabel: credentials.cliLabel }}. Give it ${{ access: credentials.tokenAccess }}.`,
           ),
           [InlineCode(h, credentials.tokenEnvVar), InlineCode(h, credentials.cliName)],
         ),
@@ -722,16 +696,15 @@ const TokenForm = (
         ),
       ),
       h.div.class("flex items-center justify-between gap-3").children(
-        h.p.class("text-xs text-muted-foreground").children(
-          savedHosts.length === 0
-            ? m(
-                msg("No token saved; the server uses {envVar} or the {cliName} login.", {
-                  envVar: credentials.tokenEnvVar,
-                  cliName: credentials.cliName,
-                }),
-              )
-            : m(msg("Saved for {hosts}.", { hosts: savedHosts.join(", ") })),
-        ),
+        h.p
+          .class("text-xs text-muted-foreground")
+          .children(
+            savedHosts.length === 0
+              ? m(
+                  msg`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }} or the ${{ cliName: credentials.cliName }} login.`,
+                )
+              : m(msg`Saved for ${{ hosts: savedHosts.join(", ") }}.`),
+          ),
         h.div.class("flex shrink-0 gap-2").children(
           saved
             ? Button(h, {
@@ -744,14 +717,14 @@ const TokenForm = (
             size: "xs",
             disabled: host.length === 0 || draft.token.trim().length === 0,
             onPress: SourceControlSettingsMessage.PressedSaveToken({ kind: item.kind }),
-          }).children(m(msg("Save", { $context: "verb" }))),
+          }).children(m(msg({ context: "verb" })`Save`)),
         ),
       ),
     );
 };
 
 /** apps/web's RedactedLogin: blurred until the accounts are revealed. */
-const RedactedLogin = (h: H, m: MFunctionType, account: string, revealed: boolean) =>
+const RedactedLogin = (h: H, m: M, account: string, revealed: boolean) =>
   revealed
     ? h.span.class("min-w-0 truncate font-mono text-2xs").children(account)
     : h.span
@@ -766,7 +739,7 @@ const RedactedLogin = (h: H, m: MFunctionType, account: string, revealed: boolea
 
 const AccountChoices = (
   h: H,
-  m: MFunctionType,
+  m: M,
   item: AgentsSourceControlItem,
   settings: AgentsSourceControlSettings,
   revealed: boolean,
@@ -778,27 +751,26 @@ const AccountChoices = (
   const groups = groupHostAccounts(item.accounts ?? []);
   const shown = (account: string) => (revealed ? account : "••••••");
   if (groups.length === 0) {
-    return h.p.class("text-xs text-muted-foreground").children(
-      m(
-        msg("Sign in with {command} on the server host, then rescan to choose accounts here.", {
-          command: credentials.loginCommand,
-        }),
-      ),
-    );
+    return h.p
+      .class("text-xs text-muted-foreground")
+      .children(
+        m(
+          msg`Sign in with ${{ command: credentials.loginCommand }} on the server host, then rescan to choose accounts here.`,
+        ),
+      );
   }
   return h.div.class("grid gap-4").children(
     h.div.class("flex items-center justify-between gap-3").children(
-      h.p.class("max-w-2xl text-xs leading-relaxed text-muted-foreground").children(
-        ...withNodes(
-          m(
-            msg("Choose which {cliName} login each {host} host uses, or turn a host off.", {
-              cliName: SENTINEL_1,
-              host: definition.label,
-            }),
+      h.p
+        .class("max-w-2xl text-xs leading-relaxed text-muted-foreground")
+        .children(
+          ...withNodes(
+            m(
+              msg`Choose which ${{ cliName: SENTINEL_1 }} login each ${{ host: definition.label }} host uses, or turn a host off.`,
+            ),
+            [InlineCode(h, credentials.cliName)],
           ),
-          [InlineCode(h, credentials.cliName)],
         ),
-      ),
       Button(h, {
         variant: "ghost-muted",
         size: "icon-xs",
@@ -808,8 +780,8 @@ const AccountChoices = (
         .attr(
           "aria-label",
           revealed
-            ? m(msg("Hide {label} accounts", { label: definition.label }))
-            : m(msg("Reveal {label} accounts", { label: definition.label })),
+            ? m(msg`Hide ${{ label: definition.label }} accounts`)
+            : m(msg`Reveal ${{ label: definition.label }} accounts`),
         )
         .children(LucideIcon(h, revealed ? EyeOff : Eye, { size: 16 })),
     ),
@@ -838,7 +810,7 @@ const AccountChoices = (
               ),
             Switch(h, {
               checked: enabled,
-              label: m(msg("Use {label} on {host}", { label: definition.label, host: group.host })),
+              label: m(msg`Use ${{ label: definition.label }} on ${{ host: group.host }}`),
               onCheckedChange: (checked) =>
                 SourceControlSettingsMessage.ToggledHostEnabled({
                   kind: item.kind,
@@ -853,12 +825,7 @@ const AccountChoices = (
                 SettingsSelect(h, {
                   key: `account:${item.kind}:${group.host}`,
                   width: "w-64 max-w-full",
-                  label: m(
-                    msg("{label} account for {host}", {
-                      label: definition.label,
-                      host: group.host,
-                    }),
-                  ),
+                  label: m(msg`${{ label: definition.label }} account for ${{ host: group.host }}`),
                   disabled: !enabled,
                   value: pinned,
                   options: [
@@ -866,16 +833,13 @@ const AccountChoices = (
                       value: "",
                       label: group.activeAccount
                         ? m(
-                            msg("Active {cliName} account ({account})", {
-                              cliName: credentials.cliName,
-                              account: shown(group.activeAccount),
-                            }),
+                            msg`Active ${{ cliName: credentials.cliName }} account (${{ account: shown(group.activeAccount) }})`,
                           )
-                        : m(msg("Active {cliName} account", { cliName: credentials.cliName })),
+                        : m(msg`Active ${{ cliName: credentials.cliName }} account`),
                     },
                     ...group.selectable.map((account, index) => ({
                       value: account,
-                      label: revealed ? account : m(msg("Account {number}", { number: index + 1 })),
+                      label: revealed ? account : m(msg`Account ${{ number: index + 1 }}`),
                     })),
                   ],
                   onChange: (account) =>
@@ -893,10 +857,7 @@ const AccountChoices = (
                   .class("text-xs text-warning")
                   .children(
                     m(
-                      msg(
-                        "The chosen login is no longer signed in, so the active {cliName} login is used.",
-                        { cliName: credentials.cliName },
-                      ),
+                      msg`The chosen login is no longer signed in, so the active ${{ cliName: credentials.cliName }} login is used.`,
                     ),
                   ),
                 Button(h, {
@@ -916,28 +877,22 @@ const AccountChoices = (
               .class("text-xs text-muted-foreground/70")
               .children(
                 m(
-                  msg("{account} can't be used: {reason}", {
-                    account: shown(entry.account),
+                  msg`${{ account: shown(entry.account) }} can't be used: ${{
                     reason:
                       entry.error ??
-                      m(
-                        msg("{cliName} reports this login as invalid.", {
-                          cliName: credentials.cliName,
-                        }),
-                      ),
-                  }),
+                      m(msg`${{ cliName: credentials.cliName }} reports this login as invalid.`),
+                  }}`,
                 ),
               ),
           ),
           group.environmentVariable
-            ? h.p.class("text-xs text-muted-foreground").children(
-                m(
-                  msg("{variable} is set on the server, so its token is used for {host}.", {
-                    variable: group.environmentVariable,
-                    host: group.host,
-                  }),
-                ),
-              )
+            ? h.p
+                .class("text-xs text-muted-foreground")
+                .children(
+                  m(
+                    msg`${{ variable: group.environmentVariable }} is set on the server, so its token is used for ${{ host: group.host }}.`,
+                  ),
+                )
             : null,
         );
     }),
@@ -946,7 +901,7 @@ const AccountChoices = (
 
 const GenericHostSettings = (
   h: H,
-  m: MFunctionType,
+  m: M,
   item: AgentsSourceControlItem,
   settings: AgentsSourceControlSettings,
 ) => {
@@ -1004,7 +959,7 @@ const GenericHostSettings = (
 
 const HostDetails = (
   h: H,
-  m: MFunctionType,
+  m: M,
   item: AgentsSourceControlItem,
   settings: AgentsSourceControlSettings | null,
   model: SourceControlSettingsModel,
@@ -1042,7 +997,7 @@ const HostDetails = (
 
 const TrackerRow = (
   h: H,
-  m: MFunctionType,
+  m: M,
   options: {
     readonly tracker: IssueTrackerConnection;
     readonly list: IssueTrackerConnectionList;
@@ -1105,7 +1060,7 @@ const TrackerRow = (
           onPress: SourceControlSettingsMessage.ToggledDetails({ key: `tracker:${key}` }),
         })
           .attr("aria-expanded", expanded ? "true" : "false")
-          .attr("aria-label", m(msg("Toggle {tracker} details", { tracker: tracker.displayName })))
+          .attr("aria-label", m(msg`Toggle ${{ tracker: tracker.displayName }} details`))
           .children(
             h.span
               .class("inline-flex transition-transform", expanded && "rotate-180")
@@ -1114,7 +1069,7 @@ const TrackerRow = (
       ),
       expanded
         ? h.div
-            .attr("aria-label", m(msg("{tracker} settings", { tracker: tracker.displayName })))
+            .attr("aria-label", m(msg`${{ tracker: tracker.displayName }} settings`))
             .class("px-3 pb-4 pt-1 sm:px-4")
             .children(
               Settings.Row(h, {
@@ -1148,17 +1103,14 @@ const TrackerRow = (
                     size: "xs",
                     disabled: draft.trim().length === 0,
                     onPress: SourceControlSettingsMessage.PressedConnectTracker({ key }),
-                  }).children(m(msg("Save", { $context: "verb" }))),
+                  }).children(m(msg({ context: "verb" })`Save`)),
                   tracker.connected
                     ? Button(h, {
                         variant: "ghost-destructive",
                         size: "icon-sm",
                         onPress: SourceControlSettingsMessage.PressedDisconnectTracker({ key }),
                       })
-                        .attr(
-                          "aria-label",
-                          m(msg("Disconnect {tracker}", { tracker: tracker.displayName })),
-                        )
+                        .attr("aria-label", m(msg`Disconnect ${{ tracker: tracker.displayName }}`))
                         .children(Icons.x(h, 13))
                     : null,
                 ],
@@ -1168,10 +1120,7 @@ const TrackerRow = (
                     Settings.Row(h, {
                       title: m(msg("Projects")),
                       description: m(
-                        msg(
-                          "Pick one or more {tracker} {scope}s for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.",
-                          { tracker: tracker.displayName, scope: tracker.scopeNoun },
-                        ),
+                        msg`Pick one or more ${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }}s for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.`,
                       ),
                     }),
                     ...options.projects.map((project) => {
@@ -1185,11 +1134,7 @@ const TrackerRow = (
                             .attr(
                               "aria-label",
                               m(
-                                msg("{tracker} {scope} for {project}", {
-                                  tracker: tracker.displayName,
-                                  scope: tracker.scopeNoun,
-                                  project: project.title,
-                                }),
+                                msg`${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} for ${{ project: project.title }}`,
                               ),
                             )
                             .class("flex flex-wrap justify-end gap-3")
@@ -1225,9 +1170,7 @@ const TrackerRow = (
                 ? model.addingTrackerAccount === tracker.tracker
                   ? Settings.Row(h, {
                       title: tracker.credential.label,
-                      description: m(
-                        msg("For the new {tracker} account.", { tracker: tracker.displayName }),
-                      ),
+                      description: m(msg`For the new ${{ tracker: tracker.displayName }} account.`),
                       control: [
                         Input(h, {
                           size: "sm",
@@ -1241,11 +1184,7 @@ const TrackerRow = (
                           .attr("type", "password")
                           .attr(
                             "aria-label",
-                            m(
-                              msg("New {tracker} account credential", {
-                                tracker: tracker.displayName,
-                              }),
-                            ),
+                            m(msg`New ${{ tracker: tracker.displayName }} account credential`),
                           )
                           .class("sm:w-48"),
                         Button(h, {
@@ -1260,9 +1199,7 @@ const TrackerRow = (
                   : Settings.Row(h, {
                       title: m(msg("Another account")),
                       description: m(
-                        msg("Connect a second {tracker} workspace or user.", {
-                          tracker: tracker.displayName,
-                        }),
+                        msg`Connect a second ${{ tracker: tracker.displayName }} workspace or user.`,
                       ),
                       control: Button(h, {
                         variant: "outline",
@@ -1280,7 +1217,7 @@ const TrackerRow = (
 
 const ModelPicker = (
   h: H,
-  m: MFunctionType,
+  m: M,
   settings: AgentsSourceControlSettings,
   field: "writer" | "reviewGuide",
   label: string,
@@ -1331,7 +1268,7 @@ type Layers = (
 
 const WritingSection = (
   h: H,
-  m: MFunctionType,
+  m: M,
   settings: AgentsSourceControlSettings,
   model: SourceControlSettingsModel,
   layers: Layers,
@@ -1480,12 +1417,7 @@ const WritingSection = (
   });
 };
 
-const RepositoriesSection = (
-  h: H,
-  m: MFunctionType,
-  settings: AgentsSourceControlSettings,
-  layers: Layers,
-) =>
+const RepositoriesSection = (h: H, m: M, settings: AgentsSourceControlSettings, layers: Layers) =>
   Settings.Section(h, {
     title: m(msg("Repositories")),
     id: "source-control-defaults",
@@ -1557,7 +1489,7 @@ const RepositoriesSection = (
           )
             ? (settings.pullRequestMergeMethod ?? "last")
             : null,
-          placeholder: m(msg("Mixed", { $context: "values differ across targets" })),
+          placeholder: m(msg({ context: "values differ across targets" })`Mixed`),
           options: MERGE_METHODS.map((method) => ({ value: method.value, label: m(method.label) })),
           onChange: (value) => SourceControlSettingsMessage.PickedMergeMethod({ value }),
         }),
@@ -1567,7 +1499,7 @@ const RepositoriesSection = (
 
 const IssueTrackersSection = (
   h: H,
-  m: MFunctionType,
+  m: M,
   result: AsyncResult.AsyncResult<IssueTrackerConnectionList, string>,
   settings: AgentsSourceControlSettings | null,
   projects: ReadonlyArray<ProjectItem>,

@@ -275,7 +275,7 @@ export const WorkflowDefinitions = Html.component({
                       ? null
                       : h.span
                           .class("font-mono text-foreground")
-                          .children(`${m(msg("Line {line}:", { line: problem.line }))} `),
+                          .children(`${m(msg`Line ${{ line: problem.line }}:`)} `),
                     problem.message,
                   ),
               ),
@@ -342,11 +342,7 @@ export const WorkflowDefinitions = Html.component({
                     size: "compact",
                     onPress: WorkflowDefinitionsMessage.PressedDiscard(),
                   }).children(
-                    m(
-                      msg("Discard", {
-                        $context: "verb, drop unsaved changes to the workflow file",
-                      }),
-                    ),
+                    m(msg({ context: "verb, drop unsaved changes to the workflow file" })`Discard`),
                   )
                 : null,
               files.single || shown === null
@@ -355,13 +351,13 @@ export const WorkflowDefinitions = Html.component({
                     variant: "destructive-outline",
                     size: "compact",
                     onPress: WorkflowDefinitionsMessage.PressedDelete(),
-                  }).children(m(msg("Delete", { $context: "verb, delete the workflow file" }))),
+                  }).children(m(msg({ context: "verb, delete the workflow file" })`Delete`)),
               Button(h, {
                 variant: "default",
                 size: "compact",
                 onPress: WorkflowDefinitionsMessage.PressedSave(),
                 disabled: saving || !dirty,
-              }).children(m(msg("Save", { $context: "verb, save the workflow file" }))),
+              }).children(m(msg({ context: "verb, save the workflow file" })`Save`)),
             ),
           model.confirmingDelete
             ? Alert(h, { variant: "error", size: "sm" })
@@ -369,13 +365,13 @@ export const WorkflowDefinitions = Html.component({
                 .attr("aria-label", m(msg("Delete file")))
                 .class("mx-3 mt-3 flex shrink-0 items-center gap-2 text-foreground")
                 .children(
-                  h.span.class("min-w-0 flex-1").children(
-                    m(
-                      msg("Delete {file}? The workflows it defines can no longer be started.", {
-                        file: name,
-                      }),
+                  h.span
+                    .class("min-w-0 flex-1")
+                    .children(
+                      m(
+                        msg`Delete ${{ file: name }}? The workflows it defines can no longer be started.`,
+                      ),
                     ),
-                  ),
                   Button(h, {
                     variant: "outline",
                     size: "compact",
@@ -385,7 +381,7 @@ export const WorkflowDefinitions = Html.component({
                     variant: "destructive",
                     size: "compact",
                     onPress: WorkflowDefinitionsMessage.PressedConfirmDelete(),
-                  }).children(m(msg("Delete", { $context: "verb, delete the workflow file" }))),
+                  }).children(m(msg({ context: "verb, delete the workflow file" })`Delete`)),
                 )
             : null,
           shown !== null && shown.problems.length > 0 && model.refusal === null
@@ -396,7 +392,7 @@ export const WorkflowDefinitions = Html.component({
             : null,
           between,
           h.textarea
-            .attr("aria-label", m(msg("Source of {file}", { file: name })))
+            .attr("aria-label", m(msg`Source of ${{ file: name }}`))
             .attr("spellcheck", "false")
             .class(
               "min-h-0 flex-1 resize-none bg-code p-4 font-mono text-[13px] leading-5 text-code-foreground outline-none",
@@ -414,10 +410,7 @@ export const WorkflowDefinitions = Html.component({
               h.p.class("min-w-0 flex-1 text-xs text-muted-foreground").children(
                 interleave(
                   m(
-                    msg(
-                      "Every file in {directory} defines workflows. A change to one is picked up without a restart.",
-                      { directory: part("directory") },
-                    ),
+                    msg`Every file in ${{ directory: part("directory") }} defines workflows. A change to one is picked up without a restart.`,
                   ),
                   {
                     directory: h.code.class("font-mono text-foreground").children(files.directory),
@@ -445,7 +438,7 @@ export const WorkflowDefinitions = Html.component({
                           .attr("placeholder", "release.ts")
                           .class("w-40"),
                         Button(h, { variant: "outline", size: "compact", type: "submit" }).children(
-                          m(msg("Create", { $context: "verb, create the workflow file" })),
+                          m(msg({ context: "verb, create the workflow file" })`Create`),
                         ),
                         Button(h, {
                           variant: "ghost-muted",

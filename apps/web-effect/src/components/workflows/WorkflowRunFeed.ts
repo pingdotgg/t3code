@@ -33,8 +33,8 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ArrowLeft, ArrowUpRight, Square } from "lucide";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part as gtPart } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -55,13 +55,11 @@ import { WorkflowPaneTabSchema } from "./paneTabs.ts";
 
 const SAID_SHOWN = 320;
 
-const queuedText = (ahead: number | undefined, resolve: MFunctionType) =>
+const queuedText = (ahead: number | undefined, resolve: M) =>
   ahead === undefined || ahead === 0
-    ? resolve(msg("queued, next in line", { $context: "a workflow step waits for a free place" }))
+    ? resolve(msg({ context: "a workflow step waits for a free place" })`queued, next in line`)
     : resolve(
-        msg("{count, plural, one {queued, {count} ahead} other {queued, {count} ahead}}", {
-          count: ahead,
-        }),
+        msg`${plural({ count: ahead }, { one: gtPart`queued, ${{ count: ahead }} ahead`, other: gtPart`queued, ${{ count: ahead }} ahead` })}`,
       );
 
 export const WorkflowRunFeedProps = Schema.Struct({
@@ -350,12 +348,12 @@ export const WorkflowRunFeed = Html.component({
       const resultLines = workflowResultLines(run.result);
       const endWord = m(
         run.status === "completed"
-          ? msg("Finished", { $context: "how a workflow run ended" })
+          ? msg({ context: "how a workflow run ended" })`Finished`
           : run.status === "stopped"
-            ? msg("Stopped", { $context: "how a workflow run ended" })
+            ? msg({ context: "how a workflow run ended" })`Stopped`
             : run.status === "skipped"
-              ? msg("Skipped", { $context: "how a workflow run ended" })
-              : msg("Cancelled", { $context: "how a workflow run ended" }),
+              ? msg({ context: "how a workflow run ended" })`Skipped`
+              : msg({ context: "how a workflow run ended" })`Cancelled`,
       );
 
       const keys = new Set([
@@ -488,11 +486,7 @@ export const WorkflowRunFeed = Html.component({
           : !Number.isFinite(resumes)
             ? m(msg("waits for you to resume it"))
             : resumes > clockMs
-              ? m(
-                  msg("tries again by itself in {duration}", {
-                    duration: formatDuration(resumes - clockMs),
-                  }),
-                )
+              ? m(msg`tries again by itself in ${{ duration: formatDuration(resumes - clockMs) }}`)
               : m(msg("about to try again by itself"));
         const kept = (steps ?? []).some((step) => step.status === "completed");
         return h.section
@@ -503,8 +497,8 @@ export const WorkflowRunFeed = Html.component({
               mark: h.span.class("text-destructive").children(Icons.info(h, 14)),
               name:
                 name === null
-                  ? m(msg("Paused", { $context: "a workflow run is paused" }))
-                  : m(msg("Paused at {step}", { step: name })),
+                  ? m(msg({ context: "a workflow run is paused" })`Paused`)
+                  : m(msg`Paused at ${{ step: name }}`),
               sub: [
                 attempts > 0 ? nthTry(attempts, m) : null,
                 formatRelativeTimeLabel(run.updatedAt, clockMs, m),
@@ -543,20 +537,20 @@ export const WorkflowRunFeed = Html.component({
           .children(
             inline
               ? null
-              : h.p.class("flex items-center gap-2 text-xs text-muted-foreground").children(
-                  h.span
-                    .class("font-medium", WORKFLOW_TONE_CLASS.input)
-                    .children(
-                      m(msg("Needs you", { $context: "the workflow run waits on a person" })),
-                    ),
-                  h.span.children(
-                    m(
-                      msg("asked {time} · the run waits for you", {
-                        time: formatRelativeTimeLabel(question.askedAt, clockMs, m),
-                      }),
+              : h.p
+                  .class("flex items-center gap-2 text-xs text-muted-foreground")
+                  .children(
+                    h.span
+                      .class("font-medium", WORKFLOW_TONE_CLASS.input)
+                      .children(
+                        m(msg({ context: "the workflow run waits on a person" })`Needs you`),
+                      ),
+                    h.span.children(
+                      m(
+                        msg`asked ${{ time: formatRelativeTimeLabel(question.askedAt, clockMs, m) }} · the run waits for you`,
+                      ),
                     ),
                   ),
-                ),
             h.h3
               .class("text-sm font-semibold break-words", inline ? "" : "mt-1")
               .children(view.title),
@@ -642,7 +636,7 @@ export const WorkflowRunFeed = Html.component({
                     disabled: busy,
                     onUpdate: (value) => WorkflowRunFeedMessage.UpdatedReason({ key, value }),
                   })
-                    .attr("aria-label", m(msg("Reason for {title}", { title: view.title })))
+                    .attr("aria-label", m(msg`Reason for ${{ title: view.title }}`))
                     .attr(
                       "placeholder",
                       m(msg("Why, in a sentence. It goes with whichever answer you pick.")),
@@ -650,7 +644,7 @@ export const WorkflowRunFeed = Html.component({
                   neededFor !== undefined && reason.trim() === ""
                     ? h.p
                         .class("mt-1 text-xs text-muted-foreground")
-                        .children(m(msg("{reasonFor} needs a reason.", { reasonFor: neededFor })))
+                        .children(m(msg`${{ reasonFor: neededFor }} needs a reason.`))
                     : null,
                 ),
           );
@@ -667,7 +661,7 @@ export const WorkflowRunFeed = Html.component({
           formatDuration(elapsedOf(beat)),
           beat.attempts > 1 ? nthTry(beat.attempts, m) : null,
           beat.thread?.environmentId
-            ? m(msg("on {environment}", { environment: beat.thread.environmentId }))
+            ? m(msg`on ${{ environment: beat.thread.environmentId }}`)
             : null,
         ]
           .filter((part) => part !== null)
@@ -703,11 +697,7 @@ export const WorkflowRunFeed = Html.component({
                       .children(
                         under
                           ? m(msg("Watch live"))
-                          : m(
-                              msg("Transcript", {
-                                $context: "button that opens an agent's thread",
-                              }),
-                            ),
+                          : m(msg({ context: "button that opens an agent's thread" })`Transcript`),
                         LucideIcon(h, ArrowUpRight, { size: 12 }),
                       ),
             }),
@@ -766,16 +756,15 @@ export const WorkflowRunFeed = Html.component({
               return Note(
                 beat.name,
                 `${m(msg("withdrawn"))} · ${length}`,
-                h.p.class("mt-3 text-sm").children(
-                  withdrawal.reason === null
-                    ? m(msg("Withdrawn by {by}.", { by: withdrawal.by }))
-                    : m(
-                        msg("Withdrawn by {by}: {reason}", {
-                          by: withdrawal.by,
-                          reason: withdrawal.reason,
-                        }),
-                      ),
-                ),
+                h.p
+                  .class("mt-3 text-sm")
+                  .children(
+                    withdrawal.reason === null
+                      ? m(msg`Withdrawn by ${{ by: withdrawal.by }}.`)
+                      : m(
+                          msg`Withdrawn by ${{ by: withdrawal.by }}: ${{ reason: withdrawal.reason }}`,
+                        ),
+                  ),
               );
             }
             if (answer === null) {
@@ -788,18 +777,11 @@ export const WorkflowRunFeed = Html.component({
             const said = m(
               who === null
                 ? answer.reason === null
-                  ? msg("You said {choice}.", { choice: part("choice") })
-                  : msg("You said {choice}: {reason}", {
-                      choice: part("choice"),
-                      reason: answer.reason,
-                    })
+                  ? msg`You said ${{ choice: part("choice") }}.`
+                  : msg`You said ${{ choice: part("choice") }}: ${{ reason: answer.reason }}`
                 : answer.reason === null
-                  ? msg("{who} said {choice}.", { who, choice: part("choice") })
-                  : msg("{who} said {choice}: {reason}", {
-                      who,
-                      choice: part("choice"),
-                      reason: answer.reason,
-                    }),
+                  ? msg`${{ who }} said ${{ choice: part("choice") }}.`
+                  : msg`${{ who }} said ${{ choice: part("choice") }}: ${{ reason: answer.reason }}`,
             );
             return h.section
               .attr("aria-label", beat.name)
@@ -813,13 +795,13 @@ export const WorkflowRunFeed = Html.component({
                 ),
                 answer.answeredAt === null
                   ? null
-                  : h.p.class("mt-1 text-xs text-muted-foreground").children(
-                      m(
-                        msg("answered {time}", {
-                          time: formatRelativeTimeLabel(answer.answeredAt, clockMs, m),
-                        }),
+                  : h.p
+                      .class("mt-1 text-xs text-muted-foreground")
+                      .children(
+                        m(
+                          msg`answered ${{ time: formatRelativeTimeLabel(answer.answeredAt, clockMs, m) }}`,
+                        ),
                       ),
-                    ),
               );
           }
           case "sleep": {
@@ -828,16 +810,14 @@ export const WorkflowRunFeed = Html.component({
             return Note(
               beat.name,
               Number.isFinite(wakes) && wakes > nowMs
-                ? m(msg("wakes in {duration}", { duration: formatDuration(wakes - nowMs) }))
+                ? m(msg`wakes in ${{ duration: formatDuration(wakes - nowMs) }}`)
                 : m(msg("about to wake")),
             );
           }
           case "wait":
             return Note(
               beat.name,
-              under
-                ? m(msg("{duration} so far", { duration: length }))
-                : `${m(msg("waited"))} · ${length}`,
+              under ? m(msg`${{ duration: length }} so far`) : `${m(msg("waited"))} · ${length}`,
             );
           case "queue":
             return Note(
@@ -873,10 +853,7 @@ export const WorkflowRunFeed = Html.component({
           }
           case "step":
             if (under) {
-              return Note(
-                beat.name,
-                `${m(msg("running for {duration}", { duration: length }))}${tries}`,
-              );
+              return Note(beat.name, `${m(msg`running for ${{ duration: length }}`)}${tries}`);
             }
             return Note(
               beat.name,
@@ -961,7 +938,7 @@ export const WorkflowRunFeed = Html.component({
           tone: beatTone(beat, asks),
           name: beat.kind === "run" ? (beat.childRun?.title ?? beat.name) : beat.name,
           aside: asks
-            ? m(msg("Asks you", { $context: "a workflow step waits on a person's answer" }))
+            ? m(msg({ context: "a workflow step waits on a person's answer" })`Asks you`)
             : beat.status === "failed"
               ? (beat.detail ?? m(msg("failed")))
               : answer !== null
@@ -998,13 +975,12 @@ export const WorkflowRunFeed = Html.component({
                         row.steps.length <= 2
                           ? row.steps.map((step) => step.name).join(" · ")
                           : m(
-                              msg("{names} and {count} more", {
+                              msg`${{
                                 names: row.steps
                                   .slice(0, 2)
                                   .map((step) => step.name)
                                   .join(" · "),
-                                count: row.steps.length - 2,
-                              }),
+                              }} and ${{ count: row.steps.length - 2 }} more`,
                             ),
                       duration: formatDuration(Math.max(0, row.endMs - row.startMs)),
                     }),
@@ -1014,7 +990,7 @@ export const WorkflowRunFeed = Html.component({
                       h.div
                         .key(`together:${row.beats[0]?.name}`)
                         .class("px-1 pt-1 text-[11px] text-muted-foreground")
-                        .children(m(msg("{count} in parallel", { count: row.beats.length }))),
+                        .children(m(msg`${{ count: row.beats.length }} in parallel`)),
                       ...row.beats.map((beat) => beatRow(beat, true)),
                     ]
                   : [beatRow(row)],
@@ -1024,16 +1000,14 @@ export const WorkflowRunFeed = Html.component({
                 key: `question:${question.name}`,
                 tone: "input",
                 name: readWorkflowQuestion(question).title,
-                aside: m(
-                  msg("Asks you", { $context: "a workflow step waits on a person's answer" }),
-                ),
+                aside: m(msg({ context: "a workflow step waits on a person's answer" })`Asks you`),
               }),
             ),
             pausedApart
               ? TimelineRow({
                   key: "pause",
                   tone: "failed",
-                  name: m(msg("Paused", { $context: "a workflow run is paused" })),
+                  name: m(msg({ context: "a workflow run is paused" })`Paused`),
                   aside: run.detail,
                 })
               : null,
@@ -1120,7 +1094,7 @@ export const WorkflowRunFeed = Html.component({
               .class("-ms-2 md:hidden")
               .children(
                 LucideIcon(h, ArrowLeft),
-                m(msg("Runs", { $context: "noun, the list of workflow runs" })),
+                m(msg({ context: "noun, the list of workflow runs" })`Runs`),
               ),
             parent === null
               ? null
@@ -1130,7 +1104,7 @@ export const WorkflowRunFeed = Html.component({
                   onPress: WorkflowRunFeedMessage.PressedOpenRun({ runId: parent.runId }),
                 })
                   .class("h-auto px-0 font-normal text-muted-foreground underline")
-                  .children(m(msg("Part of {title}", { title: parent.title }))),
+                  .children(m(msg`Part of ${{ title: parent.title }}`)),
             h.div.class("flex items-center gap-2").children(
               h.h2.class("min-w-0 flex-1 text-base font-semibold break-words").children(run.title),
               WorkflowStateWord(h, node, m),
@@ -1152,13 +1126,13 @@ export const WorkflowRunFeed = Html.component({
                   .attr("aria-label", m(msg("Cancel run")))
                   .class("mt-2 flex flex-wrap items-center gap-2 text-foreground")
                   .children(
-                    h.span.class("min-w-0 flex-1").children(
-                      m(
-                        msg("Cancel {title}? Its agents stop and the run cannot be resumed.", {
-                          title: run.title,
-                        }),
+                    h.span
+                      .class("min-w-0 flex-1")
+                      .children(
+                        m(
+                          msg`Cancel ${{ title: run.title }}? Its agents stop and the run cannot be resumed.`,
+                        ),
                       ),
-                    ),
                     Button(h, {
                       variant: "outline",
                       size: "compact",
@@ -1178,19 +1152,15 @@ export const WorkflowRunFeed = Html.component({
                 h.span.children(run.workflow),
                 h.span.attr("aria-hidden", "true").children("·"),
                 h.span.children(
-                  m(
-                    msg("started {time}", {
-                      time: formatRelativeTimeLabel(run.startedAt, clockMs, m),
-                    }),
-                  ),
+                  m(msg`started ${{ time: formatRelativeTimeLabel(run.startedAt, clockMs, m) }}`),
                 ),
                 run.status === "paused"
                   ? null
                   : h.span.children(
                       `· ${
                         ended
-                          ? m(msg("took {duration}", { duration: formatDuration(ranMs) }))
-                          : m(msg("{duration} so far", { duration: formatDuration(ranMs) }))
+                          ? m(msg`took ${{ duration: formatDuration(ranMs) }}`)
+                          : m(msg`${{ duration: formatDuration(ranMs) }} so far`)
                       }`,
                     ),
                 run.retired

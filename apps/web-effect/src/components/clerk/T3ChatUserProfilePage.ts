@@ -1,12 +1,12 @@
 import { Command, Component, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
-import { resolveMarkedText } from "@t3tools/client-runtime/errors";
+import { resolveMarkedText, MarkedText } from "@t3tools/client-runtime/errors";
 import { T3CHAT_PLAN_TUNNEL_LIMITS, type RelayT3ChatLink } from "@t3tools/contracts/relay";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import { MessageSquare } from "lucide";
 
 import { managedTunnelCap } from "../../cloud/t3ConnectState.ts";
@@ -43,7 +43,7 @@ const T3ChatUserProfilePageMessage = UiSchema.TaggedEnum({
   PressedLink: {},
   CompletedLink: {
     url: Schema.NullOr(Schema.String),
-    error: Schema.NullOr(Schema.Array(Schema.String)),
+    error: Schema.NullOr(MarkedText),
     traceId: Schema.NullOr(Schema.String),
   },
   PressedUnlink: {},
@@ -59,24 +59,22 @@ const T3ChatUserProfilePageModel = Schema.Struct({
   linkUrl: Schema.NullOr(Schema.String),
 });
 
-function planLabel(h: H, link: RelayT3ChatLink, m: MFunctionType) {
+function planLabel(h: H, link: RelayT3ChatLink, m: M) {
   const upgrade = ExternalLink(h, T3CHAT_SUBSCRIPTION_URL, m(msg("Upgrade on T3 Chat")));
   switch (link.plan) {
     case "premier":
-      return m(
-        msg("Premier · up to {count} tunnels", { count: T3CHAT_PLAN_TUNNEL_LIMITS.premier }),
-      );
+      return m(msg`Premier · up to ${{ count: T3CHAT_PLAN_TUNNEL_LIMITS.premier }} tunnels`);
     case "pro":
       return InlineLinks<Msg>(
         m,
-        msg("Pro · up to {pro} tunnels. {upgrade} to Premier for {premier}.", {
-          pro: T3CHAT_PLAN_TUNNEL_LIMITS.pro,
-          premier: T3CHAT_PLAN_TUNNEL_LIMITS.premier,
-        }),
+        (slot) =>
+          msg`Pro · up to ${{ pro: T3CHAT_PLAN_TUNNEL_LIMITS.pro }} tunnels. ${{ upgrade: slot.upgrade }} to Premier for ${{ premier: T3CHAT_PLAN_TUNNEL_LIMITS.premier }}.`,
         { upgrade },
       );
     case "free":
-      return InlineLinks<Msg>(m, msg("{upgrade} for more tunnels"), { upgrade });
+      return InlineLinks<Msg>(m, (slot) => msg`${{ upgrade: slot.upgrade }} for more tunnels`, {
+        upgrade,
+      });
   }
 }
 
@@ -171,10 +169,7 @@ export const T3ChatUserProfilePage = Html.component({
       return ProfilePage(h, {
         title: "T3 Chat",
         description: m(
-          msg(
-            "Link a paid T3 Chat account for more T3 Connect tunnels: up to {pro} with Pro, {premier} with Premier.",
-            { pro: T3CHAT_PLAN_TUNNEL_LIMITS.pro, premier: T3CHAT_PLAN_TUNNEL_LIMITS.premier },
-          ),
+          msg`Link a paid T3 Chat account for more T3 Connect tunnels: up to ${{ pro: T3CHAT_PLAN_TUNNEL_LIMITS.pro }} with Pro, ${{ premier: T3CHAT_PLAN_TUNNEL_LIMITS.premier }} with Premier.`,
         ),
         action: ProfileRefreshButton(h, {
           pending: AsyncResult.isWaiting(result),
@@ -220,7 +215,8 @@ export const T3ChatUserProfilePage = Html.component({
                                 : model.linkUrl
                                   ? InlineLinks<Msg>(
                                       m,
-                                      msg("Confirm on {site}, then select Refresh."),
+                                      (slot) =>
+                                        msg`Confirm on ${{ site: slot.site }}, then select Refresh.`,
                                       { site: ExternalLink(h, model.linkUrl, "t3.chat") },
                                     )
                                   : m(msg("You confirm the link on t3.chat.")),

@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
-import { msg } from "gt-i18n";
+import { msg, plural, part } from "gt-i18n";
 import { ChevronDown, GitBranch, RefreshCw } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
@@ -103,30 +103,27 @@ export const DataBranchPicker = Html.component({
         value === ""
           ? m(msg("Select ref"))
           : h.props.startFromOrigin && selected?.isRemote === false
-            ? m(msg("From {branch} (remote)", { branch: value }))
-            : m(msg("From {branch}", { branch: value }));
+            ? m(msg`From ${{ branch: value }} (remote)`)
+            : m(msg`From ${{ branch: value }}`);
       const status = AsyncResult.isFailure(result)
         ? m(msg("Could not load refs."))
         : page === null
           ? m(msg("Loading refs..."))
           : page.totalCount > branches.length
             ? m(
-                msg(
-                  "{total, plural, one {Showing {shown} of {total} refs} other {Showing {shown} of {total} refs}}",
-                  { shown: branches.length, total: String(page.totalCount) },
-                ),
+                msg`${plural({ total: page.totalCount }, { one: part`Showing ${{ shown: branches.length }} of ${{ total: String(page.totalCount) }} refs`, other: part`Showing ${{ shown: branches.length }} of ${{ total: String(page.totalCount) }} refs` })}`,
               )
             : null;
       // apps/web's BranchPickerRefItem badge.
       const badge = (branch: (typeof branches)[number]) =>
         branch.current
-          ? m(msg("current", { $context: "git ref badge, the checked-out branch" }))
+          ? m(msg({ context: "git ref badge, the checked-out branch" })`current`)
           : branch.worktreePath !== null && branch.worktreePath !== h.props.cwd
-            ? m(msg("worktree", { $context: "git ref badge, checked out in another worktree" }))
+            ? m(msg({ context: "git ref badge, checked out in another worktree" })`worktree`)
             : branch.isRemote
-              ? m(msg("remote", { $context: "git ref badge, a remote branch" }))
+              ? m(msg({ context: "git ref badge, a remote branch" })`remote`)
               : branch.isDefault
-                ? m(msg("default", { $context: "git ref badge, the default branch" }))
+                ? m(msg({ context: "git ref badge, the default branch" })`default`)
                 : null;
       return Menu.Root(h, {
         props: {

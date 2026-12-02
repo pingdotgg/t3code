@@ -30,6 +30,7 @@ import {
   Tooltip,
 } from "../../ui/index.ts";
 import { msg } from "gt-i18n";
+import type { Marked } from "@t3tools/client-runtime/errors";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { SettingsSelect } from "./DataSelect.ts";
@@ -69,13 +70,13 @@ export type MaintenanceSettingsMessage = typeof MaintenanceSettingsMessage.Type;
 
 type ProfileOption = BackgroundActivityProfile | "advanced";
 
-const PROFILE_CHOICES: ReadonlyArray<{ readonly value: ProfileOption; readonly label: string }> = [
+const PROFILE_CHOICES: ReadonlyArray<{ readonly value: ProfileOption; readonly label: Marked }> = [
   { value: "balanced", label: msg("Balanced") },
   { value: "performance", label: msg("Performance") },
   { value: "battery-saver", label: msg("Battery saver") },
   {
     value: "advanced",
-    label: msg("Advanced", { $context: "background activity power profile" }),
+    label: msg({ context: "background activity power profile" })`Advanced`,
   },
 ];
 
@@ -581,9 +582,7 @@ export const MaintenanceSettings = Html.component({
               description:
                 option === "advanced"
                   ? m(
-                      msg("Uses custom intervals. Shared policy: {profile}.", {
-                        profile: m(PROFILE_LABELS[activeProfile]),
-                      }),
+                      msg`Uses custom intervals. Shared policy: ${{ profile: m(PROFILE_LABELS[activeProfile]) }}.`,
                     )
                   : m(PROFILE_DESCRIPTIONS[activeProfile]),
               reset: backgroundIsDefault

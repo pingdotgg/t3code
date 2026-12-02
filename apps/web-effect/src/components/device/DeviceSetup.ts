@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -28,7 +28,7 @@ export const DeviceHostUpdates = <M>(
     readonly state: DeviceServiceState;
     readonly retryingHostId: DeviceHostId | null;
     readonly onRetry: (hostId: DeviceHostId) => M;
-    readonly m: MFunctionType;
+    readonly m: Messages;
   },
 ) => {
   const { state, m } = options;
@@ -163,7 +163,7 @@ const STEP_LABELS = [msg("Device hub"), msg("Simulators"), msg("Agent access")] 
 
 const StatusLine = <M>(
   h: Html.H<M>,
-  options: { readonly pending: boolean; readonly text: string; readonly m: MFunctionType },
+  options: { readonly pending: boolean; readonly text: string; readonly m: Messages },
 ) =>
   h.p
     .attr("role", "status")
@@ -288,9 +288,7 @@ export const DeviceSetup = Html.component({
               h.p
                 .key(host.id)
                 .class("whitespace-pre-line break-words")
-                .children(
-                  m(msg("{label}: {detail}", { label: host.label, detail: status.detail })),
-                ),
+                .children(m(msg`${{ label: host.label }}: ${{ detail: status.detail }}`)),
             ]
           : [];
       });
@@ -362,9 +360,7 @@ export const DeviceSetup = Html.component({
                             .attr("aria-current", index === model.step ? "step" : undefined)
                             .attr(
                               "aria-label",
-                              m(
-                                msg("{step}, step {number}", { step: m(label), number: index + 1 }),
-                              ),
+                              m(msg`${{ step: m(label) }}, step ${{ number: index + 1 }}`),
                             )
                             .disabled(locked || index > model.step)
                             .class(

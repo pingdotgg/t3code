@@ -5,8 +5,8 @@ import type {
   VcsStatusResult,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, select } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 /** The Changes row: `baseRef` null means uncommitted changes against HEAD. */
 export const VcsChanges = Schema.Struct({
@@ -96,9 +96,9 @@ const run = (label: string, action: GitStackedAction | "pull"): GitQuickAction =
 });
 
 /** apps/web GitActionsControl.logic `resolveQuickAction`, with the icon apps/web draws for it. */
-export function resolveQuickAction(status: VcsStatusResult | null, m: MFunctionType) {
-  const commit = m(msg("Commit", { $context: "verb, git action" }));
-  const push = m(msg("Push", { $context: "verb, git action" }));
+export function resolveQuickAction(status: VcsStatusResult | null, m: M) {
+  const commit = m(msg({ context: "verb, git action" })`Commit`);
+  const push = m(msg({ context: "verb, git action" })`Push`);
   if (!status) return hint(commit, m(msg("Git status is unavailable.")), "commit");
   const term = termOf(status);
   const hasOpenPr = status.pr?.state === "open";
@@ -108,11 +108,7 @@ export function resolveQuickAction(status: VcsStatusResult | null, m: MFunctionT
   const upToDate = m(msg("Branch is up to date. No action needed."));
   const pushAndPr = () =>
     run(
-      m(
-        msg("Push & create {term, select, mr {MR} cr {change request} other {PR}}", {
-          term,
-        }),
-      ),
+      m(msg`Push & create ${select({ term }, { mr: "MR", cr: "change request", other: "PR" })}`),
       "create_pr",
     );
 
@@ -120,10 +116,7 @@ export function resolveQuickAction(status: VcsStatusResult | null, m: MFunctionT
     return hint(
       commit,
       m(
-        msg(
-          "Create and checkout a ref before pushing or opening a {term, select, mr {merge request} cr {change request} other {pull request}}.",
-          { term },
-        ),
+        msg`Create and checkout a ref before pushing or opening a ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}.`,
       ),
       "commit",
     );
@@ -132,11 +125,7 @@ export function resolveQuickAction(status: VcsStatusResult | null, m: MFunctionT
     if (isBehind || (!status.hasUpstream && !status.hasPrimaryRemote)) return run(commit, "commit");
     if (hasOpenPr || status.isDefaultRef) return run(m(msg("Commit & push")), "commit_push");
     return run(
-      m(
-        msg("Commit, push & {term, select, mr {MR} cr {change request} other {PR}}", {
-          term,
-        }),
-      ),
+      m(msg`Commit, push & ${select({ term }, { mr: "MR", cr: "change request", other: "PR" })}`),
       "commit_push_pr",
     );
   }
@@ -169,7 +158,7 @@ export function resolveQuickAction(status: VcsStatusResult | null, m: MFunctionT
   if (hasOpenPr) return hint(commit, upToDate, "commit");
   if (hasDefaultBranchDelta && !status.isDefaultRef) {
     return run(
-      m(msg("Create {term, select, mr {MR} cr {change request} other {PR}}", { term })),
+      m(msg`Create ${select({ term }, { mr: "MR", cr: "change request", other: "PR" })}`),
       "create_pr",
     );
   }
@@ -183,10 +172,7 @@ export interface GitMenuItem {
 }
 
 /** apps/web GitActionsControl.logic `buildMenuItems`. */
-export function gitMenuItems(
-  status: VcsStatusResult | null,
-  m: MFunctionType,
-): ReadonlyArray<GitMenuItem> {
+export function gitMenuItems(status: VcsStatusResult | null, m: M): ReadonlyArray<GitMenuItem> {
   if (!status) return [];
   const hasBranch = status.refName !== null;
   const hasOpenPr = status.pr?.state === "open";
@@ -194,13 +180,13 @@ export function gitMenuItems(
   const reachesRemote = status.hasUpstream || status.hasPrimaryRemote;
   const commit: GitMenuItem = {
     value: "commit",
-    label: m(msg("Commit", { $context: "verb, git action" })),
+    label: m(msg({ context: "verb, git action" })`Commit`),
     disabled: !status.hasWorkingTreeChanges,
   };
   if (!status.hasPrimaryRemote) return [commit];
   const push: GitMenuItem = {
     value: "push",
-    label: m(msg("Push", { $context: "verb, git action" })),
+    label: m(msg({ context: "verb, git action" })`Push`),
     disabled: !(hasBranch && !isBehind && status.aheadCount > 0 && reachesRemote),
   };
   if (hasOpenPr) return [commit, push];
@@ -210,9 +196,7 @@ export function gitMenuItems(
     {
       value: "create_pr",
       label: m(
-        msg("Create {term, select, mr {MR} cr {change request} other {PR}}", {
-          term: termOf(status),
-        }),
+        msg`Create ${select({ term: termOf(status) }, { mr: "MR", cr: "change request", other: "PR" })}`,
       ),
       disabled: !(
         hasBranch &&

@@ -246,12 +246,11 @@ export const WorkflowPane = Html.component({
       );
       return step === undefined
         ? (model.titles[tabKey(tab)] ??
-            m(msg("Agent", { $context: "fallback title of a coding agent's thread" })))
+            m(msg({ context: "fallback title of a coding agent's thread" })`Agent`))
         : m(
-            msg("{step} · transcript", {
-              step: step.name,
-              $context: "tab: the agent thread of a workflow step",
-            }),
+            msg({
+              context: "tab: the agent thread of a workflow step",
+            })`${{ step: step.name }} · transcript`,
           );
     };
 

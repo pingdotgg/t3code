@@ -20,6 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { msg } from "gt-i18n";
+import type { Marked } from "@t3tools/client-runtime/errors";
 import {
   AlarmClock,
   ArrowRight,
@@ -40,7 +41,7 @@ import {
   Zap,
 } from "lucide";
 import { snoozeWakeLabel } from "@t3tools/client-runtime/state/thread-settled";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -273,7 +274,7 @@ const LONG_USER_MESSAGE_LINES = 14;
 const LONG_PLAN_LINES = 24;
 
 /** A row's timestamp, as apps/web TimelineRowTimestamp. */
-export function formatTime(iso: string, format: TimestampFormat, m: MFunctionType): string {
+export function formatTime(iso: string, format: TimestampFormat, m: M): string {
   return formatDayAwareTimestamp(iso, format, Date.now(), undefined, m);
 }
 
@@ -329,7 +330,7 @@ function toggle(model: Model, id: string, fallback: boolean) {
 
 function copyButton(
   h: H,
-  m: MFunctionType,
+  m: M,
   model: Model,
   id: string,
   text: string,
@@ -360,7 +361,7 @@ const timestamp = (h: H, time: string) =>
   time && h.p.class("text-xs tabular-nums text-muted-foreground").children(time);
 
 /** The message's text with apps/web's quote cards in place of its citation links. */
-function userMessageText(h: H, m: MFunctionType, text: string) {
+function userMessageText(h: H, m: M, text: string) {
   const segments = splitCitations(text);
   if (segments.every((segment) => segment._tag === "text")) return text;
   return segments.map((segment, index) => {
@@ -409,7 +410,7 @@ function userMessageText(h: H, m: MFunctionType, text: string) {
 
 function renderUserMessage(
   h: H,
-  m: MFunctionType,
+  m: M,
   row: Extract<ThreadRow, { _tag: "UserMessage" }>,
   props: TimelineRowProps,
   model: Model,
@@ -426,8 +427,7 @@ function renderUserMessage(
   const folded = row.attribution === "agent";
   const fold = toggle(model, "fold", false);
   const foldOpen = fold.open || matches(props, row.text);
-  const sender =
-    row.sender ?? m(msg("Agent", { $context: "sender of a message from another agent" }));
+  const sender = row.sender ?? m(msg({ context: "sender of a message from another agent" })`Agent`);
   const summary =
     row.text
       .split(/\r?\n/)
@@ -448,8 +448,8 @@ function renderUserMessage(
             isSteer && Icons.rotateCcw(h, 10),
             h.span.children(
               row.guest !== null
-                ? m(msg("{name} (guest)", { name: row.guest }))
-                : m(msg("Steer", { $context: "noun, a message that steers the running turn" })),
+                ? m(msg`${{ name: row.guest }} (guest)`)
+                : m(msg({ context: "noun, a message that steers the running turn" })`Steer`),
             ),
           ),
       row.images.length > 0 &&
@@ -605,7 +605,7 @@ function renderUserMessage(
 
 function renderAssistantMessage(
   h: H,
-  m: MFunctionType,
+  m: M,
   row: Extract<ThreadRow, { _tag: "AssistantMessage" }>,
   props: TimelineRowProps,
   model: Model,
@@ -715,7 +715,7 @@ function groupIcon(h: H, kind: string) {
   }
 }
 
-function statusSuffix(h: H, m: MFunctionType, entry: WorkEntry) {
+function statusSuffix(h: H, m: M, entry: WorkEntry) {
   if (isThreadActiveStatus(entry.status)) {
     return h.span.class("shrink-0 text-[11px] text-muted-foreground").children(m(msg("Running…")));
   }
@@ -728,7 +728,7 @@ function statusSuffix(h: H, m: MFunctionType, entry: WorkEntry) {
   if (entry.status === "cancelled" || entry.status === "interrupted") {
     return h.span
       .class("shrink-0 text-[11px] text-muted-foreground")
-      .children(m(msg("Stopped", { $context: "tool call status" })));
+      .children(m(msg({ context: "tool call status" })`Stopped`));
   }
   return null;
 }
@@ -758,13 +758,7 @@ function entryHasDetail(entry: WorkEntry) {
 const DETAIL_PRE =
   "max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-code p-2.5 font-mono text-[11px] leading-relaxed text-muted-foreground";
 
-function renderEntryDetail(
-  h: H,
-  m: MFunctionType,
-  entry: WorkEntry,
-  props: TimelineRowProps,
-  model: Model,
-) {
+function renderEntryDetail(h: H, m: M, entry: WorkEntry, props: TimelineRowProps, model: Model) {
   const theme = props.theme;
   if (entry.qa.length > 0) {
     return h.div.class("space-y-2 pt-1").children(
@@ -826,7 +820,7 @@ function renderEntryDetail(
             : fetched.state === "failed"
               ? h.div
                   .class("text-destructive")
-                  .children(m(msg("Couldn't load output: {error}", { error: fetched.error })))
+                  .children(m(msg`Couldn't load output: ${{ error: fetched.error }}`))
               : fetched.state === "gone"
                 ? h.div.class("text-destructive").children(m(msg("Output is no longer available.")))
                 : h.div.class("italic text-muted-foreground").children(m(msg("No output."))),
@@ -884,13 +878,7 @@ function renderEntryDetail(
   return h.pre.class(DETAIL_PRE).children(text || m(msg("(no output)")));
 }
 
-function renderEntry(
-  h: H,
-  m: MFunctionType,
-  entry: WorkEntry,
-  props: TimelineRowProps,
-  model: Model,
-) {
+function renderEntry(h: H, m: M, entry: WorkEntry, props: TimelineRowProps, model: Model) {
   const hasDetail = entryHasDetail(entry);
   const state = toggle(model, `entry:${entry.id}`, false);
   const open = state.open;
@@ -951,7 +939,7 @@ function renderEntry(
 
 function renderWorkGroup(
   h: H,
-  m: MFunctionType,
+  m: M,
   row: Extract<ThreadRow, { _tag: "WorkGroup" }>,
   props: TimelineRowProps,
   model: Model,
@@ -974,7 +962,7 @@ function renderWorkGroup(
         .attr(
           "aria-label",
           row.hasFailure
-            ? m(msg("{label}, tool call failed", { label: workGroupSummary(row, m) }))
+            ? m(msg`${{ label: workGroupSummary(row, m) }}, tool call failed`)
             : workGroupSummary(row, m),
         )
         .class(WORK_GROUP_HEADER, "cursor-pointer")
@@ -1001,7 +989,7 @@ function renderWorkGroup(
 
 function renderPlan(
   h: H,
-  m: MFunctionType,
+  m: M,
   row: Extract<ThreadRow, { _tag: "ProposedPlan" }>,
   props: TimelineRowProps,
   model: Model,
@@ -1022,9 +1010,7 @@ function renderPlan(
         h.div
           .class("flex min-w-0 items-center gap-2")
           .children(
-            Badge(h, { variant: "secondary" }).children(
-              m(msg("Plan", { $context: "badge, noun" })),
-            ),
+            Badge(h, { variant: "secondary" }).children(m(msg({ context: "badge, noun" })`Plan`)),
             Card.Title(h)
               .attr("data-thread-find-text", "true")
               .class("truncate font-medium")
@@ -1082,10 +1068,10 @@ function renderPlan(
 }
 
 // As apps/web TimelinePendingApprovalRow APPROVAL_PRESENTATION.
-const APPROVAL_LABELS: Record<string, { readonly label: string; readonly detail: string }> = {
+const APPROVAL_LABELS: Record<string, { readonly label: string; readonly detail: Marked }> = {
   command: {
     label: msg("Command approval"),
-    detail: msg("Command", { $context: "noun, shell command awaiting approval" }),
+    detail: msg({ context: "noun, shell command awaiting approval" })`Command`,
   },
   "file-change": { label: msg("File change approval"), detail: msg("File change") },
   file_change: { label: msg("File change approval"), detail: msg("File change") },
@@ -1096,7 +1082,7 @@ const APPROVAL_LABELS: Record<string, { readonly label: string; readonly detail:
 
 function renderApproval(
   h: H,
-  m: MFunctionType,
+  m: M,
   row: Extract<ThreadRow, { _tag: "ApprovalRequest" }>,
   props: TimelineRowProps,
 ) {
@@ -1129,7 +1115,7 @@ function renderApproval(
       canAnswer &&
         h.div.class("mt-3 flex flex-wrap gap-2").children(
           Button(h, { variant: "default", size: "compact", onPress: decide("accept") }).children(
-            m(msg("Approve", { $context: "verb, response to an approval request" })),
+            m(msg({ context: "verb, response to an approval request" })`Approve`),
           ),
           Button(h, {
             variant: "outline",
@@ -1140,14 +1126,14 @@ function renderApproval(
             variant: "destructive-outline",
             size: "compact",
             onPress: decide("decline"),
-          }).children(m(msg("Decline", { $context: "verb, response to an approval request" }))),
+          }).children(m(msg({ context: "verb, response to an approval request" })`Decline`)),
         ),
     );
 }
 
 function renderSubagent(
   h: H,
-  m: MFunctionType,
+  m: M,
   row: Extract<ThreadRow, { _tag: "Subagent" }>,
   props: TimelineRowProps,
   model: Model,
@@ -1170,7 +1156,7 @@ function renderSubagent(
           size: "sm",
         })
           .class("font-mono")
-          .children(active ? m(msg("Running", { $context: "subagent status" })) : row.status),
+          .children(active ? m(msg({ context: "subagent status" })`Running`) : row.status),
         row.childThreadId !== null &&
           !props.readOnly &&
           Button(h, {
@@ -1201,7 +1187,7 @@ function renderSubagent(
 
 function renderNotice(
   h: H,
-  m: MFunctionType,
+  m: M,
   row: Extract<ThreadRow, { _tag: "Notice" }>,
   props: TimelineRowProps,
 ) {
@@ -1268,7 +1254,7 @@ function notificationIcon(h: H, icon: Extract<ThreadRow, { _tag: "Notification" 
 // apps/web SimpleWorkEntryRow for a notification; one from a child thread opens it.
 function renderNotification(
   h: H,
-  m: MFunctionType,
+  m: M,
   row: Extract<ThreadRow, { _tag: "Notification" }>,
   props: TimelineRowProps,
 ) {
@@ -1310,13 +1296,15 @@ function renderNotification(
 }
 
 function compactedLabel(
-  m: MFunctionType,
+  m: M,
   title: string,
   tokens: { readonly before: string; readonly after: string },
 ) {
   return title
-    ? m(msg("{title} {before} → {after} tokens", { title: m(title), ...tokens }))
-    : m(msg("Context compacted {before} → {after} tokens", tokens));
+    ? m(
+        msg`${{ title: m(title) }} ${{ before: tokens.before }} → ${{ after: tokens.after }} tokens`,
+      )
+    : m(msg`Context compacted ${{ before: tokens.before }} → ${{ after: tokens.after }} tokens`);
 }
 
 /** apps/web draws the "→" of a token count as an arrow icon. */
@@ -1328,7 +1316,7 @@ function withArrow(h: H, text: string) {
 }
 
 // apps/web ContextCompactionTimelineRow.
-function renderCompaction(h: H, m: MFunctionType, row: Extract<ThreadRow, { _tag: "Compaction" }>) {
+function renderCompaction(h: H, m: M, row: Extract<ThreadRow, { _tag: "Compaction" }>) {
   const failed = row.failure !== null;
   const tokens =
     row.before !== null && row.after !== null ? { before: row.before, after: row.after } : null;
@@ -1358,7 +1346,7 @@ function renderCompaction(h: H, m: MFunctionType, row: Extract<ThreadRow, { _tag
 // apps/web TimelineSystemDivider.
 function renderDivider(
   h: H,
-  m: MFunctionType,
+  m: M,
   row: Extract<ThreadRow, { _tag: "Divider" }>,
   props: TimelineRowProps,
 ) {
@@ -1413,7 +1401,7 @@ function renderDivider(
 // apps/web ThreadStatusLine.
 function renderStatus(
   h: H,
-  m: MFunctionType,
+  m: M,
   row: Extract<ThreadRow, { _tag: "Status" }>,
   props: TimelineRowProps,
 ) {
@@ -1422,13 +1410,11 @@ function renderStatus(
   if (!snoozed && row.settledAt === null) return null;
   const label = snoozed
     ? m(
-        msg("Snoozed, {remaining} left", {
-          remaining: snoozeWakeLabel(row.snoozedUntil!, { now: new Date(now).toISOString() }, m),
-        }),
+        msg`Snoozed, ${{ remaining: snoozeWakeLabel(row.snoozedUntil!, { now: new Date(now).toISOString() }, m) }} left`,
       )
     : row.settledAt
-      ? m(msg("Settled {time}", { time: formatRelativeTimeLabel(row.settledAt, now, m) }))
-      : m(msg("Settled", { $context: "thread status" }));
+      ? m(msg`Settled ${{ time: formatRelativeTimeLabel(row.settledAt, now, m) }}`)
+      : m(msg({ context: "thread status" })`Settled`);
   return h.div
     .attr("data-chat-thread-status-line", "true")
     .class(
@@ -1458,13 +1444,7 @@ function readOnlyRequest<R extends { readonly pending: boolean; readonly statusL
     : row;
 }
 
-function renderRow(
-  h: H,
-  m: MFunctionType,
-  props: TimelineRowProps,
-  model: Model,
-  locale: string | undefined,
-) {
+function renderRow(h: H, m: M, props: TimelineRowProps, model: Model, locale: string | undefined) {
   const row = props.row;
   switch (row._tag) {
     case "UserMessage":
@@ -1535,7 +1515,7 @@ function renderRow(
         return Card.Root(h)
           .attr("data-timeline-row", "mcp-app")
           .class("px-3 py-2 text-xs text-muted-foreground")
-          .children(m(msg("The {server} app opens in T3 Code.", { server: row.server })));
+          .children(m(msg`The ${{ server: row.server }} app opens in T3 Code.`));
       }
       return h.div
         .attr("data-timeline-row", "mcp-app")

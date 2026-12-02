@@ -25,6 +25,7 @@ import {
   PRIMARY_LOCAL_ENVIRONMENT_ID,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
+import { asText } from "../../i18n/messages.ts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -73,9 +74,9 @@ export const primaryEnvironmentAuth = (bridge: DesktopBridge) =>
       catch: (cause) =>
         new ConnectionTransientError({
           reason: "remote-unavailable",
-          detail: msg("Could not load the desktop primary credential: {cause}", {
-            cause: String(cause),
-          }),
+          detail: asText(
+            msg`Could not load the desktop primary credential: ${{ cause: String(cause) }}`,
+          ),
         }),
     }).pipe(Effect.asSome),
   });
@@ -97,16 +98,15 @@ function sshPreparationError(cause: unknown) {
   }
   return new ConnectionTransientError({
     reason: "remote-unavailable",
-    detail: msg("Could not prepare the SSH environment: {message}", { message }),
+    detail: asText(msg`Could not prepare the SSH environment: ${{ message }}`),
   });
 }
 
 const differentMachine = (label: string) =>
   new ConnectionBlockedError({
     reason: "configuration",
-    detail: msg(
-      "That host reaches {label}, a different machine. Add it as its own environment instead.",
-      { label },
+    detail: asText(
+      msg`That host reaches ${{ label }}, a different machine. Add it as its own environment instead.`,
     ),
   });
 
@@ -195,13 +195,8 @@ const authenticateSshEnvironment = Effect.fn("DesktopConnection.authenticateSsh"
       }
       return new ConnectionBlockedError({
         reason: "configuration",
-        detail: msg(
-          "{label} runs T3 Code {serverVersion}, but this desktop is {appVersion}, and that server could not accept its pairing. Restart the T3 server on {label} so it runs {appVersion}, then retry.",
-          {
-            label: descriptor.label,
-            serverVersion: descriptor.serverVersion,
-            appVersion: APP_VERSION ?? "",
-          },
+        detail: asText(
+          msg`${{ label: descriptor.label }} runs T3 Code ${{ serverVersion: descriptor.serverVersion }}, but this desktop is ${{ appVersion: APP_VERSION ?? "" }}, and that server could not accept its pairing. Restart the T3 server on ${{ label: descriptor.label }} so it runs ${{ appVersion: APP_VERSION ?? "" }}, then retry.`,
         ),
       });
     },
@@ -306,9 +301,9 @@ export const sshEnvironmentGateway = (bridge: DesktopBridge) =>
         catch: (cause) =>
           new ConnectionTransientError({
             reason: "remote-unavailable",
-            detail: msg("Could not disconnect the SSH environment: {cause}", {
-              cause: String(cause),
-            }),
+            detail: asText(
+              msg`Could not disconnect the SSH environment: ${{ cause: String(cause) }}`,
+            ),
           }),
       });
     }),
@@ -396,7 +391,7 @@ const loadSecondary = Effect.fn("DesktopConnection.loadSecondary")(function* (
   ) {
     return yield* new ConnectionTransientError({
       reason: "endpoint-unavailable",
-      detail: msg("Desktop-local backend {id} is not ready yet.", { id: entry.id }),
+      detail: asText(msg`Desktop-local backend ${{ id: entry.id }} is not ready yet.`),
     });
   }
   const httpBaseUrl = entry.httpBaseUrl;

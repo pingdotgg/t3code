@@ -8,8 +8,8 @@ import {
   isEnvironmentMachineKind,
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part as gtPart } from "gt-i18n";
+import type { M as Messages } from "gt-i18n";
 import { ChevronRight, Ellipsis, Plug, Plus, QrCode as QrCodeIcon } from "lucide";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -166,10 +166,10 @@ const ScopeSummary = (
   key: string,
   scopes: ReadonlyArray<string>,
   label: string,
-  m: MFunctionType,
+  m: Messages,
 ) => {
   const count = m(
-    msg("{count, plural, one {{count} scope} other {{count} scopes}}", { count: scopes.length }),
+    msg`${plural({ count: scopes.length }, { one: gtPart`${{ count: scopes.length }} scope`, other: gtPart`${{ count: scopes.length }} scopes` })}`,
   );
   return Tooltip.Trigger(h, {
     key,
@@ -189,7 +189,7 @@ const ScopeSummary = (
     render: (trigger) =>
       trigger(h.button)
         .attr("type", "button")
-        .attr("aria-label", m(msg("{label}: show {scopes}", { label, scopes: count })))
+        .attr("aria-label", m(msg`${{ label }}: show ${{ scopes: count }}`))
         .class(
           "cursor-help underline decoration-border underline-offset-2 outline-hidden hover:text-foreground focus-visible:text-foreground",
         )
@@ -197,7 +197,7 @@ const ScopeSummary = (
   });
 };
 
-const networkDescription = (environment: AccessEnvironment, m: MFunctionType) => {
+const networkDescription = (environment: AccessEnvironment, m: Messages) => {
   const accessible =
     environment.authPolicy === "remote-reachable" ||
     (environment.authPolicy === "loopback-browser" && environment.directEndpointCount > 0);
@@ -220,7 +220,7 @@ const MachineMenuState = Schema.Literals(["closed", "root", "icon"]);
 type MachineMenu = typeof MachineMenuState.Type;
 
 /** apps/web's "More actions for this machine" menu with its EnvironmentIconMenu submenu. */
-const MachineMenu = (h: H, environment: AccessEnvironment, open: MachineMenu, m: MFunctionType) =>
+const MachineMenu = (h: H, environment: AccessEnvironment, open: MachineMenu, m: Messages) =>
   Menu.Root(h, {
     key: "machine-menu",
     props: {
@@ -287,14 +287,14 @@ const MachineMenu = (h: H, environment: AccessEnvironment, open: MachineMenu, m:
                               ? h.span.class("shrink-0 text-xs text-muted-foreground").children(
                                   environment.detectedMachine === null
                                     ? m(
-                                        msg("default", {
-                                          $context: "machine kind used when none is detected",
-                                        }),
+                                        msg({
+                                          context: "machine kind used when none is detected",
+                                        })`default`,
                                       )
                                     : m(
-                                        msg("detected", {
-                                          $context: "machine kind detected automatically",
-                                        }),
+                                        msg({
+                                          context: "machine kind detected automatically",
+                                        })`detected`,
                                       ),
                                 )
                               : null,
@@ -316,7 +316,7 @@ const EnvironmentSection = (
   permissionsOpen: boolean,
   machineMenu: MachineMenu,
   copied: string | null,
-  m: MFunctionType,
+  m: Messages,
 ) => {
   // apps/web's MCP URL row for the desktop app's own, loopback backend.
   const mcpUrl =
@@ -343,7 +343,7 @@ const EnvironmentSection = (
         Settings.Row(h, {
           title: m(msg("MCP URL")),
           description: m(
-            msg("Give this URL to an agent running on this machine: {url}", { url: mcpUrl }),
+            msg`Give this URL to an agent running on this machine: ${{ url: mcpUrl }}`,
           ),
           control: Button(h, {
             size: "sm",
@@ -440,7 +440,7 @@ const EnvironmentSection = (
                           .class("shrink-0 text-muted-foreground")
                           .children(
                             current.scopes.includes(option.scope)
-                              ? m(msg("Allowed", { $context: "permission state" }))
+                              ? m(msg({ context: "permission state" })`Allowed`)
                               : m(msg("Not granted")),
                           ),
                       ),
@@ -462,7 +462,7 @@ const PairingLinkRow = (
   copied: string | null,
   revoking: string | null,
   nowMs: number,
-  m: MFunctionType,
+  m: Messages,
 ) => {
   const url = credential === null ? null : pairingUrl(base, credential);
   const name = link.label ?? m(msg("Pairing link"));
@@ -481,7 +481,7 @@ const PairingLinkRow = (
                   h,
                   `status:${link.id}`,
                   "bg-warning",
-                  m(msg("Link created at {time}", { time: formatAccessTimestamp(link.createdAt) })),
+                  m(msg`Link created at ${{ time: formatAccessTimestamp(link.createdAt) }}`),
                 ),
                 h.h3.class("text-sm font-medium text-foreground").children(name),
               ),
@@ -520,7 +520,7 @@ const PairingLinkRow = (
               title: null,
             }),
           })
-            .attr("aria-label", m(msg("Revoke {name}", { name })))
+            .attr("aria-label", m(msg`Revoke ${{ name }}`))
             .children(revoking === link.id ? m(msg("Revoking…")) : m(msg("Revoke"))),
         ),
       ),
@@ -575,19 +575,17 @@ const ClientRow = (
   session: AgentsClientSession,
   revoking: string | null,
   nowMs: number,
-  m: MFunctionType,
+  m: Messages,
 ) => {
   const live = session.current || session.connected;
   const status = live
     ? session.lastConnectedAt
       ? m(
-          msg("Connected for {duration}", {
-            duration: formatElapsedDurationLabel(session.lastConnectedAt, nowMs, m),
-          }),
+          msg`Connected for ${{ duration: formatElapsedDurationLabel(session.lastConnectedAt, nowMs, m) }}`,
         )
       : m(msg("Connected"))
     : session.lastConnectedAt
-      ? m(msg("Last connected at {time}", { time: formatAccessTimestamp(session.lastConnectedAt) }))
+      ? m(msg`Last connected at ${{ time: formatAccessTimestamp(session.lastConnectedAt) }}`)
       : m(msg("Not connected yet."));
   const info = session.deviceInfo ?? (session.detail ? [session.detail] : []);
   return h.div
@@ -641,12 +639,10 @@ const ClientRow = (
                 onPress: AccessSettingsMessage.PressedRevoke({
                   action: "revokeClientSession",
                   id: session.sessionId,
-                  title: session.cloudConnect
-                    ? m(msg("Revoke {name}?", { name: session.label }))
-                    : null,
+                  title: session.cloudConnect ? m(msg`Revoke ${{ name: session.label }}?`) : null,
                 }),
               })
-                .attr("aria-label", m(msg("Revoke {name}", { name: session.label })))
+                .attr("aria-label", m(msg`Revoke ${{ name: session.label }}`))
                 .children(revoking === session.sessionId ? m(msg("Revoking…")) : m(msg("Revoke"))),
         ),
       ),
@@ -658,7 +654,7 @@ const ConnectDevicesSection = (
   requests: ReadonlyArray<AgentsPairingLink>,
   devices: ReadonlyArray<AgentsConnectDevice>,
   busy: string | null,
-  m: MFunctionType,
+  m: Messages,
 ) =>
   Settings.Section(h, {
     id: "connect-devices",
@@ -678,7 +674,7 @@ const ConnectDevicesSection = (
                     .children(
                       MonoText(
                         h,
-                        m(msg("Waiting for approval · {code}", { code: MONO_SLOT })),
+                        m(msg`Waiting for approval · ${{ code: MONO_SLOT }}`),
                         request.connectRequest?.verificationCode ?? "",
                       ),
                     ),
@@ -686,10 +682,7 @@ const ConnectDevicesSection = (
                     .class("text-xs text-muted-foreground")
                     .children(
                       m(
-                        msg(
-                          "{client}. Approve only if the device in front of you shows this code.",
-                          { client: request.connectRequest?.client ?? m(msg("Unknown device")) },
-                        ),
+                        msg`${{ client: request.connectRequest?.client ?? m(msg("Unknown device")) }}. Approve only if the device in front of you shows this code.`,
                       ),
                     ),
                 ),
@@ -721,20 +714,20 @@ const ConnectDevicesSection = (
           .class(ITEM_ROW)
           .children(
             h.div.class(ITEM_ROW_INNER).children(
-              h.div.class("min-w-0 flex-1 space-y-1").children(
-                h.p
-                  .class("text-sm font-medium text-foreground")
-                  .children(device.client ?? m(msg("Unknown device"))),
-                h.p.class("text-xs text-muted-foreground").children(
-                  h.span.class("font-mono tabular-nums").children(device.verificationCode),
-                  h.span.attr("aria-hidden", "true").children(" · "),
-                  m(
-                    msg("Trusted since {time}", {
-                      time: formatAccessTimestamp(device.approvedAt),
-                    }),
-                  ),
+              h.div
+                .class("min-w-0 flex-1 space-y-1")
+                .children(
+                  h.p
+                    .class("text-sm font-medium text-foreground")
+                    .children(device.client ?? m(msg("Unknown device"))),
+                  h.p
+                    .class("text-xs text-muted-foreground")
+                    .children(
+                      h.span.class("font-mono tabular-nums").children(device.verificationCode),
+                      h.span.attr("aria-hidden", "true").children(" · "),
+                      m(msg`Trusted since ${{ time: formatAccessTimestamp(device.approvedAt) }}`),
+                    ),
                 ),
-              ),
               h.div
                 .class("flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end")
                 .children(
@@ -745,9 +738,7 @@ const ConnectDevicesSection = (
                     onPress: AccessSettingsMessage.PressedRevoke({
                       action: "revokeConnectDevice",
                       id: device.proofKeyThumbprint,
-                      title: m(
-                        msg("Revoke {name}?", { name: device.name ?? m(msg("this device")) }),
-                      ),
+                      title: m(msg`Revoke ${{ name: device.name ?? m(msg("this device")) }}?`),
                     }),
                   }).children(
                     busy === device.proofKeyThumbprint ? m(msg("Revoking…")) : m(msg("Revoke")),
@@ -759,7 +750,7 @@ const ConnectDevicesSection = (
     ],
   });
 
-const ConnectRevokeDialog = (h: H, pending: typeof PendingConnectRevoke.Type, m: MFunctionType) =>
+const ConnectRevokeDialog = (h: H, pending: typeof PendingConnectRevoke.Type, m: Messages) =>
   Dialog.AlertRoot(h, {
     key: "connect-revoke",
     props: { open: true },
@@ -822,26 +813,22 @@ const ConnectRevokeDialog = (h: H, pending: typeof PendingConnectRevoke.Type, m:
 const summarize = (
   sessions: ReadonlyArray<AgentsClientSession>,
   links: ReadonlyArray<AgentsPairingLink>,
-  m: MFunctionType,
+  m: Messages,
 ) =>
   [
     m(
-      msg("{count, plural, one {{count} client} other {{count} clients}}", {
-        count: sessions.length,
-      }),
+      msg`${plural({ count: sessions.length }, { one: gtPart`${{ count: sessions.length }} client`, other: gtPart`${{ count: sessions.length }} clients` })}`,
     ),
     links.length > 0
       ? m(
-          msg("{count, plural, one {{count} pairing link} other {{count} pairing links}}", {
-            count: links.length,
-          }),
+          msg`${plural({ count: links.length }, { one: gtPart`${{ count: links.length }} pairing link`, other: gtPart`${{ count: links.length }} pairing links` })}`,
         )
       : null,
   ]
     .filter((part) => part !== null)
     .join(" · ");
 
-const CreateDialog = (h: H, draft: typeof PairingDraft.Type, creating: boolean, m: MFunctionType) =>
+const CreateDialog = (h: H, draft: typeof PairingDraft.Type, creating: boolean, m: Messages) =>
   Dialog.Root(h, {
     key: "create-pairing-link",
     props: { open: true },
@@ -892,7 +879,7 @@ const CreateDialog = (h: H, draft: typeof PairingDraft.Type, creating: boolean, 
                     variant: "outline",
                     disabled: creating,
                     onPress: AccessSettingsMessage.PressedStandardPreset(),
-                  }).children(m(msg("Standard", { $context: "standard permission preset" }))),
+                  }).children(m(msg({ context: "standard permission preset" })`Standard`)),
                 ),
               ),
               h.div
@@ -975,7 +962,7 @@ const AuthorizedClients = (
   h: H,
   access: AsyncResult.AsyncResult<AgentsAccess, string>,
   model: typeof AccessSettingsModel.Type,
-  m: MFunctionType,
+  m: Messages,
 ) => {
   const value = AsyncResult.isSuccess(access) ? access.value : null;
   const links = value?.pairingLinks.filter((link) => link.connectRequest === undefined) ?? [];
@@ -1134,12 +1121,7 @@ const accessAction = (action: typeof AccessAction.Type, id: string) =>
 /** What `revoking` holds while an action runs: its target, or the action when it has none. */
 const revokingKey = (action: typeof AccessAction.Type, id: string) => (id === "" ? action : id);
 
-const connectDevicesSection = (
-  h: H,
-  access: AgentsAccess,
-  busy: string | null,
-  m: MFunctionType,
-) => {
+const connectDevicesSection = (h: H, access: AgentsAccess, busy: string | null, m: Messages) => {
   const requests = access.pairingLinks.filter((link) => link.connectRequest !== undefined);
   return requests.length > 0 || access.connectDevices.length > 0
     ? ConnectDevicesSection(h, requests, access.connectDevices, busy, m)

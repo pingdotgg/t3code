@@ -9,7 +9,7 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 import {
   Archive,
   CircleCheck,
@@ -70,7 +70,7 @@ const ICONS: Partial<Record<SidebarMenuIcon, LucideNode>> = {
 export function threadMenuEntries(
   thread: Omit<ThreadItem, "id" | "environmentId" | "projectId" | "provider">,
   now: Date,
-  m: MFunctionType,
+  m: Messages,
 ): ReadonlyArray<SidebarMenuItem> {
   const nowIso = now.toISOString();
   const items = buildThreadMenuItems(

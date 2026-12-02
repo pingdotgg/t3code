@@ -1,6 +1,6 @@
 import { THEME_CSS_MAX_LENGTH } from "@t3tools/contracts";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import {
   createVividThemeColors,
@@ -122,21 +122,19 @@ export function themeIdFromName(name: string): string {
   return `theme-${(hash >>> 0).toString(36)}`;
 }
 
-function parseThemeColorOverrides(value: unknown, resolve: MFunctionType): ThemeColorOverrides {
+function parseThemeColorOverrides(value: unknown, resolve: M): ThemeColorOverrides {
   if (!isRecord(value)) throw new Error(resolve(msg("Theme colors must be objects.")));
 
   const overrides: Partial<Record<ThemeColorRole, string>> = {};
   for (const [role, color] of Object.entries(value)) {
     if (!THEME_COLOR_ROLE_SET.has(role)) {
-      throw new Error(resolve(msg('"{role}" is not a supported theme color role.', { role })));
+      throw new Error(resolve(msg`"${{ role }}" is not a supported theme color role.`));
     }
     const normalized = toCanonicalThemeColor(color);
     if (!normalized) {
       throw new Error(
         resolve(
-          msg('The color for "{role}" must be a literal CSS color such as oklch(0.62 0.2 280).', {
-            role,
-          }),
+          msg`The color for "${{ role }}" must be a literal CSS color such as oklch(0.62 0.2 280).`,
         ),
       );
     }
@@ -148,26 +146,21 @@ function parseThemeColorOverrides(value: unknown, resolve: MFunctionType): Theme
   return overrides;
 }
 
-function parseThemeSeedColor(name: string, value: unknown, resolve: MFunctionType): string {
+function parseThemeSeedColor(name: string, value: unknown, resolve: M): string {
   if (typeof value !== "string" || !toCanonicalThemeColor(value)) {
-    throw new Error(resolve(msg("The theme''s \"{name}\" must be a literal CSS color.", { name })));
+    throw new Error(resolve(msg`The theme's "${{ name }}" must be a literal CSS color.`));
   }
   return value;
 }
 
-export function parseThemeFile(
-  value: unknown,
-  resolve: MFunctionType = mFallback,
-): ThemeDefinition {
+export function parseThemeFile(value: unknown, resolve: M = mFallback): ThemeDefinition {
   if (!isRecord(value)) {
     throw new Error(resolve(msg("Theme files must contain a JSON object.")));
   }
   if (value.version !== THEME_FILE_VERSION) {
     throw new Error(
       resolve(
-        msg("This theme file uses an unsupported version. Expected {version}.", {
-          version: THEME_FILE_VERSION,
-        }),
+        msg`This theme file uses an unsupported version. Expected ${{ version: THEME_FILE_VERSION }}.`,
       ),
     );
   }
@@ -189,7 +182,7 @@ export function parseThemeFile(
     );
   }
   if (RESERVED_THEME_IDS.has(id)) {
-    throw new Error(resolve(msg('The theme id "{id}" is reserved.', { id })));
+    throw new Error(resolve(msg`The theme id "${{ id }}" is reserved.`));
   }
 
   const overrides = parseThemeColorOverrides(rawColors, resolve);
@@ -200,9 +193,7 @@ export function parseThemeFile(
 
   if (value.css !== undefined && !isThemeCss(value.css)) {
     throw new Error(
-      resolve(
-        msg("Theme CSS must be text of {max} characters or fewer.", { max: THEME_CSS_MAX_LENGTH }),
-      ),
+      resolve(msg`Theme CSS must be text of ${{ max: THEME_CSS_MAX_LENGTH }} characters or fewer.`),
     );
   }
 
@@ -224,11 +215,7 @@ export function parseThemeFile(
       }
       if (variantAppearance === appearance) {
         throw new Error(
-          resolve(
-            msg('Theme variants must not repeat the base appearance "{appearance}".', {
-              appearance,
-            }),
-          ),
+          resolve(msg`Theme variants must not repeat the base appearance "${{ appearance }}".`),
         );
       }
       const variantFallback = getDefaultThemeColors(variantAppearance);
@@ -257,7 +244,7 @@ export function parseThemeFile(
 export function renameTheme(
   theme: ThemeDefinition,
   name: string,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ThemeDefinition {
   return parseThemeFile(
     {

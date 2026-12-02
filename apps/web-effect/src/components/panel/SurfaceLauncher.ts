@@ -5,7 +5,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 import {
   ChevronDown,
   FileDiff,
@@ -55,7 +55,7 @@ export interface SideChatOffer {
 }
 
 export const surfaceActions = (
-  m: MFunctionType,
+  m: Messages,
   available: Readonly<Record<Exclude<SurfaceKind, "sideChat">, boolean>>,
   sideChat?: SideChatOffer,
 ): ReadonlyArray<SurfaceAction> => [

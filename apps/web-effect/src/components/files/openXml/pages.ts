@@ -1,5 +1,5 @@
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import {
   createWorkerClient,
@@ -304,14 +304,14 @@ const rasterizeAll = async (vectors: ReadonlyArray<VectorRequest>, signal: Abort
 const transfers = (bitmaps: ReadonlyArray<VectorBitmap>) =>
   bitmaps.flatMap((value) => (value.bitmap ? [value.bitmap] : []));
 
-const pageCount = (m: MFunctionType, count: number) =>
-  m(msg("{count, plural, one {{count} page} other {{count} pages}}", { count }));
+const pageCount = (m: M, count: number) =>
+  m(msg`${plural({ count }, { one: part`${{ count }} page`, other: part`${{ count }} pages` })}`);
 
 /** apps/web's WordDocument: pages painted by its document worker, with a selectable text layer. */
 export function mountWord(
   node: HTMLElement,
   bytes: ArrayBuffer,
-  m: MFunctionType,
+  m: M,
   callbacks: RendererCallbacks,
 ): Renderer {
   const controller = new AbortController();
@@ -418,7 +418,7 @@ export function mountWord(
   };
 
   const pages = mountPages(surface, {
-    label: (index) => m(msg("Page {number}", { number: String(index + 1) })),
+    label: (index) => m(msg`Page ${{ number: String(index + 1) }}`),
     paint: (index, canvas, scale, signal) => paint(index, canvas, scale, signal),
     overlay: textLayer,
     onError: fail,
@@ -432,7 +432,7 @@ export function mountWord(
       pages.setPages(first.pages);
       callbacks.opened(
         first.loading
-          ? m(msg("{count}+ pages", { count: String(first.pages.length) }))
+          ? m(msg`${{ count: String(first.pages.length) }}+ pages`)
           : pageCount(m, first.pages.length),
       );
       if (!first.loading) return;
@@ -485,7 +485,7 @@ type SlideMethods = {
 export function mountSlides(
   node: HTMLElement,
   bytes: ArrayBuffer,
-  m: MFunctionType,
+  m: M,
   callbacks: RendererCallbacks,
 ): Renderer {
   const controller = new AbortController();
@@ -550,7 +550,7 @@ export function mountSlides(
   };
 
   const pages = mountPages(surface, {
-    label: (index) => m(msg("Slide {number}", { number: String(index + 1) })),
+    label: (index) => m(msg`Slide ${{ number: String(index + 1) }}`),
     paint,
     overlay: (index, row) => {
       if (!slides[index]?.hidden) return () => {};
@@ -597,9 +597,7 @@ export function mountSlides(
       callbacks.page(0, opened.length);
       callbacks.opened(
         m(
-          msg("{count, plural, one {{count} slide} other {{count} slides}}", {
-            count: opened.length,
-          }),
+          msg`${plural({ count: opened.length }, { one: part`${{ count: opened.length }} slide`, other: part`${{ count: opened.length }} slides` })}`,
         ),
       );
     })

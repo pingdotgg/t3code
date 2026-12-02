@@ -1,7 +1,7 @@
 import type { Component, View } from "@effect/ui";
 import type { Html } from "@effect/ui/html";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 import { Combobox as KitCombobox, type ComboboxEvents } from "@effect/ui-kit";
 
 import { Icons } from "../components/Icons.ts";
@@ -54,7 +54,7 @@ export const Input = <M>(
     readonly size?: InputSize | undefined;
     readonly clear?: boolean | undefined;
     /** Resolves this primitive's own copy; pass `messagesFor(h.reads.i18n.locale)`. */
-    readonly resolve?: MFunctionType | undefined;
+    readonly resolve?: Messages | undefined;
   },
 ) =>
   combobox
@@ -76,7 +76,7 @@ export const Input = <M>(
                 .attr(
                   "aria-label",
                   (options.resolve ?? mFallback)(
-                    msg("Clear", { $context: "button, clears the input" }),
+                    msg({ context: "button, clears the input" })`Clear`,
                   ),
                 )
                 .class(
@@ -91,7 +91,7 @@ export const Input = <M>(
             .attr(
               "aria-label",
               (options.resolve ?? mFallback)(
-                msg("Show {label} options", { label: options.label.toLowerCase() }),
+                msg`Show ${{ label: options.label.toLowerCase() }} options`,
               ),
             )
             .attr("tabindex", "-1")
@@ -129,7 +129,7 @@ export const Content = <M, C extends View.Children<M>>(
   combobox: Pick<ComboboxParts, "positioner" | "popup" | "list" | "empty">,
   options: {
     readonly empty?: string | undefined;
-    readonly resolve?: MFunctionType | undefined;
+    readonly resolve?: Messages | undefined;
     readonly children: C;
   },
 ) =>
@@ -191,7 +191,7 @@ export const Chip = <M>(
   options: {
     readonly value: string;
     readonly label: string;
-    readonly resolve?: MFunctionType | undefined;
+    readonly resolve?: Messages | undefined;
   },
 ) =>
   combobox
@@ -209,7 +209,7 @@ export const Chip = <M>(
           element: h.button
             .attr(
               "aria-label",
-              (options.resolve ?? mFallback)(msg("Remove {label}", { label: options.label })),
+              (options.resolve ?? mFallback)(msg`Remove ${{ label: options.label }}`),
             )
             .class(
               "inline-flex size-4 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground",

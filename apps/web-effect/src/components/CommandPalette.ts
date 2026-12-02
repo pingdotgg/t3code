@@ -6,7 +6,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
@@ -517,7 +517,7 @@ function searchModeGroups(
   props: CommandPaletteProps,
   model: CommandPaletteModel,
   mode: "files" | "contents",
-  m: MFunctionType,
+  m: M,
 ): ReadonlyArray<PaletteGroup> {
   const cwd = paletteSearchRoot(props);
   if (
@@ -546,18 +546,14 @@ function searchModeGroups(
           label:
             mode === "files"
               ? (searchTarget(props).project?.title ?? m(msg("Files")))
-              : m(msg("Matches", { $context: "search results" })),
+              : m(msg({ context: "search results" })`Matches`),
           items,
         },
       ];
 }
 
 /** apps/web's ProjectFilePicker and ProjectContentSearchDialog empty states. */
-function searchEmptyState(
-  props: CommandPaletteProps,
-  model: CommandPaletteModel,
-  m: MFunctionType,
-): string {
+function searchEmptyState(props: CommandPaletteProps, model: CommandPaletteModel, m: M): string {
   if (paletteSearchRoot(props) === null) return m(msg("Open a project to search its files."));
   if (model.error !== null) return model.error;
   const typed = model.query.trim().length > 0;
@@ -579,7 +575,7 @@ const THREAD_GROUPS = new Set(["threads", "recent-threads", "messages"]);
 
 function linkedThreadGroup(
   linked: NonNullable<CommandPaletteProps["linkedThreads"]>,
-  m: MFunctionType,
+  m: M,
 ): PaletteGroup {
   return {
     id: "linked-threads",
@@ -611,11 +607,11 @@ function featuresOnScreen(props: CommandPaletteProps, model: CommandPaletteModel
 let lastGroups: {
   readonly props: CommandPaletteProps;
   readonly model: CommandPaletteModel;
-  readonly m: MFunctionType;
+  readonly m: M;
   readonly groups: ReturnType<typeof buildGroups>;
 } | null = null;
 
-function groupsFor(props: CommandPaletteProps, model: CommandPaletteModel, m: MFunctionType) {
+function groupsFor(props: CommandPaletteProps, model: CommandPaletteModel, m: M) {
   if (lastGroups?.props === props && lastGroups.model === model && lastGroups.m === m) {
     return lastGroups.groups;
   }
@@ -624,7 +620,7 @@ function groupsFor(props: CommandPaletteProps, model: CommandPaletteModel, m: MF
   return groups;
 }
 
-function buildGroups(props: CommandPaletteProps, model: CommandPaletteModel, m: MFunctionType) {
+function buildGroups(props: CommandPaletteProps, model: CommandPaletteModel, m: M) {
   if (model.inputMode !== null) return [];
   if (isSearchMode(model.submenu)) return searchModeGroups(props, model, model.submenu, m);
   const linked =
@@ -933,7 +929,7 @@ function PaletteRow(
     readonly active: boolean;
     readonly index: number;
     readonly projects: ReadonlyArray<SidebarProject>;
-    readonly m: MFunctionType;
+    readonly m: M;
   },
 ) {
   const icon = rowIcon(h, item, options.projects);
@@ -1274,10 +1270,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
           variant: "error",
           title: m(msg("Could not start triage")),
           description: m(
-            msg("{description} Run {command} in a terminal on that machine instead.", {
-              description: m(description),
-              command: TRIAGE_CLI_COMMAND,
-            }),
+            msg`${{ description: m(description) }} Run ${{ command: TRIAGE_CLI_COMMAND }} in a terminal on that machine instead.`,
           ),
           timeout: 0,
         }),
@@ -1390,7 +1383,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
               : model.submenu === "contents"
                 ? searchProject === undefined
                   ? m(msg("Search project contents…"))
-                  : m(msg("Search in {project}", { project: searchProject.title }))
+                  : m(msg`Search in ${{ project: searchProject.title }}`)
                 : model.submenu !== null
                   ? m(msg("Search..."))
                   : m(msg("Search commands, projects, and threads..."));
@@ -1400,7 +1393,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
           model.inputMode === "new-project"
             ? m(msg("Create"))
             : model.inputMode === "add-project-path"
-              ? m(msg("Add", { $context: "button, adds the typed folder as a project" }))
+              ? m(msg({ context: "button, adds the typed folder as a project" })`Add`)
               : model.inputMode === "clone-destination"
                 ? m(msg("Clone"))
                 : model.inputMode === "clone-url" || model.inputMode === "clone-repository"
@@ -1557,7 +1550,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                       .class(
                         "shrink-0 cursor-pointer rounded-md px-1.5 py-0.5 text-sm font-medium text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
                       )
-                      .children(m(msg("Open in {app}", { app: localFileManagerName(m) })))
+                      .children(m(msg`Open in ${{ app: localFileManagerName(m) }}`))
                   : null,
               ),
           ],

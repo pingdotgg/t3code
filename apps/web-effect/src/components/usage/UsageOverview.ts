@@ -15,8 +15,8 @@ import {
   type HourlyTotals,
   type MergedUsage,
 } from "@t3tools/shared/usageMerge";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part as gtPart } from "gt-i18n";
+import type { M as Messages } from "gt-i18n";
 import { ExternalLink } from "lucide";
 
 import {
@@ -69,16 +69,16 @@ export const SEGMENTED_CLASS =
   "contents [&_[data-slot=toggle]]:px-2.5 sm:[&_[data-slot=toggle]]:text-sm";
 
 /** apps/web's SpeedPremium: the premium paid for fast modes. */
-export const SpeedPremium = <M>(h: Html.H<M>, m: MFunctionType, premium: string) =>
+export const SpeedPremium = <M>(h: Html.H<M>, m: Messages, premium: string) =>
   h.span.class("text-xs text-muted-foreground").children(
-    interleave(m(msg("Premium {premium}", { premium: part("premium") })), {
+    interleave(m(msg`Premium ${{ premium: part("premium") }}`), {
       premium: h.span.key("premium").class("text-foreground tabular-nums").children(premium),
     }),
   );
 
 export const ShareBar = <M>(
   h: Html.H<M>,
-  m: MFunctionType,
+  m: Messages,
   options: {
     readonly label: string;
     readonly segments: ReadonlyArray<ShareSegment>;
@@ -145,19 +145,16 @@ export const ShareBar = <M>(
   );
 };
 
-const sessionsLabel = (m: MFunctionType, count: number, locale: string | undefined) =>
+const sessionsLabel = (m: Messages, count: number, locale: string | undefined) =>
   m(
-    msg("{count, plural, one {{formatted} session} other {{formatted} sessions}}", {
-      count,
-      formatted: formatCount(count, locale),
-    }),
+    msg`${plural({ count }, { one: gtPart`${{ formatted: formatCount(count, locale) }} session`, other: gtPart`${{ formatted: formatCount(count, locale) }} sessions` })}`,
   );
 
-const totalLabels = (m: MFunctionType) => [
+const totalLabels = (m: Messages) => [
   m(msg("Processed tokens")),
   m(msg("Cached input")),
   m(msg("Uncached input")),
-  m(msg("Output", { $context: "output tokens" })),
+  m(msg({ context: "output tokens" })`Output`),
   m(msg("Cache savings")),
 ];
 
@@ -173,7 +170,7 @@ const Metric = (h: H, label: string, value: string, loading: boolean) =>
     );
 
 export interface UsageOverviewOptions {
-  readonly m: MFunctionType;
+  readonly m: Messages;
   readonly locale: string | undefined;
   readonly hour12: boolean;
   readonly data: MergedUsage;
@@ -246,9 +243,7 @@ export const UsageOverview = (h: H, options: UsageOverviewOptions) => {
                 ? Tooltip.Trigger(h, {
                     key: "unpriced",
                     label: m(
-                      msg("API estimate excludes {share} unpriced records.", {
-                        share: formatPercent(data.costQuality.unpricedShare),
-                      }),
+                      msg`API estimate excludes ${{ share: formatPercent(data.costQuality.unpricedShare) }} unpriced records.`,
                     ),
                     render: (trigger) =>
                       trigger(h.button)
@@ -332,16 +327,10 @@ export const UsageOverview = (h: H, options: UsageOverviewOptions) => {
                   .children(
                     metric === "cost"
                       ? m(
-                          msg("{share} of cost · {tokens} tokens", {
-                            share: formatPercent(share),
-                            tokens: formatTokens(totals?.totalTokens ?? 0),
-                          }),
+                          msg`${{ share: formatPercent(share) }} of cost · ${{ tokens: formatTokens(totals?.totalTokens ?? 0) }} tokens`,
                         )
                       : m(
-                          msg("{share} of tokens · {cost}", {
-                            share: formatPercent(share),
-                            cost: usd(totals?.costUsd ?? 0),
-                          }),
+                          msg`${{ share: formatPercent(share) }} of tokens · ${{ cost: usd(totals?.costUsd ?? 0) }}`,
                         ),
                   ),
               );
@@ -460,7 +449,7 @@ export const UsageOverview = (h: H, options: UsageOverviewOptions) => {
 const ModelTable = (
   h: H,
   options: {
-    readonly m: MFunctionType;
+    readonly m: Messages;
     readonly usd: (value: number) => string;
     readonly models: MergedUsage["models"];
     readonly peak: number;
@@ -479,7 +468,7 @@ const ModelTable = (
           h.th.class("py-2 pl-6 font-normal").children(m(msg("Cost"))),
           h.th
             .class("hidden py-2 pl-6 font-normal sm:table-cell")
-            .children(m(msg("Share", { $context: "column heading, percentage share" }))),
+            .children(m(msg({ context: "column heading, percentage share" })`Share`)),
           h.th.class("py-2 pr-2 pl-6 font-normal").children(m(msg("Tokens"))),
         ),
     ),
@@ -547,7 +536,7 @@ const ModelTable = (
 const TimeTable = (
   h: H,
   options: {
-    readonly m: MFunctionType;
+    readonly m: Messages;
     readonly usd: (value: number) => string;
     readonly periods: ReadonlyArray<DailyTotals | HourlyTotals>;
     readonly active: ReadonlyArray<UsageProviderKind>;
@@ -626,7 +615,7 @@ const TimeTable = (
 };
 
 /** apps/web's UsageSkeleton: the overview's shape while the first answer loads. */
-export const UsageSkeleton = (h: H, m: MFunctionType) =>
+export const UsageSkeleton = (h: H, m: Messages) =>
   h.div
     .attr("role", "status")
     .attr("aria-label", m(msg("Loading usage")))

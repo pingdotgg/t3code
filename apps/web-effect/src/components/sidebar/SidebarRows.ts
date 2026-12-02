@@ -1,8 +1,8 @@
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { snoozeWakeLabel } from "@t3tools/client-runtime/state/thread-settled";
 import { Html } from "@effect/ui/html";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part as gtPart } from "gt-i18n";
+import type { M } from "gt-i18n";
 import {
   AlarmClock,
   AlarmClockOff,
@@ -77,11 +77,9 @@ function IssueBadge(h: H, ctx: RowContext, thread: SidebarThread) {
   if (first === undefined) return null;
   const label =
     issues.length === 1
-      ? ctx.m(msg("Issue {key}: {title}", { key: first.displayKey, title: first.title }))
+      ? ctx.m(msg`Issue ${{ key: first.displayKey }}: ${{ title: first.title }}`)
       : ctx.m(
-          msg("{count, plural, one {{count} linked issue} other {{count} linked issues}}", {
-            count: issues.length,
-          }),
+          msg`${plural({ count: issues.length }, { one: gtPart`${{ count: issues.length }} linked issue`, other: gtPart`${{ count: issues.length }} linked issues` })}`,
         );
   return h.span
     .attr("role", "img")
@@ -170,7 +168,7 @@ export interface RowContext {
   readonly model: SidebarModel;
   readonly derived: SidebarDerived;
   readonly nowMs: number;
-  readonly m: MFunctionType;
+  readonly m: M;
 }
 
 export function ProjectBadge(h: H, project: SidebarProject | undefined, size: "sm" | "md" = "md") {
@@ -815,7 +813,7 @@ export function SlimRow(
                           )
                           .children(
                             LucideIcon(h, AlarmClock, { size: 12 }),
-                            ctx.m(msg("Woke", { $context: "thread status: woke from snooze" })),
+                            ctx.m(msg({ context: "thread status: woke from snooze" })`Woke`),
                           )
                       : trailing,
                     state.jumpLabel !== null && JumpBadge(h, state.jumpLabel),
@@ -904,7 +902,7 @@ export function DragBoundary(h: H, ctx: RowContext, section: "pinned" | "active"
 
 export function FolderHeader(
   h: H,
-  m: MFunctionType,
+  m: M,
   project: SidebarProject,
   count: number,
   hiddenCount: number,
@@ -956,7 +954,7 @@ export function FolderHeader(
             size: "icon-xs",
             onPress: SidebarMessage.PressedNewThread({ project: project.ref }),
           })
-            .attr("aria-label", m(msg("New thread in {project}", { project: project.title })))
+            .attr("aria-label", m(msg`New thread in ${{ project: project.title }}`))
             .children(Icons.plus(h, 14)),
         ),
     );

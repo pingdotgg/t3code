@@ -1,6 +1,6 @@
 import type { Html } from "@effect/ui/html";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part as gtPart } from "gt-i18n";
+import type { M } from "gt-i18n";
 import { ChevronDown, Plus, RotateCcw, X } from "lucide";
 
 import { Button, Dialog, Input, Label, LucideIcon, Menu, Table, Tooltip } from "../../ui/index.ts";
@@ -28,13 +28,7 @@ const priceInput = (
     .attr("spellcheck", "false");
 
 /** apps/web's "Apply to" menu: every environment, or the ones ticked. */
-const ApplyToMenu = (
-  h: H,
-  m: MFunctionType,
-  dialog: PriceDialog,
-  selection: string,
-  disabled: boolean,
-) =>
+const ApplyToMenu = (h: H, m: M, dialog: PriceDialog, selection: string, disabled: boolean) =>
   Menu.Root(h, {
     key: "apply-to",
     props: {
@@ -103,7 +97,7 @@ const ApplyToMenu = (
 export const UsagePriceDialog = (
   h: H,
   options: {
-    readonly m: MFunctionType;
+    readonly m: M;
     readonly dialog: PriceDialog;
     /** The environments "Apply to" picked. */
     readonly selected: ReadonlyArray<PriceTarget>;
@@ -123,9 +117,7 @@ export const UsagePriceDialog = (
     selected.length === 1
       ? selected[0]!.label
       : m(
-          msg("{count, plural, one {{count} environments} other {{count} environments}}", {
-            count: selected.length,
-          }),
+          msg`${plural({ count: selected.length }, { one: gtPart`${{ count: selected.length }} environments`, other: gtPart`${{ count: selected.length }} environments` })}`,
         );
   const selection = dialog.selectedIds === null ? m(msg("All environments")) : destination;
   return Dialog.Root(h, {
@@ -292,7 +284,7 @@ export const UsagePriceDialog = (
                             )
                             .children(
                               result.status === "failed"
-                                ? m(msg("Not saved · {error}", { error: result.error ?? "" }))
+                                ? m(msg`Not saved · ${{ error: result.error ?? "" }}`)
                                 : result.status === "saved"
                                   ? m(msg("Saved"))
                                   : m(msg("Saving…")),
@@ -307,9 +299,7 @@ export const UsagePriceDialog = (
             .children(
               h.span
                 .class("text-xs text-muted-foreground")
-                .children(
-                  options.changed ? m(msg("Changes apply to {destination}", { destination })) : "",
-                ),
+                .children(options.changed ? m(msg`Changes apply to ${{ destination }}`) : ""),
               h.div.class("flex w-full flex-wrap justify-end gap-2 sm:w-auto").children(
                 options.changed
                   ? Button(h, {
@@ -342,13 +332,7 @@ export const UsagePriceDialog = (
   });
 };
 
-const PriceRow = (
-  h: H,
-  m: MFunctionType,
-  row: UsagePriceRow,
-  saving: boolean,
-  error: string | undefined,
-) => {
+const PriceRow = (h: H, m: M, row: UsagePriceRow, saving: boolean, error: string | undefined) => {
   const isNew = row.original === null;
   const modelName = row.model || m(msg("new model"));
   const alias = row.alias.trim();
@@ -382,7 +366,7 @@ const PriceRow = (
             .key("alias")
             .children(
               priceInput(h, row, "alias", { disabled: saving })
-                .attr("aria-label", m(msg("Map {model} to model", { model: modelName })))
+                .attr("aria-label", m(msg`Map ${{ model: modelName }} to model`))
                 .attr("list", "usage-alias-models")
                 .attr(
                   "placeholder",
@@ -403,7 +387,7 @@ const PriceRow = (
                 .class("whitespace-normal")
                 .children(
                   h.span.class("break-all text-muted-foreground").children(
-                    interleave(m(msg("Counted as {alias}", { alias: part("alias") })), {
+                    interleave(m(msg`Counted as ${{ alias: part("alias") }}`), {
                       alias,
                     }),
                   ),
@@ -416,12 +400,7 @@ const PriceRow = (
                   priceInput(h, row, field.key, { disabled: saving })
                     .attr(
                       "aria-label",
-                      m(
-                        msg("{field} price for {model}", {
-                          field: m(field.label),
-                          model: modelName,
-                        }),
-                      ),
+                      m(msg`${{ field: m(field.label) }} price for ${{ model: modelName }}`),
                     )
                     .attr("inputmode", "decimal")
                     .attr(
@@ -456,10 +435,10 @@ const PriceRow = (
               .attr(
                 "aria-label",
                 row.removed
-                  ? m(msg("Undo reset for {model}", { model: row.model }))
+                  ? m(msg`Undo reset for ${{ model: row.model }}`)
                   : isNew
                     ? m(msg("Remove new model"))
-                    : m(msg("Reset price for {model} to automatic", { model: row.model })),
+                    : m(msg`Reset price for ${{ model: row.model }} to automatic`),
               )
               .children(LucideIcon(h, isNew ? X : RotateCcw)),
         }),

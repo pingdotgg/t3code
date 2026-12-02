@@ -1,7 +1,7 @@
 import { Command, Component, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 
@@ -30,7 +30,7 @@ type Msg = typeof DevicesSettingsMessage.Type;
 const BUSY_STATUSES = new Set(["installing", "starting"]);
 
 /** apps/web's DeviceToolVersions trigger text: the running or installed version, else why not. */
-function toolText(version: AgentsToolVersion | null, m: MFunctionType): string {
+function toolText(version: AgentsToolVersion | null, m: M): string {
   if (version === null) return m(msg("Version unknown"));
   const installed = version.runningVersion
     ? version.runningVersion
@@ -42,13 +42,13 @@ function toolText(version: AgentsToolVersion | null, m: MFunctionType): string {
   return installed ? `v${installed}` : m(msg("Not installed"));
 }
 
-const toolAriaLabel = (version: AgentsToolVersion | null, tool: string, m: MFunctionType) => {
+const toolAriaLabel = (version: AgentsToolVersion | null, tool: string, m: M) => {
   const text = toolText(version, m);
   return version === null
-    ? m(msg("{tool}: version unknown. Show details", { tool }))
+    ? m(msg`${{ tool }}: version unknown. Show details`)
     : text.startsWith("v")
-      ? m(msg("{tool}: version {version}. Show details", { tool, version: text.slice(1) }))
-      : m(msg("{tool}: not installed. Show details", { tool }));
+      ? m(msg`${{ tool }}: version ${{ version: text.slice(1) }}. Show details`)
+      : m(msg`${{ tool }}: not installed. Show details`);
 };
 
 /** apps/web's DeviceToolVersions: an inline version that opens the tool's details. */
@@ -59,7 +59,7 @@ const ToolVersions = (
     readonly state: AgentsDeviceState | null;
     readonly open: boolean;
     readonly pending: string | null;
-    readonly m: MFunctionType;
+    readonly m: M;
   },
 ) => {
   const { tool, state, m } = options;
@@ -100,24 +100,22 @@ const ToolVersions = (
                           .children(
                             h.dt
                               .class("text-muted-foreground")
-                              .children(m(msg("Running", { $context: "running tool version" }))),
+                              .children(m(msg({ context: "running tool version" })`Running`)),
                             h.dd
                               .class("text-right font-mono")
                               .children(version.runningVersion ?? m(msg("Not running"))),
                             h.dt
                               .class("text-muted-foreground")
-                              .children(m(msg("Required", { $context: "required tool version" }))),
+                              .children(m(msg({ context: "required tool version" })`Required`)),
                             h.dd.class("text-right font-mono").children(version.requiredVersion),
                             h.dt
                               .class("text-muted-foreground")
-                              .children(
-                                m(msg("Installed", { $context: "installed tool versions" })),
-                              ),
+                              .children(m(msg({ context: "installed tool versions" })`Installed`)),
                             h.dd
                               .class("text-right font-mono break-words")
                               .children(
                                 version.installedVersions.join(", ") ||
-                                  m(msg("None", { $context: "no versions" })),
+                                  m(msg({ context: "no versions" })`None`),
                               ),
                           ),
                       ),
@@ -145,7 +143,7 @@ const ToolActions = (
   state: AgentsDeviceState,
   tool: "hub" | "agent",
   pending: string | null,
-  m: MFunctionType,
+  m: M,
 ) => {
   const local = state.hosts.find((host) => host.kind === "local");
   const version = local ? local[tool] : null;
@@ -160,9 +158,7 @@ const ToolActions = (
           }),
           size: "sm",
         }).children(
-          pending === `update-${tool}`
-            ? m(msg("Updating…"))
-            : m(msg("Update", { $context: "verb" })),
+          pending === `update-${tool}` ? m(msg("Updating…")) : m(msg({ context: "verb" })`Update`),
         )
       : null,
     state.supportsToolInspection

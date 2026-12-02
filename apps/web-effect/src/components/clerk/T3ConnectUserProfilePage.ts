@@ -1,13 +1,13 @@
 import { Command, Component, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
-import { resolveMarkedText } from "@t3tools/client-runtime/errors";
+import { resolveMarkedText, MarkedText } from "@t3tools/client-runtime/errors";
 import { EnvironmentId } from "@t3tools/contracts";
 import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import { Server } from "lucide";
 
 import { managedTunnelCap } from "../../cloud/t3ConnectState.ts";
@@ -41,14 +41,14 @@ import {
 
 const linkedAtFormatter = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 
-function linkedAtLabel(value: string, m: MFunctionType): string {
+function linkedAtLabel(value: string, m: M): string {
   const linkedAt = new Date(value);
   return Number.isNaN(linkedAt.getTime())
     ? m(msg("Link date unavailable"))
-    : m(msg("Linked {date}", { date: linkedAtFormatter.format(linkedAt) }));
+    : m(msg`Linked ${{ date: linkedAtFormatter.format(linkedAt) }}`);
 }
 
-const endpointLabel = (environment: RelayClientEnvironmentRecord, m: MFunctionType) =>
+const endpointLabel = (environment: RelayClientEnvironmentRecord, m: M) =>
   environment.endpoint.providerKind === "cloudflare_tunnel"
     ? m(msg("Managed tunnel"))
     : m(msg("Activity publishing only"));
@@ -67,7 +67,7 @@ const T3ConnectUserProfilePageMessage = UiSchema.TaggedEnum({
   PressedLinkT3Chat: {},
   CompletedLinkT3Chat: {
     url: Schema.NullOr(Schema.String),
-    error: Schema.NullOr(Schema.Array(Schema.String)),
+    error: Schema.NullOr(MarkedText),
     traceId: Schema.NullOr(Schema.String),
   },
 });
@@ -86,12 +86,7 @@ const T3ConnectUserProfilePageModel = Schema.Struct({
 });
 type Model = typeof T3ConnectUserProfilePageModel.Type;
 
-const EnvironmentRow = (
-  h: H,
-  environment: RelayClientEnvironmentRecord,
-  model: Model,
-  m: MFunctionType,
-) => {
+const EnvironmentRow = (h: H, environment: RelayClientEnvironmentRecord, model: Model, m: M) => {
   const busy = model.deregistering !== null;
   const confirming = model.confirming === environment.environmentId;
   return ProfileRow(
@@ -132,23 +127,19 @@ const EnvironmentRow = (
               .attr("role", "group")
               .attr(
                 "aria-label",
-                m(
-                  msg("Confirm deregistration of {environment}", {
-                    environment: environment.label,
-                  }),
-                ),
+                m(msg`Confirm deregistration of ${{ environment: environment.label }}`),
               )
               .children(
                 h.h4
                   .class("text-sm leading-4.5 font-semibold text-foreground")
                   .children(m(msg("Deregister server"))),
-                h.p.class("mt-1 text-xs leading-4.5 text-muted-foreground").children(
-                  m(
-                    msg("“{environment}” will be removed from this account.", {
-                      environment: environment.label,
-                    }),
+                h.p
+                  .class("mt-1 text-xs leading-4.5 text-muted-foreground")
+                  .children(
+                    m(
+                      msg`“${{ environment: environment.label }}” will be removed from this account.`,
+                    ),
                   ),
-                ),
                 h.p
                   .class("mt-4 max-w-xl text-xs leading-4.5 text-muted-foreground")
                   .children(
@@ -321,9 +312,13 @@ export const T3ConnectUserProfilePage = Html.component({
               cap.upgrade
                 ? h.p.class("mt-2 text-xs leading-4.5 text-muted-foreground").children(
                     cap.upgrade === "link" && model.linkUrl
-                      ? InlineLinks<Msg>(m, msg("Confirm on {site}, then select Refresh."), {
-                          site: ExternalLink(h, model.linkUrl, "t3.chat"),
-                        })
+                      ? InlineLinks<Msg>(
+                          m,
+                          (slot) => msg`Confirm on ${{ site: slot.site }}, then select Refresh.`,
+                          {
+                            site: ExternalLink(h, model.linkUrl, "t3.chat"),
+                          },
+                        )
                       : [
                           `${tunnelUpgradeCopy(cap.upgrade, m)} `,
                           cap.upgrade === "link"

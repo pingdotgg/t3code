@@ -16,8 +16,8 @@ import {
 } from "@t3tools/contracts";
 import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import { type ChannelSwitchRelease, channelSwitchBlockReason } from "./trackSwitch.ts";
 
@@ -116,20 +116,18 @@ export interface SkippedMachine {
 
 const UPDATE_ON_THAT_MACHINE = msg("update T3 Code on that machine");
 
-function unavailableReason(machine: UpdateEverythingMachine, m: MFunctionType): string | null {
+function unavailableReason(machine: UpdateEverythingMachine, m: M): string | null {
   if (machine.turnedOff === true) {
     return m(
-      msg("turned off", {
-        $context: "why a server update was skipped: its saved connection is off",
-      }),
+      msg({ context: "why a server update was skipped: its saved connection is off" })`turned off`,
     );
   }
   if (!machine.connected) return machine.connectionError ?? m(msg("not connected"));
   if (machine.serverConfig === null) {
     return m(
-      msg("still loading", {
-        $context: "why a server update was skipped: its settings have not arrived yet",
-      }),
+      msg({
+        context: "why a server update was skipped: its settings have not arrived yet",
+      })`still loading`,
     );
   }
   if (!machine.canMaintain) return m(msg("no permission"));
@@ -141,7 +139,7 @@ function unavailableReason(machine: UpdateEverythingMachine, m: MFunctionType): 
 function managedMachineUpdateDenial(
   config: NonNullable<UpdateEverythingMachine["serverConfig"]>,
   targetVersion: string | undefined,
-  m: MFunctionType,
+  m: M,
 ): string | undefined {
   const policy = config.managedPolicy;
   return (
@@ -159,7 +157,7 @@ function managedMachineUpdateDenial(
 export function collectServerUpdateTargets(
   machines: ReadonlyArray<UpdateEverythingMachine>,
   targetVersion: string,
-  m: MFunctionType,
+  m: M,
 ): { readonly targets: ServerUpdateTarget[]; readonly skipped: SkippedMachine[] } {
   const targets: ServerUpdateTarget[] = [];
   const skipped: SkippedMachine[] = [];
@@ -202,7 +200,7 @@ export function collectServerUpdateTargets(
       serverChannel !== cliReleaseChannelOf(targetVersion) &&
       (selfUpdate !== "desktop-managed" || serverChannel === "stable")
     ) {
-      skip(m(msg("on the {channel} channel", { channel: serverChannel })));
+      skip(m(msg`on the ${{ channel: serverChannel }} channel`));
       continue;
     }
     targets.push({
@@ -225,7 +223,7 @@ function isOnTrack(version: string, channel: DesktopUpdateChannel): boolean {
 function trackSwitchMove(
   config: NonNullable<UpdateEverythingMachine["serverConfig"]>,
   sameTrack: boolean,
-  m: MFunctionType,
+  m: M,
 ): { readonly selfUpdate: ServerSelfUpdateCapability } | { readonly skip: string } {
   if (cliReleaseChannelOf(config.environment.serverVersion) === "preview") {
     return { skip: m(msg("runs a preview build")) };
@@ -251,7 +249,7 @@ function trackSwitchMove(
 export function collectChannelSwitchTargets(
   machines: ReadonlyArray<UpdateEverythingMachine>,
   release: ChannelSwitchRelease,
-  m: MFunctionType,
+  m: M,
 ): { readonly targets: ServerUpdateTarget[]; readonly skipped: SkippedMachine[] } {
   const targets: ServerUpdateTarget[] = [];
   const skipped: SkippedMachine[] = [];
@@ -321,9 +319,7 @@ export function collectChannelSwitchTargets(
     ) {
       skip(
         m(
-          msg("run `{command}` there", {
-            command: `t3 update --channel ${release.channel === "nightly" ? "nightly" : "stable"} --allow-downgrade`,
-          }),
+          msg`run \`${{ command: `t3 update --channel ${release.channel === "nightly" ? "nightly" : "stable"} --allow-downgrade` }}\` there`,
         ),
       );
       continue;
@@ -337,7 +333,7 @@ export function collectChannelSwitchTargets(
 export function awaitsTrackSwitch(
   machine: Pick<UpdateEverythingMachine, "serverConfig" | "hostedByThisApp">,
   channel: DesktopUpdateChannel,
-  m: MFunctionType,
+  m: M,
 ): boolean {
   const config = machine.serverConfig;
   return (
@@ -360,7 +356,7 @@ export function nothingToMove(
     readonly rows: ReadonlyArray<{ readonly skipped: string | null }>;
     readonly hasTargets: boolean;
   },
-  m: MFunctionType,
+  m: M,
 ): { readonly note: string | null; readonly disabledReason: string | null } {
   if (input.switchesLocal || input.rows.some((row) => row.skipped === null)) {
     return { note: null, disabledReason: null };
@@ -371,18 +367,14 @@ export function nothingToMove(
     return {
       note: null,
       disabledReason: allOnTrack
-        ? m(msg("Every connected machine is already on {label}.", { label }))
-        : m(msg("No machine can switch to {label} now.", { label })),
+        ? m(msg`Every connected machine is already on ${{ label }}.`)
+        : m(msg`No machine can switch to ${{ label }} now.`),
     };
   }
   return {
     note: allOnTrack
-      ? m(
-          msg("Every connected machine is already on {label}. This only saves the track.", {
-            label,
-          }),
-        )
-      : m(msg("No machine can switch to {label} now. This only saves the track.", { label })),
+      ? m(msg`Every connected machine is already on ${{ label }}. This only saves the track.`)
+      : m(msg`No machine can switch to ${{ label }} now. This only saves the track.`),
     disabledReason: null,
   };
 }
@@ -508,7 +500,7 @@ export type RestoredRetry = ServerUpdateTarget | "current";
 export function resolveRestoredRetry(
   machine: UpdateRunMachine,
   machines: ReadonlyArray<UpdateEverythingMachine>,
-  m: MFunctionType,
+  m: M,
 ): RestoredRetry | null {
   const targetVersion = machine.handedOffVersion;
   if (machine.result !== "failed" || machine.server !== null || targetVersion === null) return null;
@@ -527,11 +519,11 @@ export function resolveRestoredRetry(
 
 const UPDATE_SLOW_AFTER_MS = 3 * 60 * 1000;
 
-export function formatUpdateElapsed(ms: number, m: MFunctionType): string {
+export function formatUpdateElapsed(ms: number, m: M): string {
   const minutes = Math.floor(ms / 60_000);
   if (minutes < 1) return m(msg("<1m"));
-  if (minutes < 60) return m(msg("{minutes}m", { minutes }));
-  return m(msg("{hours}h {minutes}m", { hours: Math.floor(minutes / 60), minutes: minutes % 60 }));
+  if (minutes < 60) return m(msg`${{ minutes }}m`);
+  return m(msg`${{ hours: Math.floor(minutes / 60) }}h ${{ minutes: minutes % 60 }}m`);
 }
 
 export interface UpdateRunMachineView {
@@ -561,7 +553,7 @@ const RUN_STATUS_LABELS: Record<UpdateRunMachineStatus, string> = {
   failed: msg("failed"),
 };
 
-export const runStatusLabel = (status: UpdateRunMachineStatus, m: MFunctionType) =>
+export const runStatusLabel = (status: UpdateRunMachineStatus, m: M) =>
   m(RUN_STATUS_LABELS[status]);
 
 const isRunActive = (status: UpdateRunMachineStatus) => status !== "done" && status !== "failed";
@@ -571,13 +563,13 @@ export function describeUpdateCapsule(
   machines: ReadonlyArray<UpdateRunMachineView>,
   local: UpdateRunLocalState,
   now: number,
-  m: MFunctionType,
+  m: M,
 ): UpdateCapsuleView {
   if (run.phase === "countdown" && run.restartAt !== null) {
     const seconds = Math.max(0, Math.ceil((run.restartAt - now) / 1000));
     return {
       tone: "default",
-      label: m(msg("Restart in {seconds}s", { seconds })),
+      label: m(msg`Restart in ${{ seconds }}s`),
       action: "later",
     };
   }
@@ -601,7 +593,7 @@ export function describeUpdateCapsule(
   if (machines.some(({ status }) => isRunActive(status))) {
     return {
       tone: "default",
-      label: m(msg("{done} of {total} updated", { done, total: machines.length })),
+      label: m(msg`${{ done }} of ${{ total: machines.length }} updated`),
       action: null,
     };
   }
@@ -611,7 +603,7 @@ export function describeUpdateCapsule(
       label:
         local.percent === null
           ? m(msg("Downloading"))
-          : m(msg("Downloading {percent}%", { percent: Math.floor(local.percent) })),
+          : m(msg`Downloading ${{ percent: Math.floor(local.percent) }}%`),
       action: null,
     };
   }
@@ -621,11 +613,9 @@ export function describeUpdateCapsule(
       tone: "failed",
       label:
         failed.length === 1
-          ? m(msg("{machine} failed", { machine: failed[0]!.machine.label }))
+          ? m(msg`${{ machine: failed[0]!.machine.label }} failed`)
           : m(
-              msg("{count, plural, one {{count} failed} other {{count} failed}}", {
-                count: failed.length,
-              }),
+              msg`${plural({ count: failed.length }, { one: part`${{ count: failed.length }} failed`, other: part`${{ count: failed.length }} failed` })}`,
             ),
       action:
         !run.trackSwitch &&
@@ -638,7 +628,7 @@ export function describeUpdateCapsule(
   }
   return {
     tone: "default",
-    label: m(msg("{done} of {total} updated", { done, total: machines.length })),
+    label: m(msg`${{ done }} of ${{ total: machines.length }} updated`),
     action: null,
   };
 }
@@ -661,7 +651,7 @@ export function collectUpdateEverythingResult(
     }>;
     readonly providers: ReadonlyArray<ProviderUpdateOutcome>;
   },
-  m: MFunctionType,
+  m: M,
 ): UpdateEverythingResult {
   return {
     localVersion: input.localVersion,
@@ -669,7 +659,7 @@ export function collectUpdateEverythingResult(
     updatedProviders: input.providers.filter((outcome) => outcome.status === "updated").length,
     restarting: [],
     failures: [
-      ...input.localFailures.map((failure) => m(msg("This app: {failure}", { failure }))),
+      ...input.localFailures.map((failure) => m(msg`This app: ${{ failure }}`)),
       ...input.servers.flatMap(({ label, outcome }) =>
         outcome.status === "failed" ? [`${label}: ${outcome.message}`] : [],
       ),
@@ -681,7 +671,7 @@ export function collectUpdateEverythingResult(
 export function getUpdateEverythingToastView(
   result: UpdateEverythingResult,
   appVersion: string,
-  m: MFunctionType,
+  m: M,
 ): {
   readonly type: "success" | "error";
   readonly title: string;
@@ -701,10 +691,7 @@ export function getUpdateEverythingToastView(
       ? []
       : [
           m(
-            msg(
-              "{count, plural, one {{machines} is still restarting.} other {{machines} are still restarting.}}",
-              { count: result.restarting.length, machines: joinList(result.restarting, m) },
-            ),
+            msg`${plural({ count: result.restarting.length }, { one: part`${{ machines: joinList(result.restarting, m) }} is still restarting.`, other: part`${{ machines: joinList(result.restarting, m) }} are still restarting.` })}`,
           ),
         ];
   if (result.failures.length === 0) {
@@ -733,7 +720,7 @@ export interface UpdateEverythingRow {
 function updateTargetsSentence(
   verb: "update" | "updated",
   targets: { readonly app: boolean; readonly servers: number; readonly providers: number },
-  m: MFunctionType,
+  m: M,
 ): string | null {
   const { app, servers, providers } = targets;
   const values = { servers, providers };
@@ -741,100 +728,67 @@ function updateTargetsSentence(
   if (app && servers > 0 && providers > 0) {
     return update
       ? m(
-          msg(
-            "Update this app, {servers, plural, one {{servers} server} other {{servers} servers}}, and {providers, plural, one {{providers} provider} other {{providers} providers}}",
-            values,
-          ),
+          msg`Update this app, ${plural({ servers: values.servers }, { one: part`${{ servers: values.servers }} server`, other: part`${{ servers: values.servers }} servers` })}, and ${plural({ providers: values.providers }, { one: part`${{ providers: values.providers }} provider`, other: part`${{ providers: values.providers }} providers` })}`,
         )
       : m(
-          msg(
-            "Updated this app, {servers, plural, one {{servers} server} other {{servers} servers}}, and {providers, plural, one {{providers} provider} other {{providers} providers}}",
-            values,
-          ),
+          msg`Updated this app, ${plural({ servers: values.servers }, { one: part`${{ servers: values.servers }} server`, other: part`${{ servers: values.servers }} servers` })}, and ${plural({ providers: values.providers }, { one: part`${{ providers: values.providers }} provider`, other: part`${{ providers: values.providers }} providers` })}`,
         );
   }
   if (app && servers > 0) {
     return update
       ? m(
-          msg(
-            "Update this app and {servers, plural, one {{servers} server} other {{servers} servers}}",
-            values,
-          ),
+          msg`Update this app and ${plural({ servers: values.servers }, { one: part`${{ servers: values.servers }} server`, other: part`${{ servers: values.servers }} servers` })}`,
         )
       : m(
-          msg(
-            "Updated this app and {servers, plural, one {{servers} server} other {{servers} servers}}",
-            values,
-          ),
+          msg`Updated this app and ${plural({ servers: values.servers }, { one: part`${{ servers: values.servers }} server`, other: part`${{ servers: values.servers }} servers` })}`,
         );
   }
   if (app && providers > 0) {
     return update
       ? m(
-          msg(
-            "Update this app and {providers, plural, one {{providers} provider} other {{providers} providers}}",
-            values,
-          ),
+          msg`Update this app and ${plural({ providers: values.providers }, { one: part`${{ providers: values.providers }} provider`, other: part`${{ providers: values.providers }} providers` })}`,
         )
       : m(
-          msg(
-            "Updated this app and {providers, plural, one {{providers} provider} other {{providers} providers}}",
-            values,
-          ),
+          msg`Updated this app and ${plural({ providers: values.providers }, { one: part`${{ providers: values.providers }} provider`, other: part`${{ providers: values.providers }} providers` })}`,
         );
   }
   if (servers > 0 && providers > 0) {
     return update
       ? m(
-          msg(
-            "Update {servers, plural, one {{servers} server} other {{servers} servers}} and {providers, plural, one {{providers} provider} other {{providers} providers}}",
-            values,
-          ),
+          msg`Update ${plural({ servers: values.servers }, { one: part`${{ servers: values.servers }} server`, other: part`${{ servers: values.servers }} servers` })} and ${plural({ providers: values.providers }, { one: part`${{ providers: values.providers }} provider`, other: part`${{ providers: values.providers }} providers` })}`,
         )
       : m(
-          msg(
-            "Updated {servers, plural, one {{servers} server} other {{servers} servers}} and {providers, plural, one {{providers} provider} other {{providers} providers}}",
-            values,
-          ),
+          msg`Updated ${plural({ servers: values.servers }, { one: part`${{ servers: values.servers }} server`, other: part`${{ servers: values.servers }} servers` })} and ${plural({ providers: values.providers }, { one: part`${{ providers: values.providers }} provider`, other: part`${{ providers: values.providers }} providers` })}`,
         );
   }
   if (app) return update ? m(msg("Update this app")) : m(msg("Updated this app"));
   if (servers > 0) {
     return update
-      ? m(msg("Update {servers, plural, one {{servers} server} other {{servers} servers}}", values))
+      ? m(
+          msg`Update ${plural({ servers: values.servers }, { one: part`${{ servers: values.servers }} server`, other: part`${{ servers: values.servers }} servers` })}`,
+        )
       : m(
-          msg(
-            "Updated {servers, plural, one {{servers} server} other {{servers} servers}}",
-            values,
-          ),
+          msg`Updated ${plural({ servers: values.servers }, { one: part`${{ servers: values.servers }} server`, other: part`${{ servers: values.servers }} servers` })}`,
         );
   }
   if (providers > 0) {
     return update
       ? m(
-          msg(
-            "Update {providers, plural, one {{providers} provider} other {{providers} providers}}",
-            values,
-          ),
+          msg`Update ${plural({ providers: values.providers }, { one: part`${{ providers: values.providers }} provider`, other: part`${{ providers: values.providers }} providers` })}`,
         )
       : m(
-          msg(
-            "Updated {providers, plural, one {{providers} provider} other {{providers} providers}}",
-            values,
-          ),
+          msg`Updated ${plural({ providers: values.providers }, { one: part`${{ providers: values.providers }} provider`, other: part`${{ providers: values.providers }} providers` })}`,
         );
   }
   return null;
 }
 
-function joinList(parts: ReadonlyArray<string>, m: MFunctionType): string {
+function joinList(parts: ReadonlyArray<string>, m: M): string {
   if (parts.length <= 1) return parts.join("");
   if (parts.length === 2) {
-    return m(msg("{first} and {second}", { first: parts[0], second: parts[1] }));
+    return m(msg`${{ first: parts[0] }} and ${{ second: parts[1] }}`);
   }
-  return m(
-    msg("{items}, and {last}", { items: parts.slice(0, -1).join(", "), last: parts.at(-1) }),
-  );
+  return m(msg`${{ items: parts.slice(0, -1).join(", ") }}, and ${{ last: parts.at(-1) }}`);
 }
 
 export interface UpdateEverythingPlan {
@@ -857,7 +811,7 @@ export interface UpdateEverythingPlan {
 /** One row per machine: this app's machines first, then servers, provider-only, and skipped. */
 export function describeUpdateEverything(
   plan: UpdateEverythingPlan,
-  m: MFunctionType,
+  m: M,
 ): {
   readonly summary: string;
   readonly version: string | null;
@@ -873,7 +827,7 @@ export function describeUpdateEverything(
       "update",
       { app: Boolean(plan.localVersion), servers: plan.servers.length, providers: providerCount },
       m,
-    ) ?? m(msg("Update {items}", { items: "" }));
+    ) ?? m(msg`Update ${{ items: "" }}`);
   const rows = new Map<EnvironmentId | null, UpdateEverythingRow>();
   const update = (
     environmentId: EnvironmentId | null,

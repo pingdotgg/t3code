@@ -204,17 +204,14 @@ export const ServersSection = Html.component({
         const why =
           reason === "same-machine"
             ? m(
-                msg(
-                  "This environment runs on this computer, so localhost:{port} already reaches it.",
-                  { port },
-                ),
+                msg`This environment runs on this computer, so localhost:${{ port }} already reaches it.`,
               )
             : reason === "unreachable"
               ? m(msg("This environment can't be reached right now. Try again once it reconnects."))
               : detail;
         return $.evolve({ forwarding: null }).emit(
           ServersSectionEvents.FailedAction({
-            message: `${m(msg("Could not forward port {port}", { port }))}: ${why}`,
+            message: `${m(msg`Could not forward port ${{ port }}`)}: ${why}`,
           }),
         );
       },
@@ -305,7 +302,7 @@ export const ServersSection = Html.component({
           sectionHeading(
             h,
             "thread-details-servers-heading",
-            m(msg("Servers", { $context: "thread details section: running dev servers" })),
+            m(msg({ context: "thread details section: running dev servers" })`Servers`),
           ),
           h.ul.class("m-0 list-none p-0").children(
             model.servers.slice(0, model.visibleCount).map((server) => {
@@ -320,15 +317,14 @@ export const ServersSection = Html.component({
                 // First, so the narrow panel truncates the less useful parts.
                 forward
                   ? m(
-                      msg("Forwarded to :{port}", {
-                        $context: "a remote dev server reachable on this machine's port",
-                        port: forward.localPort,
-                      }),
+                      msg({
+                        context: "a remote dev server reachable on this machine's port",
+                      })`Forwarded to :${{ port: forward.localPort }}`,
                     )
                   : null,
                 server.terminal === null
-                  ? m(msg("Agent", { $context: "who started a dev server" }))
-                  : m(msg("Terminal", { $context: "who started a dev server" })),
+                  ? m(msg({ context: "who started a dev server" })`Agent`)
+                  : m(msg({ context: "who started a dev server" })`Terminal`),
                 server.processName,
               ]
                 .filter(Boolean)
@@ -340,9 +336,7 @@ export const ServersSection = Html.component({
                   Tooltip.Trigger(h, {
                     key: `server-${key}`,
                     label: m(
-                      msg("Open in the browser panel. {externalClickLabel} for your browser.", {
-                        externalClickLabel: external,
-                      }),
+                      msg`Open in the browser panel. ${{ externalClickLabel: external }} for your browser.`,
                     ),
                     render: (trigger) =>
                       trigger(h.button)
@@ -394,21 +388,16 @@ export const ServersSection = Html.component({
                             .attr(
                               "aria-label",
                               forward
-                                ? m(msg("Stop forwarding localhost:{port}", { port: server.port }))
+                                ? m(msg`Stop forwarding localhost:${{ port: server.port }}`)
                                 : m(
-                                    msg("Forward localhost:{port} to this machine", {
-                                      port: server.port,
-                                    }),
+                                    msg`Forward localhost:${{ port: server.port }} to this machine`,
                                   ),
                             )
                             .attr(
                               "title",
                               forward
                                 ? m(
-                                    msg(
-                                      "Forwarded to localhost:{port} on this machine. Click to stop.",
-                                      { port: forward.localPort },
-                                    ),
+                                    msg`Forwarded to localhost:${{ port: forward.localPort }} on this machine. Click to stop.`,
                                   )
                                 : m(msg("Forward to this machine, for any app here")),
                             )
@@ -427,10 +416,7 @@ export const ServersSection = Html.component({
                           PlainButton(h, {
                             onPress: ServersSectionMessage.PressedStop({ pid, port: server.port }),
                           })
-                            .attr(
-                              "aria-label",
-                              m(msg("Stop localhost:{port}", { port: server.port })),
-                            )
+                            .attr("aria-label", m(msg`Stop localhost:${{ port: server.port }}`))
                             .attr("title", m(msg("Stop server")))
                             .attr("disabled", model.stopping !== null ? "" : undefined)
                             .class(ICON_ACTION, "text-destructive")
@@ -452,11 +438,7 @@ export const ServersSection = Html.component({
               .children(
                 moreIcon(h, hidden === 0),
                 hidden > 0
-                  ? m(
-                      msg("Show {remaining} more", {
-                        remaining: Math.min(hidden, SERVER_PAGE_COUNT),
-                      }),
-                    )
+                  ? m(msg`Show ${{ remaining: Math.min(hidden, SERVER_PAGE_COUNT) }} more`)
                   : m(msg("Show less")),
               ),
         );

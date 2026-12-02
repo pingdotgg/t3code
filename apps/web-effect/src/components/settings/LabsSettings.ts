@@ -146,9 +146,8 @@ function LabsSettingsView(h: CoreFormH, { m, client, server, model, props }: Cor
               disabled: unavailable,
               description: InlineLinks(
                 m,
-                msg(
-                  "Share a thread with a guest who watches it live in a browser and sends messages you approve. Needs T3 Connect: sign in and link this machine in {access}. Turning it off stops every guest link.",
-                ),
+                (slot) =>
+                  msg`Share a thread with a guest who watches it live in a browser and sends messages you approve. Needs T3 Connect: sign in and link this machine in ${{ access: slot.access }}. Turning it off stops every guest link.`,
                 { access: SectionLink(h, "access", m(msg("Sharing & access"))) },
               ),
               control: ServerSwitch(
@@ -166,9 +165,8 @@ function LabsSettingsView(h: CoreFormH, { m, client, server, model, props }: Cor
           disabled: unavailable,
           description: InlineLinks(
             m,
-            msg(
-              "Let agents here work on your other machines, and theirs here. Turn it on for each machine, then link them in {connections}. While off, nothing new starts over a link; running tasks finish.",
-            ),
+            (slot) =>
+              msg`Let agents here work on your other machines, and theirs here. Turn it on for each machine, then link them in ${{ connections: slot.connections }}. While off, nothing new starts over a link; running tasks finish.`,
             { connections: SectionLink(h, "connections", m(msg("Connections"))) },
           ),
           control: ServerSwitch(
@@ -262,9 +260,8 @@ function LabsSettingsView(h: CoreFormH, { m, client, server, model, props }: Cor
           disabled: unavailable,
           description: InlineLinks(
             m,
-            msg(
-              "Let the Device panel lease simulators and emulators from your own {simlock} pool, added in {devices}. An alpha that may change or break. T3 Code never installs Simlock.",
-            ),
+            (slot) =>
+              msg`Let the Device panel lease simulators and emulators from your own ${{ simlock: slot.simlock }} pool, added in ${{ devices: slot.devices }}. An alpha that may change or break. T3 Code never installs Simlock.`,
             {
               simlock: h.a
                 .attr("href", "https://incubator.callstack.com/simlock/")

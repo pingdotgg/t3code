@@ -5,7 +5,7 @@ import { sanitizeNewRefName } from "@t3tools/shared/git";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-i18n";
+import { msg, plural, part } from "gt-i18n";
 import { ChevronDown, GitBranch, Plus } from "lucide";
 
 import { I18n } from "../../../i18n/I18n.ts";
@@ -120,22 +120,19 @@ export const BranchMenu = Html.component({
           ? m(msg("Loading refs..."))
           : page.totalCount > refs.length
             ? m(
-                msg(
-                  "{total, plural, one {Showing {shown} of {total} refs} other {Showing {shown} of {total} refs}}",
-                  { shown: refs.length, total: page.totalCount },
-                ),
+                msg`${plural({ total: page.totalCount }, { one: part`Showing ${{ shown: refs.length }} of ${{ total: page.totalCount }} refs`, other: part`Showing ${{ shown: refs.length }} of ${{ total: page.totalCount }} refs` })}`,
               )
             : null;
       // apps/web BranchPickerRefItem's badge.
       const badge = (ref: VcsRef) =>
         ref.current
-          ? m(msg("current", { $context: "git ref badge, the checked-out branch" }))
+          ? m(msg({ context: "git ref badge, the checked-out branch" })`current`)
           : ref.worktreePath !== null && ref.worktreePath !== props.cwd
-            ? m(msg("worktree", { $context: "git ref badge, checked out in another worktree" }))
+            ? m(msg({ context: "git ref badge, checked out in another worktree" })`worktree`)
             : ref.isRemote === true
-              ? m(msg("remote", { $context: "git ref badge, a remote branch" }))
+              ? m(msg({ context: "git ref badge, a remote branch" })`remote`)
               : ref.isDefault
-                ? m(msg("default", { $context: "git ref badge, the default branch" }))
+                ? m(msg({ context: "git ref badge, the default branch" })`default`)
                 : null;
       const label = props.branch ?? (props.trigger === "detached" ? m(msg("Detached HEAD")) : "");
       return Menu.Root(h, {
@@ -164,7 +161,7 @@ export const BranchMenu = Html.component({
           h.div.class("contents").children(
             menu
               .trigger({ element: h.button })
-              .attr("aria-label", m(msg("Branch: {branch}", { branch: label })))
+              .attr("aria-label", m(msg`Branch: ${{ branch: label }}`))
               .class(ROW)
               .children(
                 icon(h, GitBranch),
@@ -225,7 +222,7 @@ export const BranchMenu = Html.component({
                         icon(h, Plus),
                         h.span
                           .class("truncate")
-                          .children(m(msg('Create new ref "{newRefName}"', { newRefName }))),
+                          .children(m(msg`Create new ref "${{ newRefName }}"`)),
                       ),
                 ),
                 status !== null &&

@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import {
   isVsCodeThemeFile,
@@ -13,7 +13,7 @@ import { CoreThemeDefinition, parseThemeFile } from "./CoreThemes.ts";
 // Kept apart from CoreThemes so the import parsers (jsonc-parser) load with Settings, not the app.
 // The shared importers resolve their errors as they throw; this keeps them marked so the dialog
 // translates them in the viewer's language, as it does this module's own errors.
-const KEEP_MARKED = ((text: string) => text) as MFunctionType;
+const KEEP_MARKED = ((text: string) => text) as M;
 const toCoreTheme = Schema.decodeUnknownSync(CoreThemeDefinition);
 
 /** T3 Code theme files, one or a list, and VS Code color themes (which may hold comments). */

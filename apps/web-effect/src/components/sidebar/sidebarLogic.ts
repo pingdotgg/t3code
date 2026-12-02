@@ -33,7 +33,7 @@ import {
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import { formatRelativeTime } from "../../lib/time.ts";
 
 import {
@@ -260,7 +260,7 @@ export function resolveTopStatus(input: {
   readonly status: SidebarThreadStatus;
   readonly isUnread: boolean;
   readonly isWoke: boolean;
-  readonly resolve?: MFunctionType;
+  readonly resolve?: M;
 }): TopStatus | null {
   const m = input.resolve ?? mFallback;
   switch (input.status) {
@@ -274,44 +274,44 @@ export function resolveTopStatus(input: {
       return {
         label:
           input.thread.goalActive === true
-            ? m(msg("Goal", { $context: "thread status: working on a goal" }))
-            : m(msg("Working", { $context: "thread status" })),
+            ? m(msg({ context: "thread status: working on a goal" })`Goal`)
+            : m(msg({ context: "thread status" })`Working`),
         icon: "working",
         className: "text-info-foreground",
       };
     case "waiting":
       return {
-        label: m(msg("Waiting", { $context: "thread status" })),
+        label: m(msg({ context: "thread status" })`Waiting`),
         icon: "waiting",
         className: "text-muted-foreground",
       };
     case "approval":
       return {
-        label: m(msg("Approval", { $context: "thread status: needs approval" })),
+        label: m(msg({ context: "thread status: needs approval" })`Approval`),
         icon: "approval",
         className: "text-warning-foreground",
       };
     case "input":
       return {
-        label: m(msg("Input", { $context: "thread status: needs user input" })),
+        label: m(msg({ context: "thread status: needs user input" })`Input`),
         icon: "input",
         className: "text-info-foreground",
       };
     case "request":
       return {
-        label: m(msg("Request", { $context: "thread status: guest request" })),
+        label: m(msg({ context: "thread status: guest request" })`Request`),
         icon: "request",
         className: "text-info-foreground",
       };
     case "limited":
       return {
-        label: m(msg("Limited", { $context: "thread status: usage limited" })),
+        label: m(msg({ context: "thread status: usage limited" })`Limited`),
         icon: "failed",
         className: "text-warning-foreground",
       };
     case "failed":
       return {
-        label: m(msg("Failed", { $context: "thread status" })),
+        label: m(msg({ context: "thread status" })`Failed`),
         icon: "failed",
         className: "text-error",
       };
@@ -320,13 +320,13 @@ export function resolveTopStatus(input: {
   }
   if (input.isWoke)
     return {
-      label: m(msg("Woke", { $context: "thread status: woke from snooze" })),
+      label: m(msg({ context: "thread status: woke from snooze" })`Woke`),
       icon: "woke",
       className: "text-warning-foreground",
     };
   if (input.isUnread)
     return {
-      label: m(msg("Done", { $context: "thread status" })),
+      label: m(msg({ context: "thread status" })`Done`),
       icon: "done",
       className: "text-success-foreground",
     };
@@ -592,14 +592,10 @@ export function projectIconText(project: Pick<SidebarProject, "title" | "icon">)
 }
 
 /** apps/web's compactSidebarTimeLabel: "now", then "5m", "3h", "12d". */
-export function shortAge(
-  iso: string | null,
-  nowMs: number,
-  resolve: MFunctionType = mFallback,
-): string {
+export function shortAge(iso: string | null, nowMs: number, resolve: M = mFallback): string {
   const parts = iso === null ? null : formatRelativeTime(iso, nowMs, resolve);
   if (parts === null) return "";
-  return parts.suffix === null ? resolve(msg("now", { $context: "relative time" })) : parts.value;
+  return parts.suffix === null ? resolve(msg({ context: "relative time" })`now`) : parts.value;
 }
 
 export interface ProjectFolder {

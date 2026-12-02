@@ -19,13 +19,13 @@ import { Check, Info, Server } from "lucide";
 import * as Duration from "effect/Duration";
 import * as Option from "effect/Option";
 import * as Record from "effect/Record";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, plural, part } from "gt-i18n";
+import { asText, messagesFor } from "../../i18n/messages.ts";
+import type { M as Messages } from "gt-i18n";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 
 import { I18n } from "../../i18n/I18n.ts";
-import { messagesFor } from "../../i18n/messages.ts";
 import { ProviderIcon } from "../composer/providerIcons.ts";
 import { Icons } from "../Icons.ts";
 import type { AgentsEnvironment } from "./AgentsModel.ts";
@@ -234,13 +234,13 @@ export const UsageSourcesSettings = Html.component({
             return h.div.key(id).children(
               Settings.Row(h, {
                 title: label,
-                description: `${source.enabled ? kindLabel : m(msg("{name} · Disabled", { name: kindLabel }))}${label !== source.url ? ` · ${source.url}` : ""}`,
+                description: `${source.enabled ? kindLabel : m(msg`${{ name: kindLabel }} · Disabled`)}${label !== source.url ? ` · ${source.url}` : ""}`,
                 control:
                   model.removing === id
                     ? [
                         h.span
                           .class("text-xs text-muted-foreground")
-                          .children(m(msg("Remove {label}?", { label }))),
+                          .children(m(msg`Remove ${{ label }}?`)),
                         Button(h, {
                           variant: "ghost-muted",
                           size: "compact",
@@ -255,7 +255,7 @@ export const UsageSourcesSettings = Html.component({
                     : [
                         Switch(h, {
                           checked: source.enabled,
-                          label: m(msg("Enable {name}", { name: label })),
+                          label: m(msg`Enable ${{ name: label }}`),
                           onToggle: UsageSourcesMessage.ToggledSource({
                             id,
                             enabled: !source.enabled,
@@ -266,7 +266,7 @@ export const UsageSourcesSettings = Html.component({
                           size: "compact",
                           onPress: UsageSourcesMessage.PressedRemove({ id }),
                         })
-                          .attr("aria-label", m(msg("Remove {label}", { label })))
+                          .attr("aria-label", m(msg`Remove ${{ label }}`))
                           .children(m(msg("Remove"))),
                       ],
               }),
@@ -289,7 +289,7 @@ export const UsageSourcesSettings = Html.component({
 /** apps/web's AddUsageLimitSourceDialog. */
 const UsageSourceDialog = (
   h: Html.H<UsageMsg>,
-  m: MFunctionType,
+  m: Messages,
   draft: UsageSourceDraft,
   environmentLabel: string,
 ) => {
@@ -309,16 +309,9 @@ const UsageSourceDialog = (
             ),
             Dialog.Description(h, dialog).children(
               http
-                ? m(
-                    msg("Read quotas from an endpoint on {environment}.", {
-                      environment: environmentLabel,
-                    }),
-                  )
+                ? m(msg`Read quotas from an endpoint on ${{ environment: environmentLabel }}.`)
                 : m(
-                    msg(
-                      "Show the quota of every account the hub pools, next to the providers on {environment}. The key stays on that server.",
-                      { environment: environmentLabel },
-                    ),
+                    msg`Show the quota of every account the hub pools, next to the providers on ${{ environment: environmentLabel }}. The key stays on that server.`,
                   ),
             ),
           ),
@@ -409,10 +402,7 @@ const TEXT_GENERATOR_PRESETS = [
   { id: "custom", label: msg("Custom (OpenAI-compatible)"), kind: "openaiCompatible", baseUrl: "" },
 ] as const;
 
-function textGeneratorName(
-  config: TextGeneratorConfig,
-  resolve: MFunctionType = mFallback,
-): string {
+function textGeneratorName(config: TextGeneratorConfig, resolve: Messages = mFallback): string {
   if (config.label) return config.label;
   const preset = TEXT_GENERATOR_PRESETS.find(
     (candidate) => candidate.baseUrl === config.baseUrl && candidate.kind === config.kind,
@@ -445,7 +435,7 @@ const TASKS = [
   { key: "speechPostProcessingModelSelection", label: msg("Voice transcript cleanup") },
 ] as const;
 
-const GENERATOR_STEPS = [msg("Connect", { $context: "wizard step" }), msg("Use it")] as const;
+const GENERATOR_STEPS = [msg({ context: "wizard step" })`Connect`, msg("Use it")] as const;
 
 const TextGeneratorsMessage = UiSchema.TaggedEnum({
   PressedAdd: {},
@@ -534,7 +524,7 @@ function taskOptions(
     readonly id: ProviderInstanceId;
     readonly models: ReadonlyArray<{ id: string; name: string }>;
   }>,
-  resolve: MFunctionType,
+  resolve: Messages,
 ) {
   const providerOptions = (environment?.providers ?? [])
     .filter((provider) => provider.enabled)
@@ -783,7 +773,7 @@ export const TextGeneratorsSettings = Html.component({
                     ? [
                         h.span
                           .class("text-xs text-muted-foreground")
-                          .children(m(msg("Remove {label}?", { label: name }))),
+                          .children(m(msg`Remove ${{ label: name }}?`)),
                         Button(h, {
                           variant: "ghost-muted",
                           size: "compact",
@@ -810,18 +800,18 @@ export const TextGeneratorsSettings = Html.component({
                           size: "compact",
                           onPress: TextGeneratorsMessage.PressedEdit({ id }),
                         })
-                          .attr("aria-label", m(msg("Edit {name}", { name })))
+                          .attr("aria-label", m(msg`Edit ${{ name }}`))
                           .children(m(msg("Edit"))),
                         Button(h, {
                           variant: "ghost-muted",
                           size: "compact",
                           onPress: TextGeneratorsMessage.PressedRemove({ id }),
                         })
-                          .attr("aria-label", m(msg("Remove {label}", { label: name })))
+                          .attr("aria-label", m(msg`Remove ${{ label: name }}`))
                           .children(m(msg("Remove"))),
                         Switch(h, {
                           checked: config.enabled,
-                          label: m(msg("Enable {name}", { name })),
+                          label: m(msg`Enable ${{ name }}`),
                           onToggle: TextGeneratorsMessage.ToggledGenerator({
                             id,
                             enabled: !config.enabled,
@@ -894,7 +884,7 @@ export const TextGeneratorsSettings = Html.component({
   },
 });
 
-const GeneratorSteps = (h: Html.H<GeneratorMsg>, m: MFunctionType, step: number) =>
+const GeneratorSteps = (h: Html.H<GeneratorMsg>, m: Messages, step: number) =>
   h.ol
     .attr("role", "list")
     .attr("aria-label", m(msg("Setup progress")))
@@ -949,7 +939,7 @@ const GeneratorWizard = (
   h: Html.H<GeneratorMsg>,
   draft: GeneratorDraft,
   settings: ServerSettings,
-  m: MFunctionType,
+  m: Messages,
   taskControl: (task: (typeof TASKS)[number]) => View.Child<GeneratorMsg>,
 ) => {
   const existing = draft.editingId === null ? undefined : settings.textGenerators[draft.editingId];
@@ -978,7 +968,7 @@ const GeneratorWizard = (
           Dialog.Header(h).children(
             Dialog.Title(h, dialog).children(
               existing
-                ? m(msg("Edit {name}", { name: textGeneratorName(existing, m) }))
+                ? m(msg`Edit ${{ name: textGeneratorName(existing, m) }}`)
                 : m(msg("Add a text generator")),
             ),
             Dialog.Description(h, dialog).children(
@@ -1084,10 +1074,7 @@ const GeneratorWizard = (
                     .class("text-sm text-muted-foreground")
                     .children(
                       m(
-                        msg(
-                          "{count, plural, one {{name} is connected and lists {count} model. Switch any of these to it, or keep what they use now.} other {{name} is connected and lists {count} models. Switch any of these to it, or keep what they use now.}}",
-                          { name, count: draft.modelCount },
-                        ),
+                        msg`${plural({ count: draft.modelCount }, { one: part`${{ name }} is connected and lists ${{ count: draft.modelCount }} model. Switch any of these to it, or keep what they use now.`, other: part`${{ name }} is connected and lists ${{ count: draft.modelCount }} models. Switch any of these to it, or keep what they use now.` })}`,
                       ),
                     ),
                   h.div.class("grid gap-4").children(
@@ -1145,7 +1132,7 @@ const IDLE_COMPACTION_MODES: ReadonlyArray<{
 }> = [
   { value: "onReturn", label: msg("When you return") },
   { value: "beforeCacheExpires", label: msg("Before the cache expires (beta)") },
-  { value: "off", label: msg("Never", { $context: "idle thread compaction mode" }) },
+  { value: "off", label: asText(msg({ context: "idle thread compaction mode" })`Never`) },
 ];
 
 const PROVIDER_HEALTH_INTERVAL_STEP_SECONDS = 30;
@@ -1498,9 +1485,7 @@ export const AcpSessionsSettings = Html.component({
                                     .attr(
                                       "aria-label",
                                       m(
-                                        msg("Delete session {name}", {
-                                          name: session.title ?? session.sessionId,
-                                        }),
+                                        msg`Delete session ${{ name: session.title ?? session.sessionId }}`,
                                       ),
                                     )
                                     .children(m(msg("Delete")))

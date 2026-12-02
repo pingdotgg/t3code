@@ -1,5 +1,6 @@
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { Marked } from "@t3tools/client-runtime/errors";
+import type { M } from "gt-i18n";
 import {
   DEFAULT_CLIENT_SETTINGS,
   NotificationMode,
@@ -15,6 +16,7 @@ import {
   type CoreFormContext,
   type CoreFormH,
 } from "./CoreSettingsForm.ts";
+import { SUPPORTED_LOCALES } from "../../i18n/messages.ts";
 import { SettingsRow, CoreSelect } from "./CoreSettingsUi.ts";
 import { Settings, Switch } from "../../ui/index.ts";
 
@@ -23,10 +25,9 @@ import { Settings, Switch } from "../../ui/index.ts";
 
 const DEFAULTS = DEFAULT_CLIENT_SETTINGS;
 const SYSTEM_LANGUAGE = "system";
-const SUPPORTED_LOCALES = ["en", "de", "es", "fr", "ja", "ko", "pt-BR", "ru", "sv", "zh"];
 
-const NOTIFICATION_MODE_LABELS: Record<NotificationMode, string> = {
-  off: msg("Off", { $context: "notification setting, no notifications or sound" }),
+const NOTIFICATION_MODE_LABELS: Record<NotificationMode, Marked> = {
+  off: msg({ context: "notification setting, no notifications or sound" })`Off`,
   notifications: msg("Notifications only"),
   sound: msg("Sound only"),
   "notifications-and-sound": msg("Notifications with sound"),
@@ -59,7 +60,7 @@ function nativeLanguageName(locale: string): string {
 
 function confirmationRow(
   h: CoreFormH,
-  m: MFunctionType,
+  m: M,
   options: {
     readonly id: string;
     readonly description: string;

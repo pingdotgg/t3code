@@ -2,8 +2,8 @@ import { Command, Component, Subscription, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { browserImportFailureMessage } from "@t3tools/client-runtime/contract-labels";
 import { BrowserImportSource, EnvironmentId } from "@t3tools/contracts";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
 import { ArrowDown, ArrowRight, Check, CircleCheck, HardDrive } from "lucide";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -91,34 +91,23 @@ const fullDiskAccessChecks = Stream.concat(Stream.succeed(0), Stream.tick(PERMIS
   Stream.map((granted) => BrowserImportWizardMessage.CheckedFullDiskAccess({ granted })),
 );
 
-const cookieCountLabel = (count: number | undefined, m: MFunctionType) =>
+const cookieCountLabel = (count: number | undefined, m: M) =>
   count === undefined
     ? undefined
     : count === 0
       ? m(msg("no cookies"))
       : m(
-          msg("{count, plural, one {{formatted} cookie} other {{formatted} cookies}}", {
-            count,
-            formatted: count.toLocaleString(),
-          }),
+          msg`${plural({ count }, { one: part`${{ formatted: count.toLocaleString() }} cookie`, other: part`${{ formatted: count.toLocaleString() }} cookies` })}`,
         );
 
-function formatSkippedDomains(domains: ReadonlyArray<string>, m: MFunctionType): string {
+function formatSkippedDomains(domains: ReadonlyArray<string>, m: M): string {
   if (domains.length === 0) return "";
   if (domains.length === 1) return domains[0]!;
   if (domains.length <= 3) {
-    return m(
-      msg("{domains} and {last}", {
-        domains: domains.slice(0, -1).join(", "),
-        last: domains.at(-1),
-      }),
-    );
+    return m(msg`${{ domains: domains.slice(0, -1).join(", ") }} and ${{ last: domains.at(-1) }}`);
   }
   return m(
-    msg("{count, plural, one {{domains} and {count} more} other {{domains} and {count} more}}", {
-      domains: domains.slice(0, 3).join(", "),
-      count: domains.length - 3,
-    }),
+    msg`${plural({ count: domains.length - 3 }, { one: part`${{ domains: domains.slice(0, 3).join(", ") }} and ${{ count: domains.length - 3 }} more`, other: part`${{ domains: domains.slice(0, 3).join(", ") }} and ${{ count: domains.length - 3 }} more` })}`,
   );
 }
 
@@ -183,7 +172,7 @@ type WizardUpdate = Component.Update<
   typeof BrowserImportWizardProps.Type
 >;
 
-const runImport = ($: WizardUpdate, m: MFunctionType) => {
+const runImport = ($: WizardUpdate, m: M) => {
   if ($.model.step.step === "importing") return $.model;
   const target = resolveWizardTarget($.model.target, $.props.targetProfiles);
   if (target === undefined) {
@@ -311,11 +300,9 @@ export const BrowserImportWizard = Html.component({
           case "quit":
             return [
               header(
-                m(msg("Quit {name} to import", { name: source.name })),
+                m(msg`Quit ${{ name: source.name }} to import`),
                 m(
-                  msg("{name} is open, so its cookies can’t be read yet. Quit it, then continue.", {
-                    name: source.name,
-                  }),
+                  msg`${{ name: source.name }} is open, so its cookies can’t be read yet. Quit it, then continue.`,
                 ),
               ),
               Dialog.Footer(h).children(
@@ -333,12 +320,9 @@ export const BrowserImportWizard = Html.component({
                 : null;
             return [
               header(
-                m(msg("Let T3 Code read {name}’s cookies", { name: source.name })),
+                m(msg`Let T3 Code read ${{ name: source.name }}’s cookies`),
                 m(
-                  msg(
-                    "To import cookies from {name}, T3 Code needs Full Disk Access. Turn it on in System Settings, then come back to finish the import. You can revoke it again once the import is done.",
-                    { name: source.name },
-                  ),
+                  msg`To import cookies from ${{ name: source.name }}, T3 Code needs Full Disk Access. Turn it on in System Settings, then come back to finish the import. You can revoke it again once the import is done.`,
                 ),
               ),
               Dialog.Panel(h).children(
@@ -348,30 +332,30 @@ export const BrowserImportWizard = Html.component({
                       "class",
                       "size-8 shrink-0 text-muted-foreground",
                     ),
-                    h.div.class("min-w-0 flex-1").children(
-                      h.p.class("font-medium").children(m(msg("Full Disk Access"))),
-                      h.p.class("text-xs text-muted-foreground").children(
-                        m(
-                          msg("Read {browser}''s cookies for this import.", {
-                            browser: source.name,
-                          }),
-                        ),
+                    h.div
+                      .class("min-w-0 flex-1")
+                      .children(
+                        h.p.class("font-medium").children(m(msg("Full Disk Access"))),
+                        h.p
+                          .class("text-xs text-muted-foreground")
+                          .children(
+                            m(msg`Read ${{ browser: source.name }}'s cookies for this import.`),
+                          ),
                       ),
-                    ),
                     model.fullDiskAccess
                       ? h.span
                           .attr("role", "status")
                           .class("flex items-center gap-1 text-xs text-success")
                           .children(
                             LucideIcon(h, CircleCheck, { size: 16 }),
-                            m(msg("Allowed", { $context: "permission status" })),
+                            m(msg({ context: "permission status" })`Allowed`),
                           )
                       : Button(h, {
                           size: "xs",
                           variant: "outline",
                           disabled: model.opening,
                           onPress: BrowserImportWizardMessage.PressedAllowFullDiskAccess(),
-                        }).children(m(msg("Allow", { $context: "verb, grant a permission" }))),
+                        }).children(m(msg({ context: "verb, grant a permission" })`Allow`)),
                   ),
                 ),
                 status === null
@@ -410,7 +394,7 @@ export const BrowserImportWizard = Html.component({
           case "checking":
             return [
               header(
-                m(msg("Checking {name}", { name: source.name })),
+                m(msg`Checking ${{ name: source.name }}`),
                 step.check === "fullDiskAccess"
                   ? m(msg("Checking Full Disk Access."))
                   : m(msg("Checking whether the browser has closed.")),
@@ -431,42 +415,23 @@ export const BrowserImportWizard = Html.component({
             const title =
               imported > 0
                 ? m(
-                    msg(
-                      "{count, plural, one {Imported {formatted} cookie} other {Imported {formatted} cookies}}",
-                      { count: imported, formatted: imported.toLocaleString() },
-                    ),
+                    msg`${plural({ count: imported }, { one: part`Imported ${{ formatted: imported.toLocaleString() }} cookie`, other: part`Imported ${{ formatted: imported.toLocaleString() }} cookies` })}`,
                   )
                 : skipped > 0
                   ? m(
-                      msg(
-                        "{count, plural, one {Skipped {formatted} cookie} other {Skipped {formatted} cookies}}",
-                        { count: skipped, formatted: skipped.toLocaleString() },
-                      ),
+                      msg`${plural({ count: skipped }, { one: part`Skipped ${{ formatted: skipped.toLocaleString() }} cookie`, other: part`Skipped ${{ formatted: skipped.toLocaleString() }} cookies` })}`,
                     )
                   : m(msg("No cookies found"));
             const description =
               imported > 0
                 ? skipped > 0
                   ? m(
-                      msg(
-                        "{count, plural, one {Added to {target} for {environment}. {formatted} cookie skipped.} other {Added to {target} for {environment}. {formatted} cookies skipped.}}",
-                        {
-                          count: skipped,
-                          formatted: skipped.toLocaleString(),
-                          target: step.targetName,
-                          environment,
-                        },
-                      ),
+                      msg`${plural({ count: skipped }, { one: part`Added to ${{ target: step.targetName }} for ${{ environment }}. ${{ formatted: skipped.toLocaleString() }} cookie skipped.`, other: part`Added to ${{ target: step.targetName }} for ${{ environment }}. ${{ formatted: skipped.toLocaleString() }} cookies skipped.` })}`,
                     )
-                  : m(
-                      msg("Added to {target} for {environment}.", {
-                        target: step.targetName,
-                        environment,
-                      }),
-                    )
+                  : m(msg`Added to ${{ target: step.targetName }} for ${{ environment }}.`)
                 : skipped > 0
-                  ? m(msg("No cookies were imported for {environment}.", { environment }))
-                  : m(msg("There were no cookies to import for {environment}.", { environment }));
+                  ? m(msg`No cookies were imported for ${{ environment }}.`)
+                  : m(msg`There were no cookies to import for ${{ environment }}.`);
             return [
               header(title, description),
               step.skippedDomains.length > 0
@@ -474,9 +439,7 @@ export const BrowserImportWizard = Html.component({
                     h.p
                       .class("text-xs font-medium uppercase tracking-wide text-muted-foreground")
                       .children(
-                        m(
-                          msg("Skipped", { $context: "heading, cookie domains that were skipped" }),
-                        ),
+                        m(msg({ context: "heading, cookie domains that were skipped" })`Skipped`),
                       ),
                     h.p
                       .class("mt-1 text-sm text-foreground")
@@ -493,7 +456,7 @@ export const BrowserImportWizard = Html.component({
           case "blocked":
             return [
               header(
-                m(msg("Couldn’t import from {name}", { name: source.name })),
+                m(msg`Couldn’t import from ${{ name: source.name }}`),
                 step.message ?? browserImportFailureMessage(step.reason, m),
               ),
               Dialog.Footer(h).children(
@@ -535,17 +498,15 @@ export const BrowserImportWizard = Html.component({
                 .children(label);
             return [
               header(
-                m(msg("Import from {name}", { name: source.name })),
+                m(msg`Import from ${{ name: source.name }}`),
                 m(
-                  msg("Choose which cookies to import for {environment}.", {
-                    environment: props.destinationEnvironmentName,
-                  }),
+                  msg`Choose which cookies to import for ${{ environment: props.destinationEnvironmentName }}.`,
                 ),
               ),
               Dialog.Panel(h).children(
                 h.div.class("flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4").children(
                   h.section.class("flex-1 space-y-2").children(
-                    columnLabel(m(msg("From", { $context: "source browser profile" }))),
+                    columnLabel(m(msg({ context: "source browser profile" })`From`)),
                     ...source.profiles.map((profile) =>
                       SelectableTile(h, {
                         key: `from:${profile.directory}`,
@@ -568,7 +529,7 @@ export const BrowserImportWizard = Html.component({
                       ),
                     ),
                   h.section.class("flex-1 space-y-2").children(
-                    columnLabel(m(msg("Into", { $context: "destination profile" }))),
+                    columnLabel(m(msg({ context: "destination profile" })`Into`)),
                     props.canCreateProfile
                       ? SelectableTile(h, {
                           key: "into:new",
@@ -606,7 +567,7 @@ export const BrowserImportWizard = Html.component({
                   disabled:
                     model.sourceProfileDirectory === "" || targetMissing || targetUncreatable,
                   onPress: BrowserImportWizardMessage.PressedImport(),
-                }).children(m(msg("Import", { $context: "verb" }))),
+                }).children(m(msg({ context: "verb" })`Import`)),
               ),
             ];
           }

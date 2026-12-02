@@ -7,7 +7,7 @@ import type { UsageSummaryInput } from "@t3tools/contracts";
 import { formatPercent, formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
 import { isModelCostUnknown, type ModelTotals } from "@t3tools/shared/usageMerge";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { Button, Dialog } from "../../ui/index.ts";
 import { UsageMessage } from "./usageModel.ts";
@@ -26,7 +26,7 @@ import { UsageProviderChart, windowChartPeriods } from "./UsageProviderChart.ts"
 export const UsageModelDialog = (
   h: Html.H<UsageMessage>,
   options: {
-    readonly m: MFunctionType;
+    readonly m: M;
     readonly locale: string | undefined;
     readonly hour12: boolean;
     readonly model: ModelTotals;
@@ -72,7 +72,7 @@ export const UsageModelDialog = (
               presentation.label,
               costUnknown
                 ? ""
-                : ` · ${m(msg("{share} of cost", { share: formatPercent(model.costShare) }))}`,
+                : ` · ${m(msg`${{ share: formatPercent(model.costShare) }} of cost`)}`,
             ),
           ),
           Dialog.Panel(h).children(
@@ -133,13 +133,13 @@ export const UsageModelDialog = (
             ? Dialog.Footer(h, { variant: "bare" })
                 .class("items-center sm:justify-between")
                 .children(
-                  h.span.class("text-xs text-muted-foreground").children(
-                    m(
-                      msg("{tokens} tokens have no known price", {
-                        tokens: formatTokens(model.unpricedTokens),
-                      }),
+                  h.span
+                    .class("text-xs text-muted-foreground")
+                    .children(
+                      m(
+                        msg`${{ tokens: formatTokens(model.unpricedTokens) }} tokens have no known price`,
+                      ),
                     ),
-                  ),
                   Button(h, {
                     onPress: UsageMessage.PressedSetModelPrice({ model: model.model }),
                   }).children(m(msg("Set price"))),

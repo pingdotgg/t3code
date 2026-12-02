@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 
 import { messagesFor } from "../../../i18n/messages.ts";
 import * as DesktopHost from "../../../services/DesktopHost.ts";
@@ -30,7 +30,7 @@ const fail = (title: string, description: string): UpdateOutcome => ({
   downloaded: false,
 });
 
-const causeText = (error: DesktopHost.DesktopHostError, m: MFunctionType, fallback: string) =>
+const causeText = (error: DesktopHost.DesktopHostError, m: Messages, fallback: string) =>
   (error._tag === "DesktopHostCallError" ? thrownErrorMessage(error.cause, m) : null) ??
   error.message ??
   fallback;
@@ -177,7 +177,7 @@ export const updateCommandLayers = [
 ] as const;
 
 /** The toast an outcome shows, or null. */
-export function outcomeToast(outcome: UpdateOutcome, m: MFunctionType) {
+export function outcomeToast(outcome: UpdateOutcome, m: Messages) {
   if (outcome.failure !== null) {
     return Toast.add({
       id: "desktop-update",

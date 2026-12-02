@@ -45,13 +45,13 @@ const ARCHIVE_ACTIONS = [
   {
     action: "unarchive",
     label: msg("Unarchive"),
-    threadLabel: msg("Unarchive {title}"),
+    threadLabel: ({ title }: { readonly title: string }) => msg`Unarchive ${{ title }}`,
     icon: ArchiveX,
   },
   {
     action: "delete",
-    label: msg("Delete", { $context: "verb, deletes a thread" }),
-    threadLabel: msg("Delete {title}"),
+    label: msg({ context: "verb, deletes a thread" })`Delete`,
+    threadLabel: ({ title }: { readonly title: string }) => msg`Delete ${{ title }}`,
     icon: Trash2,
   },
 ] as const;
@@ -218,7 +218,7 @@ const startAction = (
     action === "delete" && model.confirmDelete
       ? {
           title: title
-            ? m(msg('Delete thread "{title}"?', { title }))
+            ? m(msg`Delete thread "${{ title }}"?`)
             : m(msg('Delete thread "this thread"?')),
           description: m(msg("This permanently clears conversation history for this thread.")),
         }
@@ -349,10 +349,7 @@ export const ArchivedSettings = Html.component({
         return Settings.Row(h, {
           title: thread.title,
           description: m(
-            msg("Archived {archived} · Created {created}", {
-              archived: relative(thread.archivedAt),
-              created: relative(thread.createdAt),
-            }),
+            msg`Archived ${{ archived: relative(thread.archivedAt) }} · Created ${{ created: relative(thread.createdAt) }}`,
           ),
           control: h.div.class("flex shrink-0 items-center gap-2").children(
             ARCHIVE_ACTIONS.map(({ action, label, threadLabel, icon }) =>
@@ -363,7 +360,7 @@ export const ArchivedSettings = Html.component({
                 onPress: ArchivedSettingsMessage.PressedThreadAction({ thread: ref, action }),
               })
                 .key(action)
-                .attr("aria-label", m(threadLabel, { title: thread.title }))
+                .attr("aria-label", m(threadLabel({ title: thread.title ?? "" })))
                 .attr("title", m(label))
                 .children(LucideIcon(h, icon, { size: 14 })),
             ),

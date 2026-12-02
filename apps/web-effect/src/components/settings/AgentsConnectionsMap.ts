@@ -1,6 +1,6 @@
 import type { Html } from "@effect/ui/html";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part as gtPart, n } from "gt-i18n";
+import type { M as Messages } from "gt-i18n";
 import { AppWindow, CircleQuestionMark, Cloud, Globe, Maximize, Minus, Plus, Search } from "lucide";
 
 import type { EnvironmentMachineKind } from "@t3tools/contracts";
@@ -33,7 +33,7 @@ export interface ConnectMapMachine {
 /** apps/web's EnvironmentsMap connectAvailabilityText. */
 function connectAvailabilityText(
   availability: ConnectMapMachine["availability"],
-  m: MFunctionType,
+  m: Messages,
 ): string {
   switch (availability) {
     case "online":
@@ -79,11 +79,10 @@ const routeState = (phase: string): RouteState =>
         : "down";
 
 /** apps/web's clientLabel: the desktop app is a device, a browser tab is a browser. */
-const clientLabel = (m: MFunctionType) =>
-  isElectron ? m(msg("This device")) : m(msg("This browser"));
+const clientLabel = (m: Messages) => (isElectron ? m(msg("This device")) : m(msg("This browser")));
 
 /** apps/web's routeKindLabel, read from the saved address since the client keeps no route kind. */
-function routeLabel(entry: EnvironmentEntry, m: MFunctionType): string {
+function routeLabel(entry: EnvironmentEntry, m: Messages): string {
   if (entry.primary) return m(msg("This device"));
   // An SSH or T3 Connect route has no saved address; its route names its kind.
   if (entry.address === null) {
@@ -98,11 +97,11 @@ function routeLabel(entry: EnvironmentEntry, m: MFunctionType): string {
   if (/^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(host) || host.endsWith(".local")) {
     return "LAN";
   }
-  return m(msg("Public", { $context: "kind of network route: a public internet address" }));
+  return m(msg({ context: "kind of network route: a public internet address" })`Public`);
 }
 
 /** apps/web's connectionStateText for a machine that is not connected. */
-export function phaseText(phase: string, m: MFunctionType): string {
+export function phaseText(phase: string, m: Messages): string {
   switch (phase) {
     case "connected":
       return m(msg("Connected"));
@@ -131,7 +130,7 @@ export type PeerLinkSummary =
       readonly targets: ReadonlyArray<string>;
     };
 
-function nodeSubtitle(entry: EnvironmentEntry, links: PeerLinkSummary, m: MFunctionType): string {
+function nodeSubtitle(entry: EnvironmentEntry, links: PeerLinkSummary, m: Messages): string {
   if (entry.phase !== "connected") return phaseText(entry.phase, m);
   if (!entry.primary) return m(msg("Links not readable from here"));
   switch (links._tag) {
@@ -143,9 +142,7 @@ function nodeSubtitle(entry: EnvironmentEntry, links: PeerLinkSummary, m: MFunct
       return m(msg("Links could not be loaded"));
     case "loaded":
       return m(
-        msg("{count, plural, =0 {No links out} one {# link out} other {# links out}}", {
-          count: links.count,
-        }),
+        msg`${plural({ count: links.count }, { "=0": "No links out", one: gtPart`${n} link out`, other: gtPart`${n} links out` })}`,
       );
   }
 }
@@ -197,21 +194,17 @@ const DetailsHeading = <M>(h: Html.H<M>, title: string, detail: string | null) =
     );
 
 /** apps/web's linksNote for a machine this browser reaches. */
-function linksNote(entry: EnvironmentEntry, links: PeerLinkSummary, m: MFunctionType) {
+function linksNote(entry: EnvironmentEntry, links: PeerLinkSummary, m: Messages) {
   if (entry.phase !== "connected") return m(msg("Not connected, so its links are not shown."));
   if (!entry.primary)
-    return m(msg("This app may not read the links {label} holds.", { label: entry.label }));
+    return m(msg`This app may not read the links ${{ label: entry.label }} holds.`);
   switch (links._tag) {
     case "off":
       return m(
-        msg("To link from {label}, turn on Linked environments in its Labs settings.", {
-          label: entry.label,
-        }),
+        msg`To link from ${{ label: entry.label }}, turn on Linked environments in its Labs settings.`,
       );
     case "error":
-      return m(
-        msg("Could not load the links {label} holds: {error}", { label: entry.label, error: "" }),
-      );
+      return m(msg`Could not load the links ${{ label: entry.label }} holds: ${{ error: "" }}`);
     case "loading":
       return m(msg("Loading linked environments…"));
     case "loaded":
@@ -232,7 +225,7 @@ const MapDetails = <M, R>(
     readonly ticked: ReadonlyArray<string>;
     readonly onClearTicked: M;
     readonly connect?: ConnectMapOptions<M, R> | undefined;
-    readonly m: MFunctionType;
+    readonly m: Messages;
   },
   count: number,
 ) => {
@@ -248,42 +241,41 @@ const MapDetails = <M, R>(
         .children(
           h.p
             .class("max-w-2xl text-muted-foreground")
-            .children(
-              m(msg("Add {label} to this app to connect to it.", { label: connectMachine.label })),
-            ),
+            .children(m(msg`Add ${{ label: connectMachine.label }} to this app to connect to it.`)),
         ),
     ];
   }
   if (options.ticked.length > 0) {
-    return h.div.class(DETAILS_SECTION, "flex items-center gap-3").children(
-      h.h3.class("text-sm font-medium text-foreground").children(
-        m(
-          msg("{count, plural, one {# machine selected} other {# machines selected}}", {
-            count: options.ticked.length,
-          }),
+    return h.div
+      .class(DETAILS_SECTION, "flex items-center gap-3")
+      .children(
+        h.h3
+          .class("text-sm font-medium text-foreground")
+          .children(
+            m(
+              msg`${plural({ count: options.ticked.length }, { one: gtPart`${n} machine selected`, other: gtPart`${n} machines selected` })}`,
+            ),
+          ),
+        Button(h, { size: "xs", variant: "ghost-muted", onPress: options.onClearTicked }).children(
+          m(msg("Clear selection")),
         ),
-      ),
-      Button(h, { size: "xs", variant: "ghost-muted", onPress: options.onClearTicked }).children(
-        m(msg("Clear selection")),
-      ),
-    );
+      );
   }
   if (options.selection === CLIENT_ID) {
-    return h.div.class(DETAILS_SECTION).children(
-      DetailsHeading(
-        h,
-        clientLabel(m),
-        m(
-          msg("{connected} of {total} connected", {
-            connected: environments.filter((entry) => entry.phase === "connected").length,
-            total: count,
-          }),
+    return h.div
+      .class(DETAILS_SECTION)
+      .children(
+        DetailsHeading(
+          h,
+          clientLabel(m),
+          m(
+            msg`${{ connected: environments.filter((entry) => entry.phase === "connected").length }} of ${{ total: count }} connected`,
+          ),
         ),
-      ),
-      h.p
-        .class("text-muted-foreground")
-        .children(m(msg("Each line from here is a saved route to an environment."))),
-    );
+        h.p
+          .class("text-muted-foreground")
+          .children(m(msg("Each line from here is a saved route to an environment."))),
+      );
   }
   const entry = environments.find((candidate) => candidate.environmentId === options.selection);
   if (entry === undefined) {
@@ -292,7 +284,9 @@ const MapDetails = <M, R>(
       .children(
         DetailsHeading(
           h,
-          m(msg("{machines, plural, one {# machine} other {# machines}}", { machines: count })),
+          m(
+            msg`${plural({ machines: count }, { one: gtPart`${n} machine`, other: gtPart`${n} machines` })}`,
+          ),
           null,
         ),
       );
@@ -336,10 +330,7 @@ const MapDetails = <M, R>(
                   .class("font-medium text-foreground")
                   .children(
                     m(
-                      msg(
-                        "{count, plural, =0 {Links to no one} one {Links to # machine} other {Links to # machines}}",
-                        { count: outgoing },
-                      ),
+                      msg`${plural({ count: outgoing }, { "=0": "Links to no one", one: gtPart`Links to ${n} machine`, other: gtPart`Links to ${n} machines` })}`,
                     ),
                   ),
           ),
@@ -348,8 +339,7 @@ const MapDetails = <M, R>(
         h.div.class("mb-1 flex min-h-6 items-center gap-3").children(
           h.h4.class("font-medium text-foreground").children(
             m(
-              msg(
-                "{count, plural, =0 {No known machine links here} one {Linked from # machine} other {Linked from # machines}}",
+              msg`${plural(
                 {
                   count:
                     !entry.primary &&
@@ -358,7 +348,12 @@ const MapDetails = <M, R>(
                       ? 1
                       : 0,
                 },
-              ),
+                {
+                  "=0": "No known machine links here",
+                  one: gtPart`Linked from ${n} machine`,
+                  other: gtPart`Linked from ${n} machines`,
+                },
+              )}`,
             ),
           ),
         ),
@@ -394,7 +389,7 @@ export const ConnectionsMap = <M, R = never>(
     readonly onHelp: (open: boolean) => M;
     /** T3 Connect machines not added here, drawn after the saved ones; absent without Connect. */
     readonly connect?: ConnectMapOptions<M, R> | undefined;
-    readonly m: MFunctionType;
+    readonly m: Messages;
   },
 ) => {
   const { environments, m } = options;
@@ -446,9 +441,7 @@ export const ConnectionsMap = <M, R = never>(
             query.length === 0
               ? null
               : m(
-                  msg("{count, plural, one {# match} other {# matches}}", {
-                    count: environments.filter(matches).length,
-                  }),
+                  msg`${plural({ count: environments.filter(matches).length }, { one: gtPart`${n} match`, other: gtPart`${n} matches` })}`,
                 ),
           ),
         h.div.class("ml-auto flex items-center gap-2").children(
@@ -673,13 +666,7 @@ export const ConnectionsMap = <M, R = never>(
                         .attr(
                           "aria-label",
                           m(
-                            msg(
-                              "{label}, on your T3 Connect account, not added to this app. {status}",
-                              {
-                                label: machine.label,
-                                status: connectAvailabilityText(machine.availability, m),
-                              },
-                            ),
+                            msg`${{ label: machine.label }}, on your T3 Connect account, not added to this app. ${{ status: connectAvailabilityText(machine.availability, m) }}`,
                           ),
                         )
                         .attr(
@@ -731,14 +718,14 @@ export const ConnectionsMap = <M, R = never>(
           h.li
             .class("flex items-center gap-1.5")
             .children(LegendSample(h, "in-use"), m(msg("In use"))),
-          h.li.class("flex items-center gap-1.5").children(
-            LegendSample(h, "standby"),
-            m(
-              msg("Standby", {
-                $context: "a network route that is saved but not carrying traffic",
-              }),
+          h.li
+            .class("flex items-center gap-1.5")
+            .children(
+              LegendSample(h, "standby"),
+              m(
+                msg({ context: "a network route that is saved but not carrying traffic" })`Standby`,
+              ),
             ),
-          ),
           h.li
             .class("flex items-center gap-1.5")
             .children(LegendSample(h, "down"), m(msg("Offline"))),
@@ -746,11 +733,7 @@ export const ConnectionsMap = <M, R = never>(
             svg(h)
               .attrs({ viewBox: "0 0 22 6", class: "h-1.5 w-5.5 text-foreground/70" })
               .children(svgPath(h, { d: "M0 3L22 0.5V5.5Z", fill: "currentColor" })),
-            m(
-              msg("Link", {
-                $context: "noun, in a map legend: a line joining two linked machines",
-              }),
-            ),
+            m(msg({ context: "noun, in a map legend: a line joining two linked machines" })`Link`),
           ),
         ),
       h.div

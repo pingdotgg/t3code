@@ -398,13 +398,13 @@ const THREAD_MODE_CHOICES: ReadonlyArray<{
 
 const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0] as const;
 const WEEKDAY_SHORT = [
-  msg("Su", { $context: "two-letter Sunday" }),
-  msg("Mo", { $context: "two-letter Monday" }),
-  msg("Tu", { $context: "two-letter Tuesday" }),
-  msg("We", { $context: "two-letter Wednesday" }),
-  msg("Th", { $context: "two-letter Thursday" }),
-  msg("Fr", { $context: "two-letter Friday" }),
-  msg("Sa", { $context: "two-letter Saturday" }),
+  msg({ context: "two-letter Sunday" })`Su`,
+  msg({ context: "two-letter Monday" })`Mo`,
+  msg({ context: "two-letter Tuesday" })`Tu`,
+  msg({ context: "two-letter Wednesday" })`We`,
+  msg({ context: "two-letter Thursday" })`Th`,
+  msg({ context: "two-letter Friday" })`Fr`,
+  msg({ context: "two-letter Saturday" })`Sa`,
 ] as const;
 
 const SCHEDULE_CHOICES: ReadonlyArray<{ readonly value: ScheduleMode; readonly label: string }> = [
@@ -761,7 +761,7 @@ export const ScheduledTasksSettings = Html.component({
             return closed.run(
               ConfirmDeleteTask.make({
                 id,
-                title: m(msg('Delete "{title}"?', { title: task.title })),
+                title: m(msg`Delete "${{ title: task.title }}"?`),
                 description: m(msg("This cannot be undone.")),
               }),
             );
@@ -889,11 +889,7 @@ export const ScheduledTasksSettings = Html.component({
               : isWebhook
                 ? m(msg("Listening"))
                 : task.nextRunAt
-                  ? m(
-                      msg("Next run {time}", {
-                        time: formatScheduledRelative(task.nextRunAt, nowMs, m),
-                      }),
-                    )
+                  ? m(msg`Next run ${{ time: formatScheduledRelative(task.nextRunAt, nowMs, m) }}`)
                   : m(msg("Not scheduled"));
         const menuIcon = (node: typeof Pencil) => LucideIcon(h, node, { size: 16 });
         return Settings.Row(h, {
@@ -922,7 +918,7 @@ export const ScheduledTasksSettings = Html.component({
           control: h.div.class("flex items-center gap-2").children(
             Switch(h, {
               checked: task.enabled,
-              label: m(msg("Enable {title}", { title: task.title })),
+              label: m(msg`Enable ${{ title: task.title }}`),
               disabled: busy,
               onToggle: ScheduledTasksSettingsMessage.PressedTaskAction({
                 id: task.id,
@@ -957,7 +953,7 @@ export const ScheduledTasksSettings = Html.component({
                     disabled: busy,
                     element: menu.trigger({ element: h.button }),
                   })
-                    .attr("aria-label", m(msg("Actions for {title}", { title: task.title })))
+                    .attr("aria-label", m(msg`Actions for ${{ title: task.title }}`))
                     .children(menuIcon(Ellipsis)),
                   Menu.Popup(h, menu).children(
                     Menu.Item(h, menu, { value: "edit" }).children(
@@ -1110,9 +1106,7 @@ export const ScheduledTasksSettings = Html.component({
                         .children(LucideIcon(h, MessageSquare, { size: 14 })),
                       h.span
                         .class("min-w-0 flex-1 truncate")
-                        .children(
-                          draft.threadTitle || m(msg("Thread {id}", { id: draft.threadId })),
-                        ),
+                        .children(draft.threadTitle || m(msg`Thread ${{ id: draft.threadId }}`)),
                     ),
                   Button(h, {
                     variant: "ghost",
@@ -1196,20 +1190,13 @@ export const ScheduledTasksSettings = Html.component({
             editing.environmentId === h.props.serverSummary?.environmentId
             ? WebhookDeliveryMode(h, { props: { environmentId: editing.environmentId } })
             : null,
-          h.p.class("text-xs text-muted-foreground").children(
-            m(
-              msg(
-                "Each request runs the prompt. Use {bodyPath}, {headerName}, {queryName}, {body} or {request} in the prompt; only what it names reaches the agent.",
-                {
-                  bodyPath: "{{body.path}}",
-                  headerName: "{{headers.name}}",
-                  queryName: "{{query.name}}",
-                  body: "{{body}}",
-                  request: "{{request}}",
-                },
+          h.p
+            .class("text-xs text-muted-foreground")
+            .children(
+              m(
+                msg`Each request runs the prompt. Use ${{ bodyPath: "{{body.path}}" }}, ${{ headerName: "{{headers.name}}" }}, ${{ queryName: "{{query.name}}" }}, ${{ body: "{{body}}" }} or ${{ request: "{{request}}" }} in the prompt; only what it names reaches the agent.`,
               ),
             ),
-          ),
           FormField(
             h,
             m(msg("Skip requests older than")),
@@ -1257,7 +1244,7 @@ export const ScheduledTasksSettings = Html.component({
                       onUpdate: (value) =>
                         ScheduledTasksSettingsMessage.UpdatedFilterPath({ id: filter.id, value }),
                     })
-                      .attr("aria-label", m(msg("Filter {number} path", { number: index + 1 })))
+                      .attr("aria-label", m(msg`Filter ${{ number: index + 1 }} path`))
                       .attr("placeholder", "body.action")
                       .class("min-w-0 flex-1"),
                     Button(h, {
@@ -1265,14 +1252,14 @@ export const ScheduledTasksSettings = Html.component({
                       size: "icon-sm",
                       onPress: ScheduledTasksSettingsMessage.PressedRemoveFilter({ id: filter.id }),
                     })
-                      .attr("aria-label", m(msg("Remove filter {number}", { number: index + 1 })))
+                      .attr("aria-label", m(msg`Remove filter ${{ number: index + 1 }}`))
                       .children(Icons.trash(h, 16)),
                   ),
                   h.div.class("flex items-center gap-2").children(
                     SettingsSelect(h, {
                       key: `filter-op-${filter.id}`,
                       width: "w-44 shrink-0",
-                      label: m(msg("Filter {number} test", { number: index + 1 })),
+                      label: m(msg`Filter ${{ number: index + 1 }} test`),
                       value: filter.op,
                       options: webhookFilterOpChoices(m),
                       onChange: (op) =>
@@ -1288,10 +1275,7 @@ export const ScheduledTasksSettings = Html.component({
                               value,
                             }),
                         })
-                          .attr(
-                            "aria-label",
-                            m(msg("Filter {number} value", { number: index + 1 })),
-                          )
+                          .attr("aria-label", m(msg`Filter ${{ number: index + 1 }} value`))
                           // oxlint-disable-next-line t3code/no-untranslated-copy -- webhook action values, matched literally
                           .attr("placeholder", filter.op === "in" ? "opened, reopened" : "opened")
                           .class("min-w-0 flex-1"),
@@ -1409,10 +1393,10 @@ export const ScheduledTasksSettings = Html.component({
                         : h.span.class("text-xs text-muted-foreground").children(zone),
                       h.span.class("text-xs text-muted-foreground").children(
                         m(
-                          msg("on", {
-                            $context:
+                          msg({
+                            context:
                               "between the run time and the weekday buttons, as in Run at 9:00 on Mon Wed",
-                          }),
+                          })`on`,
                         ),
                       ),
                     ),
@@ -1621,12 +1605,11 @@ export const ScheduledTasksSettings = Html.component({
                                   // A bound thread keeps its own model; the saved one only seeds new threads.
                                   showOptions: draft.threadId === null,
                                   optionsLabel: m(
-                                    msg("{model} {option}", {
-                                      model: m(msg("Scheduled task model")),
+                                    msg`${{ model: m(msg("Scheduled task model")) }} ${{
                                       option: m(
-                                        msg("Options", { $context: "heading for model options" }),
+                                        msg({ context: "heading for model options" })`Options`,
                                       ),
-                                    }),
+                                    }}`,
                                   ),
                                 },
                                 onEmit: {
@@ -1763,13 +1746,11 @@ export const ScheduledTasksSettings = Html.component({
                   : m(msg("No run was started for this request."))),
             ),
             detail.missingFields.length > 0
-              ? h.p.class("text-sm text-muted-foreground").children(
-                  m(
-                    msg("Empty placeholders: {fields}", {
-                      fields: detail.missingFields.join(", "),
-                    }),
-                  ),
-                )
+              ? h.p
+                  .class("text-sm text-muted-foreground")
+                  .children(
+                    m(msg`Empty placeholders: ${{ fields: detail.missingFields.join(", ") }}`),
+                  )
               : null,
             deliveryBlock(
               m(msg("Headers")),
@@ -1835,7 +1816,7 @@ export const ScheduledTasksSettings = Html.component({
               children: [
                 Dialog.Header(h).children(
                   Dialog.Title(h, dialog).children(
-                    m(msg("Deliveries · {title}", { title: deliveriesTask?.title ?? "" })),
+                    m(msg`Deliveries · ${{ title: deliveriesTask?.title ?? "" }}`),
                   ),
                   Dialog.Description(h, dialog).children(
                     m(msg("Recent requests to this task's webhook URL.")),

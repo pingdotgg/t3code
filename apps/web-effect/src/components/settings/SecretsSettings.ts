@@ -1,7 +1,7 @@
 import { Command, Component, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import { SecretProviderId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
@@ -64,7 +64,7 @@ interface DraftIssues {
 function validateDraft(
   draft: Draft,
   existing: ReadonlyArray<AgentsSecretProvider>,
-  m: MFunctionType,
+  m: M,
 ): { readonly id: SecretProviderId | null; readonly issues: DraftIssues } {
   const name = draft.name.trim();
   const account = draft.account.trim();
@@ -97,12 +97,7 @@ const save = (patch: Parameters<typeof SaveAgentsSettings.make>[0]["patch"]) =>
     Command.map((error) => SecretsSettingsMessage.CompletedSaveSettings({ error })),
   );
 
-const DraftDialog = (
-  h: Html.H<Msg>,
-  draft: Draft,
-  environment: AgentsEnvironment,
-  m: MFunctionType,
-) => {
+const DraftDialog = (h: Html.H<Msg>, draft: Draft, environment: AgentsEnvironment, m: M) => {
   const { id, issues } = validateDraft(draft, environment.secretProviders, m);
   const invalid = id === null || Object.keys(issues).length > 0;
   const field = (options: {
@@ -151,19 +146,16 @@ const DraftDialog = (
               draft.editingId === null
                 ? m(msg("Add a 1Password provider"))
                 : m(
-                    msg("Edit {label}", {
+                    msg`Edit ${{
                       label:
                         environment.secretProviders.find((entry) => entry.id === draft.editingId)
                           ?.label ?? draft.name,
-                    }),
+                    }}`,
                   ),
             ),
             Dialog.Description(h, dialog).children(
               m(
-                msg(
-                  "Provider variables on {environment} can read values from it by name. Values are read with the op CLI on that server when a provider starts.",
-                  { environment: environment.environmentLabel },
-                ),
+                msg`Provider variables on ${{ environment: environment.environmentLabel }} can read values from it by name. Values are read with the op CLI on that server when a provider starts.`,
               ),
             ),
           ),
@@ -216,11 +208,7 @@ const DraftDialog = (
 };
 
 /** apps/web's RemoveSecretProviderButton confirm, listing what the removal unsets. */
-const RemoveDialog = (
-  h: Html.H<Msg>,
-  provider: AgentsSecretProvider | undefined,
-  m: MFunctionType,
-) =>
+const RemoveDialog = (h: Html.H<Msg>, provider: AgentsSecretProvider | undefined, m: M) =>
   provider === undefined
     ? null
     : Dialog.AlertRoot(h, {
@@ -231,21 +219,14 @@ const RemoveDialog = (
           Dialog.Content(h, dialog, {
             children: [
               Dialog.Header(h).children(
-                Dialog.Title(h, dialog).children(
-                  m(msg("Remove {label}?", { label: provider.label })),
-                ),
+                Dialog.Title(h, dialog).children(m(msg`Remove ${{ label: provider.label }}?`)),
                 Dialog.Description(h, dialog).children(
                   provider.uses.length === 0
                     ? m(
-                        msg("Nothing reads from {label}. The secrets themselves are untouched.", {
-                          label: provider.label,
-                        }),
+                        msg`Nothing reads from ${{ label: provider.label }}. The secrets themselves are untouched.`,
                       )
                     : m(
-                        msg(
-                          "These read from {label} and will be unset. The secrets themselves are untouched.",
-                          { label: provider.label },
-                        ),
+                        msg`These read from ${{ label: provider.label }} and will be unset. The secrets themselves are untouched.`,
                       ),
                 ),
                 provider.uses.length === 0
@@ -276,7 +257,7 @@ const RedactedAccount = (
   id: SecretProviderId,
   account: string,
   revealed: boolean,
-  m: MFunctionType,
+  m: M,
 ) =>
   Tooltip.Trigger(h, {
     key: `reveal-${id}`,
@@ -415,9 +396,7 @@ export const SecretsSettings = Html.component({
                   children: [
                     Settings.Note(h).children(
                       m(
-                        msg("Update T3 Code on {environment} to manage its secret providers.", {
-                          environment: environment.environmentLabel,
-                        }),
+                        msg`Update T3 Code on ${{ environment: environment.environmentLabel }} to manage its secret providers.`,
                       ),
                     ),
                   ],
@@ -476,7 +455,7 @@ export const SecretsSettings = Html.component({
                                         )
                                       : null,
                                   )
-                                : m(msg("Unsupported provider ({kind})", { kind: provider.kind })),
+                                : m(msg`Unsupported provider (${{ kind: provider.kind }})`),
                             control: projectScoped
                               ? null
                               : h.div.class("flex items-center gap-1").children(
@@ -490,7 +469,7 @@ export const SecretsSettings = Html.component({
                                       })
                                         .attr(
                                           "aria-label",
-                                          m(msg("Edit {label}", { label: provider.label })),
+                                          m(msg`Edit ${{ label: provider.label }}`),
                                         )
                                         .children(m(msg("Edit")))
                                     : null,
@@ -501,10 +480,7 @@ export const SecretsSettings = Html.component({
                                     }),
                                     size: "xs",
                                   })
-                                    .attr(
-                                      "aria-label",
-                                      m(msg("Remove {label}", { label: provider.label })),
-                                    )
+                                    .attr("aria-label", m(msg`Remove ${{ label: provider.label }}`))
                                     .children(m(msg("Remove"))),
                                 ),
                           }),

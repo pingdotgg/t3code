@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -55,7 +55,7 @@ const DesktopWslRowsMessage = UiSchema.TaggedEnum({
 });
 type Msg = typeof DesktopWslRowsMessage.Type;
 
-const errorText = (error: DesktopHost.DesktopHostError, m: MFunctionType, fallback: string) =>
+const errorText = (error: DesktopHost.DesktopHostError, m: M, fallback: string) =>
   (error._tag === "DesktopHostCallError" ? thrownErrorMessage(error.cause, m) : null) ?? fallback;
 
 class LoadWslState extends Command.Service<LoadWslState>()("desktop-wsl/LoadWslState", {
@@ -149,7 +149,7 @@ function pickMode(state: DesktopWslState, value: string): PendingChange | null {
   return { kind: "distro", nextDistro };
 }
 
-function confirmCopy(change: PendingChange, m: MFunctionType) {
+function confirmCopy(change: PendingChange, m: M) {
   switch (change.kind) {
     case "disable":
       return change.wasWslOnly
@@ -408,7 +408,7 @@ export const DesktopWslRows = Html.component({
 
       const defaultDistro = defaultDistroOf(state);
       const value = !state.enabled ? WSL_OFF : (state.distro ?? defaultDistro ?? DEFAULT_WSL);
-      const off = m(msg("Off", { $context: "WSL backend is off" }));
+      const off = m(msg({ context: "WSL backend is off" })`Off`);
       const options = [
         { value: WSL_OFF, label: off },
         ...(state.distros.length === 0
@@ -432,11 +432,7 @@ export const DesktopWslRows = Html.component({
               ? errorStatus(model.error)
               : state.preflightError !== null
                 ? errorStatus(
-                    m(
-                      msg("WSL backend couldn't start: {error}", {
-                        error: state.preflightError,
-                      }),
-                    ),
+                    m(msg`WSL backend couldn't start: ${{ error: state.preflightError }}`),
                   )
                 : undefined,
           control: NativeSelect(h, {

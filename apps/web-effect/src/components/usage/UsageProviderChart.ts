@@ -16,7 +16,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -146,7 +146,7 @@ export function windowChartPeriods(
   format: {
     readonly hour12: boolean;
     readonly locale: string | undefined;
-    readonly m: MFunctionType;
+    readonly m: Messages;
   },
 ) {
   const { hour12, locale, m } = format;

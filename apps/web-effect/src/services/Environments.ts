@@ -39,7 +39,7 @@ import {
   type SupervisorConnectionPhase,
   type SupervisorConnectionState,
 } from "@t3tools/client-runtime/connection";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import {
   isRpcClientError,
   type RpcSession,
@@ -283,7 +283,7 @@ export function environmentDisplayLabel(
 }
 
 // Diagnosis, route and failure wording stays marked: the view resolves it in its locale.
-const keepMarked = ((message: string | null | undefined) => message) as MFunctionType;
+const keepMarked = ((message: string | null | undefined) => message) as M;
 
 /** One catalog entry and its supervisor state, as the UI shows them; pure. */
 export function presentEntry(

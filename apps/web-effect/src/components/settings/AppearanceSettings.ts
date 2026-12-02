@@ -1,6 +1,8 @@
 import type { View } from "@effect/ui";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { asText } from "../../i18n/messages.ts";
+import type { Marked } from "@t3tools/client-runtime/errors";
+import type { M } from "gt-i18n";
 import {
   ChatWidth,
   CodeFontSize,
@@ -93,19 +95,19 @@ import { ThemeSearch } from "./CoreThemeSearch.ts";
 
 const DEFAULTS = DEFAULT_CLIENT_SETTINGS;
 
-const CHAT_WIDTH_LABELS: Record<ChatWidth, string> = {
+const CHAT_WIDTH_LABELS: Record<ChatWidth, Marked> = {
   comfortable: msg("Comfortable"),
   wide: msg("Wide"),
-  full: msg("Full", { $context: "chat width" }),
+  full: msg({ context: "chat width" })`Full`,
 };
-const HTML_PREVIEW_WIDTH_LABELS: Record<HtmlPreviewWidth, string> = {
-  chat: msg("Match chat", { $context: "HTML preview width" }),
+const HTML_PREVIEW_WIDTH_LABELS: Record<HtmlPreviewWidth, Marked> = {
+  chat: msg({ context: "HTML preview width" })`Match chat`,
   wide: CHAT_WIDTH_LABELS.wide,
   full: CHAT_WIDTH_LABELS.full,
 };
-const EFFORT_DISPLAY_LABELS: Record<EffortDisplay, string> = {
-  label: msg("Word", { $context: "show effort as a word" }),
-  bars: msg("Bars", { $context: "show effort as bars" }),
+const EFFORT_DISPLAY_LABELS: Record<EffortDisplay, Marked> = {
+  label: msg({ context: "show effort as a word" })`Word`,
+  bars: msg({ context: "show effort as bars" })`Bars`,
 };
 // apps/web's lists name the default choice; their triggers show the plain label.
 const DEFAULT_MENU_LABELS: Partial<Record<string, string>> = {
@@ -113,7 +115,7 @@ const DEFAULT_MENU_LABELS: Partial<Record<string, string>> = {
   chat: msg("Match chat (default)"),
   label: msg("Word (default)"),
 };
-const menuLabelOf = (m: MFunctionType, value: string) => {
+const menuLabelOf = (m: M, value: string) => {
   const label = DEFAULT_MENU_LABELS[value];
   return label === undefined ? undefined : m(label);
 };
@@ -133,18 +135,18 @@ export const THREAD_DETAILS_ITEMS = [
   { id: "gitActions", label: msg("Git actions"), defaultVisible: true },
   {
     id: "changes",
-    label: msg("Changes", { $context: "thread details item: version control changes" }),
+    label: msg({ context: "thread details item: version control changes" })`Changes`,
     defaultVisible: true,
   },
   {
     id: "servers",
-    label: msg("Servers", { $context: "thread details item: running dev servers" }),
+    label: msg({ context: "thread details item: running dev servers" })`Servers`,
     defaultVisible: true,
   },
   { id: "automations", label: msg("Automations"), defaultVisible: true },
   {
     id: "lineage",
-    label: msg("Lineage", { $context: "thread details item: parent and child agents" }),
+    label: msg({ context: "thread details item: parent and child agents" })`Lineage`,
     defaultVisible: true,
   },
   { id: "sideChats", label: msg("Side chats"), defaultVisible: true },
@@ -370,7 +372,7 @@ function pickTheme(state: CoreThemeState, card: ThemeCard): CoreThemeStatePatch 
   };
 }
 
-function ThemeCardView(h: CoreFormH, m: MFunctionType, state: CoreThemeState, card: ThemeCard) {
+function ThemeCardView(h: CoreFormH, m: M, state: CoreThemeState, card: ThemeCard) {
   const lightId = themeIdForMode(state, "light");
   const darkId = themeIdForMode(state, "dark");
   const activeModes = (["light", "dark"] as const).filter(
@@ -424,8 +426,8 @@ function ThemeCardView(h: CoreFormH, m: MFunctionType, state: CoreThemeState, ca
             .attr(
               "aria-label",
               mode === "light"
-                ? m(msg("Use {label} light mode", { label }))
-                : m(msg("Use {label} dark mode", { label })),
+                ? m(msg`Use ${{ label }} light mode`)
+                : m(msg`Use ${{ label }} dark mode`),
             )
             .attr("aria-pressed", picked ? "true" : "false")
             .attr(
@@ -465,8 +467,8 @@ function ThemeCardView(h: CoreFormH, m: MFunctionType, state: CoreThemeState, ca
             .attr(
               "aria-label",
               activeModes.length > 0
-                ? m(msg("Use {label} theme, currently active", { label }))
-                : m(msg("Use {label} theme", { label })),
+                ? m(msg`Use ${{ label }} theme, currently active`)
+                : m(msg`Use ${{ label }} theme`),
             )
             .attr("aria-pressed", activeModes.length > 0 ? "true" : "false")
             .class(
@@ -480,7 +482,7 @@ function ThemeCardView(h: CoreFormH, m: MFunctionType, state: CoreThemeState, ca
             "duplicate",
             "ghost",
             CoreFormMessage.PressedCreateTheme({ seedId: card.id }),
-            m(msg("Duplicate {label}", { label })),
+            m(msg`Duplicate ${{ label }}`),
             m(msg("Duplicate theme")),
             "copy",
           ),
@@ -490,7 +492,7 @@ function ThemeCardView(h: CoreFormH, m: MFunctionType, state: CoreThemeState, ca
                   "edit",
                   "ghost",
                   CoreFormMessage.PressedEditTheme({ id: card.theme.id }),
-                  m(msg("Edit {label}", { label })),
+                  m(msg`Edit ${{ label }}`),
                   m(msg("Edit theme")),
                   "pencil",
                 ),
@@ -499,9 +501,9 @@ function ThemeCardView(h: CoreFormH, m: MFunctionType, state: CoreThemeState, ca
                   "ghost",
                   CoreFormMessage.PressedCopy({
                     text: serializeThemeFile(card.theme),
-                    label: msg("{label} as a theme file", { label }),
+                    label: asText(msg`${{ label }} as a theme file`),
                   }),
-                  m(msg("Export {label}", { label })),
+                  m(msg`Export ${{ label }}`),
                   m(msg("Copy theme file")),
                   "fileJson",
                 ),
@@ -509,7 +511,7 @@ function ThemeCardView(h: CoreFormH, m: MFunctionType, state: CoreThemeState, ca
                   "remove",
                   "ghost-destructive",
                   CoreFormMessage.PressedRemoveTheme({ id: card.theme.id }),
-                  m(msg("Remove {label}", { label })),
+                  m(msg`Remove ${{ label }}`),
                   m(msg("Remove theme")),
                   "trash",
                 ),
@@ -522,7 +524,7 @@ function ThemeCardView(h: CoreFormH, m: MFunctionType, state: CoreThemeState, ca
 
 function ThemeImportDialog(
   h: CoreFormH,
-  m: MFunctionType,
+  m: M,
   dialog: Extract<CoreThemeDialog, { _tag: "Import" }>,
   installedCollections: ReadonlyArray<string>,
 ) {
@@ -640,7 +642,7 @@ function ThemeImportDialog(
 
 function ThemeEditorDialog(
   h: CoreFormH,
-  m: MFunctionType,
+  m: M,
   dialog: Extract<CoreThemeDialog, { _tag: "Editor" }>,
 ) {
   const colors = { ...standardColors(dialog.appearance), ...dialog.colors } as ThemeColors;
@@ -664,7 +666,7 @@ function ThemeEditorDialog(
             h.div.class("flex flex-col gap-4").children(
               h.div.class("flex flex-wrap items-end gap-3").children(
                 h.label.class("flex min-w-48 flex-1 flex-col gap-1.5 text-xs font-medium").children(
-                  m(msg("Name", { $context: "theme name field" })),
+                  m(msg({ context: "theme name field" })`Name`),
                   Input(h, {
                     value: dialog.name,
                     size: "sm",
@@ -674,7 +676,7 @@ function ThemeEditorDialog(
                     .attr("maxlength", "48"),
                 ),
                 h.label.class("flex flex-col gap-1.5 text-xs font-medium").children(
-                  m(msg("Appearance", { $context: "theme appearance field" })),
+                  m(msg({ context: "theme appearance field" })`Appearance`),
                   CoreSelect(h, {
                     label: m(msg("Theme appearance")),
                     value: dialog.appearance,
@@ -697,7 +699,7 @@ function ThemeEditorDialog(
                     .children(
                       h.input
                         .attr("type", "color")
-                        .attr("aria-label", m(msg("{label} color", { label: m(label) })))
+                        .attr("aria-label", m(msg`${{ label: m(label) }} color`))
                         .class(
                           "size-7 shrink-0 cursor-pointer rounded border border-input bg-transparent",
                         )
@@ -730,7 +732,7 @@ function ThemeEditorDialog(
   });
 }
 
-function RemoveThemeDialog(h: CoreFormH, m: MFunctionType, label: string) {
+function RemoveThemeDialog(h: CoreFormH, m: M, label: string) {
   return Dialog.AlertRoot(h, {
     key: "theme-remove",
     props: { open: true },
@@ -740,7 +742,7 @@ function RemoveThemeDialog(h: CoreFormH, m: MFunctionType, label: string) {
         size: "sm",
         children: [
           Dialog.Header(h).children(
-            Dialog.Title(h, parts).children(m(msg("Remove “{label}”?", { label }))),
+            Dialog.Title(h, parts).children(m(msg`Remove “${{ label }}”?`)),
             Dialog.Description(h, parts).children(
               m(msg("You can bring it back anytime by importing its JSON file.")),
             ),
@@ -962,7 +964,7 @@ function FontRow<C extends View.Children<CoreFormMessage> = []>(
         .attr("type", "text")
         .attr(
           "aria-label",
-          m(msg("{title} family", { title: options.title ?? settingTitle(options.id, m) })),
+          m(msg`${{ title: options.title ?? settingTitle(options.id, m) }} family`),
         )
         .attr("placeholder", options.placeholder)
         .attr("spellcheck", "false")
@@ -1190,16 +1192,11 @@ function ThreadDetailsRow(h: CoreFormH, { m, client, model }: CoreFormContext) {
       .attr("aria-expanded", open ? "true" : "false")
       .attr(
         "aria-label",
-        m(
-          msg("Thread details: {enabled} of {total} on", {
-            enabled,
-            total: THREAD_DETAILS_ITEMS.length,
-          }),
-        ),
+        m(msg`Thread details: ${{ enabled }} of ${{ total: THREAD_DETAILS_ITEMS.length }} on`),
       )
       .class("w-full justify-between sm:w-40")
       .children(
-        m(msg("{enabled} of {total} on", { enabled, total: THREAD_DETAILS_ITEMS.length })),
+        m(msg`${{ enabled }} of ${{ total: THREAD_DETAILS_ITEMS.length }} on`),
         Icons.chevronDown(h, 12),
       ),
     children: open

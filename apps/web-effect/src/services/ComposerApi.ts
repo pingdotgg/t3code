@@ -29,7 +29,8 @@ import {
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
 import { encodeSpeechPcmRequest } from "@t3tools/shared/speech";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
+import { asText } from "../i18n/messages.ts";
 import {
   presentConnectionDiagnosis,
   presentConnectionState,
@@ -165,25 +166,25 @@ export const composerErrorText = (error: { readonly _tag: string; readonly messa
   const cause = Environments.isClientError(error.cause) ? error.cause.message : String(error.cause);
   switch (error.operation) {
     case "compact":
-      return msg("Compaction failed: {error}", { error: cause });
+      return asText(msg`Compaction failed: ${{ error: cause }}`);
     case "sendPrompt":
-      return msg("Send message failed: {error}", { error: cause });
+      return asText(msg`Send message failed: ${{ error: cause }}`);
     case "launchThread":
-      return msg("Start thread failed: {error}", { error: cause });
+      return asText(msg`Start thread failed: ${{ error: cause }}`);
     case "setRuntimeMode":
-      return msg("Change permissions failed: {error}", { error: cause });
+      return asText(msg`Change permissions failed: ${{ error: cause }}`);
     case "restartAgentSession":
-      return msg("Restart agent session failed: {error}", { error: cause });
+      return asText(msg`Restart agent session failed: ${{ error: cause }}`);
     case "forkSideChat":
-      return msg("Side chat failed: {error}", { error: cause });
+      return asText(msg`Side chat failed: ${{ error: cause }}`);
     case "promptSuggestion":
-      return msg("Prompt suggestion failed: {error}", { error: cause });
+      return asText(msg`Prompt suggestion failed: ${{ error: cause }}`);
     case "ensureScratch":
-      return msg("Could not start without a project: {error}", { error: cause });
+      return asText(msg`Could not start without a project: ${{ error: cause }}`);
     case "limitRecovery":
-      return msg("Could not change auto-resume: {error}", { error: cause });
+      return asText(msg`Could not change auto-resume: ${{ error: cause }}`);
     case "projectClone":
-      return msg("Project clone action failed: {error}", { error: cause });
+      return asText(msg`Project clone action failed: ${{ error: cause }}`);
   }
 };
 
@@ -400,7 +401,7 @@ export const writeDraftTextNow = (key: string, text: string) => {
 };
 
 // The diagnosis resolver: each headline is one marked `msg`, which the view resolves in its locale.
-const keepMarked = ((message: string | null | undefined) => message) as MFunctionType;
+const keepMarked = ((message: string | null | undefined) => message) as M;
 
 /** client-runtime's connection presentation and diagnosis headline, as apps/web's banner shows them. */
 const connectionNotice = (
@@ -505,9 +506,9 @@ const providerStatusMessage = (status: ServerProvider, providerName: string): st
   }
   if (status.message) return status.message;
   if (!status.installed && hasProviderSetup(status)) {
-    return msg("Open provider setup to install {provider} on this environment.", {
-      provider: formatProviderDriverKindLabel(status.driver),
-    });
+    return asText(
+      msg`Open provider setup to install ${{ provider: formatProviderDriverKindLabel(status.driver) }} on this environment.`,
+    );
   }
   if (status.auth.status === "unauthenticated") {
     if (hasProviderSetup(status)) {
@@ -520,8 +521,8 @@ const providerStatusMessage = (status: ServerProvider, providerName: string): st
   return status.status === "ready"
     ? msg("No models are available for this provider.")
     : status.status === "error"
-      ? msg("{provider} provider is unavailable.", { provider: providerName })
-      : msg("{provider} provider has limited availability.", { provider: providerName });
+      ? asText(msg`${{ provider: providerName }} provider is unavailable.`)
+      : asText(msg`${{ provider: providerName }} provider has limited availability.`);
 };
 
 const providerStatusNoticeOf = (

@@ -3,7 +3,7 @@ import { PROJECT_SCOPED_SERVER_SETTING_KEYS, type ProjectId } from "@t3tools/con
 import type { View } from "@effect/ui";
 import type { Html } from "@effect/ui/html";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 
 import { projectRefOf } from "../../model.ts";
 import type { DataServerSettings, DataSettingsPatch } from "../../services/SettingsDataApi.ts";
@@ -117,7 +117,7 @@ const InertControl = <M>(h: Html.H<M>, control: View.Input<M>, message: string) 
 /** A settings row that apps/web leaves inert under a project scope: environment-wide settings. */
 export const EnvironmentRow = <M, C extends View.Children<M> = []>(
   h: Html.H<M>,
-  m: MFunctionType,
+  m: Messages,
   environmentWide: boolean,
   options: Parameters<typeof Settings.Row<M, C>>[1],
 ) =>

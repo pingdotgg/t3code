@@ -108,7 +108,7 @@ export class ResolveComposerDrop extends Command.Service<ResolveComposerDrop>()(
                   }).pipe(Effect.orElseSucceed(() => null));
             if (path === null) {
               errors.push(
-                `${m(msg('Couldn\'t get the path of "{name}"', { name: folder.name }))} ${m(
+                `${m(msg`Couldn't get the path of "${{ name: folder.name }}"`)} ${m(
                   msg("Type the folder path with @ instead."),
                 )}`,
               );

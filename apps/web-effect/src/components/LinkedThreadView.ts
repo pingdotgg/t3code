@@ -218,7 +218,7 @@ const LinkedThreadViewBase = Html.component({
           h.span.class("text-muted-foreground").children("/"),
           h.h1
             .class("min-w-0 truncate font-medium")
-            .children(model.detail?.title ?? m(msg("Thread on {label}", { label }))),
+            .children(model.detail?.title ?? m(msg`Thread on ${{ label }}`)),
         ),
       h.div.class("min-h-0 flex-1 overflow-y-auto").children(
         h.div.class("mx-auto flex w-full max-w-[46rem] flex-col gap-4 px-5 py-6").children(
@@ -244,7 +244,7 @@ const LinkedThreadViewBase = Html.component({
               .children(
                 h.p
                   .class("text-xs text-muted-foreground")
-                  .children(m(msg("Reading from {label}…", { label }))),
+                  .children(m(msg`Reading from ${{ label }}…`)),
                 Skeleton(h).class("h-16 w-full"),
               ),
           messages.map((item) =>
@@ -292,8 +292,8 @@ const LinkedThreadViewBase = Html.component({
             ? Alert(h, { variant: "warning", size: "sm" }).children(
                 AlertTitle(h).children(
                   model.connect === "unreachable"
-                    ? m(msg("{label} is not reachable from this device", { label }))
-                    : m(msg("{label} needs a pairing code", { label })),
+                    ? m(msg`${{ label }} is not reachable from this device`)
+                    : m(msg`${{ label }} needs a pairing code`),
                 ),
                 AlertDescription(h).children(
                   model.connect === "unreachable"
@@ -317,8 +317,8 @@ const LinkedThreadViewBase = Html.component({
             .class("truncate text-muted-foreground")
             .children(
               model.working
-                ? m(msg("On {label} via {via} · Working", { label, via }))
-                : m(msg("On {label} via {via}", { label, via })),
+                ? m(msg`On ${{ label }} via ${{ via }} · Working`)
+                : m(msg`On ${{ label }} via ${{ via }}`),
             ),
           h.span.class("ms-auto shrink-0").children(
             Button(h, {
@@ -328,7 +328,7 @@ const LinkedThreadViewBase = Html.component({
               onPress: LinkedThreadViewMessage.PressedConnect(),
             }).children(
               model.connect === "connecting"
-                ? m(msg("Connecting to {label}…", { label }))
+                ? m(msg`Connecting to ${{ label }}…`)
                 : m(msg("Connect to interact")),
             ),
           ),

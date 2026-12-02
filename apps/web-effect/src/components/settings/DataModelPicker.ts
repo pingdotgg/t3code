@@ -13,7 +13,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import { Check, Gauge, Search, Star } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
@@ -222,12 +222,7 @@ const ROW =
   "group relative mb-0.5 flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1 text-sm outline-none hover:bg-foreground/[0.09] data-highlighted:bg-foreground/[0.09]";
 
 /** apps/web's ModelPickerSidebar: Favorites, a rule, then one tile per provider instance. */
-const ProviderRail = (
-  h: H,
-  m: MFunctionType,
-  providers: ReadonlyArray<DataModelOption>,
-  selected: string,
-) => {
+const ProviderRail = (h: H, m: M, providers: ReadonlyArray<DataModelOption>, selected: string) => {
   const entries = [
     { id: FAVORITES, label: m(msg("Favorites")), option: undefined },
     ...providers.map((option) => ({
@@ -302,7 +297,7 @@ const ModelListPopup = (
   h: H,
   popover: Popover.PopoverParts,
   options: {
-    readonly m: MFunctionType;
+    readonly m: M;
     readonly model: {
       readonly query: string;
       readonly tab: string;
@@ -506,14 +501,14 @@ const ModelListPopup = (
                               .children(
                                 visible.legacy.expanded
                                   ? m(
-                                      msg("Show less", {
-                                        $context: "collapses the list of older models",
-                                      }),
+                                      msg({
+                                        context: "collapses the list of older models",
+                                      })`Show less`,
                                     )
                                   : m(
-                                      msg("Show more", {
-                                        $context: "expands the list of older models",
-                                      }),
+                                      msg({
+                                        context: "expands the list of older models",
+                                      })`Show more`,
                                     ),
                               ),
                           ),
@@ -769,9 +764,9 @@ export const DataModelPicker = Html.component({
                                               .class("min-w-0")
                                               .children(
                                                 m(
-                                                  msg("Default", {
-                                                    $context: "the default option in a list",
-                                                  }),
+                                                  msg({
+                                                    context: "the default option in a list",
+                                                  })`Default`,
                                                 ),
                                               )
                                           : null,
@@ -806,8 +801,8 @@ export const DataModelPicker = Html.component({
                                   .key(value)
                                   .children(
                                     value === "on"
-                                      ? m(msg("On", { $context: "toggle state" }))
-                                      : m(msg("Off", { $context: "toggle state" })),
+                                      ? m(msg({ context: "toggle state" })`On`)
+                                      : m(msg({ context: "toggle state" })`Off`),
                                   ),
                               ),
                             ),

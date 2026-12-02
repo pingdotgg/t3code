@@ -329,8 +329,8 @@ export const DesktopWindowChrome = Html.component({
               )
               .children(
                 model.quitHint === "hold"
-                  ? m(msg("Hold {shortcut} or press twice to quit", { shortcut }))
-                  : m(msg("Press {shortcut} again to quit", { shortcut })),
+                  ? m(msg`Hold ${{ shortcut }} or press twice to quit`)
+                  : m(msg`Press ${{ shortcut }} again to quit`),
               ),
           ),
       model.swipe !== null && swipeIndicator(h, model.swipe),

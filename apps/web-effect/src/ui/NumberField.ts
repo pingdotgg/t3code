@@ -1,7 +1,7 @@
 import type { Component } from "@effect/ui";
 import type { Html } from "@effect/ui/html";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 import { NumberField as KitNumberField, type NumberFieldEvents } from "@effect/ui-kit";
 
 import { Icons } from "../components/Icons.ts";
@@ -48,7 +48,7 @@ export const Group = <M>(
     readonly label: string;
     readonly size?: InputSize | undefined;
     /** Resolves this primitive's own copy; pass `messagesFor(h.reads.i18n.locale)`. */
-    readonly resolve?: MFunctionType | undefined;
+    readonly resolve?: Messages | undefined;
     /**
      * A unit after the number, such as "days": the input then sizes to its text and sits
      * right-aligned before it, as apps/web's retention field does. Decorative; put the unit in

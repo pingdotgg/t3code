@@ -24,8 +24,8 @@ import {
   formatResetsIn,
   resetCreditChoices,
 } from "@t3tools/shared/usageLimitsCopy";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part as gtPart } from "gt-i18n";
+import type { M } from "gt-i18n";
 import { ExternalLink, Gauge, Ticket, TrendingDown, TrendingUp, TriangleAlert } from "lucide";
 
 import { formatUpcomingTimestamp } from "../../lib/time.ts";
@@ -59,7 +59,7 @@ const PACE: Record<LimitPace, { readonly label: string; readonly icon: typeof Ga
 };
 
 export interface LimitsContext {
-  readonly m: MFunctionType;
+  readonly m: M;
   readonly now: number;
   readonly timestampFormat: TimestampFormat;
   readonly openSegment: string | null;
@@ -98,7 +98,7 @@ export const limitPresentations = (
   );
 
 // A tooltip is a child component, so each needs a key unique in the Usage page.
-const PaceIcon = (h: H, m: MFunctionType, pace: LimitPace, key: string) =>
+const PaceIcon = (h: H, m: M, pace: LimitPace, key: string) =>
   Tooltip.Trigger(h, {
     key: `pace:${key}`,
     label: m(PACE[pace].label),
@@ -129,11 +129,11 @@ const accountHue = (email: string) => {
 const providerLabel = (driver: string) =>
   providerClients.get(driver as ServerProvider["driver"])?.label ?? driver;
 
-const AccountChip = (h: H, m: MFunctionType, email: string) => {
+const AccountChip = (h: H, m: M, email: string) => {
   const hue = accountHue(email);
   return h.span
     .attr("role", "img")
-    .attr("aria-label", m(msg("Account {initials}", { initials: accountInitials(email) })))
+    .attr("aria-label", m(msg`Account ${{ initials: accountInitials(email) }}`))
     .attr("style", `background-color:oklch(0.85 0.08 ${hue});color:oklch(0.35 0.1 ${hue})`)
     .class(
       "inline-flex size-4 shrink-0 items-center justify-center rounded-full text-3xs leading-none font-semibold",
@@ -141,7 +141,7 @@ const AccountChip = (h: H, m: MFunctionType, email: string) => {
     .children(accountInitials(email));
 };
 
-const AccountName = (h: H, m: MFunctionType, account: LimitAccount, className: string) =>
+const AccountName = (h: H, m: M, account: LimitAccount, className: string) =>
   account.displayName
     ? h.span.class(className).children(account.displayName)
     : account.email
@@ -221,15 +221,13 @@ const SegmentDetails = (h: H, context: LimitsContext, segment: Segment) => {
     h.div
       .class("flex flex-col gap-1 border-t border-border/60 pt-2.5")
       .children(
-        account.plan
-          ? Row(h, m(msg("Plan", { $context: "subscription plan" })), account.plan)
-          : null,
+        account.plan ? Row(h, m(msg({ context: "subscription plan" })`Plan`), account.plan) : null,
         where
           ? Row(
               h,
               account.environments.length > 0
                 ? m(msg("Signed in"))
-                : m(msg("Via", { $context: "signed in through a source" })),
+                : m(msg({ context: "signed in through a source" })`Via`),
               where,
             )
           : null,
@@ -237,22 +235,22 @@ const SegmentDetails = (h: H, context: LimitsContext, segment: Segment) => {
     h.div
       .class("flex flex-col gap-1 border-t border-border/60 pt-2.5")
       .children(
-        Row(h, m(msg("Left", { $context: "remaining usage" })), `${remaining}%`),
+        Row(h, m(msg({ context: "remaining usage" })`Left`), `${remaining}%`),
         window.resetsAt
           ? Row(
               h,
-              m(msg("Resets", { $context: "when the usage window resets" })),
+              m(msg({ context: "when the usage window resets" })`Resets`),
               `${formatUpcomingTimestamp(window.resetsAt, context.timestampFormat, now, undefined, m)}${resetsIn ? ` · ${resetsIn}` : ""}`,
             )
           : null,
         timeLeft !== null
-          ? Row(h, m(msg("Even pace")), m(msg("{timeLeft}% left by now", { timeLeft })))
+          ? Row(h, m(msg("Even pace")), m(msg`${{ timeLeft }}% left by now`))
           : null,
         reset && reset.restoresPercent > 0
           ? Row(
               h,
-              m(msg("Restores", { $context: "a reset credit restores part of the pool" })),
-              m(msg("+{percent}% of pool", { percent: reset.restoresPercent })),
+              m(msg({ context: "a reset credit restores part of the pool" })`Restores`),
+              m(msg`+${{ percent: reset.restoresPercent }}% of pool`),
             )
           : null,
       ),
@@ -297,20 +295,13 @@ const PoolSegment = (h: H, context: LimitsContext, segment: Segment) => {
   const credits = account.limits.resetCredits?.availableCount ?? 0;
   const label = [
     m(
-      msg("{name}: {remaining}% left", {
-        name:
-          account.displayName ?? (account.email ? accountInitials(account.email) : account.driver),
-        remaining,
-      }),
+      msg`${{ name: account.displayName ?? (account.email ? accountInitials(account.email) : account.driver) }}: ${{ remaining }}% left`,
     ),
     resetsIn,
-    timeLeft === null ? null : m(msg("{timeLeft}% of the window left", { timeLeft })),
+    timeLeft === null ? null : m(msg`${{ timeLeft }}% of the window left`),
     credits
       ? m(
-          msg(
-            "{count, plural, one {{count} reset credit banked} other {{count} reset credits banked}}",
-            { count: credits },
-          ),
+          msg`${plural({ count: credits }, { one: gtPart`${{ count: credits }} reset credit banked`, other: gtPart`${{ count: credits }} reset credits banked` })}`,
         )
       : null,
   ]
@@ -444,7 +435,7 @@ const PoolWindowCard = (h: H, context: LimitsContext, pool: LimitPool, window: L
             h.span
               .class("inline-flex items-center gap-2 text-sm text-muted-foreground")
               .children(
-                h.span.children(m(msg("left", { $context: "remaining usage percentage" }))),
+                h.span.children(m(msg({ context: "remaining usage percentage" })`left`)),
                 window.pace
                   ? PaceIcon(h, m, window.pace, `${pool.driver}:${window.kind}:${window.id}`)
                   : null,
@@ -454,10 +445,7 @@ const PoolWindowCard = (h: H, context: LimitsContext, pool: LimitPool, window: L
           ? h.span.class("text-xs text-muted-foreground tabular-nums").children(
               interleave(
                 m(
-                  msg("{refill} in {duration}", {
-                    refill: part("refill"),
-                    duration: formatDuration(nextRefill.at - now, m),
-                  }),
+                  msg`${{ refill: part("refill") }} in ${{ duration: formatDuration(nextRefill.at - now, m) }}`,
                 ),
                 {
                   refill: h.span
@@ -590,7 +578,7 @@ export const UsageLimits = (
 };
 
 /** apps/web's ResetCreditDialog: redemption spends a credit, so it asks first. */
-export const ResetCreditDialog = (h: H, m: MFunctionType, choice: ResetCreditChoiceView) =>
+export const ResetCreditDialog = (h: H, m: M, choice: ResetCreditChoiceView) =>
   Dialog.AlertRoot(h, {
     key: "credit",
     props: { open: true },

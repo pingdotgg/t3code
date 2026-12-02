@@ -36,7 +36,8 @@ import type { ProjectItem } from "../../model.ts";
 import { DataModelOptionValue } from "./DataModelPicker.ts";
 import { formatDateTimeTimestamp, formatTimeOfDay } from "../../lib/time.ts";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { Marked } from "@t3tools/client-runtime/errors";
+import type { M } from "gt-i18n";
 
 // A port of apps/web's scheduledTasksSettings.logic.ts for the Effect UI form. The signing
 // secret is not part of the draft: the component keeps it redacted and the save adds it last.
@@ -58,7 +59,7 @@ export const FilterDraft = Schema.Struct({
 });
 export type FilterDraft = typeof FilterDraft.Type;
 
-export const webhookFilterOpChoices = (resolve: MFunctionType = mFallback) =>
+export const webhookFilterOpChoices = (resolve: M = mFallback) =>
   WEBHOOK_FILTER_OPS.map((entry) => ({ value: entry.op, label: resolve(entry.label) }));
 
 export const newFilterDraft = (): FilterDraft => emptyWebhookFilterDraft();
@@ -221,14 +222,12 @@ export const defaultWebhookPrompt = DEFAULT_WEBHOOK_PROMPT;
 function webhookScheduleFromDraft(
   draft: TaskDraft,
   hasSecretDraft: boolean,
-  resolve: MFunctionType,
+  resolve: M,
 ): ScheduledTaskUpsertSchedule | string {
   const maxDeliveryAgeMinutes = parseMaxDeliveryAge(draft.maxDeliveryAgeMinutes);
   if (maxDeliveryAgeMinutes === undefined)
     return resolve(
-      msg("Enter whole minutes from 1 to {max}, or leave it blank.", {
-        max: MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
-      }),
+      msg`Enter whole minutes from 1 to ${{ max: MAX_WEBHOOK_DELIVERY_AGE_MINUTES }}, or leave it blank.`,
     );
   if (
     draft.signatureEnabled &&
@@ -277,7 +276,7 @@ function webhookScheduleFromDraft(
 function scheduleFromDraft(
   draft: TaskDraft,
   hasSecretDraft: boolean,
-  resolve: MFunctionType,
+  resolve: M,
 ): ScheduledTaskUpsertSchedule | string {
   switch (draft.scheduleMode) {
     case "once": {
@@ -320,7 +319,7 @@ function scheduleFromDraft(
 export function draftToUpsert(
   draft: TaskDraft,
   hasSecretDraft: boolean,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): { readonly input: Omit<ScheduledTaskUpsertInput, "commandId"> } | { readonly error: string } {
   if (!draft.title.trim() || !draft.prompt.trim() || !draft.projectId || !draft.model.trim()) {
     return { error: resolve(msg("Add a title, prompt, project, and model.")) };
@@ -371,47 +370,47 @@ export function scheduleLabel(
   timestampFormat: TimestampFormat,
   timeZone: string | null,
   runAt: string | null,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
   locale?: string,
 ): string {
   if (schedule.type === "webhook") return resolve(msg("On webhook"));
   if (schedule.type === "once") {
     return resolve(
-      msg("Once, {time}", { time: formatDateTimeTimestamp(schedule.runAt, timestampFormat) }),
+      msg`Once, ${{ time: formatDateTimeTimestamp(schedule.runAt, timestampFormat) }}`,
     );
   }
   if (schedule.type === "interval") {
     const minutes = schedule.everyMs / 60_000;
     return Number.isInteger(minutes)
-      ? resolve(msg("Every {minutes} min", { minutes }))
-      : resolve(msg("Every {seconds} sec", { seconds: Math.round(schedule.everyMs / 1000) }));
+      ? resolve(msg`Every ${{ minutes }} min`)
+      : resolve(msg`Every ${{ seconds: Math.round(schedule.everyMs / 1000) }} sec`);
   }
   const weekdays = schedule.weekdays ?? [];
   const time = formatTimeOfDay(schedule.timeOfDay, timestampFormat);
   const zone = scheduleTimeZoneLabel(timeZone ?? undefined, runAt);
   if (weekdays.length === 0) {
     return zone === undefined
-      ? resolve(msg("Daily at {time}", { time }))
-      : resolve(msg("Daily at {time} {zone}", { time, zone }));
+      ? resolve(msg`Daily at ${{ time }}`)
+      : resolve(msg`Daily at ${{ time }} ${{ zone }}`);
   }
   if (weekdays.length === 5 && weekdays.every((day) => day >= 1 && day <= 5)) {
     return zone === undefined
-      ? resolve(msg("Weekdays at {time}", { time }))
-      : resolve(msg("Weekdays at {time} {zone}", { time, zone }));
+      ? resolve(msg`Weekdays at ${{ time }}`)
+      : resolve(msg`Weekdays at ${{ time }} ${{ zone }}`);
   }
   const days = weekdays
     .map((day) => (day >= 0 && day <= 6 ? weekdayShortLabel(day, locale) : ""))
     .join(", ");
   return zone === undefined
-    ? resolve(msg("{days} at {time}", { days, time }))
-    : resolve(msg("{days} at {time} {zone}", { days, time, zone }));
+    ? resolve(msg`${{ days }} at ${{ time }}`)
+    : resolve(msg`${{ days }} at ${{ time }} ${{ zone }}`);
 }
 
-export const RUN_STATUS_LABELS: Record<ScheduledTaskRunStatus, string> = {
+export const RUN_STATUS_LABELS: Record<ScheduledTaskRunStatus, Marked> = {
   never: msg("Never run"),
-  running: msg("Running", { $context: "scheduled task run status" }),
+  running: msg({ context: "scheduled task run status" })`Running`,
   succeeded: msg("Succeeded"),
-  failed: msg("Failed", { $context: "scheduled task run status" }),
+  failed: msg({ context: "scheduled task run status" })`Failed`,
 };
 
 export const RUN_STATUS_VARIANTS = {
@@ -441,11 +440,11 @@ export function webhookDeliveryVariant(delivery: {
   return "outline";
 }
 
-const WEBHOOK_DELIVERY_LABELS: Record<string, string> = {
+const WEBHOOK_DELIVERY_LABELS: Record<string, Marked> = {
   dispatch_failed: msg("Run failed"),
-  duplicate: msg("Duplicate", { $context: "webhook delivery outcome" }),
+  duplicate: msg({ context: "webhook delivery outcome" })`Duplicate`,
   coalesced: msg("Coalesced"),
-  filtered: msg("Filtered", { $context: "webhook delivery outcome" }),
+  filtered: msg({ context: "webhook delivery outcome" })`Filtered`,
   rejected_signature: msg("Bad signature"),
   disabled: msg("Task paused"),
   rate_limited: msg("Rate limited"),
@@ -454,12 +453,12 @@ const WEBHOOK_DELIVERY_LABELS: Record<string, string> = {
 
 export function webhookDeliveryLabel(
   delivery: { readonly outcome: string; readonly pendingWindow?: boolean | undefined },
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   if (delivery.outcome === "accepted") {
     return delivery.pendingWindow
       ? resolve(msg("Opened window"))
-      : resolve(msg("Ran", { $context: "webhook delivery outcome" }));
+      : resolve(msg({ context: "webhook delivery outcome" })`Ran`);
   }
   const label = WEBHOOK_DELIVERY_LABELS[delivery.outcome];
   return label ? resolve(label) : delivery.outcome.replaceAll("_", " ");

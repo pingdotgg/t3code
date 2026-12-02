@@ -12,7 +12,7 @@ import {
   resolveBrowserProfiles,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import { EllipsisVertical, Plus } from "lucide";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -116,13 +116,13 @@ const removalAvailable = (model: BrowserProfilesModel) =>
 
 const save = (change: BrowserProfileChange) => SaveBrowserProfiles.make({ change });
 
-const clearToast = (profile: Profile, ok: boolean, m: MFunctionType) =>
+const clearToast = (profile: Profile, ok: boolean, m: M) =>
   Toast.add({
     id: `browser-profile-clear:${profile.id}`,
     variant: ok ? "success" : "error",
     title: ok
-      ? m(msg("Cleared {name}''s cookies and cache", { name: profile.name }))
-      : m(msg("Could not clear {name}''s data", { name: profile.name })),
+      ? m(msg`Cleared ${{ name: profile.name }}'s cookies and cache`)
+      : m(msg`Could not clear ${{ name: profile.name }}'s data`),
   });
 
 const importableSources = (sources: ReadonlyArray<BrowserImportSource>) =>
@@ -133,7 +133,7 @@ const importableSources = (sources: ReadonlyArray<BrowserImportSource>) =>
 
 type H = Html.H<BrowserProfilesMessage>;
 
-const AddProfileMenu = (h: H, model: BrowserProfilesModel, m: MFunctionType) => {
+const AddProfileMenu = (h: H, model: BrowserProfilesModel, m: M) => {
   const hydrated = model.profiles !== null;
   const atLimit = model.userProfileCount >= BROWSER_PROFILE_MAX_COUNT;
   const denial = managedCapabilityDenial(model.policy ?? undefined, "browserCookieImport", m);
@@ -209,7 +209,7 @@ const RowMenu = (
   model: BrowserProfilesModel,
   profile: Profile,
   options: { readonly isDefault: boolean; readonly defaultReadOnly: boolean },
-  m: MFunctionType,
+  m: M,
 ) => {
   const { isDefault } = options;
   const hydrated = model.profiles !== null;
@@ -258,7 +258,7 @@ const RowMenu = (
           disabled: !hydrated,
           element: menu.trigger({ element: h.button }),
         })
-          .attr("aria-label", m(msg("{name} options", { name: profile.name })))
+          .attr("aria-label", m(msg`${{ name: profile.name }} options`))
           .children(LucideIcon(h, EllipsisVertical)),
         Menu.Popup(h, menu).children(
           items.flatMap((item) => [
@@ -287,7 +287,7 @@ const ConfirmDialog = (
     readonly disabled: boolean;
     readonly onClose: BrowserProfilesMessage;
     readonly onConfirm: BrowserProfilesMessage;
-    readonly m: MFunctionType;
+    readonly m: M;
   },
 ) =>
   Dialog.AlertRoot(h, {
@@ -468,7 +468,7 @@ export const BrowserProfiles = Html.component({
             Toast.add({
               id: `browser-profile-clear:${profile.id}`,
               variant: "error",
-              title: m(msg("Could not clear {name}''s data", { name: profile.name })),
+              title: m(msg`Could not clear ${{ name: profile.name }}'s data`),
               description: m(msg("You're not connected to a server yet.")),
             }),
           );
@@ -579,7 +579,7 @@ export const BrowserProfiles = Html.component({
                             onUpdate: (value) =>
                               BrowserProfilesMessage.UpdatedRenameDraft({ id: profile.id, value }),
                           })
-                            .attr("aria-label", m(msg("Rename {name}", { name: profile.name })))
+                            .attr("aria-label", m(msg`Rename ${{ name: profile.name }}`))
                             .attr("maxlength", String(BROWSER_PROFILE_NAME_MAX_LENGTH))
                             .class("w-full max-w-56")
                             .on("blur", BrowserProfilesMessage.BlurredRenameInput())
@@ -593,7 +593,7 @@ export const BrowserProfiles = Html.component({
                             .class("flex", hydrated ? "" : "opacity-64")
                             .children(
                               Badge(h, { variant: "default" }).children(
-                                m(msg("Default", { $context: "default browser profile badge" })),
+                                m(msg({ context: "default browser profile badge" })`Default`),
                               ),
                             )
                         : null,
@@ -614,7 +614,7 @@ export const BrowserProfiles = Html.component({
           ? null
           : ConfirmDialog(h, {
               key: "remove-profile",
-              title: m(msg("Remove “{name}”?", { name: model.pendingRemoval.name })),
+              title: m(msg`Remove “${{ name: model.pendingRemoval.name }}”?`),
               description: m(
                 msg(
                   "Its cookies and logins are deleted. Desktop tabs already open in this profile stay open until you close them; server browser tabs close now.",
@@ -644,9 +644,7 @@ export const BrowserProfiles = Html.component({
           ? null
           : ConfirmDialog(h, {
               key: "clear-profile",
-              title: m(
-                msg("Clear “{name}”’s cookies and cache?", { name: model.pendingClear.name }),
-              ),
+              title: m(msg`Clear “${{ name: model.pendingClear.name }}”’s cookies and cache?`),
               description: m(
                 msg(
                   "You are signed out of its sites. Server browser tabs open in this profile close now.",

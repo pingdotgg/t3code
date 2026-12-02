@@ -161,8 +161,8 @@ export const DataProjectWorktreeLayout = Html.component({
                   .attr(
                     "aria-label",
                     command.approved
-                      ? m(msg("Revoke approval of the {kind} command", { kind: command.kind }))
-                      : m(msg("Approve the {kind} command", { kind: command.kind })),
+                      ? m(msg`Revoke approval of the ${{ kind: command.kind }} command`)
+                      : m(msg`Approve the ${{ kind: command.kind }} command`),
                   )
                   .children(command.approved ? m(msg("Revoke")) : m(msg("Approve"))),
                 children: [

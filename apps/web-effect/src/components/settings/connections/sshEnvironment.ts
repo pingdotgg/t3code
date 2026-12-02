@@ -9,7 +9,7 @@ import {
   type DesktopSshEnvironmentTarget,
 } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -30,7 +30,7 @@ const textOf = (error: unknown): MarkedText =>
     : [msg("Failed to connect SSH host.")]);
 
 /** apps/web's formatDesktopSshConnectionError: drops the IPC and tagged-error prefixes. */
-export function formatSshConnectionError(text: MarkedText, m: MFunctionType): string {
+export function formatSshConnectionError(text: MarkedText, m: M): string {
   const fallback = m(msg("Failed to connect SSH host."));
   return (
     text
@@ -77,7 +77,7 @@ export function filterDiscoveredSshHosts(
 /** apps/web's parseManualDesktopSshTarget; fails with the message to show. */
 export function parseManualSshTarget(
   input: { readonly host: string; readonly username: string; readonly port: string },
-  m: MFunctionType,
+  m: M,
 ): { readonly target: DesktopSshEnvironmentTarget } | { readonly error: string } {
   let hostname = input.host.trim();
   if (hostname.length === 0) return { error: m(msg("SSH host or alias is required.")) };

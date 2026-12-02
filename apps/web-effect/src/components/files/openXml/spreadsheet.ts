@@ -14,8 +14,8 @@ import {
   type Selection,
 } from "@betteroffice/xlsx/headless";
 import { parseUrl } from "@t3tools/shared/url";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import type { Renderer, RendererCallbacks } from "./pages.ts";
 import {
@@ -446,7 +446,7 @@ function mountGrid(
   engine: Engine,
   layout: SheetLayout,
   options: {
-    readonly m: MFunctionType;
+    readonly m: M;
     readonly setNotice: (text: string) => void;
     readonly initialCell: CellAddr | undefined;
     readonly navigate: (sheet: string, cell: CellAddr) => void;
@@ -1033,7 +1033,7 @@ export function mountSpreadsheet(
   node: HTMLElement,
   bytes: ArrayBuffer,
   view: WorkbookView,
-  m: MFunctionType,
+  m: M,
   callbacks: RendererCallbacks,
 ): Renderer {
   const controller = new AbortController();
@@ -1165,9 +1165,7 @@ export function mountSpreadsheet(
       showLayout(opened.layout);
       callbacks.opened(
         m(
-          msg("{count, plural, one {{count} sheet} other {{count} sheets}}", {
-            count: tabs.length,
-          }),
+          msg`${plural({ count: tabs.length }, { one: part`${{ count: tabs.length }} sheet`, other: part`${{ count: tabs.length }} sheets` })}`,
         ),
       );
     })

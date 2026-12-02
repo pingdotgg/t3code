@@ -17,8 +17,8 @@ import type {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part } from "gt-i18n";
+import type { M as Messages } from "gt-i18n";
 import {
   Activity,
   Battery,
@@ -71,21 +71,15 @@ export const TIMELINE_WINDOWS = [
   { label: "1h", windowMs: 60 * 60_000, bucketMs: 2 * 60_000 },
 ] as const;
 
-function formatSamplingStatus(intervalMs: number, m: MFunctionType): string {
+function formatSamplingStatus(intervalMs: number, m: Messages): string {
   // The server reports 0 while the native monitor is idle and samples only on request.
   if (intervalMs <= 0) return m(msg("Sampling on demand"));
   if (intervalMs < 1_000) {
-    return m(msg("Sampling every {ms} ms", { ms: Math.round(intervalMs) }));
+    return m(msg`Sampling every ${{ ms: Math.round(intervalMs) }} ms`);
   }
   const seconds = intervalMs / 1_000;
   return m(
-    msg(
-      "{count, plural, one {Sampling every {seconds} second} other {Sampling every {seconds} seconds}}",
-      {
-        count: seconds,
-        seconds: seconds.toLocaleString(undefined, { maximumFractionDigits: 1 }),
-      },
-    ),
+    msg`${plural({ count: seconds }, { one: part`Sampling every ${{ seconds: seconds.toLocaleString(undefined, { maximumFractionDigits: 1 }) }} second`, other: part`Sampling every ${{ seconds: seconds.toLocaleString(undefined, { maximumFractionDigits: 1 }) }} seconds` })}`,
   );
 }
 
@@ -144,7 +138,7 @@ function processName(process: Pick<ResourceTelemetryProcess, "command" | "name">
   return normalized.split(/[\\/]/).findLast((segment) => segment.length > 0) ?? normalized;
 }
 
-function categoryLabel(category: ResourceTelemetryProcessCategory, m: MFunctionType): string {
+function categoryLabel(category: ResourceTelemetryProcessCategory, m: Messages): string {
   switch (category) {
     case "server":
       return m(msg("Server"));
@@ -176,7 +170,7 @@ function categoryDotClass(category: ResourceTelemetryProcessCategory): string {
   return "bg-success";
 }
 
-function ioSemanticsLabel(semantics: ResourceTelemetryIoSemantics, m: MFunctionType): string {
+function ioSemanticsLabel(semantics: ResourceTelemetryIoSemantics, m: Messages): string {
   switch (semantics) {
     case "storage":
       return m(msg("Storage bytes"));
@@ -192,7 +186,7 @@ function ioSemanticsLabel(semantics: ResourceTelemetryIoSemantics, m: MFunctionT
 function booleanStateLabel(
   value: BackgroundBooleanState,
   labels: { readonly true: string; readonly false: string },
-  m: MFunctionType,
+  m: Messages,
 ): string {
   if (value === "true") return labels.true;
   if (value === "false") return labels.false;
@@ -266,7 +260,7 @@ export const ProcessSignalActions = <M>(
   options: {
     readonly disabled: boolean;
     readonly onSignal: (signal: ServerProcessSignal) => M;
-    readonly m: MFunctionType;
+    readonly m: Messages;
     /** Unique among the rows, as each button's tooltip is a keyed child. */
     readonly rowKey: string;
   },
@@ -276,7 +270,7 @@ export const ProcessSignalActions = <M>(
   const action = (signal: ServerProcessSignal, short: string, tone: string) =>
     Tooltip.Trigger(h, {
       key: `${options.rowKey}:${signal}`,
-      label: options.m(msg("Send {signal}", { signal })),
+      label: options.m(msg`Send ${{ signal }}`),
       render: (trigger) =>
         PlainButton(h, {
           element: trigger(h.button),
@@ -284,7 +278,7 @@ export const ProcessSignalActions = <M>(
           props: { disabled: options.disabled, type: "button" },
         })
           .attr("data-slot", "inline-button")
-          .attr("aria-label", options.m(msg("Send {signal}", { signal })))
+          .attr("aria-label", options.m(msg`Send ${{ signal }}`))
           .class(`${inline} ${tone}`)
           .children(short),
     });
@@ -387,7 +381,7 @@ const AggregateCard = <M>(
   label: string,
   accentClass: string,
   aggregate: ResourceTelemetryAggregate,
-  m: MFunctionType,
+  m: Messages,
 ) =>
   h.div
     .class(
@@ -395,22 +389,22 @@ const AggregateCard = <M>(
     )
     .children(
       h.span.class(cn("absolute inset-x-5 top-0 h-0.5 rounded-full opacity-75", accentClass)),
-      h.div.class("flex items-center justify-between gap-3").children(
-        h.div
-          .class("text-3xs font-semibold uppercase tracking-widest text-muted-foreground/75")
-          .children(label),
-        h.div
-          .class(
-            "rounded-md bg-muted/55 px-1.5 py-0.5 font-mono text-3xs tabular-nums text-muted-foreground/70",
-          )
-          .children(
-            m(
-              msg("{count, plural, one {{count} process} other {{count} processes}}", {
-                count: aggregate.processCount,
-              }),
+      h.div
+        .class("flex items-center justify-between gap-3")
+        .children(
+          h.div
+            .class("text-3xs font-semibold uppercase tracking-widest text-muted-foreground/75")
+            .children(label),
+          h.div
+            .class(
+              "rounded-md bg-muted/55 px-1.5 py-0.5 font-mono text-3xs tabular-nums text-muted-foreground/70",
+            )
+            .children(
+              m(
+                msg`${plural({ count: aggregate.processCount }, { one: part`${{ count: aggregate.processCount }} process`, other: part`${{ count: aggregate.processCount }} processes` })}`,
+              ),
             ),
-          ),
-      ),
+        ),
       h.div
         .class("mt-3.5 grid grid-cols-2 gap-x-4 gap-y-2.5")
         .children(
@@ -425,7 +419,7 @@ const HealthSource = <M>(
   h: Html.H<M>,
   label: string,
   health: ResourceTelemetrySourceHealth,
-  m: MFunctionType,
+  m: Messages,
 ) => {
   // This is the web app: the desktop source reports 'web' mode, which is expected, not a fault.
   const expectedInBrowser =
@@ -474,7 +468,7 @@ const DetailRow = <M>(h: Html.H<M>, label: string, value: string, valueClassName
 const ResourceHistoryChart = <M>(
   h: Html.H<M>,
   buckets: ReadonlyArray<ResourceTelemetryHistoryBucket>,
-  m: MFunctionType,
+  m: Messages,
 ) => {
   const maxCpu = Math.max(1, ...buckets.map((bucket) => bucket.avgCpuPercent));
   const maxIo = Math.max(1, ...buckets.map((bucket) => bucket.ioReadBytes + bucket.ioWriteBytes));
@@ -501,10 +495,10 @@ const ResourceHistoryChart = <M>(
             .attr(
               "title",
               [
-                m(msg("CPU avg {percent}%", { percent: bucket.avgCpuPercent.toFixed(1) })),
-                m(msg("CPU peak {percent}%", { percent: bucket.maxCpuPercent.toFixed(1) })),
-                m(msg("Read {bytes}", { bytes: formatBytes(bucket.ioReadBytes) })),
-                m(msg("Write {bytes}", { bytes: formatBytes(bucket.ioWriteBytes) })),
+                m(msg`CPU avg ${{ percent: bucket.avgCpuPercent.toFixed(1) }}%`),
+                m(msg`CPU peak ${{ percent: bucket.maxCpuPercent.toFixed(1) }}%`),
+                m(msg`Read ${{ bytes: formatBytes(bucket.ioReadBytes) }}`),
+                m(msg`Write ${{ bytes: formatBytes(bucket.ioWriteBytes) }}`),
               ].join("\n"),
             )
             .class("grid h-full min-w-1 flex-1 grid-cols-3 items-end gap-px text-left")
@@ -602,7 +596,7 @@ const emptyRow = <M>(h: Html.H<M>, colSpan: number, label: string, py = "py-5") 
 const HistoryProcessTable = <M>(
   h: Html.H<M>,
   processes: ReadonlyArray<ResourceTelemetryProcessSummary>,
-  m: MFunctionType,
+  m: Messages,
 ) =>
   h.div.class("border-t border-border/60").children(
     VirtualTable(h, {
@@ -694,7 +688,7 @@ export const ResourceMonitorSections = <M>(
   h: Html.H<M>,
   state: ResourceMonitorState,
   on: ResourceMonitorActions<M>,
-  m: MFunctionType,
+  m: Messages,
 ) => {
   const snapshot = state.snapshot;
   const allT3 = snapshot?.groups.allT3;
@@ -741,12 +735,11 @@ export const ResourceMonitorSections = <M>(
               (time) =>
                 updated.suffix !== null
                   ? m(
-                      msg("Updated {time} ago", {
-                        time,
-                        $context: "the time is an elapsed time such as 5m",
-                      }),
+                      msg({
+                        context: "the time is an elapsed time such as 5m",
+                      })`Updated ${{ time }} ago`,
                     )
-                  : m(msg("Updated {time}", { time })),
+                  : m(msg`Updated ${{ time }}`),
               updated.value,
             ),
           ),
@@ -808,11 +801,7 @@ export const ResourceMonitorSections = <M>(
             label: m(msg("Current CPU")),
             value: allT3 ? `${allT3.currentCpuPercent.toFixed(1)}%` : "...",
             detail: allT3
-              ? m(
-                  msg("{time} observed CPU time", {
-                    time: formatCpuTime(allT3.cpuTimeMs / 1_000, m),
-                  }),
-                )
+              ? m(msg`${{ time: formatCpuTime(allT3.cpuTimeMs / 1_000, m) }} observed CPU time`)
               : undefined,
           }),
           IconStat(h, {
@@ -820,11 +809,7 @@ export const ResourceMonitorSections = <M>(
             label: m(msg("Resident memory")),
             value: allT3 ? formatBytes(allT3.currentRssBytes) : "...",
             detail: allT3
-              ? m(
-                  msg("{bytes} combined process peaks", {
-                    bytes: formatBytes(allT3.peakRssBytes),
-                  }),
-                )
+              ? m(msg`${{ bytes: formatBytes(allT3.peakRssBytes) }} combined process peaks`)
               : undefined,
           }),
           IconStat(h, {
@@ -833,10 +818,7 @@ export const ResourceMonitorSections = <M>(
             value: allT3 ? String(allT3.processCount) : "...",
             detail: allT3
               ? m(
-                  msg("{processStarts} starts · {processExits} exits", {
-                    processStarts: allT3.processStarts,
-                    processExits: allT3.processExits,
-                  }),
+                  msg`${{ processStarts: allT3.processStarts }} starts · ${{ processExits: allT3.processExits }} exits`,
                 )
               : undefined,
           }),
@@ -845,7 +827,7 @@ export const ResourceMonitorSections = <M>(
             label: m(msg("Read throughput")),
             value: allT3 ? formatRate(allT3.ioReadBytesPerSecond) : "...",
             detail: allT3
-              ? m(msg("{bytes} observed", { bytes: formatBytes(allT3.ioReadBytes) }))
+              ? m(msg`${{ bytes: formatBytes(allT3.ioReadBytes) }} observed`)
               : undefined,
           }),
           IconStat(h, {
@@ -853,7 +835,7 @@ export const ResourceMonitorSections = <M>(
             label: m(msg("Write throughput")),
             value: allT3 ? formatRate(allT3.ioWriteBytesPerSecond) : "...",
             detail: allT3
-              ? m(msg("{bytes} observed", { bytes: formatBytes(allT3.ioWriteBytes) }))
+              ? m(msg`${{ bytes: formatBytes(allT3.ioWriteBytes) }} observed`)
               : undefined,
             tone:
               allT3 && allT3.ioWriteBytesPerSecond >= 10 * 1_024 * 1_024
@@ -871,11 +853,7 @@ export const ResourceMonitorSections = <M>(
                 : `${speedLimit.toFixed(0)}%`
               : "...",
             detail: snapshot
-              ? m(
-                  msg("{thermalState} thermal state", {
-                    thermalState: snapshot.power.thermalState,
-                  }),
-                )
+              ? m(msg`${{ thermalState: snapshot.power.thermalState }} thermal state`)
               : undefined,
             tone: speedLimit !== null && speedLimit < 80 ? "warning" : "default",
           }),
@@ -952,8 +930,8 @@ export const ResourceMonitorSections = <M>(
                     `${booleanStateLabel(
                       power.idle,
                       {
-                        true: m(msg("Idle", { $context: "host power state" })),
-                        false: m(msg("Active", { $context: "host power state" })),
+                        true: m(msg({ context: "host power state" })`Idle`),
+                        false: m(msg({ context: "host power state" })`Active`),
                       },
                       m,
                     )}${power.idleSeconds === null ? "" : ` · ${Math.round(power.idleSeconds)}s`}`,
@@ -1010,10 +988,7 @@ export const ResourceMonitorSections = <M>(
                     h,
                     m(msg("Process scan")),
                     m(
-                      msg("{retained}/{scanned} retained", {
-                        retained: snapshot.health.retainedProcessCount,
-                        scanned: snapshot.health.scannedProcessCount,
-                      }),
+                      msg`${{ retained: snapshot.health.retainedProcessCount }}/${{ scanned: snapshot.health.scannedProcessCount }} retained`,
                     ),
                   ),
                   DetailRow(
@@ -1101,9 +1076,7 @@ export const ResourceMonitorSections = <M>(
                   })
                     .attr(
                       "aria-label",
-                      isCollapsed
-                        ? m(msg("Expand {name}", { name }))
-                        : m(msg("Collapse {name}", { name })),
+                      isCollapsed ? m(msg`Expand ${{ name }}`) : m(msg`Collapse ${{ name }}`),
                     )
                     .children(icon(h, isCollapsed ? ChevronRight : ChevronDown, "size-3.5"))
                 : h.span.class("size-5").attr("aria-hidden", "true"),
@@ -1154,7 +1127,7 @@ export const ResourceMonitorSections = <M>(
     headerAction: snapshot
       ? h.span
           .class("text-3xs text-muted-foreground/55")
-          .children(m(msg("Identity: {identity}", { identity: "PID + start time" })))
+          .children(m(msg`Identity: ${{ identity: "PID + start time" }}`))
       : null,
     children: [
       h.div.class("overflow-hidden rounded-[inherit]").children(
@@ -1232,7 +1205,7 @@ export const ResourceMonitorSections = <M>(
 const AttributionTable = <M>(
   h: Html.H<M>,
   entries: ReadonlyArray<ResourceAttributionEntry>,
-  m: MFunctionType,
+  m: Messages,
 ) =>
   h.div.class("overflow-x-auto border-t border-border/60").children(
     h.table.class("w-full min-w-[720px] table-fixed text-left text-xs").children(

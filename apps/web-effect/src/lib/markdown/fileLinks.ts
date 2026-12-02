@@ -15,7 +15,7 @@ import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { isTerminalLinkActivation } from "@t3tools/terminal-ghostty/links";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import { createElement, Folder } from "lucide";
 
 import { fileTypeIconStyle } from "../../ui/fileTypeIcon.ts";
@@ -100,7 +100,7 @@ export function fileChipElement(
   chip: FileChip,
   label: string,
   copyMarkdown: string,
-  options: { readonly interactive: boolean; readonly resolve: MFunctionType },
+  options: { readonly interactive: boolean; readonly resolve: M },
 ): HTMLElement {
   const element = options.interactive
     ? Object.assign(document.createElement("a"), { href: chip.targetPath })
@@ -114,7 +114,7 @@ export function fileChipElement(
   element.dataset.fileChip = "";
   if (!options.interactive) {
     element.setAttribute("aria-haspopup", "menu");
-    element.setAttribute("aria-label", options.resolve(msg("File options for {label}", { label })));
+    element.setAttribute("aria-label", options.resolve(msg`File options for ${{ label }}`));
   }
   const icon = document.createElement("span");
   icon.className = "t3-chat-file-link-icon";
@@ -204,7 +204,7 @@ export function fileChipMenuItems(
     readonly actions: boolean;
     readonly canPreview: boolean;
     readonly revealKind: RevealKind;
-    readonly resolve: MFunctionType;
+    readonly resolve: M;
   },
 ): Array<{ readonly value: FileChipMenuAction; readonly label: string }> {
   const m = options.resolve;

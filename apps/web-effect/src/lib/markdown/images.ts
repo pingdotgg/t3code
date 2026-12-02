@@ -1,7 +1,7 @@
 import { classifyMarkdownImageSource } from "@t3tools/shared/markdownLinks";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import { createElement, TriangleAlert } from "lucide";
 
 import type { LightboxItem } from "./lightbox.ts";
@@ -21,7 +21,7 @@ const PENDING_CLASS =
 
 const PATH_ATTR = "data-t3-image-path";
 
-function imageFallback(alt: string, resolve: MFunctionType): HTMLSpanElement {
+function imageFallback(alt: string, resolve: M): HTMLSpanElement {
   const span = document.createElement("span");
   span.className =
     "inline-flex items-center gap-1.5 rounded-md border border-border/40 bg-muted/40 px-2 py-1 text-xs text-muted-foreground";
@@ -33,7 +33,7 @@ function imageFallback(alt: string, resolve: MFunctionType): HTMLSpanElement {
   return span;
 }
 
-function makeExpandable(img: HTMLImageElement, resolve: MFunctionType) {
+function makeExpandable(img: HTMLImageElement, resolve: M) {
   if (img.closest("a") !== null) return;
   const name = img.alt.trim();
   img.dataset.t3Image = "";
@@ -41,7 +41,7 @@ function makeExpandable(img: HTMLImageElement, resolve: MFunctionType) {
   img.tabIndex = 0;
   img.setAttribute(
     "aria-label",
-    name ? resolve(msg("Preview {name}", { name })) : resolve(msg("Preview image")),
+    name ? resolve(msg`Preview ${{ name }}`) : resolve(msg("Preview image")),
   );
 }
 
@@ -53,7 +53,7 @@ export function prepareImages(
   root: ParentNode,
   cwd: string | undefined,
   canResolve: boolean,
-  resolve: MFunctionType,
+  resolve: M,
 ): void {
   for (const img of root.querySelectorAll<HTMLImageElement>("img")) {
     if (img.closest("pre") !== null) continue;
@@ -88,7 +88,7 @@ export function prepareImages(
 export function applyImages(
   root: ParentNode,
   images: Readonly<Record<string, string | null>>,
-  resolve: MFunctionType,
+  resolve: M,
 ): Array<ImageRequest> {
   const pending = new Map<string, ImageRequest>();
   for (const img of root.querySelectorAll<HTMLImageElement>(`img[${PATH_ATTR}]:not([src])`)) {

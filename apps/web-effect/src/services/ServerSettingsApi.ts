@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { msg } from "gt-i18n";
+import { asText } from "../i18n/messages.ts";
 
 import { errorMessage, type CoreServerState } from "../components/settings/CoreSettingsDomain.ts";
 import * as ServerConfig from "./ServerConfig.ts";
@@ -101,7 +102,7 @@ export function serverSettingsErrorText(
 ): string {
   switch (error._tag) {
     case "ServerSettingsStateError":
-      return msg("Settings stream error: {error}", { error: errorMessage(error.cause) });
+      return asText(msg`Settings stream error: ${{ error: errorMessage(error.cause) }}`);
     case "ServerSettingsUpdateError":
       return errorMessage(error.cause);
   }

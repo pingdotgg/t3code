@@ -10,7 +10,7 @@ import {
 import { nextTerminalId } from "@t3tools/shared/terminalLabels";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -268,7 +268,7 @@ const persistGroups = (
 const groupOf = (groups: ReadonlyArray<TerminalGroup>, terminalId: string) =>
   groups.find((group) => group.terminalIds.includes(terminalId)) ?? null;
 
-const terminalLabel = (terminalId: string, session: SessionState | undefined, m: MFunctionType) => {
+const terminalLabel = (terminalId: string, session: SessionState | undefined, m: M) => {
   const base = getTerminalLabel(terminalId === "default" ? DEFAULT_TERMINAL_ID : terminalId, m);
   return session && session.label.length > 0 ? `${base} · ${session.label}` : base;
 };
@@ -278,12 +278,12 @@ const isMenuAction = Schema.is(TerminalMenuAction);
 /** apps/web's terminalContextMenuItems. */
 const terminalMenuItems = (
   hasSelection: boolean,
-  m: MFunctionType,
+  m: M,
 ): ReadonlyArray<ContextMenuItem<TerminalMenuAction>> => [
   { id: "add-to-chat", label: m(msg("Add to chat")), disabled: !hasSelection },
   { id: "copy", label: m(msg("Copy")), disabled: !hasSelection },
   { id: "paste", label: m(msg("Paste")) },
-  { id: "select-all", label: m(msg("Select all", { $context: "select all terminal text" })) },
+  { id: "select-all", label: m(msg({ context: "select all terminal text" })`Select all`) },
   { id: "scroll-to-bottom", label: m(msg("Jump to latest")) },
 ];
 
@@ -423,7 +423,7 @@ export const TerminalDrawer = Html.component({
           ConfirmCloseTerminal.make({
             terminalId,
             ask: $.model.confirmClose,
-            title: m(msg('Close terminal "{label}"?', { label })),
+            title: m(msg`Close terminal "${{ label }}"?`),
             description: m(msg("This stops the running process and clears its history.")),
             confirmLabel: m(msg("Confirm")),
           }),
@@ -511,26 +511,14 @@ export const TerminalDrawer = Html.component({
 
       const shortcuts = terminalShortcutLabels();
       const splitLabel = atSplitLimit
-        ? m(
-            msg("Split Terminal Horizontally (max {max} per group)", {
-              max: MAX_TERMINALS_PER_GROUP,
-            }),
-          )
+        ? m(msg`Split Terminal Horizontally (max ${{ max: MAX_TERMINALS_PER_GROUP }} per group)`)
         : shortcuts.split
-          ? m(msg("Split Terminal Horizontally ({shortcut})", { shortcut: shortcuts.split }))
+          ? m(msg`Split Terminal Horizontally (${{ shortcut: shortcuts.split }})`)
           : m(msg("Split Terminal Horizontally"));
       const splitVerticalLabel = atSplitLimit
-        ? m(
-            msg("Split Terminal Vertically (max {max} per group)", {
-              max: MAX_TERMINALS_PER_GROUP,
-            }),
-          )
+        ? m(msg`Split Terminal Vertically (max ${{ max: MAX_TERMINALS_PER_GROUP }} per group)`)
         : shortcuts.splitVertical
-          ? m(
-              msg("Split Terminal Vertically ({shortcut})", {
-                shortcut: shortcuts.splitVertical,
-              }),
-            )
+          ? m(msg`Split Terminal Vertically (${{ shortcut: shortcuts.splitVertical }})`)
           : m(msg("Split Terminal Vertically"));
       const actions: ReadonlyArray<{
         readonly key: string;
@@ -557,7 +545,7 @@ export const TerminalDrawer = Html.component({
         {
           key: "new",
           label: shortcuts.new
-            ? m(msg("New Terminal ({shortcut})", { shortcut: shortcuts.new }))
+            ? m(msg`New Terminal (${{ shortcut: shortcuts.new }})`)
             : m(msg("New Terminal")),
           node: Plus,
           onPress: TerminalDrawerMessage.PressedNewTerminal(),
@@ -565,7 +553,7 @@ export const TerminalDrawer = Html.component({
         {
           key: "close",
           label: shortcuts.close
-            ? m(msg("Close Terminal ({shortcut})", { shortcut: shortcuts.close }))
+            ? m(msg`Close Terminal (${{ shortcut: shortcuts.close }})`)
             : m(msg("Close Terminal")),
           node: Trash2,
           onPress: TerminalDrawerMessage.PressedCloseTerminal({ terminalId: activeId }),
@@ -619,10 +607,10 @@ export const TerminalDrawer = Html.component({
         const groupActive = group.terminalIds.includes(activeId);
         const split = group.terminalIds.length > 1;
         const groupLabel = !split
-          ? m(msg("Single", { $context: "terminal group with one terminal" }))
+          ? m(msg({ context: "terminal group with one terminal" })`Single`)
           : group.splitDirection === "vertical"
-            ? m(msg("Stacked", { $context: "terminals split vertically" }))
-            : m(msg("Side by side", { $context: "terminals split horizontally" }));
+            ? m(msg({ context: "terminals split vertically" })`Stacked`)
+            : m(msg({ context: "terminals split horizontally" })`Side by side`);
         const groupActiveId = groupActive ? activeId : group.terminalIds[0]!;
         return h.div
           .key(group.terminalIds[0]!)
@@ -659,7 +647,7 @@ export const TerminalDrawer = Html.component({
               group.terminalIds.map((terminalId) => {
                 const isActive = terminalId === activeId;
                 const label = labelOf(terminalId);
-                const closeLabel = m(msg("Close {terminal}", { terminal: label }));
+                const closeLabel = m(msg`Close ${{ terminal: label }}`);
                 return h.div
                   .key(terminalId)
                   .class(
@@ -740,7 +728,7 @@ export const TerminalDrawer = Html.component({
           h.div
             .key(`pane:${terminalId}`)
             .attr("role", "group")
-            .attr("aria-label", m(msg("{terminal} output", { terminal: labelOf(terminalId) })))
+            .attr("aria-label", m(msg`${{ terminal: labelOf(terminalId) }} output`))
             .class(
               "relative flex min-h-0 min-w-0",
               vertical ? "border-t first:border-t-0" : "border-l first:border-l-0",
@@ -818,13 +806,13 @@ export const TerminalDrawer = Html.component({
                           ? m(msg("Terminal disconnected"))
                           : session.exitCode === null
                             ? m(msg("Process exited"))
-                            : m(msg("Process exited with code {code}", { code: session.exitCode })),
+                            : m(msg`Process exited with code ${{ code: session.exitCode }}`),
                       ),
                       Button(h, {
                         variant: "ghost",
                         size: "micro",
                         onPress: TerminalDrawerMessage.PressedRestart({ terminalId }),
-                      }).children(m(msg("Restart", { $context: "restart a stopped terminal" }))),
+                      }).children(m(msg({ context: "restart a stopped terminal" })`Restart`)),
                     )
                 : null,
             )

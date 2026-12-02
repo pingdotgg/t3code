@@ -7,8 +7,9 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part as gtPart } from "gt-i18n";
+import type { Marked } from "@t3tools/client-runtime/errors";
+import type { M as Messages } from "gt-i18n";
 import {
   Blocks,
   Check,
@@ -250,7 +251,7 @@ const HighlightedDescription = (h: H, id: string, description: string) =>
 export const SuggestionDrawer = (
   h: H,
   options: {
-    readonly m: MFunctionType;
+    readonly m: Messages;
     readonly label: string;
     readonly items: ReadonlyArray<ComposerMenuItem>;
     readonly index: number;
@@ -316,35 +317,30 @@ const SKILL_SOURCE_ICON: Record<ProviderSkillSourceKind, LucideIconNode> = {
 
 const SKILL_SOURCE_LABEL: Record<
   ProviderSkillSourceKind,
-  { readonly label: string; readonly skillLabel: string }
+  { readonly label: Marked; readonly skillLabel: string }
 > = {
-  app: { label: msg("App", { $context: "skill source badge" }), skillLabel: msg("App Skill") },
-  repo: { label: msg("Repo", { $context: "skill source badge" }), skillLabel: msg("Repo Skill") },
+  app: { label: msg({ context: "skill source badge" })`App`, skillLabel: msg("App Skill") },
+  repo: { label: msg({ context: "skill source badge" })`Repo`, skillLabel: msg("Repo Skill") },
   project: {
-    label: msg("Project", { $context: "skill source badge" }),
+    label: msg({ context: "skill source badge" })`Project`,
     skillLabel: msg("Project Skill"),
   },
   personal: {
-    label: msg("Personal", { $context: "skill source badge" }),
+    label: msg({ context: "skill source badge" })`Personal`,
     skillLabel: msg("Personal Skill"),
   },
   system: {
-    label: msg("System", { $context: "skill source badge" }),
+    label: msg({ context: "skill source badge" })`System`,
     skillLabel: msg("System Skill"),
   },
   other: {
-    label: msg("Provider", { $context: "skill source badge" }),
+    label: msg({ context: "skill source badge" })`Provider`,
     skillLabel: msg("Provider Skill"),
   },
 };
 
 /** apps/web's SkillSourceBadge. */
-const SkillSourceBadge = (
-  h: H,
-  m: MFunctionType,
-  kind: ProviderSkillSourceKind,
-  withSuffix: boolean,
-) =>
+const SkillSourceBadge = (h: H, m: Messages, kind: ProviderSkillSourceKind, withSuffix: boolean) =>
   Badge(h, { variant: "secondary" })
     .class("ms-auto")
     .children(
@@ -357,7 +353,7 @@ export const PermissionsSection = <M>(
   h: Html.H<M>,
   menu: Menu.MenuParts,
   options: {
-    readonly m: MFunctionType;
+    readonly m: Messages;
     readonly mode: RuntimeModeValue;
     readonly modes: ReadonlyArray<RuntimeModeValue>;
   },
@@ -403,7 +399,7 @@ export const PermissionsSection = <M>(
     );
 
 export const permissionItems = (
-  m: MFunctionType,
+  m: Messages,
   modes: ReadonlyArray<RuntimeModeValue>,
   current: RuntimeModeValue,
 ) =>
@@ -420,7 +416,7 @@ const pickRuntimeMode = (value: string) =>
 export const PermissionsChip = (
   h: H,
   options: {
-    readonly m: MFunctionType;
+    readonly m: Messages;
     readonly open: boolean;
     readonly mode: RuntimeModeValue;
     readonly modes: ReadonlyArray<RuntimeModeValue>;
@@ -444,19 +440,14 @@ export const PermissionsChip = (
         WithTooltip(h, {
           id: "permissions",
           label: options.m(
-            msg("Permissions: {mode}. {description}", {
-              mode: options.m(RUNTIME_MODE_CONFIG[options.mode].label),
-              description: options.m(RUNTIME_MODE_CONFIG[options.mode].description),
-            }),
+            msg`Permissions: ${{ mode: options.m(RUNTIME_MODE_CONFIG[options.mode].label) }}. ${{ description: options.m(RUNTIME_MODE_CONFIG[options.mode].description) }}`,
           ),
           element: menu
             .trigger({ element: h.button.attr("type", "button") })
             .attr(
               "aria-label",
               options.m(
-                msg("Permissions: {mode}", {
-                  mode: options.m(RUNTIME_MODE_CONFIG[options.mode].label),
-                }),
+                msg`Permissions: ${{ mode: options.m(RUNTIME_MODE_CONFIG[options.mode].label) }}`,
               ),
             )
             .class(COMPOSER_CONTROL, "ps-1.5")
@@ -472,7 +463,7 @@ export const PermissionsChip = (
 const ProviderRail = (
   h: H,
   options: {
-    readonly m: MFunctionType;
+    readonly m: Messages;
     readonly providers: ReadonlyArray<ComposerCatalogProvider>;
     /** Null while a search spans every provider. */
     readonly selected: PickerTab | null;
@@ -587,7 +578,7 @@ const selectRows = (h: H, descriptor: SelectDescriptor, defaultLabel: string) =>
 const EffortColumn = (
   h: H,
   options: {
-    readonly m: MFunctionType;
+    readonly m: Messages;
     readonly descriptors: ReadonlyArray<ProviderOptionDescriptor>;
     readonly modelLabel: string;
   },
@@ -596,9 +587,9 @@ const EffortColumn = (
   const heading =
     effort?.label ??
     (others.length > 0
-      ? options.m(msg("Options", { $context: "heading for model options" }))
-      : options.m(msg("Effort", { $context: "heading for reasoning effort levels" })));
-  const defaultLabel = options.m(msg("Default", { $context: "marks the default option" }));
+      ? options.m(msg({ context: "heading for model options" })`Options`)
+      : options.m(msg({ context: "heading for reasoning effort levels" })`Effort`));
+  const defaultLabel = options.m(msg({ context: "marks the default option" })`Default`);
   return h.div
     .attr("data-model-picker-effort", "true")
     .class("flex min-h-0 w-48 shrink-0 flex-col border-l border-border/70 bg-muted/40")
@@ -677,8 +668,8 @@ const EffortColumn = (
                                       .class("truncate")
                                       .children(
                                         descriptor.currentValue === true
-                                          ? options.m(msg("On", { $context: "option state" }))
-                                          : options.m(msg("Off", { $context: "option state" })),
+                                          ? options.m(msg({ context: "option state" })`On`)
+                                          : options.m(msg({ context: "option state" })`Off`),
                                       ),
                                   ),
                               ),
@@ -708,11 +699,7 @@ const FastBolt = (h: H, ultra: boolean) =>
     : LucideIcon(h, Zap, { size: 12 }).attr("class", "size-3 shrink-0 fill-current");
 
 /** The picker footer's speed segments: a service tier select, or Claude's Fast toggle. */
-const SpeedControl = (
-  h: H,
-  m: MFunctionType,
-  descriptors: ReadonlyArray<ProviderOptionDescriptor>,
-) => {
+const SpeedControl = (h: H, m: Messages, descriptors: ReadonlyArray<ProviderOptionDescriptor>) => {
   const { speedSelect, fastToggle } = splitDescriptors(descriptors);
   if (speedSelect) {
     const current =
@@ -758,8 +745,8 @@ const SpeedControl = (
           .children(
             value && FastBolt(h, false),
             value
-              ? m(msg("Fast", { $context: "response speed" }))
-              : m(msg("Standard", { $context: "response speed" })),
+              ? m(msg({ context: "response speed" })`Fast`)
+              : m(msg({ context: "response speed" })`Standard`),
           ),
       ),
     );
@@ -783,7 +770,7 @@ const UltracodeControl = (h: H, descriptors: ReadonlyArray<ProviderOptionDescrip
 };
 
 interface ModelPickerOptions {
-  readonly m: MFunctionType;
+  readonly m: Messages;
   readonly open: boolean;
   readonly query: string;
   readonly current: string;
@@ -811,7 +798,7 @@ interface ModelPickerOptions {
 
 /** The trigger's label for several picked models: two names, then a count. */
 const multipleLabel = (
-  m: MFunctionType,
+  m: Messages,
   options: ReadonlyArray<ProviderModelOption>,
   keys: ReadonlyArray<string>,
 ) => {
@@ -821,10 +808,7 @@ const multipleLabel = (
   );
   return names.length > 2
     ? m(
-        msg("{count, plural, one {{models}, {count} more} other {{models}, {count} more}}", {
-          models: names.slice(0, 2).join(", "),
-          count: names.length - 2,
-        }),
+        msg`${plural({ count: names.length - 2 }, { one: gtPart`${{ models: names.slice(0, 2).join(", ") }}, ${{ count: names.length - 2 }} more`, other: gtPart`${{ models: names.slice(0, 2).join(", ") }}, ${{ count: names.length - 2 }} more` })}`,
       )
     : names.join(", ");
 };
@@ -1109,14 +1093,14 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                                 .children(
                                   legacyExpanded
                                     ? options.m(
-                                        msg("Show less", {
-                                          $context: "collapses the list of older models",
-                                        }),
+                                        msg({
+                                          context: "collapses the list of older models",
+                                        })`Show less`,
                                       )
                                     : options.m(
-                                        msg("Show more", {
-                                          $context: "expands the list of older models",
-                                        }),
+                                        msg({
+                                          context: "expands the list of older models",
+                                        })`Show more`,
                                       ),
                                 ),
                           ],
@@ -1153,7 +1137,7 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
 const PickerPermissionsMenu = (
   h: H,
   options: {
-    readonly m: MFunctionType;
+    readonly m: Messages;
     readonly open: boolean;
     readonly mode: RuntimeModeValue;
     readonly modes: ReadonlyArray<RuntimeModeValue>;
@@ -1181,9 +1165,7 @@ const PickerPermissionsMenu = (
           .attr(
             "aria-label",
             options.m(
-              msg("Permissions: {mode}", {
-                mode: options.m(RUNTIME_MODE_CONFIG[options.mode].label),
-              }),
+              msg`Permissions: ${{ mode: options.m(RUNTIME_MODE_CONFIG[options.mode].label) }}`,
             ),
           )
           .class(
@@ -1201,7 +1183,7 @@ const PickerPermissionsMenu = (
 export const StashPopover = (
   h: H,
   options: {
-    readonly m: MFunctionType;
+    readonly m: Messages;
     readonly open: boolean;
     readonly entries: ReadonlyArray<StashEntry>;
     readonly mod: string;
@@ -1220,15 +1202,13 @@ export const StashPopover = (
           .trigger({ element: h.button.attr("type", "button") })
           .attr(
             "aria-label",
-            options.m(
-              msg("Stashed prompts: {count}. Open stash.", { count: options.entries.length }),
-            ),
+            options.m(msg`Stashed prompts: ${{ count: options.entries.length }}. Open stash.`),
           )
           .class(COMPOSER_CONTROL)
           .children(
             ComposerIcons.listPlus(h, 14),
             h.span.children(
-              options.m(msg("Stash", { $context: "noun, saved prompts set aside for later" })),
+              options.m(msg({ context: "noun, saved prompts set aside for later" })`Stash`),
             ),
             h.span.class("tabular-nums").children(String(options.entries.length)),
           ),
@@ -1239,20 +1219,20 @@ export const StashPopover = (
             h.div
               .class("px-2 pt-2 pb-1 text-xs font-medium text-muted-foreground")
               .children(
-                options.m(msg("Stash", { $context: "noun, saved prompts set aside for later" })),
+                options.m(msg({ context: "noun, saved prompts set aside for later" })`Stash`),
               ),
             h.ul
               .attr("aria-label", options.m(msg("Stashed prompts")))
               .class("flex max-h-56 flex-col gap-0.5 overflow-y-auto p-1")
               .children(
                 options.entries.length === 0
-                  ? h.li.class("px-2 py-1.5 text-xs text-muted-foreground").children(
-                      options.m(
-                        msg("Nothing stashed. {shortcut} sets the current prompt aside.", {
-                          shortcut: `${options.mod}+S`,
-                        }),
-                      ),
-                    )
+                  ? h.li
+                      .class("px-2 py-1.5 text-xs text-muted-foreground")
+                      .children(
+                        options.m(
+                          msg`Nothing stashed. ${{ shortcut: `${options.mod}+S` }} sets the current prompt aside.`,
+                        ),
+                      )
                   : options.entries.map((entry) => {
                       const snippet =
                         entry.text.trim().split("\n")[0]?.slice(0, 80) || options.m(msg("(empty)"));
@@ -1267,7 +1247,7 @@ export const StashPopover = (
                           })
                             .attr(
                               "aria-label",
-                              options.m(msg("Restore stashed prompt: {snippet}", { snippet })),
+                              options.m(msg`Restore stashed prompt: ${{ snippet }}`),
                             )
                             .class("min-w-0 flex-1 justify-start font-normal")
                             .children(
@@ -1277,10 +1257,7 @@ export const StashPopover = (
                                   .class("shrink-0 text-xs text-muted-foreground")
                                   .children(
                                     options.m(
-                                      msg(
-                                        "{count, plural, one {({count} attachment)} other {({count} attachments)}}",
-                                        { count: entry.attachments.length },
-                                      ),
+                                      msg`${plural({ count: entry.attachments.length }, { one: gtPart`(${{ count: entry.attachments.length }} attachment)`, other: gtPart`(${{ count: entry.attachments.length }} attachments)` })}`,
                                     ),
                                   ),
                             ),

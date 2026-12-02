@@ -3,7 +3,7 @@ import {
   type SnoozePreset,
 } from "@t3tools/client-runtime/state/thread-settled";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 export type SidebarMenuIcon =
   | "branch"
@@ -61,7 +61,7 @@ export interface ThreadMenuState {
 
 export function currentSnoozePresets(
   now: Date,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ReadonlyArray<SnoozePreset> {
   return resolveSnoozePresets(now, {}, resolve);
 }
@@ -69,14 +69,14 @@ export function currentSnoozePresets(
 /** The thread context menu, in the order and wording of the web app's menu. */
 export function buildThreadMenuItems(
   state: ThreadMenuState,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ReadonlyArray<SidebarMenuItem> {
   return [
     ...(state.branch
       ? [
           {
             id: "new-thread-on-branch",
-            label: resolve(msg("New thread on {branch}", { branch: state.branch })),
+            label: resolve(msg`New thread on ${{ branch: state.branch }}`),
             icon: "plus" as const,
           },
         ]
@@ -91,7 +91,7 @@ export function buildThreadMenuItems(
       ? { id: "unsnooze", label: resolve(msg("Wake thread")), icon: "clock" }
       : {
           id: "snooze",
-          label: resolve(msg("Snooze", { $context: "verb, snooze the thread" })),
+          label: resolve(msg({ context: "verb, snooze the thread" })`Snooze`),
           icon: "clock",
           disabled: !state.canSnoozeNow,
           children: [
@@ -134,7 +134,7 @@ export function buildThreadMenuItems(
             id: "filter-by-project",
             label: state.projectFilter.isActive
               ? resolve(msg("Show all projects"))
-              : resolve(msg("Filter by {project}", { project: state.projectFilter.label })),
+              : resolve(msg`Filter by ${{ project: state.projectFilter.label }}`),
             icon: "folder" as const,
           },
         ]
@@ -163,7 +163,7 @@ export function buildThreadMenuItems(
               },
               {
                 id: "auto-settle:disabled",
-                label: resolve(msg("Never", { $context: "auto-settle never" })),
+                label: resolve(msg({ context: "auto-settle never" })`Never`),
                 checked: !state.autoSettleEnabled,
               },
             ],
@@ -172,27 +172,27 @@ export function buildThreadMenuItems(
       : []),
     {
       id: "copy",
-      label: resolve(msg("Copy", { $context: "submenu of things to copy" })),
+      label: resolve(msg({ context: "submenu of things to copy" })`Copy`),
       icon: "copy",
       separatorBefore: true,
       children: [
         {
           id: "copy-path",
-          label: resolve(msg("Path", { $context: "copy the file path" })),
+          label: resolve(msg({ context: "copy the file path" })`Path`),
           icon: "folder",
         },
         ...(state.branch
           ? [
               {
                 id: "copy-branch",
-                label: resolve(msg("Branch", { $context: "copy the git branch name" })),
+                label: resolve(msg({ context: "copy the git branch name" })`Branch`),
                 icon: "branch" as const,
               },
             ]
           : []),
         {
           id: "copy-thread",
-          label: resolve(msg("Thread", { $context: "copy the thread contents" })),
+          label: resolve(msg({ context: "copy the thread contents" })`Thread`),
           icon: "copy",
         },
         { id: "copy-thread-id", label: resolve(msg("Thread ID")), icon: "hash" },
@@ -208,7 +208,7 @@ export function buildThreadMenuItems(
     },
     {
       id: "delete",
-      label: resolve(msg("Delete", { $context: "verb, delete the thread" })),
+      label: resolve(msg({ context: "verb, delete the thread" })`Delete`),
       icon: "trash",
       destructive: true,
     },
@@ -224,7 +224,7 @@ export function buildBulkMenuItems(
     readonly titleRegeneration: { readonly supported: number; readonly actionable: number };
     readonly snoozePresets: ReadonlyArray<SnoozePreset>;
   },
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ReadonlyArray<SidebarMenuItem> {
   const { count, titleRegeneration } = input;
   return [
@@ -232,15 +232,15 @@ export function buildBulkMenuItems(
       ? [
           {
             id: "unpin",
-            label: resolve(msg("Unpin ({count})", { count: input.pinnedCount })),
+            label: resolve(msg`Unpin (${{ count: input.pinnedCount }})`),
             icon: "pin-off" as const,
           },
         ]
       : []),
-    { id: "settle", label: resolve(msg("Settle ({count})", { count })), icon: "check" },
+    { id: "settle", label: resolve(msg`Settle (${{ count }})`), icon: "check" },
     {
       id: "snooze",
-      label: resolve(msg("Snooze ({count})", { count })),
+      label: resolve(msg`Snooze (${{ count }})`),
       icon: "clock",
       disabled: !input.canSnooze,
       children: [
@@ -262,9 +262,7 @@ export function buildBulkMenuItems(
         ? [
             {
               id: "regenerate-title",
-              label: resolve(
-                msg("Regenerating… ({count})", { count: titleRegeneration.supported }),
-              ),
+              label: resolve(msg`Regenerating… (${{ count: titleRegeneration.supported }})`),
               icon: "refresh" as const,
               disabled: true,
             },
@@ -272,16 +270,14 @@ export function buildBulkMenuItems(
         : [
             {
               id: "regenerate-title",
-              label: resolve(
-                msg("Regenerate titles ({count})", { count: titleRegeneration.actionable }),
-              ),
+              label: resolve(msg`Regenerate titles (${{ count: titleRegeneration.actionable }})`),
               icon: "refresh" as const,
             },
           ]),
-    { id: "mark-unread", label: resolve(msg("Mark unread ({count})", { count })), icon: "mail" },
+    { id: "mark-unread", label: resolve(msg`Mark unread (${{ count }})`), icon: "mail" },
     {
       id: "delete",
-      label: resolve(msg("Delete ({count})", { count })),
+      label: resolve(msg`Delete (${{ count }})`),
       icon: "trash",
       destructive: true,
       separatorBefore: true,
@@ -293,7 +289,7 @@ export function buildProjectMenuItems(
   input: {
     readonly pinned: boolean;
   },
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ReadonlyArray<SidebarMenuItem> {
   return [
     { id: "new-thread", label: resolve(msg("New thread")), icon: "plus" },

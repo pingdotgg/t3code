@@ -955,9 +955,7 @@ export const NewThreadViewNoDeps = Html.component({
             .attr(
               "aria-label",
               m(
-                msg("Project: {project}", {
-                  project: project ? projectLabel(project) : m(msg("No project")),
-                }),
+                msg`Project: ${{ project: project ? projectLabel(project) : m(msg("No project")) }}`,
               ),
             )
             .attr("data-draft-project-trigger", "")
@@ -1068,10 +1066,7 @@ export const NewThreadViewNoDeps = Html.component({
           h.span.class("inline-flex").children(
             menu
               .trigger({ element: h.button.attr("type", "button") })
-              .attr(
-                "aria-label",
-                m(msg("Environment: {environment}", { environment: environment.label })),
-              )
+              .attr("aria-label", m(msg`Environment: ${{ environment: environment.label }}`))
               .class(STRIP_CONTROL)
               .children(
                 LucideIcon(h, Laptop, { size: 12 }),
@@ -1115,7 +1110,7 @@ export const NewThreadViewNoDeps = Html.component({
           label:
             mode === "previous" && previous !== null
               ? previous.branch
-                ? m(msg("Previous worktree ({branch})", { branch: previous.branch }))
+                ? m(msg`Previous worktree (${{ branch: previous.branch }})`)
                 : m(msg("Previous worktree"))
               : workspaceLabel(mode),
           checked: envMode === mode,
@@ -1134,10 +1129,7 @@ export const NewThreadViewNoDeps = Html.component({
             .trigger({ element: h.button.attr("type", "button") })
             .attr("disabled", model.extraModels.length > 0 ? "" : undefined)
             .class(STRIP_CONTROL, "min-w-0 shrink")
-            .attr(
-              "aria-label",
-              m(msg("Workspace: {workspace}", { workspace: workspaceLabel(envMode) })),
-            )
+            .attr("aria-label", m(msg`Workspace: ${{ workspace: workspaceLabel(envMode) }}`))
             .attr(
               "title",
               model.extraModels.length > 0
@@ -1195,7 +1187,7 @@ export const NewThreadViewNoDeps = Html.component({
         h.span.class("inline-flex").children(
           popover
             .trigger({ element: h.button.attr("type", "button") })
-            .attr("aria-label", m(msg("Branch: {branch}", { branch: branch ?? "HEAD" })))
+            .attr("aria-label", m(msg`Branch: ${{ branch: branch ?? "HEAD" }}`))
             .class(STRIP_CONTROL, "min-w-0")
             .children(
               LucideIcon(h, GitBranch, { size: 12 }),
@@ -1203,7 +1195,7 @@ export const NewThreadViewNoDeps = Html.component({
                 .class("max-w-[240px] truncate")
                 .children(
                   envMode === "worktree"
-                    ? m(msg("From {branch}", { branch: branch ?? "HEAD" }))
+                    ? m(msg`From ${{ branch: branch ?? "HEAD" }}`)
                     : (branch ?? "HEAD"),
                 ),
             ),
@@ -1243,18 +1235,18 @@ export const NewThreadViewNoDeps = Html.component({
                           ref.current
                             ? h.span.class("ms-auto text-xs text-muted-foreground").children(
                                 m(
-                                  msg("current", {
-                                    $context: "git ref badge, the checked-out branch",
-                                  }),
+                                  msg({
+                                    context: "git ref badge, the checked-out branch",
+                                  })`current`,
                                 ),
                               )
                             : ref.worktreePath !== null &&
                                 ref.worktreePath !== project?.workspaceRoot &&
                                 h.span.class("ms-auto text-xs text-muted-foreground").children(
                                   m(
-                                    msg("worktree", {
-                                      $context: "git ref badge, checked out in another worktree",
-                                    }),
+                                    msg({
+                                      context: "git ref badge, checked out in another worktree",
+                                    })`worktree`,
                                   ),
                                 ),
                         ),
@@ -1287,11 +1279,7 @@ export const NewThreadViewNoDeps = Html.component({
             .trigger({ element: h.button.attr("type", "button") })
             .attr(
               "aria-label",
-              m(
-                msg("Permissions: {mode}", {
-                  mode: m(RUNTIME_MODE_CONFIG[model.runtimeMode].label),
-                }),
-              ),
+              m(msg`Permissions: ${{ mode: m(RUNTIME_MODE_CONFIG[model.runtimeMode].label) }}`),
             )
             .class(STRIP_CONTROL)
             .children(
@@ -1345,7 +1333,7 @@ export const NewThreadViewNoDeps = Html.component({
                     : project
                       ? (() => {
                           const [before = "", after = ""] = m(
-                            msg("What should we build in {project}?", { project: PROJECT_SLOT }),
+                            msg`What should we build in ${{ project: PROJECT_SLOT }}?`,
                           ).split(PROJECT_SLOT);
                           return [
                             before.trim().length > 0 &&

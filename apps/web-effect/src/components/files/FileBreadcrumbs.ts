@@ -203,7 +203,7 @@ export const FileBreadcrumbsNoDeps = Html.component({
             menu
               .trigger({ element: h.button })
               .attr("type", "button")
-              .attr("aria-label", m(msg("Browse {folder}", { folder: label })))
+              .attr("aria-label", m(msg`Browse ${{ folder: label }}`))
               .class(
                 "relative mx-0.5 flex h-5 w-4 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground/60 outline-none pointer-coarse:after:absolute pointer-coarse:after:-inset-3 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-accent data-popup-open:text-foreground",
               )
@@ -220,13 +220,11 @@ export const FileBreadcrumbsNoDeps = Html.component({
                       .key("back")
                       .children(
                         LucideIcon(h, ArrowLeft, { size: 16 }).attr("aria-hidden", "true"),
-                        h.span.class("truncate").children(
-                          m(
-                            msg("Back to {folder}", {
-                              folder: labelOf(parent, props.projectName),
-                            }),
+                        h.span
+                          .class("truncate")
+                          .children(
+                            m(msg`Back to ${{ folder: labelOf(parent, props.projectName) }}`),
                           ),
-                        ),
                       ),
                     Menu.Separator(h, menu).key("back-separator"),
                   ]

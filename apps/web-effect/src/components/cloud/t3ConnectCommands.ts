@@ -11,6 +11,7 @@ import {
   RelayManagedEndpointProviderKind,
   RelayT3ChatLinkResponse,
 } from "@t3tools/contracts/relay";
+import { MarkedText } from "@t3tools/client-runtime/errors";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -20,9 +21,9 @@ import * as CloudAuth from "../../services/CloudAuth.ts";
 import * as T3Connect from "../../services/T3Connect.ts";
 
 // The queries and commands every T3 Connect surface shares. Failures arrive as marked text
-// (`ReadonlyArray<string>` of msg() sentences) that the view resolves with resolveMarkedText.
+// (msg() sentences) that the view resolves with resolveMarkedText.
 
-export const MarkedTextSchema = Schema.Array(Schema.String);
+export const MarkedTextSchema = MarkedText;
 
 /** An environment's link state; reconcile and reachability checks invalidate it. */
 export const CloudLinkTag = Query.Tag("t3-connect/cloud-link");

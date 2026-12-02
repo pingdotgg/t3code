@@ -116,7 +116,7 @@ export class OpenDroppedFolders extends Command.Service<OpenDroppedFolders>()(
             const workspaceRoot = droppedPath(folder);
             const failed = (description: string) =>
               notices.push({
-                title: m(msg('Could not add "{name}"', { name: folder.name })),
+                title: m(msg`Could not add "${{ name: folder.name }}"`),
                 description,
               });
             if (workspaceRoot === null) {

@@ -1,8 +1,8 @@
 import { Command, Component, Mount, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import * as Layer from "effect/Layer";
@@ -336,35 +336,26 @@ const MountLargeTextWorker = Mount.makeStream(
     ),
 );
 
-const failureText = (m: MFunctionType, failure: PreviewFailure) =>
+const failureText = (m: M, failure: PreviewFailure) =>
   failure.code === "text-viewer-failed"
     ? m(msg("Could not load the text viewer. Close the file and try again."))
     : previewFailureText(m, failure);
 
 const countFormat = new Intl.NumberFormat();
 
-const metaText = (m: MFunctionType, meta: TextMeta, table: boolean) => {
+const metaText = (m: M, meta: TextMeta, table: boolean) => {
   // Counts appear once indexing ends; the prefix count alone would understate the file.
   if (!meta.complete) return "";
   const rows = Math.max(0, meta.count - 1);
   const columns = meta.count > 0 ? meta.columns : 0;
   const counts = table
     ? `${m(
-        msg("{count, plural, one {{formatted} row} other {{formatted} rows}}", {
-          count: rows,
-          formatted: countFormat.format(rows),
-        }),
+        msg`${plural({ count: rows }, { one: part`${{ formatted: countFormat.format(rows) }} row`, other: part`${{ formatted: countFormat.format(rows) }} rows` })}`,
       )} · ${m(
-        msg("{count, plural, one {{formatted} column} other {{formatted} columns}}", {
-          count: columns,
-          formatted: countFormat.format(columns),
-        }),
+        msg`${plural({ count: columns }, { one: part`${{ formatted: countFormat.format(columns) }} column`, other: part`${{ formatted: countFormat.format(columns) }} columns` })}`,
       )}`
     : m(
-        msg("{count, plural, one {{formatted} line} other {{formatted} lines}}", {
-          count: meta.count,
-          formatted: countFormat.format(meta.count),
-        }),
+        msg`${plural({ count: meta.count }, { one: part`${{ formatted: countFormat.format(meta.count) }} line`, other: part`${{ formatted: countFormat.format(meta.count) }} lines` })}`,
       );
   return meta.sizeBytes === undefined
     ? counts

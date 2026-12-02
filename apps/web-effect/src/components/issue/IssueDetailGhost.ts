@@ -1,7 +1,7 @@
 import type { Html } from "@effect/ui/html";
 import type { IssueListEntry } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 import { ExternalLink } from "lucide";
 
 import { formatRelativeTimeLabel } from "../../lib/time.ts";
@@ -20,7 +20,7 @@ const bar = <M>(h: Html.H<M>, className: string) =>
   Skeleton(h).class("block h-3 rounded", className);
 
 /** apps/web's IssueDetailGhost: the panel while its detail loads, showing what the list row knows. */
-export function IssueDetailGhost<M>(h: Html.H<M>, seed: IssueListEntry | null, m: MFunctionType) {
+export function IssueDetailGhost<M>(h: Html.H<M>, seed: IssueListEntry | null, m: Messages) {
   const nowMs = Date.now();
   const META_ROW = "flex min-h-6 flex-wrap items-center gap-1.5 text-xs text-muted-foreground";
   return h.div
@@ -51,48 +51,38 @@ export function IssueDetailGhost<M>(h: Html.H<M>, seed: IssueListEntry | null, m
               LinkButton(h, { href: seed.url, variant: "ghost", size: "icon-xs" })
                 .attr(
                   "aria-label",
-                  m(
-                    msg("Open on {provider}", {
-                      provider: providerPresentation(seed.tracker).name,
-                    }),
-                  ),
+                  m(msg`Open on ${{ provider: providerPresentation(seed.tracker).name }}`),
                 )
                 .children(LucideIcon(h, ExternalLink, { size: 14 })),
             ),
             // Leaves room for the edit button, so the title wraps the same once loaded.
             h.h2.class("pr-7 text-base font-semibold leading-snug").children(seed.title),
-            h.span.class(META_LINE_CLASS, "text-xs text-muted-foreground").children(
-              ActorLabel(h, seed.author, { emphasis: true }),
-              MetaDot(h),
-              h.span.children(
-                m(
-                  msg("opened {time}", {
-                    time: formatRelativeTimeLabel(seed.createdAt, nowMs, m),
-                  }),
+            h.span
+              .class(META_LINE_CLASS, "text-xs text-muted-foreground")
+              .children(
+                ActorLabel(h, seed.author, { emphasis: true }),
+                MetaDot(h),
+                h.span.children(
+                  m(msg`opened ${{ time: formatRelativeTimeLabel(seed.createdAt, nowMs, m) }}`),
                 ),
+                seed.closedAt ? MetaDot(h) : null,
+                seed.closedAt
+                  ? h.span.children(
+                      m(msg`closed ${{ time: formatRelativeTimeLabel(seed.closedAt, nowMs, m) }}`),
+                    )
+                  : null,
               ),
-              seed.closedAt ? MetaDot(h) : null,
-              seed.closedAt
-                ? h.span.children(
-                    m(
-                      msg("closed {time}", {
-                        time: formatRelativeTimeLabel(seed.closedAt, nowMs, m),
-                      }),
-                    ),
-                  )
-                : null,
-            ),
             h.div.class(META_ROW).children(
               h.span.class("shrink-0").children(m(msg("Labels"))),
               seed.labels.length === 0
-                ? h.span.children(m(msg("none", { $context: "no labels" })))
+                ? h.span.children(m(msg({ context: "no labels" })`none`))
                 : null,
               seed.labels.map((label) => LabelChip(h, label).key(label.name)),
             ),
             h.div.class(META_ROW).children(
               h.span.class("shrink-0").children(m(msg("Assignees"))),
               seed.assignees.length === 0
-                ? h.span.children(m(msg("none", { $context: "no assignees" })))
+                ? h.span.children(m(msg({ context: "no assignees" })`none`))
                 : null,
               seed.assignees.map((actor) => h.span.key(actor.login).children(ActorLabel(h, actor))),
             ),

@@ -24,7 +24,7 @@ import { EnvironmentId, RuntimeRequestId } from "@t3tools/contracts";
 import { TimestampFormat } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { msg } from "gt-i18n";
+import { msg, plural, part } from "gt-i18n";
 import {
   ArrowUp,
   ArrowUpLeft,
@@ -40,7 +40,7 @@ import {
 } from "lucide";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { formatProviderSubagentStatus } from "@t3tools/client-runtime/state/thread-execution";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
@@ -1037,11 +1037,11 @@ const ThreadViewBase = Html.component({
             const m = messagesFor($.reads.i18n?.locale);
             return closed.run(
               ConfirmDeleteThread.make({
-                title: m(msg('Delete thread "{title}"?', { title })),
+                title: m(msg`Delete thread "${{ title }}"?`),
                 description: m(
                   msg("This permanently clears conversation history for this thread."),
                 ),
-                confirmLabel: m(msg("Delete", { $context: "verb, delete the thread" })),
+                confirmLabel: m(msg({ context: "verb, delete the thread" })`Delete`),
               }),
             );
           }
@@ -2122,7 +2122,7 @@ const parentLinkRows = new WeakMap<
 function withParentLink(
   snapshot: ThreadSnapshot,
   parentTitle: string | null,
-  m: MFunctionType,
+  m: M,
 ): ReadonlyArray<ThreadRow> {
   const { parentLink, parentThreadId } = snapshot.meta;
   if (parentLink === null || parentThreadId === null || parentTitle === null) return snapshot.rows;
@@ -2135,14 +2135,14 @@ function withParentLink(
       foldId: null,
       label: sideChat
         ? m(
-            msg("Context from", {
-              $context: "divider label; the parent thread title follows as a link",
-            }),
+            msg({
+              context: "divider label; the parent thread title follows as a link",
+            })`Context from`,
           )
         : m(
-            msg("Subagent of", {
-              $context: "divider label; the parent thread title follows as a link",
-            }),
+            msg({
+              context: "divider label; the parent thread title follows as a link",
+            })`Subagent of`,
           ),
       detail: parentTitle,
       icon: sideChat ? "sideChat" : "bot",
@@ -2213,7 +2213,7 @@ type ThreadViewStep<R, L> = Component.Step<
  * apps/web's citation procedure: jump to the quoted row, loading the turns around it first when
  * they are far back. A side chat's quote opens on its parent, where the side chat is a tab.
  */
-function revealCitation<R, L>(step: ThreadViewStep<R, L>, threadId: ThreadId, m: MFunctionType) {
+function revealCitation<R, L>(step: ThreadViewStep<R, L>, threadId: ThreadId, m: M) {
   const request = step.model.citationReveal;
   const snapshot = step.model.snapshot;
   if (request === null || request.state === "revealed" || snapshot === null) return step;
@@ -2327,7 +2327,7 @@ function findStep(model: ThreadViewModel, delta: number) {
 /** apps/web GuestShareIndicator: who the thread is shared with, and the way to end it. */
 function renderGuestShareIndicator(
   h: H,
-  m: MFunctionType,
+  m: M,
   share: NonNullable<ThreadMeta["guestShare"]>,
   nowMs: number,
 ) {
@@ -2336,7 +2336,7 @@ function renderGuestShareIndicator(
     Date.parse(share.expiresAt) <= nowMs
       ? m(msg("Guest link expired"))
       : share.guestName !== null
-        ? m(msg("{guestName} is a guest", { guestName: share.guestName }))
+        ? m(msg`${{ guestName: share.guestName }} is a guest`)
         : m(msg("Guest link active"));
   return h.div
     .key("guest-share")
@@ -2356,11 +2356,7 @@ function renderGuestShareIndicator(
  * apps/web GuestPendingMessages: a guest's messages wait at the end of the timeline until the
  * owner sends or dismisses each one. Sent ones then show as normal messages with the guest's name.
  */
-function renderGuestPendingMessages(
-  h: H,
-  m: MFunctionType,
-  share: NonNullable<ThreadMeta["guestShare"]>,
-) {
+function renderGuestPendingMessages(h: H, m: M, share: NonNullable<ThreadMeta["guestShare"]>) {
   const pending = share.messages.filter((message) => message.status === "pending");
   if (pending.length === 0) return null;
   const guestName = share.guestName ?? m(msg("Guest"));
@@ -2369,10 +2365,7 @@ function renderGuestPendingMessages(
     .attr(
       "aria-label",
       m(
-        msg(
-          "{count, plural, one {{count} guest message waiting} other {{count} guest messages waiting}}",
-          { count: pending.length },
-        ),
+        msg`${plural({ count: pending.length }, { one: part`${{ count: pending.length }} guest message waiting`, other: part`${{ count: pending.length }} guest messages waiting` })}`,
       ),
     )
     .attr("aria-live", "polite")
@@ -2391,7 +2384,7 @@ function renderGuestPendingMessages(
                   .class("sr-only")
                   .children(
                     " ",
-                    m(msg("(guest)", { $context: "marks the sender of a message as a guest" })),
+                    m(msg({ context: "marks the sender of a message as a guest" })`(guest)`),
                   ),
               ),
             h.div
@@ -2424,7 +2417,7 @@ function renderGuestPendingMessages(
                   decision: "dismiss",
                 }),
               })
-                .attr("aria-label", m(msg("Dismiss message from {guestName}", { guestName })))
+                .attr("aria-label", m(msg`Dismiss message from ${{ guestName }}`))
                 .children(m(msg("Dismiss"))),
               Button(h, {
                 size: "xs",
@@ -2433,7 +2426,7 @@ function renderGuestPendingMessages(
                   decision: "send",
                 }),
               })
-                .attr("aria-label", m(msg("Send message from {guestName}", { guestName })))
+                .attr("aria-label", m(msg`Send message from ${{ guestName }}`))
                 .children(m(msg("Send"))),
             ),
           ),
@@ -2444,7 +2437,7 @@ function renderGuestPendingMessages(
 const QUEUE_VISIBLE_ROWS = 3;
 
 /** apps/web QueuedRunsControl's "Send now" tooltip for what sending does right now. */
-function queuedSendLabel(m: MFunctionType, send: ThreadMeta["queued"][number]["send"]) {
+function queuedSendLabel(m: M, send: ThreadMeta["queued"][number]["send"]) {
   switch (send) {
     case "start":
       return m(msg("Start a turn with this message"));
@@ -2462,7 +2455,7 @@ function queuedSendLabel(m: MFunctionType, send: ThreadMeta["queued"][number]["s
  * apps/web QueuedRunsControl: the queue at the end of the timeline, each message in a dashed
  * bubble where it will land, with Send now, edit and remove under it. Past three, the rest fold.
  */
-function renderQueuedMessages(h: H, m: MFunctionType, model: ThreadViewModel, meta: ThreadMeta) {
+function renderQueuedMessages(h: H, m: M, model: ThreadViewModel, meta: ThreadMeta) {
   const total = meta.queued.length;
   const collapsible = total > QUEUE_VISIBLE_ROWS;
   const visible =
@@ -2474,9 +2467,7 @@ function renderQueuedMessages(h: H, m: MFunctionType, model: ThreadViewModel, me
     .attr(
       "aria-label",
       m(
-        msg("{count, plural, one {{count} queued message} other {{count} queued messages}}", {
-          count: total,
-        }),
+        msg`${plural({ count: total }, { one: part`${{ count: total }} queued message`, other: part`${{ count: total }} queued messages` })}`,
       ),
     )
     .attr("data-thread-queue", "true")
@@ -2486,7 +2477,9 @@ function renderQueuedMessages(h: H, m: MFunctionType, model: ThreadViewModel, me
         .class("sr-only")
         .attr("aria-live", "polite")
         .children(
-          m(msg("{count, plural, one {{count} queued} other {{count} queued}}", { count: total })),
+          m(
+            msg`${plural({ count: total }, { one: part`${{ count: total }} queued`, other: part`${{ count: total }} queued` })}`,
+          ),
         ),
       meta.queueHeld &&
         h.div.class("flex justify-end pe-1").children(
@@ -2511,9 +2504,7 @@ function renderQueuedMessages(h: H, m: MFunctionType, model: ThreadViewModel, me
                       label:
                         queued.sender ||
                         m(
-                          msg("Agent", {
-                            $context: "fallback name of the agent that sent a message",
-                          }),
+                          msg({ context: "fallback name of the agent that sent a message" })`Agent`,
                         ),
                     }
                   : null;
@@ -2521,12 +2512,7 @@ function renderQueuedMessages(h: H, m: MFunctionType, model: ThreadViewModel, me
               .key(queued.runId)
               .attr(
                 "aria-label",
-                m(
-                  msg("Queued message {position} of {total}, not sent", {
-                    position: index + 1,
-                    total,
-                  }),
-                ),
+                m(msg`Queued message ${{ position: index + 1 }} of ${{ total }}, not sent`),
               )
               .attr("aria-current", editing ? "true" : undefined)
               .class("group/queued flex w-full flex-col items-end gap-1")
@@ -2535,7 +2521,7 @@ function renderQueuedMessages(h: H, m: MFunctionType, model: ThreadViewModel, me
                   queued.sender &&
                   h.p
                     .class("me-1 text-[11px] text-muted-foreground")
-                    .children(m(msg("{name} (guest)", { name: queued.sender }))),
+                    .children(m(msg`${{ name: queued.sender }} (guest)`)),
                 // Dashed and unfilled: a turn that has not been sent yet.
                 h.div
                   .class(
@@ -2630,10 +2616,7 @@ function renderQueuedMessages(h: H, m: MFunctionType, model: ThreadViewModel, me
               model.showAllQueued
                 ? m(msg("Show fewer"))
                 : m(
-                    msg(
-                      "{count, plural, one {Show all {count} queued} other {Show all {count} queued}}",
-                      { count: total },
-                    ),
+                    msg`${plural({ count: total }, { one: part`Show all ${{ count: total }} queued`, other: part`Show all ${{ count: total }} queued` })}`,
                   ),
             ),
         ),
@@ -2645,7 +2628,7 @@ const THREAD_ACTIONS_MENU = "thread-actions";
 /** As apps/web ChatHeader: a project / thread breadcrumb and the three panel toggles. */
 function renderHeader(
   h: H,
-  m: MFunctionType,
+  m: M,
   model: ThreadViewModel,
   options: {
     readonly projectTitle: string;
@@ -2709,14 +2692,8 @@ function renderHeader(
               .class("flex min-w-0 shrink items-center font-medium text-muted-foreground")
               .children(
                 PlainButton(h, { onPress: ThreadViewMessage.PressedNewThreadInProject() })
-                  .attr(
-                    "aria-label",
-                    m(msg("New thread in {project}", { project: options.projectTitle })),
-                  )
-                  .attr(
-                    "title",
-                    m(msg("New thread in {project}", { project: options.projectTitle })),
-                  )
+                  .attr("aria-label", m(msg`New thread in ${{ project: options.projectTitle }}`))
+                  .attr("title", m(msg`New thread in ${{ project: options.projectTitle }}`))
                   .class(
                     "inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1.5 rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
                   )
@@ -2749,7 +2726,7 @@ function renderHeader(
                     .attr(
                       "aria-label",
                       options.parentTitle
-                        ? m(msg("Open parent thread: {title}", { title: options.parentTitle }))
+                        ? m(msg`Open parent thread: ${{ title: options.parentTitle }}`)
                         : m(msg("Open parent thread")),
                     )
                     .attr("title", options.parentTitle ?? undefined)
@@ -2794,10 +2771,7 @@ function renderHeader(
                     ? // apps/web's desktop thread menu is the OS one, from a press or a right-click.
                       h.button
                         .attr("type", "button")
-                        .attr(
-                          "aria-label",
-                          m(msg("Thread actions for {title}", { title: options.title })),
-                        )
+                        .attr("aria-label", m(msg`Thread actions for ${{ title: options.title }}`))
                         .attr("title", options.title)
                         .class(
                           "group/thread-title inline-flex min-w-0 max-w-full cursor-pointer items-center gap-1 rounded-sm text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
@@ -2836,7 +2810,7 @@ function renderHeader(
                               .trigger({ element: h.button })
                               .attr(
                                 "aria-label",
-                                m(msg("Thread actions for {title}", { title: options.title })),
+                                m(msg`Thread actions for ${{ title: options.title }}`),
                               )
                               .attr("title", options.title)
                               .class(
@@ -2853,7 +2827,7 @@ function renderHeader(
                             Menu.Popup(h, menu)
                               .attr(
                                 "aria-label",
-                                m(msg("Thread actions for {title}", { title: options.title })),
+                                m(msg`Thread actions for ${{ title: options.title }}`),
                               )
                               .class("w-56")
                               .children(
@@ -2878,7 +2852,7 @@ function renderHeader(
                 options.detailsOpen,
                 m(msg("Toggle thread details panel")),
                 withShortcut("threadPanel.toggle", m(msg("Toggle thread details")), (shortcut) =>
-                  m(msg("Toggle thread details ({shortcut})", { shortcut })),
+                  m(msg`Toggle thread details (${{ shortcut }})`),
                 ),
                 ThreadViewMessage.ToggledDetailsCard(),
                 SquareMenu,
@@ -2889,7 +2863,7 @@ function renderHeader(
                   options.terminalOpen,
                   m(msg("Toggle terminal drawer")),
                   withShortcut("terminal.toggle", m(msg("Toggle terminal drawer")), (shortcut) =>
-                    m(msg("Toggle terminal drawer ({shortcut})", { shortcut })),
+                    m(msg`Toggle terminal drawer (${{ shortcut }})`),
                   ),
                   ThreadViewMessage.PressedToggleTerminal(),
                   PanelBottom,
@@ -2899,7 +2873,7 @@ function renderHeader(
                   options.rightPanelOpen,
                   m(msg("Toggle right panel")),
                   withShortcut("rightPanel.toggle", m(msg("Toggle right panel")), (shortcut) =>
-                    m(msg("Toggle right panel ({shortcut})", { shortcut })),
+                    m(msg`Toggle right panel (${{ shortcut }})`),
                   ),
                   ThreadViewMessage.PressedToggleDiffPanel(),
                   PanelRight,
@@ -2934,11 +2908,7 @@ const SNOOZE_UNITS = [
 ] as const;
 
 /** The sidebar's "Snooze for" dialog, for the title menu's Custom… entry. */
-function renderCustomSnooze(
-  h: H,
-  m: MFunctionType,
-  custom: NonNullable<ThreadViewModel["customSnooze"]>,
-) {
+function renderCustomSnooze(h: H, m: M, custom: NonNullable<ThreadViewModel["customSnooze"]>) {
   return Dialog.Root(h, {
     key: "custom-snooze",
     props: { open: true },
@@ -2979,7 +2949,7 @@ function renderCustomSnooze(
                   onPress: ThreadViewMessage.CancelledCustomSnooze(),
                 }).children(m(msg("Cancel"))),
                 Button(h, { size: "sm", type: "submit" }).children(
-                  m(msg("Snooze", { $context: "verb, snooze the thread" })),
+                  m(msg({ context: "verb, snooze the thread" })`Snooze`),
                 ),
               ),
             ),
@@ -2991,7 +2961,7 @@ function renderCustomSnooze(
 /** apps/web ProviderSubagentBar: what stands where the composer would for a provider's subagent. */
 function renderProviderSubagentBar(
   h: H,
-  m: MFunctionType,
+  m: M,
   options: {
     readonly status: NonNullable<ThreadMeta["providerSubagent"]>["status"];
     readonly model: string;
@@ -3010,7 +2980,7 @@ function renderProviderSubagentBar(
       h.span
         .attr("role", "status")
         .class("sr-only")
-        .children(m(msg("{model} subagent: {status}", { model: modelLabel, status: statusLabel }))),
+        .children(m(msg`${{ model: modelLabel }} subagent: ${{ status: statusLabel }}`)),
       h.div
         .attr("aria-hidden", "true")
         .class("flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-0.5")
@@ -3040,7 +3010,7 @@ function findAwaitsServer(model: ThreadViewModel): boolean {
 
 /** The find bar's count; while the server searches unloaded turns it reads "Searching…". */
 function findCountLabel(
-  m: MFunctionType,
+  m: M,
   find: ReturnType<typeof findView>,
   searching: boolean,
   model: ThreadViewModel,

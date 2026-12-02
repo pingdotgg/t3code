@@ -1,7 +1,7 @@
 import { Component, Mount } from "@effect/ui";
 import type { Html } from "@effect/ui/html";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
@@ -521,7 +521,7 @@ export const CiteSelection = Mount.makeStream(
 /** The Cite toolbar on a timeline: a hidden child of its scroller that watches its selections. */
 export const CiteSelectionToolbar = <M>(
   h: Html.H<M>,
-  m: MFunctionType,
+  m: Messages,
   options: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
@@ -532,7 +532,7 @@ export const CiteSelectionToolbar = <M>(
     CiteSelection({
       environmentId: options.environmentId,
       threadId: options.threadId,
-      label: m(msg("Cite", { $context: "verb, button that quotes the selected text" })),
+      label: m(msg({ context: "verb, button that quotes the selected text" })`Cite`),
       ariaLabel: m(msg("Cite selection in composer")),
       tooLongLabel: m(msg("Shorten selection")),
       tooLongAriaLabel: m(msg("Selection is too long to cite")),

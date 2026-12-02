@@ -5,8 +5,8 @@ import {
   scoreThreadSearch,
   type SearchMatchHint,
 } from "@t3tools/shared/paletteSearch";
-import { decodeMsg, mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import { THEME_PALETTE_OPTIONS, type ThemeMode, type ThemePaletteId } from "../../lib/theme.ts";
 import { type KeybindingCommand, shortcutLabelForCommand } from "../../lib/keybindings.ts";
@@ -200,7 +200,7 @@ export interface PaletteInput {
 
 /** The input plus the resolver every label goes through, so search matches the shown text. */
 interface PaletteContext extends PaletteInput {
-  readonly m: MFunctionType;
+  readonly m: M;
 }
 
 const shortcut = (command: string) =>
@@ -219,9 +219,9 @@ const SETTINGS_LABELS: Readonly<Record<string, string>> = {
 };
 
 /** Rows that depend only on the language, resolved once per resolver instead of per keystroke. */
-const perResolver = <A>(build: (m: MFunctionType) => A) => {
-  const cache = new WeakMap<MFunctionType, A>();
-  return (m: MFunctionType): A => {
+const perResolver = <A>(build: (m: M) => A) => {
+  const cache = new WeakMap<M, A>();
+  return (m: M): A => {
     let value = cache.get(m);
     if (value === undefined) {
       value = build(m);
@@ -236,7 +236,7 @@ const settingsItems = perResolver((m): ReadonlyArray<PaletteItem> => [
   ...settingSearchItems(m),
 ]);
 
-function settingsSectionItems(m: MFunctionType): ReadonlyArray<PaletteItem> {
+function settingsSectionItems(m: M): ReadonlyArray<PaletteItem> {
   return SettingsSectionId.literals.map((section) => {
     // Registered sections' labels are their area's; resolving plain English returns it as-is.
     const label = m(
@@ -245,7 +245,7 @@ function settingsSectionItems(m: MFunctionType): ReadonlyArray<PaletteItem> {
     return {
       id: `settings:${section}`,
       label,
-      description: m(msg("Settings · {section}", { section: label })),
+      description: m(msg`Settings · ${{ section: label }}`),
       keywords: ["settings", section],
       action: { _tag: "OpenSettingsSection", section },
     };
@@ -256,18 +256,18 @@ function settingsSectionItems(m: MFunctionType): ReadonlyArray<PaletteItem> {
 const PALETTE_SETTINGS_AVAILABILITY = { ...NO_ENVIRONMENT_AVAILABILITY, hasEnvironment: true };
 
 /** apps/web's useCommandPaletteSettingsItems: every setting as a row, listed only while searching. */
-function settingSearchItems(m: MFunctionType): ReadonlyArray<PaletteItem> {
+function settingSearchItems(m: M): ReadonlyArray<PaletteItem> {
   return availableSettingsSearchItems(PALETTE_SETTINGS_AVAILABILITY).map((item) => {
     const sectionLabel = SETTINGS_SECTION_LABELS[item.to] ?? item.to;
     const section = m(sectionLabel);
     return {
       id: `setting:${item.id}`,
       label: m(item.title),
-      description: m(msg("Settings · {section}", { section })),
+      description: m(msg`Settings · ${{ section }}`),
       // The English and the displayed language both match, as in the settings search.
       keywords: [item.title, sectionLabel, ...(item.searchTerms ?? [])].flatMap((term) => [
         m(term),
-        decodeMsg(term),
+        mFallback(term),
       ]),
       action: {
         _tag: "OpenSettingsSection",
@@ -320,13 +320,13 @@ function newThreadInItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
       row.action._tag === "CreateThread" ? findProject(input, row.action.project) : null;
     const machine =
       project?.environmentId === undefined
-        ? m(msg("Local", { $context: "machine location" }))
-        : (project.environmentLabel ?? m(msg("Remote", { $context: "machine location" })));
+        ? m(msg({ context: "machine location" })`Local`)
+        : (project.environmentLabel ?? m(msg({ context: "machine location" })`Remote`));
     const location = `${machine} · ${row.description ?? ""}`;
     return project && isCurrentProject(project.ref)
       ? {
           ...row,
-          description: `${m(msg("Current", { $context: "this project is the current one" }))} · ${location}`,
+          description: `${m(msg({ context: "this project is the current one" })`Current`)} · ${location}`,
         }
       : { ...row, description: location };
   });
@@ -335,8 +335,7 @@ function newThreadInItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
   return [...rows.filter(isCurrent), ...rows.filter((row) => !isCurrent(row))];
 }
 
-const currentLabel = (m: MFunctionType) =>
-  m(msg("Current", { $context: "the theme or mode in use now" }));
+const currentLabel = (m: M) => m(msg({ context: "the theme or mode in use now" })`Current`);
 
 function themeItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
   const current =
@@ -438,7 +437,7 @@ function currentThreadItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
 }
 
 /** apps/web's copy-reference row: the thread's PR link when it has one, else the thread. */
-function copyReferenceItem(thread: SidebarThread, m: MFunctionType): PaletteItem {
+function copyReferenceItem(thread: SidebarThread, m: M): PaletteItem {
   const url = currentPullRequestUrl(thread);
   return url
     ? {
@@ -506,7 +505,7 @@ function actionItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
       ? [
           {
             id: "action:new-thread",
-            label: m(msg("New thread in {project}", { project: project.title })),
+            label: m(msg`New thread in ${{ project: project.title }}`),
             strong: project.title,
             shortcut: shortcut("chat.newLocal"),
             keywords: ["new thread", "chat", "create", "draft"],
@@ -681,9 +680,9 @@ function threadItem(input: PaletteContext, thread: SidebarThread, group: string)
   const ageLabel = age === null ? "" : formatRelativeTimeLabel(age, Date.parse(input.now), input.m);
   const status =
     group === "archived"
-      ? input.m(msg("Archived", { $context: "thread state" }))
+      ? input.m(msg({ context: "thread state" })`Archived`)
       : thread.settled === true
-        ? input.m(msg("Settled", { $context: "thread status" }))
+        ? input.m(msg({ context: "thread status" })`Settled`)
         : null;
   // apps/web's ThreadCommandSubtitle: project · machine · branch, then the PR and the age.
   const meta = [project?.title, thread.environmentLabel, thread.branch].filter(
@@ -853,10 +852,7 @@ function submenuGroups(input: PaletteContext, submenu: string): ReadonlyArray<Pa
   }
 }
 
-export function submenuTitle(
-  submenu: string | null,
-  resolve: MFunctionType = mFallback,
-): string | null {
+export function submenuTitle(submenu: string | null, resolve: M = mFallback): string | null {
   switch (submenu) {
     case null:
       return null;
@@ -917,7 +913,7 @@ function withThreadActions(
 /** The palette's groups for the current query: ranked fuzzy matches, or the browse lists. */
 export function buildPaletteGroups(
   palette: PaletteInput,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ReadonlyArray<PaletteGroup> {
   const input: PaletteContext = { ...palette, m: resolve };
   const { m } = input;
@@ -1028,10 +1024,7 @@ export function flattenPalette(groups: ReadonlyArray<PaletteGroup>): ReadonlyArr
   return groups.flatMap((group) => group.items);
 }
 
-export function inputModePlaceholder(
-  mode: PaletteInputMode,
-  resolve: MFunctionType = mFallback,
-): string {
+export function inputModePlaceholder(mode: PaletteInputMode, resolve: M = mFallback): string {
   switch (mode) {
     case "add-project-path":
       return resolve(msg("Enter project path (e.g. ~/projects/my-app)"));

@@ -1,7 +1,7 @@
 import type { Component, View } from "@effect/ui";
 import type { Html } from "@effect/ui/html";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 import {
   Drawer as KitDrawer,
   DrawerProvider as KitDrawerProvider,
@@ -72,7 +72,7 @@ export const Content = <M, C extends View.Children<M>>(
     readonly size?: "default" | "lg" | undefined;
     /** apps/web's corner close button; needs the `close` part, so pass the whole `drawer`. */
     readonly showClose?: boolean | undefined;
-    readonly resolve?: MFunctionType | undefined;
+    readonly resolve?: Messages | undefined;
     readonly children: C;
   },
 ) => {
@@ -83,7 +83,7 @@ export const Content = <M, C extends View.Children<M>>(
       : Button(h, { variant: "ghost", size: "icon", element: drawer.close(h.button) })
           .attr(
             "aria-label",
-            (options.resolve ?? mFallback)(msg("Close", { $context: "button, closes the panel" })),
+            (options.resolve ?? mFallback)(msg({ context: "button, closes the panel" })`Close`),
           )
           .class("absolute end-2 top-2")
           .children(Icons.x(h, 16));

@@ -6,7 +6,7 @@ import {
 import { activeThreadSortKey, planPinnedReorder } from "@t3tools/client-runtime/state/thread-sort";
 import { planThreadUndo } from "@t3tools/client-runtime/state/thread-undo";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -73,7 +73,7 @@ export interface Ctx {
   readonly props: SidebarProps;
   readonly model: SidebarModel;
   readonly derived: SidebarDerived;
-  readonly m: MFunctionType;
+  readonly m: M;
 }
 
 /** Props as the sidebar reads them: an explicit prop wins over the client setting. */

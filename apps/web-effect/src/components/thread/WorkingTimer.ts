@@ -43,8 +43,7 @@ export const WorkingTimer = Html.component({
     }
     // apps/web formatWorkingTimerNow: whole seconds under a minute, then a duration.
     const seconds = Math.max(0, Math.floor((model.now - started) / 1000));
-    const duration =
-      seconds < 60 ? m(msg("{seconds}s", { seconds })) : formatDuration(seconds * 1_000, m);
-    return h.span.class("tabular-nums").children(m(msg("Working for {duration}", { duration })));
+    const duration = seconds < 60 ? m(msg`${{ seconds }}s`) : formatDuration(seconds * 1_000, m);
+    return h.span.class("tabular-nums").children(m(msg`Working for ${{ duration }}`));
   },
 });

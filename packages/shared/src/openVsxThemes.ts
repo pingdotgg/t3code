@@ -3,7 +3,7 @@ import { sha256 } from "@noble/hashes/sha2";
 import JSZip from "jszip";
 import { parse, type ParseError } from "jsonc-parser";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import type { ThemeDefinition } from "./themePalettes.ts";
 import {
@@ -113,7 +113,7 @@ export type OpenVsxThemeSearchOptions = {
   signal?: AbortSignal;
   sortBy?: OpenVsxThemeSort;
   /** Resolves error text when it is thrown; defaults to English. */
-  resolve?: MFunctionType;
+  resolve?: M;
 };
 
 type ThemeContribution = { label?: unknown; uiTheme?: unknown; path?: unknown };
@@ -182,7 +182,7 @@ function manifestLicenseMatches(manifest: Record<string, unknown>, license: stri
   );
 }
 
-function extensionFromDetail(value: unknown, resolve: MFunctionType): OpenVsxThemeExtension | null {
+function extensionFromDetail(value: unknown, resolve: M): OpenVsxThemeExtension | null {
   if (!isRecord(value) || !isRecord(value.files)) {
     throw new Error(resolve(msg("Open VSX returned malformed theme details.")));
   }
@@ -225,7 +225,7 @@ function extensionFromDetail(value: unknown, resolve: MFunctionType): OpenVsxThe
 
 async function withSearchTimeout<T>(
   operation: (signal: AbortSignal) => Promise<T>,
-  resolve: MFunctionType,
+  resolve: M,
   parentSignal?: AbortSignal,
 ): Promise<T> {
   const controller = new AbortController();
@@ -348,7 +348,7 @@ export async function searchOpenVsxThemes(
 function parseJsoncObject(
   source: string,
   description: string,
-  resolve: MFunctionType,
+  resolve: M,
 ): Record<string, unknown> {
   const errors: ParseError[] = [];
   const value: unknown = parse(source, errors, { allowTrailingComma: true });
@@ -416,11 +416,7 @@ function parseTextMateTokenColors(source: string): unknown[] {
   return theme.settings.slice(0, MAX_TOKEN_COLOR_RULES);
 }
 
-function normalizePackagePath(
-  path: string,
-  resolve: MFunctionType,
-  relativeTo = "extension/",
-): string {
+function normalizePackagePath(path: string, resolve: M, relativeTo = "extension/"): string {
   if (
     path.length > MAX_PACKAGE_PATH_LENGTH ||
     path.includes("\0") ||
@@ -471,7 +467,7 @@ function extensionPackageError(message: string): Error {
   return error;
 }
 
-function inspectZipDirectory(bytes: Uint8Array, resolve: MFunctionType): Uint8Array {
+function inspectZipDirectory(bytes: Uint8Array, resolve: M): Uint8Array {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const minimumOffset = Math.max(0, bytes.byteLength - 65_557);
   let endOffset = bytes.byteLength - 22;
@@ -548,7 +544,7 @@ function inspectZipDirectory(bytes: Uint8Array, resolve: MFunctionType): Uint8Ar
   return withoutComment;
 }
 
-function inspectZip(zip: JSZip, resolve: MFunctionType): void {
+function inspectZip(zip: JSZip, resolve: M): void {
   const entries = Object.values(zip.files) as InspectableZipObject[];
   if (entries.length > MAX_ZIP_ENTRIES)
     throw extensionPackageError(resolve(msg("That extension package has too many files.")));
@@ -562,12 +558,13 @@ async function readZipText(
   zip: JSZip,
   path: string,
   description: string,
-  resolve: MFunctionType,
+  resolve: M,
   signal?: AbortSignal,
 ): Promise<string> {
   signal?.throwIfAborted();
   const file = zip.file(path) as InspectableZipObject | null;
-  if (!file) throw new Error(resolve(msg`${{ description }} is missing from the extension package.`));
+  if (!file)
+    throw new Error(resolve(msg`${{ description }} is missing from the extension package.`));
   if (typeof file._data?.uncompressedSize !== "number" || !file.internalStream) {
     throw new Error(resolve(msg`${{ description }} has unreadable size metadata.`));
   }
@@ -630,7 +627,7 @@ async function loadThemeObject(
   cache: Map<string, Record<string, unknown>>,
   textMateCache: Map<string, unknown[]>,
   budget: { files: number },
-  resolve: MFunctionType,
+  resolve: M,
   ancestors: ReadonlySet<string> = new Set(),
   signal?: AbortSignal,
 ): Promise<Record<string, unknown>> {
@@ -751,11 +748,7 @@ async function readCappedResponse(
   return result;
 }
 
-async function fetchPackage(
-  url: string,
-  resolve: MFunctionType,
-  signal?: AbortSignal,
-): Promise<Uint8Array> {
+async function fetchPackage(url: string, resolve: M, signal?: AbortSignal): Promise<Uint8Array> {
   const response = await fetch(url, signal ? { signal } : {});
   if (!response.ok) throw new Error(resolve(msg("That Open VSX theme could not be downloaded.")));
   return readCappedResponse(
@@ -768,7 +761,7 @@ async function fetchPackage(
 export async function importOpenVsxThemeExtension(
   extension: OpenVsxThemeExtension,
   signal?: AbortSignal,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): Promise<ReadonlyArray<ThemeDefinition>> {
   const manifestResponse = await fetch(extension.manifestUrl, signal ? { signal } : {});
   if (!manifestResponse.ok)

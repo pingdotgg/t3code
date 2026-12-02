@@ -73,7 +73,7 @@ export const makeAnnotationVoice = Effect.gen(function* () {
             case "preparing":
               return m(msg("Starting…"));
             case "recording":
-              return m(msg("Recording", { $context: "voice input status" }));
+              return m(msg({ context: "voice input status" })`Recording`);
             case "transcribing":
               return m(msg("Transcribing…"));
             case "post-processing":

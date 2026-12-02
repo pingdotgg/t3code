@@ -26,7 +26,7 @@ import {
 import * as Option from "effect/Option";
 import * as Record from "effect/Record";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import * as Schema from "effect/Schema";
 
 import type { AgentsEnvironment, AgentsLiveProvider } from "./AgentsModel.ts";
@@ -148,20 +148,20 @@ export function providerStatusKey(row: AgentsProviderRow): AgentsStatusKey {
   return status === "ready" || status === "error" || status === "disabled" ? status : "warning";
 }
 
-function authLabel(provider: AgentsLiveProvider, resolve: MFunctionType): string | null {
+function authLabel(provider: AgentsLiveProvider, resolve: M): string | null {
   if (provider.authType === "customEndpoint") return resolve(msg("Custom API endpoint"));
   return provider.authLabel ?? provider.authType;
 }
 
 export function providerSummary(
   row: AgentsProviderRow,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): {
   readonly headline: string;
   readonly detail: string | null;
 } {
   const provider = row.live;
-  const disabled = resolve(msg("Disabled", { $context: "provider status" }));
+  const disabled = resolve(msg({ context: "provider status" })`Disabled`);
   if (!row.enabled) return { headline: disabled, detail: null };
   if (!provider) {
     return {
@@ -181,7 +181,7 @@ export function providerSummary(
   }
   if (!provider.installed) {
     return {
-      headline: resolve(msg("Not found", { $context: "provider status, CLI is missing" })),
+      headline: resolve(msg({ context: "provider status, CLI is missing" })`Not found`),
       detail: provider.message ?? resolve(msg("CLI not detected on PATH.")),
     };
   }
@@ -189,7 +189,7 @@ export function providerSummary(
   if (provider.authStatus === "unauthenticated") {
     return {
       headline: method
-        ? resolve(msg("Not authenticated · {method}", { method }))
+        ? resolve(msg`Not authenticated · ${{ method }}`)
         : resolve(msg("Not authenticated")),
       detail: provider.message,
     };
@@ -207,20 +207,20 @@ export function providerSummary(
   }
   if (provider.status === "error") {
     return {
-      headline: resolve(msg("Unavailable", { $context: "provider status" })),
+      headline: resolve(msg({ context: "provider status" })`Unavailable`),
       detail: provider.message ?? resolve(msg("The provider failed its startup checks.")),
     };
   }
   if (provider.authStatus === "authenticated") {
     return {
       headline: method
-        ? resolve(msg("Authenticated · {method}", { method }))
+        ? resolve(msg`Authenticated · ${{ method }}`)
         : resolve(msg("Authenticated")),
       detail: provider.message,
     };
   }
   return {
-    headline: resolve(msg("Available", { $context: "provider status" })),
+    headline: resolve(msg({ context: "provider status" })`Available`),
     detail: provider.message,
   };
 }
@@ -250,7 +250,7 @@ export interface AgentsVersionPresentation {
 
 export function providerVersionPresentation(
   row: AgentsProviderRow,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): AgentsVersionPresentation | null {
   const provider = row.live;
   if (!provider) return null;
@@ -272,7 +272,7 @@ export function providerVersionPresentation(
     detail:
       advisory.message ??
       (latest
-        ? resolve(msg("Update available: install {version}.", { version: latest }))
+        ? resolve(msg`Update available: install ${{ version: latest }}.`)
         : resolve(msg("Update available: install the latest provider version."))),
     updateCommand: advisory.updateCommand,
     canUpdate: advisory.canUpdate,
@@ -317,7 +317,7 @@ export function addDialogInstanceId(
 const INSTANCE_ID_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]*$/;
 
 export function addDialogInstanceIdError(
-  m: MFunctionType,
+  m: M,
   id: string,
   environment: AgentsEnvironment,
 ): string | null {
@@ -329,7 +329,7 @@ export function addDialogInstanceIdError(
     );
   }
   if (id === "codex" || id === "claudeAgent" || id in environment.providerInstances) {
-    return m(msg("An instance named ''{id}'' already exists.", { id }));
+    return m(msg`An instance named '${{ id }}' already exists.`);
   }
   return null;
 }
@@ -393,7 +393,7 @@ const configString = (config: unknown, key: string) => {
 export function runtimeFields(
   definition: ProviderClientDefinition | undefined,
   config: unknown = undefined,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ReadonlyArray<AgentsRuntimeField> {
   if (!definition) return [];
   const fields = definition.settingsSchema.fields;
@@ -583,7 +583,7 @@ export interface AgentsManagedLocks {
 export function managedLocks(
   policy: ManagedPolicySummary | null,
   driver: string,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): AgentsManagedLocks | null {
   const paths = policy?.limits?.providers?.lockedInstanceFields?.[ProviderDriverKind.make(driver)];
   if (!policy || paths === undefined || paths.length === 0) return null;
@@ -593,7 +593,7 @@ export function managedLocks(
     configKeys: under("config."),
     environmentNames: under("environment."),
     wholeEnvironment: paths.includes("environment"),
-    reason: resolve(msg("Managed by {organization}.", { organization: policy.organization })),
+    reason: resolve(msg`Managed by ${{ organization: policy.organization }}.`),
   };
 }
 

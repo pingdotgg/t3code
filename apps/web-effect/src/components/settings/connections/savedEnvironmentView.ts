@@ -8,7 +8,7 @@ import {
 } from "@t3tools/contracts";
 import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 import { ChevronRight, Ellipsis, Plus, Route, X } from "lucide";
 
 import type { ConnectionDiagnosisView, EnvironmentEntry } from "../../../services/Environments.ts";
@@ -32,10 +32,10 @@ export interface SavedMachine {
 /** apps/web's savedBackendStatus, over the supervisor phase this client keeps. */
 export function savedStatus(
   env: EnvironmentEntry,
-  m: MFunctionType,
+  m: Messages,
 ): { readonly text: string; readonly tone: "muted" | "error" } {
   if (env.enabled === false) {
-    return { text: m(msg("Off", { $context: "environment switched off" })), tone: "muted" };
+    return { text: m(msg({ context: "environment switched off" })`Off`), tone: "muted" };
   }
   const error = env.error === null ? null : m(env.error);
   switch (env.phase) {
@@ -45,12 +45,12 @@ export function savedStatus(
       return { text: m(msg("Connecting")), tone: "muted" };
     case "backoff":
       return {
-        text: error ? m(msg("Reconnecting: {error}", { error })) : m(msg("Reconnecting")),
+        text: error ? m(msg`Reconnecting: ${{ error }}`) : m(msg("Reconnecting")),
         tone: "error",
       };
     case "blocked":
       return {
-        text: error ? m(msg("Connection failed: {error}", { error })) : m(msg("Connection failed")),
+        text: error ? m(msg`Connection failed: ${{ error }}`) : m(msg("Connection failed")),
         tone: "error",
       };
     case "offline":
@@ -64,7 +64,7 @@ export function savedStatus(
 export function diagnosisText(
   label: string,
   diagnosis: ConnectionDiagnosisView,
-  m: MFunctionType,
+  m: Messages,
 ): string {
   const mark = { ok: "✓", failed: "✕", unchecked: "–" } as const;
   return [
@@ -77,9 +77,9 @@ export function diagnosisText(
   ].join("\n");
 }
 
-const retryText = (retryAt: number, now: number, m: MFunctionType) => {
+const retryText = (retryAt: number, now: number, m: Messages) => {
   const seconds = Math.ceil((retryAt - now) / 1_000);
-  return seconds > 0 ? m(msg("retrying in {seconds}s", { seconds })) : m(msg("retrying"));
+  return seconds > 0 ? m(msg`retrying in ${{ seconds }}s`) : m(msg("retrying"));
 };
 
 const Chevron = <M>(h: Html.H<M>, open: boolean) =>
@@ -123,7 +123,7 @@ export const SavedRow = <M>(
   h: Html.H<M>,
   state: SavedRowState,
   actions: SavedRowActions<M>,
-  m: MFunctionType,
+  m: Messages,
 ) => {
   const { env } = state;
   const enabled = env.enabled !== false;
@@ -179,9 +179,7 @@ export const SavedRow = <M>(
               .class(DISCLOSURE)
               .on("click", () => actions.onToggleRoutes)
               .children(
-                routes.length <= 1
-                  ? m(msg("Routes"))
-                  : m(msg("{count} routes", { count: routes.length })),
+                routes.length <= 1 ? m(msg("Routes")) : m(msg`${{ count: routes.length }} routes`),
                 Chevron(h, state.routesOpen),
               ),
             h.span.attr("aria-hidden", "true").class("shrink-0").children("·"),
@@ -201,7 +199,7 @@ export const SavedRow = <M>(
                   retryAt !== null && attempt > 0
                     ? h.span.attr("aria-hidden", "true").children("·")
                     : null,
-                  attempt > 0 ? h.span.children(m(msg("attempt {attempt}", { attempt }))) : null,
+                  attempt > 0 ? h.span.children(m(msg`attempt ${{ attempt }}`)) : null,
                   retryAt !== null || attempt > 0
                     ? h.span.attr("aria-hidden", "true").children("·")
                     : null,
@@ -219,8 +217,8 @@ export const SavedRow = <M>(
           checked: enabled,
           disabled: state.busy,
           label: enabled
-            ? m(msg("Switch off {label}", { label: env.label }))
-            : m(msg("Switch on {label}", { label: env.label })),
+            ? m(msg`Switch off ${{ label: env.label }}`)
+            : m(msg`Switch on ${{ label: env.label }}`),
           onCheckedChange: actions.onSetEnabled,
         }),
         Menu.Root(h, {
@@ -239,7 +237,7 @@ export const SavedRow = <M>(
                 disabled: state.busy,
                 element: menu.trigger({ element: h.button }),
               })
-                .attr("aria-label", m(msg("More actions for {label}", { label: env.label })))
+                .attr("aria-label", m(msg`More actions for ${{ label: env.label }}`))
                 .children(LucideIcon(h, Ellipsis, { size: 14 })),
               Menu.Popup(h, menu).children(
                 IconSubmenu(h, menu, state, actions, m),
@@ -273,7 +271,7 @@ const IconSubmenu = <M>(
   menu: Parameters<typeof Menu.Popup>[1] & Parameters<typeof Menu.Item>[1],
   state: SavedRowState,
   actions: SavedRowActions<M>,
-  m: MFunctionType,
+  m: Messages,
 ) => {
   const connected = state.env.phase === "connected" && state.machine !== null;
   const detected = state.machine?.detected ?? "server";
@@ -318,15 +316,13 @@ const IconSubmenu = <M>(
                 MachineIcon(h, kind, 14),
                 h.span.class("min-w-0 flex-1 truncate").children(m(MACHINE_KIND_LABELS[kind])),
                 kind === detected
-                  ? h.span.class("shrink-0 text-xs text-muted-foreground").children(
-                      state.machine?.detected
-                        ? m(msg("detected", { $context: "machine kind detected automatically" }))
-                        : m(
-                            msg("default", {
-                              $context: "machine kind used when none is detected",
-                            }),
-                          ),
-                    )
+                  ? h.span
+                      .class("shrink-0 text-xs text-muted-foreground")
+                      .children(
+                        state.machine?.detected
+                          ? m(msg({ context: "machine kind detected automatically" })`detected`)
+                          : m(msg({ context: "machine kind used when none is detected" })`default`),
+                      )
                   : null,
               ),
           ),
@@ -343,7 +339,7 @@ const DiagnosisPanel = <M>(
   label: string,
   diagnosis: ConnectionDiagnosisView,
   actions: SavedRowActions<M>,
-  m: MFunctionType,
+  m: Messages,
 ) =>
   h.div.class("mt-2 grid gap-3 border-t border-border/50 pt-2 text-xs").children(
     h.ol.class("grid gap-0.5").children(
@@ -362,7 +358,7 @@ const DiagnosisPanel = <M>(
             h.span.class(hop.result === "ok" ? "text-foreground" : "").children(m(hop.label)),
             h.span.children(
               hop.result === "failed"
-                ? m(msg("Failed", { $context: "connection hop status" }))
+                ? m(msg({ context: "connection hop status" })`Failed`)
                 : hop.result === "unchecked"
                   ? m(msg("Not checked"))
                   : "",
@@ -414,14 +410,11 @@ const RoutesPanel = <M>(
   h: Html.H<M>,
   env: EnvironmentEntry,
   actions: SavedRowActions<M>,
-  m: MFunctionType,
+  m: Messages,
 ) =>
   h.div.class("mt-2 border-t border-border/50 py-2").children(
     h.ol
-      .attr(
-        "aria-label",
-        m(msg("Routes to {environment}, preferred first", { environment: env.label })),
-      )
+      .attr("aria-label", m(msg`Routes to ${{ environment: env.label }}, preferred first`))
       .children(
         (env.routes ?? []).map((route) => {
           const routeLabel = m(route.label);
@@ -479,16 +472,14 @@ const RoutesPanel = <M>(
                     onPress: actions.onRemoveRoute(
                       route.routeId,
                       route.address === null
-                        ? m(msg("Remove {route} route?", { route: routeLabel }))
+                        ? m(msg`Remove ${{ route: routeLabel }} route?`)
                         : m(
-                            msg("Remove {route} route?\n{address}", {
-                              route: routeLabel,
-                              address: route.address,
-                            }),
+                            msg`Remove ${{ route: routeLabel }} route?
+${{ address: route.address }}`,
                           ),
                     ),
                   })
-                    .attr("aria-label", m(msg("Remove {route} route", { route: routeLabel })))
+                    .attr("aria-label", m(msg`Remove ${{ route: routeLabel }} route`))
                     .children(LucideIcon(h, X, { size: 12 }))
                 : null,
             );
@@ -509,7 +500,7 @@ const PermissionsPanel = <M>(
   h: Html.H<M>,
   env: EnvironmentEntry,
   grants: SessionGrantsResult | null | undefined,
-  m: MFunctionType,
+  m: Messages,
 ) => {
   const connected = env.phase === "connected";
   const container = h.div.class("mt-2 border-t border-border/50");
@@ -552,7 +543,7 @@ const PermissionsPanel = <M>(
                 .class("shrink-0 text-muted-foreground")
                 .children(
                   grants.scopes.includes(scope)
-                    ? m(msg("Allowed", { $context: "permission state" }))
+                    ? m(msg({ context: "permission state" })`Allowed`)
                     : m(msg("Not granted")),
                 ),
             ),
@@ -606,7 +597,7 @@ export const FoldedSection = <M>(
 
 const LOAD_PREFERENCES = [
   { value: "100", label: msg("Prefer") },
-  { value: "50", label: msg("Normal", { $context: "load balancing preference" }) },
+  { value: "50", label: msg({ context: "load balancing preference" })`Normal` },
   { value: "25", label: msg("Less often") },
   { value: "0", label: msg("Manual only") },
 ] as const;
@@ -618,9 +609,9 @@ export const loadPreferenceForWeight = (weight: number | undefined): LoadPrefere
   weight === undefined || weight === 50 ? "50" : weight === 0 ? "0" : weight < 50 ? "25" : "100";
 
 const LOAD_SUMMARY = {
-  "100": msg("{environment} prefer"),
-  "25": msg("{environment} less often"),
-  "0": msg("{environment} manual only"),
+  "100": ({ environment }: { readonly environment: string }) => msg`${{ environment }} prefer`,
+  "25": ({ environment }: { readonly environment: string }) => msg`${{ environment }} less often`,
+  "0": ({ environment }: { readonly environment: string }) => msg`${{ environment }} manual only`,
 } as const;
 
 const MachineRow = <M>(
@@ -656,7 +647,7 @@ export interface BalancedMachine {
   readonly kind: EnvironmentMachineKind;
 }
 
-const machineSubtitle = (env: EnvironmentEntry, m: MFunctionType) =>
+const machineSubtitle = (env: EnvironmentEntry, m: Messages) =>
   env.primary ? m(msg("This machine")) : (env.address ?? "");
 
 /** apps/web's LoadBalancingSettings; it shows from two machines on. */
@@ -670,21 +661,21 @@ export const LoadBalancingSection = <M>(
     readonly onToggleOpen: M;
     readonly onSetEnabled: (enabled: boolean) => M;
     readonly onPick: (environmentId: EnvironmentId, weight: number) => M;
-    readonly m: MFunctionType;
+    readonly m: Messages;
   },
 ) => {
   const { m } = options;
   if (options.machines.length < 2) return null;
   const parts = options.machines.flatMap(({ env }) => {
     const preference = loadPreferenceForWeight(options.weights[env.environmentId]);
-    return preference === "50" ? [] : [m(LOAD_SUMMARY[preference], { environment: env.label })];
+    return preference === "50" ? [] : [m(LOAD_SUMMARY[preference]({ environment: env.label }))];
   });
   return FoldedSection(h, {
     id: "load-balancing",
     title: m(msg("Load balancing")),
     summary: options.enabled
       ? parts.join(" · ")
-      : m(msg("Off", { $context: "load balancing is turned off" })),
+      : m(msg({ context: "load balancing is turned off" })`Off`),
     open: options.open,
     onToggle: options.onToggleOpen,
     control: Switch(h, {
@@ -709,7 +700,7 @@ export const LoadBalancingSection = <M>(
           label: env.label,
           subtitle: machineSubtitle(env, m),
           control: NativeSelect(h, {
-            label: m(msg("{environment} load preference", { environment: env.label })),
+            label: m(msg`${{ environment: env.label }} load preference`),
             value: loadPreferenceForWeight(options.weights[env.environmentId]),
             disabled: !options.enabled,
             options: LOAD_PREFERENCES.map((preference) => ({
@@ -725,14 +716,14 @@ export const LoadBalancingSection = <M>(
 };
 
 const ROUTING_OPTIONS = [
-  { value: "off", label: msg("Off", { $context: "pull request routing permission" }) },
+  { value: "off", label: msg({ context: "pull request routing permission" })`Off` },
   { value: "read", label: msg("Read PRs") },
   { value: "read-write", label: msg("Read and act") },
 ] as const;
 
 const ROUTING_SUMMARY = {
-  "read-write": msg("{machines} read and act"),
-  read: msg("{machines} read PRs"),
+  "read-write": ({ machines }: { readonly machines: string }) => msg`${{ machines }} read and act`,
+  read: ({ machines }: { readonly machines: string }) => msg`${{ machines }} read PRs`,
 } as const;
 
 const isRoutingPermission = (value: string): value is PullRequestRoutingPermission =>
@@ -748,7 +739,7 @@ export const PullRequestSharingSection = <M>(
     readonly saving: boolean;
     readonly onToggleOpen: M;
     readonly onPick: (environmentId: EnvironmentId, permission: PullRequestRoutingPermission) => M;
-    readonly m: MFunctionType;
+    readonly m: Messages;
   },
 ) => {
   const { m } = options;
@@ -760,14 +751,14 @@ export const PullRequestSharingSection = <M>(
       .map(({ env }) => env.label);
     return labels.length === 0
       ? []
-      : [m(ROUTING_SUMMARY[permission], { machines: labels.join(", ") })];
+      : [m(ROUTING_SUMMARY[permission]({ machines: labels.join(", ") }))];
   });
   return FoldedSection(h, {
     id: "pull-request-routing",
     title: m(msg("Pull request sharing")),
     summary:
       groups.length === 0
-        ? m(msg("Off", { $context: "pull request routing permission" }))
+        ? m(msg({ context: "pull request routing permission" })`Off`)
         : groups.join(" · "),
     open: options.open,
     onToggle: options.onToggleOpen,
@@ -788,7 +779,7 @@ export const PullRequestSharingSection = <M>(
           label: env.label,
           subtitle: machineSubtitle(env, m),
           control: NativeSelect(h, {
-            label: m(msg("{environment} pull request routing", { environment: env.label })),
+            label: m(msg`${{ environment: env.label }} pull request routing`),
             value: permissionOf(env),
             disabled: options.saving || env.pullRequestRoutable === false,
             options: ROUTING_OPTIONS.map((option) => ({

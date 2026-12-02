@@ -4,8 +4,8 @@ import {
   resolveThreadPullRequestBadge,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import type { ThreadPullRequestLink } from "@t3tools/contracts";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, select, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 type BadgeState = "open" | "draft" | "closed" | "merged";
 type TermKind = "mr" | "cr" | "pr";
@@ -36,101 +36,65 @@ const termOf = (url: string | undefined): TermKind => {
   return singular === "merge request" ? "mr" : singular === "change request" ? "cr" : "pr";
 };
 
-const tooltipLead = (state: BadgeState, term: TermKind, number: number, m: MFunctionType) => {
+const tooltipLead = (state: BadgeState, term: TermKind, number: number, m: M) => {
   switch (state) {
     case "open":
       return m(
-        msg("{term, select, mr {MR} cr {change request} other {PR}} #{number} - Open", {
-          term,
-          number,
-        }),
+        msg`${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} #${{ number }} - Open`,
       );
     case "draft":
       return m(
-        msg("{term, select, mr {MR} cr {change request} other {PR}} #{number} - Draft", {
-          term,
-          number,
-        }),
+        msg`${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} #${{ number }} - Draft`,
       );
     case "closed":
       return m(
-        msg("{term, select, mr {MR} cr {change request} other {PR}} #{number} - Closed", {
-          term,
-          number,
-        }),
+        msg`${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} #${{ number }} - Closed`,
       );
     case "merged":
       return m(
-        msg("{term, select, mr {MR} cr {change request} other {PR}} #{number} - Merged", {
-          term,
-          number,
-        }),
+        msg`${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} #${{ number }} - Merged`,
       );
   }
 };
 
-const stackLabel = (state: BadgeState, count: number, term: TermKind, m: MFunctionType) => {
+const stackLabel = (state: BadgeState, count: number, term: TermKind, m: M) => {
   switch (state) {
     case "open":
       return m(
-        msg(
-          "{count, plural, one {Stack of {count} {term, select, mr {merge requests} cr {change requests} other {pull requests}}, open} other {Stack of {count} {term, select, mr {merge requests} cr {change requests} other {pull requests}}, open}}",
-          { count, term },
-        ),
+        msg`${plural({ count }, { one: part`Stack of ${{ count }} ${select({ term }, { mr: "merge requests", cr: "change requests", other: "pull requests" })}, open`, other: part`Stack of ${{ count }} ${select({ term }, { mr: "merge requests", cr: "change requests", other: "pull requests" })}, open` })}`,
       );
     case "draft":
       return m(
-        msg(
-          "{count, plural, one {Stack of {count} {term, select, mr {merge requests} cr {change requests} other {pull requests}}, draft} other {Stack of {count} {term, select, mr {merge requests} cr {change requests} other {pull requests}}, draft}}",
-          { count, term },
-        ),
+        msg`${plural({ count }, { one: part`Stack of ${{ count }} ${select({ term }, { mr: "merge requests", cr: "change requests", other: "pull requests" })}, draft`, other: part`Stack of ${{ count }} ${select({ term }, { mr: "merge requests", cr: "change requests", other: "pull requests" })}, draft` })}`,
       );
     case "closed":
       return m(
-        msg(
-          "{count, plural, one {Stack of {count} {term, select, mr {merge requests} cr {change requests} other {pull requests}}, closed} other {Stack of {count} {term, select, mr {merge requests} cr {change requests} other {pull requests}}, closed}}",
-          { count, term },
-        ),
+        msg`${plural({ count }, { one: part`Stack of ${{ count }} ${select({ term }, { mr: "merge requests", cr: "change requests", other: "pull requests" })}, closed`, other: part`Stack of ${{ count }} ${select({ term }, { mr: "merge requests", cr: "change requests", other: "pull requests" })}, closed` })}`,
       );
     case "merged":
       return m(
-        msg(
-          "{count, plural, one {Stack of {count} {term, select, mr {merge requests} cr {change requests} other {pull requests}}, merged} other {Stack of {count} {term, select, mr {merge requests} cr {change requests} other {pull requests}}, merged}}",
-          { count, term },
-        ),
+        msg`${plural({ count }, { one: part`Stack of ${{ count }} ${select({ term }, { mr: "merge requests", cr: "change requests", other: "pull requests" })}, merged`, other: part`Stack of ${{ count }} ${select({ term }, { mr: "merge requests", cr: "change requests", other: "pull requests" })}, merged` })}`,
       );
   }
 };
 
-const moreLinkedLabel = (state: BadgeState, tooltip: string, others: number, m: MFunctionType) => {
+const moreLinkedLabel = (state: BadgeState, tooltip: string, others: number, m: M) => {
   switch (state) {
     case "open":
       return m(
-        msg(
-          "{others, plural, one {{tooltip}, and {others} more linked; overall open} other {{tooltip}, and {others} more linked; overall open}}",
-          { tooltip, others },
-        ),
+        msg`${plural({ others }, { one: part`${{ tooltip }}, and ${{ others }} more linked; overall open`, other: part`${{ tooltip }}, and ${{ others }} more linked; overall open` })}`,
       );
     case "draft":
       return m(
-        msg(
-          "{others, plural, one {{tooltip}, and {others} more linked; overall draft} other {{tooltip}, and {others} more linked; overall draft}}",
-          { tooltip, others },
-        ),
+        msg`${plural({ others }, { one: part`${{ tooltip }}, and ${{ others }} more linked; overall draft`, other: part`${{ tooltip }}, and ${{ others }} more linked; overall draft` })}`,
       );
     case "closed":
       return m(
-        msg(
-          "{others, plural, one {{tooltip}, and {others} more linked; overall closed} other {{tooltip}, and {others} more linked; overall closed}}",
-          { tooltip, others },
-        ),
+        msg`${plural({ others }, { one: part`${{ tooltip }}, and ${{ others }} more linked; overall closed`, other: part`${{ tooltip }}, and ${{ others }} more linked; overall closed` })}`,
       );
     case "merged":
       return m(
-        msg(
-          "{others, plural, one {{tooltip}, and {others} more linked; overall merged} other {{tooltip}, and {others} more linked; overall merged}}",
-          { tooltip, others },
-        ),
+        msg`${plural({ others }, { one: part`${{ tooltip }}, and ${{ others }} more linked; overall merged`, other: part`${{ tooltip }}, and ${{ others }} more linked; overall merged` })}`,
       );
   }
 };
@@ -144,7 +108,7 @@ export function pullRequestBadge(
     readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
     readonly pullRequest?: { readonly number: number; readonly url: string } | null | undefined;
   },
-  m: MFunctionType,
+  m: M,
 ): PullRequestBadgePresentation | null {
   const links = thread.pullRequests ?? [];
   const badge = resolveThreadPullRequestBadge(links);
@@ -172,16 +136,10 @@ export function pullRequestBadge(
   const tooltip =
     state === null || snapshot === null
       ? m(
-          msg("{term, select, mr {MR} cr {change request} other {PR}} #{number}, status pending", {
-            term,
-            number: target.number,
-          }),
+          msg`${select({ term }, { mr: "MR", cr: "change request", other: "PR" })} #${{ number: target.number }}, status pending`,
         )
       : m(
-          msg("{tooltipLead}: {title}", {
-            tooltipLead: tooltipLead(state, term, target.number, m),
-            title: snapshot.title,
-          }),
+          msg`${{ tooltipLead: tooltipLead(state, term, target.number, m) }}: ${{ title: snapshot.title }}`,
         );
   if (badge !== null && badge.others > 0) {
     return {

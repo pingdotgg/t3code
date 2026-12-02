@@ -22,7 +22,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -371,10 +371,10 @@ const showsPhone = (model: DeviceWorkspaceModel, props: DeviceWorkspaceProps) =>
 const phoneUnavailableReason = (
   model: DeviceWorkspaceModel,
   props: DeviceWorkspaceProps,
-  m: MFunctionType,
+  m: Messages,
 ) =>
   isDuoDevice(props) && !model.stream.screen?.supportsHingeAngle
-    ? m(msg("iPhone Duo 3D requires Device Hub {version} or newer", { version: "0.11.0" }))
+    ? m(msg`iPhone Duo 3D requires Device Hub ${{ version: "0.11.0" }} or newer`)
     : model.stream.phoneUnavailable
       ? m(msg("3D is unavailable on this browser"))
       : model.stream.mjpeg
@@ -706,16 +706,16 @@ export const DeviceWorkspace = HtmlComponent.component({
           {
             id: "closed",
             angle: 0,
-            label: m(msg("Closed", { $context: "iPhone Duo fold shape" })),
+            label: m(msg({ context: "iPhone Duo fold shape" })`Closed`),
           },
           {
             id: "half",
             angle: 90,
             label: phoneVertical
-              ? m(msg("Book", { $context: "iPhone Duo fold shape" }))
-              : m(msg("Laptop", { $context: "iPhone Duo fold shape" })),
+              ? m(msg({ context: "iPhone Duo fold shape" })`Book`)
+              : m(msg({ context: "iPhone Duo fold shape" })`Laptop`),
           },
-          { id: "open", angle: 180, label: m(msg("Open", { $context: "iPhone Duo fold shape" })) },
+          { id: "open", angle: 180, label: m(msg({ context: "iPhone Duo fold shape" })`Open`) },
         ] as const;
         const glyphButton = (
           key: string,
@@ -848,21 +848,21 @@ export const DeviceWorkspace = HtmlComponent.component({
             )
             .children(
               RailButton(h, {
-                label: m(msg("Home", { $context: "device home button" })),
+                label: m(msg({ context: "device home button" })`Home`),
                 disabled: inputDisabled,
                 onPress: DeviceWorkspaceMessage.PressedHardware({ button: "home" }),
               }).children(DeviceIcons.home(h)),
               device.platform === "android"
                 ? [
                     RailButton(h, {
-                      label: m(msg("Back", { $context: "device back button" })),
+                      label: m(msg({ context: "device back button" })`Back`),
                       disabled: inputDisabled,
                       onPress: DeviceWorkspaceMessage.PressedHardware({ button: "back" }),
                     })
                       .key("back")
                       .children(DeviceIcons.chevronLeft(h)),
                     RailButton(h, {
-                      label: m(msg("Recents", { $context: "Android recent apps button" })),
+                      label: m(msg({ context: "Android recent apps button" })`Recents`),
                       disabled: inputDisabled,
                       onPress: DeviceWorkspaceMessage.PressedHardware({ button: "recents" }),
                     })
@@ -1063,11 +1063,7 @@ export const DeviceWorkspace = HtmlComponent.component({
             streaming && !stream.inputConnected
               ? overlay(
                   stream.inputDetail
-                    ? m(
-                        msg("Input disconnected ({detail}), reconnecting…", {
-                          detail: stream.inputDetail,
-                        }),
-                      )
+                    ? m(msg`Input disconnected (${{ detail: stream.inputDetail }}), reconnecting…`)
                     : m(msg("Input disconnected, reconnecting…")),
                 )
               : null,

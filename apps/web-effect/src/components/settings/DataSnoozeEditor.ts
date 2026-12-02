@@ -12,8 +12,9 @@ import {
   SnoozePresetSetting,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural } from "gt-i18n";
+import type { Marked } from "@t3tools/client-runtime/errors";
+import type { M as Messages } from "gt-i18n";
 
 import { Button, inputClass, NumberField } from "../../ui/index.ts";
 import { Icons } from "../Icons.ts";
@@ -26,13 +27,16 @@ import { SettingsSelect } from "./DataSelect.ts";
 export const UNIT_MINUTES = { minutes: 1, hours: 60, days: 24 * 60 } as const;
 export type DurationUnit = keyof typeof UNIT_MINUTES;
 const DURATION_UNITS = ["minutes", "hours", "days"] as const;
-const UNIT_LABELS: Record<DurationUnit, string> = {
-  minutes: msg("{count, plural, one {minute} other {minutes}}"),
-  hours: msg("{count, plural, one {hour} other {hours}}"),
-  days: msg("{count, plural, one {day} other {days}}"),
+const UNIT_LABELS: Record<DurationUnit, (values: { readonly count: number }) => Marked> = {
+  minutes: ({ count }: { readonly count: number }) =>
+    msg`${plural({ count }, { one: "minute", other: "minutes" })}`,
+  hours: ({ count }: { readonly count: number }) =>
+    msg`${plural({ count }, { one: "hour", other: "hours" })}`,
+  days: ({ count }: { readonly count: number }) =>
+    msg`${plural({ count }, { one: "day", other: "days" })}`,
 };
-const WHEN_LABELS: Record<"after" | "today" | "tomorrow", string> = {
-  after: msg("In", { $context: "snooze for a duration, as in: In 2 hours" }),
+const WHEN_LABELS: Record<"after" | "today" | "tomorrow", Marked> = {
+  after: msg({ context: "snooze for a duration, as in: In 2 hours" })`In`,
   today: msg("Today"),
   tomorrow: msg("Tomorrow"),
 };
@@ -50,7 +54,7 @@ const WHEN_VALUES = ["after", ...SnoozePresetDay.literals] as const;
 type When = (typeof WHEN_VALUES)[number];
 const isSnoozePresetDay = Schema.is(SnoozePresetDay);
 
-function whenLabel(value: When, m: MFunctionType, locale: string | undefined): string {
+function whenLabel(value: When, m: Messages, locale: string | undefined): string {
   if (value === "after" || value === "today" || value === "tomorrow") return m(WHEN_LABELS[value]);
   const name = new Intl.DateTimeFormat(locale, { weekday: "long", timeZone: "UTC" }).format(
     WEEKDAY_DATES[value],
@@ -240,7 +244,7 @@ export interface SnoozeEditorHandlers<M> {
 export const SnoozePresetList = <M>(
   h: Html.H<M>,
   options: {
-    readonly m: MFunctionType;
+    readonly m: Messages;
     readonly locale: string | undefined;
     readonly rows: SnoozeRows;
     readonly handlers: SnoozeEditorHandlers<M>;
@@ -286,7 +290,7 @@ export const SnoozePresetList = <M>(
         return h.div
           .key(String(key))
           .attr("role", "group")
-          .attr("aria-label", m(msg("Snooze option {number}", { number: index + 1 })))
+          .attr("aria-label", m(msg`Snooze option ${{ number: index + 1 }}`))
           .class("flex flex-wrap items-center gap-2")
           .children(
             h.div.class("flex min-w-0 flex-wrap items-center gap-2").children(
@@ -307,11 +311,11 @@ export const SnoozePresetList = <M>(
                     h.span
                       .class("text-xs text-muted-foreground")
                       .children(
-                        m(msg("at", { $context: "before a time of day, as in: Monday at 09:00" })),
+                        m(msg({ context: "before a time of day, as in: Monday at 09:00" })`at`),
                       ),
                     h.input
                       .attr("type", "time")
-                      .attr("aria-label", m(msg("Time", { $context: "time of day" })))
+                      .attr("aria-label", m(msg({ context: "time of day" })`Time`))
                       .class(inputClass({ size: "sm", width: "w-32" }))
                       .value(preset.time)
                       .on("input", ({ value }) =>
@@ -335,10 +339,7 @@ export const SnoozePresetList = <M>(
                   size: "icon-sm",
                   onPress: handlers.onRemove(key),
                 })
-                  .attr(
-                    "aria-label",
-                    m(msg("Remove snooze option {number}", { number: index + 1 })),
-                  )
+                  .attr("aria-label", m(msg`Remove snooze option ${{ number: index + 1 }}`))
                   .children(Icons.x(h, 16)),
               ),
           );
@@ -348,7 +349,7 @@ export const SnoozePresetList = <M>(
         .children(
           menuOrder.length === 0
             ? m(msg("Menus offer only Custom…"))
-            : m(msg("Menu now: {options}", { options: menuOrder.join(" · ") })),
+            : m(msg`Menu now: ${{ options: menuOrder.join(" · ") }}`),
         ),
       h.div.children(
         Button(h, {
@@ -361,7 +362,7 @@ export const SnoozePresetList = <M>(
         full
           ? h.span
               .class("ps-2 text-xs text-muted-foreground")
-              .children(m(msg("Up to {count} options", { count: MAX_SNOOZE_PRESETS })))
+              .children(m(msg`Up to ${{ count: MAX_SNOOZE_PRESETS }} options`))
           : null,
       ),
     );
@@ -370,7 +371,7 @@ export const SnoozePresetList = <M>(
 const durationFields = <M>(
   h: Html.H<M>,
   options: {
-    readonly m: MFunctionType;
+    readonly m: Messages;
     readonly key: number;
     readonly minutes: number;
     readonly rows: SnoozeRows;
@@ -403,11 +404,11 @@ const durationFields = <M>(
     SettingsSelect<M, DurationUnit>(h, {
       key: `unit-${key}`,
       width: "w-28",
-      label: m(msg("Unit", { $context: "unit of time" })),
+      label: m(msg({ context: "unit of time" })`Unit`),
       value: unit,
       options: DURATION_UNITS.map((value) => ({
         value,
-        label: m(UNIT_LABELS[value], { count: amount }),
+        label: m(UNIT_LABELS[value]({ count: amount })),
       })),
       onChange: (value) => handlers.onUnit(key, value),
     }),

@@ -60,8 +60,8 @@ import {
   Tooltip,
   VirtualList,
 } from "../../ui/index.ts";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part as gtPart } from "gt-i18n";
+import type { M as Messages } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -615,7 +615,7 @@ const editorLabel = (id: EditorId) => EDITORS.find((editor) => editor.id === id)
 // apps/web's file context menu on a diff file's header.
 const headerMenuItemsFor = (
   model: { readonly editors: ReadonlyArray<EditorId>; readonly revealKind: string | null },
-  m: MFunctionType,
+  m: Messages,
 ) => {
   const revealLabel =
     model.revealKind === "finder"
@@ -625,7 +625,7 @@ const headerMenuItemsFor = (
         : m(msg("Reveal in Files"));
   return [
     ...(model.editors.includes("file-manager")
-      ? [{ value: "open", label: m(msg("Open", { $context: "verb, opens a file" })) }]
+      ? [{ value: "open", label: m(msg({ context: "verb, opens a file" })`Open`) }]
       : []),
     ...(model.revealKind !== null ? [{ value: "reveal-in-folder", label: revealLabel }] : []),
     ...(model.editors.some((id) => id !== "file-manager")
@@ -727,7 +727,7 @@ const scopeLabel = (
   scope: string,
   turnCount: number,
   commits: ReadonlyArray<BranchCommit> | null,
-  m: MFunctionType,
+  m: Messages,
 ) => {
   if (scope === "branch") return m(msg("Changes"));
   if (scope === "unstaged") return m(msg("Uncommitted"));
@@ -736,11 +736,11 @@ const scopeLabel = (
     const sha = scope.slice(7);
     return (
       commits?.find((commit) => commit.sha === sha)?.subject ??
-      m(msg("Commit {sha}", { sha: sha.slice(0, 7) }))
+      m(msg`Commit ${{ sha: sha.slice(0, 7) }}`)
     );
   }
   const turn = Number(scope.slice(5));
-  return turn === turnCount ? m(msg("Latest turn")) : m(msg("Turn {count}", { count: turn }));
+  return turn === turnCount ? m(msg("Latest turn")) : m(msg`Turn ${{ count: turn }}`);
 };
 
 /** The git source a scope reads from, for fetching full file contents; null for turn diffs. */
@@ -1544,7 +1544,7 @@ export const DiffPanelNoDeps = Html.component({
     ];
     const turnItems = turns.map((turn) => ({
       value: `turn:${turn.count}`,
-      label: m(msg("Turn {count}", { count: turn.count })),
+      label: m(msg`Turn ${{ count: turn.count }}`),
       checked: model.scope === `turn:${turn.count}`,
     }));
     const commitItems = commits.map((commit) => ({
@@ -1574,7 +1574,7 @@ export const DiffPanelNoDeps = Html.component({
             size: "xs",
             element: menu.trigger({ element: h.button }),
           })
-            .attr("aria-label", m(msg("Diff scope: {scope}", { scope: label })))
+            .attr("aria-label", m(msg`Diff scope: ${{ scope: label }}`))
             .attr("data-workspace-focus-default", "")
             .class("max-w-full")
             .children(
@@ -1612,7 +1612,7 @@ export const DiffPanelNoDeps = Html.component({
                           value: "submenu:turns",
                           onOpen: DiffPanelMessage.OpenedTurnMenu(),
                         }).children(
-                          m(msg("Turn", { $context: "agent turn" })),
+                          m(msg({ context: "agent turn" })`Turn`),
                           Menu.SubmenuChevron(h),
                         ),
                         Menu.Popup(h, submenu)
@@ -1626,9 +1626,7 @@ export const DiffPanelNoDeps = Html.component({
                                     h.span
                                       .class("flex w-full items-center gap-2")
                                       .children(
-                                        h.span.children(
-                                          m(msg("Turn {count}", { count: turn.count })),
-                                        ),
+                                        h.span.children(m(msg`Turn ${{ count: turn.count }}`)),
                                         turn.completedAt.length > 0
                                           ? h.span
                                               .class(
@@ -1728,7 +1726,7 @@ export const DiffPanelNoDeps = Html.component({
       choice.remote !== null && choice.remote === model.baseOverride
         ? choice.remote
         : (choice.local ?? choice.remote ?? choice.id);
-    const automatic = m(msg("Automatic", { $context: "compare against the default base ref" }));
+    const automatic = m(msg({ context: "compare against the default base ref" })`Automatic`);
     const baseLabel = model.baseOverride || model.baseRef || automatic;
     const headLabel = model.headRef ?? "HEAD";
     const refItem = (ref: string, text: string, choice: DiffQueries.BaseRefChoice | null = null) =>
@@ -1753,7 +1751,7 @@ export const DiffPanelNoDeps = Html.component({
             ? h.div.class("flex justify-end").children(
                 Switch(h, {
                   checked: ref === choice.remote,
-                  label: m(msg("Use remote version of {ref}", { ref: choice.label })),
+                  label: m(msg`Use remote version of ${{ ref: choice.label }}`),
                   size: "sm",
                   onCheckedChange: (checked) =>
                     DiffPanelMessage.PickedBaseRef({
@@ -1775,7 +1773,7 @@ export const DiffPanelNoDeps = Html.component({
         ? h.div
             .attr(
               "aria-label",
-              m(msg("Comparing {head} against {base}", { head: headLabel, base: baseLabel })),
+              m(msg`Comparing ${{ head: headLabel }} against ${{ base: baseLabel }}`),
             )
             .class(
               "flex min-w-0 max-w-full items-center gap-2 overflow-hidden text-xs text-muted-foreground",
@@ -1826,7 +1824,7 @@ export const DiffPanelNoDeps = Html.component({
                       .attr("role", "combobox")
                       .attr(
                         "aria-label",
-                        m(msg("Change comparison target. Currently {base}", { base: baseLabel })),
+                        m(msg`Change comparison target. Currently ${{ base: baseLabel }}`),
                       )
                       .class("min-w-9 max-w-48 shrink-0")
                       .children(
@@ -1852,10 +1850,10 @@ export const DiffPanelNoDeps = Html.component({
                             "grid shrink-0 grid-cols-[minmax(0,1fr)_2rem] items-center border-b border-border/70 ps-8 pe-2 pt-2 pb-1.5 font-medium text-[0.625rem] text-muted-foreground uppercase tracking-wide",
                           )
                           .children(
-                            h.span.children(m(msg("Branch", { $context: "git branch" }))),
+                            h.span.children(m(msg({ context: "git branch" })`Branch`)),
                             h.span
                               .class("text-right")
-                              .children(m(msg("Remote", { $context: "git remote" }))),
+                              .children(m(msg({ context: "git remote" })`Remote`)),
                           ),
                         h.div
                           .class("max-h-64 overflow-y-auto p-1")
@@ -1914,7 +1912,7 @@ export const DiffPanelNoDeps = Html.component({
                   size: "xs",
                   element: menu.trigger({ element: h.button }),
                 })
-                  .attr("aria-label", m(msg("Repository: {name}", { name: repositoryLabel })))
+                  .attr("aria-label", m(msg`Repository: ${{ name: repositoryLabel }}`))
                   .class("min-w-14 max-w-48 shrink")
                   .children(
                     h.span.class("truncate").children(repositoryLabel),
@@ -1994,12 +1992,7 @@ export const DiffPanelNoDeps = Html.component({
                     .attr("role", "group")
                     .attr(
                       "aria-label",
-                      m(
-                        msg("{additions} additions, {deletions} deletions", {
-                          additions,
-                          deletions,
-                        }),
-                      ),
+                      m(msg`${{ additions }} additions, ${{ deletions }} deletions`),
                     )
                     .class(
                       "mr-1 inline-flex items-center gap-1 align-middle text-[11px] tabular-nums",
@@ -2070,10 +2063,7 @@ export const DiffPanelNoDeps = Html.component({
                     label: m(msg("Hide test files")),
                     title: model.preferences.hideTestFiles
                       ? m(
-                          msg(
-                            "{count, plural, one {Show {count} hidden test file} other {Show {count} hidden test files}}",
-                            { count: testCount },
-                          ),
+                          msg`${plural({ count: testCount }, { one: gtPart`Show ${{ count: testCount }} hidden test file`, other: gtPart`Show ${{ count: testCount }} hidden test files` })}`,
                         )
                       : m(msg("Hide test files")),
                     pressed: model.preferences.hideTestFiles,
@@ -2144,9 +2134,7 @@ export const DiffPanelNoDeps = Html.component({
               })
                 .attr(
                   "aria-label",
-                  collapsed
-                    ? m(msg("Expand {path}", { path }))
-                    : m(msg("Collapse {path}", { path })),
+                  collapsed ? m(msg`Expand ${{ path }}`) : m(msg`Collapse ${{ path }}`),
                 )
                 .attr("aria-expanded", collapsed ? "false" : "true")
                 .class("-ms-0.5 size-5 rounded-sm p-0")
@@ -2228,10 +2216,7 @@ export const DiffPanelNoDeps = Html.component({
               .attr(
                 "aria-label",
                 m(
-                  msg("{additions} additions, {deletions} deletions", {
-                    additions: file.patch.additions,
-                    deletions: file.patch.deletions,
-                  }),
+                  msg`${{ additions: file.patch.additions }} additions, ${{ deletions: file.patch.deletions }} deletions`,
                 ),
               )
               .class(
@@ -2256,16 +2241,15 @@ export const DiffPanelNoDeps = Html.component({
                     .class("flex flex-col gap-2 border-b border-border bg-surface-raised p-2")
                     .on("submit", () => DiffPanelMessage.SubmittedComment())
                     .children(
-                      h.span.class("font-mono text-[10px] text-muted-foreground").children(
-                        draft.start === draft.end
-                          ? m(msg("Comment on line {line}", { line: draft.start }))
-                          : m(
-                              msg("Comment on lines {start}-{end}", {
-                                start: draft.start,
-                                end: draft.end,
-                              }),
-                            ),
-                      ),
+                      h.span
+                        .class("font-mono text-[10px] text-muted-foreground")
+                        .children(
+                          draft.start === draft.end
+                            ? m(msg`Comment on line ${{ line: draft.start }}`)
+                            : m(
+                                msg`Comment on lines ${{ start: draft.start }}-${{ end: draft.end }}`,
+                              ),
+                        ),
                       Textarea(h, { size: "sm" })
                         .attr("aria-label", m(msg("Review comment")))
                         .attr("placeholder", m(msg("Leave a comment for the agent")))
@@ -2304,7 +2288,7 @@ export const DiffPanelNoDeps = Html.component({
               kept.length === 0
                 ? null
                 : h.ul
-                    .attr("aria-label", m(msg("Comments on {path}", { path })))
+                    .attr("aria-label", m(msg`Comments on ${{ path }}`))
                     .class("flex flex-col border-b border-border")
                     .children(
                       kept.map((comment) =>
@@ -2486,7 +2470,7 @@ export const DiffPanelNoDeps = Html.component({
           : null,
       );
     const fileTree = h.aside
-      .attr("aria-label", m(msg("{section} files", { section: label })))
+      .attr("aria-label", m(msg`${{ section: label }} files`))
       .class("relative flex min-h-0 shrink-0 flex-col border-l border-border")
       .style({ width: `${model.preferences.treeWidth}px` })
       .children(
@@ -2536,7 +2520,7 @@ export const DiffPanelNoDeps = Html.component({
             .attr("type", "button")
             .class("p-4 text-left text-xs leading-relaxed text-destructive")
             .on("click", () => DiffPanelMessage.PressedRefresh())
-            .children(m(msg("{error} Click to retry.", { error: model.error })))
+            .children(m(msg`${{ error: model.error }} Click to retry.`))
         : props.cwd.length === 0
           ? Empty(h, {
               size: "compact",
@@ -2699,7 +2683,7 @@ export const DiffPanelNoDeps = Html.component({
             }),
             view: (menu) =>
               Menu.Popup(h, menu, { width: "context" })
-                .attr("aria-label", m(msg("{path} actions", { path: headerMenu.path })))
+                .attr("aria-label", m(msg`${{ path: headerMenu.path }} actions`))
                 .children(
                   headerMenuItems.map((item) =>
                     item.value === "open-with"

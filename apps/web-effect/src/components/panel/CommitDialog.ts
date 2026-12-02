@@ -187,7 +187,7 @@ export const CommitDialogNoDeps = CommitDialogDef.make({
             ? Checkbox(h, {
                 key: `include:${file.path}`,
                 checked: !isExcluded,
-                label: m(msg("Include {path}", { path: file.path })),
+                label: m(msg`Include ${{ path: file.path }}`),
                 onCheckedChange: () => CommitDialogMessage.ToggledFile({ path: file.path }),
               })
             : null,
@@ -229,11 +229,11 @@ export const CommitDialogNoDeps = CommitDialogDef.make({
                     .children(
                       h.span
                         .class("text-muted-foreground")
-                        .children(m(msg("Folder", { $context: "the folder Git actions run in" }))),
+                        .children(m(msg({ context: "the folder Git actions run in" })`Folder`)),
                       h.span.class("min-w-0 truncate font-medium").children(props.folderName),
                       h.span
                         .class("text-muted-foreground")
-                        .children(m(msg("Branch", { $context: "git branch" }))),
+                        .children(m(msg({ context: "git branch" })`Branch`)),
                       h.span
                         .class("flex items-center justify-between gap-2")
                         .children(
@@ -260,14 +260,13 @@ export const CommitDialogNoDeps = CommitDialogDef.make({
                           : null,
                         h.span.class("text-muted-foreground").children(m(msg("Files"))),
                         !allSelected && !model.editingFiles
-                          ? h.span.class("text-muted-foreground").children(
-                              m(
-                                msg("({selected} of {total})", {
-                                  selected: selected.length,
-                                  total: files.length,
-                                }),
-                              ),
-                            )
+                          ? h.span
+                              .class("text-muted-foreground")
+                              .children(
+                                m(
+                                  msg`(${{ selected: selected.length }} of ${{ total: files.length }})`,
+                                ),
+                              )
                           : null,
                       ),
                       files.length > 0
@@ -277,13 +276,13 @@ export const CommitDialogNoDeps = CommitDialogDef.make({
                             onPress: CommitDialogMessage.ToggledEditFiles(),
                           }).children(
                             model.editingFiles
-                              ? m(msg("Done", { $context: "button, finish editing the file list" }))
-                              : m(msg("Edit", { $context: "verb" })),
+                              ? m(msg({ context: "button, finish editing the file list" })`Done`)
+                              : m(msg({ context: "verb" })`Edit`),
                           )
                         : null,
                     ),
                     files.length === 0
-                      ? h.p.class("font-medium").children(m(msg("none", { $context: "no files" })))
+                      ? h.p.class("font-medium").children(m(msg({ context: "no files" })`none`))
                       : h.div
                           .class("space-y-2")
                           .children(
@@ -332,7 +331,7 @@ export const CommitDialogNoDeps = CommitDialogDef.make({
                 disabled: model.pending || noneSelected,
                 onPress: CommitDialogMessage.PressedCommit({ featureBranch: false }),
               }).children(
-                model.pending ? m(msg("Committing...")) : m(msg("Commit", { $context: "verb" })),
+                model.pending ? m(msg("Committing...")) : m(msg({ context: "verb" })`Commit`),
               ),
             ),
           ],

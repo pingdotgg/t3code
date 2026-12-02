@@ -7,8 +7,8 @@ import {
   ProviderInstanceId,
   ProjectId,
 } from "@t3tools/contracts";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part as gtPart } from "gt-i18n";
+import type { M as Messages } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -348,11 +348,11 @@ const Section = <M, C extends View.Children<M>>(h: Html.H<M>, title: string, bod
       h.div.class("min-w-0").children(body),
     );
 
-const StateLabel = <M>(h: Html.H<M>, state: WelcomeAgentState, m: MFunctionType) =>
+const StateLabel = <M>(h: Html.H<M>, state: WelcomeAgentState, m: Messages) =>
   state === "ready"
     ? h.span
         .class("inline-flex items-center gap-1.5 text-xs font-medium text-success-foreground")
-        .children(Icons.check(h, 13), m(msg("Ready", { $context: "agent status" })))
+        .children(Icons.check(h, 13), m(msg({ context: "agent status" })`Ready`))
     : state === "checking"
       ? h.span.class("text-xs text-muted-foreground").children(m(msg("Checking…")))
       : null;
@@ -544,7 +544,7 @@ export const WelcomeView = Html.component({
         const command = setupCommand(provider, model.os, model.binaryPaths);
         return h.div
           .attr("role", "group")
-          .attr("aria-label", m(msg("Set up: {agent}", { agent: agentName(provider) })))
+          .attr("aria-label", m(msg`Set up: ${{ agent: agentName(provider) }}`))
           .class(
             "mb-2 ml-9 flex flex-col gap-3 rounded-lg border border-border bg-card p-3 text-sm",
           )
@@ -622,7 +622,7 @@ export const WelcomeView = Html.component({
                   disabled: busy,
                   onPress: WelcomeMessage.PressedTurnOn({ instanceId: provider.instanceId }),
                 })
-                  .attr("aria-label", m(msg("Turn on: {agent}", { agent: name })))
+                  .attr("aria-label", m(msg`Turn on: ${{ agent: name }}`))
                   .children(m(msg("Turn on")))
               : codex
                 ? Button(h, {
@@ -630,7 +630,7 @@ export const WelcomeView = Html.component({
                     size: "compact",
                     onPress: WelcomeMessage.PressedCodexSetup({ instanceId: provider.instanceId }),
                   })
-                    .attr("aria-label", m(msg("Set up: {agent}", { agent: name })))
+                    .attr("aria-label", m(msg`Set up: ${{ agent: name }}`))
                     .attr(
                       "aria-expanded",
                       model.codexSetupFor === provider.instanceId ? "true" : "false",
@@ -649,10 +649,7 @@ export const WelcomeView = Html.component({
                       .attr(
                         "aria-label",
                         m(
-                          msg("{action}: {agent}", {
-                            action: state === "signIn" ? m(msg("Sign in")) : m(msg("Install")),
-                            agent: name,
-                          }),
+                          msg`${{ action: state === "signIn" ? m(msg("Sign in")) : m(msg("Install")) }}: ${{ agent: name }}`,
                         ),
                       )
                       .children(
@@ -667,10 +664,7 @@ export const WelcomeView = Html.component({
                       .attr(
                         "aria-label",
                         m(
-                          msg("{action}: {agent}", {
-                            action: state === "attention" ? m(msg("Details")) : m(msg("Set up")),
-                            agent: name,
-                          }),
+                          msg`${{ action: state === "attention" ? m(msg("Details")) : m(msg("Set up")) }}: ${{ agent: name }}`,
                         ),
                       )
                       .children(state === "attention" ? m(msg("Details")) : m(msg("Set up")));
@@ -735,10 +729,7 @@ export const WelcomeView = Html.component({
                 .class("block text-xs text-muted-foreground")
                 .children(
                   m(
-                    msg(
-                      "T3 Code can read your {sources} session history to find the folders you worked in, and their git remotes.",
-                      { sources: importSources },
-                    ),
+                    msg`T3 Code can read your ${{ sources: importSources }} session history to find the folders you worked in, and their git remotes.`,
                   ),
                 ),
             ),
@@ -777,7 +768,7 @@ export const WelcomeView = Html.component({
                     .class("text-2xl font-semibold tracking-tight")
                     .children(m(msg("Welcome to T3 Code"))),
                   h.p.class("mt-1.5 text-sm text-muted-foreground").children(
-                    interleave(m(msg("Setting up {label}.", { label: part("label") })), {
+                    interleave(m(msg`Setting up ${{ label: part("label") }}.`), {
                       label: h.span.class("text-foreground").children(label),
                     }),
                   ),
@@ -797,7 +788,7 @@ export const WelcomeView = Html.component({
                       groups.checking && groups.found.length === 0
                         ? h.p
                             .class("text-sm leading-10 text-muted-foreground")
-                            .children(m(msg("Checking {label}…", { label })))
+                            .children(m(msg`Checking ${{ label }}…`))
                         : null,
                       PlainButton(h, { onPress: WelcomeMessage.ToggledMoreAgents() })
                         .attr("aria-expanded", showMore ? "true" : "false")
@@ -918,13 +909,13 @@ export const WelcomeView = Html.component({
                                   }).children(m(msg("Retry"))),
                                 )
                             : model.scan === null
-                              ? h.p.class("text-sm leading-10 text-muted-foreground").children(
-                                  m(
-                                    msg("Looking for projects in your {sources} history…", {
-                                      sources: importSources,
-                                    }),
-                                  ),
-                                )
+                              ? h.p
+                                  .class("text-sm leading-10 text-muted-foreground")
+                                  .children(
+                                    m(
+                                      msg`Looking for projects in your ${{ sources: importSources }} history…`,
+                                    ),
+                                  )
                               : candidates.length === 0
                                 ? h.p
                                     .class("text-sm text-muted-foreground")
@@ -954,29 +945,26 @@ export const WelcomeView = Html.component({
                                                   WelcomeMessage.ToggledAllProjects({ checked }),
                                               }),
                                             ),
-                                          h.span.class("min-w-0 flex-1").children(
-                                            h.span
-                                              .class("block text-sm font-medium text-foreground")
-                                              .children(
-                                                picked.length > 0
-                                                  ? m(
-                                                      msg(
-                                                        "{count, plural, one {Import {count} project and their threads} other {Import {count} projects and their threads}}",
-                                                        { count: picked.length },
-                                                      ),
-                                                    )
-                                                  : m(msg("Import projects and their threads")),
-                                              ),
-                                            h.span
-                                              .class("block text-xs text-muted-foreground")
-                                              .children(
-                                                m(
-                                                  msg("From your {sources} history", {
-                                                    sources: importSources,
-                                                  }),
+                                          h.span
+                                            .class("min-w-0 flex-1")
+                                            .children(
+                                              h.span
+                                                .class("block text-sm font-medium text-foreground")
+                                                .children(
+                                                  picked.length > 0
+                                                    ? m(
+                                                        msg`${plural({ count: picked.length }, { one: gtPart`Import ${{ count: picked.length }} project and their threads`, other: gtPart`Import ${{ count: picked.length }} projects and their threads` })}`,
+                                                      )
+                                                    : m(msg("Import projects and their threads")),
                                                 ),
-                                              ),
-                                          ),
+                                              h.span
+                                                .class("block text-xs text-muted-foreground")
+                                                .children(
+                                                  m(
+                                                    msg`From your ${{ sources: importSources }} history`,
+                                                  ),
+                                                ),
+                                            ),
                                         ),
                                       Button(h, {
                                         variant: "ghost-muted",
@@ -991,10 +979,7 @@ export const WelcomeView = Html.component({
                                           model.reviewingProjects
                                             ? m(msg("Hide"))
                                             : m(
-                                                msg(
-                                                  "{count, plural, one {Review all {count}} other {Review all {count}}}",
-                                                  { count: candidates.length },
-                                                ),
+                                                msg`${plural({ count: candidates.length }, { one: gtPart`Review all ${{ count: candidates.length }}`, other: gtPart`Review all ${{ count: candidates.length }}` })}`,
                                               ),
                                           h.span
                                             .class(model.reviewingProjects ? "rotate-180" : "")
@@ -1008,17 +993,13 @@ export const WelcomeView = Html.component({
                                               "flex items-center justify-between gap-3 px-2 text-xs text-muted-foreground",
                                             )
                                             .children(
-                                              h.span.attr("role", "status").children(
-                                                m(
-                                                  msg(
-                                                    "{selected, plural, one {{selected} of {total} selected} other {{selected} of {total} selected}}",
-                                                    {
-                                                      selected: picked.length,
-                                                      total: candidates.length,
-                                                    },
+                                              h.span
+                                                .attr("role", "status")
+                                                .children(
+                                                  m(
+                                                    msg`${plural({ selected: picked.length }, { one: gtPart`${{ selected: picked.length }} of ${{ total: candidates.length }} selected`, other: gtPart`${{ selected: picked.length }} of ${{ total: candidates.length }} selected` })}`,
                                                   ),
                                                 ),
-                                              ),
                                               h.div.class("flex items-center gap-1").children(
                                                 Button(h, {
                                                   variant: "ghost",
@@ -1051,9 +1032,7 @@ export const WelcomeView = Html.component({
                                                           checked:
                                                             model.picked[candidate.path] === true,
                                                           label: m(
-                                                            msg("Import {project}", {
-                                                              project: candidate.title,
-                                                            }),
+                                                            msg`Import ${{ project: candidate.title }}`,
                                                           ),
                                                           disabled: starting,
                                                           onCheckedChange: (checked) =>
@@ -1084,16 +1063,13 @@ export const WelcomeView = Html.component({
                                                       .children(
                                                         candidate.alreadyImported
                                                           ? m(
-                                                              msg("Added", {
-                                                                $context:
+                                                              msg({
+                                                                context:
                                                                   "project already in T3 Code",
-                                                              }),
+                                                              })`Added`,
                                                             )
                                                           : m(
-                                                              msg(
-                                                                "{count, plural, one {{count} thread} other {{count} threads}}",
-                                                                { count: candidate.threadCount },
-                                                              ),
+                                                              msg`${plural({ count: candidate.threadCount }, { one: gtPart`${{ count: candidate.threadCount }} thread`, other: gtPart`${{ count: candidate.threadCount }} threads` })}`,
                                                             ),
                                                       ),
                                                   ),
@@ -1136,14 +1112,11 @@ export const WelcomeView = Html.component({
                             : m(msg("Starting…"))
                           : newCount > 0
                             ? m(
-                                msg(
-                                  "{count, plural, one {Import {count} project and start} other {Import {count} projects and start}}",
-                                  { count: newCount },
-                                ),
+                                msg`${plural({ count: newCount }, { one: gtPart`Import ${{ count: newCount }} project and start`, other: gtPart`Import ${{ count: newCount }} projects and start` })}`,
                               )
                             : picked.length > 0
                               ? m(msg("Import threads and start"))
-                              : m(msg("Start", { $context: "verb, finishes setup" })),
+                              : m(msg({ context: "verb, finishes setup" })`Start`),
                       ),
                     ),
                   ),
@@ -1154,10 +1127,7 @@ export const WelcomeView = Html.component({
                     .children(
                       interleave(
                         m(
-                          msg(
-                            "T3 Code collects pseudonymous product usage data to improve the app. To opt out, see the {link}.",
-                            { link: part("link") },
-                          ),
+                          msg`T3 Code collects pseudonymous product usage data to improve the app. To opt out, see the ${{ link: part("link") }}.`,
                         ),
                         {
                           link: h.a

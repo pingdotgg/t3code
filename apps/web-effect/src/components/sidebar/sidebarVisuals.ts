@@ -1,6 +1,6 @@
 import type { Html } from "@effect/ui/html";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { isProviderDriverKind, ProjectIconColor } from "@t3tools/contracts";
 import { projectMonogram } from "@t3tools/shared/projectMonogram";
@@ -52,11 +52,9 @@ import { SidebarMessage } from "./sidebarSchema.ts";
 
 type H = Html.H<SidebarMessage>;
 
-export function sidebarToggleTitle(m: MFunctionType): string {
+export function sidebarToggleTitle(m: Messages): string {
   const shortcut = shortcutLabelForCommand("sidebar.toggle");
-  return shortcut
-    ? m(msg("Toggle main sidebar ({shortcut})", { shortcut }))
-    : m(msg("Toggle main sidebar"));
+  return shortcut ? m(msg`Toggle main sidebar (${{ shortcut }})`) : m(msg("Toggle main sidebar"));
 }
 
 /**
@@ -353,7 +351,7 @@ function HighlightedText<M>(h: Html.H<M>, text: string, ranges: ReadonlyArray<Se
 /** apps/web's ThreadSearchMatchExcerpt: who wrote the matching message, then the excerpt. */
 export function SearchMatchExcerpt<M>(
   h: Html.H<M>,
-  m: MFunctionType,
+  m: Messages,
   match: {
     readonly source: "user" | "assistant" | undefined;
     readonly snippet: string;
@@ -377,11 +375,11 @@ export function SearchMatchExcerpt<M>(
 }
 
 /** apps/web's SearchMatchHintLine: the field a row matched by, and its text. */
-export function SearchMatchHintText<M>(h: Html.H<M>, m: MFunctionType, hint: SearchMatchHint) {
+export function SearchMatchHintText<M>(h: Html.H<M>, m: Messages, hint: SearchMatchHint) {
   return [
     h.span
       .class("text-muted-foreground/70")
-      .children(m(msg("{label}:", { label: searchMatchHintLabel(hint.field, m) }))),
+      .children(m(msg`${{ label: searchMatchHintLabel(hint.field, m) }}:`)),
     " ",
     ...HighlightedText(h, hint.text, hint.ranges),
   ];

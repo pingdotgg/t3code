@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -59,32 +59,24 @@ class RunCliAction extends Command.Service<RunCliAction>()("desktop-cli/RunCliAc
   );
 }
 
-function describe(state: DesktopCliCommandState, m: MFunctionType): string {
+function describe(state: DesktopCliCommandState, m: M): string {
   const path = state.installedPath;
   if (state.shadowedBy) {
     return m(
-      msg("Another t3 at {path} runs first in a new terminal. Remove it to use T3 Code's.", {
-        path: state.shadowedBy,
-      }),
+      msg`Another t3 at ${{ path: state.shadowedBy }} runs first in a new terminal. Remove it to use T3 Code's.`,
     );
   }
   if (path === null) return m(msg("Run T3 Code's CLI as `t3` from any terminal."));
-  if (state.onPath) return m(msg("Installed at {path}. Open a new terminal to use it.", { path }));
+  if (state.onPath) return m(msg`Installed at ${{ path }}. Open a new terminal to use it.`);
   if (state.pathSetup?.added) {
     return m(
-      msg("Installed at {path} and added to PATH in {file}. Open a new terminal to use it.", {
-        path,
-        file: state.pathSetup.file,
-      }),
+      msg`Installed at ${{ path }} and added to PATH in ${{ file: state.pathSetup.file }}. Open a new terminal to use it.`,
     );
   }
   return state.pathSetup
-    ? m(msg("Installed at {path}, which is not on your PATH yet.", { path }))
+    ? m(msg`Installed at ${{ path }}, which is not on your PATH yet.`)
     : m(
-        msg(
-          "Installed at {path}, which is not on your PATH yet. Add its folder to your PATH to run `t3`.",
-          { path },
-        ),
+        msg`Installed at ${{ path }}, which is not on your PATH yet. Add its folder to your PATH to run \`t3\`.`,
       );
 }
 
@@ -158,8 +150,8 @@ export const DesktopCliCommandRow = Html.component({
             }),
           }).children(
             installed
-              ? m(msg("Remove", { $context: "verb, uninstalls the t3 command" }))
-              : m(msg("Install", { $context: "verb, installs the t3 command" })),
+              ? m(msg({ context: "verb, uninstalls the t3 command" })`Remove`)
+              : m(msg({ context: "verb, installs the t3 command" })`Install`),
           ),
         ),
       });

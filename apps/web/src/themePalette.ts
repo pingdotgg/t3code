@@ -575,16 +575,8 @@ export class ThemeLibraryStorageError extends Schema.TaggedError<ThemeLibrarySto
 ) {
   override get message(): string {
     return this.operation === "read"
-      ? m(
-          msg("Failed to read the theme library from {storageKey}.", {
-            storageKey: this.storageKey,
-          }),
-        )
-      : m(
-          msg("Failed to write the theme library to {storageKey}.", {
-            storageKey: this.storageKey,
-          }),
-        );
+      ? m(msg`Failed to read the theme library from ${{ storageKey: this.storageKey }}.`)
+      : m(msg`Failed to write the theme library to ${{ storageKey: this.storageKey }}.`);
   }
 }
 
@@ -646,16 +638,14 @@ function storedThemeHasCollectionId(storedTheme: unknown, collectionId: string):
 
 export function installCustomTheme(theme: ThemeDefinition): ThemeDefinition {
   if (RESERVED_THEME_IDS.has(theme.id)) {
-    throw new Error(m(msg('The theme id "{id}" is reserved.', { id: theme.id })));
+    throw new Error(m(msg`The theme id "${{ id: theme.id }}" is reserved.`));
   }
   const library = getWritableCustomThemeLibrary();
   if (
     BUILT_IN_THEME_DEFINITIONS.some((existing) => existing.id === theme.id) ||
     library.storedThemes.some((storedTheme) => storedThemeHasId(storedTheme, theme.id))
   ) {
-    throw new Error(
-      m(msg('A theme named "{label}" is already installed.', { label: theme.label })),
-    );
+    throw new Error(m(msg`A theme named "${{ label: theme.label }}" is already installed.`));
   }
   const canonicalTheme = canonicalizeThemeDefinition(theme);
   const themes = [...library.themes, canonicalTheme];
@@ -665,14 +655,14 @@ export function installCustomTheme(theme: ThemeDefinition): ThemeDefinition {
 
 export function updateCustomTheme(theme: ThemeDefinition): ThemeDefinition {
   if (RESERVED_THEME_IDS.has(theme.id)) {
-    throw new Error(m(msg('The theme id "{id}" is reserved.', { id: theme.id })));
+    throw new Error(m(msg`The theme id "${{ id: theme.id }}" is reserved.`));
   }
 
   const library = getWritableCustomThemeLibrary();
   const themes = library.themes;
   const themeIndex = themes.findIndex((existing) => existing.id === theme.id);
   if (themeIndex === -1) {
-    throw new Error(m(msg('The theme "{label}" is not installed.', { label: theme.label })));
+    throw new Error(m(msg`The theme "${{ label: theme.label }}" is not installed.`));
   }
 
   const canonicalTheme = canonicalizeThemeDefinition(theme);
@@ -734,7 +724,7 @@ export function replaceCustomThemeCollection(
   );
   if (conflictingTheme) {
     throw new Error(
-      m(msg('A theme named "{label}" is already installed.', { label: conflictingTheme.label })),
+      m(msg`A theme named "${{ label: conflictingTheme.label }}" is already installed.`),
     );
   }
 

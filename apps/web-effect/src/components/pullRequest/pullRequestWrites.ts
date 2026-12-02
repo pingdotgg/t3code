@@ -20,7 +20,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import * as Schema from "effect/Schema";
 
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
@@ -287,7 +287,7 @@ export class LoadPullRequest extends Command.Service<LoadPullRequest>()(
   );
 }
 
-export function writeNotice(write: PullRequestWrite, m: MFunctionType): string {
+export function writeNotice(write: PullRequestWrite, m: M): string {
   switch (write._tag) {
     case "Action":
       return write.stack === null
@@ -320,7 +320,7 @@ export function writeNotice(write: PullRequestWrite, m: MFunctionType): string {
   }
 }
 
-export function writeFailure(write: PullRequestWrite, detail: string, m: MFunctionType): string {
+export function writeFailure(write: PullRequestWrite, detail: string, m: M): string {
   const title = (() => {
     switch (write._tag) {
       case "Action":
@@ -351,7 +351,7 @@ export function writeFailure(write: PullRequestWrite, detail: string, m: MFuncti
         return m(msg("Could not change reviewers"));
     }
   })();
-  return m(msg("{title}. {detail}", { title, detail }));
+  return m(msg`${{ title }}. ${{ detail }}`);
 }
 
 export class WritePullRequest extends Command.Service<WritePullRequest>()(

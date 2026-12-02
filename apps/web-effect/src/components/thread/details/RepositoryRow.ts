@@ -43,7 +43,7 @@ export const RepositoryRow = Html.component({
     const m = messagesFor(h.reads.i18n?.locale);
     const summary = repositorySectionSummary(status);
     return h.div
-      .attr("aria-label", m(msg("Repository {name}", { name: h.props.name })))
+      .attr("aria-label", m(msg`Repository ${{ name: h.props.name }}`))
       .attr("title", h.props.cwd)
       .class(
         "flex h-8 min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-[13px] font-medium text-foreground/80",

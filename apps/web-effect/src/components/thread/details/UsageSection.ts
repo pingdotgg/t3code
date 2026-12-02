@@ -20,7 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { I18n } from "../../../i18n/I18n.ts";
 import { messagesFor } from "../../../i18n/messages.ts";
@@ -99,8 +99,8 @@ interface Row {
   readonly opensUsage: boolean;
 }
 
-function usageRow(h: H, m: MFunctionType, row: Row) {
-  const label = m(msg("{label}: {value}", { label: row.label, value: row.ariaValue }));
+function usageRow(h: H, m: M, row: Row) {
+  const label = m(msg`${{ label: row.label }}: ${{ value: row.ariaValue }}`);
   const content = [
     h.span
       .class("max-w-28 truncate text-muted-foreground group-hover:text-foreground")
@@ -179,7 +179,7 @@ function usageRow(h: H, m: MFunctionType, row: Row) {
 }
 
 function limitRow(
-  m: MFunctionType,
+  m: M,
   window: ServerProviderUsageWindow,
   now: number,
   format: TimestampFormat,
@@ -197,22 +197,19 @@ function limitRow(
     tone: limitTone(left),
     tick: timeLeft,
     value: `${left}%`,
-    ariaValue: m(msg("{left}% left", { left })),
+    ariaValue: m(msg`${{ left }}% left`),
     muted: false,
     opensUsage: true,
     tooltip: [
-      m(msg("{label}: {left}% left", { label: window.label, left })),
+      m(msg`${{ label: window.label }}: ${{ left }}% left`),
       ...(accountLabel ? [accountLabel] : []),
       ...(pace && timeLeft !== null
-        ? [`${m(PACE_LABEL[pace])} · ${m(msg("{timeLeft}% of the window left", { timeLeft }))}`]
+        ? [`${m(PACE_LABEL[pace])} · ${m(msg`${{ timeLeft }}% of the window left`)}`]
         : []),
       ...(window.resetsAt && resetsAt > now
         ? [
             m(
-              msg("Resets in {duration} · {time}", {
-                duration: formatDuration(resetsAt - now, m),
-                time: formatUpcomingTimestamp(window.resetsAt, format, now, undefined, m),
-              }),
+              msg`Resets in ${{ duration: formatDuration(resetsAt - now, m) }} · ${{ time: formatUpcomingTimestamp(window.resetsAt, format, now, undefined, m) }}`,
             ),
           ]
         : []),
@@ -220,12 +217,7 @@ function limitRow(
   };
 }
 
-function poolRow(
-  m: MFunctionType,
-  window: LimitPoolWindow,
-  now: number,
-  format: TimestampFormat,
-): Row {
+function poolRow(m: M, window: LimitPoolWindow, now: number, format: TimestampFormat): Row {
   const left = window.remainingPercent;
   const accounts = window.members.length;
   const from = poolSources(window);
@@ -246,33 +238,24 @@ function poolRow(
     tone: limitTone(left),
     tick: null,
     value: `${left}%`,
-    ariaValue: m(msg("{left}% left", { left })),
+    ariaValue: m(msg`${{ left }}% left`),
     muted: false,
     opensUsage: true,
     tooltip: [
       accounts > 1
-        ? m(
-            msg("{label}: {left}% left across {accounts} accounts", {
-              label: window.label,
-              left,
-              accounts,
-            }),
-          )
-        : m(msg("{label}: {left}% left", { label: window.label, left })),
+        ? m(msg`${{ label: window.label }}: ${{ left }}% left across ${{ accounts }} accounts`)
+        : m(msg`${{ label: window.label }}: ${{ left }}% left`),
       ...(window.pace ? [m(PACE_LABEL[window.pace])] : []),
       ...(next && reset
         ? [
             accounts > 1
               ? m(
-                  msg("+{percent}% in {duration} · {time}", {
-                    percent: next.restoresPercent,
-                    ...reset,
-                  }),
+                  msg`+${{ percent: next.restoresPercent }}% in ${{ duration: reset.duration }} · ${{ time: reset.time }}`,
                 )
-              : m(msg("Resets in {duration} · {time}", reset)),
+              : m(msg`Resets in ${{ duration: reset.duration }} · ${{ time: reset.time }}`),
           ]
         : []),
-      ...(sources.length > 0 ? [m(msg("From {sources}", { sources: sources.join(", ") }))] : []),
+      ...(sources.length > 0 ? [m(msg`From ${{ sources: sources.join(", ") }}`)] : []),
     ],
   };
 }
@@ -294,26 +277,26 @@ const accessPromptOf = (
 };
 
 /** Limits that need T3 to read the agent's sign-in, which the user has not allowed yet. */
-const accessRow = (h: H, m: MFunctionType, canAnswer: boolean) =>
+const accessRow = (h: H, m: M, canAnswer: boolean) =>
   h.div
     .key("usage-access")
     .class("col-span-3 grid h-6 grid-cols-subgrid items-center px-2.5")
     .children(
       h.span
         .class("text-muted-foreground")
-        .children(m(msg("Limits", { $context: "usage limits row label" }))),
+        .children(m(msg({ context: "usage limits row label" })`Limits`)),
       h.span.class("col-span-2 text-end").children(
         canAnswer
           ? Button(h, {
               size: "micro",
               variant: "outline",
               onPress: UsageSectionMessage.PressedSetUpAccess(),
-            }).children(m(msg("Set up", { $context: "allow reading an agent's usage limits" })))
+            }).children(m(msg({ context: "allow reading an agent's usage limits" })`Set up`))
           : h.span.class("text-muted-foreground").children(m(msg("Unavailable"))),
       ),
     );
 
-function contextRow(m: MFunctionType, locale: string | undefined, usage: ContextWindow): Row {
+function contextRow(m: M, locale: string | undefined, usage: ContextWindow): Row {
   const maxTokens = usage.maxTokens !== null && usage.maxTokens > 0 ? usage.maxTokens : null;
   const used =
     maxTokens !== null && usage.usedPercentage !== null
@@ -327,7 +310,7 @@ function contextRow(m: MFunctionType, locale: string | undefined, usage: Context
   const usedTokens = formatContextWindowTokens(usage.usedTokens);
   return {
     key: "context",
-    label: m(msg("Context", { $context: "context window row label" })),
+    label: m(msg({ context: "context window row label" })`Context`),
     fill: used,
     tone: used === null ? null : used >= 90 ? "error" : used >= 80 ? "warning" : null,
     tick,
@@ -335,30 +318,22 @@ function contextRow(m: MFunctionType, locale: string | undefined, usage: Context
     opensUsage: false,
     value:
       maxTokens !== null ? `${usedTokens} / ${formatContextWindowTokens(maxTokens)}` : usedTokens,
-    ariaValue:
-      used !== null
-        ? m(msg("{used}% used", { used }))
-        : m(msg("{usedTokens} tokens used", { usedTokens })),
+    ariaValue: used !== null ? m(msg`${{ used }}% used`) : m(msg`${{ usedTokens }} tokens used`),
     tooltip: [
       used !== null
-        ? m(msg("Context: {used}% used", { used }))
-        : m(msg("Context: {usedTokens} tokens used", { usedTokens })),
+        ? m(msg`Context: ${{ used }}% used`)
+        : m(msg`Context: ${{ usedTokens }} tokens used`),
       ...(maxTokens !== null
         ? [
             m(
-              msg("{used} of {max} tokens", {
-                used: usage.usedTokens.toLocaleString(locale),
-                max: maxTokens.toLocaleString(locale),
-              }),
+              msg`${{ used: usage.usedTokens.toLocaleString(locale) }} of ${{ max: maxTokens.toLocaleString(locale) }} tokens`,
             ),
           ]
         : []),
       ...(threshold !== null && threshold > 0
         ? [
             m(
-              msg("Compacts automatically at about {tokens} tokens.", {
-                tokens: threshold.toLocaleString(locale),
-              }),
+              msg`Compacts automatically at about ${{ tokens: threshold.toLocaleString(locale) }} tokens.`,
             ),
           ]
         : []),
@@ -507,7 +482,7 @@ export const UsageSection = Html.component({
                 ? [
                     {
                       key: "notice",
-                      label: m(msg("Limits", { $context: "usage limits row label" })),
+                      label: m(msg({ context: "usage limits row label" })`Limits`),
                       fill: null,
                       tone: null,
                       tick: null,

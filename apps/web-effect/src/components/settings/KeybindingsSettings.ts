@@ -1,5 +1,6 @@
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { asText, messagesFor } from "../../i18n/messages.ts";
+import type { M } from "gt-i18n";
 import { Command, Component, Mount, Subscription, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { EditorId, KeybindingCommand, type KeybindingWhenNode } from "@t3tools/contracts";
@@ -11,7 +12,6 @@ import { CircleX, Minus } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { isElectron } from "../../lib/desktop.ts";
-import { messagesFor } from "../../i18n/messages.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import { Icons } from "../Icons.ts";
 import {
@@ -236,18 +236,17 @@ const FocusRecorder = Mount.make("FocusRecorder", { args: {} }, (node: HTMLInput
   Effect.sync(() => node.focus()).pipe(Effect.as(Component.noop)),
 );
 
-const rowsCache = new WeakMap<object, Map<MFunctionType, ReadonlyArray<KeybindingRow>>>();
+const rowsCache = new WeakMap<object, Map<M, ReadonlyArray<KeybindingRow>>>();
 const noServerKey = {};
 
 // Building the rows scans every binding against every other (~2ms for the defaults), and the view
 // and update ask for them on every keystroke, so they're kept per server state and locale.
 function allRows(
   server: CoreServerState | null,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ReadonlyArray<KeybindingRow> {
   const cacheKey = server ?? noServerKey;
-  const byLocale =
-    rowsCache.get(cacheKey) ?? new Map<MFunctionType, ReadonlyArray<KeybindingRow>>();
+  const byLocale = rowsCache.get(cacheKey) ?? new Map<M, ReadonlyArray<KeybindingRow>>();
   rowsCache.set(cacheKey, byLocale);
   const cached = byLocale.get(resolve);
   if (cached) return cached;
@@ -312,7 +311,7 @@ function ShortcutPill(h: H, row: KeybindingRow) {
   );
 }
 
-function KeyRecorder(h: H, m: MFunctionType, label: string, draft: KeybindingDraft) {
+function KeyRecorder(h: H, m: M, label: string, draft: KeybindingDraft) {
   // Keyed so the Save button appearing beside it keeps this element, and its focus.
   const input = h.input
     .key("recorder")
@@ -346,12 +345,12 @@ type WhenNode = KeybindingWhenNode;
 const setWhen = (node: WhenNode | undefined) =>
   KeybindingsSettingsMessage.UpdatedWhenDraft({ value: whenAstToExpression(node) });
 
-function UnknownWhenWarning(h: H, m: MFunctionType, identifiers: ReadonlyArray<string>) {
+function UnknownWhenWarning(h: H, m: M, identifiers: ReadonlyArray<string>) {
   if (identifiers.length === 0) return null;
   const label =
     identifiers.length === 1
-      ? m(msg("Unknown condition: {condition}", { condition: identifiers[0] }))
-      : m(msg("Unknown conditions: {conditions}", { conditions: identifiers.join(", ") }));
+      ? m(msg`Unknown condition: ${{ condition: identifiers[0] }}`)
+      : m(msg`Unknown conditions: ${{ conditions: identifiers.join(", ") }}`);
   return Tooltip.Trigger(h, {
     key: `unknown-${identifiers.join(",")}`,
     label: m(
@@ -395,19 +394,19 @@ const branchLines = (h: H, depth: number) => {
   ];
 };
 
-function AddWhenButtons(h: H, m: MFunctionType, onCondition: Msg, onGroup: Msg, primary = false) {
+function AddWhenButtons(h: H, m: M, onCondition: Msg, onGroup: Msg, primary = false) {
   return [
     Button(h, { variant: primary ? "default" : "outline", size: "compact", onPress: onCondition })
       .key("add-condition")
       .children(
         Icons.plus(h, 14),
-        m(msg("Condition", { $context: "button, adds a when-clause condition" })),
+        m(msg({ context: "button, adds a when-clause condition" })`Condition`),
       ),
     Button(h, { variant: "outline", size: "compact", onPress: onGroup })
       .key("add-group")
       .children(
         Icons.plus(h, 14),
-        m(msg("Group", { $context: "button, adds a group of when-clause conditions" })),
+        m(msg({ context: "button, adds a group of when-clause conditions" })`Group`),
       ),
   ];
 }
@@ -415,7 +414,7 @@ function AddWhenButtons(h: H, m: MFunctionType, onCondition: Msg, onGroup: Msg, 
 /** apps/web's WhenExpressionNodeEditor: a condition, a negated group, or an and/or group. */
 function WhenNodeEditor(
   h: H,
-  m: MFunctionType,
+  m: M,
   node: WhenNode,
   options: {
     readonly path: string;
@@ -442,9 +441,9 @@ function WhenNodeEditor(
           onPressedChange: (next) => onChange(whenCondition(identifier, next)),
         })
           .key("not")
-          .attr("aria-label", m(msg("Negate {condition}", { condition: identifier })))
+          .attr("aria-label", m(msg`Negate ${{ condition: identifier }}`))
           .class("min-w-10")
-          .children(m(msg("Not", { $context: "logical negation toggle" }))),
+          .children(m(msg({ context: "logical negation toggle" })`Not`)),
         h.div.class("flex min-w-0 flex-1 items-center gap-1").children(
           CoreSelect(h, {
             key: `variable-${path}`,
@@ -478,7 +477,7 @@ function WhenNodeEditor(
             .key("not")
             .attr("aria-label", m(msg("Negate group")))
             .class("min-w-10")
-            .children(m(msg("Not", { $context: "logical negation toggle" }))),
+            .children(m(msg({ context: "logical negation toggle" })`Not`)),
           onRemove === undefined
             ? null
             : WhenRemoveButton(h, removeLabel, path, onRemove, "ml-auto"),
@@ -512,9 +511,9 @@ function WhenNodeEditor(
           options: [
             {
               value: "and",
-              label: m(msg("and", { $context: "logical operator in a when clause" })),
+              label: m(msg({ context: "logical operator in a when clause" })`and`),
             },
-            { value: "or", label: m(msg("or", { $context: "logical operator in a when clause" })) },
+            { value: "or", label: m(msg({ context: "logical operator in a when clause" })`or`) },
           ],
           onChange: (next) => (next === operator ? undefined : onChange(rebuild(children, next))),
           width: "w-24",
@@ -549,7 +548,7 @@ function WhenNodeEditor(
 }
 
 /** apps/web's WhenExpressionBuilder: the expression field over its visual editor. */
-function WhenEditor(h: H, m: MFunctionType, label: string, draft: KeybindingDraft) {
+function WhenEditor(h: H, m: M, label: string, draft: KeybindingDraft) {
   const parsed = parseWhenDraft(draft.whenDraft);
   const error = parsed === null ? whenExpressionError(draft.whenDraft) : null;
   const unknown = parsed === null ? [] : unknownWhenVariables(draft.whenDraft);
@@ -571,7 +570,7 @@ function WhenEditor(h: H, m: MFunctionType, label: string, draft: KeybindingDraf
       .children(
         h.div
           .class("min-w-0 text-sm font-medium text-foreground")
-          .children(m(msg("When", { $context: "heading for keybinding conditions" }))),
+          .children(m(msg({ context: "heading for keybinding conditions" })`When`)),
         h.div
           .class("flex shrink-0 items-center gap-2")
           .children(...AddWhenButtons(h, m, addCondition, addGroup)),
@@ -630,22 +629,16 @@ function WhenEditor(h: H, m: MFunctionType, label: string, draft: KeybindingDraf
   );
 }
 
-function ConflictWarning(h: H, m: MFunctionType, labels: ReadonlyArray<string>) {
+function ConflictWarning(h: H, m: M, labels: ReadonlyArray<string>) {
   if (labels.length === 0) return null;
   const description =
     labels.length === 1
-      ? m(msg("Conflicts with {command}.", { command: labels[0] }))
+      ? m(msg`Conflicts with ${{ command: labels[0] }}.`)
       : labels.length > 3
-        ? m(
-            msg("Conflicts with {commands}, and more.", {
-              commands: labels.slice(0, 3).join(", "),
-            }),
-          )
-        : m(msg("Conflicts with {commands}.", { commands: labels.join(", ") }));
+        ? m(msg`Conflicts with ${{ commands: labels.slice(0, 3).join(", ") }}, and more.`)
+        : m(msg`Conflicts with ${{ commands: labels.join(", ") }}.`);
   const message = m(
-    msg("{description} The most recent matching binding wins when both conditions can apply.", {
-      description,
-    }),
+    msg`${{ description }} The most recent matching binding wins when both conditions can apply.`,
   );
   return h.span
     .attr("role", "img")
@@ -658,7 +651,7 @@ function ConflictWarning(h: H, m: MFunctionType, labels: ReadonlyArray<string>) 
 /** The when clause as a button that opens its editor; the draft's `editingWhen` opens it. */
 function WhenControl(
   h: H,
-  m: MFunctionType,
+  m: M,
   options: {
     readonly rowId: string;
     readonly text: string;
@@ -696,7 +689,7 @@ function WhenControl(
   });
 }
 
-function RowMenu(h: H, m: MFunctionType, row: KeybindingRow, open: boolean, saving: boolean) {
+function RowMenu(h: H, m: M, row: KeybindingRow, open: boolean, saving: boolean) {
   const canReset = row.source === "Custom" && row.defaultKey !== null;
   const canUnassign = row.source === "Default" && !row.isUnassigned;
   const canRemove = row.source !== "Default" && !row.isUnassigned;
@@ -706,14 +699,12 @@ function RowMenu(h: H, m: MFunctionType, row: KeybindingRow, open: boolean, savi
       ? [
           {
             value: "unassign",
-            label: m(
-              msg("Unassign", { $context: "verb, removes the key from a keyboard shortcut" }),
-            ),
+            label: m(msg({ context: "verb, removes the key from a keyboard shortcut" })`Unassign`),
           },
         ]
       : []),
     ...(canRemove
-      ? [{ value: "remove", label: m(msg("Remove", { $context: "verb, removes a keybinding" })) }]
+      ? [{ value: "remove", label: m(msg({ context: "verb, removes a keybinding" })`Remove`) }]
       : []),
   ];
   if (items.length === 0) return null;
@@ -741,10 +732,10 @@ function RowMenu(h: H, m: MFunctionType, row: KeybindingRow, open: boolean, savi
           disabled: saving,
           element: menu.trigger({ element: h.button }),
         })
-          .attr("aria-label", m(msg("Actions for {command}", { command: label })))
+          .attr("aria-label", m(msg`Actions for ${{ command: label }}`))
           .children(CoreIcon(h, "ellipsis", 14)),
         Menu.Popup(h, menu)
-          .attr("aria-label", m(msg("Actions for {command}", { command: label })))
+          .attr("aria-label", m(msg`Actions for ${{ command: label }}`))
           .children(
             items.map((item) =>
               Menu.Item(h, menu, {
@@ -761,7 +752,7 @@ function RowMenu(h: H, m: MFunctionType, row: KeybindingRow, open: boolean, savi
 
 function KeybindingRowView(
   h: H,
-  m: MFunctionType,
+  m: M,
   model: KeybindingsSettingsModel,
   rows: ReadonlyArray<KeybindingRow>,
   row: KeybindingRow,
@@ -799,8 +790,8 @@ function KeybindingRowView(
             ? null
             : Badge(h).children(
                 row.source === "Custom"
-                  ? m(msg("Custom", { $context: "keybinding source badge" }))
-                  : m(msg("Project", { $context: "keybinding source badge" })),
+                  ? m(msg({ context: "keybinding source badge" })`Custom`)
+                  : m(msg({ context: "keybinding source badge" })`Project`),
               ),
         description:
           row.isUnassigned && !dirty && !draft?.editingWhen
@@ -813,8 +804,8 @@ function KeybindingRowView(
                   WhenControl(h, m, {
                     rowId: row.id,
                     text: whenText,
-                    editLabel: m(msg("Edit when clause for {command}", { command: label })),
-                    expressionLabel: m(msg("When expression for {command}", { command: label })),
+                    editLabel: m(msg`Edit when clause for ${{ command: label }}`),
+                    expressionLabel: m(msg`When expression for ${{ command: label }}`),
                     draft,
                     triggerClass: "max-w-72",
                   }),
@@ -834,7 +825,7 @@ function KeybindingRowView(
                 onPress: KeybindingsSettingsMessage.PressedSave(),
               })
                 .key("save")
-                .children(model.saving ? m(msg("Saving")) : m(msg("Save", { $context: "verb" })))
+                .children(model.saving ? m(msg("Saving")) : m(msg({ context: "verb" })`Save`))
             : null,
           showPill
             ? Button(h, {
@@ -845,43 +836,31 @@ function KeybindingRowView(
                 .attr(
                   "aria-label",
                   m(
-                    msg("Edit shortcut for {command}: {shortcut}", {
-                      command: label,
+                    msg`Edit shortcut for ${{ command: label }}: ${{
                       shortcut: row.isUnassigned
-                        ? m(
-                            msg("Unassigned", {
-                              $context: "keyboard shortcut with no key assigned",
-                            }),
-                          )
+                        ? m(msg({ context: "keyboard shortcut with no key assigned" })`Unassigned`)
                         : formatShortcutLabel(row.binding.shortcut, currentPlatform()),
-                    }),
+                    }}`,
                   ),
                 )
                 .class("-mr-1.5 px-1.5")
                 .children(
                   row.isUnassigned
-                    ? h.span.class("text-sm text-muted-foreground").children(
-                        m(
-                          msg("Unassigned", {
-                            $context: "keyboard shortcut with no key assigned",
-                          }),
-                        ),
-                      )
+                    ? h.span
+                        .class("text-sm text-muted-foreground")
+                        .children(
+                          m(msg({ context: "keyboard shortcut with no key assigned" })`Unassigned`),
+                        )
                     : ShortcutPill(h, row),
                 )
-            : KeyRecorder(h, m, m(msg("Keybinding for {command}", { command: label })), draft),
+            : KeyRecorder(h, m, m(msg`Keybinding for ${{ command: label }}`), draft),
         ),
       }),
     );
 }
 
 /** apps/web's NewKeybindingCommandSelect: a searchable command list with each one's shortcuts. */
-function CommandPicker(
-  h: H,
-  m: MFunctionType,
-  model: KeybindingsSettingsModel,
-  draft: KeybindingDraft,
-) {
+function CommandPicker(h: H, m: M, model: KeybindingsSettingsModel, draft: KeybindingDraft) {
   const keybindings = mergeWithDefaultKeybindings(model.server?.keybindings ?? []);
   const shortcuts = keybindingCommandShortcuts(keybindings, currentPlatform());
   const query = model.commandQuery.trim().toLowerCase();
@@ -892,7 +871,7 @@ function CommandPicker(
         query === "" || `${command.value} ${command.label}`.toLowerCase().includes(query),
     );
   const commandText = m(msg("Command"));
-  const search = m(msg("Search", { $context: "search field placeholder" }));
+  const search = m(msg({ context: "search field placeholder" })`Search`);
   return Menu.Root(h, {
     key: "new-command",
     props: {
@@ -995,7 +974,7 @@ function CommandPicker(
 
 function NewKeybindingRow(
   h: H,
-  m: MFunctionType,
+  m: M,
   model: KeybindingsSettingsModel,
   rows: ReadonlyArray<KeybindingRow>,
   draft: KeybindingDraft,
@@ -1022,18 +1001,18 @@ function NewKeybindingRow(
         description: h.span.class("flex h-6 items-center gap-1.5").children(
           h.span
             .class("text-xs leading-none text-muted-foreground/70")
-            .children(m(msg("When", { $context: "heading for keybinding conditions" }))),
+            .children(m(msg({ context: "heading for keybinding conditions" })`When`)),
           WhenControl(h, m, {
             rowId: NEW_ROW_ID,
             text: draft.whenDraft,
             editLabel:
               label === null
                 ? m(msg("Edit when clause for new keybinding"))
-                : m(msg("Edit when clause for {command}", { command: label })),
+                : m(msg`Edit when clause for ${{ command: label }}`),
             expressionLabel:
               label === null
                 ? m(msg("When expression for new keybinding"))
-                : m(msg("When expression for {command}", { command: label })),
+                : m(msg`When expression for ${{ command: label }}`),
             draft,
           }),
         ),
@@ -1045,14 +1024,14 @@ function NewKeybindingRow(
             m,
             label === null
               ? m(msg("Keybinding for new keybinding"))
-              : m(msg("Keybinding for {command}", { command: label })),
+              : m(msg`Keybinding for ${{ command: label }}`),
             draft,
           ),
           Button(h, {
             size: "sm",
             disabled: model.saving || !canSave,
             onPress: KeybindingsSettingsMessage.PressedSave(),
-          }).children(model.saving ? m(msg("Saving")) : m(msg("Save", { $context: "verb" }))),
+          }).children(model.saving ? m(msg("Saving")) : m(msg({ context: "verb" })`Save`)),
           Tooltip.Trigger(h, {
             key: "cancel-new-keybinding",
             label: m(msg("Cancel")),
@@ -1243,7 +1222,7 @@ export const KeybindingsSettings = Html.component({
         );
       },
       FailedOpenFile: ($, { message }) =>
-        $.evolve({ error: msg("Unable to open keybindings file. {message}", { message }) }),
+        $.evolve({ error: asText(msg`Unable to open keybindings file. ${{ message }}`) }),
     },
     subscriptions: () => [
       Subscription.make(

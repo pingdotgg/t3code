@@ -1,7 +1,7 @@
 import { Command, Component, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -97,10 +97,7 @@ class ReloadApp extends Command.Service<ReloadApp>()("auth/ReloadApp", {
   );
 }
 
-function describeAuthGate(
-  bootstrapMethods: ReadonlyArray<string>,
-  resolve: MFunctionType = mFallback,
-): string {
+function describeAuthGate(bootstrapMethods: ReadonlyArray<string>, resolve: M = mFallback): string {
   return bootstrapMethods.includes("desktop-bootstrap")
     ? resolve(
         msg("This environment expects a trusted pairing credential before the app can connect."),
@@ -110,7 +107,7 @@ function describeAuthGate(
 
 function describeSupportedMethods(
   bootstrapMethods: ReadonlyArray<string>,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   if (
     bootstrapMethods.includes("desktop-bootstrap") &&

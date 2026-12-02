@@ -14,7 +14,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 // apps/web's AssistantCitationEmbed: a quoted response as a card that goes to its source.
 
@@ -60,9 +60,9 @@ export const citationFromHash = (hash: string): AssistantCitation | null => {
   return Result.isSuccess(decoded) ? parseAssistantCitationHref(decoded.success) : null;
 };
 
-export const citationCardLabel = (citation: AssistantCitation, resolve: MFunctionType) => {
+export const citationCardLabel = (citation: AssistantCitation, resolve: M) => {
   const { comment: _comment, ...quoted } = citation;
-  return resolve(msg("Go to quoted response: {label}", { label: assistantCitationLabel(quoted) }));
+  return resolve(msg`Go to quoted response: ${{ label: assistantCitationLabel(quoted) }}`);
 };
 
 /** The card's preview: the whole response flat, or the quote marked between its context. */
@@ -154,7 +154,7 @@ const hasContent = (node: Node | null, step: (node: Node) => Node | null) => {
 export function replaceWithCitationCard(
   anchor: HTMLAnchorElement,
   citation: AssistantCitation,
-  resolve: MFunctionType,
+  resolve: M,
 ) {
   const leading = !hasContent(anchor.previousSibling, (node) => node.previousSibling);
   const trailing = !hasContent(anchor.nextSibling, (node) => node.nextSibling);

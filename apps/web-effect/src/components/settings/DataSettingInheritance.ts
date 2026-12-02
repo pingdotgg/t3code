@@ -11,8 +11,9 @@ import {
 import * as Equal from "effect/Equal";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part } from "gt-i18n";
+import type { Marked } from "@t3tools/client-runtime/errors";
+import type { M as Messages } from "gt-i18n";
 import { Check, Layers } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
@@ -83,15 +84,15 @@ const WRITING_STYLE_LABELS: Record<string, string> = {
   custom: msg("Custom instructions"),
 };
 
-const BACKGROUND_ACTIVITY_PROFILE_LABELS: Record<string, string> = {
+const BACKGROUND_ACTIVITY_PROFILE_LABELS: Record<string, Marked> = {
   balanced: msg("Balanced"),
   performance: msg("Performance"),
   "battery-saver": msg("Battery saver"),
-  custom: msg("Advanced", { $context: "background activity power profile" }),
+  custom: msg({ context: "background activity power profile" })`Advanced`,
 };
 
 /** apps/web's formatValue: a setting's value in a few words. */
-function formatValue(key: string, value: unknown, m: MFunctionType): string {
+function formatValue(key: string, value: unknown, m: Messages): string {
   if (value === null || value === undefined) {
     return key === "pullRequestMergeMethod"
       ? m(msg("Last selected"))
@@ -109,12 +110,14 @@ function formatValue(key: string, value: unknown, m: MFunctionType): string {
   }
   if (typeof value === "boolean") {
     return value
-      ? m(msg("On", { $context: "setting value" }))
-      : m(msg("Off", { $context: "setting value" }));
+      ? m(msg({ context: "setting value" })`On`)
+      : m(msg({ context: "setting value" })`Off`);
   }
   if (typeof value === "number") {
     return key === "sidebarAutoSettleAfterDays"
-      ? m(msg("{count, plural, one {{count} day} other {{count} days}}", { count: value }))
+      ? m(
+          msg`${plural({ count: value }, { one: part`${{ count: value }} day`, other: part`${{ count: value }} days` })}`,
+        )
       : String(value);
   }
   if (typeof value === "string") {
@@ -130,7 +133,7 @@ function formatValue(key: string, value: unknown, m: MFunctionType): string {
   }
   if (Array.isArray(value)) {
     return m(
-      msg("{count, plural, one {{count} item} other {{count} items}}", { count: value.length }),
+      msg`${plural({ count: value.length }, { one: part`${{ count: value.length }} item`, other: part`${{ count: value.length }} items` })}`,
     );
   }
   if (typeof value === "object") {
@@ -142,15 +145,15 @@ function formatValue(key: string, value: unknown, m: MFunctionType): string {
     if ("mode" in value && typeof value.mode === "string") {
       if (key === "worktreeCleanup") {
         return value.mode === "off"
-          ? m(msg("Off", { $context: "setting value" }))
-          : m(msg("Custom", { $context: "setting value" }));
+          ? m(msg({ context: "setting value" })`Off`)
+          : m(msg({ context: "setting value" })`Custom`);
       }
       const style =
         key === "sourceControlWritingStyle" ? WRITING_STYLE_LABELS[value.mode] : undefined;
       return style !== undefined ? m(style) : value.mode;
     }
   }
-  return m(msg("Custom", { $context: "setting value" }));
+  return m(msg({ context: "setting value" })`Custom`);
 }
 
 const overrideOf = (
@@ -178,7 +181,7 @@ export function settingInheritance<K extends SettingKey>(input: {
   readonly projectLabel: (projectId: ProjectId) => string | null;
   /** The checkouts in scope disagree, as apps/web's `scopedSettingsAreMixed`. */
   readonly mixed?: boolean;
-  readonly m: MFunctionType;
+  readonly m: Messages;
 }): SettingInheritanceProps {
   const { key, settings, members, m } = input;
   const scoped = PROJECT_SCOPED.has(key);
@@ -209,7 +212,7 @@ export function settingInheritance<K extends SettingKey>(input: {
   });
   layers.push({
     key: "built-in",
-    label: m(msg("Default", { $context: "built-in default value" })),
+    label: m(msg({ context: "built-in default value" })`Default`),
     value: formatValue(key, builtIn, m),
     effective: !override.set && !environmentSet,
     set: true,
@@ -234,9 +237,7 @@ export function settingInheritance<K extends SettingKey>(input: {
       : projectScope && scoped
         ? {
             state: "inherited" as const,
-            summary: m(
-              msg("Inherited from {environment}", { environment: input.environmentLabel }),
-            ),
+            summary: m(msg`Inherited from ${{ environment: input.environmentLabel }}`),
           }
         : environmentSet
           ? { state: "environment" as const, summary: m(msg("Set on the environment")) }
@@ -247,10 +248,7 @@ export function settingInheritance<K extends SettingKey>(input: {
     summary:
       count > 0
         ? m(
-            msg(
-              "{summary} · {count, plural, one {{count} project override} other {{count} project overrides}}",
-              { summary, count },
-            ),
+            msg`${{ summary }} · ${plural({ count }, { one: part`${{ count }} project override`, other: part`${{ count }} project overrides` })}`,
           )
         : summary,
     environmentLabel: input.environmentLabel,
@@ -301,11 +299,7 @@ export const SettingInheritance = Html.component({
               })
                 .attr(
                   "aria-label",
-                  m(
-                    msg("{overrideSummary}. Show where this value comes from", {
-                      overrideSummary: h.props.summary,
-                    }),
-                  ),
+                  m(msg`${{ overrideSummary: h.props.summary }}. Show where this value comes from`),
                 )
                 .children(
                   LucideIcon(h, Layers, { size: 12 }).attr(
@@ -410,7 +404,7 @@ export const SettingInheritance = Html.component({
 /** The layers icon for `key` on a data settings page, beside the row's title. */
 export const InheritanceBadge = <M, K extends SettingKey>(
   h: Html.H<M>,
-  m: MFunctionType,
+  m: Messages,
   props: SettingsSectionProps,
   settings: InheritanceSettings<K> | null | undefined,
   key: K,

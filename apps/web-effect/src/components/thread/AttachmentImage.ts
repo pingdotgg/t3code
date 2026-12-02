@@ -74,7 +74,7 @@ export const AttachmentImage = Html.component({
             .attr("rel", "noopener noreferrer")
             .attr(
               "aria-label",
-              messagesFor(h.reads.i18n?.locale)(msg("Preview {label}", { label: h.props.name })),
+              messagesFor(h.reads.i18n?.locale)(msg`Preview ${{ label: h.props.name }}`),
             )
             .class("block overflow-hidden rounded-lg border border-border")
             .children(

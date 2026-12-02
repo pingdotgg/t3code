@@ -9,8 +9,10 @@ import {
   type PullRequestReviewVerdict,
 } from "@t3tools/contracts";
 
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part, select } from "gt-i18n";
+import { asText } from "../../i18n/messages.ts";
+import type { Marked } from "@t3tools/client-runtime/errors";
+import type { M } from "gt-i18n";
 
 import {
   ArrowDownUp,
@@ -66,9 +68,9 @@ import {
 import type { PullRequestLoaded } from "./pullRequestWrites.ts";
 import { formatRelativeTimeLabel } from "../../lib/time.ts";
 
-const VERDICT_LABEL: Record<PullRequestReviewVerdict, string> = {
-  comment: msg("Comment", { $context: "review verdict" }),
-  approve: msg("Approve", { $context: "review verdict" }),
+const VERDICT_LABEL: Record<PullRequestReviewVerdict, Marked> = {
+  comment: msg({ context: "review verdict" })`Comment`,
+  approve: msg({ context: "review verdict" })`Approve`,
   "request-changes": msg("Request changes"),
 };
 
@@ -79,15 +81,15 @@ function isBot(comment: { readonly author: PullRequestComment["author"] }): bool
 export function reviewStateLabel(state: string | null): string | null {
   switch (state?.toUpperCase()) {
     case "APPROVED":
-      return msg("Approved", { $context: "review outcome" });
+      return asText(msg({ context: "review outcome" })`Approved`);
     case "CHANGES_REQUESTED":
       return msg("Changes requested");
     case "COMMENTED":
-      return msg("Commented", { $context: "review state" });
+      return asText(msg({ context: "review state" })`Commented`);
     case "DISMISSED":
       return msg("Review dismissed");
     case "PENDING":
-      return msg("Pending", { $context: "review state" });
+      return asText(msg({ context: "review state" })`Pending`);
     default:
       return null;
   }
@@ -124,7 +126,7 @@ function CommentCard(
   loaded: PullRequestLoaded,
   comment: PullRequestComment,
   theme: "dark" | "light",
-  m: MFunctionType,
+  m: M,
 ) {
   const { detail } = loaded;
   const editing = model.editingCommentId === comment.id;
@@ -148,15 +150,15 @@ function CommentCard(
               : null,
           ),
         h.span.class("flex shrink-0 items-center gap-1").children(
-          h.span.class(`font-mono ${MUTED}`).children(
-            comment.editedAt
-              ? m(
-                  msg("{time} (edited)", {
-                    time: formatRelativeTimeLabel(comment.createdAt, Date.now(), m),
-                  }),
-                )
-              : formatRelativeTimeLabel(comment.createdAt, Date.now(), m),
-          ),
+          h.span
+            .class(`font-mono ${MUTED}`)
+            .children(
+              comment.editedAt
+                ? m(
+                    msg`${{ time: formatRelativeTimeLabel(comment.createdAt, Date.now(), m) }} (edited)`,
+                  )
+                : formatRelativeTimeLabel(comment.createdAt, Date.now(), m),
+            ),
           editable && !editing && editableKind
             ? Button(h, {
                 variant: "ghost-muted",
@@ -208,7 +210,7 @@ function CommentCard(
           : h.p.class(`text-[11px] ${MUTED}`).children(m(msg("No summary."))),
       ReactionBar(h, {
         reactions: comment.reactions,
-        subject: m(msg("{login}'s comment", { login: comment.author?.login ?? "ghost" })),
+        subject: m(msg`${{ login: comment.author?.login ?? "ghost" }}'s comment`),
         m,
         canReact: canReactPullRequestComment(detail, comment),
         pickerOpen: model.reactionPickerFor === comment.id,
@@ -225,7 +227,7 @@ function ThreadCard(
   loaded: PullRequestLoaded,
   thread: PullRequestConversationThread,
   theme: "dark" | "light",
-  m: MFunctionType,
+  m: M,
 ) {
   const { detail } = loaded;
   const replying = model.replyThreadId === thread.id;
@@ -309,19 +311,14 @@ function ThreadCard(
                   ? m(msg("Loading replies…"))
                   : hidden > 0
                     ? m(
-                        msg(
-                          "{count, plural, one {Show {count} more reply} other {Show {count} more replies}}",
-                          {
-                            count: hidden,
-                          },
-                        ),
+                        msg`${plural({ count: hidden }, { one: part`Show ${{ count: hidden }} more reply`, other: part`Show ${{ count: hidden }} more replies` })}`,
                       )
                     : m(msg("Show more replies")),
               )
           : hidden > 0
             ? h.p
                 .class(`text-[11px] ${MUTED}`)
-                .children(m(msg("{count} more on the host", { count: hidden })))
+                .children(m(msg`${{ count: hidden }} more on the host`))
             : null,
         extra?.error ? h.p.class("text-[11px] text-destructive").children(extra.error) : null,
       ),
@@ -364,7 +361,7 @@ function PickerPopover(
   h: DetailH,
   model: PullRequestDetailPanelModel,
   kind: "labels" | "reviewers",
-  m: MFunctionType,
+  m: M,
 ) {
   const query = model.pickerQuery.trim().toLowerCase();
   const loaded = kind === "labels" ? model.labelCandidates : model.reviewerCandidates;
@@ -402,7 +399,7 @@ function PickerPopover(
                       ? h.span.class("text-muted-foreground").children(` · ${entry.description}`)
                       : null,
                   ),
-                check(entry.isApplied, m(msg("Applied", { $context: "label is applied" }))),
+                check(entry.isApplied, m(msg({ context: "label is applied" })`Applied`)),
               ),
           )
       : (model.reviewerCandidates ?? [])
@@ -494,10 +491,10 @@ function PickerPopover(
 
 const REVIEW_OUTCOME = {
   approved: {
-    label: msg("Approved", { $context: "review outcome" }),
-    staleLabel: msg("Approved earlier changes", {
-      $context: "tooltip: this approval was given before the latest commits were pushed",
-    }),
+    label: msg({ context: "review outcome" })`Approved`,
+    staleLabel: msg({
+      context: "tooltip: this approval was given before the latest commits were pushed",
+    })`Approved earlier changes`,
     icon: CircleCheck,
     ring: "ring-2 ring-emerald-500 dark:ring-emerald-400",
     staleRing:
@@ -506,10 +503,10 @@ const REVIEW_OUTCOME = {
   },
   "changes-requested": {
     label: msg("Changes requested"),
-    staleLabel: msg("Changes requested earlier changes", {
-      $context:
+    staleLabel: msg({
+      context:
         "tooltip: the reviewer requested changes on an older version, before the latest commits",
-    }),
+    })`Changes requested earlier changes`,
     icon: CircleX,
     ring: "ring-2 ring-destructive",
     staleRing: "ring-2 ring-[color-mix(in_srgb,var(--destructive)_35%,var(--background))]",
@@ -575,7 +572,7 @@ export function SummaryTab(
   model: PullRequestDetailPanelModel,
   loaded: PullRequestLoaded,
   theme: "dark" | "light",
-  m: MFunctionType,
+  m: M,
 ) {
   const { detail, activity, activityError, linkedThreads } = loaded;
   const threads = activity ? pullRequestConversationThreads(activity) : [];
@@ -663,7 +660,7 @@ export function SummaryTab(
             reviewers.length === 0
               ? h.span
                   .class("text-muted-foreground")
-                  .children(m(msg("None", { $context: "no reviewers" })))
+                  .children(m(msg({ context: "no reviewers" })`None`))
               : h.span.class("flex items-center -space-x-1").children(
                   reviewers.map((entry) => {
                     const login = entry.actor?.login ?? "ghost";
@@ -708,7 +705,7 @@ export function SummaryTab(
                   detail.labels.length === 0
                     ? h.span
                         .class("text-muted-foreground")
-                        .children(m(msg("None", { $context: "no labels" })))
+                        .children(m(msg({ context: "no labels" })`None`))
                     : detail.labels.map((label) =>
                         LabelChip(h, label, { size: "default", className: "max-w-48" }).key(
                           label.name,
@@ -744,10 +741,7 @@ export function SummaryTab(
                 .attr(
                   "aria-label",
                   m(
-                    msg(
-                      "{term, select, mr {Merge request} cr {Change request} other {Pull request}} description",
-                      { term: "pr" },
-                    ),
+                    msg`${select({ term: "pr" }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} description`,
                   ),
                 )
                 .class("font-mono text-xs")
@@ -804,7 +798,7 @@ export function SummaryTab(
     ),
     section(
       "checks",
-      m(msg("Checks", { $context: "CI checks section" })),
+      m(msg({ context: "CI checks section" })`Checks`),
       [],
       [
         detail.checks.length === 0
@@ -820,7 +814,7 @@ export function SummaryTab(
                 props: { disabled: !check.url },
                 ...(check.url ? { onPress: Msg.PressedOpenExternal({ url: check.url }) } : {}),
               })
-                .attr("aria-label", m(msg("Details for {check}", { check: check.name })))
+                .attr("aria-label", m(msg`Details for ${{ check: check.name }}`))
                 .class(
                   "flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-2 text-left text-xs leading-5",
                   check.url ? "cursor-pointer" : "cursor-default",
@@ -839,7 +833,7 @@ export function SummaryTab(
     ),
     section(
       "comments",
-      m(msg("Comments ({count})", { count: activity?.commentCount ?? 0 })),
+      m(msg`Comments (${{ count: activity?.commentCount ?? 0 }})`),
       [
         h.div.class("flex shrink-0 items-center gap-1").children(
           Menu.Root(h, {
@@ -879,15 +873,13 @@ export function SummaryTab(
                     LucideIcon(h, ListFilter, { size: 12 }),
                     hiddenCount > 0
                       ? m(
-                          msg("{count, plural, one {{count} hidden} other {{count} hidden}}", {
-                            count: hiddenCount,
-                          }),
+                          msg`${plural({ count: hiddenCount }, { one: part`${{ count: hiddenCount }} hidden`, other: part`${{ count: hiddenCount }} hidden` })}`,
                         )
-                      : m(msg("Filter", { $context: "noun, filter menu" })),
+                      : m(msg({ context: "noun, filter menu" })`Filter`),
                   ),
                 Menu.Popup(h, menu).children(
                   Menu.GroupLabel(h, menu, { group: "show" }).children(
-                    m(msg("Show", { $context: "which comments to show" })),
+                    m(msg({ context: "which comments to show" })`Show`),
                   ),
                   Menu.CheckboxItem(h, menu, {
                     value: "bots",
@@ -922,7 +914,7 @@ export function SummaryTab(
       [
         activityError
           ? Alert(h, { variant: "error", size: "sm" }).children(
-              m(msg("Comments unavailable. {detail}", { detail: activityError })),
+              m(msg`Comments unavailable. ${{ detail: activityError }}`),
             )
           : null,
         activity && orderedComments.length === 0 && visibleThreads.length === 0
@@ -934,10 +926,7 @@ export function SummaryTab(
                   : hiddenCount === 1
                     ? m(msg("The only comment is hidden by the filter."))
                     : m(
-                        msg(
-                          "{count, plural, one {All {count} comments are hidden by the filter.} other {All {count} comments are hidden by the filter.}}",
-                          { count: hiddenCount },
-                        ),
+                        msg`${plural({ count: hiddenCount }, { one: part`All ${{ count: hiddenCount }} comments are hidden by the filter.`, other: part`All ${{ count: hiddenCount }} comments are hidden by the filter.` })}`,
                       ),
               )
           : h.div.class("space-y-3").children(
@@ -959,7 +948,7 @@ export function TimelineTab(
   model: PullRequestDetailPanelModel,
   loaded: PullRequestLoaded,
   theme: "dark" | "light",
-  m: MFunctionType,
+  m: M,
 ) {
   const { activity, activityError } = loaded;
   // apps/web's timeline shows a review conversation as one entry with its anchor and Resolve,
@@ -1020,7 +1009,7 @@ export function TimelineTab(
                   })
                     .attr(
                       "aria-label",
-                      m(msg("Copy commit {sha}", { sha: entry.commit.oid.slice(0, 7) })),
+                      m(msg`Copy commit ${{ sha: entry.commit.oid.slice(0, 7) }}`),
                     )
                     .class("font-mono")
                     .children(entry.commit.oid.slice(0, 7)),
@@ -1041,7 +1030,7 @@ export function Composer(
   h: DetailH,
   model: PullRequestDetailPanelModel,
   loaded: PullRequestLoaded,
-  m: MFunctionType,
+  m: M,
 ) {
   const { detail } = loaded;
   const actions = allowedActions(detail);
@@ -1062,7 +1051,7 @@ export function Composer(
     model.reviewVerdict === "request-changes" ||
     (model.reviewVerdict === "comment" && model.pendingComments.length === 0);
 
-  const term = { term: "pr" } as const;
+  const term: { readonly term: string } = { term: "pr" };
   const form = h.div.class("flex flex-col").children(
     h.div.class("mb-3 flex items-center justify-between gap-2").children(
       canReview
@@ -1072,12 +1061,12 @@ export function Composer(
               label: m(msg("Composer mode")),
               value: mode,
               options: [
-                { value: "comment", label: m(msg("Comment", { $context: "noun, composer mode" })) },
+                { value: "comment", label: m(msg({ context: "noun, composer mode" })`Comment`) },
                 {
                   value: "review",
                   label:
                     model.pendingComments.length > 0
-                      ? m(msg("Review ({count})", { count: model.pendingComments.length }))
+                      ? m(msg`Review (${{ count: model.pendingComments.length }})`)
                       : m(msg("Review")),
                 },
               ],
@@ -1088,10 +1077,7 @@ export function Composer(
             .class("text-sm font-semibold")
             .children(
               m(
-                msg(
-                  "Comment on {term, select, mr {merge request} cr {change request} other {pull request}}",
-                  term,
-                ),
+                msg`Comment on ${select({ term: term.term }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
               ),
             ),
       h.div.class("flex items-center gap-1").children(
@@ -1122,10 +1108,7 @@ export function Composer(
                   size: "icon-micro",
                   onPress: Msg.RemovedPendingComment({ id: comment.id }),
                 })
-                  .attr(
-                    "aria-label",
-                    m(msg("Remove pending comment on {line}", { line: comment.label })),
-                  )
+                  .attr("aria-label", m(msg`Remove pending comment on ${{ line: comment.label }}`))
                   .children(Icons.x(h, 10)),
               ),
           ),
@@ -1233,23 +1216,14 @@ export function Composer(
   const label =
     model.pendingComments.length > 0
       ? m(
-          msg(
-            "{count, plural, one {Review {term, select, mr {merge request} cr {change request} other {pull request}}, {count} comment pending} other {Review {term, select, mr {merge request} cr {change request} other {pull request}}, {count} comments pending}}",
-            { count: model.pendingComments.length, term: "pr" },
-          ),
+          msg`${plural({ count: model.pendingComments.length }, { one: part`Review ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })}, ${{ count: model.pendingComments.length }} comment pending`, other: part`Review ${select({ term: "pr" }, { mr: "merge request", cr: "change request", other: "pull request" })}, ${{ count: model.pendingComments.length }} comments pending` })}`,
         )
       : mode === "review" || !canComment
         ? m(
-            msg(
-              "Review {term, select, mr {merge request} cr {change request} other {pull request}}",
-              term,
-            ),
+            msg`Review ${select({ term: term.term }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
           )
         : m(
-            msg(
-              "Comment on {term, select, mr {merge request} cr {change request} other {pull request}}",
-              term,
-            ),
+            msg`Comment on ${select({ term: term.term }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
           );
   return Popover.Root(h, {
     key: "composer",

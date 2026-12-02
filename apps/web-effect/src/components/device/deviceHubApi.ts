@@ -10,7 +10,7 @@ import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 export interface DeviceAxElement {
   readonly id: string;
@@ -268,7 +268,7 @@ const parseFold = (payload: unknown): AndroidFoldState | null => {
 export const androidFold = (
   access: DeviceHubAccess,
   deviceId: string,
-  resolve: MFunctionType,
+  resolve: M,
   posture?: AndroidFoldPosture,
 ) =>
   fetchJson(
@@ -288,9 +288,7 @@ export const androidFold = (
       if (!ok) {
         const error = isRecord(payload) ? payload.error : null;
         return Effect.fail(
-          typeof error === "string"
-            ? error
-            : resolve(msg("Fold command failed ({status}).", { status })),
+          typeof error === "string" ? error : resolve(msg`Fold command failed (${{ status }}).`),
         );
       }
       const fold = parseFold(payload);

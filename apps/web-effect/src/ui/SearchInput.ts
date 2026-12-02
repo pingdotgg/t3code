@@ -1,6 +1,6 @@
 import type { Html } from "@effect/ui/html";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 
 import { Icons } from "../components/Icons.ts";
 import type { InputSize } from "./Input.ts";
@@ -30,7 +30,7 @@ export const SearchInput = <M>(
     readonly onEnter?: M | undefined;
     readonly autoFocus?: boolean | undefined;
     /** Resolves this primitive's own copy; pass `messagesFor(h.reads.i18n.locale)`. */
-    readonly resolve?: MFunctionType | undefined;
+    readonly resolve?: Messages | undefined;
   },
 ) => {
   const resolve = options.resolve ?? mFallback;
@@ -73,10 +73,7 @@ export const SearchInput = <M>(
       options.onClear !== undefined && options.value.length > 0
         ? InputGroup.Addon(h, { align: "end" }).children(
             InputGroup.Button(h, { onPress: options.onClear })
-              .attr(
-                "aria-label",
-                resolve(msg("Clear {label}", { label: options.label.toLowerCase() })),
-              )
+              .attr("aria-label", resolve(msg`Clear ${{ label: options.label.toLowerCase() }}`))
               .children(Icons.x(h, 11)),
           )
         : null,

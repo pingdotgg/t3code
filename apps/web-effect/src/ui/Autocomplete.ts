@@ -1,7 +1,7 @@
 import type { Component, View } from "@effect/ui";
 import type { Html } from "@effect/ui/html";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 import { Autocomplete as KitAutocomplete, type AutocompleteEvents } from "@effect/ui-kit";
 
 import { Icons } from "../components/Icons.ts";
@@ -48,7 +48,7 @@ export const Input = <M>(
     readonly size?: InputSize | undefined;
     readonly clear?: boolean | undefined;
     /** Resolves this primitive's own copy; pass `messagesFor(h.reads.i18n.locale)`. */
-    readonly resolve?: MFunctionType | undefined;
+    readonly resolve?: Messages | undefined;
   },
 ) =>
   autocomplete
@@ -70,7 +70,7 @@ export const Input = <M>(
                 .attr(
                   "aria-label",
                   (options.resolve ?? mFallback)(
-                    msg("Clear", { $context: "button, clears the input" }),
+                    msg({ context: "button, clears the input" })`Clear`,
                   ),
                 )
                 .class(

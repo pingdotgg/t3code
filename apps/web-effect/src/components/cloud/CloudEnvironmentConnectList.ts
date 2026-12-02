@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import { ChevronsLeftRightEllipsis } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
@@ -43,7 +43,7 @@ type Tone = "connected" | "connecting" | "error" | "idle";
 /** apps/web's presentSavedCloudEnvironmentConnection, over the supervisor phase. */
 export function presentSavedCloudConnection(
   env: Environments.EnvironmentEntry,
-  m: MFunctionType,
+  m: M,
 ): { readonly buttonLabel: string; readonly statusText: string; readonly tone: Tone } {
   const statusText = savedStatus(env, m).text;
   switch (env.phase) {
@@ -106,7 +106,7 @@ const RowsSkeleton = (h: H) =>
         ),
     );
 
-const EmptyRows = (h: H, empty: typeof CloudEmpty.Type, m: MFunctionType) => {
+const EmptyRows = (h: H, empty: typeof CloudEmpty.Type, m: M) => {
   switch (empty) {
     case "remote-environments":
       return Empty(h, {
@@ -232,12 +232,9 @@ export const CloudEnvironmentConnectRows = Html.component({
               title: routeOnly ? m(msg("T3 Connect route added")) : m(msg("Environment added")),
               description: routeOnly
                 ? m(
-                    msg(
-                      "{environment} falls back to T3 Connect when its other routes are unreachable.",
-                      { environment: label },
-                    ),
+                    msg`${{ environment: label }} falls back to T3 Connect when its other routes are unreachable.`,
                   )
-                : m(msg("Connecting to {environment} through T3 Connect.", { environment: label })),
+                : m(msg`Connecting to ${{ environment: label }} through T3 Connect.`),
             }),
           );
         }
@@ -251,7 +248,7 @@ export const CloudEnvironmentConnectRows = Html.component({
             description:
               outcome.traceId === null
                 ? message
-                : m(msg("{message} Trace ID: {traceId}", { message, traceId: outcome.traceId })),
+                : m(msg`${{ message }} Trace ID: ${{ traceId: outcome.traceId }}`),
           }),
         );
       },
@@ -388,7 +385,7 @@ export const CloudEnvironmentConnectRows = Html.component({
                       .class("inline-flex")
                       .children(
                         Button(h, { size: "sm", disabled: true }).children(
-                          m(msg("Add", { $context: "verb, adds an environment" })),
+                          m(msg({ context: "verb, adds an environment" })`Add`),
                         ),
                       ),
                 })
@@ -408,7 +405,7 @@ export const CloudEnvironmentConnectRows = Html.component({
                       ? m(msg("Adding…"))
                       : savedWithoutRelay.has(id)
                         ? m(msg("Add route"))
-                        : m(msg("Add", { $context: "verb, adds an environment" })),
+                        : m(msg({ context: "verb, adds an environment" })`Add`),
                   );
           return h.div
             .key(id)

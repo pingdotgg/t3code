@@ -45,6 +45,7 @@ import {
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import { Alert, Input, Settings, Switch, Textarea, inputClass } from "../../ui/index.ts";
 import { msg } from "gt-i18n";
+import type { Marked } from "@t3tools/client-runtime/errors";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { SettingsSelect } from "./DataSelect.ts";
@@ -107,12 +108,12 @@ export type ThreadsSettingsMessage = typeof ThreadsSettingsMessage.Type;
 
 const RUNTIME_MODE_CHOICES: ReadonlyArray<{
   readonly value: RuntimeMode;
-  readonly label: string;
+  readonly label: Marked;
   readonly description: string;
 }> = [
   {
     value: "approval-required",
-    label: msg("Supervised", { $context: "permission mode, agent asks before acting" }),
+    label: msg({ context: "permission mode, agent asks before acting" })`Supervised`,
     description: msg("Ask before commands and file changes."),
   },
   {
@@ -122,7 +123,7 @@ const RUNTIME_MODE_CHOICES: ReadonlyArray<{
   },
   {
     value: "auto",
-    label: msg("Auto", { $context: "permission mode, provider approves routine actions" }),
+    label: msg({ context: "permission mode, provider approves routine actions" })`Auto`,
     description: msg("Supported providers approve routine actions; others still ask."),
   },
   {
@@ -134,7 +135,7 @@ const RUNTIME_MODE_CHOICES: ReadonlyArray<{
 
 const STREAMING_CHOICES: ReadonlyArray<{
   readonly value: ResponseStreamingMode;
-  readonly label: string;
+  readonly label: Marked;
 }> = [
   { value: "turn", label: msg("Wait for the full response") },
   { value: "paragraph", label: msg("Show finished paragraphs") },
@@ -534,10 +535,7 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
           optionValues: selectionOptions(selection),
           showOptions: options.showOptions,
           optionsLabel: m(
-            msg("{model} {option}", {
-              model: options.label,
-              option: m(msg("Options", { $context: "heading for model options" })),
-            }),
+            msg`${{ model: options.label }} ${{ option: m(msg({ context: "heading for model options" })`Options`) }}`,
           ),
         },
         onEmit: {
@@ -651,7 +649,7 @@ export const ThreadsSettings = ThreadsSettingsDef.make({
                   label: m(msg("Fallback model")),
                   triggerLabel:
                     settings.fallbackModelSelection === null
-                      ? m(msg("None", { $context: "no fallback model" }))
+                      ? m(msg({ context: "no fallback model" })`None`)
                       : undefined,
                   showOptions: settings.fallbackModelSelection !== null,
                 }),

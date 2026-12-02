@@ -578,9 +578,7 @@ export const WorktreesSettings = Html.component({
                         mode !== "inherit" || mixedModes
                           ? Settings.ResetButton(h, {
                               label: m(
-                                msg("Reset {title} to default", {
-                                  title: m(msg("Automatic worktree cleanup")),
-                                }),
+                                msg`Reset ${{ title: m(msg("Automatic worktree cleanup")) }} to default`,
                               ),
                               onPress: change({ worktreeCleanup: null }),
                             })

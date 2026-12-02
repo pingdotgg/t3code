@@ -41,7 +41,8 @@ import {
 import { rankComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { Marked } from "@t3tools/client-runtime/errors";
+import type { M } from "gt-i18n";
 
 import type { ProjectFileEntry, ProviderModelOption, UploadedAttachment } from "../../model.ts";
 import type {
@@ -58,10 +59,10 @@ export const DEFAULT_COMPOSER_PLACEHOLDER = msg("Ask anything. @ files, $ skills
 
 export const RUNTIME_MODE_CONFIG: Record<
   RuntimeModeValue,
-  { readonly label: string; readonly description: string }
+  { readonly label: Marked; readonly description: string }
 > = {
   "approval-required": {
-    label: msg("Supervised", { $context: "permission mode, agent asks before acting" }),
+    label: msg({ context: "permission mode, agent asks before acting" })`Supervised`,
     description: msg("Ask before commands and file changes."),
   },
   "auto-accept-edits": {
@@ -69,7 +70,7 @@ export const RUNTIME_MODE_CONFIG: Record<
     description: msg("Auto-approve edits, ask before other actions."),
   },
   auto: {
-    label: msg("Auto", { $context: "permission mode, provider approves routine actions" }),
+    label: msg({ context: "permission mode, provider approves routine actions" })`Auto`,
     description: msg("Supported providers approve routine actions; others still ask."),
   },
   "full-access": {
@@ -293,7 +294,7 @@ interface MenuContext {
 export function buildMenuItems(
   trigger: ComposerTrigger | null,
   context: MenuContext,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ReadonlyArray<ComposerMenuItem> {
   if (!trigger) return [];
   if (trigger.kind === "pull-request") {
@@ -312,7 +313,7 @@ export function buildMenuItems(
         kind: "thread" as const,
         id: `thread:${thread.threadId}`,
         label: thread.title,
-        description: resolve(msg("Thread", { $context: "composer mention kind" })),
+        description: resolve(msg({ context: "composer mention kind" })`Thread`),
         threadId: thread.threadId,
       }));
     // The picker hides older models by default, so they don't fill the mention list's cap.
@@ -350,7 +351,7 @@ export function buildMenuItems(
         skill.shortDescription ??
         skill.description ??
         (skill.scope
-          ? resolve(msg("{scope} skill", { scope: skill.scope }))
+          ? resolve(msg`${{ scope: skill.scope }} skill`)
           : resolve(msg("Run provider skill"))),
       name: skill.name,
       source: resolveProviderSkillSourceKind(skill),
@@ -431,7 +432,7 @@ export function buildMenuItems(
     description:
       skill.shortDescription ??
       skill.description ??
-      (skill.scope ? resolve(msg("{scope} skill", { scope: skill.scope })) : ""),
+      (skill.scope ? resolve(msg`${{ scope: skill.scope }} skill`) : ""),
     name: skill.name,
     source: resolveProviderSkillSourceKind(skill),
     sourceSuffix: false,
@@ -439,17 +440,14 @@ export function buildMenuItems(
   return searchSlashItems([...builtins, ...providerCommands, ...skillItems], trigger.query);
 }
 
-export const menuEmptyState = (
-  trigger: ComposerTrigger | null,
-  resolve: MFunctionType = mFallback,
-): string =>
+export const menuEmptyState = (trigger: ComposerTrigger | null, resolve: M = mFallback): string =>
   trigger?.kind === "skill"
     ? resolve(msg("No skills found. Try / to browse provider commands."))
     : trigger?.kind === "path"
       ? resolve(msg("No matching files or folders."))
       : trigger?.kind === "pull-request"
         ? trigger.query
-          ? resolve(msg("No pull request matches {query}.", { query: trigger.query }))
+          ? resolve(msg`No pull request matches ${{ query: trigger.query }}.`)
           : resolve(msg("No pull requests found in this repository."))
         : resolve(msg("No matching command."));
 

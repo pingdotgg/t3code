@@ -132,14 +132,13 @@ export const RelayClientInstallDialog = Html.component({
                           .attr("aria-live", "polite")
                           .class("font-medium text-foreground")
                           .children(activeStep ? m(activeStep.label) : null),
-                        h.p.class("shrink-0 tabular-nums text-muted-foreground").children(
-                          m(
-                            msg("{step} of {total}", {
-                              step: activeIndex + 1,
-                              total: INSTALL_STEPS.length,
-                            }),
+                        h.p
+                          .class("shrink-0 tabular-nums text-muted-foreground")
+                          .children(
+                            m(
+                              msg`${{ step: activeIndex + 1 }} of ${{ total: INSTALL_STEPS.length }}`,
+                            ),
                           ),
-                        ),
                       ),
                       h.progress
                         .attr("aria-label", m(msg("Relay client installation progress")))
@@ -152,18 +151,20 @@ export const RelayClientInstallDialog = Html.component({
                         .class("text-xs leading-relaxed text-muted-foreground")
                         .children(m(msg("Keep T3 Code open while the relay client is installed."))),
                     )
-                  : h.div.class("rounded-xl border border-border/70 bg-muted/35 p-3").children(
-                      h.p
-                        .class("text-sm font-medium text-foreground")
-                        .children(m(msg("Managed relay client"))),
-                      h.p.class("mt-1 text-sm leading-relaxed text-muted-foreground").children(
-                        m(
-                          msg("T3 Code will download and install version {version} locally.", {
-                            version: view.version,
-                          }),
-                        ),
+                  : h.div
+                      .class("rounded-xl border border-border/70 bg-muted/35 p-3")
+                      .children(
+                        h.p
+                          .class("text-sm font-medium text-foreground")
+                          .children(m(msg("Managed relay client"))),
+                        h.p
+                          .class("mt-1 text-sm leading-relaxed text-muted-foreground")
+                          .children(
+                            m(
+                              msg`T3 Code will download and install version ${{ version: view.version }} locally.`,
+                            ),
+                          ),
                       ),
-                    ),
               ),
               installing
                 ? null

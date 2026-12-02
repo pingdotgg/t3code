@@ -9,6 +9,7 @@ import {
 import {
   findErrorTraceId,
   errorI18nMessage,
+  MarkedText as MarkedTextSchema,
   type MarkedText,
 } from "@t3tools/client-runtime/errors";
 import { Discovery, ManagedRelay } from "@t3tools/client-runtime/relay";
@@ -73,9 +74,9 @@ export interface CloudLinkDesiredState {
 export const CloudLinkOutcome = Schema.Struct({
   ok: Schema.Boolean,
   /** The row's status line (marked text). */
-  error: Schema.NullOr(Schema.Array(Schema.String)),
+  error: Schema.NullOr(MarkedTextSchema),
   /** The error toast's description (marked text). */
-  reason: Schema.NullOr(Schema.Array(Schema.String)),
+  reason: Schema.NullOr(MarkedTextSchema),
   traceId: Schema.NullOr(Schema.String),
   /** The account's tunnel cap when the relay refused a new tunnel for being at it. */
   tunnelLimit: Schema.NullOr(Schema.Number),
@@ -114,7 +115,7 @@ export class T3ConnectRequestError extends Schema.TaggedError<T3ConnectRequestEr
       "deregister",
       "unregister-device",
     ]),
-    text: Schema.Array(Schema.String),
+    text: MarkedTextSchema,
     traceId: Schema.NullOr(Schema.String),
     cause: Schema.optional(Schema.Defect()),
   },
@@ -199,9 +200,7 @@ function failure(cause: unknown, reason?: MarkedText): CloudLinkOutcome {
   const text = textOf(cause);
   return {
     ok: false,
-    error: traceId
-      ? [msg("{message} Trace ID: {traceId}", { message: text.join(" "), traceId })]
-      : text,
+    error: traceId ? [msg`${{ message: text.join(" ") }} Trace ID: ${{ traceId }}`] : text,
     reason: reason ?? relayFailureReason(cause) ?? text,
     traceId: traceId ?? null,
     tunnelLimit: null,

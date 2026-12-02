@@ -7,7 +7,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import * as Environments from "../../../services/Environments.ts";
 import * as ServerConfig from "../../../services/ServerConfig.ts";
@@ -37,7 +37,7 @@ export class UpdateTracks extends Context.Service<
     /** Null when the registry has no release on the track. */
     readonly latestRelease: (
       channel: DesktopUpdateChannel,
-      m: MFunctionType,
+      m: M,
     ) => Effect.Effect<ChannelSwitchRelease | null, TrackReleaseError>;
     /** The servers this app runs; only the primary is known here. */
     readonly hostedServers: Effect.Effect<ReadonlyArray<HostedServer>>;

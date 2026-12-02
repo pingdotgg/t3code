@@ -2,7 +2,7 @@ import type { View } from "@effect/ui";
 import type { Html } from "@effect/ui/html";
 import type { PullRequestListEntry } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 import {
   ArrowLeft,
   ChevronRight,
@@ -50,7 +50,7 @@ export function PullRequestDetailGhost<M>(
     readonly tabs: ReadonlyArray<{ readonly value: string; readonly label: string }>;
     /** apps/web's ghost actions: Check out, once the list row says what to check out. */
     readonly actions?: View.Content<M> | undefined;
-    readonly m: MFunctionType;
+    readonly m: Messages;
   },
 ) {
   const { seed, m } = options;
@@ -124,10 +124,9 @@ export function PullRequestDetailGhost<M>(
                     ? bar(h, "h-3 w-16")
                     : h.span.children(
                         m(
-                          msg("updated {time}", {
-                            $context: "followed by a relative time such as 5m ago or just now",
-                            time: formatRelativeTimeLabel(seed.updatedAt, nowMs, m),
-                          }),
+                          msg({
+                            context: "followed by a relative time such as 5m ago or just now",
+                          })`updated ${{ time: formatRelativeTimeLabel(seed.updatedAt, nowMs, m) }}`,
                         ),
                       ),
                 ),
@@ -224,7 +223,7 @@ export function PullRequestDetailGhost<M>(
                   : seed.labels.length === 0
                     ? h.span
                         .class("text-muted-foreground")
-                        .children(m(msg("None", { $context: "no labels" })))
+                        .children(m(msg({ context: "no labels" })`None`))
                     : seed.labels.map((label) =>
                         LabelChip(h, label, {
                           size: "default",

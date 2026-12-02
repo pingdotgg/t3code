@@ -9,7 +9,8 @@ import {
 } from "@t3tools/contracts";
 import { AUTH_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { Marked } from "@t3tools/client-runtime/errors";
+import type { M } from "gt-i18n";
 
 /** The scopes a pairing link can grant. Titles and descriptions are `msg()` strings. */
 export const AGENTS_SCOPE_OPTIONS: ReadonlyArray<{
@@ -27,10 +28,10 @@ export const READ_ONLY_SCOPES: ReadonlyArray<string> = [
 ];
 export const TERMINAL_OPERATE_SCOPE: string = AuthTerminalOperateScope;
 
-/** Access levels for linked environments and MCP clients. Labels are `msg()` strings. */
+/** Access levels for linked environments and MCP clients. Labels are `msg()` messages. */
 export const AGENTS_ACCESS_LEVELS: ReadonlyArray<{
   readonly access: "read-only" | "approval-required" | "auto-accept-edits" | "auto" | "full-access";
-  readonly label: string;
+  readonly label: Marked;
   readonly description: string;
 }> = [
   {
@@ -40,7 +41,7 @@ export const AGENTS_ACCESS_LEVELS: ReadonlyArray<{
   },
   {
     access: "approval-required",
-    label: msg("Supervised", { $context: "permission mode, agent asks before acting" }),
+    label: msg({ context: "permission mode, agent asks before acting" })`Supervised`,
     description: msg("Ask before commands and file changes."),
   },
   {
@@ -50,7 +51,7 @@ export const AGENTS_ACCESS_LEVELS: ReadonlyArray<{
   },
   {
     access: "auto",
-    label: msg("Auto", { $context: "permission mode, provider approves routine actions" }),
+    label: msg({ context: "permission mode, provider approves routine actions" })`Auto`,
     description: msg("Supported providers approve routine actions; others still ask."),
   },
   {
@@ -61,7 +62,7 @@ export const AGENTS_ACCESS_LEVELS: ReadonlyArray<{
 ];
 
 /** The resolved label for an access level, or the raw value for one this build doesn't know. */
-export const accessLevelLabel = (access: string, resolve: MFunctionType = mFallback) => {
+export const accessLevelLabel = (access: string, resolve: M = mFallback) => {
   const level = AGENTS_ACCESS_LEVELS.find((entry) => entry.access === access);
   return level ? resolve(level.label) : access;
 };

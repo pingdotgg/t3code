@@ -1,7 +1,7 @@
 import { Command, Component, Subscription, UiSchema, type View } from "@effect/ui";
 import { Html } from "@effect/ui/html";
-import { decodeOptions, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
 import {
   ClientServerSettingsPatch,
   ClientSettingsPatch,
@@ -15,7 +15,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { I18n } from "../../i18n/I18n.ts";
-import { messagesFor } from "../../i18n/messages.ts";
+import { asText, messagesFor } from "../../i18n/messages.ts";
 import { ThemePaletteId } from "../../lib/theme.ts";
 import * as ServerSettingsApi from "../../services/ServerSettingsApi.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
@@ -387,10 +387,7 @@ class PickThemeFiles extends Command.Service<PickThemeFiles>()("t3/settingsCore/
             if (file.size > MAX_THEME_FILE_BYTES) {
               return CoreFormMessage.FailedReadThemeFile({
                 message: messagesFor(locale)(
-                  msg(
-                    "That file is {size}. Theme files are only a few KB, so this one was not read (limit {limit}).",
-                    { size: formatBytes(file.size), limit: formatBytes(MAX_THEME_FILE_BYTES) },
-                  ),
+                  msg`That file is ${{ size: formatBytes(file.size) }}. Theme files are only a few KB, so this one was not read (limit ${{ limit: formatBytes(MAX_THEME_FILE_BYTES) }}).`,
                 ),
               });
             }
@@ -469,7 +466,7 @@ function installThemes(
   const custom = new Map(state.customThemes.map((theme) => [theme.id, theme]));
   for (const theme of themes) {
     const builtIn = findTheme(state, theme.id) !== null && !custom.has(theme.id);
-    if (builtIn) throw new Error(msg('The theme id "{id}" is reserved.', { id: theme.id }));
+    if (builtIn) throw new Error(asText(msg`The theme id "${{ id: theme.id }}" is reserved.`));
     custom.set(theme.id, theme);
   }
   const first = themes[0]!;
@@ -481,11 +478,11 @@ function installThemes(
 }
 
 /**
- * Status and error text is stored as given: `msg()` text from this app resolves in the UI
- * language, and anything else (server errors) shows as it came.
+ * Status and error text is stored as given: `msg()` text from this app (see `asText`) resolves in
+ * the UI language, and anything else (server errors) has no translation, so it shows as it came.
  */
-export function resolveCopy(m: MFunctionType, text: string): string {
-  return decodeOptions(text) === null ? text : m(text);
+export function resolveCopy(m: M, text: string): string {
+  return m(text);
 }
 
 function needsDesktopNotifications(mode: NotificationMode): boolean {
@@ -494,7 +491,7 @@ function needsDesktopNotifications(mode: NotificationMode): boolean {
 
 export interface CoreFormContext {
   /** Resolves `msg()` copy in the UI language. */
-  readonly m: MFunctionType;
+  readonly m: M;
   readonly model: CoreFormModel;
   readonly props: CoreFormProps;
   readonly client: ClientSettings;
@@ -652,9 +649,9 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
         PressedCopy: ($, { text, label }) => $.run(CopyText.make({ text, label })),
         SucceededCopyText: ($, { label }) =>
           $.evolve({
-            status: msg("Copied {label}.", {
-              label: resolveCopy(messagesFor($.reads.i18n?.locale), label),
-            }),
+            status: asText(
+              msg`Copied ${{ label: resolveCopy(messagesFor($.reads.i18n?.locale), label) }}.`,
+            ),
           }),
         FailedCopyText: ($, { message }) => $.evolve({ error: message }),
         ReceivedThemeState: ($, { state }) => $.evolve({ theme: state }),
@@ -738,9 +735,8 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
           return $.evolve({
             theme: next,
             themeDialog: null,
-            status: msg(
-              "{count, plural, =1 {Theme added. It''s now active.} other {{count} themes added.}}",
-              { count },
+            status: asText(
+              msg`${plural({ count }, { "=1": "Theme added. It's now active.", other: part`${{ count }} themes added.` })}`,
             ),
           }).run(UpdateThemeState.make({ patch }));
         },
@@ -767,9 +763,8 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
           return $.evolve({
             theme: next,
             themeDialog: null,
-            status: msg(
-              "{count, plural, =1 {Theme added. It''s now active.} other {{count} themes added.}}",
-              { count: themes.length },
+            status: asText(
+              msg`${plural({ count: themes.length }, { "=1": "Theme added. It's now active.", other: part`${{ count: themes.length }} themes added.` })}`,
             ),
           }).run(UpdateThemeState.make({ patch }));
         },
@@ -786,7 +781,7 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
               _tag: "Editor",
               editingId: null,
               name: messagesFor($.reads.i18n?.locale)(
-                seed ? msg("{label} copy", { label: seed.label }) : msg("My theme"),
+                seed ? msg`${{ label: seed.label }} copy` : msg("My theme"),
               ),
               appearance,
               colors: { ...colors },

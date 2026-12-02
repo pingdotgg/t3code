@@ -979,8 +979,8 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
         {
           id: `source-control-host-${definition.kind}`,
           title: credentials
-            ? msg("{label} accounts and token", { label: definition.label })
-            : msg("{label} credentials", { label: definition.label }),
+            ? msg`${{ label: definition.label }} accounts and token`
+            : msg`${{ label: definition.label }} credentials`,
           to: "source-control",
           searchTerms: [
             credentials

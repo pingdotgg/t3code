@@ -783,10 +783,7 @@ export function AppView(h: AppH, model: AppModel) {
                                   .class("max-w-sm text-sm text-muted-foreground")
                                   .children(
                                     m(
-                                      msg(
-                                        "This link doesn't point to a page in {appName}. Go home to choose a project or start a thread.",
-                                        { appName: APP_NAME },
-                                      ),
+                                      msg`This link doesn't point to a page in ${{ appName: APP_NAME }}. Go home to choose a project or start a thread.`,
                                     ),
                                   ),
                                 Button(h, {

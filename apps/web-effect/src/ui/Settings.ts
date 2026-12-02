@@ -1,7 +1,7 @@
 import type { View } from "@effect/ui";
 import type { Html } from "@effect/ui/html";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 import { Button as KitButton } from "@effect/ui-kit";
 
 import { Icons } from "../components/Icons.ts";
@@ -92,7 +92,7 @@ export const ResetButton = <M>(
     readonly label: string;
     readonly onPress: M;
     /** Resolves this primitive's own copy; pass `messagesFor(h.reads.i18n.locale)`. */
-    readonly resolve?: MFunctionType | undefined;
+    readonly resolve?: Messages | undefined;
   },
 ) =>
   Button(h, { variant: "ghost-muted", size: "icon-micro", onPress: options.onPress })
@@ -237,7 +237,7 @@ export const AdvancedFold = <M, C extends View.Children<M>>(
     readonly onToggle: M;
     readonly label?: string | undefined;
     /** Resolves this primitive's own copy; pass `messagesFor(h.reads.i18n.locale)`. */
-    readonly resolve?: MFunctionType | undefined;
+    readonly resolve?: Messages | undefined;
     readonly children: C;
   },
 ) =>
@@ -252,7 +252,7 @@ export const AdvancedFold = <M, C extends View.Children<M>>(
           .class("inline-flex transition-transform", options.open ? "rotate-90" : "")
           .children(Icons.chevronRight(h, 14)),
         options.label ??
-          (options.resolve ?? mFallback)(msg("Advanced", { $context: "settings section fold" })),
+          (options.resolve ?? mFallback)(msg({ context: "settings section fold" })`Advanced`),
       ),
     options.open
       ? h.div

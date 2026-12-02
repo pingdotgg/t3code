@@ -6,7 +6,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import { Smartphone } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
@@ -45,7 +45,7 @@ function platformLabel(device: RelayClientDeviceRecord): string {
   return `${platform}${device.appVersion ? ` · T3 Code ${device.appVersion}` : ""}`;
 }
 
-function notificationDetail(device: RelayClientDeviceRecord, m: MFunctionType): string {
+function notificationDetail(device: RelayClientDeviceRecord, m: M): string {
   if (!device.notifications.enabled) {
     return m(msg("Push notifications are disabled on this device."));
   }
@@ -53,15 +53,15 @@ function notificationDetail(device: RelayClientDeviceRecord, m: MFunctionType): 
     device.notifications[preference] ? [m(label)] : [],
   );
   return enabled.length > 0
-    ? m(msg("Alerts enabled for {alerts}.", { alerts: enabled.join(", ") }))
+    ? m(msg`Alerts enabled for ${{ alerts: enabled.join(", ") }}.`)
     : m(msg("Push notifications are enabled, but no alert types are selected."));
 }
 
-function updatedAtLabel(updatedAt: string, m: MFunctionType): string {
+function updatedAtLabel(updatedAt: string, m: M): string {
   const date = new Date(updatedAt);
   return Number.isNaN(date.getTime())
     ? m(msg("Update time unavailable"))
-    : m(msg("Updated {date}", { date: updatedAtFormatter.format(date) }));
+    : m(msg`Updated ${{ date: updatedAtFormatter.format(date) }}`);
 }
 
 const MobileClientsUserProfilePageMessage = UiSchema.TaggedEnum({
@@ -71,14 +71,14 @@ const MobileClientsUserProfilePageMessage = UiSchema.TaggedEnum({
 type Msg = typeof MobileClientsUserProfilePageMessage.Type;
 type H = Html.H<Msg>;
 
-const StatusBadge = (h: H, enabled: boolean, label: string, m: MFunctionType) =>
+const StatusBadge = (h: H, enabled: boolean, label: string, m: M) =>
   Badge(h, { variant: enabled ? "success" : "outline" }).children(
     enabled
-      ? m(msg("{label}: On", { label, $context: "a setting is on" }))
-      : m(msg("{label}: Off", { label, $context: "a setting is off" })),
+      ? m(msg({ context: "a setting is on" })`${{ label }}: On`)
+      : m(msg({ context: "a setting is off" })`${{ label }}: Off`),
   );
 
-const DeviceRow = (h: H, device: RelayClientDeviceRecord, m: MFunctionType) =>
+const DeviceRow = (h: H, device: RelayClientDeviceRecord, m: M) =>
   ProfileRow(
     h,
     device.deviceId,
@@ -113,7 +113,7 @@ const DeviceRow = (h: H, device: RelayClientDeviceRecord, m: MFunctionType) =>
     ),
   );
 
-const SkeletonRows = (h: H, m: MFunctionType) =>
+const SkeletonRows = (h: H, m: M) =>
   h.div
     .attr("aria-label", m(msg("Loading mobile clients")))
     .attr("role", "status")

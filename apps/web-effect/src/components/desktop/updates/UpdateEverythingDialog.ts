@@ -1,6 +1,6 @@
 import type { Html } from "@effect/ui/html";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part as gtPart } from "gt-i18n";
+import type { M as Messages } from "gt-i18n";
 
 import { Button } from "../../../ui/index.ts";
 import * as Dialog from "../../../ui/Dialog.ts";
@@ -18,7 +18,7 @@ const APP_LABELS = {
 export interface UpdateEverythingDialogOptions<M> {
   readonly key: string;
   readonly open: boolean;
-  readonly m: MFunctionType;
+  readonly m: Messages;
   readonly version: string | null;
   readonly providerCount: number;
   readonly rows: ReadonlyArray<UpdateEverythingRow>;
@@ -40,29 +40,20 @@ export interface UpdateEverythingDialogOptions<M> {
 
 function runningText(
   running: { readonly stopped: number; readonly continuing: number },
-  m: MFunctionType,
+  m: Messages,
 ) {
   const count = running.stopped + running.continuing;
   const interrupted = m(
-    msg(
-      "{count, plural, one {{count} running thread will be interrupted.} other {{count} running threads will be interrupted.}}",
-      { count },
-    ),
+    msg`${plural({ count }, { one: gtPart`${{ count }} running thread will be interrupted.`, other: gtPart`${{ count }} running threads will be interrupted.` })}`,
   );
   if (running.stopped === 0) {
     return m(
-      msg(
-        "{count, plural, one {{count} running thread will be interrupted and can resume after the restart.} other {{count} running threads will be interrupted and can resume after the restart.}}",
-        { count },
-      ),
+      msg`${plural({ count }, { one: gtPart`${{ count }} running thread will be interrupted and can resume after the restart.`, other: gtPart`${{ count }} running threads will be interrupted and can resume after the restart.` })}`,
     );
   }
   if (running.continuing === 0) return interrupted;
   return `${interrupted} ${m(
-    msg(
-      "{count, plural, one {{count} can resume after the restart.} other {{count} can resume after the restart.}}",
-      { count: running.continuing },
-    ),
+    msg`${plural({ count: running.continuing }, { one: gtPart`${{ count: running.continuing }} can resume after the restart.`, other: gtPart`${{ count: running.continuing }} can resume after the restart.` })}`,
   )}`;
 }
 
@@ -78,9 +69,7 @@ export function UpdateEverythingDialog<M>(h: Html.H<M>, options: UpdateEverythin
     options.version !== null ? `T3 Code ${options.version}` : null,
     options.providerCount > 0
       ? m(
-          msg("{count, plural, one {{count} provider update} other {{count} provider updates}}", {
-            count: options.providerCount,
-          }),
+          msg`${plural({ count: options.providerCount }, { one: gtPart`${{ count: options.providerCount }} provider update`, other: gtPart`${{ count: options.providerCount }} provider updates` })}`,
         )
       : null,
     options.checking === true ? m(msg("Checking for more…")) : null,
@@ -99,10 +88,7 @@ export function UpdateEverythingDialog<M>(h: Html.H<M>, options: UpdateEverythin
             Dialog.Title(h, dialog).children(
               options.title ??
                 m(
-                  msg(
-                    "{count, plural, one {Update {count} machine?} other {Update {count} machines?}}",
-                    { count: updating.length },
-                  ),
+                  msg`${plural({ count: updating.length }, { one: gtPart`Update ${{ count: updating.length }} machine?`, other: gtPart`Update ${{ count: updating.length }} machines?` })}`,
                 ),
             ),
             description === "" ? null : Dialog.Description(h, dialog).children(description),
@@ -162,9 +148,7 @@ export function UpdateEverythingDialog<M>(h: Html.H<M>, options: UpdateEverythin
                     .class("cursor-pointer text-muted-foreground hover:text-foreground")
                     .children(
                       m(
-                        msg("{count, plural, one {{count} skipped} other {{count} skipped}}", {
-                          count: skipped.length,
-                        }),
+                        msg`${plural({ count: skipped.length }, { one: gtPart`${{ count: skipped.length }} skipped`, other: gtPart`${{ count: skipped.length }} skipped` })}`,
                       ),
                     ),
                   h.div
@@ -205,7 +189,7 @@ export function UpdateEverythingDialog<M>(h: Html.H<M>, options: UpdateEverythin
               disabled: disabledReason !== null || busy,
               onPress: options.onConfirm,
             }).children(
-              options.confirmLabel ?? m(msg("Update", { $context: "verb, confirms the update" })),
+              options.confirmLabel ?? m(msg({ context: "verb, confirms the update" })`Update`),
             ),
           ),
         ],

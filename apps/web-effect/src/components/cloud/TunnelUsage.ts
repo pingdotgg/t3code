@@ -5,7 +5,7 @@ import { T3CHAT_PLAN_TUNNEL_LIMITS } from "@t3tools/contracts/relay";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 import { TriangleAlert } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
@@ -35,26 +35,20 @@ export const T3CHAT_SUBSCRIPTION_URL = "https://t3.chat/settings/subscription";
 
 export function tunnelUpgradeCopy(
   upgrade: Exclude<ManagedTunnelUpgrade, null>,
-  m: MFunctionType,
+  m: Messages,
 ): string {
   const { pro, premier } = T3CHAT_PLAN_TUNNEL_LIMITS;
   switch (upgrade) {
     case "link":
       return m(
-        msg("Link T3 Chat Pro for up to {pro} tunnels, or Premier for up to {premier}.", {
-          pro,
-          premier,
-        }),
+        msg`Link T3 Chat Pro for up to ${{ pro }} tunnels, or Premier for up to ${{ premier }}.`,
       );
     case "pro":
       return m(
-        msg("Upgrade to T3 Chat Pro for up to {pro} tunnels, or Premier for up to {premier}.", {
-          pro,
-          premier,
-        }),
+        msg`Upgrade to T3 Chat Pro for up to ${{ pro }} tunnels, or Premier for up to ${{ premier }}.`,
       );
     case "premier":
-      return m(msg("Upgrade to T3 Chat Premier for up to {premier} tunnels.", { premier }));
+      return m(msg`Upgrade to T3 Chat Premier for up to ${{ premier }} tunnels.`);
   }
 }
 
@@ -77,7 +71,7 @@ export const TunnelUsageMeter = <M>(
     readonly used: number;
     readonly limit: number;
     readonly action?: View.Content<M> | null;
-    readonly m: MFunctionType;
+    readonly m: Messages;
   },
 ) => {
   const { used, limit, m } = input;
@@ -89,7 +83,7 @@ export const TunnelUsageMeter = <M>(
       .children(
         h.span
           .class("tabular-nums", full ? "text-warning-foreground" : "text-foreground")
-          .children(m(msg("{used} of {limit} tunnels in use", { used, limit }))),
+          .children(m(msg`${{ used }} of ${{ limit }} tunnels in use`)),
         input.action ?? null,
       ),
     h.div
@@ -126,7 +120,7 @@ export const TunnelLimitAlert = <M>(
     readonly upgrade: ManagedTunnelUpgrade;
     readonly onLinkT3Chat: M | null;
     readonly onManageTunnels: M | null;
-    readonly m: MFunctionType;
+    readonly m: Messages;
   },
 ) => {
   const { m, upgrade } = input;

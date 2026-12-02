@@ -55,6 +55,7 @@ import { memoryEnvironmentId } from "./T3Server.test-fixtures.ts";
 import * as ServerConfig from "./ServerConfig.ts";
 import * as T3Rpc from "./T3Rpc.ts";
 import { msg } from "gt-i18n";
+import { asText } from "../i18n/messages.ts";
 
 const DATA_SETTINGS_KEYS = [
   "addProjectBaseDirectory",
@@ -408,63 +409,52 @@ export const DataModelOption = Schema.Struct({
 export type DataModelOption = typeof DataModelOption.Type;
 
 const REQUEST_TEXT = {
-  updateSettings: (detail: string) => msg("Could not save settings: {detail}", { detail }),
-  archiveSnapshot: (detail: string) => msg("Could not load archived threads: {detail}", { detail }),
-  unarchiveThread: (detail: string) => msg("Failed to unarchive thread: {detail}", { detail }),
-  deleteThread: (detail: string) => msg("Failed to delete thread: {detail}", { detail }),
-  createProject: (detail: string) => msg("Could not create project: {detail}", { detail }),
-  addProject: (detail: string) => msg("Could not add project: {detail}", { detail }),
-  cloneProject: (detail: string) => msg("Could not clone repository: {detail}", { detail }),
-  updateProject: (detail: string) => msg("Could not update project: {detail}", { detail }),
-  deleteProject: (detail: string) => msg("Could not remove project: {detail}", { detail }),
-  scheduledTasks: (detail: string) => msg("Could not load scheduled tasks: {detail}", { detail }),
-  upsertScheduledTask: (detail: string) =>
-    msg("Could not save scheduled task: {detail}", { detail }),
-  webhookDelivery: (detail: string) => msg("Could not load delivery: {detail}", { detail }),
-  searchThreads: (detail: string) => msg("Could not search threads: {detail}", { detail }),
-  listBranches: (detail: string) => msg("Could not list branches: {detail}", { detail }),
-  searchImages: (detail: string) => msg("Could not search images: {detail}", { detail }),
-  projectFileScripts: (detail: string) => msg("Could not read t3.json: {detail}", { detail }),
-  removeScriptShortcut: (detail: string) => msg("Could not remove shortcut: {detail}", { detail }),
-  saveScriptShortcut: (detail: string) => msg("Could not save shortcut: {detail}", { detail }),
+  updateSettings: (detail: string) => msg`Could not save settings: ${{ detail }}`,
+  archiveSnapshot: (detail: string) => msg`Could not load archived threads: ${{ detail }}`,
+  unarchiveThread: (detail: string) => msg`Failed to unarchive thread: ${{ detail }}`,
+  deleteThread: (detail: string) => msg`Failed to delete thread: ${{ detail }}`,
+  createProject: (detail: string) => msg`Could not create project: ${{ detail }}`,
+  addProject: (detail: string) => msg`Could not add project: ${{ detail }}`,
+  cloneProject: (detail: string) => msg`Could not clone repository: ${{ detail }}`,
+  updateProject: (detail: string) => msg`Could not update project: ${{ detail }}`,
+  deleteProject: (detail: string) => msg`Could not remove project: ${{ detail }}`,
+  scheduledTasks: (detail: string) => msg`Could not load scheduled tasks: ${{ detail }}`,
+  upsertScheduledTask: (detail: string) => msg`Could not save scheduled task: ${{ detail }}`,
+  webhookDelivery: (detail: string) => msg`Could not load delivery: ${{ detail }}`,
+  searchThreads: (detail: string) => msg`Could not search threads: ${{ detail }}`,
+  listBranches: (detail: string) => msg`Could not list branches: ${{ detail }}`,
+  searchImages: (detail: string) => msg`Could not search images: ${{ detail }}`,
+  projectFileScripts: (detail: string) => msg`Could not read t3.json: ${{ detail }}`,
+  removeScriptShortcut: (detail: string) => msg`Could not remove shortcut: ${{ detail }}`,
+  saveScriptShortcut: (detail: string) => msg`Could not save shortcut: ${{ detail }}`,
   layoutCommands: (detail: string) =>
-    msg("Could not load the worktree layout commands: {detail}", { detail }),
-  approveLayoutCommand: (detail: string) =>
-    msg("Could not approve the command: {detail}", { detail }),
-  revokeLayoutCommand: (detail: string) =>
-    msg("Could not revoke the approval: {detail}", { detail }),
-  resourceHistory: (detail: string) => msg("Could not read resource history: {detail}", { detail }),
-  setScheduledTaskEnabled: (detail: string) =>
-    msg("Could not update scheduled task: {detail}", { detail }),
-  runScheduledTaskNow: (detail: string) =>
-    msg("Could not run scheduled task: {detail}", { detail }),
-  deleteScheduledTask: (detail: string) =>
-    msg("Could not delete scheduled task: {detail}", { detail }),
-  rotateWebhookToken: (detail: string) => msg("Could not rotate webhook URL: {detail}", { detail }),
-  webhookDeliveries: (detail: string) => msg("Could not load deliveries: {detail}", { detail }),
-  processDiagnostics: (detail: string) =>
-    msg("Could not read process diagnostics: {detail}", { detail }),
-  traceDiagnostics: (detail: string) =>
-    msg("Could not read trace diagnostics: {detail}", { detail }),
-  storageCleanupReport: (detail: string) =>
-    msg("Could not load the last run: {detail}", { detail }),
-  runStorageCleanup: (detail: string) => msg("Cleanup failed: {detail}", { detail }),
-  databaseStorage: (detail: string) => msg("Could not read database storage: {detail}", { detail }),
-  reclaimDatabaseSpace: (detail: string) => msg("Could not reclaim space: {detail}", { detail }),
+    msg`Could not load the worktree layout commands: ${{ detail }}`,
+  approveLayoutCommand: (detail: string) => msg`Could not approve the command: ${{ detail }}`,
+  revokeLayoutCommand: (detail: string) => msg`Could not revoke the approval: ${{ detail }}`,
+  resourceHistory: (detail: string) => msg`Could not read resource history: ${{ detail }}`,
+  setScheduledTaskEnabled: (detail: string) => msg`Could not update scheduled task: ${{ detail }}`,
+  runScheduledTaskNow: (detail: string) => msg`Could not run scheduled task: ${{ detail }}`,
+  deleteScheduledTask: (detail: string) => msg`Could not delete scheduled task: ${{ detail }}`,
+  rotateWebhookToken: (detail: string) => msg`Could not rotate webhook URL: ${{ detail }}`,
+  webhookDeliveries: (detail: string) => msg`Could not load deliveries: ${{ detail }}`,
+  processDiagnostics: (detail: string) => msg`Could not read process diagnostics: ${{ detail }}`,
+  traceDiagnostics: (detail: string) => msg`Could not read trace diagnostics: ${{ detail }}`,
+  storageCleanupReport: (detail: string) => msg`Could not load the last run: ${{ detail }}`,
+  runStorageCleanup: (detail: string) => msg`Cleanup failed: ${{ detail }}`,
+  databaseStorage: (detail: string) => msg`Could not read database storage: ${{ detail }}`,
+  reclaimDatabaseSpace: (detail: string) => msg`Could not reclaim space: ${{ detail }}`,
 };
 
 const RESOURCE_MONITOR_TEXT = {
-  resourceTelemetry: (detail: string) =>
-    msg("Could not read resource telemetry: {detail}", { detail }),
-  resourceTelemetryHistory: (detail: string) =>
-    msg("Could not read resource history: {detail}", { detail }),
-  retry: (detail: string) => msg("Could not restart resource monitor: {detail}", { detail }),
+  resourceTelemetry: (detail: string) => msg`Could not read resource telemetry: ${{ detail }}`,
+  resourceTelemetryHistory: (detail: string) => msg`Could not read resource history: ${{ detail }}`,
+  retry: (detail: string) => msg`Could not restart resource monitor: ${{ detail }}`,
 };
 
 const FOLDERS_TEXT = {
-  listFolders: (detail: string) => msg("Could not list folders: {detail}", { detail }),
-  scanFolders: (detail: string) => msg("Could not scan folders: {detail}", { detail }),
-  browseFolders: (detail: string) => msg("Could not list folders: {detail}", { detail }),
+  listFolders: (detail: string) => msg`Could not list folders: ${{ detail }}`,
+  scanFolders: (detail: string) => msg`Could not scan folders: ${{ detail }}`,
+  browseFolders: (detail: string) => msg`Could not list folders: ${{ detail }}`,
 };
 
 class SettingsDataRequestError extends Schema.TaggedError<SettingsDataRequestError>()(
@@ -516,16 +506,15 @@ const causeDetail = (cause: unknown) =>
 export function dataErrorText(error: SettingsDataError): string {
   switch (error._tag) {
     case "SettingsDataRequestError":
-      return REQUEST_TEXT[error.operation](causeDetail(error.cause));
+      return asText(REQUEST_TEXT[error.operation](causeDetail(error.cause)));
     case "ResourceMonitorRequestError":
-      return RESOURCE_MONITOR_TEXT[error.operation](causeDetail(error.cause));
+      return asText(RESOURCE_MONITOR_TEXT[error.operation](causeDetail(error.cause)));
     case "ProjectFoldersRequestError":
-      return FOLDERS_TEXT[error.operation](causeDetail(error.cause));
+      return asText(FOLDERS_TEXT[error.operation](causeDetail(error.cause)));
     case "ProcessSignalError":
-      return msg("Could not send {signal}: {detail}", {
-        signal: error.signal,
-        detail: causeDetail(error.cause),
-      });
+      return asText(
+        msg`Could not send ${{ signal: error.signal }}: ${{ detail: causeDetail(error.cause) }}`,
+      );
     default:
       return error.message;
   }
@@ -1421,9 +1410,9 @@ const make = Effect.gen(function* () {
       ),
     );
     return result.signaled
-      ? msg("Sent {signal} to process {pid}.", { signal: input.signal, pid: input.pid })
+      ? asText(msg`Sent ${{ signal: input.signal }} to process ${{ pid: input.pid }}.`)
       : Option.getOrElse(result.message, () =>
-          msg("Process {pid} already exited.", { pid: input.pid }),
+          asText(msg`Process ${{ pid: input.pid }} already exited.`),
         );
   });
 
@@ -1851,7 +1840,7 @@ export function makeMemory(seed?: SettingsDataMemorySeed) {
         }),
         signalProcess: (input) =>
           Effect.succeed(
-            msg("Sent {signal} to process {pid}.", { signal: input.signal, pid: input.pid }),
+            asText(msg`Sent ${{ signal: input.signal }} to process ${{ pid: input.pid }}.`),
           ),
         storageCleanupReport: SubscriptionRef.changes(reportRef),
         runStorageCleanup: Effect.gen(function* () {

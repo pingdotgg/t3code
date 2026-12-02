@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -138,8 +138,8 @@ export const PreviewStartNoDeps = Html.component({
             .attr("aria-label", m(msg("Navigation")))
             .class("flex items-center gap-0.5")
             .children(
-              navButton(m(msg("Back", { $context: "browser navigation" })), ArrowLeft),
-              navButton(m(msg("Forward", { $context: "browser navigation" })), ArrowRight),
+              navButton(m(msg({ context: "browser navigation" })`Back`), ArrowLeft),
+              navButton(m(msg({ context: "browser navigation" })`Forward`), ArrowRight),
               navButton(m(msg("Refresh")), RotateCw),
             ),
           h.div
@@ -196,7 +196,7 @@ export const LocalServers = <M>(
   options: {
     readonly servers: ReadonlyArray<DiscoveredLocalServer>;
     readonly onOpen: (url: string) => M;
-    readonly m: MFunctionType;
+    readonly m: Messages;
   },
 ) =>
   h.div.class("scrollbar-gutter-both flex h-full min-h-0 overflow-y-auto px-5 py-8").children(
@@ -230,19 +230,21 @@ export const LocalServers = <M>(
                 )
                 .children(
                   browserMockup(h),
-                  h.div.class("flex min-w-0 flex-1 flex-col").children(
-                    h.span.class("truncate text-sm font-medium text-foreground").children(
-                      server.processName ||
-                        options.m(
-                          msg("Listening", {
-                            $context: "a local server is listening on a port",
-                          }),
+                  h.div
+                    .class("flex min-w-0 flex-1 flex-col")
+                    .children(
+                      h.span
+                        .class("truncate text-sm font-medium text-foreground")
+                        .children(
+                          server.processName ||
+                            options.m(
+                              msg({ context: "a local server is listening on a port" })`Listening`,
+                            ),
                         ),
+                      h.span
+                        .class("truncate text-xs text-muted-foreground")
+                        .children(serverLabel(server)),
                     ),
-                    h.span
-                      .class("truncate text-xs text-muted-foreground")
-                      .children(serverLabel(server)),
-                  ),
                 ),
             ),
           ),

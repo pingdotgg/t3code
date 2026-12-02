@@ -1,6 +1,6 @@
 import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import type { ChannelSwitchRelease } from "./trackSwitch.ts";
 import type { FleetMachine } from "./UpdateFleet.ts";
@@ -22,7 +22,7 @@ export function planUpdateEverything(input: {
   readonly appVersion: string;
   /** Moves the fleet to this release's track instead of updating it. */
   readonly channelSwitch?: ChannelSwitchRelease | undefined;
-  readonly m: MFunctionType;
+  readonly m: M;
 }) {
   const { machines, m, channelSwitch } = input;
   const targetVersion = input.localUpdateVersion ?? input.appVersion;

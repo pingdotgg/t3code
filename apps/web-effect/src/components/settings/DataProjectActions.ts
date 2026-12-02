@@ -14,7 +14,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Struct from "effect/Struct";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import { ChevronDown, Plus, Settings as SettingsGlyph } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
@@ -583,9 +583,9 @@ export const DataProjectActions = Html.component({
                       script.runOnWorktreeCreate
                         ? h.span.class(TAG).children(
                             m(
-                              msg("setup", {
-                                $context: "badge, action runs when a worktree is created",
-                              }),
+                              msg({
+                                context: "badge, action runs when a worktree is created",
+                              })`setup`,
                             ),
                           )
                         : null,
@@ -618,7 +618,7 @@ export const DataProjectActions = Html.component({
                               scriptId: script.id,
                             }),
                           })
-                            .attr("aria-label", m(msg("Edit {name}", { name: script.name })))
+                            .attr("aria-label", m(msg`Edit ${{ name: script.name }}`))
                             .children(LucideIcon(h, SettingsGlyph, { size: 14 })),
                         ),
                     ],
@@ -650,7 +650,7 @@ export const DataProjectActions = Html.component({
                 ),
               )
                 ? Settings.ResetButton(h, {
-                    label: m(msg("Reset {title} to default", { title: m(msg("Actions")) })),
+                    label: m(msg`Reset ${{ title: m(msg("Actions")) }} to default`),
                     resolve: m,
                     onPress: DataProjectActionsMessage.PressedResetScripts(),
                   })
@@ -735,12 +735,7 @@ const optionRow = (
   );
 
 /** apps/web's ProjectScriptEditorDialog. */
-function ScriptEditorDialog(
-  h: H,
-  m: MFunctionType,
-  draft: ScriptDraft,
-  model: DataProjectActionsModel,
-) {
+function ScriptEditorDialog(h: H, m: M, draft: ScriptDraft, model: DataProjectActionsModel) {
   const isEditing = draft.editingId !== null;
   const iconPicker = Popover.Root(h, {
     key: "script-icon",
@@ -805,7 +800,7 @@ function ScriptEditorDialog(
                   Input(h, { value: draft.name, onUpdate: text("name") })
                     .attr("id", "script-name")
                     .attr("autofocus", "")
-                    .attr("placeholder", m(msg("Test", { $context: "example action name" }))),
+                    .attr("placeholder", m(msg({ context: "example action name" })`Test`)),
                 ),
               ),
               h.div.class("space-y-1.5").children(
@@ -911,7 +906,7 @@ function ScriptEditorDialog(
                   onPress: DataProjectActionsMessage.PressedDeleteScript(),
                 })
                   .class("mr-auto")
-                  .children(m(msg("Delete", { $context: "verb, delete the action" })))
+                  .children(m(msg({ context: "verb, delete the action" })`Delete`))
               : null,
             Button(h, {
               variant: "outline",
@@ -926,7 +921,7 @@ function ScriptEditorDialog(
   });
 }
 
-function DeleteScriptDialog(h: H, m: MFunctionType, name: string) {
+function DeleteScriptDialog(h: H, m: M, name: string) {
   return Dialog.AlertRoot(h, {
     key: "delete-script",
     props: { open: true },
@@ -937,7 +932,7 @@ function DeleteScriptDialog(h: H, m: MFunctionType, name: string) {
       Dialog.AlertContent(h, dialog, {
         children: [
           Dialog.Header(h).children(
-            Dialog.Title(h, dialog).children(m(msg('Delete action "{name}"?', { name }))),
+            Dialog.Title(h, dialog).children(m(msg`Delete action "${{ name }}"?`)),
             Dialog.Description(h, dialog).children(m(msg("This action cannot be undone."))),
           ),
           Dialog.Footer(h).children(

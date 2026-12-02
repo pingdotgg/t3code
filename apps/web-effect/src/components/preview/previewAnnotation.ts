@@ -9,7 +9,7 @@ import {
   sanitizeComposerContextLabel,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
-import { decodeMsg, msg } from "gt-i18n";
+import { mFallback, msg } from "gt-i18n";
 
 // apps/web's lib/composerContextRecords.ts and lib/elementContext.ts, for the one record kind the
 // preview produces.
@@ -70,7 +70,7 @@ const annotationLabel = (annotation: PreviewAnnotationPayload) => {
     if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) end -= 1;
     return `${comment.slice(0, end).trimEnd()}…`;
   }
-  return annotation.pageTitle?.trim() || decodeMsg(msg("Preview annotation"));
+  return annotation.pageTitle?.trim() || mFallback(msg("Preview annotation"));
 };
 
 const targetSummary = (annotation: PreviewAnnotationPayload) => {

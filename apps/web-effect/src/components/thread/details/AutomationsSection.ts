@@ -185,14 +185,10 @@ export const AutomationsSection = Html.component({
           task.blockedByPolicy !== undefined
             ? task.blockedByPolicy
             : task.enabled && task.nextRunAt !== null
-              ? m(
-                  msg("next {time}", {
-                    time: formatScheduledRelative(task.nextRunAt, model.nowMs, m),
-                  }),
-                )
+              ? m(msg`next ${{ time: formatScheduledRelative(task.nextRunAt, model.nowMs, m) }}`)
               : task.enabled
                 ? null
-                : m(msg("paused", { $context: "automation state" }));
+                : m(msg({ context: "automation state" })`paused`);
         return suffix === null ? schedule : `${schedule} · ${suffix}`;
       };
       const manage = m(msg("Manage scheduled tasks"));
@@ -237,14 +233,14 @@ export const AutomationsSection = Html.component({
                       h.p.class("truncate text-2xs text-muted-foreground").children(schedule),
                     ),
                   PlainButton(h, { onPress: AutomationsMessage.PressedManage() })
-                    .attr("aria-label", m(msg("Edit {title}", { title: task.title })))
+                    .attr("aria-label", m(msg`Edit ${{ title: task.title }}`))
                     .attr("title", m(msg("Edit automation")))
                     .class(ICON_ACTION)
                     .children(LucideIcon(h, Pencil, { size: 14 }).attr("class", "size-3.5")),
                   // Webhook tasks need a request from their URL.
                   task.schedule.type !== "webhook" &&
                     PlainButton(h, { onPress: AutomationsMessage.PressedRun({ id: task.id }) })
-                      .attr("aria-label", m(msg("Run {title} now", { title: task.title })))
+                      .attr("aria-label", m(msg`Run ${{ title: task.title }} now`))
                       .attr("title", m(msg("Run now")))
                       .attr("disabled", canRun ? undefined : "")
                       .class(ICON_ACTION)
@@ -254,8 +250,8 @@ export const AutomationsSection = Html.component({
                     size: "sm",
                     disabled: model.busy !== null,
                     label: task.enabled
-                      ? m(msg("Pause {title}", { title: task.title }))
-                      : m(msg("Resume {title}", { title: task.title })),
+                      ? m(msg`Pause ${{ title: task.title }}`)
+                      : m(msg`Resume ${{ title: task.title }}`),
                     onCheckedChange: (enabled) =>
                       AutomationsMessage.ToggledEnabled({ id: task.id, enabled }),
                   }),
@@ -266,7 +262,7 @@ export const AutomationsSection = Html.component({
           model.error !== null &&
             h.p
               .class("px-2.5 py-1.5 text-2xs text-destructive")
-              .children(m(msg("Could not load automations: {error}", { error: model.error }))),
+              .children(m(msg`Could not load automations: ${{ error: model.error }}`)),
         );
     },
   })

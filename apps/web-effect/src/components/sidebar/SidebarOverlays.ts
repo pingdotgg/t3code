@@ -1,8 +1,8 @@
 import { Html } from "@effect/ui/html";
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part, part as gtPart } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import {
   Check,
@@ -202,7 +202,7 @@ function ScopeRowAction(h: H, title: string, onPress: SidebarMessage, icon: Luci
 /** apps/web's project scope combobox popup: a search field over Add project, All projects and the projects. */
 export function ProjectScopePopover(
   h: H,
-  m: MFunctionType,
+  m: M,
   model: SidebarModel,
   projects: ReadonlyArray<SidebarProject>,
   popover: Pick<Popover.PopoverParts, "portal" | "positioner" | "popup">,
@@ -325,8 +325,8 @@ export function ProjectScopePopover(
           visible.map((project) => {
             const pinned = project.pinned === true;
             const pinLabel = pinned
-              ? m(msg("Unpin {name}", { name: project.title }))
-              : m(msg("Pin {name}", { name: project.title }));
+              ? m(msg`Unpin ${{ name: project.title }}`)
+              : m(msg`Pin ${{ name: project.title }}`);
             return (
               h.div
                 .key(projectKey(project.ref))
@@ -354,7 +354,7 @@ export function ProjectScopePopover(
                     h.span.class("invisible flex group-hover/scope-row:visible").children(
                       ScopeRowAction(
                         h,
-                        m(msg("Project settings for {project}", { project: project.title })),
+                        m(msg`Project settings for ${{ project: project.title }}`),
                         SidebarMessage.PressedProjectRowAction({
                           project: project.ref,
                           menuItemId: "project-settings",
@@ -387,25 +387,19 @@ export function ProjectScopePopover(
   });
 }
 
-export function ConfirmDialog(
-  h: H,
-  m: MFunctionType,
-  confirm: NonNullable<SidebarModel["confirm"]>,
-) {
+export function ConfirmDialog(h: H, m: M, confirm: NonNullable<SidebarModel["confirm"]>) {
   const removing = confirm.kind === "remove-project";
   const archiving = confirm.kind === "archive-thread";
   const count =
     confirm.kind === "remove-project" ? confirm.projects.length : confirm.threads.length;
   const heading = removing
-    ? m(msg('Remove project "{label}"?', { label: confirm.title }))
+    ? m(msg`Remove project "${{ label: confirm.title }}"?`)
     : archiving
-      ? m(msg('Archive thread "{title}"?', { title: confirm.title }))
+      ? m(msg`Archive thread "${{ title: confirm.title }}"?`)
       : count === 1
-        ? m(msg('Delete thread "{title}"?', { title: confirm.title }))
+        ? m(msg`Delete thread "${{ title: confirm.title }}"?`)
         : m(
-            msg("{count, plural, one {Delete {count} thread?} other {Delete {count} threads?}}", {
-              count,
-            }),
+            msg`${plural({ count }, { one: part`Delete ${{ count }} thread?`, other: part`Delete ${{ count }} threads?` })}`,
           );
   const body = removing
     ? m(msg("Its threads stay in the database; the folder on disk is not touched."))
@@ -441,7 +435,7 @@ export function ConfirmDialog(
                 ? m(msg("Remove"))
                 : archiving
                   ? m(msg("Archive"))
-                  : m(msg("Delete", { $context: "verb, delete the thread" })),
+                  : m(msg({ context: "verb, delete the thread" })`Delete`),
             ),
           ),
         ],
@@ -455,11 +449,7 @@ const SNOOZE_UNITS = [
   { value: "days", label: msg("Days") },
 ] as const;
 
-export function CustomSnoozeDialog(
-  h: H,
-  m: MFunctionType,
-  custom: NonNullable<SidebarModel["customSnooze"]>,
-) {
+export function CustomSnoozeDialog(h: H, m: M, custom: NonNullable<SidebarModel["customSnooze"]>) {
   return Dialog.Root(h, {
     key: "custom-snooze",
     props: { open: true },
@@ -501,7 +491,7 @@ export function CustomSnoozeDialog(
                   onPress: SidebarMessage.CancelledDialog(),
                 }).children(m(msg("Cancel"))),
                 Button(h, { size: "sm", type: "submit" }).children(
-                  m(msg("Snooze", { $context: "verb, snooze the thread" })),
+                  m(msg({ context: "verb, snooze the thread" })`Snooze`),
                 ),
               ),
             ),
@@ -510,7 +500,7 @@ export function CustomSnoozeDialog(
   });
 }
 
-export function RenameProjectDialog(h: H, m: MFunctionType, title: string) {
+export function RenameProjectDialog(h: H, m: M, title: string) {
   return Dialog.Root(h, {
     key: "rename-project",
     props: { open: true },
@@ -555,21 +545,33 @@ export function RenameProjectDialog(h: H, m: MFunctionType, title: string) {
 
 // Short enough to sit beside the dock icons, as in apps/web's SidebarThreadUndoNotice.
 const UNDO_SUMMARY = {
-  Settled: msg("{count, plural, =1 {Settled,} other {Settled {count},}}"),
-  Snoozed: msg("{count, plural, =1 {Snoozed,} other {Snoozed {count},}}"),
-  Unpinned: msg("{count, plural, =1 {Unpinned,} other {Unpinned {count},}}"),
-} satisfies Record<NonNullable<SidebarModel["undo"]>["action"], string>;
+  Settled: ({ count }: { readonly count: number }) =>
+    msg`${plural({ count }, { "=1": "Settled,", other: gtPart`Settled ${{ count }},` })}`,
+  Snoozed: ({ count }: { readonly count: number }) =>
+    msg`${plural({ count }, { "=1": "Snoozed,", other: gtPart`Snoozed ${{ count }},` })}`,
+  Unpinned: ({ count }: { readonly count: number }) =>
+    msg`${plural({ count }, { "=1": "Unpinned,", other: gtPart`Unpinned ${{ count }},` })}`,
+} satisfies Record<
+  NonNullable<SidebarModel["undo"]>["action"],
+  (values: { readonly count: number }) => unknown
+>;
 
 // What screen readers hear, as apps/web's announcement.
 const UNDO_ANNOUNCEMENT = {
-  Settled: msg("Settled {count, plural, one {{count} thread} other {{count} threads}}"),
-  Snoozed: msg("Snoozed {count, plural, one {{count} thread} other {{count} threads}}"),
-  Unpinned: msg("Unpinned {count, plural, one {{count} thread} other {{count} threads}}"),
-} satisfies Record<NonNullable<SidebarModel["undo"]>["action"], string>;
+  Settled: ({ count }: { readonly count: number }) =>
+    msg`Settled ${plural({ count }, { one: gtPart`${{ count }} thread`, other: gtPart`${{ count }} threads` })}`,
+  Snoozed: ({ count }: { readonly count: number }) =>
+    msg`Snoozed ${plural({ count }, { one: gtPart`${{ count }} thread`, other: gtPart`${{ count }} threads` })}`,
+  Unpinned: ({ count }: { readonly count: number }) =>
+    msg`Unpinned ${plural({ count }, { one: gtPart`${{ count }} thread`, other: gtPart`${{ count }} threads` })}`,
+} satisfies Record<
+  NonNullable<SidebarModel["undo"]>["action"],
+  (values: { readonly count: number }) => unknown
+>;
 
 export function UndoNotice(
   h: H,
-  m: MFunctionType,
+  m: M,
   undo: NonNullable<SidebarModel["undo"]>,
   shortcut: string | null,
 ) {
@@ -579,30 +581,29 @@ export function UndoNotice(
       "flex min-w-0 flex-1 items-center justify-end gap-1 overflow-hidden whitespace-nowrap text-[11px] text-sidebar-muted-foreground",
     )
     .children(
-      h.span.class("sr-only").children(
-        m(
-          msg("{summary}, {label}", {
-            summary: m(UNDO_ANNOUNCEMENT[undo.action], { count: undo.count }),
-            label: shortcut ? m(msg("{shortcut} to undo", { shortcut })) : m(msg("Undo")),
-          }),
+      h.span
+        .class("sr-only")
+        .children(
+          m(
+            msg`${{ summary: m(UNDO_ANNOUNCEMENT[undo.action]({ count: undo.count })) }}, ${{ label: shortcut ? m(msg`${{ shortcut }} to undo`) : m(msg("Undo")) }}`,
+          ),
         ),
-      ),
       h.span
         .attr("aria-hidden", "true")
         .class("truncate")
-        .children(m(UNDO_SUMMARY[undo.action], { count: undo.count })),
+        .children(m(UNDO_SUMMARY[undo.action]({ count: undo.count }))),
       Button(h, { variant: "link", size: "micro", onPress: SidebarMessage.PressedUndo() })
         .attr("aria-label", m(msg("Undo")))
-        .attr("title", shortcut ? m(msg("{shortcut} to undo", { shortcut })) : m(msg("Undo")))
+        .attr("title", shortcut ? m(msg`${{ shortcut }} to undo`) : m(msg("Undo")))
         .class("text-foreground")
         .children(
           SidebarIcons.undo(h, 11),
-          shortcut ? m(msg("{shortcut} to undo", { shortcut })) : m(msg("Undo")),
+          shortcut ? m(msg`${{ shortcut }} to undo`) : m(msg("Undo")),
         ),
     );
 }
 
-export function ErrorNotice(h: H, m: MFunctionType, message: string) {
+export function ErrorNotice(h: H, m: M, message: string) {
   return Alert(h, { variant: "error", size: "sm" })
     .class("relative z-10 mx-2 mb-1 flex items-start gap-2")
     .children(
@@ -620,7 +621,7 @@ export function ErrorNotice(h: H, m: MFunctionType, message: string) {
 /** The clock button's preset menu, anchored to the row it was opened from. */
 export function SnoozePresetMenu(
   h: H,
-  m: MFunctionType,
+  m: M,
   thread: SidebarThread,
   presets: ReadonlyArray<SnoozePreset>,
 ) {
@@ -643,7 +644,7 @@ export function SnoozePresetMenu(
     }),
     view: (menu) =>
       Menu.Popup(h, menu)
-        .attr("aria-label", m(msg("Snooze {title}", { title: thread.title })))
+        .attr("aria-label", m(msg`Snooze ${{ title: thread.title }}`))
         .class("w-60")
         .children(
           presets.map((preset) =>
@@ -668,7 +669,7 @@ const PREVIEW_TEXT = "min-w-0 truncate text-foreground/75";
 /** apps/web's ThreadHoverCard: a glass tooltip with the title over project, machine, branch and model. */
 export function ThreadPreviewCard(
   h: H,
-  m: MFunctionType,
+  m: M,
   options: {
     readonly thread: SidebarThread | undefined;
     readonly project: SidebarProject | undefined;
@@ -812,11 +813,7 @@ export function ThreadPreviewCard(
   });
 }
 
-export function GuestShareDialog(
-  h: H,
-  m: MFunctionType,
-  share: NonNullable<SidebarModel["guestShare"]>,
-) {
+export function GuestShareDialog(h: H, m: M, share: NonNullable<SidebarModel["guestShare"]>) {
   return Dialog.Root(h, {
     key: "guest-share",
     props: { open: true },
@@ -853,13 +850,11 @@ export function GuestShareDialog(
                     .attr("readonly", "")
                     .attr("aria-label", m(msg("Guest link"))),
                   share.expiresAt !== null &&
-                    h.p.class("text-xs text-muted-foreground").children(
-                      m(
-                        msg("Expires {time}", {
-                          time: new Date(share.expiresAt).toLocaleString(),
-                        }),
+                    h.p
+                      .class("text-xs text-muted-foreground")
+                      .children(
+                        m(msg`Expires ${{ time: new Date(share.expiresAt).toLocaleString() }}`),
                       ),
-                    ),
                 ],
           ),
           Dialog.Footer(h).children(
@@ -896,7 +891,7 @@ export function DraftBlock(
   drafts: ReadonlyArray<UnsentDraft>,
   /** By `projectKey`, which new-thread drafts are stored under. */
   projectByKey: ReadonlyMap<string, SidebarProject>,
-  m: MFunctionType,
+  m: M,
 ) {
   return drafts.map((draft) => {
     const ofProject =
@@ -906,9 +901,7 @@ export function DraftBlock(
       draft.attachments === 0
         ? null
         : m(
-            msg("{count, plural, one {{count} attachment} other {{count} attachments}}", {
-              count: draft.attachments,
-            }),
+            msg`${plural({ count: draft.attachments }, { one: part`${{ count: draft.attachments }} attachment`, other: part`${{ count: draft.attachments }} attachments` })}`,
           );
     return h.li
       .key(`draft:${draft.key}`)
@@ -917,7 +910,7 @@ export function DraftBlock(
         ListRow(h, {
           tone: "sidebar",
           label: project
-            ? m(msg("Open unsent draft in {project}", { project: project.title }))
+            ? m(msg`Open unsent draft in ${{ project: project.title }}`)
             : m(msg("Open unsent draft")),
           onPress: SidebarMessage.PressedOpenDraft({ key: draft.key }),
           icon: h.span

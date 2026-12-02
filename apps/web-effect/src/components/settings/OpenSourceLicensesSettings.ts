@@ -1,4 +1,4 @@
-import { msg } from "gt-i18n";
+import { msg, plural, part } from "gt-i18n";
 import { Command, Component, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import * as Effect from "effect/Effect";
@@ -106,15 +106,10 @@ export const OpenSourceLicensesSettings = Html.component({
       const count =
         filtered.length === entries.length
           ? m(
-              msg("{count, plural, one {{count} notices} other {{count} notices}}", {
-                count: entries.length,
-              }),
+              msg`${plural({ count: entries.length }, { one: part`${{ count: entries.length }} notices`, other: part`${{ count: entries.length }} notices` })}`,
             )
           : m(
-              msg("{filtered} of {total}", {
-                filtered: String(filtered.length),
-                total: String(entries.length),
-              }),
+              msg`${{ filtered: String(filtered.length) }} of ${{ total: String(entries.length) }}`,
             );
       const headerAction = model.entries
         ? h.div.class("flex items-center gap-1.5").children(
@@ -207,7 +202,7 @@ export const OpenSourceLicensesSettings = Html.component({
                               })
                                 .attr(
                                   "aria-label",
-                                  m(msg("View project source for {name}", { name: entry.name })),
+                                  m(msg`View project source for ${{ name: entry.name }}`),
                                 )
                                 .attr("title", m(msg("Project source")))
                                 .class("me-3 sm:me-4")

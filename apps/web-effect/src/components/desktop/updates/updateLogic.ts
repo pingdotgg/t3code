@@ -2,7 +2,7 @@ import { desktopTrackMismatchText } from "@t3tools/client-runtime/state/server";
 import type { DesktopUpdateChannel, DesktopUpdateState } from "@t3tools/contracts";
 import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { formatRelativeTimeLabel } from "../../../lib/time.ts";
 
@@ -46,7 +46,7 @@ export function showsArm64IntelWarning(state: DesktopUpdateState | null): boolea
   return state?.hostArch === "arm64" && state.appArch === "x64";
 }
 
-export function arm64IntelWarningText(state: DesktopUpdateState, m: MFunctionType): string {
+export function arm64IntelWarningText(state: DesktopUpdateState, m: M): string {
   const action = resolveUpdateAction(state);
   if (action === "download") {
     return m(
@@ -69,63 +69,53 @@ export function arm64IntelWarningText(state: DesktopUpdateState, m: MFunctionTyp
   );
 }
 
-export function channelLabel(channel: DesktopUpdateChannel, m: MFunctionType): string {
+export function channelLabel(channel: DesktopUpdateChannel, m: M): string {
   return channel === "nightly"
-    ? m(msg("Nightly", { $context: "release track" }))
-    : m(msg("Stable", { $context: "release track" }));
+    ? m(msg({ context: "release track" })`Nightly`)
+    : m(msg({ context: "release track" })`Stable`);
 }
 
-export function updateTooltip(state: DesktopUpdateState, m: MFunctionType): string {
+export function updateTooltip(state: DesktopUpdateState, m: M): string {
   if (
     state.notAppliedVersion !== undefined &&
     (state.status === "available" || state.status === "downloaded") &&
     downloadedVersionOf(state) === state.notAppliedVersion
   ) {
-    return m(
-      msg("Update {version} did not apply. Click to retry.", { version: state.notAppliedVersion }),
-    );
+    return m(msg`Update ${{ version: state.notAppliedVersion }} did not apply. Click to retry.`);
   }
   if (
     (state.status === "available" || state.status === "error") &&
     state.errorContext === "download" &&
     state.availableVersion
   ) {
-    return m(
-      msg("Download failed for {version}. Click to retry.", { version: state.availableVersion }),
-    );
+    return m(msg`Download failed for ${{ version: state.availableVersion }}. Click to retry.`);
   }
   if (state.status === "available") {
     return state.availableVersion === null
       ? m(msg("Update available ready to download"))
-      : m(msg("Update {version} ready to download", { version: state.availableVersion }));
+      : m(msg`Update ${{ version: state.availableVersion }} ready to download`);
   }
   if (state.status === "downloading") {
     return typeof state.downloadPercent === "number"
-      ? m(msg("Downloading update ({percent}%)", { percent: Math.floor(state.downloadPercent) }))
+      ? m(msg`Downloading update (${{ percent: Math.floor(state.downloadPercent) }}%)`)
       : m(msg("Downloading update"));
   }
   if (state.status === "downloaded") {
     if (state.errorContext === "install" && state.downloadedVersion) {
-      return m(
-        msg("Install failed for {version}. Click to retry.", { version: state.downloadedVersion }),
-      );
+      return m(msg`Install failed for ${{ version: state.downloadedVersion }}. Click to retry.`);
     }
     const version = state.downloadedVersion ?? state.availableVersion;
     return version === null
       ? m(msg("Update ready downloaded. Click to restart and install."))
-      : m(msg("Update {version} downloaded. Click to restart and install.", { version }));
+      : m(msg`Update ${{ version }} downloaded. Click to restart and install.`);
   }
   if (state.status === "error") {
     if (state.errorContext === "install" && state.downloadedVersion) {
-      return m(
-        msg("Install failed for {version}. Click to retry.", { version: state.downloadedVersion }),
-      );
+      return m(msg`Install failed for ${{ version: state.downloadedVersion }}. Click to retry.`);
     }
     if (state.downloadedVersion) {
       return m(
-        msg("Update {version} downloaded. Click to restart and install.", {
-          version: state.downloadedVersion,
-        }),
+        msg`Update ${{ version: state.downloadedVersion }} downloaded. Click to restart and install.`,
       );
     }
     if (state.trackMismatch !== undefined) {
@@ -142,23 +132,19 @@ export function updateTooltip(state: DesktopUpdateState, m: MFunctionType): stri
   const buildChannel = desktopUpdateChannelOf(state.currentVersion);
   if (state.status === "up-to-date" && buildChannel !== state.channel) {
     return m(
-      msg(
-        "This {build} build ignores {track} releases. Review the update track in Settings to finish the switch.",
-        { build: channelLabel(buildChannel, m), track: channelLabel(state.channel, m) },
-      ),
+      msg`This ${{ build: channelLabel(buildChannel, m) }} build ignores ${{ track: channelLabel(state.channel, m) }} releases. Review the update track in Settings to finish the switch.`,
     );
   }
   return m(msg("Up to date"));
 }
 
-export function installConfirmationText(state: DesktopUpdateState, m: MFunctionType): string {
+export function installConfirmationText(state: DesktopUpdateState, m: M): string {
   const version = state.downloadedVersion ?? state.availableVersion;
   return version
     ? m(
-        msg(
-          "Install update {version} and restart T3 Code?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
-          { version },
-        ),
+        msg`Install update ${{ version }} and restart T3 Code?
+
+Any running tasks will be interrupted. Make sure you're ready before continuing.`,
       )
     : m(
         msg(
@@ -174,16 +160,13 @@ export function canCheckForUpdate(state: DesktopUpdateState | null): boolean {
   );
 }
 
-export function updateDisabledReason(
-  state: DesktopUpdateState | null,
-  m: MFunctionType,
-): string | null {
+export function updateDisabledReason(state: DesktopUpdateState | null, m: M): string | null {
   if (!state || (state.enabled && state.status !== "disabled")) return null;
   return state.message?.trim() || m(msg("Automatic updates are not available in this build."));
 }
 
 /** Feed times read "3h ago"; build days from a prerelease version read "today" or "2d ago". */
-export function releaseAgeText(releasedAt: string, nowMs: number, m: MFunctionType): string {
+export function releaseAgeText(releasedAt: string, nowMs: number, m: M): string {
   const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(releasedAt);
   if (!day) return formatRelativeTimeLabel(releasedAt, nowMs, m);
   const now = new Date(nowMs);
@@ -191,5 +174,5 @@ export function releaseAgeText(releasedAt: string, nowMs: number, m: MFunctionTy
   const days = Math.round(
     (today - Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3]))) / 86_400_000,
   );
-  return days <= 0 ? m(msg("today")) : m(msg("{days}d ago", { days }));
+  return days <= 0 ? m(msg("today")) : m(msg`${{ days }}d ago`);
 }

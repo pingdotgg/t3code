@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Check, MessageSquare } from "lucide";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
 import { Dialog, LucideIcon, PlainButton, SearchInput, Spinner } from "../../ui/index.ts";
@@ -89,7 +89,7 @@ export class LinkPullRequestThread extends Command.Service<LinkPullRequestThread
 export function PullRequestThreadPickerDialog(
   h: DetailH,
   picker: NonNullable<PullRequestDetailPanelModel["threadPicker"]>,
-  m: MFunctionType,
+  m: M,
 ) {
   const query = picker.query.trim().toLocaleLowerCase();
   const candidates = (picker.candidates ?? []).filter((thread) =>
@@ -160,7 +160,7 @@ export function PullRequestThreadPickerDialog(
                                   LucideIcon(h, Check, { size: 14 }),
                                   h.span
                                     .class("text-xs text-muted-foreground")
-                                    .children(m(msg("Linked", { $context: "thread is linked" }))),
+                                    .children(m(msg({ context: "thread is linked" })`Linked`)),
                                 ]
                               : null,
                           );

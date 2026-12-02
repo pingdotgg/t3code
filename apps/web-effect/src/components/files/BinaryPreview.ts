@@ -12,8 +12,8 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
 import { ChevronLeft, ChevronRight, File, Folder } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
@@ -333,7 +333,7 @@ const send = (model: BinaryPreviewModel, request: WorkerRequest) => ({
   requestId: model.requestId + 1,
 });
 
-const errorText = (m: MFunctionType, failure: PreviewFailure) =>
+const errorText = (m: M, failure: PreviewFailure) =>
   failure.code === TIMEOUT_CODE
     ? m(msg("This file took too long to preview. Close it and try again."))
     : failure.code === VIEWER_CODE
@@ -482,10 +482,7 @@ export const BinaryPreview = Html.component({
       LucideIcon(h, node, { size: 14 }).attr("class", `pointer-events-none ${className}`);
     const rowsLabel = (value: number) =>
       m(
-        msg("{count, plural, one {{formatted} row} other {{formatted} rows}}", {
-          count: value,
-          formatted: numbers.format(value),
-        }),
+        msg`${plural({ count: value }, { one: part`${{ formatted: numbers.format(value) }} row`, other: part`${{ formatted: numbers.format(value) }} rows` })}`,
       );
     const sizeDetails =
       model.sizeBytes !== null ? ` · ${formatAttachmentSize(model.sizeBytes, m)}` : "";
@@ -517,14 +514,13 @@ export const BinaryPreview = Html.component({
               h.span
                 .class("min-w-0 flex-1 truncate")
                 .children(model.selectedPath ?? (model.folder || m(msg("Archive contents")))),
-              h.span.class("shrink-0 text-muted-foreground").children(
-                `${m(
-                  msg("{count, plural, one {{formatted} entry} other {{formatted} entries}}", {
-                    count: archive.length,
-                    formatted: numbers.format(archive.length),
-                  }),
-                )}${sizeDetails}`,
-              ),
+              h.span
+                .class("shrink-0 text-muted-foreground")
+                .children(
+                  `${m(
+                    msg`${plural({ count: archive.length }, { one: part`${{ formatted: numbers.format(archive.length) }} entry`, other: part`${{ formatted: numbers.format(archive.length) }} entries` })}`,
+                  )}${sizeDetails}`,
+                ),
             );
 
     const table = model.tables?.find((item) => item.name === model.selectedTable);
@@ -540,7 +536,7 @@ export const BinaryPreview = Html.component({
               .children(
                 h.div.class("min-w-32 flex-1").children(
                   NativeSelect(h, {
-                    label: m(msg("Table", { $context: "noun, database table picker" })),
+                    label: m(msg({ context: "noun, database table picker" })`Table`),
                     value: model.selectedTable,
                     size: "compact",
                     disabled: model.busy,
@@ -564,13 +560,11 @@ export const BinaryPreview = Html.component({
                     table.count === 0
                       ? m(msg("0 rows"))
                       : m(
-                          msg("{start}–{end} of {total}", {
-                            start: numbers.format(model.page * SQLITE_PAGE_SIZE + 1),
+                          msg`${{ start: numbers.format(model.page * SQLITE_PAGE_SIZE + 1) }}–${{
                             end: numbers.format(
                               Math.min(table.count, (model.page + 1) * SQLITE_PAGE_SIZE),
                             ),
-                            total: numbers.format(table.count),
-                          }),
+                          }} of ${{ total: numbers.format(table.count) }}`,
                         ),
                   ),
                 navButton(
@@ -590,13 +584,7 @@ export const BinaryPreview = Html.component({
                 `${rowsLabel(table.count)} · ${
                   model.rows
                     ? m(
-                        msg(
-                          "{count, plural, one {{formatted} column} other {{formatted} columns}}",
-                          {
-                            count: model.rows.columns.length,
-                            formatted: numbers.format(model.rows.columns.length),
-                          },
-                        ),
+                        msg`${plural({ count: model.rows.columns.length }, { one: part`${{ formatted: numbers.format(model.rows.columns.length) }} column`, other: part`${{ formatted: numbers.format(model.rows.columns.length) }} columns` })}`,
                       )
                     : m(msg("… columns"))
                 }${sizeDetails}`,
@@ -666,15 +654,15 @@ export const BinaryPreview = Html.component({
                 h.th
                   .attr("scope", "col")
                   .class("px-3 py-2 text-left font-normal")
-                  .children(m(msg("Name", { $context: "column header, file name" }))),
+                  .children(m(msg({ context: "column header, file name" })`Name`)),
                 h.th
                   .attr("scope", "col")
                   .class("px-3 py-2 text-right font-normal")
-                  .children(m(msg("Size", { $context: "column header, file size" }))),
+                  .children(m(msg({ context: "column header, file size" })`Size`)),
                 h.th
                   .attr("scope", "col")
                   .class("px-3 py-2 text-right font-normal")
-                  .children(m(msg("Modified", { $context: "column header, last modified date" }))),
+                  .children(m(msg({ context: "column header, last modified date" })`Modified`)),
               ),
             ),
             h.tbody.children(

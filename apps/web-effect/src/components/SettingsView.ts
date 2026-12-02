@@ -13,7 +13,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { hasCloudPublicConfig } from "../cloud/publicConfig.ts";
 import * as CloudAuth from "../services/CloudAuth.ts";
@@ -350,11 +350,7 @@ function resolveActiveSection(section: string): string {
     : "general";
 }
 
-function sectionLabel(
-  section: string,
-  m: MFunctionType,
-  labels = SETTINGS_BREADCRUMB_LABELS,
-): string {
+function sectionLabel(section: string, m: M, labels = SETTINGS_BREADCRUMB_LABELS): string {
   return m(
     labels[section] ??
       REGISTERED_SETTINGS_SECTION_LABELS[section] ??
@@ -1052,9 +1048,7 @@ const SettingsViewBase = SettingsDef.make({
                               Dialog.Title(h, dialog).children(m(msg("Restore default settings?"))),
                               Dialog.Description(h, dialog).children(
                                 m(
-                                  msg("This will reset: {settings}.", {
-                                    settings: changedDefaults.map((label) => m(label)).join(", "),
-                                  }),
+                                  msg`This will reset: ${{ settings: changedDefaults.map((label) => m(label)).join(", ") }}.`,
                                 ),
                               ),
                             ),

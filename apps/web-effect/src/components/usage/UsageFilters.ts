@@ -1,7 +1,7 @@
 import type { Html } from "@effect/ui/html";
 import type { UsageProviderKind } from "@t3tools/contracts";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
 import { ChevronDown, CircleAlert, SlidersHorizontal } from "lucide";
 
 import { LucideIcon, Menu } from "../../ui/index.ts";
@@ -37,7 +37,7 @@ export interface EnvironmentRow {
 export const EnvironmentFilter = (
   h: H,
   options: {
-    readonly m: MFunctionType;
+    readonly m: M;
     readonly open: boolean;
     readonly label: string;
     readonly allSelected: boolean;
@@ -150,7 +150,7 @@ export const EnvironmentFilter = (
 export const ProviderFilter = (
   h: H,
   options: {
-    readonly m: MFunctionType;
+    readonly m: M;
     readonly open: boolean;
     readonly hidden: ReadonlySet<UsageProviderKind>;
   },
@@ -165,9 +165,7 @@ export const ProviderFilter = (
         : visible.length === 1
           ? PROVIDER_PRESENTATION[visible[0] ?? "codex"].label
           : m(
-              msg("{count, plural, one {{count} providers} other {{count} providers}}", {
-                count: visible.length,
-              }),
+              msg`${plural({ count: visible.length }, { one: part`${{ count: visible.length }} providers`, other: part`${{ count: visible.length }} providers` })}`,
             );
   return Menu.Root(h, {
     key: "providers",

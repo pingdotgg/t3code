@@ -301,7 +301,7 @@ const SideChatPaneBase = Html.component({
       return $.evolve({ actionError: null }).run(
         DeleteSideChat.make({
           threadId: $.props.threadId,
-          title: m(msg('Delete side chat "{title}"?', { title })),
+          title: m(msg`Delete side chat "${{ title }}"?`),
           description: m(msg("This permanently clears its conversation history.")),
         }),
       );

@@ -2,7 +2,7 @@ import type { Html } from "@effect/ui/html";
 import { ChevronDown, ChevronUp } from "lucide";
 
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { ThreadViewMessage } from "./messages.ts";
 import type { ThreadRow } from "./timeline.ts";
@@ -67,7 +67,7 @@ const fisheye = (distance: number | null) =>
 export function renderMinimap(
   h: H,
   rows: ReadonlyArray<ThreadRow>,
-  m: MFunctionType,
+  m: M,
   state: { readonly hoverRowId: string | null; readonly currentRowId: string | null },
 ) {
   const turns = minimapTurns(rows);
@@ -114,9 +114,7 @@ export function renderMinimap(
               .attr(
                 "aria-label",
                 m(
-                  msg("Jump to message: {text}", {
-                    text: turn.userText.slice(0, 80) || m(msg("User message")),
-                  }),
+                  msg`Jump to message: ${{ text: turn.userText.slice(0, 80) || m(msg("User message")) }}`,
                 ),
               )
               .attr("aria-current", index === current ? "true" : undefined)

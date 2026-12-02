@@ -12,7 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-i18n";
+import { msg, plural, part } from "gt-i18n";
 import {
   ArrowDownUp,
   CircleCheck,
@@ -660,7 +660,7 @@ export const PullRequestsView = Html.component({
         const m = messagesFor($.reads.i18n?.locale);
         return $.evolve({
           notice: copied
-            ? m(msg("{label} copied", { label }))
+            ? m(msg`${{ label }} copied`)
             : m(msg("The clipboard is not available here.")),
         });
       },
@@ -760,7 +760,7 @@ export const PullRequestsView = Html.component({
         kindCounts.set(entry.kind, (kindCounts.get(entry.kind) ?? 0) + 1);
       // apps/web's pullRequestHostLabel: the provider's name, or the host where two share a kind.
       const hostOptions = [
-        { value: ALL, label: m(msg("All", { $context: "all hosts" })), icon: Plug2 },
+        { value: ALL, label: m(msg({ context: "all hosts" })`All`), icon: Plug2 },
         ...hostEntries.map((provider) => {
           const presentation = providerPresentation(provider.kind);
           return {
@@ -781,7 +781,7 @@ export const PullRequestsView = Html.component({
       const environmentLabelOf = (entry: SourceControlApi.ListedPullRequest) =>
         environmentLabels.get(entry.environmentId) ?? primaryLabel;
       const filtered = filterCount > 0 || (search.q ?? "").length > 0;
-      const all = m(msg("All", { $context: "pull request filter" }));
+      const all = m(msg({ context: "pull request filter" })`All`);
       const facets = collectFacets(
         [
           ...Option.match(AsyncResult.value(h.queries.facets), {
@@ -821,23 +821,23 @@ export const PullRequestsView = Html.component({
       const filterGroups: ReadonlyArray<FilterGroup> = [
         {
           id: "state",
-          label: m(msg("State", { $context: "pull request filter" })),
+          label: m(msg({ context: "pull request filter" })`State`),
           value: search.state,
           options: [
             { value: "all", label: all, icon: Layers },
             {
               value: "open",
-              label: m(msg("Open", { $context: "pull request state" })),
+              label: m(msg({ context: "pull request state" })`Open`),
               icon: GitPullRequestArrow,
             },
             {
               value: "closed",
-              label: m(msg("Closed", { $context: "pull request state" })),
+              label: m(msg({ context: "pull request state" })`Closed`),
               icon: GitPullRequestClosed,
             },
             {
               value: "merged",
-              label: m(msg("Merged", { $context: "pull request state" })),
+              label: m(msg({ context: "pull request state" })`Merged`),
               icon: GitMerge,
             },
           ],
@@ -850,12 +850,12 @@ export const PullRequestsView = Html.component({
             { value: "all", label: all, icon: Layers },
             {
               value: "reviewing",
-              label: m(msg("Reviewing", { $context: "pull request filter" })),
+              label: m(msg({ context: "pull request filter" })`Reviewing`),
               icon: Eye,
             },
             {
               value: "authored",
-              label: m(msg("Authored", { $context: "pull request filter" })),
+              label: m(msg({ context: "pull request filter" })`Authored`),
               icon: PenLine,
             },
           ],
@@ -876,10 +876,7 @@ export const PullRequestsView = Html.component({
               ...(option.mergedCount > 0
                 ? {
                     detail: m(
-                      msg(
-                        "{count, plural, one {{count} merge loaded} other {{count} merges loaded}}",
-                        { count: option.mergedCount },
-                      ),
+                      msg`${plural({ count: option.mergedCount }, { one: part`${{ count: option.mergedCount }} merge loaded`, other: part`${{ count: option.mergedCount }} merges loaded` })}`,
                     ),
                   }
                 : {}),
@@ -893,11 +890,9 @@ export const PullRequestsView = Html.component({
           icon: Tag,
           summary:
             pickedLabels.length === 0
-              ? m(msg("Any", { $context: "no label filter" }))
+              ? m(msg({ context: "no label filter" })`Any`)
               : m(
-                  msg("{count, plural, one {{count} selected} other {{count} selected}}", {
-                    count: pickedLabels.length,
-                  }),
+                  msg`${plural({ count: pickedLabels.length }, { one: part`${{ count: pickedLabels.length }} selected`, other: part`${{ count: pickedLabels.length }} selected` })}`,
                 ),
           checked: labelOptions.flatMap((option) =>
             pickedLabels.some((name) => name.toLowerCase() === option.name.toLowerCase())
@@ -913,7 +908,7 @@ export const PullRequestsView = Html.component({
         },
         {
           id: "draft",
-          label: m(msg("Draft", { $context: "pull request filter" })),
+          label: m(msg({ context: "pull request filter" })`Draft`),
           value: search.draft,
           options: [
             { value: "all", label: all, icon: Layers },
@@ -923,13 +918,13 @@ export const PullRequestsView = Html.component({
         },
         {
           id: "review",
-          label: m(msg("Review", { $context: "pull request filter" })),
+          label: m(msg({ context: "pull request filter" })`Review`),
           value: search.review,
           options: [
             { value: "all", label: all, icon: Layers },
             {
               value: "approved",
-              label: m(msg("Approved", { $context: "review decision" })),
+              label: m(msg({ context: "review decision" })`Approved`),
               icon: CircleCheck,
             },
             { value: "changes-requested", label: m(msg("Changes requested")), icon: CircleX },
@@ -939,18 +934,18 @@ export const PullRequestsView = Html.component({
         },
         {
           id: "checks",
-          label: m(msg("Checks", { $context: "pull request filter" })),
+          label: m(msg({ context: "pull request filter" })`Checks`),
           value: search.checks,
           options: [
             { value: "all", label: all, icon: Layers },
             {
               value: "passing",
-              label: m(msg("Passing", { $context: "checks filter" })),
+              label: m(msg({ context: "checks filter" })`Passing`),
               icon: CircleCheck,
             },
             {
               value: "failing",
-              label: m(msg("Failing", { $context: "checks filter" })),
+              label: m(msg({ context: "checks filter" })`Failing`),
               icon: CircleX,
             },
           ],
@@ -959,7 +954,7 @@ export const PullRequestsView = Html.component({
           ? [
               {
                 id: "host",
-                label: m(msg("Host", { $context: "pull request filter" })),
+                label: m(msg({ context: "pull request filter" })`Host`),
                 value: search.host ?? ALL,
                 separatorBefore: true,
                 options: hostOptions,
@@ -970,7 +965,7 @@ export const PullRequestsView = Html.component({
           ? [
               {
                 id: "server",
-                label: m(msg("Server", { $context: "pull request filter" })),
+                label: m(msg({ context: "pull request filter" })`Server`),
                 value: search.environmentId ?? ALL,
                 separatorBefore: true,
                 options: [
@@ -985,7 +980,7 @@ export const PullRequestsView = Html.component({
           : []),
         {
           id: "project",
-          label: m(msg("Project", { $context: "pull request filter" })),
+          label: m(msg({ context: "pull request filter" })`Project`),
           value: search.projectId ?? ALL,
           separatorBefore: true,
           options: [
@@ -1143,12 +1138,12 @@ export const PullRequestsView = Html.component({
         searching
           ? ListGhost(h, {
               label: m(msg("Loading pull requests")),
-              caption: m(msg("Searching every host for “{query}”", { query: shownQuery })),
+              caption: m(msg`Searching every host for “${{ query: shownQuery }}”`),
               rows: 5,
             })
           : typedQuery.length > 0
             ? Empty(h, {
-                title: m(msg("Nothing matches “{query}”", { query: shownQuery })),
+                title: m(msg`Nothing matches “${{ query: shownQuery }}”`),
                 description: m(
                   msg(
                     "The hosts were searched for it. Try fewer words, or search by number, author or branch.",
@@ -1257,11 +1252,7 @@ export const PullRequestsView = Html.component({
                       )
                       .children(
                         h.span.children(
-                          m(
-                            msg("{error} Showing the last pull requests loaded.", {
-                              error: listError,
-                            }),
-                          ),
+                          m(msg`${{ error: listError }} Showing the last pull requests loaded.`),
                         ),
                         Button(h, {
                           size: "xs",
@@ -1351,7 +1342,7 @@ export const PullRequestsView = Html.component({
                           open: model.menu.open === "sort",
                           label: m(msg("Sort pull requests")),
                           triggerIcon: ArrowDownUp,
-                          triggerLabel: m(msg("Sort", { $context: "verb, sort a list" })),
+                          triggerLabel: m(msg({ context: "verb, sort a list" })`Sort`),
                           value: search.sort,
                           options: SORT_OPTIONS.map((option) => ({
                             value: option.value,
@@ -1396,7 +1387,7 @@ export const PullRequestsView = Html.component({
                           open: model.menu.open === "host",
                           label: m(msg("Filter by provider")),
                           triggerIcon: Plug2,
-                          triggerLabel: m(msg("All", { $context: "all providers" })),
+                          triggerLabel: m(msg({ context: "all providers" })`All`),
                           iconOnly: search.host !== undefined,
                           value: search.host ?? ALL,
                           options: hostOptions,
@@ -1427,9 +1418,7 @@ export const PullRequestsView = Html.component({
                           .children(
                             provider.detail === null
                               ? m(
-                                  msg("{host}: This host has no working credentials.", {
-                                    host: provider.host,
-                                  }),
+                                  msg`${{ host: provider.host }}: This host has no working credentials.`,
                                 )
                               : `${provider.host}: ${provider.detail}`,
                           ),

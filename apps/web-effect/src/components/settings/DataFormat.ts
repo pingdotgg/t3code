@@ -1,5 +1,5 @@
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { formatRelativeTime } from "../../lib/time.ts";
 
@@ -43,31 +43,24 @@ export function formatDiagnosticsDuration(value: number): string {
   return `${trimZeros((value / 1_000).toFixed(value >= 10_000 ? 1 : 2))} s`;
 }
 
-export function formatCpuTime(seconds: number, m: MFunctionType): string {
+export function formatCpuTime(seconds: number, m: M): string {
   const format = (value: number) => trimZeros(value.toFixed(value >= 10 ? 1 : 2));
   // Pick the unit after rounding so 59.97 seconds never renders as "60s".
   const shortSeconds = format(seconds);
   if (Number(shortSeconds) < 60) {
-    return m(msg("{value}s", { value: shortSeconds, $context: "CPU time in seconds" }));
+    return m(msg({ context: "CPU time in seconds" })`${{ value: shortSeconds }}s`);
   }
   const shortMinutes = format(seconds / 60);
   if (Number(shortMinutes) < 60) {
-    return m(msg("{value}m", { value: shortMinutes, $context: "CPU time in minutes" }));
+    return m(msg({ context: "CPU time in minutes" })`${{ value: shortMinutes }}m`);
   }
   return m(
-    msg("{value}h", {
-      value: trimZeros((seconds / 3_600).toFixed(2)),
-      $context: "CPU time in hours",
-    }),
+    msg({ context: "CPU time in hours" })`${{ value: trimZeros((seconds / 3_600).toFixed(2)) }}h`,
   );
 }
 
 /** A past or upcoming run, as apps/web's ScheduledRelativeLabel words it. */
-export function formatScheduledRelative(
-  iso: string | null,
-  nowMs: number,
-  m: MFunctionType,
-): string {
+export function formatScheduledRelative(iso: string | null, nowMs: number, m: M): string {
   if (!iso) return m(msg("Not scheduled"));
   const diffMs = Date.parse(iso) - nowMs;
   if (!(diffMs > 0)) {
@@ -75,8 +68,8 @@ export function formatScheduledRelative(
   }
   const minutes = Math.ceil(diffMs / 60_000);
   if (minutes < 2) return m(msg("in under a minute"));
-  if (minutes < 60) return m(msg("in {minutes}m", { minutes }));
+  if (minutes < 60) return m(msg`in ${{ minutes }}m`);
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return m(msg("in {hours}h", { hours }));
-  return m(msg("in {days}d", { days: Math.round(hours / 24) }));
+  if (hours < 24) return m(msg`in ${{ hours }}h`);
+  return m(msg`in ${{ days: Math.round(hours / 24) }}d`);
 }

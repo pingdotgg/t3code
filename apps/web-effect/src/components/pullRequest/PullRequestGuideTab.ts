@@ -2,7 +2,7 @@ import { Command, Component, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import { PullRequestReviewGuideResult } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import { msg } from "gt-i18n";
+import { msg, plural, part } from "gt-i18n";
 import * as Schema from "effect/Schema";
 
 import { I18n } from "../../i18n/I18n.ts";
@@ -152,7 +152,7 @@ export const PullRequestGuideTab = Html.component({
         model.error ? Alert(h, { variant: "error", size: "sm" }).children(model.error) : null,
         failed
           ? Alert(h, { variant: "error", size: "sm" }).children(
-              m(msg("The guide could not be written. {detail}", { detail: failed })),
+              m(msg`The guide could not be written. ${{ detail: failed }}`),
             )
           : null,
         guide === null
@@ -169,18 +169,13 @@ export const PullRequestGuideTab = Html.component({
             })
           : [
               h.div.class("flex flex-wrap items-center justify-between gap-2").children(
-                h.span.class(`text-[11px] ${MUTED}`).children(
-                  m(
-                    msg(
-                      "{count, plural, one {{count} stop} other {{count} stops}}, written {date} for {sha}",
-                      {
-                        count: guide.stops.length,
-                        date: formatShortDate(guide.generatedAt),
-                        sha: guide.headSha.slice(0, 7),
-                      },
+                h.span
+                  .class(`text-[11px] ${MUTED}`)
+                  .children(
+                    m(
+                      msg`${plural({ count: guide.stops.length }, { one: part`${{ count: guide.stops.length }} stop`, other: part`${{ count: guide.stops.length }} stops` })}, written ${{ date: formatShortDate(guide.generatedAt) }} for ${{ sha: guide.headSha.slice(0, 7) }}`,
                     ),
                   ),
-                ),
                 h.div.class("flex items-center gap-2").children(
                   Button(h, {
                     variant: "ghost-muted",
@@ -250,15 +245,15 @@ export const PullRequestGuideTab = Html.component({
                                 .key(`${excerpt.path}:${excerptIndex}`)
                                 .class("text-[11px]")
                                 .children(
-                                  h.code.class("font-mono text-foreground").children(
-                                    excerpt.side === "old"
-                                      ? m(
-                                          msg("{location} (old)", {
-                                            location: `${excerpt.path}:${excerpt.start}${excerpt.end > excerpt.start ? `-${excerpt.end}` : ""}`,
-                                          }),
-                                        )
-                                      : `${excerpt.path}:${excerpt.start}${excerpt.end > excerpt.start ? `-${excerpt.end}` : ""}`,
-                                  ),
+                                  h.code
+                                    .class("font-mono text-foreground")
+                                    .children(
+                                      excerpt.side === "old"
+                                        ? m(
+                                            msg`${{ location: `${excerpt.path}:${excerpt.start}${excerpt.end > excerpt.start ? `-${excerpt.end}` : ""}` }} (old)`,
+                                          )
+                                        : `${excerpt.path}:${excerpt.start}${excerpt.end > excerpt.start ? `-${excerpt.end}` : ""}`,
+                                    ),
                                   excerpt.caption
                                     ? h.span.class(MUTED).children(` ${excerpt.caption}`)
                                     : null,
@@ -282,7 +277,7 @@ export const PullRequestGuideTab = Html.component({
                                       question,
                                     }),
                                   })
-                                    .attr("aria-label", m(msg("Ask: {question}", { question })))
+                                    .attr("aria-label", m(msg`Ask: ${{ question }}`))
                                     .children(m(msg("Ask"))),
                                 ),
                             ),

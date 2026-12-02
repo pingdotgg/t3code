@@ -8,7 +8,7 @@ import {
 import type { View } from "@effect/ui";
 import type { Html } from "@effect/ui/html";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import { CircleAlert, Download, Eraser, Gauge, Info, PenLine, RefreshCw, WifiOff, X } from "lucide";
 
 import { formatUpcomingTimestamp } from "../../lib/time.ts";
@@ -260,7 +260,7 @@ const limitRecoveryItem = (
   h: H,
   model: ComposerModel,
   notice: LimitRecoveryNotice,
-  m: MFunctionType,
+  m: M,
 ): ComposerBannerItem => {
   const view = limitRecoveryView(notice, model.passedRecoveryDeadlines);
   const workspaceLimit = notice.errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
@@ -274,10 +274,10 @@ const limitRecoveryItem = (
   const resetDescription =
     time !== null
       ? resumesUpcoming
-        ? m(msg("Resumes {time}", { time }))
+        ? m(msg`Resumes ${{ time }}`)
         : view.resetPassed
-          ? m(msg("Reset {time}", { time }))
-          : m(msg("Resets {time}", { time }))
+          ? m(msg`Reset ${{ time }}`)
+          : m(msg`Resets ${{ time }}`)
       : m(msg("Reset time unavailable; retry manually"));
   const pending = model.recoveryPending;
   const actions = view.canSchedule
@@ -326,7 +326,7 @@ const providerStatusItem = (
   h: H,
   model: ComposerModel,
   notice: ProviderStatusNotice,
-  m: MFunctionType,
+  m: M,
 ): ComposerBannerItem => {
   const provider = notice.providerName;
   const version = notice.version;
@@ -336,12 +336,12 @@ const providerStatusItem = (
     icon: LucideIcon(h, Info, { size: 12 }),
     title:
       notice.kind === "unauthenticated"
-        ? m(msg("{provider} is unauthenticated", { provider }))
+        ? m(msg`${{ provider }} is unauthenticated`)
         : notice.kind === "broken"
-          ? m(msg("{provider} {version} is known to be broken", { provider, version }))
+          ? m(msg`${{ provider }} ${{ version }} is known to be broken`)
           : notice.kind === "unsupported"
-            ? m(msg("{provider} {version} is unsupported", { provider, version }))
-            : m(msg("{provider} provider status", { provider })),
+            ? m(msg`${{ provider }} ${{ version }} is unsupported`)
+            : m(msg`${{ provider }} provider status`),
     description: m(notice.message),
     actions: [
       notice.hasSetup &&
@@ -352,7 +352,7 @@ const providerStatusItem = (
         disabled: model.providerRefreshing,
         onPress: ComposerMessage.PressedRefreshProviderStatus(),
       })
-        .attr("aria-label", m(msg("Refresh {provider} provider status", { provider })))
+        .attr("aria-label", m(msg`Refresh ${{ provider }} provider status`))
         .children(
           LucideIcon(h, RefreshCw, { size: 12 }),
           model.providerRefreshing ? m(msg("Refreshing...")) : m(msg("Refresh")),
@@ -361,30 +361,26 @@ const providerStatusItem = (
     dismiss: {
       label:
         notice.status === "error"
-          ? m(msg("Dismiss {provider} provider error", { provider }))
+          ? m(msg`Dismiss ${{ provider }} provider error`)
           : notice.status === "warning"
-            ? m(msg("Dismiss {provider} provider warning", { provider }))
+            ? m(msg`Dismiss ${{ provider }} provider warning`)
             : notice.status === "ready"
-              ? m(msg("Dismiss {provider} provider ready", { provider }))
-              : m(msg("Dismiss {provider} provider disabled", { provider })),
+              ? m(msg`Dismiss ${{ provider }} provider ready`)
+              : m(msg`Dismiss ${{ provider }} provider disabled`),
       message: ComposerMessage.DismissedProviderStatus({ key: notice.key }),
     },
   };
 };
 
 /** apps/web's useProjectCloneBanner, without the file-copy and Remove project rows. */
-const projectCloneItem = (
-  h: H,
-  clone: ProjectCloneNotice,
-  m: MFunctionType,
-): ComposerBannerItem => {
+const projectCloneItem = (h: H, clone: ProjectCloneNotice, m: M): ComposerBannerItem => {
   const name = projectCloneDisplayName(clone);
   if (clone.phase === "running") {
     return {
       id: `project-clone:${clone.projectId}`,
       variant: "info",
       icon: LucideIcon(h, Download, { size: 12 }),
-      title: m(msg("Cloning {name}", { name })),
+      title: m(msg`Cloning ${{ name }}`),
       description: projectCloneProgressSummary(clone, m),
       actions: [
         BannerAction(
@@ -400,14 +396,12 @@ const projectCloneItem = (
     id: `project-clone:${clone.projectId}`,
     variant: cancelled ? "warning" : "error",
     icon: LucideIcon(h, Download, { size: 12 }),
-    title: cancelled
-      ? m(msg("Cancelled cloning {name}", { name }))
-      : m(msg("Failed to clone {name}", { name })),
+    title: cancelled ? m(msg`Cancelled cloning ${{ name }}`) : m(msg`Failed to clone ${{ name }}`),
     description: cancelled ? m(msg("Retry to bring in the repository.")) : clone.error,
     actions: [
       BannerAction(
         h,
-        m(msg("Retry", { $context: "verb, retries the clone" })),
+        m(msg({ context: "verb, retries the clone" })`Retry`),
         ComposerMessage.PressedProjectCloneAction({ action: "retry" }),
       ),
     ],
@@ -426,7 +420,7 @@ export const composerBannerItems = (
     readonly onThread: boolean;
     /** A disconnect is on its way, so its action is disabled. */
     readonly disconnecting: boolean;
-    readonly m: MFunctionType;
+    readonly m: M;
   },
 ): ReadonlyArray<ComposerBannerItem> => {
   const { model, m } = input;
@@ -486,10 +480,10 @@ export const composerBannerItems = (
         group: "environment",
         icon: LucideIcon(h, WifiOff, { size: 12 }),
         title: connection.awaitingApproval
-          ? m(msg("{environment} is waiting to approve this device", { environment }))
+          ? m(msg`${{ environment }} is waiting to approve this device`)
           : reconnecting
-            ? m(msg("{environment} is reconnecting", { environment }))
-            : m(msg("{environment} is offline", { environment })),
+            ? m(msg`${{ environment }} is reconnecting`)
+            : m(msg`${{ environment }} is offline`),
         description: connection.awaitingApproval
           ? connection.error
           : connection.headline === null
@@ -530,8 +524,8 @@ export const composerBannerItems = (
       title:
         environment !== null
           ? failed
-            ? m(msg("Could not update {environment} server", { environment }))
-            : m(msg("Updating {environment} server", { environment }))
+            ? m(msg`Could not update ${{ environment }} server`)
+            : m(msg`Updating ${{ environment }} server`)
           : failed
             ? m(msg("Could not update server"))
             : m(msg("Updating server")),

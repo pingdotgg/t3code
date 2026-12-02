@@ -110,11 +110,7 @@ export const RemoveT3ConnectEnvironmentDialog = Html.component({
             children: [
               Dialog.Header(h).children(
                 Dialog.Title(h, dialog).children(
-                  m(
-                    msg("Remove {environment} from this device?", {
-                      environment: environmentLabel ?? "",
-                    }),
-                  ),
+                  m(msg`Remove ${{ environment: environmentLabel ?? "" }} from this device?`),
                 ),
                 Dialog.Description(h, dialog).children(
                   m(msg("This forgets its pairing, credentials, and cached threads here.")),
@@ -123,18 +119,16 @@ export const RemoveT3ConnectEnvironmentDialog = Html.component({
                   registration === "registered"
                     ? InlineLinks(
                         m,
-                        msg(
-                          "It stays on your T3 Connect account and keeps its host space. Deregister it in {settings} to free it.",
-                        ),
+                        (slot) =>
+                          msg`It stays on your T3 Connect account and keeps its host space. Deregister it in ${{ settings: slot.settings }} to free it.`,
                         { settings: accountLink },
                       )
                     : registration === "unregistered"
                       ? m(msg("It's no longer on your T3 Connect account."))
                       : InlineLinks(
                           m,
-                          msg(
-                            "This doesn't change your T3 Connect account. To deregister it there, use {settings}.",
-                          ),
+                          (slot) =>
+                            msg`This doesn't change your T3 Connect account. To deregister it there, use ${{ settings: slot.settings }}.`,
                           { settings: accountLink },
                         ),
                 ),

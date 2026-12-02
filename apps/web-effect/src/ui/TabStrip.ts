@@ -3,7 +3,7 @@ import type { Html } from "@effect/ui/html";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 import { Tabs as KitTabs } from "@effect/ui-kit";
 
 import { Icons } from "../components/Icons.ts";
@@ -95,7 +95,7 @@ export const TabStrip = <M>(
      * in front and turns into the close button while the tab is hovered.
      */
     readonly variant?: "default" | "panel" | undefined;
-    readonly resolve?: MFunctionType | undefined;
+    readonly resolve?: Messages | undefined;
   },
 ) => {
   const panel = options.variant === "panel";
@@ -160,8 +160,7 @@ export const TabStrip = <M>(
                           finalIndex(ids, fromId, x < width / 2 ? index : index + 1),
                         );
                       });
-              const closeLabel =
-                tab.closeLabel ?? resolve(msg("Close {title}", { title: tab.title }));
+              const closeLabel = tab.closeLabel ?? resolve(msg`Close ${{ title: tab.title }}`);
               const icon =
                 tab.icon === undefined || tab.icon === null
                   ? null

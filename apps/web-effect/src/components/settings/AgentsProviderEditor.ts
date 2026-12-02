@@ -1,7 +1,7 @@
 import { Mount } from "@effect/ui";
 import type { Html } from "@effect/ui/html";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part as gtPart } from "gt-i18n";
+import type { M } from "gt-i18n";
 import {
   isSecretReference,
   type ProjectId,
@@ -54,7 +54,7 @@ const textInput = (width: string) => inputClass({ size: "sm", width });
 /** A text field that commits when it loses focus or Enter is pressed. */
 export const CommitInput = (
   h: H,
-  m: MFunctionType,
+  m: M,
   options: {
     readonly label: string;
     readonly value: string;
@@ -79,13 +79,13 @@ export const CommitInput = (
 
 const ClearButton = (
   h: H,
-  m: MFunctionType,
+  m: M,
   label: string,
   onPress: ProvidersSettingsMessage,
   disabled = false,
 ) =>
   Button(h, { variant: "ghost-destructive", size: "icon-sm", disabled, onPress })
-    .attr("aria-label", m(msg("Clear {field}", { field: label })))
+    .attr("aria-label", m(msg`Clear ${{ field: label }}`))
     .children(Icons.x(h, 12));
 
 /**
@@ -94,7 +94,7 @@ const ClearButton = (
  */
 export const SecretSourceControl = (
   h: H,
-  m: MFunctionType,
+  m: M,
   options: {
     readonly slot: string;
     readonly label: string;
@@ -117,7 +117,7 @@ export const SecretSourceControl = (
     options.providers.length > 0
       ? SettingsSelect(h, {
           key: `secret-source:${options.slot}`,
-          label: m(msg("{field} source", { field: options.label })),
+          label: m(msg`${{ field: options.label }} source`),
           value: source,
           disabled: options.disabled,
           options: [
@@ -156,7 +156,7 @@ const secretSlot = (instanceId: ProviderInstanceId, target: string, key: string)
 
 const RuntimeFieldControl = (
   h: H,
-  m: MFunctionType,
+  m: M,
   row: AgentsProviderRow,
   field: AgentsRuntimeField,
   environment: AgentsEnvironment,
@@ -235,7 +235,7 @@ const RuntimeFieldControl = (
 
 export const RuntimeFields = (
   h: H,
-  m: MFunctionType,
+  m: M,
   row: AgentsProviderRow,
   environment: AgentsEnvironment,
   model: ProvidersSettingsModel,
@@ -257,12 +257,7 @@ export const RuntimeFields = (
     : null,
 ];
 
-const CommandArguments = (
-  h: H,
-  m: MFunctionType,
-  row: AgentsProviderRow,
-  locks: AgentsManagedLocks | null,
-) => {
+const CommandArguments = (h: H, m: M, row: AgentsProviderRow, locks: AgentsManagedLocks | null) => {
   const args = commandArguments(row.instance.config);
   const locked = locks?.configKeys.has("commandArgs") === true;
   return Settings.Row(h, {
@@ -286,7 +281,7 @@ const CommandArguments = (
                   .class("flex min-w-0 items-center gap-1.5")
                   .children(
                     CommitInput(h, m, {
-                      label: m(msg("Argument {number}", { number: index + 1 })),
+                      label: m(msg`Argument ${{ number: index + 1 }}`),
                       value: argument,
                       mono: true,
                       disabled: locked,
@@ -303,7 +298,7 @@ const CommandArguments = (
                         index,
                       }),
                     })
-                      .attr("aria-label", m(msg("Remove argument {number}", { number: index + 1 })))
+                      .attr("aria-label", m(msg`Remove argument ${{ number: index + 1 }}`))
                       .children(Icons.x(h, 12)),
                   ),
               ),
@@ -315,7 +310,7 @@ const CommandArguments = (
 /** The driver's named environment fields, such as an API key. */
 export const EnvironmentFields = (
   h: H,
-  m: MFunctionType,
+  m: M,
   row: AgentsProviderRow,
   environment: AgentsEnvironment,
   model: ProvidersSettingsModel,
@@ -388,7 +383,7 @@ export const EnvironmentFields = (
 
 export const VariablesEditor = (
   h: H,
-  m: MFunctionType,
+  m: M,
   row: AgentsProviderRow,
   environment: AgentsEnvironment,
   model: ProvidersSettingsModel,
@@ -419,7 +414,7 @@ export const VariablesEditor = (
                 .class("flex min-w-0 flex-wrap items-center gap-1.5")
                 .children(
                   CommitInput(h, m, {
-                    label: m(msg("Environment variable name {number}", { number: index + 1 })),
+                    label: m(msg`Environment variable name ${{ number: index + 1 }}`),
                     value: variable.name,
                     mono: true,
                     disabled: locked,
@@ -429,7 +424,7 @@ export const VariablesEditor = (
                   variable.sensitive
                     ? SecretSourceControl(h, m, {
                         slot: secretSlot(instanceId, "environment", `variable:${variable.name}`),
-                        label: m(msg("Environment variable value {number}", { number: index + 1 })),
+                        label: m(msg`Environment variable value ${{ number: index + 1 }}`),
                         value: variable.value,
                         configured:
                           variable.valueRedacted === true ||
@@ -458,7 +453,7 @@ export const VariablesEditor = (
                         onClear: Msg.ChangedVariableValue({ instanceId, index, value: "" }),
                       })
                     : CommitInput(h, m, {
-                        label: m(msg("Environment variable value {number}", { number: index + 1 })),
+                        label: m(msg`Environment variable value ${{ number: index + 1 }}`),
                         value: typeof variable.value === "string" ? variable.value : "",
                         placeholder: "value",
                         disabled: locked,
@@ -468,7 +463,7 @@ export const VariablesEditor = (
                     key: `sensitive:${instanceId}:${index}`,
                     checked: variable.sensitive,
                     label: m(
-                      msg("Mark environment variable {name} as sensitive", { name: variable.name }),
+                      msg`Mark environment variable ${{ name: variable.name }} as sensitive`,
                     ),
                     disabled: locked,
                     onCheckedChange: () => Msg.ToggledVariableSensitive({ instanceId, index }),
@@ -488,7 +483,7 @@ export const VariablesEditor = (
                   })
                     .attr(
                       "aria-label",
-                      m(msg("Remove environment variable {name}", { name: variable.name })),
+                      m(msg`Remove environment variable ${{ name: variable.name }}`),
                     )
                     .children(Icons.trash(h, 12)),
                 );
@@ -552,7 +547,7 @@ export const VariablesEditor = (
 
 export const ModelsList = (
   h: H,
-  m: MFunctionType,
+  m: M,
   row: AgentsProviderRow,
   environment: AgentsEnvironment,
   settings: AgentsProviderSettings | null,
@@ -580,16 +575,18 @@ export const ModelsList = (
   const hiddenCount = builtIn.filter((entry) => hidden.includes(entry.slug)).length;
   const draft = model.customModelDraft?.instanceId === instanceId ? model.customModelDraft : null;
   const summary = [
-    m(msg("{count, plural, one {{count} model} other {{count} models}}", { count: all.length })),
+    m(
+      msg`${plural({ count: all.length }, { one: gtPart`${{ count: all.length }} model`, other: gtPart`${{ count: all.length }} models` })}`,
+    ),
     favorites.size > 0
       ? m(
-          msg("{count, plural, one {{count} favorite} other {{count} favorites}}", {
-            count: favorites.size,
-          }),
+          msg`${plural({ count: favorites.size }, { one: gtPart`${{ count: favorites.size }} favorite`, other: gtPart`${{ count: favorites.size }} favorites` })}`,
         )
       : null,
     hiddenCount > 0
-      ? m(msg("{count, plural, other {{count} hidden}}", { count: hiddenCount }))
+      ? m(
+          msg`${plural({ count: hiddenCount }, { other: gtPart`${{ count: hiddenCount }} hidden` })}`,
+        )
       : null,
   ]
     .filter((part) => part !== null)
@@ -639,8 +636,8 @@ export const ModelsList = (
               .attr(
                 "aria-label",
                 isFavorite
-                  ? m(msg("Remove {name} from favorites", { name: entry.name }))
-                  : m(msg("Add {name} to favorites", { name: entry.name })),
+                  ? m(msg`Remove ${{ name: entry.name }} from favorites`)
+                  : m(msg`Add ${{ name: entry.name }} to favorites`),
               )
               .attr("aria-pressed", isFavorite ? "true" : "false")
               .children(
@@ -669,7 +666,7 @@ export const ModelsList = (
           entry.isCustom
             ? h.span
                 .class("shrink-0 text-2xs text-muted-foreground/70")
-                .children(m(msg("custom", { $context: "badge, user-added model" })))
+                .children(m(msg({ context: "badge, user-added model" })`custom`))
             : null,
         ),
         h.span
@@ -695,7 +692,7 @@ export const ModelsList = (
                         direction: -1,
                       }),
                     })
-                      .attr("aria-label", m(msg("Move {name} up", { name: entry.name })))
+                      .attr("aria-label", m(msg`Move ${{ name: entry.name }} up`))
                       .children(LucideIcon(h, ArrowUp, { size: 12 })),
                 }),
                 Tooltip.Trigger(h, {
@@ -713,7 +710,7 @@ export const ModelsList = (
                         direction: 1,
                       }),
                     })
-                      .attr("aria-label", m(msg("Move {name} down", { name: entry.name })))
+                      .attr("aria-label", m(msg`Move ${{ name: entry.name }} down`))
                       .children(LucideIcon(h, ArrowDown, { size: 12 })),
                 }),
               ]
@@ -729,7 +726,7 @@ export const ModelsList = (
                     element: trigger(h.button),
                     onPress: Msg.PressedRemoveCustomModel({ instanceId, slug: entry.slug }),
                   })
-                    .attr("aria-label", m(msg("Remove {name}", { name: entry.slug })))
+                    .attr("aria-label", m(msg`Remove ${{ name: entry.slug }}`))
                     .children(LucideIcon(h, X, { size: 12 })),
               })
             : null,
@@ -749,7 +746,7 @@ export const ModelsList = (
               checked: !isHidden,
               size: "sm",
               disabled: entry.isCustom,
-              label: m(msg("Show {name} in the model picker", { name: entry.name })),
+              label: m(msg`Show ${{ name: entry.name }} in the model picker`),
               onToggle: Msg.ToggledModelHidden({
                 instanceId,
                 model: entry.slug,
@@ -767,7 +764,7 @@ export const ModelsList = (
           ? groupLabel(m(msg("Favorites")), index === 0)
           : null,
         startsGroup && favorites.size > 0 && group === "visible"
-          ? groupLabel(m(msg("All", { $context: "group of all visible models" })), index === 0)
+          ? groupLabel(m(msg({ context: "group of all visible models" })`All`), index === 0)
           : null,
         startsGroup && group === "hidden"
           ? groupLabel(m(msg("Hidden from picker")), index === 0)
@@ -837,7 +834,7 @@ export const ModelsList = (
               size: "xs",
               disabled: draft.slug.trim().length === 0,
               onPress: Msg.PressedSaveCustomModel(),
-            }).children(m(msg("Add", { $context: "verb, adds a custom model" }))),
+            }).children(m(msg({ context: "verb, adds a custom model" })`Add`)),
             Button(h, {
               variant: "ghost-muted",
               size: "xs",
@@ -861,12 +858,7 @@ export const ModelsList = (
   );
 };
 
-const AuthFlow = (
-  h: H,
-  m: MFunctionType,
-  row: AgentsProviderRow,
-  model: ProvidersSettingsModel,
-) => {
+const AuthFlow = (h: H, m: M, row: AgentsProviderRow, model: ProvidersSettingsModel) => {
   const state = model.auth[row.instanceId];
   if (!state) return null;
   const instanceId = row.instanceId;
@@ -959,7 +951,7 @@ const AuthFlow = (
 
 export const AccountRow = (
   h: H,
-  m: MFunctionType,
+  m: M,
   row: AgentsProviderRow,
   model: ProvidersSettingsModel,
   label: string,
@@ -985,11 +977,11 @@ export const AccountRow = (
             : m(msg("Finish signing in in your browser."))
     : signedIn
       ? live.authEmail
-        ? m(msg("Signed in as {email}.", { email: live.authEmail }))
+        ? m(msg`Signed in as ${{ email: live.authEmail }}.`)
         : m(msg("Signed in."))
       : !live.canAuthenticate
         ? m(msg("No in-app sign-in advertised. Follow the provider's docs to finish setup."))
-        : m(msg("Sign in on {environment}.", { environment: label }));
+        : m(msg`Sign in on ${{ environment: label }}.`);
   return Settings.Row(h, {
     title: m(msg("Account")),
     description,
@@ -1001,7 +993,7 @@ export const AccountRow = (
         ? h.span
             .class("block")
             .children(
-              m(msg("Code:", { $context: "device sign-in code label" })),
+              m(msg({ context: "device sign-in code label" })`Code:`),
               " ",
               h.code.class("font-mono text-foreground").children(state.userCode),
             )
@@ -1086,36 +1078,26 @@ const INSTALL_RUNNING = new Set(["downloading", "extracting", "verifying"]);
 
 const megabytes = (bytes: number) => (bytes / 1_048_576).toFixed(1);
 
-export const InstallRow = (
-  h: H,
-  m: MFunctionType,
-  row: AgentsProviderRow,
-  model: ProvidersSettingsModel,
-) => {
+export const InstallRow = (h: H, m: M, row: AgentsProviderRow, model: ProvidersSettingsModel) => {
   const state = model.install[row.instanceId];
   const running = state !== undefined && INSTALL_RUNNING.has(state.phase);
   const description = running
     ? state.phase === "downloading"
       ? state.totalBytes === null
-        ? m(msg("Downloading {downloaded} MB.", { downloaded: megabytes(state.downloadedBytes) }))
+        ? m(msg`Downloading ${{ downloaded: megabytes(state.downloadedBytes) }} MB.`)
         : m(
-            msg("Downloading {downloaded} of {total} MB.", {
-              downloaded: megabytes(state.downloadedBytes),
-              total: megabytes(state.totalBytes),
-            }),
+            msg`Downloading ${{ downloaded: megabytes(state.downloadedBytes) }} of ${{ total: megabytes(state.totalBytes) }} MB.`,
           )
       : state.phase === "extracting"
-        ? m(msg("Installing {provider}.", { provider: row.driverLabel }))
-        : m(msg("Checking {provider}.", { provider: row.driverLabel }))
+        ? m(msg`Installing ${{ provider: row.driverLabel }}.`)
+        : m(msg`Checking ${{ provider: row.driverLabel }}.`)
     : state?.phase === "failed"
       ? (state.message ?? m(msg("Install failed. Try again.")))
       : row.live?.installed
         ? state?.installedVersion
-          ? m(msg("Managed by T3 Code · v{version}.", { version: state.installedVersion }))
-          : m(msg("{provider} is installed.", { provider: row.driverLabel }))
-        : m(
-            msg("T3 Code downloads and manages {provider} for you.", { provider: row.driverLabel }),
-          );
+          ? m(msg`Managed by T3 Code · v${{ version: state.installedVersion }}.`)
+          : m(msg`${{ provider: row.driverLabel }} is installed.`)
+        : m(msg`T3 Code downloads and manages ${{ provider: row.driverLabel }} for you.`);
   return Settings.Row(h, {
     title: m(msg("Install")),
     description,
@@ -1132,12 +1114,12 @@ export const InstallRow = (
         }).children(
           row.live?.installed
             ? m(msg("Reinstall"))
-            : m(msg("Install {provider}", { provider: row.driverLabel })),
+            : m(msg`Install ${{ provider: row.driverLabel }}`),
         ),
   });
 };
 
-export const CodexSetupRow = (h: H, m: MFunctionType, row: AgentsProviderRow) =>
+export const CodexSetupRow = (h: H, m: M, row: AgentsProviderRow) =>
   Settings.Row(h, {
     title: m(msg("Codex runtime")),
     description:
@@ -1159,7 +1141,7 @@ export const CodexSetupRow = (h: H, m: MFunctionType, row: AgentsProviderRow) =>
 
 export const ProjectOverrideRow = (
   h: H,
-  m: MFunctionType,
+  m: M,
   row: AgentsProviderRow,
   settings: AgentsProviderSettings,
   projects: ReadonlyArray<{ readonly id: ProjectId; readonly title: string }>,
@@ -1178,7 +1160,7 @@ export const ProjectOverrideRow = (
     control: [
       SettingsSelect(h, {
         key: `override-project:${row.instanceId}`,
-        label: m(msg("Project", { $context: "settings layer" })),
+        label: m(msg({ context: "settings layer" })`Project`),
         value: projectId,
         options: projects.map((project) => ({ value: project.id, label: project.title })),
         onChange: (next) => Msg.ChangedOverrideProject({ projectId: next }),
@@ -1191,8 +1173,8 @@ export const ProjectOverrideRow = (
         value: override === undefined ? "inherit" : override ? "on" : "off",
         options: [
           { value: "inherit", label: m(msg("Device setting")) },
-          { value: "on", label: m(msg("On", { $context: "setting state" })) },
-          { value: "off", label: m(msg("Off", { $context: "setting state" })) },
+          { value: "on", label: m(msg({ context: "setting state" })`On`) },
+          { value: "off", label: m(msg({ context: "setting state" })`Off`) },
         ],
         onChange: (value) => Msg.ChangedProjectOverride({ instanceId: row.instanceId, value }),
       }),

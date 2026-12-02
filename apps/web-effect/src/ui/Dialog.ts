@@ -1,7 +1,7 @@
 import type { Component, View } from "@effect/ui";
 import type { Html } from "@effect/ui/html";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M as Messages } from "gt-i18n";
 import {
   AlertDialog as KitAlertDialog,
   Dialog as KitDialog,
@@ -68,7 +68,7 @@ export const Content = <M, C extends View.Children<M>>(
     readonly position?: "center" | "top" | undefined;
     /** apps/web's default; needs the `close` part, so pass the whole `dialog`. */
     readonly showClose?: boolean | undefined;
-    readonly resolve?: MFunctionType | undefined;
+    readonly resolve?: Messages | undefined;
     readonly children: C;
   },
 ) => {
@@ -78,7 +78,7 @@ export const Content = <M, C extends View.Children<M>>(
       : Button(h, { variant: "ghost", size: "icon", element: dialog.close(h.button) })
           .attr(
             "aria-label",
-            (options.resolve ?? mFallback)(msg("Close", { $context: "button, closes the dialog" })),
+            (options.resolve ?? mFallback)(msg({ context: "button, closes the dialog" })`Close`),
           )
           .class("absolute end-2 top-2")
           .children(Icons.x(h, 16));

@@ -116,7 +116,9 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
 
   const openAdvanced = (currentShell: VisitedShell | null, openedAtBefore: number | null) => {
     const currentOpenedAt = currentShell?.opens?.openedAt ?? null;
-    return currentOpenedAt !== null && (openedAtBefore === null || currentOpenedAt > openedAtBefore);
+    return (
+      currentOpenedAt !== null && (openedAtBefore === null || currentOpenedAt > openedAtBefore)
+    );
   };
 
   // A lost-ack open followed by a mark-unread looks like another device's open of an

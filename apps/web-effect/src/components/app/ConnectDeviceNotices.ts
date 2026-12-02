@@ -11,8 +11,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -97,7 +97,7 @@ const project = (
   })),
 });
 
-const deviceName = (client: string | null, m: MFunctionType) => client ?? m(msg("Unknown device"));
+const deviceName = (client: string | null, m: M) => client ?? m(msg("Unknown device"));
 
 const accessChanges = Stream.unwrap(
   Effect.gen(function* () {
@@ -181,15 +181,10 @@ export const ConnectDeviceNotices = Html.component({
             id: `${CONNECT_TOAST_PREFIX}${request.id}`,
             variant: "info",
             title: m(
-              msg("A device wants to connect to {environmentLabel}", {
-                environmentLabel: access.environmentLabel,
-              }),
+              msg`A device wants to connect to ${{ environmentLabel: access.environmentLabel }}`,
             ),
             description: m(
-              msg("{device}. Approve only if it shows code {code}.", {
-                device: deviceName(request.client, m),
-                code: request.code,
-              }),
+              msg`${{ device: deviceName(request.client, m) }}. Approve only if it shows code ${{ code: request.code }}.`,
             ),
             timeout: request.expiresAtMs - now,
           }),
@@ -214,23 +209,15 @@ export const ConnectDeviceNotices = Html.component({
               id: `${CONNECT_TOAST_PREFIX}new`,
               variant: "warning",
               title: m(
-                msg("New device signed in to {environmentLabel}", {
-                  environmentLabel: access.environmentLabel,
-                }),
+                msg`New device signed in to ${{ environmentLabel: access.environmentLabel }}`,
               ),
               description:
                 unseen.length === 1
                   ? m(
-                      msg("{device} connected through {product}. Not you? Review it.", {
-                        device: deviceName(first?.client ?? null, m),
-                        product: "T3 Connect",
-                      }),
+                      msg`${{ device: deviceName(first?.client ?? null, m) }} connected through ${{ product: "T3 Connect" }}. Not you? Review it.`,
                     )
                   : m(
-                      msg(
-                        "{count, plural, one {{count} device} other {{count} devices}} connected through {product}. Not you? Review them.",
-                        { count: unseen.length, product: "T3 Connect" },
-                      ),
+                      msg`${plural({ count: unseen.length }, { one: part`${{ count: unseen.length }} device`, other: part`${{ count: unseen.length }} devices` })} connected through ${{ product: "T3 Connect" }}. Not you? Review them.`,
                     ),
               timeout: 0,
             }),

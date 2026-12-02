@@ -845,7 +845,7 @@ export const App = Html.component({
         const route = appPath === null ? null : Option.getOrNull(AppRoute.parse(appPath));
         if (route !== null) return $.run(Router.push(AppRoute, route).pipe(Command.asNoop));
         return $.evolve({
-          error: messagesFor($.model.locale)(msg("Could not open the link: {url}", { url })),
+          error: messagesFor($.model.locale)(msg`Could not open the link: ${{ url }}`),
         });
       },
       ReceivedAppActivation: ($, { request }) => {
@@ -1178,7 +1178,7 @@ export const App = Html.component({
               if (toast.id.startsWith(CONNECT_DEVICE_TOAST_PREFIX)) {
                 const m = messagesFor(model.locale);
                 const review = {
-                  label: m(msg("Review", { $context: "verb, opens the device in settings" })),
+                  label: m(msg({ context: "verb, opens the device in settings" })`Review`),
                   onPress: AppMessage.RequestedSettingsSection({ section: "access" }),
                 };
                 const linkId = toast.id.slice(CONNECT_DEVICE_TOAST_PREFIX.length);

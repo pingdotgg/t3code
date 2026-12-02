@@ -8,8 +8,9 @@ import {
   type SettingsSecretValue,
   EnvironmentId,
 } from "@t3tools/contracts";
-import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { msg, plural, part as gtPart } from "gt-i18n";
+import { asText } from "../../i18n/messages.ts";
+import type { M } from "gt-i18n";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
@@ -322,10 +323,10 @@ function draftFromHost(kind: HostKind, id: string, hosts: AgentsDeviceHosts): Dr
 const hostsOf = (model: { readonly hosts: AsyncResult.AsyncResult<AgentsDeviceHosts, string> }) =>
   AsyncResult.isSuccess(model.hosts) ? model.hosts.value : null;
 
-function tokenDescription(value: SettingsSecretValue | undefined, m: MFunctionType): string {
+function tokenDescription(value: SettingsSecretValue | undefined, m: M): string {
   if (value === undefined || value === "") return m(msg("No token saved."));
   if (isSecretReference(value)) {
-    return m(msg("Reads from secret provider {provider}.", { provider: value.provider }));
+    return m(msg`Reads from secret provider ${{ provider: value.provider }}.`);
   }
   return m(msg("A token is saved. Leave this blank to keep it."));
 }
@@ -351,7 +352,7 @@ const Field = (
       .attr("placeholder", options.placeholder ?? ""),
   );
 
-const CheckLine = (h: H, check: Check | undefined, m: MFunctionType) =>
+const CheckLine = (h: H, check: Check | undefined, m: M) =>
   check === undefined
     ? null
     : h.p
@@ -375,7 +376,7 @@ const DraftEditor = (
   draft: Draft,
   hosts: AgentsDeviceHosts,
   model: DeviceSourcesModel,
-  m: MFunctionType,
+  m: M,
 ) => {
   const isNew = draft.originalId === null;
   const title = m(
@@ -424,7 +425,7 @@ const DraftEditor = (
               field: "port",
               label: m(msg("Port")),
               value: draft.port,
-              placeholder: m(msg("Default", { $context: "uses the default SSH port" })),
+              placeholder: m(msg({ context: "uses the default SSH port" })`Default`),
               type: "number",
             }),
           ),
@@ -667,7 +668,7 @@ interface SourceRow {
 function sourceRows(
   hosts: AgentsDeviceHosts,
   state: AgentsDeviceState | null,
-  m: MFunctionType,
+  m: M,
 ): ReadonlyArray<SourceRow> {
   const local = state?.hosts.find((host) => host.kind === "local");
   return [
@@ -694,14 +695,7 @@ function sourceRows(
       id: host.id,
       title: host.label,
       description: m(
-        msg(
-          "Up to {sessions, plural, one {{sessions} session} other {{sessions} sessions}} at once, each stopped after {maxMinutes} min or {idleMinutes} idle min",
-          {
-            sessions: host.maxConcurrentSessions,
-            maxMinutes: host.maxSessionMinutes,
-            idleMinutes: host.idleMinutes,
-          },
-        ),
+        msg`Up to ${plural({ sessions: host.maxConcurrentSessions }, { one: gtPart`${{ sessions: host.maxConcurrentSessions }} session`, other: gtPart`${{ sessions: host.maxConcurrentSessions }} sessions` })} at once, each stopped after ${{ maxMinutes: host.maxSessionMinutes }} min or ${{ idleMinutes: host.idleMinutes }} idle min`,
       ),
     })),
     ...hosts.simlock.map((host) => ({
@@ -711,10 +705,7 @@ function sourceRows(
       id: host.id,
       title: host.label,
       description: `${host.gatewayUrl.replace(/^https?:\/\//, "")} · ${m(
-        msg(
-          "{count, plural, one {Up to {count} device at once, each released after {minutes} min} other {Up to {count} devices at once, each released after {minutes} min}}",
-          { count: host.maxLeases, minutes: host.maxLeaseMinutes },
-        ),
+        msg`${plural({ count: host.maxLeases }, { one: gtPart`Up to ${{ count: host.maxLeases }} device at once, each released after ${{ minutes: host.maxLeaseMinutes }} min`, other: gtPart`Up to ${{ count: host.maxLeases }} devices at once, each released after ${{ minutes: host.maxLeaseMinutes }} min` })}`,
       )}`,
     })),
   ];
@@ -742,13 +733,13 @@ const PLATFORM_ICONS: Record<
   },
 };
 
-const PlatformIcon = (h: H, platform: string, source: string, m: MFunctionType) => {
+const PlatformIcon = (h: H, platform: string, source: string, m: M) => {
   const icon = PLATFORM_ICONS[platform];
   if (icon === undefined) return null;
   return h.span
     .key(platform)
     .attr("role", "img")
-    .attr("aria-label", m(msg("{source}: {platform} available", { source, platform: icon.label })))
+    .attr("aria-label", m(msg`${{ source }}: ${{ platform: icon.label }} available`))
     .class("relative grid size-6 shrink-0 place-items-center rounded-md text-foreground")
     .children(
       h
@@ -763,7 +754,7 @@ const PlatformIcon = (h: H, platform: string, source: string, m: MFunctionType) 
 function rowStatus(
   status: AgentsDeviceState["hosts"][number] | undefined,
   state: AgentsDeviceState | null,
-  m: MFunctionType,
+  m: M,
 ): {
   readonly tone: "pending" | "error";
   readonly label: string;
@@ -777,7 +768,7 @@ function rowStatus(
     case "failed":
       return {
         tone: "error",
-        label: m(msg("Failed", { $context: "device host status" })),
+        label: m(msg({ context: "device host status" })`Failed`),
         detail: status.detail,
       };
     default:
@@ -785,11 +776,11 @@ function rowStatus(
   }
 }
 
-const RowActions = (h: H, row: SourceRow, model: DeviceSourcesModel, m: MFunctionType) => {
+const RowActions = (h: H, row: SourceRow, model: DeviceSourcesModel, m: M) => {
   const disabled = model.busy || model.draft !== null;
   const items = [
     ...(row.kind === "ssh" ? [{ value: "test", label: m(msg("Test connection")) }] : []),
-    { value: "remove", label: m(msg("Remove", { $context: "verb, removes a device source" })) },
+    { value: "remove", label: m(msg({ context: "verb, removes a device source" })`Remove`) },
   ];
   return h.div.class("flex shrink-0 items-center gap-1").children(
     Button(h, {
@@ -798,7 +789,7 @@ const RowActions = (h: H, row: SourceRow, model: DeviceSourcesModel, m: MFunctio
       disabled,
       onPress: DeviceSourcesMessage.PressedEditHost({ kind: row.kind as HostKind, id: row.id }),
     })
-      .attr("aria-label", m(msg("Edit {name}", { name: row.title })))
+      .attr("aria-label", m(msg`Edit ${{ name: row.title }}`))
       .children(m(msg("Edit"))),
     Menu.Root(h, {
       key: `row-menu-${row.key}`,
@@ -840,7 +831,7 @@ const HostRow = (
   state: AgentsDeviceState | null,
   model: DeviceSourcesModel,
   devicesEnabled: boolean,
-  m: MFunctionType,
+  m: M,
 ) => {
   const host = state?.hosts.find((entry) => entry.id === row.id);
   const status = devicesEnabled ? rowStatus(host, state, m) : null;
@@ -1171,7 +1162,7 @@ export const AgentsDeviceSources = Html.component({
                 : {
                     ok: true,
                     pending: false,
-                    message: msg("Signed in as {account}.", { account: account.signedInAs }),
+                    message: asText(msg`Signed in as ${{ account: account.signedInAs }}.`),
                     detail: null,
                   },
           }),
@@ -1202,10 +1193,10 @@ export const AgentsDeviceSources = Html.component({
                       detail: null,
                       message:
                         identity.tokenSource === "env"
-                          ? msg("Using this machine's agent-device token ({signedInAs}).", {
-                              signedInAs: identity.signedInAs,
-                            })
-                          : msg("Accepted as {signedInAs}.", { signedInAs: identity.signedInAs }),
+                          ? asText(
+                              msg`Using this machine's agent-device token (${{ signedInAs: identity.signedInAs }}).`,
+                            )
+                          : asText(msg`Accepted as ${{ signedInAs: identity.signedInAs }}.`),
                     },
               ),
             ),

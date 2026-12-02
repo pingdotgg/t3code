@@ -144,7 +144,7 @@ export const SavePlanToWorkspace = Html.component({
                       Dialog.Header(h).children(
                         Dialog.Title(h, dialog).children(m(msg("Save plan to workspace"))),
                         Dialog.Description(h, dialog).children(
-                          m(msg("Enter a path relative to {path}.", { path: cwd })),
+                          m(msg`Enter a path relative to ${{ path: cwd }}.`),
                         ),
                       ),
                       Dialog.Panel(h).children(

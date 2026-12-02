@@ -312,10 +312,7 @@ export const OpenXmlPreview = Html.component({
               .attr("aria-live", "polite")
               .children(
                 m(
-                  msg("Slide {page} of {count}", {
-                    page: String(model.slide + 1),
-                    count: String(model.slides),
-                  }),
+                  msg`Slide ${{ page: String(model.slide + 1) }} of ${{ count: String(model.slides) }}`,
                 ),
               ),
             slideButton(

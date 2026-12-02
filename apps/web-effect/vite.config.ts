@@ -1,5 +1,6 @@
 import * as NodeURL from "node:url";
 
+import { vite as gtCompiler } from "@generaltranslation/compiler";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig, type Plugin } from "vite-plus";
 import { DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
@@ -186,6 +187,8 @@ export default defineConfig({
         },
       ],
     },
+    // As apps/web: hashes each message template at build time, so the runtime does not.
+    { ...gtCompiler(), apply: "build" },
     pureTopLevelCalls(WORKSPACE_SOURCE),
     tailwindcss(),
     thirdPartyLicensesPlugin({

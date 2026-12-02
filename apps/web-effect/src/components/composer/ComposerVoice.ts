@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import { Check, CircleAlert, Mic, RefreshCw, X } from "lucide";
 
 import * as ComposerApi from "../../services/ComposerApi.ts";
@@ -89,12 +89,12 @@ const MountVoiceMeter = Mount.makeStream(
 );
 
 /** apps/web's resolveSpeechPresentation: one short status line per phase. */
-export const voiceStatus = (voice: VoiceState, m: MFunctionType) => {
+export const voiceStatus = (voice: VoiceState, m: M) => {
   switch (voice) {
     case "starting":
       return m(msg("Starting…"));
     case "recording":
-      return m(msg("Recording", { $context: "voice input status" }));
+      return m(msg({ context: "voice input status" })`Recording`);
     case "transcribing":
       return m(msg("Transcribing…"));
     case "cleaning":
@@ -109,7 +109,7 @@ export const VoicePill = (
   h: H,
   options: {
     readonly voice: VoiceState;
-    readonly m: MFunctionType;
+    readonly m: M;
     readonly finishShortcut: string | null;
   },
 ) => {
@@ -170,7 +170,7 @@ export const VoicePill = (
             onPress: ComposerMessage.PressedSkipCleanup(),
           })
             .class("shrink-0")
-            .children(m(msg("Skip", { $context: "verb, skips cleaning up the transcript" })))
+            .children(m(msg({ context: "verb, skips cleaning up the transcript" })`Skip`))
         : recordingLayout
           ? WithTooltip(h, {
               id: "voice-finish",
@@ -195,7 +195,7 @@ export const VoicePill = (
 };
 
 /** apps/web's live transcription box: committed text, then the still-changing tail. */
-export const LiveTranscript = (h: H, preview: SpeechStreamText, m: MFunctionType) =>
+export const LiveTranscript = (h: H, preview: SpeechStreamText, m: M) =>
   // column-reverse pins the scroll to the bottom; the single inner div keeps the text in order.
   h.div
     .attr("aria-label", m(msg("Live transcription")))
@@ -217,7 +217,7 @@ const languageLabel = (code: string, locale: string) => {
   }
 };
 
-const ModelStep = (h: H, setup: VoiceSetup, m: MFunctionType, locale: string) => {
+const ModelStep = (h: H, setup: VoiceSetup, m: M, locale: string) => {
   const model = setup.model;
   const progress =
     model?.downloaded === null || model === null
@@ -235,17 +235,17 @@ const ModelStep = (h: H, setup: VoiceSetup, m: MFunctionType, locale: string) =>
                 h.h3.class("min-w-0 truncate font-medium").children(model.name),
                 h.span
                   .class("shrink-0 text-xs text-muted-foreground tabular-nums")
-                  .children(m(msg("{size} MB", { size: Math.round(model.size / 1024 / 1024) }))),
+                  .children(m(msg`${{ size: Math.round(model.size / 1024 / 1024) }} MB`)),
               ),
-            h.p.class("text-xs text-muted-foreground").children(
-              model.recommended && setup.language !== null
-                ? m(
-                    msg("Recommended for {languageName}. Includes a 1.2 MB silence detector.", {
-                      languageName: languageLabel(setup.language, locale),
-                    }),
-                  )
-                : m(msg("Includes a 1.2 MB silence detector.")),
-            ),
+            h.p
+              .class("text-xs text-muted-foreground")
+              .children(
+                model.recommended && setup.language !== null
+                  ? m(
+                      msg`Recommended for ${{ languageName: languageLabel(setup.language, locale) }}. Includes a 1.2 MB silence detector.`,
+                    )
+                  : m(msg("Includes a 1.2 MB silence detector.")),
+              ),
             setup.downloading &&
               h.div
                 .attr("role", "status")
@@ -270,7 +270,7 @@ const ModelStep = (h: H, setup: VoiceSetup, m: MFunctionType, locale: string) =>
                         ? m(msg("Verifying…"))
                         : progress === null
                           ? m(msg("Starting download…"))
-                          : m(msg("{progress}% downloaded", { progress })),
+                          : m(msg`${{ progress }}% downloaded`),
                     ),
                 ),
           )
@@ -296,7 +296,7 @@ const ModelStep = (h: H, setup: VoiceSetup, m: MFunctionType, locale: string) =>
 const MicrophoneStep = (
   h: H,
   setup: VoiceSetup,
-  m: MFunctionType,
+  m: M,
   order: ReadonlyArray<VoiceMicrophoneEntry>,
 ) => {
   const selected = preferredMicrophoneId(order, setup.microphones);
@@ -354,7 +354,7 @@ export const VoiceSetupDialog = (
   h: H,
   options: {
     readonly setup: VoiceSetup;
-    readonly m: MFunctionType;
+    readonly m: M;
     readonly locale: string;
     readonly microphones: ReadonlyArray<VoiceMicrophoneEntry>;
   },

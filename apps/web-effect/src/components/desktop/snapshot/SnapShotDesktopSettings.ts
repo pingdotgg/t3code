@@ -18,7 +18,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 import { I18n } from "../../../i18n/I18n.ts";
 import { messagesFor } from "../../../i18n/messages.ts";
@@ -304,11 +304,7 @@ const holdShortcut = Stream.unwrap(
 );
 
 /** apps/web's snapShotStatus, for the states the desktop reports on every platform. */
-function statusText(
-  state: DesktopSnapShotState | null,
-  enabled: boolean,
-  m: MFunctionType,
-): string {
+function statusText(state: DesktopSnapShotState | null, enabled: boolean, m: M): string {
   if (!state) return m(msg("Checking snapshots…"));
   if (state.mode === "unavailable")
     return state.message ?? m(msg("Not supported on this platform."));
@@ -322,7 +318,7 @@ function statusText(
 }
 
 /** apps/web's snapShotShortcutStatus. */
-function shortcutStatus(state: DesktopSnapShotState | null, m: MFunctionType): string | null {
+function shortcutStatus(state: DesktopSnapShotState | null, m: M): string | null {
   if (!state) return null;
   if (state.linuxBackend === "hyprland") return state.shortcutMessage;
   if (state.shortcutPending) return m(msg("Approve the shortcut permission prompt to continue."));
@@ -430,7 +426,7 @@ type H = Html.H<Message>;
 /** apps/web's useSnapShotShortcutRecorder button. */
 function ShortcutRecorder(
   h: H,
-  m: MFunctionType,
+  m: M,
   model: Model,
   options: {
     readonly target: RecorderTarget;
@@ -468,9 +464,7 @@ function ShortcutRecorder(
       shown === null
         ? m(msg("Change snapshot shortcut"))
         : m(
-            msg("Record snapshot shortcut, currently {shortcut}", {
-              shortcut: label ?? formatSnapShotShortcutLabel(shown, platform),
-            }),
+            msg`Record snapshot shortcut, currently ${{ shortcut: label ?? formatSnapShotShortcutLabel(shown, platform) }}`,
           ),
     )
     .on(
@@ -803,13 +797,13 @@ export const SnapShotDesktopSettings = Html.component({
           control: granted
             ? h.span
                 .class("text-xs text-muted-foreground")
-                .children(m(msg("Allowed", { $context: "permission status" })))
+                .children(m(msg({ context: "permission status" })`Allowed`))
             : Button(h, {
                 size: "xs",
                 variant: "outline",
                 disabled: model.busy,
                 onPress: Message.PressedSetup({ action }),
-              }).children(m(msg("Allow", { $context: "verb, grant a permission" }))),
+              }).children(m(msg({ context: "verb, grant a permission" })`Allow`)),
         });
 
       const helperRow = (current: DesktopSnapShotState) => {
@@ -929,11 +923,7 @@ export const SnapShotDesktopSettings = Html.component({
           model.recording === "settings"
             ? m(msg("Press your shortcut. Esc cancels."))
             : conflict !== null
-              ? m(
-                  msg('T3 Code already uses this for "{command}".', {
-                    command: commandLabel(conflict, m),
-                  }),
-                )
+              ? m(msg`T3 Code already uses this for "${{ command: commandLabel(conflict, m) }}".`)
               : check !== null && check.availability === null
                 ? m(msg("Checking shortcut…"))
                 : check?.availability
@@ -1109,7 +1099,7 @@ export const SnapShotDesktopSettings = Html.component({
  * apps/web's CaptureShortcutConfig: on Niri and Hyprland the shortcut lives in the desktop's own
  * config file, so T3 Code previews the edit, and writes it (with a backup) only once reviewed.
  */
-function CaptureShortcutConfig(h: H, m: MFunctionType, model: Model, state: DesktopSnapShotState) {
+function CaptureShortcutConfig(h: H, m: M, model: Model, state: DesktopSnapShotState) {
   const { preview, result, error, working, keys } = model.config;
   const busy = model.busy || working !== null;
   const actionBusy = busy || model.recording !== null;
@@ -1149,9 +1139,7 @@ function CaptureShortcutConfig(h: H, m: MFunctionType, model: Model, state: Desk
             : preview?.operation === "remove"
               ? m(msg("Shortcut removed."))
               : m(
-                  msg("Use {shortcut} from another app to capture a window.", {
-                    shortcut: preview?.shortcut ?? "",
-                  }),
+                  msg`Use ${{ shortcut: preview?.shortcut ?? "" }} from another app to capture a window.`,
                 ),
         ).attr("role", "status")
       : preview !== null
@@ -1260,26 +1248,24 @@ function CaptureShortcutConfig(h: H, m: MFunctionType, model: Model, state: Desk
                 text("break-words", error?.detail ?? result?.warning ?? ""),
               )
           : null,
-        h.div.class("space-y-1").children(
-          text("font-medium text-foreground", m(msg("Settings file"))),
-          text(
-            "break-all font-mono",
-            preview?.path ??
-              state.shortcutConfigPath ??
-              (niri ? "~/.config/niri/config.kdl" : "~/.config/hypr/hyprland.conf"),
+        h.div
+          .class("space-y-1")
+          .children(
+            text("font-medium text-foreground", m(msg("Settings file"))),
+            text(
+              "break-all font-mono",
+              preview?.path ??
+                state.shortcutConfigPath ??
+                (niri ? "~/.config/niri/config.kdl" : "~/.config/hypr/hyprland.conf"),
+            ),
+            niri ? text("", m(msg("T3 Code also reads any files included by this file."))) : null,
+            preview !== null && preview.resolvedPath !== preview.path
+              ? text(
+                  "break-all",
+                  m(msg`Linked to ${{ path: preview.resolvedPath }}. The link will be kept.`),
+                )
+              : null,
           ),
-          niri ? text("", m(msg("T3 Code also reads any files included by this file."))) : null,
-          preview !== null && preview.resolvedPath !== preview.path
-            ? text(
-                "break-all",
-                m(
-                  msg("Linked to {path}. The link will be kept.", {
-                    path: preview.resolvedPath,
-                  }),
-                ),
-              )
-            : null,
-        ),
         h.div.class("flex flex-wrap gap-2").children(
           Button(h, {
             size: "sm",
@@ -1323,17 +1309,14 @@ function CaptureShortcutConfig(h: H, m: MFunctionType, model: Model, state: Desk
               ),
         ),
         result?.backupPath
-          ? text("break-all", m(msg("Backup: {path}", { path: result.backupPath })))
+          ? text("break-all", m(msg`Backup: ${{ path: result.backupPath }}`))
           : null,
         text("font-medium text-foreground", m(msg("Manual setup"))),
         text(
           "",
           niri
             ? m(
-                msg(
-                  "Paste this inside {block} in your Niri config, then save. Change the keys if needed.",
-                  { block: "binds { … }" },
-                ),
+                msg`Paste this inside ${{ block: "binds { … }" }} in your Niri config, then save. Change the keys if needed.`,
               )
             : m(
                 msg(
@@ -1353,10 +1336,7 @@ function CaptureShortcutConfig(h: H, m: MFunctionType, model: Model, state: Desk
         text(
           "",
           m(
-            msg(
-              "Turn capture off in T3 Code to stop it. Remove the shortcut from {desktop} to free up the keys.",
-              { desktop },
-            ),
+            msg`Turn capture off in T3 Code to stop it. Remove the shortcut from ${{ desktop }} to free up the keys.`,
           ),
         ),
         state.shortcutActionRegistered === false && state.shortcutMessage
