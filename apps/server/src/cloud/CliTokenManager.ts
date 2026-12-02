@@ -607,7 +607,7 @@ export const make = Effect.gen(function* () {
       return current;
     }
     return Option.some(yield* persist(refreshed));
-  }, withCredentialFileLock);
+  });
 
   const getExistingNoLock = Effect.fn("cloud.cli_token.get_existing_no_lock")(function* () {
     const token = yield* read();
@@ -617,10 +617,13 @@ export const make = Effect.gen(function* () {
       return token;
     }
     // The endpoint can rotate the refresh token before shutdown interrupts us.
-    // Keep the lock through persistence; the exchange still times out internally.
-    return yield* refresh(token.value).pipe(
-      Effect.flatMap((refreshed) => persistUnlessReplaced(token.value, refreshed)),
-      Effect.uninterruptible,
+    // Keep the locks through persistence; the exchange still times out internally.
+    // Taking the file lock first means a lock failure cannot discard a rotated token.
+    return yield* withCredentialFileLock(
+      refresh(token.value).pipe(
+        Effect.flatMap((refreshed) => persistUnlessReplaced(token.value, refreshed)),
+        Effect.uninterruptible,
+      ),
     );
   });
 

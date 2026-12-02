@@ -263,7 +263,7 @@ it.effect("a credential removed during a refresh stays removed", () =>
   }),
 );
 
-it.effect("refresh writes and logout removal hold the credential's cross-process lock", () =>
+it.effect("refresh and logout hold the credential's cross-process lock", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const directory = yield* fileSystem.makeTempDirectoryScoped();
@@ -287,8 +287,9 @@ it.effect("refresh writes and logout removal hold the credential's cross-process
         }),
     });
     const httpClient = HttpClient.make((request) =>
-      Effect.succeed(
-        HttpClientResponse.fromWeb(
+      Effect.gen(function* () {
+        if (yield* lockHeld) lockedDuring.push("exchange");
+        return HttpClientResponse.fromWeb(
           request,
           Response.json({
             access_token: "rotated-access",
@@ -296,15 +297,15 @@ it.effect("refresh writes and logout removal hold the credential's cross-process
             expires_in: 3600,
             token_type: "bearer",
           }),
-        ),
-      ),
+        );
+      }),
     );
 
     yield* Effect.gen(function* () {
       const manager = yield* CliTokenManager.CloudCliTokenManager;
       yield* manager.getExisting;
       yield* manager.clear;
-      assert.deepStrictEqual(lockedDuring, ["set", "remove"]);
+      assert.deepStrictEqual(lockedDuring, ["exchange", "set", "remove"]);
     }).pipe(provideRefreshManager(httpClient, secrets));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
