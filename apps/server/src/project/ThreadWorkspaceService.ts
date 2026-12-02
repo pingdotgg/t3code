@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 
 import {
   OrchestratorDispatchError,
+  OrchestratorV2,
   threadHasUnfinishedWork,
 } from "../orchestration-v2/Orchestrator.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
@@ -76,6 +77,7 @@ export class ThreadWorkspaceService extends Context.Service<
 const make = Effect.gen(function* () {
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const projects = yield* ProjectService.ProjectService;
+  const orchestrator = yield* OrchestratorV2;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
   const random = yield* SecureRandom.SecureRandom;
@@ -211,7 +213,11 @@ const make = Effect.gen(function* () {
           turnItemTypes: [],
         })
         .pipe(Effect.mapError(fail("Could not read the thread's activity.")));
-      if (threadHasUnfinishedWork(records)) {
+      const busy =
+        target.type === "project-directory"
+          ? yield* orchestrator.hasWorkspaceMoveBlocker(records)
+          : threadHasUnfinishedWork(records);
+      if (busy) {
         return yield* new ThreadWorkspaceError({
           reason: "Finish or stop the thread's current work before moving it.",
         });
@@ -269,7 +275,7 @@ const make = Effect.gen(function* () {
           const candidateRecords = yield* threads
             .getThreadRecords(candidate.id, ["runs", "runtimeRequests"], { turnItemTypes: [] })
             .pipe(Effect.mapError(fail(`Could not read "${candidate.title}".`)));
-          if (threadHasUnfinishedWork(candidateRecords)) {
+          if (yield* orchestrator.hasWorkspaceMoveBlocker(candidateRecords)) {
             return yield* new ThreadWorkspaceError({
               reason: `"${candidate.title}" is still working in this project. Finish or stop it first.`,
             });

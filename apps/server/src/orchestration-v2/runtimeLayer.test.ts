@@ -60,6 +60,7 @@ import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -485,6 +486,7 @@ const layerProjectDeletionTest = Layer.mergeAll(
   RuntimeLayer.layer.pipe(Layer.provide(RuntimeLayer.layerProjectService)),
   RuntimeLayer.layerProjectService,
   RuntimeLayer.layerEventSink,
+  EffectOutbox.layer,
   ProjectionStore.layer,
   ThreadCommandExecutor.layer,
 ).pipe(
@@ -13688,12 +13690,13 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
     }).pipe(Effect.scoped),
   );
 
-  it.effect("repairing a missing project folder detaches the project's idle sessions", () =>
+  it.effect("repairs a missing project folder after checkpoint capture settles", () =>
     Effect.gen(function* () {
       const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
       const projects = yield* ProjectService.ProjectService;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
       const fileSystem = yield* FileSystem.FileSystem;
       const missing = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-repair-missing-" });
       const replacement = yield* fileSystem.makeTempDirectoryScoped({
@@ -13726,10 +13729,38 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       const failed = yield* createThread("failed");
       const idle = yield* createThread("idle");
       const providerSessionId = ProviderSessionId.make("repair-idle-session");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("repair-idle-send"),
+        threadId: idle,
+        messageId: MessageId.make("repair-idle-send"),
+        text: "Finish this turn.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const { runs, checkpointScopes } = yield* orchestrator.getThreadProjection(idle);
+      const run = runs[0]!;
+      const scopeId = checkpointScopes[0]!.id;
+      const captureEffectId = `effect:checkpoint.capture:${run.id}`;
       const now = yield* DateTime.now;
-      yield* eventSink.write({
+      yield* outbox.cancelUnsettled({
+        threadId: idle,
+        effectTypes: ["provider-turn.start"],
+        reason: "provider completion supplied by fixture",
+      });
+      yield* eventSink.writeWithEffects({
         commandId: CommandId.make("repair-idle-session-seed"),
         events: [
+          {
+            id: EventId.make("repair-idle-run-completed"),
+            type: "run.updated",
+            threadId: idle,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+          },
           {
             id: EventId.make("repair-idle-session-event"),
             type: "provider-session.attached",
@@ -13750,18 +13781,50 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
             },
           },
         ],
+        effects: [
+          {
+            id: captureEffectId,
+            commandId: CommandId.make("repair-idle-capture"),
+            threadId: idle,
+            request: { type: "checkpoint.capture", runId: run.id, scopeId },
+          },
+        ],
       });
       yield* fileSystem.remove(missing, { recursive: true });
 
-      yield* workspace.moveWorkspace({
-        threadId: failed,
-        target: { type: "project-directory", path: replacement },
+      const target = { type: "project-directory", path: replacement } as const;
+      const root = projects.getById(projectId).pipe(Effect.map(Option.getOrThrow));
+      const session = orchestrator
+        .getThreadProjection(idle)
+        .pipe(
+          Effect.map(({ providerSessions }) =>
+            providerSessions.find(({ id }) => id === providerSessionId),
+          ),
+        );
+      const assertBlocked = Effect.fn(function* (threadId: ThreadId) {
+        const result = yield* workspace.moveWorkspace({ threadId, target }).pipe(Effect.result);
+        assert.equal((yield* root).workspaceRoot, missing);
+        assert.equal((yield* session)?.status, "ready");
+        const error = Option.getOrThrow(Result.getFailure(result));
+        assert.match(error.message, /Finish or stop/);
       });
-      const sessions = (yield* orchestrator.getThreadProjection(idle)).providerSessions;
-      assert.notEqual(
-        sessions.find((session) => session.id === providerSessionId)?.status,
-        "ready",
+      yield* assertBlocked(failed);
+      yield* assertBlocked(idle);
+      assert.deepEqual(
+        yield* outbox.cancelUnsettled({
+          threadId: idle,
+          effectTypes: ["checkpoint.capture"],
+          reason: "checkpoint capture settled by fixture",
+        }),
+        [captureEffectId],
       );
+
+      assert.deepEqual(yield* workspace.moveWorkspace({ threadId: failed, target }), {
+        projectId,
+        cwd: replacement,
+      });
+      assert.equal((yield* root).workspaceRoot, replacement);
+      assert.isUndefined(yield* session);
     }).pipe(Effect.scoped),
   );
 

@@ -512,6 +512,9 @@ export interface OrchestratorV2Shape {
     fields: ReadonlyArray<K>,
     filter?: ProjectionRecordFilter,
   ) => Effect.Effect<ProjectionRecords<K>, OrchestratorV2Error>;
+  readonly hasWorkspaceMoveBlocker: (
+    records: Pick<OrchestrationV2ThreadProjection, "runs" | "runtimeRequests">,
+  ) => Effect.Effect<boolean>;
   readonly listAppOwnedChildThreadIds: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ThreadId>, OrchestratorV2Error>;
@@ -3691,6 +3694,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           Effect.orElseSucceed(() => false),
         );
 
+  const hasWorkspaceMoveBlocker: OrchestratorV2Shape["hasWorkspaceMoveBlocker"] = Effect.fn(
+    "Orchestrator.hasWorkspaceMoveBlocker",
+  )(function* (records) {
+    if (threadHasUnfinishedWork(records)) return true;
+    // A completed run's turn-end capture still reads the thread's folders.
+    const latest = latestStartedRun(records.runs);
+    return latest !== undefined && (yield* awaitsCheckpointCapture(latest));
+  });
+
   const awaitLatestRunCapture = Effect.fn("Orchestrator.awaitLatestRunCapture")(
     function* (threadId: ThreadId) {
       const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
@@ -5005,12 +5017,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const records = yield* loadProjectionForCommand(command, ["runs", "runtimeRequests"], {
         turnItemTypes: [],
       });
-      // A completed run's turn-end capture still reads the thread's folders.
-      const latest = latestStartedRun(records.runs);
-      if (
-        threadHasUnfinishedWork(records) ||
-        (latest !== undefined && (yield* awaitsCheckpointCapture(latest)))
-      ) {
+      if (yield* hasWorkspaceMoveBlocker(records)) {
         return yield* reject("Finish or stop the thread's current work before moving it.");
       }
       const target = yield* projects.get(command.projectId).pipe(mapDispatchError(command));
@@ -18384,6 +18391,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
       },
     ),
+    hasWorkspaceMoveBlocker,
     listAppOwnedChildThreadIds: Effect.fn("OrchestratorV2.listAppOwnedChildThreadIds")(
       function (threadId) {
         return projectionStore
