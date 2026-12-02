@@ -637,6 +637,81 @@ describe("quiz cards", () => {
       "It reads netlist.net and checks that each net (a group of pins wired together) has copper.",
     );
   });
+  // Walk r15 cases: glossing inside TeX, repeating the tutor's own introduction, dropping a gloss.
+  it("never edits TeX, repeats a definition above, or loses the tutor's own gloss", () => {
+    const fold = (reply: string, term: string, meaning: string, around = "", earlier?: string) =>
+      withTermMeanings({
+        reply,
+        terms: [{ term, meaning }],
+        around,
+        answers: [],
+        ...(earlier === undefined ? {} : { earlier }),
+      });
+    const share = "the weighted share of checks met";
+    expect(fold("Assume every check fails, so $Q = 0$.", "Q", share)).toBe(
+      `Assume every check fails, so $Q = 0$.\n\nQ: ${share}.`,
+    );
+    expect(fold("Run B scores $Q = 0$.", "Q", share, "", `Let $Q$ be ${share}, from 0 to 1.`)).toBe(
+      "Run B scores $Q = 0$.",
+    );
+    for (const [term, above] of [
+      ["softmax", "*Softmax* turns them into probabilities."],
+      ["logits", "One number per token, called a *logit*."],
+      ["coefficient of friction", 'Here $\\mu$ ("mu") is the **coefficient of friction**.'],
+      ["Newton's second law", "The rule, **Newton's second law**, is $F = ma$."],
+      ["Theta (θ)", 'An angle $\\theta$ ("theta", the ramp\'s tilt angle).'],
+    ] as const) {
+      expect(fold(`Use ${term.split(" (")[0]} here.`, term, "a meaning", above)).toBe(
+        `Use ${term.split(" (")[0]} here.`,
+      );
+    }
+    expect(
+      fold(
+        "A high pin must reach $V_{IH}$, the chip's lowest input voltage that counts as high.",
+        "V_IH",
+        "the lowest input voltage the chip reads as high",
+      ),
+    ).toBe("A high pin must reach $V_{IH}$, the chip's lowest input voltage that counts as high.");
+    expect(fold("A model has two tokens, A and B.", "token", "a piece of a word")).toBe(
+      "A model has two tokens (a piece of a word), A and B.",
+    );
+    expect(fold("Use a 10 μF capacitor; μ is 0.3 here.", "μ", "the grip number")).toBe(
+      "Use a 10 μF capacitor; μ (the grip number) is 0.3 here.",
+    );
+    expect(fold("It is faster.", "μ", "the letter for friction's grip", "Here $\\mu = 0.4$.")).toBe(
+      "It is faster.\n\nμ: the letter for friction's grip.",
+    );
+    expect(
+      withTermMeanings({
+        reply: "It is faster.",
+        terms: [
+          { term: "rollout", meaning: "one run of a model" },
+          { term: "log-probability", meaning: "the log of a probability" },
+        ],
+        around: "A rollout gives a log-probability.",
+        answers: [],
+      }),
+    ).toBe(
+      "It is faster.\n\nrollout: one run of a model.\n\nlog-probability: the log of a probability.",
+    );
+  });
+  it("explains ≈, ± and Ω once per lesson", () => {
+    const fold = (reply: string, earlier = "") =>
+      withTermMeanings({ reply, terms: [], around: "", answers: [], earlier });
+    expect(fold("Use $\\exp(1) \\approx 2.718$.")).toBe(
+      "Use $\\exp(1) \\approx 2.718$.\n\n≈: about equal to.",
+    );
+    expect(fold("Each part is 10 kΩ ± 5%.")).toBe(
+      "Each part is 10 kΩ (ohms, the unit of electrical resistance; kΩ is a thousand ohms) ± (plus or minus) 5%.",
+    );
+    expect(fold("So $p \\approx 0.88$.", "So e ≈ 2.718.\n\n≈: about equal to.")).toBe(
+      "So $p \\approx 0.88$.",
+    );
+    expect(fold("It is 0.88.")).toBe("It is 0.88.");
+    expect(fold("At ω = 100 rad/s the 10 Ω resistor drops 1 V.")).toBe(
+      "At ω = 100 rad/s the 10 Ω (ohms, the unit of electrical resistance; kΩ is a thousand ohms) resistor drops 1 V.",
+    );
+  });
   it("refuses explain-back claims that do not hold", () => {
     expect(explainBackClaimsProblem([{ claim: "A wrong claim", holds: false }])).toContain(
       "A wrong claim",

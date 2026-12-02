@@ -2623,6 +2623,9 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
             valueText(input.verdict),
             valueText(input.question),
           ].join("\n"),
+          earlier: (sample.testCase.setup.priorTurns ?? [])
+            .flatMap((turn) => (turn.role === "assistant" ? [turn.text ?? ""] : []))
+            .join("\n"),
           answers: keyed === undefined ? [] : lessonCardAnswers(keyed),
         }),
         input.source,
