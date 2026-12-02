@@ -13,7 +13,7 @@ const nineChoices = Array.from({ length: 9 }, (_, index) => ({
   repositoryPath: `/work/repo-${index + 1}`,
   name: `repo-${index + 1}`,
 }));
-let choices: ReadonlyArray<{ repositoryPath: string; name: string }> = nineChoices;
+let choices: ReadonlyArray<{ repositoryPath: string; name: string }> | null = nineChoices;
 
 vi.mock("../hooks/useWorktreeRepositoryChoices", () => ({
   useWorktreeRepositoryChoices: () => ({ choices, tracksGitRepositories: true, refresh }),
@@ -49,6 +49,7 @@ it("focuses the repository filter when the menu opens from the keyboard", async 
     .getByRole("button", { name: /^Repositories in the new worktree/ })
     .element()
     .focus();
+  expect(refresh).not.toHaveBeenCalled();
   await userEvent.keyboard("{Enter}");
   const filter = page.getByPlaceholder("Filter repositories");
   await expect.element(filter).toHaveFocus();
@@ -77,8 +78,8 @@ it("keeps Unicode whitespace in the base branch while trimming ASCII padding", a
   expect(readWorktreeBaseBranch(project)).toBe("release\u00a0");
 });
 
-it("re-reads the folders when offered with no repository that has a commit", async () => {
-  using _choices = withChoices([]);
+it("re-reads the folders while no repository has a commit", async () => {
+  using _choices = withChoices(null);
   await using screen = await render(
     <WorktreeRepositoriesControl
       project={project}
@@ -86,24 +87,20 @@ it("re-reads the folders when offered with no repository that has a commit", asy
       offersBaseBranch
     />,
   );
+  expect(refresh).not.toHaveBeenCalled();
 
-  // The hidden picker has no menu to open, so a first commit made since is read now.
+  // A read that started before the first commit can answer after the picker was offered.
+  choices = [];
+  await screen.rerender(
+    <WorktreeRepositoriesControl
+      project={{ ...project }}
+      draftTarget={DraftId.make("draft")}
+      offersBaseBranch
+    />,
+  );
   expect(refresh).toHaveBeenCalledOnce();
   expect(screen.container.textContent).toBe("");
-});
 
-it("leaves an offered picker's folders to its menu", async () => {
-  using _choices = withChoices(nineChoices);
-  await using screen = await render(
-    <WorktreeRepositoriesControl
-      project={project}
-      draftTarget={DraftId.make("draft")}
-      offersBaseBranch
-    />,
-  );
-
-  await expect
-    .element(screen.getByRole("button", { name: /^Repositories in the new worktree/ }))
-    .toBeVisible();
-  expect(refresh).not.toHaveBeenCalled();
+  window.dispatchEvent(new FocusEvent("focus"));
+  expect(refresh).toHaveBeenCalledTimes(2);
 });
