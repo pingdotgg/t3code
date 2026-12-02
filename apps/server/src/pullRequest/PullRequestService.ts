@@ -475,6 +475,17 @@ function providerDetail(
   return unavailableRequirement(requirementOf, error) ?? error.detail;
 }
 
+/**
+ * Whether a write may have changed the change request: a host can apply part of a write it then
+ * rejects, while a refusal before any host call carries no provider error.
+ */
+function mayHaveWritten(exit: Exit.Exit<void, PullRequestError>): boolean {
+  if (Exit.isSuccess(exit) || Cause.hasInterrupts(exit.cause)) return true;
+  return Option.exists(Cause.findErrorOption(exit.cause), (error) =>
+    isPullRequestProviderError(error.cause),
+  );
+}
+
 function toPullRequestErrorWith(
   requirementOf: UnavailableRequirementOf,
 ): (operation: string) => (error: PullRequestProviderError) => PullRequestError {
@@ -4011,15 +4022,19 @@ export const make = Effect.gen(function* () {
         const ref = yield* canonicalRef(input);
         yield* readCache.invalidate(refScope(ref)).pipe(
           Effect.andThen(method(input)),
-          Effect.ensuring(readCache.invalidate(refScope(ref))),
-          Effect.tap(() =>
-            Effect.sync(() => {
-              bumpRefEpoch(ref);
-              listingsEpoch = ++epochCounter;
-            }),
+          Effect.onExit((exit) =>
+            readCache.invalidate(refScope(ref)).pipe(
+              Effect.andThen(
+                Effect.suspend(() => {
+                  if (!mayHaveWritten(exit)) return Effect.void;
+                  bumpRefEpoch(ref);
+                  listingsEpoch = ++epochCounter;
+                  return SubscriptionRef.set(pullRequestRefreshes, listingsEpoch);
+                }),
+              ),
+            ),
           ),
         );
-        yield* SubscriptionRef.set(pullRequestRefreshes, listingsEpoch);
       });
   const selectChecks = Effect.fn("PullRequestService.selectChecks")(function* (
     project: SupportedProject,
