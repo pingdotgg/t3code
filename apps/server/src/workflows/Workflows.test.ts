@@ -2779,6 +2779,17 @@ it.effect("the sweep deletes skipped runs past the number the settings keep", ()
         yield* workflows.sweep;
         assert.isUndefined(yield* store.run(ping.runId));
         assert.isDefined(yield* store.run(hello.runId));
+        // A retry of the deleted run says so and starts nothing.
+        const before = (yield* store.runs(undefined)).length;
+        const retried = yield* workflows
+          .deliver({
+            hookId: hookId!,
+            token: token!,
+            request: { method: "POST", headers: { "x-delivery": "d1" }, query: "", body: "ping" },
+          })
+          .pipe(Effect.flip);
+        assert.equal(retried._tag, "WorkflowInputError");
+        assert.lengthOf(yield* store.runs(undefined), before);
       }),
     ).pipe(
       Effect.provide(
