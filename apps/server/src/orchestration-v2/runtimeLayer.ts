@@ -76,7 +76,7 @@ export const layerEventInfrastructure = Layer.mergeAll(
 );
 
 const layerWorkspaceFoldersProvided = WorkspaceFolders.layer.pipe(
-  Layer.provide(Layer.merge(ProjectStore.layer, TaskFolderStore.layer)),
+  Layer.provide(Layer.mergeAll(ProjectStore.layer, TaskFolderStore.layer, GitVcsDriver.layer)),
 );
 
 const layerRuntimePolicyProvided = RuntimePolicy.layerFromProjectStore.pipe(

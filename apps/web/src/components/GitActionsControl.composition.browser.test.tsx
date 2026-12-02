@@ -33,13 +33,13 @@ vi.mock("~/state/query", () => ({
       ...commit.status,
       sources: [],
       versionControlSystems: [],
-      sourceControlProviders: [
-        {
-          kind: SourceControlProviderKind.make("github"),
-          label: "GitHub",
+      sourceControlProviders: [["github", "GitHub"] as const, ["gitlab", "GitLab"] as const].map(
+        ([kind, label]) => ({
+          kind: SourceControlProviderKind.make(kind),
+          label,
           status: "available",
           version: Option.none(),
-          installHint: "Install gh",
+          installHint: `Install ${label}`,
           detail: Option.none(),
           auth: {
             status: "authenticated",
@@ -47,8 +47,8 @@ vi.mock("~/state/query", () => ({
             host: Option.none(),
             detail: Option.none(),
           },
-        },
-      ],
+        }),
+      ),
     },
   }),
 }));
@@ -102,6 +102,50 @@ it("keeps composition Enter in the repository path from publishing", async () =>
 
   await userEvent.keyboard("{Enter}");
   expect(publish.run).toHaveBeenCalledOnce();
+});
+
+it("keeps the submitted provider in the publish summary", async () => {
+  setup();
+  const published = Promise.withResolvers<unknown>();
+  publish.run.mockReturnValue(published.promise);
+  let offeredProviders = { gitlab: true };
+  const ui = () => (
+    <PublishRepositoryDialog
+      open
+      onOpenChange={() => {}}
+      environmentId={null}
+      threadRef={null}
+      gitCwd="/repo"
+      offeredProviders={offeredProviders}
+    />
+  );
+  await using screen = await render(ui());
+  await page.getByRole("radio", { name: "GitLab", exact: true }).click();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await page.getByRole("textbox", { name: "Repository" }).fill("demo/new-repository");
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  expect(publish.run).toHaveBeenCalledWith(expect.objectContaining({ provider: "gitlab" }));
+  offeredProviders = { gitlab: false };
+  await screen.rerender(ui());
+
+  const url = "https://gitlab.invalid/demo/new-repository";
+  await act(async () => {
+    published.resolve(
+      AsyncResult.success({
+        repository: { provider: "gitlab", nameWithOwner: "demo/new-repository", url, sshUrl: url },
+        remoteName: "origin",
+        remoteUrl: url,
+        branch: "main",
+        status: "pushed",
+      }),
+    );
+    await published.promise;
+  });
+  await expect.element(page.getByRole("heading", { name: "Repository published" })).toBeVisible();
+  expect(page.getByText(/^main is now live on /).element().textContent).toBe(
+    "main is now live on GitLab.",
+  );
+  await expect.element(page.getByRole("button", { name: "Open on GitLab" })).toBeVisible();
 });
 
 it("does not show a dismissed attempt's failure after reopening", async () => {
