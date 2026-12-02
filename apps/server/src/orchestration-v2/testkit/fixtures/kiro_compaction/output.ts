@@ -28,10 +28,15 @@ export function assertKiroCompactionOutput(
     outbound.filter((frame) => field(frame, "method") === "_kiro/session/compact"),
     1,
   );
-  // Compaction drops T3's instructions from Kiro's context, so the next prompt carries them again.
+  // Compaction drops T3's instructions from Kiro's context, so the next prompt carries them again,
+  // after T3's record of the thread to continue from.
   assert.deepEqual(
-    prompts.map((frame) => promptText(frame).startsWith("<t3_code_instructions>")),
+    prompts.map((frame) => promptText(frame).includes("<t3_code_instructions>")),
     [true, true],
+  );
+  assert.deepEqual(
+    prompts.map((frame) => promptText(frame).startsWith("<external_t3_thread_state>")),
+    [false, true],
   );
 
   assertBaseProjection({

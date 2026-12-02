@@ -6709,6 +6709,22 @@
   "69154433587763c0": "No hay acciones que coincidan.",
   "90c3a382ecefa0ce": "No hay comandos, proyectos ni hilos que coincidan.",
   "55d9530a0a1374e0": ["Ajustes · ", ["section"]],
+  "56d22d7c1b72e1f4": "Copiar todos los estados",
+  "bdb2c9ea378c8c55": "Estados copiados",
+  "1504f4dd4ea6fe9d": "No se pudieron copiar los estados",
+  "c16401625ef812e9": "Estado de los chats activos",
+  "8582484d03a9fa30": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chat activo"],
+        "other": [["count"], " chats activos"]
+      }
+    ]
+  ],
+  "7d512c292d0ce812": "Chats activos",
+  "629174f94aa4bb83": "Enviar el prompt rápido de todos modos",
   "0462710704f77d56": "Sistema",
   "4aba6b8ab9dc0484": "Claro",
   "cfa1cbe98de1978a": "Oscuro",
@@ -10279,6 +10295,7 @@
   "2a2fa55f8a6965af": "Objetivo",
   "80de5b45f1bfe113": "No se pudo reanudar el objetivo.",
   "7fd704ecd22e0262": "No se pudo borrar el objetivo.",
+  "256148f1a73c1d67": "Estado del hilo",
   "ec4a8e73f4673cde": "Descartar el aviso de cambio de rama",
   "c186a804cc67f057": "Abrir aprobación",
   "f7a70ef48552c98f": "Abrir pregunta",

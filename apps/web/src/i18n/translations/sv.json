@@ -6653,6 +6653,22 @@
   "69154433587763c0": "Inga matchande åtgärder.",
   "90c3a382ecefa0ce": "Inga matchande kommandon, projekt eller trådar.",
   "55d9530a0a1374e0": ["Inställningar · ", ["section"]],
+  "56d22d7c1b72e1f4": "Kopiera alla statusar",
+  "bdb2c9ea378c8c55": "Statusar kopierade",
+  "1504f4dd4ea6fe9d": "Det gick inte att kopiera statusarna",
+  "c16401625ef812e9": "Status för arbetande chattar",
+  "8582484d03a9fa30": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " arbetande chatt"],
+        "other": [["count"], " arbetande chattar"]
+      }
+    ]
+  ],
+  "7d512c292d0ce812": "Arbetande chattar",
+  "629174f94aa4bb83": "Skicka snabbprompten ändå",
   "0462710704f77d56": "System",
   "4aba6b8ab9dc0484": "Ljust",
   "cfa1cbe98de1978a": "Mörkt",
@@ -10244,6 +10260,7 @@
   "2a2fa55f8a6965af": "Målbeskrivning",
   "80de5b45f1bfe113": "Det gick inte att återuppta målet.",
   "7fd704ecd22e0262": "Det gick inte att rensa målet.",
+  "256148f1a73c1d67": "Trådstatus",
   "ec4a8e73f4673cde": "Stäng meddelandet om grenbyte",
   "c186a804cc67f057": "Öppna godkännande",
   "f7a70ef48552c98f": "Öppna fråga",

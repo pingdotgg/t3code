@@ -6757,6 +6757,22 @@
   "69154433587763c0": "Aucune action correspondante.",
   "90c3a382ecefa0ce": "Aucune commande, aucun projet ni aucun fil correspondant.",
   "55d9530a0a1374e0": ["Paramètres · ", ["section"]],
+  "56d22d7c1b72e1f4": "Copier tous les états",
+  "bdb2c9ea378c8c55": "États copiés",
+  "1504f4dd4ea6fe9d": "Impossible de copier les états",
+  "c16401625ef812e9": "État des chats actifs",
+  "8582484d03a9fa30": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " chat actif"],
+        "other": [["count"], " chats actifs"]
+      }
+    ]
+  ],
+  "7d512c292d0ce812": "Chats actifs",
+  "629174f94aa4bb83": "Envoyer quand même le prompt rapide",
   "0462710704f77d56": "Système",
   "4aba6b8ab9dc0484": "Clair",
   "cfa1cbe98de1978a": "Sombre",
@@ -10356,6 +10372,7 @@
   "2a2fa55f8a6965af": "Objectif",
   "80de5b45f1bfe113": "Échec de la reprise de l’objectif.",
   "7fd704ecd22e0262": "Échec de l’effacement de l’objectif.",
+  "256148f1a73c1d67": "État du fil",
   "ec4a8e73f4673cde": "Ignorer l’avis de changement de branche",
   "c186a804cc67f057": "Ouvrir l’approbation",
   "f7a70ef48552c98f": "Ouvrir la question",

@@ -64,7 +64,7 @@ describe("threadStatusDigest", () => {
         brief: {
           goal: "Sync never stalls on a slow owner",
           next: "Land #12 once checks pass",
-          updatedAt: new Date(NOW - 5 * 60_000).toISOString(),
+          updatedAt: DateTime.formatIso(DateTime.makeUnsafe(NOW - 5 * 60_000)),
         },
         pullRequests: [
           pullRequest(11, { state: "merged" }),
@@ -83,7 +83,7 @@ describe("threadStatusDigest", () => {
             brief: {
               goal: "Verify #12",
               next: "Reproduce the stall on main",
-              updatedAt: new Date(NOW).toISOString(),
+              updatedAt: DateTime.formatIso(DateTime.makeUnsafe(NOW)),
             },
           }),
         },
