@@ -1,6 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -24,11 +23,7 @@ const run = Effect.fn("run")(function* (
   for (const [name, content] of Object.entries(files)) {
     yield* fs.writeFileString(path.join(home, name), content);
   }
-  return yield* proxyConfig().pipe(
-    Effect.provide(
-      ConfigProvider.layer(ConfigProvider.fromEnv({ env: { ...env, CODEX_HOME: home } })),
-    ),
-  );
+  return yield* proxyConfig({ ...env, CODEX_HOME: home });
 });
 
 it.layer(NodeServices.layer)("proxyConfig", (it) => {
@@ -63,13 +58,31 @@ env_http_headers = { "X-Account" = "EVAL_PROXY_ACCOUNT" }
         {
           T3CODE_EVAL_MODEL_PROVIDER: "cliproxy",
           EVAL_PROXY_KEY: "k",
-          EVAL_PROXY_ACCOUNT: "a",
+          EVAL_PROXY_ACCOUNT: "",
         },
       );
       assert.deepStrictEqual(result, {
         url: "https://proxy.example/v1",
-        headers: { "X-Client": "evals", "X-Account": "a", Authorization: "Bearer k" },
+        headers: { "X-Client": "evals", "X-Account": "", Authorization: "Bearer k" },
       });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { env: { KEY: "key" }, message: /reads its X-Account header from ACCOUNT/ },
+    { env: { ACCOUNT: "", KEY: "" }, message: /reads its key from KEY/ },
+  ] as const)("rejects an unset header or empty bearer key (%j)", ({ env, message }) =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(
+        run(
+          {
+            "config.toml":
+              config + 'env_http_headers = { "X-Account" = "ACCOUNT" }\nenv_key = "KEY"\n',
+          },
+          env,
+        ),
+      );
+      assert.match(error.message, message);
     }).pipe(Effect.scoped),
   );
 
