@@ -253,6 +253,8 @@ export interface LinkedThreadView {
   readonly loadEarlier: () => void;
 }
 
+const linkedThreadDeleted = { _tag: "PeerLinkThreadReadError", reason: "thread_not_found" };
+
 /**
  * What a view keeps once its stream shows `next`. A stream that was opened again has read nothing
  * until its snapshot arrives, so the thread read before stays, with the new stream's state beside
@@ -262,7 +264,10 @@ export const keepLinkedThreadView = (
   kept: LinkedThreadView | null,
   next: LinkedThreadView,
 ): LinkedThreadView =>
-  next.thread.projection !== null || kept === null || kept.thread.projection === null
+  next.error === linkedThreadDeleted ||
+  next.thread.projection !== null ||
+  kept === null ||
+  kept.thread.projection === null
     ? next
     : {
         ...next,
@@ -309,6 +314,15 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
 
       const onItem = (item: OrchestrationV2ThreadStreamItem) => {
         let thread = applyThreadStreamItem(view.thread, item);
+        if (thread.projection === null && view.thread.projection !== null) {
+          snapshotWindow = null;
+          return show({
+            thread,
+            loadedHistory: null,
+            history: { loading: false, failed: false },
+            error: linkedThreadDeleted,
+          });
+        }
         if (item.kind !== "snapshot") return show({ thread, error: null });
 
         const kept = view.thread.projection === null ? previous : view;
@@ -401,6 +415,7 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
       // Reduce snapshots, live items and history results in publication order.
       return Stream.merge(attempt(), earlier, { haltStrategy: "left" }).pipe(
         Stream.filterMap((update) => {
+          if (view.error === linkedThreadDeleted) return Result.failVoid;
           if (update.kind === "item") return Result.succeed(onItem(update.item));
           if (update.kind === "unreachable") return Result.succeed(show({ error: update.error }));
           const { window, cursor } = update.request;
@@ -441,6 +456,7 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
             }),
           );
         }),
+        Stream.takeUntil((view) => view.error === linkedThreadDeleted),
       );
     }),
   );
