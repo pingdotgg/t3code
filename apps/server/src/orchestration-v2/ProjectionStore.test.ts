@@ -1637,7 +1637,7 @@ it.effect("shells flag a latest run triggered by a provider background wake", ()
     const initial = yield* store.getThreadProjection(threadId);
     const at = initial.updatedAt;
     let ordinal = 1;
-    for (const [id, source, outcome, expected] of [
+    for (const [id, source, outcome, expected, relay] of [
       ["background-task", { kind: "background_task" }, "updated", true],
       ["monitor", { kind: "monitor" }, "updated", true],
       ["command", { kind: "command" }, "updated", true],
@@ -1646,6 +1646,8 @@ it.effect("shells flag a latest run triggered by a provider background wake", ()
       ["subagent", { kind: "subagent" }, "updated", false],
       ["delegated", { kind: "delegated_task", taskIds: [] }, "updated", false],
       ["steered", { kind: "background_task" }, "updated", false],
+      ["agent-relay", null, null, false, true],
+      ["steered-agent-relay", null, null, false, false],
     ] as const) {
       const messageId = MessageId.make(`message:background-wake:${id}`);
       yield* store.apply({
@@ -1659,14 +1661,16 @@ it.effect("shells flag a latest run triggered by a provider background wake", ()
           runId: null,
           nodeId: null,
           createdBy: "agent",
-          creationSource: "server",
+          creationSource: source === null ? "mcp" : "server",
           role: "user",
           text: id,
           attachments: [],
           streaming: false,
           createdAt: at,
           updatedAt: at,
-          notification: { source, outcome, summary: "Background activity updated" },
+          ...(source === null
+            ? { senderThreadId: ThreadId.make("thread:relay-sender") }
+            : { notification: { source, outcome, summary: "Background activity updated" } }),
           ...(id === "delegated"
             ? {
                 delegatedCompletion: {
@@ -1693,16 +1697,16 @@ it.effect("shells flag a latest run triggered by a provider background wake", ()
           completedAt: at,
         },
       });
-      if (id === "steered") {
+      if (id === "steered" || id === "steered-agent-relay") {
         yield* store.apply({
-          id: EventId.make("event:background-wake:steered:follow-up"),
+          id: EventId.make(`event:background-wake:${id}:follow-up`),
           type: "message.updated",
           threadId,
           occurredAt: at,
           payload: {
-            id: MessageId.make("message:background-wake:steered:follow-up"),
+            id: MessageId.make(`message:background-wake:${id}:follow-up`),
             threadId,
-            runId: RunId.make("run:background-wake:steered"),
+            runId: RunId.make(`run:background-wake:${id}`),
             nodeId: null,
             createdBy: "user",
             creationSource: "web",
@@ -1722,6 +1726,11 @@ it.effect("shells flag a latest run triggered by a provider background wake", ()
       assert.deepEqual(
         shells.map((shell) => shell?.latestRunBackgroundWake),
         [expected, expected],
+        id,
+      );
+      assert.deepEqual(
+        shells.map((shell) => shell?.latestRunAgentRelay === true),
+        [relay === true, relay === true],
         id,
       );
       yield* assertShellIndexCoversShells();

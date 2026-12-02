@@ -1300,6 +1300,7 @@ type ShellThreadRow = {
   readonly latest_run_started_at: string | null;
   readonly latest_run_completed_at: string | null;
   readonly latest_run_stop_requested: number;
+  readonly latest_run_agent_relay: number;
   readonly latest_run_background_wake: number;
   readonly active_run_id: string | null;
   readonly active_run_status: string | null;
@@ -1901,6 +1902,51 @@ const waitsOnUser = (
 const linkCardStillAsks = (item: OrchestrationV2TurnItem, movedOnAt: DateTime.Utc | null) =>
   movedOnAt === null || !DateTime.isGreaterThan(movedOnAt, item.startedAt ?? item.updatedAt);
 
+function pendingRequestFromProjection(
+  projection: OrchestrationV2ThreadProjection,
+  runs: OrchestrationV2ThreadProjection["runs"],
+  latestUserAuthoredMessageAt: DateTime.Utc | null,
+): OrchestrationV2ThreadShell["pendingRuntimeRequest"] {
+  const pending = pendingRuntimeRequestSummary(
+    projection.runtimeRequests
+      .filter((request) => request.status === "pending")
+      .toSorted(
+        (left, right) =>
+          Number(left.kind === "user_input") - Number(right.kind === "user_input") ||
+          DateTime.toEpochMillis(right.createdAt) - DateTime.toEpochMillis(left.createdAt),
+      )[0] ?? null,
+  );
+  if (pending !== null && pending.kind !== "user_input") return pending;
+
+  const liveRunIds = new Set(runs.filter(isActivityRunForShell).map((run) => run.id));
+  const latestCompletedRunRequestedAt =
+    runs
+      .filter((run) => run.status === "completed")
+      .toSorted(
+        (left, right) =>
+          DateTime.toEpochMillis(right.requestedAt) - DateTime.toEpochMillis(left.requestedAt),
+      )[0]?.requestedAt ?? null;
+  const waitingCard = secretRequestAsPendingInput(
+    projection.turnItems
+      .filter(
+        (item) =>
+          item.status === "waiting" &&
+          waitsOnUser(item, liveRunIds, latestUserAuthoredMessageAt, latestCompletedRunRequestedAt),
+      )
+      .toSorted(
+        (left, right) =>
+          DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
+      )[0] ?? null,
+  );
+  if (
+    waitingCard !== null &&
+    (pending === null || DateTime.isGreaterThanOrEqualTo(waitingCard.createdAt, pending.createdAt))
+  ) {
+    return waitingCard;
+  }
+  return pending;
+}
+
 export function threadShellFromProjection(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadShell {
@@ -1927,17 +1973,6 @@ export function threadShellFromProjection(
   const activityRun =
     runs.filter(isActivityRunForShell).toSorted((left, right) => right.ordinal - left.ordinal)[0] ??
     null;
-  const liveRunIds = new Set(runs.filter(isActivityRunForShell).map((run) => run.id));
-  let pendingRuntimeRequest = pendingRuntimeRequestSummary(
-    projection.runtimeRequests
-      .filter((request) => request.status === "pending")
-      .toSorted(
-        (left, right) =>
-          Number(left.kind === "user_input") - Number(right.kind === "user_input") ||
-          DateTime.toEpochMillis(right.createdAt) - DateTime.toEpochMillis(left.createdAt),
-      )[0] ?? null,
-  );
-
   const userMessages = projection.messages
     .filter((message) => message.role === "user" && idleCompactionOf(message) === undefined)
     .toSorted(
@@ -1946,40 +1981,11 @@ export function threadShellFromProjection(
     );
   const latestUserAuthoredMessageAt =
     userMessages.find((message) => message.createdBy === "user")?.updatedAt ?? null;
-  const latestCompletedRunRequestedAt =
-    runs
-      .filter((run) => run.status === "completed")
-      .toSorted(
-        (left, right) =>
-          DateTime.toEpochMillis(right.requestedAt) - DateTime.toEpochMillis(left.requestedAt),
-      )[0]?.requestedAt ?? null;
-  if (pendingRuntimeRequest === null || pendingRuntimeRequest.kind === "user_input") {
-    const waitingCard = secretRequestAsPendingInput(
-      projection.turnItems
-        .filter(
-          (item) =>
-            item.status === "waiting" &&
-            waitsOnUser(
-              item,
-              liveRunIds,
-              latestUserAuthoredMessageAt,
-              latestCompletedRunRequestedAt,
-            ),
-        )
-        .toSorted(
-          (left, right) =>
-            DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
-        )[0] ?? null,
-    );
-    if (
-      waitingCard !== null &&
-      (pendingRuntimeRequest === null ||
-        DateTime.toEpochMillis(waitingCard.createdAt) >=
-          DateTime.toEpochMillis(pendingRuntimeRequest.createdAt))
-    ) {
-      pendingRuntimeRequest = waitingCard;
-    }
-  }
+  const pendingRuntimeRequest = pendingRequestFromProjection(
+    projection,
+    runs,
+    latestUserAuthoredMessageAt,
+  );
   const latestUserMessage = userMessages[0] ?? null;
   const pendingBackgroundTasks = derivePendingBackgroundWork({
     latestRun,
@@ -2040,6 +2046,7 @@ export function threadShellFromProjection(
           item.type === "run_interrupt_request" &&
           item.status !== "cancelled",
       ),
+    latestRunAgentRelay: agentRelayCompletionFlag(latestRun, projection),
     latestRunBackgroundWake:
       latestRun != null && isBackgroundWakeRunForShell(latestRun, projection),
     activeRunId: activeRun?.id ?? null,
@@ -2143,6 +2150,25 @@ function isSilentRunForShell(
 
 const BACKGROUND_WAKE_SOURCE_KINDS = new Set(["background_task", "command", "monitor"]);
 
+function agentRelayCompletionFlag(
+  run: OrchestrationV2ThreadProjection["runs"][number] | null,
+  projection: Pick<OrchestrationV2ThreadProjection, "messages">,
+): true | undefined {
+  if (run === null || run.status !== "completed" || run.ordinal <= 1) return undefined;
+  const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+  return (
+    (message?.createdBy === "agent" &&
+      message.creationSource === "mcp" &&
+      (message.senderThreadId !== undefined || message.linkedSender !== undefined) &&
+      message.notification === undefined &&
+      message.delegatedCompletion === undefined &&
+      !projection.messages.some(
+        (candidate) => candidate.runId === run.id && candidate.createdBy === "user",
+      )) ||
+    undefined
+  );
+}
+
 function isBackgroundWakeRunForShell(
   run: OrchestrationV2ThreadProjection["runs"][number],
   projection: Pick<OrchestrationV2ThreadProjection, "messages">,
@@ -2182,6 +2208,7 @@ type ShellThreadState = {
   readonly latestRunStartedAt: DateTime.Utc | null;
   readonly latestRunCompletedAt: DateTime.Utc | null;
   readonly latestRunStopRequested: boolean;
+  readonly latestRunAgentRelay: boolean;
   readonly latestRunBackgroundWake: boolean;
   readonly activeRunId: RunId | null;
   readonly blockedOnThreadWait: boolean;
@@ -2361,6 +2388,7 @@ function shellFromState(input: {
     latestRunStartedAt: input.state.latestRunStartedAt,
     latestRunCompletedAt: input.state.latestRunCompletedAt,
     latestRunStopRequested: input.state.latestRunStopRequested,
+    latestRunAgentRelay: input.state.latestRunAgentRelay || undefined,
     latestRunBackgroundWake: input.state.latestRunBackgroundWake,
     activeRunId: input.state.activeRunId,
     blockedOnThreadWait: input.state.blockedOnThreadWait,
@@ -8795,6 +8823,27 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       )`;
     };
 
+    // Mirrors agentRelayCompletionFlag without loading the thread's messages into the shell.
+    const isAgentRelayShellRun = (alias: string) => {
+      const run = sql.literal(alias);
+      return sql`${run}.status = 'completed' AND ${run}.ordinal > 1 AND EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_messages prompt
+        WHERE prompt.message_id = json_extract(${run}.payload_json, '$.userMessageId')
+          AND json_extract(prompt.payload_json, '$.createdBy') = 'agent'
+          AND json_extract(prompt.payload_json, '$.creationSource') = 'mcp'
+          AND (
+            json_extract(prompt.payload_json, '$.senderThreadId') IS NOT NULL
+            OR json_extract(prompt.payload_json, '$.linkedSender') IS NOT NULL
+          )
+          AND json_extract(prompt.payload_json, '$.notification') IS NULL
+          AND json_extract(prompt.payload_json, '$.delegatedCompletion') IS NULL
+      ) AND NOT EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_messages steer
+        WHERE steer.run_id = ${run}.run_id
+          AND json_extract(steer.payload_json, '$.createdBy') = 'user'
+      )`;
+    };
+
     const selectShellThreadRows = (
       threadId?: ThreadId,
       {
@@ -8835,6 +8884,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE stop_request.thread_id = t.thread_id AND stop_request.run_id = presented.run_id
                   AND stop_request.type = 'run_interrupt_request' AND stop_request.status <> 'cancelled'
               ) AS latest_run_stop_requested,
+              ${isAgentRelayShellRun("presented")} AS latest_run_agent_relay,
               ${isBackgroundWakeShellRun("presented")} AS latest_run_background_wake,
               active.run_id AS active_run_id,
               active.status AS active_run_status,
@@ -9722,6 +9772,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           latestRunStartedAt,
           latestRunCompletedAt,
           latestRunStopRequested,
+          latestRunAgentRelay: latestRunStatus === "completed" && row.latest_run_agent_relay === 1,
           latestRunBackgroundWake,
           activeRunId: row.active_run_id === null ? null : RunId.make(row.active_run_id),
           blockedOnThreadWait: deriveBlockedOnThreadWait({
