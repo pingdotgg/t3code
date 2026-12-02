@@ -208,6 +208,35 @@ describe("SidebarUpdatePill update everything", () => {
     await expect.element(page.getByRole("button", { name: "Update", exact: true })).toBeDisabled();
   });
 
+  it("shows skipped remote servers before a desktop update when every remote is skipped", async () => {
+    // useUpdateEverything reports no updates when every outdated remote lands in `skipped`.
+    setup(nightlyUpdate([]), {
+      hasUpdates: false,
+      rows: [
+        {
+          environmentId: null,
+          label: "This Mac",
+          app: "this-app",
+          skipped: null,
+          providers: [],
+        },
+        {
+          environmentId: null,
+          label: "codespaces-123ad6",
+          app: null,
+          skipped: "on the stable channel",
+          providers: [],
+        },
+      ],
+    });
+    await using screen = await render(<SidebarUpdatePill />);
+    await userEvent.click(screen.getByRole("button", { name: /0\.0\.50-nightly\.2/ }));
+
+    await userEvent.click(page.getByRole("button", { name: "1 skipped" }));
+    await expect.element(page.getByText("codespaces-123ad6")).toBeVisible();
+    await expect.element(page.getByText("on the stable channel")).toBeVisible();
+  });
+
   it("keeps the dialog mounted without losing state on web when updates clear while it is open", async () => {
     const skippedRow: UpdateEverythingRow = {
       environmentId: null,

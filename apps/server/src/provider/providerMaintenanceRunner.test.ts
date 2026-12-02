@@ -187,17 +187,18 @@ function makeRegistry(
     const setProviderMaintenanceActionState = Effect.fn(
       "providerMaintenanceRunner.test.setProviderMaintenanceActionState",
     )(function* (input: {
-      readonly instanceId: ProviderInstanceId;
+      readonly instanceIds: ReadonlyArray<ProviderInstanceId>;
       readonly action: "update";
       readonly state: ServerProviderUpdateState | null;
     }) {
+      const targetIds = new Set(input.instanceIds);
       const updateState = input.state;
       if (updateState) {
         yield* Ref.update(updateStatesRef, (states) => [...states, updateState]);
       }
       return yield* Ref.updateAndGet(providersRef, (providers) =>
         providers.map((candidate) => {
-          if (candidate.instanceId !== input.instanceId) {
+          if (!targetIds.has(candidate.instanceId)) {
             return candidate;
           }
           if (!updateState) {
@@ -399,6 +400,207 @@ describe("providerMaintenanceRunner", () => {
       ),
     );
   });
+
+  it.effect(
+    "shares managed update state across enabled siblings on the same runtime and rejects duplicate sibling updates",
+    () => {
+      const ANTIGRAVITY_DRIVER = ProviderDriverKind.make("antigravity");
+      const AG_1 = ProviderInstanceId.make("antigravity_1");
+      const AG_2 = ProviderInstanceId.make("antigravity_2");
+      const AG_CUSTOM = ProviderInstanceId.make("antigravity_custom");
+      const AG_DISABLED = ProviderInstanceId.make("antigravity_disabled");
+      const progressShown = Deferred.makeUnsafe<void>();
+      const releaseInstall = Deferred.makeUnsafe<void>();
+      const baseAg: ServerProvider = {
+        ...baseProvider,
+        instanceId: AG_1,
+        driver: ANTIGRAVITY_DRIVER,
+        version: "1.5.16",
+      };
+      return Effect.gen(function* () {
+        const { registry, providersRef } = yield* makeRegistry(
+          [
+            baseAg,
+            { ...baseAg, instanceId: AG_2 },
+            { ...baseAg, instanceId: AG_CUSTOM },
+            { ...baseAg, instanceId: AG_DISABLED, enabled: false },
+          ],
+          { installedVersionAfterUpdate: "1.5.18" },
+        );
+        const manualCapabilities = makeManualOnlyProviderMaintenanceCapabilities({
+          provider: ANTIGRAVITY_DRIVER,
+          packageName: null,
+        });
+        const managedCapabilities: ProviderMaintenanceCapabilities = {
+          ...manualCapabilities,
+          latestVersion: "1.5.18",
+          managedUpdate: {
+            lockKey: "antigravity-managed",
+            run: (onProgress) =>
+              onProgress("Downloading Google's official Antigravity runtime.").pipe(
+                Effect.andThen(Deferred.succeed(progressShown, undefined)),
+                Effect.andThen(Deferred.await(releaseInstall)),
+              ),
+          },
+        };
+        const updater = yield* makeTestRunner({
+          ...registry,
+          getProviderMaintenanceCapabilitiesForInstance: (id) =>
+            Effect.succeed(id === AG_CUSTOM ? manualCapabilities : managedCapabilities),
+        });
+
+        const running = yield* updater
+          .updateProvider({ provider: ANTIGRAVITY_DRIVER, instanceId: AG_1 })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(progressShown);
+
+        const midProviders = yield* Ref.get(providersRef);
+        const byId = (providers: ReadonlyArray<ServerProvider>, id: ProviderInstanceId) =>
+          providers.find((candidate) => candidate.instanceId === id);
+
+        assert.strictEqual(byId(midProviders, AG_1)?.updateState?.status, "running");
+        assert.strictEqual(
+          byId(midProviders, AG_1)?.updateState?.message,
+          "Downloading Google's official Antigravity runtime.",
+        );
+        assert.strictEqual(byId(midProviders, AG_2)?.updateState?.status, "running");
+        assert.strictEqual(
+          byId(midProviders, AG_2)?.updateState?.message,
+          "Downloading Google's official Antigravity runtime.",
+        );
+        assert.strictEqual(byId(midProviders, AG_CUSTOM)?.updateState, undefined);
+        assert.strictEqual(byId(midProviders, AG_DISABLED)?.updateState, undefined);
+
+        const duplicate = yield* updater
+          .updateProvider({ provider: ANTIGRAVITY_DRIVER, instanceId: AG_2 })
+          .pipe(Effect.exit);
+        assert.strictEqual(Exit.isFailure(duplicate), true);
+        if (Exit.isFailure(duplicate)) {
+          const error = Cause.squash(duplicate.cause);
+          assert.strictEqual(isServerProviderUpdateError(error), true);
+          if (isServerProviderUpdateError(error)) {
+            assert.include(error.reason, "already running");
+          }
+        }
+
+        yield* Deferred.succeed(releaseInstall, undefined);
+        const finished = yield* Fiber.join(running);
+        assert.strictEqual(byId(finished.providers, AG_1)?.updateState?.status, "succeeded");
+        assert.strictEqual(byId(finished.providers, AG_2)?.updateState?.status, "succeeded");
+        assert.strictEqual(byId(finished.providers, AG_CUSTOM)?.updateState, undefined);
+        assert.strictEqual(byId(finished.providers, AG_DISABLED)?.updateState, undefined);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            ProviderInstallationGate.layer,
+            layerNonWindowsPlatform,
+            layerLatestVersionHttpClient("9.9.9"),
+            layerMockSpawner(() => ({})),
+          ),
+        ),
+      );
+    },
+  );
+
+  it.effect(
+    "isolates Homebrew instances across different prefixes and queues them behind the shared lock",
+    () => {
+      const ARM_1 = ProviderInstanceId.make("codex_arm_1");
+      const ARM_2 = ProviderInstanceId.make("codex_arm_2");
+      const INTEL = ProviderInstanceId.make("codex_intel");
+      const armStarted = Deferred.makeUnsafe<void>();
+      const releaseArm = Deferred.makeUnsafe<void>();
+      const intelQueued = Deferred.makeUnsafe<void>();
+      const spawnedExecutables: Array<string> = [];
+      return Effect.gen(function* () {
+        const { registry, providersRef } = yield* makeRegistry(
+          [
+            { ...baseProvider, instanceId: ARM_1, version: "0.9.0" },
+            { ...baseProvider, instanceId: ARM_2, version: "0.9.0" },
+            { ...baseProvider, instanceId: INTEL, version: "0.9.0" },
+          ],
+          { installedVersionAfterUpdate: "1.0.0" },
+        );
+        const capabilitiesFor = (id: ProviderInstanceId) =>
+          makeProviderMaintenanceCapabilities({
+            provider: CODEX_DRIVER,
+            packageName: "@openai/codex",
+            updateExecutable: id === INTEL ? "/usr/local/bin/brew" : "/opt/homebrew/bin/brew",
+            updateArgs: ["upgrade", "--cask", "codex"],
+            updateLockKey: "homebrew",
+          });
+        const updater = yield* makeTestRunner({
+          ...registry,
+          getProviderMaintenanceCapabilitiesForInstance: (id) =>
+            Effect.succeed(capabilitiesFor(id)),
+          setProviderMaintenanceActionState: Effect.fn(
+            "providerMaintenanceRunner.test.trackIntelQueued",
+          )(function* (input) {
+            const providers = yield* registry.setProviderMaintenanceActionState(input);
+            if (input.instanceIds.includes(INTEL) && input.state?.status === "queued") {
+              yield* Deferred.succeed(intelQueued, undefined);
+            }
+            return providers;
+          }),
+        });
+
+        const armRun = yield* updater
+          .updateProvider({ provider: CODEX_DRIVER, instanceId: ARM_1 })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(armStarted);
+
+        const byId = (providers: ReadonlyArray<ServerProvider>, id: ProviderInstanceId) =>
+          providers.find((candidate) => candidate.instanceId === id);
+        const midProviders = yield* Ref.get(providersRef);
+        assert.strictEqual(byId(midProviders, ARM_1)?.updateState?.status, "running");
+        assert.strictEqual(byId(midProviders, ARM_2)?.updateState?.status, "running");
+        assert.strictEqual(byId(midProviders, INTEL)?.updateState, undefined);
+
+        const intelRun = yield* updater
+          .updateProvider({ provider: CODEX_DRIVER, instanceId: INTEL })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(intelQueued);
+        assert.strictEqual(
+          byId(yield* Ref.get(providersRef), INTEL)?.updateState?.status,
+          "queued",
+        );
+
+        yield* Deferred.succeed(releaseArm, undefined);
+        const [armResult, intelResult] = yield* Effect.all([
+          Fiber.join(armRun),
+          Fiber.join(intelRun),
+        ]);
+        assert.strictEqual(byId(armResult.providers, ARM_1)?.updateState?.status, "succeeded");
+        assert.strictEqual(byId(armResult.providers, ARM_2)?.updateState?.status, "succeeded");
+        assert.strictEqual(byId(intelResult.providers, INTEL)?.updateState?.status, "succeeded");
+        assert.deepStrictEqual(spawnedExecutables, [
+          "/opt/homebrew/bin/brew",
+          "/usr/local/bin/brew",
+        ]);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            ProviderInstallationGate.layer,
+            layerNonWindowsPlatform,
+            layerLatestVersionHttpClient("1.0.0"),
+            layerMockSpawner((command) => {
+              spawnedExecutables.push(command);
+              if (command === "/opt/homebrew/bin/brew") {
+                return {
+                  stdout: "updated",
+                  exitCode: Deferred.succeed(armStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseArm)),
+                    Effect.as(ChildProcessSpawner.ExitCode(0)),
+                  ),
+                };
+              }
+              return { stdout: "updated" };
+            }),
+          ),
+        ),
+      );
+    },
+  );
 
   it.effect.each([
     { name: "current", probe: {}, skip: true },
@@ -753,6 +955,50 @@ describe("providerMaintenanceRunner", () => {
             calls.push({ command, args });
             return { stdout: "updated" };
           }),
+        ),
+      ),
+    );
+  });
+
+  it.effect("moves update state to the siblings of a re-resolved installation", () => {
+    const BARE = ProviderInstanceId.make("codex_bare");
+    const KEG = ProviderInstanceId.make("codex_keg");
+    return Effect.gen(function* () {
+      const { registry } = yield* makeRegistry(
+        [
+          { ...baseProvider, version: "0.9.0" },
+          { ...baseProvider, instanceId: BARE, version: "0.9.0" },
+          { ...baseProvider, instanceId: KEG, version: "0.9.0" },
+        ],
+        { installedVersionAfterUpdate: "1.0.0" },
+      );
+      const updater = yield* makeTestRunner({
+        ...registry,
+        getProviderMaintenanceCapabilitiesForInstance: (instanceId, provider, options) =>
+          Effect.succeed(
+            makeProviderMaintenanceCapabilities({
+              provider,
+              packageName: "@openai/codex",
+              updateExecutable:
+                options?.fresh || instanceId === KEG ? "/opt/homebrew/bin/brew" : "brew",
+              updateArgs: ["upgrade", "--cask", "codex"],
+              updateLockKey: "homebrew",
+            }),
+          ),
+      });
+
+      const { providers } = yield* updater.updateProvider(CODEX_DRIVER);
+      const stateOf = (id: ProviderInstanceId) =>
+        providers.find((candidate) => candidate.instanceId === id)?.updateState?.status;
+      assert.strictEqual(stateOf(CODEX_INSTANCE_ID), "succeeded");
+      assert.strictEqual(stateOf(BARE), undefined);
+      assert.strictEqual(stateOf(KEG), "succeeded");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("1.0.0"),
+          layerMockSpawner(() => ({ stdout: "updated" })),
         ),
       ),
     );
