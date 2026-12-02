@@ -36,13 +36,27 @@ const attr = (node: AdfNode, key: string): string | null => {
 const escape = (text: string) =>
   text.replace(/[\\`*~[\]<&]|(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu, "\\$&");
 
-/** Line openers that would make a paragraph a heading, quote, list, setext underline or, when
-    indented, a code block. A leading space or tab is written as a character reference. */
+/** Line openers that would make a paragraph a heading, quote, list or setext underline. */
 const escapeLineStarts = (text: string) =>
-  text
-    .replace(/^([ \t]*)([#>+=-])/gm, "$1\\$2")
-    .replace(/^([ \t]*\d+)([.)])/gm, "$1\\$2")
-    .replace(/^[ \t]/gm, (space) => (space === "\t" ? "&#9;" : "&#32;"));
+  text.replace(/^([ \t]*)([#>+=-])/gm, "$1\\$2").replace(/^([ \t]*\d+)([.)])/gm, "$1\\$2");
+
+/** Indentation that would make a paragraph a code block, or be stripped, is written as character
+    references. Code spans are left alone: markdown does not decode references inside them. */
+const referenceSpaces = (text: string, atLineStart: boolean) =>
+  text.replace(atLineStart ? /^[ \t]+$|^[ \t]/gm : /(?<=\n)[ \t]/g, (run) =>
+    run.replace(/[ \t]/g, (c) => (c === "\t" ? "&#9;" : "&#32;")),
+  );
+
+function paragraphText(node: AdfNode): string {
+  const text = children(node)
+    .map((child, index, all) =>
+      child.marks?.some((mark) => mark.type === "code")
+        ? inline(child)
+        : referenceSpaces(inline(child), index === 0 || all[index - 1]?.type === "hardBreak"),
+    )
+    .join("");
+  return escapeLineStarts(text);
+}
 
 /** A backtick run longer than any inside `code`, so the code cannot close its own fence. */
 const fence = (code: string, least: number) =>
@@ -159,7 +173,7 @@ function table(node: AdfNode): string {
 function block(node: AdfNode): string {
   switch (node.type) {
     case "paragraph":
-      return escapeLineStarts(inlines(node));
+      return paragraphText(node);
     case "heading": {
       const level = Math.min(6, Math.max(1, Number(node.attrs?.["level"]) || 1));
       // A trailing `#` would read as the heading's closing sequence.
