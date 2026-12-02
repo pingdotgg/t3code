@@ -181,21 +181,21 @@ it.effect("keeps a next turn started during capture behind that capture", () => 
   });
 });
 
-// "Edit from here" with "Revert and keep changes" waits for a slow capture to finish.
-it.effect("runs a conversation-only rollback without waiting for a running capture", () => {
+const rollbackEffect = (restoreFiles: boolean | undefined) => ({
+  id: `effect:finalization-queue:rollback:${restoreFiles}`,
+  commandId: CommandId.make("command:finalization-queue:rollback"),
+  threadId,
+  request: {
+    type: "provider-thread.rollback" as const,
+    ...(restoreFiles === undefined ? {} : { restoreFiles }),
+    providerThreadId: ProviderThreadId.make("provider-thread:finalization-queue"),
+    checkpointId: CheckpointId.make("checkpoint:finalization-queue"),
+    scopeId,
+  },
+});
+
+const claimRollbackDuringCapture = (restoreFiles: boolean | undefined) => {
   const calls: string[] = [];
-  const rollbackEffect = {
-    id: "effect:finalization-queue:rollback",
-    commandId: CommandId.make("command:finalization-queue:rollback"),
-    threadId,
-    request: {
-      type: "provider-thread.rollback" as const,
-      restoreFiles: false,
-      providerThreadId: ProviderThreadId.make("provider-thread:finalization-queue"),
-      checkpointId: CheckpointId.make("checkpoint:finalization-queue"),
-      scopeId,
-    },
-  };
   return Effect.gen(function* () {
     const captureStarted = yield* Deferred.make<void>();
     const releaseCapture = yield* Deferred.make<void>();
@@ -209,12 +209,36 @@ it.effect("runs a conversation-only rollback without waiting for a running captu
       const draining = yield* Effect.forkChild(effectWorker.drain(2));
       yield* Deferred.await(captureStarted);
 
-      yield* queue.enqueue([rollbackEffect]);
+      const rollback = rollbackEffect(restoreFiles);
+      yield* queue.enqueue([rollback]);
       const claimed = yield* queue.claimNext({ workerId: "second-slot" });
-      assert.isTrue(Option.isSome(claimed), "the rollback waited behind the running capture");
+      const stored = yield* queue.get(rollback.id);
 
       yield* Deferred.succeed(releaseCapture, undefined);
       yield* Fiber.interrupt(draining);
+      return { claimed, stored };
     }).pipe(Effect.provide(makeWorker(calls, capture)));
   });
-});
+};
+
+// "Edit from here" with "Revert and keep changes" waits for a slow capture to finish.
+it.effect("runs a conversation-only rollback without waiting for a running capture", () =>
+  Effect.gen(function* () {
+    const { claimed } = yield* claimRollbackDuringCapture(false);
+    assert.isTrue(Option.isSome(claimed), "the rollback waited behind the running capture");
+  }),
+);
+
+// Omitted restoreFiles means restoring files, which must not overlap a capture.
+it.effect.each([
+  { name: "omitted", restoreFiles: undefined },
+  { name: "true", restoreFiles: true },
+] as const)(
+  "keeps a rollback with restoreFiles $name behind a running capture",
+  ({ restoreFiles }) =>
+    Effect.gen(function* () {
+      const { claimed, stored } = yield* claimRollbackDuringCapture(restoreFiles);
+      assert.isTrue(Option.isNone(claimed));
+      assert.strictEqual(Option.getOrThrow(stored).status, "pending");
+    }),
+);
