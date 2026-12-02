@@ -259,6 +259,8 @@ const VcsStatusRemoteShape = {
   behindCount: NonNegativeInt,
   aheadOfDefaultCount: Schema.optional(NonNegativeInt),
   pr: Schema.NullOr(VcsStatusChangeRequest),
+  // Changes when the server sees the repository's refs move, including by a background fetch.
+  refsRevision: Schema.optional(NonNegativeInt),
 };
 
 export const VcsStatusLocalResult = Schema.Struct(VcsStatusLocalShape);
