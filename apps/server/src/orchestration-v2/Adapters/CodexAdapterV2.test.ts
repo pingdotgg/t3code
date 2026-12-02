@@ -2334,6 +2334,157 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
   );
 
+  it.live("always allowing an MCP tool on one subagent answers a sibling's open request", () =>
+    Effect.gen(function* () {
+      const turnPolicy = {
+        approvalPolicy: "on-request",
+        sandboxPolicy: { type: "workspaceWrite" },
+      } as const;
+      const runtimePolicy = {
+        ...CODEX_TEST_RUNTIME_POLICY,
+        runtimeMode: "approval-required",
+        ...turnPolicy,
+      } as const;
+      const first = {
+        nativeThreadId: "native-first",
+        nativeTurnId: "turn-first",
+        prompt: "First.",
+      };
+      const second = {
+        nativeThreadId: "native-second",
+        nativeTurnId: "turn-second",
+        prompt: "Second.",
+      };
+      const elicitation = (
+        id: number,
+        turn: typeof first,
+      ): CodexReplay.CodexAppServerReplayEntry => ({
+        type: "emit_inbound",
+        frame: {
+          id,
+          method: "mcpServer/elicitation/request",
+          params: {
+            threadId: turn.nativeThreadId,
+            turnId: turn.nativeTurnId,
+            serverName: "wiki",
+            mode: "form",
+            message: 'Allow the wiki MCP server to run tool "page_read"?',
+            requestedSchema: { type: "object", properties: {} },
+            _meta: {
+              codex_approval_kind: "mcp_tool_call",
+              persist: ["session", "always"],
+              tool_name: "page_read",
+            },
+          },
+        },
+      });
+      const reply = (id: number, persist: "always" | "session") =>
+        ({
+          type: "expect_outbound",
+          frame: { id, result: { action: "accept", _meta: { persist }, content: {} } },
+        }) satisfies CodexReplay.CodexAppServerReplayEntry;
+      const secondPreamble = codexReplayPreamble({ ...second, turnPolicy });
+      const pending = yield* Queue.unbounded<OrchestrationV2RuntimeRequest>();
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "sibling-mcp-approval",
+          entries: [
+            ...codexReplayPreamble({ ...first, turnPolicy }),
+            // The second subagent shares the first one's connection, so it has no handshake.
+            ...secondPreamble.slice(3, 5).map((entry) => withReplayRequestId(entry, 4)),
+            ...secondPreamble.slice(5, 7).map((entry) => withReplayRequestId(entry, 5)),
+            ...secondPreamble.slice(7),
+            elicitation(100, first),
+            elicitation(101, second),
+            // The sibling's open request is answered by the grant, before the person's own answer.
+            reply(101, "session"),
+            reply(100, "always"),
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: second.nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: second.nativeTurnId, status: "completed" }),
+                },
+              },
+            },
+          ],
+        }),
+        (event) =>
+          event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending"
+            ? Queue.offer(pending, event.runtimeRequest)
+            : Effect.void,
+      );
+      const now = yield* DateTime.now;
+      const parentThreadId = ThreadId.make("parent");
+      const startSubagentTurn = (
+        turn: typeof first,
+        threadId: ThreadId,
+        providerThread: OrchestrationV2ProviderThread,
+      ) => {
+        const input = makeCodexTestTurnInput({
+          threadId,
+          providerThread,
+          now,
+          attemptId: RunAttemptId.make(`attempt-${turn.nativeTurnId}`),
+          text: turn.prompt,
+        });
+        return harness.runtime.startTurn({
+          ...input,
+          appThread: {
+            ...input.appThread,
+            lineage: {
+              parentThreadId,
+              relationshipToParent: "subagent",
+              rootThreadId: parentThreadId,
+            },
+          },
+          runtimePolicy,
+        });
+      };
+      yield* startSubagentTurn(first, harness.threadId, harness.providerThread);
+      const secondThreadId = ThreadId.make("second");
+      const secondProviderThread = yield* harness.runtime.ensureThread({
+        threadId: secondThreadId,
+        modelSelection: CODEX_TEST_MODEL_SELECTION,
+        runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+      });
+      yield* startSubagentTurn(second, secondThreadId, secondProviderThread);
+      const requests = [yield* Queue.take(pending), yield* Queue.take(pending)];
+      const firstRequest = requests.find((request) =>
+        request.providerTurnId?.endsWith(first.nativeTurnId),
+      )!;
+      const secondRequest = requests.find((request) =>
+        request.providerTurnId?.endsWith(second.nativeTurnId),
+      )!;
+      yield* harness.runtime.respondToRuntimeRequest({
+        requestId: firstRequest.id,
+        decision: "acceptAlways",
+      });
+      // Without sharing, the sibling's request stays open and its turn never completes.
+      yield* harness.firstTerminal.pipe(Effect.timeoutOption("5 seconds"));
+      const secondClosed = harness.events.flatMap((event) =>
+        event.type === "runtime_request.updated" &&
+        event.runtimeRequest.id === secondRequest.id &&
+        event.runtimeRequest.status !== "pending"
+          ? [event.runtimeRequest.decision]
+          : [],
+      );
+      assert.deepEqual(secondClosed, ["acceptForSession"]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect.each([
     { name: "dangerous command", networkApprovalContext: undefined, asks: false },
     {
