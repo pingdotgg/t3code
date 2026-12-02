@@ -44,7 +44,7 @@ import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
 
 const MIB = 1024 * 1024;
 const MAX_IMAGE_BYTES = 10 * MIB;
-const MAX_PAGE_BYTES = 25 * MIB;
+export const MAX_PAGE_BYTES = 25 * MIB;
 const HTML_FILE_EXTENSION = /\.html?$/i;
 // Like the image check, judge the bytes: a renamed .env or key does not start like a page.
 const HTML_DOCUMENT_START = /^\s*<(?:!doctype\s+html|html)[\s>]/i;
@@ -70,9 +70,12 @@ export class HtmlRenderFileTooLargeError extends Schema.TaggedError<HtmlRenderFi
 
 export class HtmlRenderImagesNotFoundError extends Schema.TaggedError<HtmlRenderImagesNotFoundError>()(
   "HtmlRenderImagesNotFoundError",
-  { paths: Schema.Array(Schema.String) },
+  { paths: Schema.Array(Schema.String), selfContained: Schema.optional(Schema.Boolean) },
 ) {
   override get message(): string {
+    if (this.selfContained) {
+      return `Embed these local images as data URLs: ${this.paths.join(", ")}.`;
+    }
     return `These local images could not be read: ${this.paths.join(", ")}. Use absolute paths to existing image files, or remove them.`;
   }
 }
@@ -176,7 +179,23 @@ export type HtmlRenderPrepareError =
   | HtmlRenderPageTooLargeError
   | HtmlRenderViewportHeightError;
 
-export type HtmlRenderSource = { readonly html: string } | { readonly path: string };
+export type HtmlRenderSource =
+  | { readonly html: string; readonly selfContained?: true }
+  | { readonly path: string };
+
+interface PublishOptions {
+  readonly threadId: ThreadId;
+  readonly title: string;
+  readonly height: number;
+  readonly canvas?: McpProviderSessions.CanvasPublishInput;
+}
+
+interface PreviewOptions {
+  readonly threadId?: ThreadId | undefined;
+  readonly width?: number | undefined;
+  readonly appearance?: ThemeAppearance | undefined;
+  readonly frameSize?: { readonly width: number; readonly height: number };
+}
 
 export interface HtmlPreview {
   readonly png: string;
@@ -192,11 +211,7 @@ export class HtmlRender extends Context.Service<
   {
     readonly prepare: (html: string) => Effect.Effect<string, HtmlRenderPrepareError>;
     readonly publish: (
-      input: HtmlRenderSource & {
-        readonly threadId: ThreadId;
-        readonly title: string;
-        readonly height: number;
-      },
+      input: HtmlRenderSource & PublishOptions,
     ) => Effect.Effect<
       HtmlRenderReference,
       | HtmlRenderFileError
@@ -205,11 +220,7 @@ export class HtmlRender extends Context.Service<
       | HtmlRenderStoreError
     >;
     readonly preview: (
-      input: HtmlRenderSource & {
-        readonly threadId?: ThreadId | undefined;
-        readonly width?: number | undefined;
-        readonly appearance?: ThemeAppearance | undefined;
-      },
+      input: HtmlRenderSource & PreviewOptions,
     ) => Effect.Effect<
       HtmlPreview,
       | HtmlRenderFileError
@@ -574,27 +585,37 @@ const make = Effect.gen(function* () {
     "path" in input ? readPageFile(input.path) : Effect.succeed(input.html);
 
   // The bootstrap goes in first so its head scan never runs over inlined image data.
-  const inline = (html: string) =>
-    inlineLocalImages(injectHtmlRenderBootstrap(html)).pipe(Effect.provideContext(services));
+  const inline = Effect.fn("HtmlRender.inline")(function* (
+    source: string,
+    selfContained = false,
+    bootstrap = true,
+  ) {
+    const html = bootstrap ? injectHtmlRenderBootstrap(source) : source;
+    if (!selfContained) {
+      return yield* inlineLocalImages(html).pipe(Effect.provideContext(services));
+    }
+    const sizeBytes = Buffer.byteLength(html);
+    if (sizeBytes > MAX_PAGE_BYTES) return yield* new HtmlRenderPageTooLargeError({ sizeBytes });
+    return { html, missing: [...new Set(findLocalImages(source).map(({ path }) => path))] };
+  });
 
-  const prepare = Effect.fn("HtmlRender.prepare")(function* (html: string) {
+  const prepare = Effect.fn("HtmlRender.prepare")(function* (html: string, selfContained = false) {
     yield* rejectViewportHeight(html);
-    const inlined = yield* inline(html);
+    const inlined = yield* inline(html, selfContained);
     if (inlined.missing.length > 0) {
-      return yield* new HtmlRenderImagesNotFoundError({ paths: inlined.missing });
+      return yield* new HtmlRenderImagesNotFoundError({
+        paths: inlined.missing,
+        ...(selfContained ? { selfContained } : {}),
+      });
     }
     return inlined.html;
   });
 
   const publish = Effect.fn("HtmlRender.publish")(function* (
-    input: HtmlRenderSource & {
-      readonly threadId: ThreadId;
-      readonly title: string;
-      readonly height: number;
-    },
+    input: HtmlRenderSource & PublishOptions,
   ) {
     const source = yield* readSource(input);
-    const html = yield* prepare(source);
+    const html = yield* prepare(source, "html" in input && input.selfContained);
     // The `-html` id suffix makes the asset route serve it as a sandboxed text/html document.
     const attachmentId = createAttachmentId(input.threadId, "html");
     const filePath =
@@ -627,6 +648,7 @@ const make = Effect.gen(function* () {
             {
               html: source,
               path: "path" in input ? input.path : undefined,
+              canvas: input.canvas,
               title: input.title,
               height: input.height,
             },
@@ -648,22 +670,24 @@ const make = Effect.gen(function* () {
   });
 
   const preview = Effect.fn("HtmlRender.preview")(function* (
-    input: HtmlRenderSource & {
-      readonly threadId?: ThreadId | undefined;
-      readonly width?: number | undefined;
-      readonly appearance?: ThemeAppearance | undefined;
-    },
+    input: HtmlRenderSource & PreviewOptions,
   ) {
-    const width = Math.min(
-      MAX_PREVIEW_WIDTH,
-      Math.max(MIN_PREVIEW_WIDTH, Math.round(input.width ?? HTML_RENDER_COLUMN_WIDTH)),
-    );
+    const width =
+      input.frameSize?.width ??
+      Math.min(
+        MAX_PREVIEW_WIDTH,
+        Math.max(MIN_PREVIEW_WIDTH, Math.round(input.width ?? HTML_RENDER_COLUMN_WIDTH)),
+      );
     const viewerTheme =
       input.threadId === undefined ? undefined : threadViewers.previewTheme(input.threadId);
     const appearance = input.appearance ?? viewerTheme?.appearance ?? "dark";
     const source = yield* readSource(input);
-    yield* rejectViewportHeight(source);
-    const inlined = yield* inline(source);
+    if (input.frameSize === undefined) yield* rejectViewportHeight(source);
+    const inlined = yield* inline(
+      source,
+      "html" in input && input.selfContained,
+      input.frameSize === undefined,
+    );
     const executable = yield* previewBrowser.executable;
     const baseTheme = htmlRenderTheme(
       appearance === "light" ? T3_CODE_LIGHT_THEME_COLORS : T3_CODE_DARK_THEME_COLORS,
@@ -690,7 +714,8 @@ const make = Effect.gen(function* () {
         noSandbox,
         html: inlined.html,
         width,
-        urlFragment: htmlRenderThemeFragment(theme),
+        frameHeight: input.frameSize?.height,
+        urlFragment: input.frameSize === undefined ? htmlRenderThemeFragment(theme) : "",
         appearance,
       }).pipe(Effect.provideContext(services)),
     );

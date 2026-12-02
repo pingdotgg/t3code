@@ -6,8 +6,8 @@
 export const CANVAS_FOLDER = "design.canvas";
 export const CANVAS_INDEX_FILE = "canvas.json";
 
-const DEFAULT_FRAME_WIDTH = 1440;
-const DEFAULT_FRAME_HEIGHT = 900;
+export const DEFAULT_CANVAS_FRAME_WIDTH = 1440;
+export const DEFAULT_CANVAS_FRAME_HEIGHT = 900;
 const MIN_FRAME_SIZE = 16;
 const MAX_FRAME_SIZE = 8192;
 const MAX_FRAME_OFFSET = 1_000_000;
@@ -122,8 +122,8 @@ export function layoutCanvasFrames(
     return {
       file,
       placement,
-      width: placement.width ?? DEFAULT_FRAME_WIDTH,
-      height: placement.height ?? DEFAULT_FRAME_HEIGHT,
+      width: placement.width ?? DEFAULT_CANVAS_FRAME_WIDTH,
+      height: placement.height ?? DEFAULT_CANVAS_FRAME_HEIGHT,
     };
   });
   const placed = sized.filter(

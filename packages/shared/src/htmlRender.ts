@@ -7,6 +7,11 @@ import {
 import { EVENT_CODE_SHORTCUT_KEYS } from "./keybindings.ts";
 
 export const HTML_RENDER_TOOL_NAME = "html_render";
+export const CANVAS_SHOW_TOOL_NAME = "canvas_show";
+
+export function isHtmlRenderPublisher(name: unknown) {
+  return name === HTML_RENDER_TOOL_NAME || name === CANVAS_SHOW_TOOL_NAME;
+}
 export const HTML_RENDER_MIN_HEIGHT = 80;
 export const HTML_RENDER_MAX_HEIGHT = 2000;
 // A client fits the frame to the live page up to this height. It only stops a

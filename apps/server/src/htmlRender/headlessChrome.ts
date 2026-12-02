@@ -425,7 +425,11 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
     Schema.Struct({ browserContextId: Schema.String }),
   );
 
-  const openPage = Effect.fnUntraced(function* (width: number, appearance: ThemeAppearance) {
+  const openPage = Effect.fnUntraced(function* (
+    width: number,
+    appearance: ThemeAppearance,
+    viewportHeight = VIEWPORT_HEIGHT,
+  ) {
     const { targetId } = yield* send(
       "Target.createTarget",
       { url: "about:blank", browserContextId },
@@ -479,7 +483,7 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
     );
     yield* send(
       "Emulation.setDeviceMetricsOverride",
-      { width, height: VIEWPORT_HEIGHT, deviceScaleFactor: 1, mobile: false },
+      { width, height: viewportHeight, deviceScaleFactor: 1, mobile: false },
       Ignored,
       sessionId,
     );
@@ -575,6 +579,7 @@ export const captureHtmlScreenshot = Effect.fn("headlessChrome.captureHtmlScreen
     readonly noSandbox: boolean;
     readonly html: string;
     readonly width: number;
+    readonly frameHeight?: number | undefined;
     readonly urlFragment: string;
     readonly appearance: ThemeAppearance;
   }) {
@@ -585,9 +590,12 @@ export const captureHtmlScreenshot = Effect.fn("headlessChrome.captureHtmlScreen
       noSandbox: input.noSandbox,
       profileDirectory: path.join(directory, "profile"),
     });
-    const page = yield* browser.openPage(input.width, input.appearance);
+    const page = yield* browser.openPage(input.width, input.appearance, input.frameHeight);
     const contentHeight = yield* page.load(pageBody(input.html), input.urlFragment);
-    const capturedHeight = Math.max(1, Math.min(contentHeight, MAX_CAPTURE_HEIGHT));
+    const capturedHeight = Math.max(
+      1,
+      Math.min(contentHeight, input.frameHeight ?? MAX_CAPTURE_HEIGHT),
+    );
     const png = yield* page.screenshot(capturedHeight);
     return {
       png,

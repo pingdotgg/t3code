@@ -946,6 +946,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
         html: "<p>Proxied chart</p>",
         title: "Proxied",
         height: 300,
+        canvas: { frame: "proxy", title: "Proxied" },
       };
       let capturedMcpServers:
         | {
@@ -1088,7 +1089,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
                     toolCallId: "agy-1.5.8",
                     status: "completed",
                   });
-                  // Deferred-proxy calls wrap html_render inside `tool_call`.
+                  // Deferred-proxy calls wrap canvas_show inside `tool_call`.
                   yield* send({
                     sessionUpdate: "tool_call",
                     toolCallId: "tool-call-proxy",
@@ -1096,9 +1097,9 @@ describe("AntigravityAdapterV2 html_render pages", () => {
                     kind: "other",
                     status: "in_progress",
                     rawInput: {
-                      name: "html_render",
-                      arguments: proxied,
-                      toolSummary: "Render proxied",
+                      name: "canvas_show",
+                      arguments: proxied.canvas,
+                      toolSummary: "Show proxied",
                     },
                   });
                   yield* mcpSessions.recordHtmlRender(threadId, proxied, page("tool-call-proxy"));
@@ -1236,7 +1237,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
       for (const name of ["failed-retry", "error-retry", "agy-1.5.8", "tool-call-proxy"]) {
         assert.deepEqual(tool(name), {
           status: "completed",
-          toolName: "t3-code.html_render",
+          toolName: name === "tool-call-proxy" ? "t3-code.canvas_show" : "t3-code.html_render",
           page: page(name),
           output: { htmlRender: page(name) },
         });
@@ -1245,7 +1246,7 @@ describe("AntigravityAdapterV2 html_render pages", () => {
       assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, failed), undefined);
       assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, errored), undefined);
       assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, telemetry), undefined);
-      assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, proxied), undefined);
+      assert.strictEqual(yield* mcpSessions.takeHtmlRender(threadId, proxied.canvas), undefined);
       assert.isDefined(capturedMcpServers);
       const stdioServer = capturedMcpServers!.stdio[0];
       const httpServer = capturedMcpServers!.http[0];

@@ -5530,9 +5530,10 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       yield* Effect.addFinalizer(() => mcpSessions.clear(threadId));
       const server = "t3-code-thread_opencode2-adapter";
+      const frame = { frame: "scale" };
       const pages = [
         { html: "<p>orbits</p>", title: "Orbits", height: 480 },
-        { html: "<p>scale</p>", title: "Scale", height: 1490 },
+        { html: "<p>scale</p>", title: "Scale", height: 1490, canvas: frame },
       ];
       const references = pages.map((page, index) => ({
         attachmentId: `thread_opencode2-adapter-0000000${index}-0000-4000-8000-000000000000-html`,
@@ -5563,8 +5564,8 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
                   input: { html: pages[0]!.html, width: 728 },
                 },
                 { tool: `${server}.html_render`, status: "completed", input: pages[0] },
-                { tool: "t3-code-thread_other.html_render", status: "completed", input: pages[1] },
-                { tool: `${server}.html_render`, status: "completed", input: pages[1] },
+                { tool: "t3-code-thread_other.canvas_show", status: "completed", input: frame },
+                { tool: `${server}.canvas_show`, status: "completed", input: frame },
               ],
               truncated: false,
             },

@@ -1,7 +1,7 @@
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { parseGrepOutput } from "@t3tools/shared/grepOutput";
-import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
+import { CANVAS_SHOW_TOOL_NAME, HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivity";
 import {
@@ -168,11 +168,13 @@ function openCodeCodeModeToolCalls(
 }
 
 /** Code Mode reports nested calls with their input but no result, so pages are found by input. */
-export function openCodeCodeModeHtmlRenders(
-  completedMetadata: unknown,
-  mcpServerName: string,
-): ReadonlyArray<{ readonly index: number; readonly input: Record<string, unknown> }> {
-  return openCodeCodeModeToolCalls(completedMetadata, mcpServerName, HTML_RENDER_TOOL_NAME);
+export function openCodeCodeModeHtmlRenders(completedMetadata: unknown, mcpServerName: string) {
+  return [HTML_RENDER_TOOL_NAME, CANVAS_SHOW_TOOL_NAME].flatMap((toolName) =>
+    openCodeCodeModeToolCalls(completedMetadata, mcpServerName, toolName).map((call) => ({
+      ...call,
+      toolName,
+    })),
+  );
 }
 
 /** Code Mode reports nested calls with their input but no result, so sent messages are found by input. */

@@ -157,6 +157,7 @@ describe("threadHtmlRenderAttachmentIds", () => {
   it("returns pages this thread published and skips other threads' and failed calls", () => {
     const own = createAttachmentId("thread-a", "html")!;
     const other = createAttachmentId("thread-b", "html")!;
+    const canvas = createAttachmentId("thread-a", "html")!;
     const render = (attachmentId: string, extra = {}) => ({
       toolName: "mcp__t3-code__html_render",
       output: [
@@ -172,8 +173,9 @@ describe("threadHtmlRenderAttachmentIds", () => {
         render(other),
         render(createAttachmentId("thread-a", "html")!, { isError: true }),
         { toolName: "mcp__t3-code__html_preview", output: render(own).output },
+        { ...render(canvas), toolName: "mcp__t3-code__canvas_show" },
       ]),
-    ).toEqual([own]);
+    ).toEqual([own, canvas]);
   });
 
   it("includes pages an OpenCode Code Mode execute script returned", () => {
