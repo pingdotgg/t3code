@@ -76,6 +76,7 @@ it.effect(
               Layer.mock(CheckpointStore.CheckpointStore)({
                 isGitRepository: () => Effect.succeed(true),
                 hasCheckpointRef: () => Effect.succeed(false),
+                resolveCleanHead: () => Effect.succeed(null),
                 captureCheckpoint: () => Effect.fail(captureError),
               }),
             ),
@@ -147,6 +148,7 @@ it.effect(
               isGitRepository: () => Effect.succeed(true),
               hasCheckpointRef: ({ checkpointRef }) =>
                 Ref.get(refs).pipe(Effect.map((current) => current.has(checkpointRef))),
+              resolveCleanHead: () => Effect.succeed(null),
               captureCheckpoint: ({ checkpointRef }) =>
                 Effect.gen(function* () {
                   yield* Ref.update(snapshots, (count) => count + 1);
@@ -237,6 +239,7 @@ it.effect.each([
               record("copy").pipe(
                 Effect.andThen(row.copy === undefined ? Effect.never : Effect.succeed(row.copy)),
               ),
+            resolveCleanHead: () => Effect.succeed(null),
             captureCheckpoint: () => record("snapshot").pipe(Effect.as(null)),
           }),
         ),
@@ -283,6 +286,7 @@ it.effect("notes a clean thread folder at a first turn's start instead of snapsh
             hasCheckpointRef: () => Effect.succeed(false),
             resolveCleanHead: () => record("status").pipe(Effect.as("a".repeat(40))),
             captureCheckpoint: () => record("snapshot").pipe(Effect.as(null)),
+            captureHeadCheckpoint: ({ head }) => record(`head ${head.slice(0, 1)}`),
           }),
         ),
       ),
@@ -293,6 +297,15 @@ it.effect("notes a clean thread folder at a first turn's start instead of snapsh
       const checkpoints = yield* CheckpointService.CheckpointServiceV2;
       yield* checkpoints.captureBaseline({ scope, ordinalWithinScope: 0 });
       assert.deepEqual(yield* Ref.get(calls), ["status"]);
+      // Once the turn settles, the noted baseline is written from the commit it matched.
+      const baseline = yield* checkpoints.materializeBaselineCheckpoint({
+        scope,
+        ordinalWithinScope: 0,
+        nodeId: scope.nodeId,
+        capturedAt: scope.createdAt,
+      });
+      assert.strictEqual(baseline.status, "ready");
+      assert.deepEqual(yield* Ref.get(calls), ["status", "head a"]);
     }).pipe(Effect.provide(layerTest));
   }),
 );
@@ -573,6 +586,7 @@ it.effect("backs off only baseline retries after repeated workspace capture time
           Layer.mock(CheckpointStore.CheckpointStore)({
             isGitRepository: () => Effect.succeed(true),
             hasCheckpointRef: () => Effect.succeed(false),
+            resolveCleanHead: () => Effect.succeed(null),
             captureCheckpoint: () =>
               Effect.suspend(() => {
                 attempts++;
