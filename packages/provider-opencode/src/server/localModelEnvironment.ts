@@ -44,9 +44,16 @@ export function localModelEnvironment(
     throw new Error("OPENCODE_CONFIG_CONTENT must be a JSON or JSONC object.");
   }
 
-  const variants = /(?:^|[/_-])inkling-2-mini(?:$|[:/_.-])/i.test(localModelId)
-    ? inklingEffortVariants
-    : undefined;
+  const providers = isRecord(inlineConfig.providers) ? inlineConfig.providers : {};
+  const localProvider = providers["t3-local"];
+  const models = isRecord(localProvider) ? localProvider.models : undefined;
+  const model = isRecord(models) ? models[localModelId] : undefined;
+  const variants =
+    isRecord(model) && Array.isArray(model.variants)
+      ? model.variants
+      : /(?:^|[/_-])inkling-2-mini(?:$|[:/_.-])/i.test(localModelId)
+        ? inklingEffortVariants
+        : undefined;
   const apiKey = localModelApiKey ? settingsSecretLiteral(localModelApiKey) : "";
   return {
     ...environment,
@@ -54,7 +61,7 @@ export function localModelEnvironment(
     OPENCODE_CONFIG_CONTENT: JSON.stringify({
       ...inlineConfig,
       providers: {
-        ...(isRecord(inlineConfig.providers) ? inlineConfig.providers : {}),
+        ...providers,
         "t3-local": {
           name: "Local models",
           package: "@opencode/ai/providers/openai-compatible",

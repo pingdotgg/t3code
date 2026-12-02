@@ -67,6 +67,23 @@ describe("localModelEnvironment", () => {
     ]);
   });
 
+  it.each([
+    ["qwen/example", [{ id: "medium", body: { reasoning_effort: "medium" } }]],
+    ["Inkling-2-Mini", []],
+  ])("uses explicit OpenCode variants for %s", (modelId, variants) => {
+    const environment = localModelEnvironment(
+      settings({ localModelUrl: "http://127.0.0.1:8000/v1", localModelId: modelId }),
+      {
+        OPENCODE_CONFIG_CONTENT: JSON.stringify({
+          providers: { "t3-local": { models: { [modelId]: { variants } } } },
+        }),
+      },
+    );
+
+    const config = JSON.parse(environment.OPENCODE_CONFIG_CONTENT ?? "");
+    expect(config.providers["t3-local"].models[modelId].variants).toEqual(variants);
+  });
+
   it("rejects model API URLs with embedded credentials", () => {
     expect(() =>
       localModelEnvironment(

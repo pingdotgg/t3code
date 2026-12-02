@@ -27,6 +27,32 @@ Save, refresh the provider, then choose your local model in the thread model pic
 
 For Inkling 2 Mini, the thread composer offers Low, Medium, High, and Extra High effort when the model ID contains `Inkling-2-Mini`. The inference server must support numeric `reasoning_effort` on its chat completions API.
 
+### Reasoning variants for other models
+
+Set `OPENCODE_CONFIG_CONTENT` in the T3 provider instance's environment to JSON like this, replacing `your-model-id` with the exact **Local model ID**. Each variant's `body` uses the request fields and values supported by your inference server.
+
+```json
+{
+  "providers": {
+    "t3-local": {
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": { "baseURL": "http://127.0.0.1:8000/v1" },
+      "models": {
+        "your-model-id": {
+          "capabilities": { "tools": true },
+          "variants": [
+            { "id": "low", "body": { "reasoning_effort": "low" } },
+            { "id": "high", "body": { "reasoning_effort": "high" } }
+          ]
+        }
+      }
+    }
+  }
+}
+```
+
+In T3, **Local model API URL** supplies the endpoint. An explicit `variants` array takes precedence over the Inkling preset, including an empty array to hide the Reasoning menu. The same JSON also works in standalone OpenCode 2's `opencode.json`. There, set `settings.baseURL` to your inference server and select `t3-local/your-model-id#high` to use the high variant.
+
 ## Compaction, approvals, and catalog refresh
 
 - **Compaction**: Send `/compact` manually, or configure `compaction` (`auto`, `buffer`, `keep.tokens`) in `opencode.json` on OpenCode 2.
