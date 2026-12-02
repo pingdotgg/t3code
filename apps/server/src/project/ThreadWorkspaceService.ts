@@ -245,6 +245,37 @@ const make = Effect.gen(function* () {
           .pipe(
             Effect.mapError((cause) => new ThreadWorkspaceError({ reason: cause.message, cause })),
           );
+        // Idle sessions of the project's other threads still run in the missing folder.
+        const rooted = yield* threads.getShellSnapshot({ projectId }).pipe(
+          Effect.map((snapshot) =>
+            snapshot.threads.filter(
+              (candidate) =>
+                candidate.worktreePath === null &&
+                candidate.lineage.relationshipToParent !== "subagent",
+            ),
+          ),
+          Effect.orElseSucceed(() => []),
+        );
+        for (const candidate of rooted) {
+          yield* threads
+            .dispatch({
+              type: "thread.workspace.move",
+              commandId: CommandId.make(`repair-project-directory-session:${yield* randomId}`),
+              threadId: candidate.id,
+              projectId,
+              worktreePath: null,
+              expectedProjectId: projectId,
+              expectedWorktreePath: null,
+            })
+            .pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("thread-workspace.repair-session-detach-failed", {
+                  threadId: candidate.id,
+                  cause,
+                }),
+              ),
+            );
+        }
         return { projectId, cwd: repaired.workspaceRoot };
       }
       const worktreePath = yield* Effect.gen(function* () {

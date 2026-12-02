@@ -19,7 +19,8 @@ import {
   useEnvironmentServerConfig,
   useThreadReportedModelSelection,
 } from "../../state/entities";
-import { MissingWorkspaceCard, type useMissingWorkspace } from "./ThreadWorkspaceSheet";
+import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet";
+import type { useMissingWorkspace } from "./useThreadWorkspace";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import { ThreadHandoffCard } from "./ThreadHandoffCard";

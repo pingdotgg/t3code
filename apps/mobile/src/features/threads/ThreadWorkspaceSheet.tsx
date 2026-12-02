@@ -1,16 +1,10 @@
-import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import {
-  missingWorkspacePath,
-  type EnvironmentId,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Platform, Pressable, ScrollView, View } from "react-native";
@@ -23,60 +17,14 @@ import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useProject, useProjects, useThreadShell } from "../../state/entities";
 import { projectEnvironment } from "../../state/projects";
-import { filesystemEnvironment } from "../../state/filesystem";
-import { useEnvironmentQuery } from "../../state/query";
-import { environmentServerConfigsAtom } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useCanMoveThreadWorkspace, type useMissingWorkspace } from "./useThreadWorkspace";
 
 type WorkspaceTarget = {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly mode: "project" | "scratch";
 };
-
-export function useCanMoveThreadWorkspace(environmentId: EnvironmentId | null) {
-  const permitted = useAtomValue(
-    projectEnvironment.moveThreadWorkspace.permissionAtom(environmentId),
-  );
-  return useAtomValue(
-    environmentServerConfigsAtom,
-    (configs) =>
-      permitted &&
-      environmentId !== null &&
-      configs.get(environmentId)?.environment.capabilities.threadWorkspaceMoves === true,
-  );
-}
-
-export function useMissingWorkspace(thread: EnvironmentThreadShell | null | undefined) {
-  const project = useProject(
-    thread ? scopeProjectRef(thread.environmentId, thread.projectId) : null,
-  );
-  const cwd = thread?.worktreePath ?? project?.workspaceRoot;
-  const recovery = useEnvironmentQuery(
-    thread && cwd && missingWorkspacePath(thread.runtime?.lastError) === cwd
-      ? filesystemEnvironment.workspaceRecovery({
-          environmentId: thread.environmentId,
-          input: {
-            path: cwd,
-            failureKey: thread.runtime?.lastErrorSource ?? thread.latestRun?.runId ?? thread.id,
-          },
-        })
-      : null,
-  );
-  if (
-    !thread ||
-    !cwd ||
-    missingWorkspacePath(thread.runtime?.lastError) !== cwd ||
-    recovery.data?.entries[0]?.kind === "directory"
-  )
-    return null;
-  return {
-    path: cwd,
-    changeProject: thread.worktreePath === null && project?.isScratch !== true,
-    checking: recovery.isPending,
-    check: recovery.refresh,
-  };
-}
 
 export function MissingWorkspaceCard({
   thread,
