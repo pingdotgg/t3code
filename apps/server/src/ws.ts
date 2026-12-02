@@ -128,6 +128,7 @@ import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts"
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as BotService from "./bots/BotService.ts";
+import * as DeliverableService from "./bots/DeliverableService.ts";
 import * as BotImportService from "./bots/import/BotImportService.ts";
 import * as PipelineService from "./bots/PipelineService.ts";
 import * as TeamService from "./bots/TeamService.ts";
@@ -1402,6 +1403,7 @@ export const layerWsRpc = (
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const bots = yield* BotService.BotService;
+      const deliverables = yield* DeliverableService.DeliverableService;
       const botImport = yield* BotImportService.BotImportService;
       const teams = yield* TeamService.TeamService;
       const pipelines = yield* PipelineService.PipelineService;
@@ -2320,6 +2322,17 @@ export const layerWsRpc = (
         [WS_METHODS.scheduledTasksGetWebhookDelivery]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.getWebhookDelivery(input)),
+          ),
+        [WS_METHODS.botDeliverablesList]: (input) => deliverables.list(input),
+        [WS_METHODS.botDeliverablesSubscribe]: (input) => deliverables.subscribeList(input),
+        [WS_METHODS.botDeliverablesIndex]: (input) => deliverables.index(input),
+        [WS_METHODS.botDeliverablesPublish]: (input) =>
+          Effect.annotateCurrentSpan({ "bot_deliverable.id": input.id }).pipe(
+            Effect.andThen(deliverables.publish(input)),
+          ),
+        [WS_METHODS.botDeliverablesRevokePublish]: (input) =>
+          Effect.annotateCurrentSpan({ "bot_deliverable.id": input.id }).pipe(
+            Effect.andThen(deliverables.revokePublish(input)),
           ),
         [WS_METHODS.botsSubscribe]: (input) => bots.subscribeList(input),
         [WS_METHODS.botsGet]: (input) => bots.get(input),

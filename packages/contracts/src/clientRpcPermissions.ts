@@ -87,6 +87,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.scheduledTasksDelete]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksRunNow]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksRotateWebhookToken]: AuthOrchestrationOperateScope,
+  // Indexing, publishing and revoking deliverables all change what a project exposes.
+  [WS_METHODS.botDeliverablesIndex]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botDeliverablesPublish]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botDeliverablesRevokePublish]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsUpsert]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsSetEnabled]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsDelete]: AuthOrchestrationOperateScope,

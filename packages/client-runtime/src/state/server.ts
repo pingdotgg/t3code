@@ -1666,6 +1666,10 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:bots:live",
       tag: WS_METHODS.botsSubscribe,
     }),
+    botDeliverablesLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:bot-deliverables:live",
+      tag: WS_METHODS.botDeliverablesSubscribe,
+    }),
     teamsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:teams:live",
       tag: WS_METHODS.teamsSubscribe,
@@ -1968,6 +1972,24 @@ export function createServerEnvironmentAtoms<R, E>(
     rotateScheduledTaskWebhookToken: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:scheduled-task:rotate-webhook-token",
       tag: WS_METHODS.scheduledTasksRotateWebhookToken,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    indexBotDeliverable: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot-deliverables:index",
+      tag: WS_METHODS.botDeliverablesIndex,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    publishBotDeliverable: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot-deliverables:publish",
+      tag: WS_METHODS.botDeliverablesPublish,
+      scheduler: configScheduler,
+      concurrency: configConcurrency,
+    }),
+    revokeBotDeliverablePublish: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot-deliverables:revoke-publish",
+      tag: WS_METHODS.botDeliverablesRevokePublish,
       scheduler: configScheduler,
       concurrency: configConcurrency,
     }),

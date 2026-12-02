@@ -574,6 +574,15 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta workflow durable runs automation steps schedule webhook folder")],
   },
   {
+    id: "bot-deliverables",
+    title: msg("Bot deliverables"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [
+      msg("beta deliverable report file draft pr test result version signed link revoke"),
+    ],
+  },
+  {
     id: "prompt-suggestions-beta",
     title: msg("Suggest next prompt"),
     to: "/settings/labs",
