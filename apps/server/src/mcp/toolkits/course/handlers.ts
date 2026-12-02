@@ -314,7 +314,7 @@ const handlers = {
           number,
           title: pset.title,
         })),
-        solutionLeads,
+        solutionSearch: solutionLeads.length > 0,
       });
       const clientRequestId = `course-prep:${course.id}:${DateTime.toEpochMillis(yield* DateTime.now)}`;
       // Unattended, so an approval prompt would stall it; it reads third-party scans, so never full access.
@@ -372,9 +372,17 @@ const handlers = {
           .update({
             courseId: course.id,
             solutionSearchedAt: DateTime.formatIso(yield* DateTime.now),
+            solutionLeads,
           })
           .pipe(Effect.mapError(fail));
-      return { started: true, units, message: COURSE_PROGRESS_NOTE };
+      return {
+        started: true,
+        units,
+        message:
+          input.solutionLeads !== undefined
+            ? "Solution search started. Now assign the problem set's next problem in this same turn, as course_problems said; don't read or teach another unit first."
+            : COURSE_PROGRESS_NOTE,
+      };
     }),
   ),
   course_problems: McpToolAccess.readsAsCaller((input) =>

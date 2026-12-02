@@ -648,6 +648,7 @@ const COURSE_ANSWER_TOOLS = new Set([
   "course_read",
   "course_problems",
   "course_reference_fetch",
+  "course_prepare",
   "course_update",
 ]);
 
@@ -666,7 +667,9 @@ function withoutLessonSecrets(
       turnItem: {
         ...item,
         output: compactDynamicToolOutput(item.output) ?? null,
-        ...(toolId === "course_update" ? { input: null } : {}),
+        ...(["course_update", "course_reference_fetch", "course_prepare"].includes(toolId)
+          ? { input: null }
+          : {}),
       },
     };
   if (
