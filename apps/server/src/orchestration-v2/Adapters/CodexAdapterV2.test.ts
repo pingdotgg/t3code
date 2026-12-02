@@ -65,6 +65,7 @@ import { TestClock } from "effect/testing";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as Scope from "effect/Scope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { AgentScope, type AgentScopeShape } from "@t3tools/shared/AgentScope";
 
 import packageJson from "../../../package.json" with { type: "json" };
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -1198,6 +1199,66 @@ describe("CodexAdapterV2 process exit", () => {
       );
       assert.equal(runningAgents, 0);
     }).pipe(Effect.provide(factoryLayer));
+  });
+
+  it.effect("stops the app-server's systemd scope once its session closes", () => {
+    const stoppedUnits: Array<string> = [];
+    const agentScope: AgentScopeShape = {
+      wrap: ({ command, args }) =>
+        Effect.succeed({ command, args, unit: "t3code-codex-test.scope" }),
+      oomKilled: () => Effect.succeed(false),
+      stop: (unit) => Effect.sync(() => void stoppedUnits.push(unit)),
+      kill: () => Effect.succeed(false),
+      controlGroups: Effect.undefined,
+      clear: () => Effect.void,
+    };
+    const factoryLayer = CodexAdapterV2.layerAppServerClientFactory.pipe(
+      Layer.provide(Layer.mock(PortScanner.PortDiscovery)({ trackAgent: () => () => {} })),
+      Layer.provide(
+        Layer.succeed(ProviderEventLoggers.ProviderEventLoggers, {
+          native: undefined,
+          canonical: undefined,
+        }),
+      ),
+      Layer.provide(
+        Layer.succeed(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make(() =>
+            Effect.gen(function* () {
+              const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+              return ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(999_999_998),
+                exitCode: Deferred.await(exited),
+                isRunning: Deferred.isDone(exited).pipe(Effect.map((done) => !done)),
+                kill: () => Deferred.succeed(exited, ChildProcessSpawner.ExitCode(0)),
+                unref: Effect.succeed(Effect.void),
+                stdin: Sink.drain,
+                stdout: Stream.never,
+                stderr: Stream.empty,
+                all: Stream.empty,
+                getInputFd: () => Sink.drain,
+                getOutputFd: () => Stream.empty,
+              });
+            }),
+          ),
+        ),
+      ),
+    );
+    return Effect.gen(function* () {
+      const factory = yield* CodexAdapterV2.CodexAppServerClientFactory;
+      yield* Effect.scoped(
+        factory.open({
+          instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+          threadId: ThreadId.make("thread-codex-scope"),
+          providerSessionId: ProviderSessionId.make("session-codex-scope"),
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+          settings: DEFAULT_CODEX_SETTINGS,
+          environment: {},
+        }),
+      );
+      // A daemon the agent detached with setsid stays in this scope after the app-server exits.
+      assert.deepStrictEqual(stoppedUnits, ["t3code-codex-test.scope"]);
+    }).pipe(Effect.provide(factoryLayer), Effect.provideService(AgentScope, agentScope));
   });
 });
 
@@ -16027,7 +16088,7 @@ describe("CodexAdapterV2 app-server process", () => {
     "stops an app-server that ignores SIGTERM within its kill deadline",
     () =>
       Effect.gen(function* () {
-        const command = yield* CodexAdapterV2.makeCodexAppServerSpawnCommand({
+        const { command } = yield* CodexAdapterV2.makeCodexAppServerSpawnCommand({
           command: "/bin/sh",
           args: ["-c", "trap '' TERM; echo ready; while :; do sleep 1; done"],
         });
