@@ -22,6 +22,21 @@ it("reads a failure's closed code and never a value it carries", () => {
   ).toBeUndefined();
 });
 
+it("reads the finer code an error declares in place of its tag", () => {
+  expect(
+    ToolFailures.declaredFailureCode({
+      _tag: "PullRequestForgeError",
+      [ToolFailures.FailureCode]: "PullRequestForgeRateLimited",
+    }),
+  ).toBe("PullRequestForgeRateLimited");
+  expect(
+    ToolFailures.declaredFailureCode({
+      _tag: "PullRequestForgeError",
+      [ToolFailures.FailureCode]: 429,
+    }),
+  ).toBe("PullRequestForgeError");
+});
+
 it.effect("keeps each tool's latest failure per thread, for as long as a report can mean it", () =>
   Effect.gen(function* () {
     const failures = yield* ToolFailures.ToolFailures;
