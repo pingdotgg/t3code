@@ -177,6 +177,22 @@ describe("SecretResolver", () => {
     }).pipe(Effect.provide(resolverLayer(driver, () => ({ [personal]: fake(account) }))));
   });
 
+  it.effect("does not reuse a cached value after a provider is removed and re-added", () => {
+    let providers: ServerSettings["secretProviders"] = { [personal]: fake("a") };
+    const { driver, reads } = fakeDriver((account, reference) => `${account}:${reference}`);
+    return Effect.gen(function* () {
+      const resolver = yield* SecretResolver.SecretResolver;
+      const token = ref("fake://openai");
+
+      assert.deepStrictEqual(yield* resolver.read([token]), ["a:fake://openai"]);
+      providers = {};
+      assert.deepStrictEqual(yield* resolver.read([token]), [undefined]);
+      providers = { [personal]: fake("a") };
+      assert.deepStrictEqual(yield* resolver.read([token]), ["a:fake://openai"]);
+      assert.strictEqual(reads.length, 2);
+    }).pipe(Effect.provide(resolverLayer(driver, () => providers)));
+  });
+
   it.effect("does not call a driver for what it cannot read, and reads it later", () => {
     const { driver, reads } = fakeDriver(() => "sk-live");
     const providers: ServerSettings["secretProviders"] = {
