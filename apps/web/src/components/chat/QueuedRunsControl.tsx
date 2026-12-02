@@ -34,7 +34,7 @@ import {
   XIcon,
 } from "lucide-react";
 import * as DateTime from "effect/DateTime";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 
@@ -264,18 +264,25 @@ export function QueuedRunsControl({
 
   return (
     <section
-      aria-label={gt(
-        "{count, plural, one {{count} queued message} other {{count} queued messages}}",
+      aria-label={gt`${plural(
         { count: items.length },
-      )}
+        {
+          one: part`${{ count: items.length }} queued message`,
+          other: part`${{ count: items.length }} queued messages`,
+        },
+      )}`}
       data-thread-queue="true"
       // Anchors the sr-only live region; unanchored, it escapes the timeline scroller and makes the chat column scroll.
       className="relative mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-2 pb-4"
     >
       <span className="sr-only" aria-live="polite">
-        {gt("{count, plural, one {{count} queued} other {{count} queued}}", {
-          count: items.length,
-        })}
+        {gt`${plural(
+          { count: items.length },
+          {
+            one: part`${{ count: items.length }} queued`,
+            other: part`${{ count: items.length }} queued`,
+          },
+        )}`}
       </span>
       <ol className="flex flex-col items-end gap-3" id={queueListId}>
         {visibleItems.map((item, position) => {
@@ -291,10 +298,7 @@ export function QueuedRunsControl({
           return (
             <li
               key={item.key}
-              aria-label={gt("Queued message {position} of {total}, not sent", {
-                position: position + 1,
-                total: items.length,
-              })}
+              aria-label={gt`Queued message ${{ position: position + 1 }} of ${{ total: items.length }}, not sent`}
               aria-posinset={position + 1}
               aria-setsize={items.length}
               aria-current={isEditing ? "true" : undefined}
@@ -317,27 +321,19 @@ export function QueuedRunsControl({
                       label={
                         item.serverIndex === 0 && props.steerShortcutLabel
                           ? workflow?.canSendNow
-                            ? gt("Start a turn with this message ({shortcut})", {
-                                shortcut: props.steerShortcutLabel,
-                              })
+                            ? gt`Start a turn with this message (${{ shortcut: props.steerShortcutLabel }})`
                             : workflow?.promoteSkipsCompaction
-                              ? gt("Skip compaction and send this message ({shortcut})", {
-                                  shortcut: props.steerShortcutLabel,
-                                })
+                              ? gt`Skip compaction and send this message (${{ shortcut: props.steerShortcutLabel }})`
                               : movesCommandFirst
-                                ? gt("Move this command to the front of the queue ({shortcut})", {
-                                    shortcut: props.steerShortcutLabel,
-                                  })
-                                : gt("Send into the current turn ({shortcut})", {
-                                    shortcut: props.steerShortcutLabel,
-                                  })
+                                ? gt`Move this command to the front of the queue (${{ shortcut: props.steerShortcutLabel }})`
+                                : gt`Send into the current turn (${{ shortcut: props.steerShortcutLabel }})`
                           : workflow?.canSendNow
-                            ? gt("Start a turn with this message")
+                            ? gt`Start a turn with this message`
                             : workflow?.promoteSkipsCompaction
-                              ? gt("Skip compaction and send this message")
+                              ? gt`Skip compaction and send this message`
                               : movesCommandFirst
-                                ? gt("Move this command to the front of the queue")
-                                : gt("Send into the current turn")
+                                ? gt`Move this command to the front of the queue`
+                                : gt`Send into the current turn`
                       }
                     >
                       <Button
@@ -370,7 +366,7 @@ export function QueuedRunsControl({
                     <Button
                       size="xs"
                       variant="ghost"
-                      aria-label={gt("Cancel editing queued message")}
+                      aria-label={gt`Cancel editing queued message`}
                       onClick={props.onCancelEdit}
                     >
                       <T>Cancel</T>
@@ -384,16 +380,14 @@ export function QueuedRunsControl({
                       label={
                         props.editBlockedReason ??
                         (item.serverIndex === queued.length - 1 && props.editShortcutLabel
-                          ? gt("Edit in the composer ({shortcut})", {
-                              shortcut: props.editShortcutLabel,
-                            })
-                          : gt("Edit in the composer"))
+                          ? gt`Edit in the composer (${{ shortcut: props.editShortcutLabel }})`
+                          : gt`Edit in the composer`)
                       }
                     >
                       <Button
                         size="icon-xs"
                         variant="ghost-muted"
-                        aria-label={gt("Edit queued message")}
+                        aria-label={gt`Edit queued message`}
                         disabled={
                           item.runId === null ||
                           !item.editable ||
@@ -419,7 +413,7 @@ export function QueuedRunsControl({
                         <Button
                           size="icon-xs"
                           variant="ghost-muted"
-                          aria-label={gt("Remove queued message")}
+                          aria-label={gt`Remove queued message`}
                           disabled={item.runId === null || busyRunId !== null}
                           onClick={() => {
                             if (item.runId !== null) void remove(item.runId);
@@ -452,11 +446,14 @@ export function QueuedRunsControl({
             onClick={() => setShowAll((value) => !value)}
           >
             {showAll
-              ? gt("Show fewer")
-              : gt(
-                  "{count, plural, one {Show all {count} queued} other {Show all {count} queued}}",
+              ? gt`Show fewer`
+              : gt`${plural(
                   { count: items.length },
-                )}
+                  {
+                    one: part`Show all ${{ count: items.length }} queued`,
+                    other: part`Show all ${{ count: items.length }} queued`,
+                  },
+                )}`}
             <ChevronDownIcon
               aria-hidden
               className={cn(
@@ -523,7 +520,7 @@ function QueuedMessage(props: {
     attribution === "automation"
       ? {
           icon: CalendarClockIcon,
-          label: gt("Automation"),
+          label: gt`Automation`,
           fitLabel: true,
           summary: taskTitle ?? summaryText.split(/\r?\n/, 1)[0] ?? "",
         }
@@ -532,7 +529,7 @@ function QueuedMessage(props: {
             icon: MessagesSquareIcon,
             label:
               senderTitle ||
-              gt("Agent", { $context: "fallback name of the agent that sent a message" }),
+              gt({ context: "fallback name of the agent that sent a message" })`Agent`,
             fitLabel: !senderTitle,
             summary: summaryText.split(/\r?\n/).find((line) => line.trim()) ?? "",
           }
@@ -585,7 +582,7 @@ function QueuedMessage(props: {
                   <button
                     key={thumbnail.id}
                     type="button"
-                    aria-label={gt("Preview {name}", { name: thumbnail.name })}
+                    aria-label={gt`Preview ${{ name: thumbnail.name }}`}
                     disabled={!thumbnail.previewUrl}
                     className="size-8 overflow-hidden rounded-md border border-border/70 bg-background enabled:cursor-zoom-in"
                     onPointerDown={(event) => event.preventDefault()}
