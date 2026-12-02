@@ -7990,12 +7990,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const listWorktreePaths: GitVcsDriver.GitVcsDriver["Service"]["listWorktreePaths"] = (cwd) =>
     executeWorktreeList("GitVcsDriver.listWorktreePaths", cwd, []).pipe(
+      // A `bare` record is the repository's own Git directory, not a checkout.
       // A `prunable` record's directory is gone; another checkout may now sit there.
       Effect.map(({ stdout }) =>
         stdout.split("\0\0").flatMap((record) => {
           const fields = record.split("\0");
           const worktree = fields.find((field) => field.startsWith("worktree "));
-          return worktree === undefined || fields.some((field) => field.startsWith("prunable"))
+          return worktree === undefined ||
+            fields.some((field) => field === "bare" || field.startsWith("prunable"))
             ? []
             : [path.resolve(cwd, worktree.slice("worktree ".length))];
         }),

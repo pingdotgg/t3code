@@ -2656,6 +2656,29 @@ it.effect("reads worktrees from git that rejects worktree list -z", () =>
   ),
 );
 
+it.effect("lists the checkouts of a bare repository, not the repository itself", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const source = yield* makeTmpDir();
+      yield* initRepoWithCommit(source);
+      const root = yield* makeTmpDir();
+      const bare = path.join(root, "store.git");
+      const checkout = path.join(root, "main");
+      yield* git(source, ["clone", "--bare", source, bare]);
+      yield* git(root, [`--git-dir=${bare}`, "worktree", "add", "--detach", checkout]);
+
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      assert.deepStrictEqual(
+        (yield* driver.listWorktreePaths(checkout)).map((listed) =>
+          NodeFS.realpathSync.native(listed),
+        ),
+        [NodeFS.realpathSync.native(checkout)],
+      );
+    }),
+  ).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("commits selected files with git that rejects --pathspec-from-file", () =>
   Effect.scoped(
     Effect.gen(function* () {
