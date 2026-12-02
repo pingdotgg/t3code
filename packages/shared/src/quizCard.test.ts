@@ -73,6 +73,8 @@ describe("quiz cards", () => {
       ],
       [String.raw`<p>C:\Users\me\temp and \\server\share</p>`, false],
       ["<title>F_N</title><p>Force</p>", false],
+      ["<p>See https://example.com/a_b/x_1.png?v_2</p>", false],
+      [String.raw`<text>\hbar \psi</text>`, true],
       [
         '<p>F<sub>N</sub> x<sup>2</sup> θ</p><text>Q<tspan baseline-shift="sub">S</tspan></text>',
         false,
