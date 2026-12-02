@@ -290,6 +290,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
                   aria-label={gt`Dismiss question without answering`}
                   disabled={isResponding}
                   data-pending-user-input-dismiss
+                  onFocus={(event) => event.stopPropagation()}
                   onClick={(event) => {
                     event.preventDefault();
                     event.stopPropagation();
