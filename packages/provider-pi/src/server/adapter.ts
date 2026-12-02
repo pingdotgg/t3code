@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeOS from "node:os";
 import * as NodeUtil from "node:util";
@@ -3359,7 +3358,7 @@ Trust lets Codey load this worktree's project settings, extensions, skills, prom
               yield* handleExtensionUiRequest(
                 {
                   method: "select",
-                  id: randomUUID(),
+                  id: crypto.randomUUID(),
                   title: "Finish read-only Plan?",
                   message:
                     "Confirmation returns to Auto. Send a separate new message to start execution.",

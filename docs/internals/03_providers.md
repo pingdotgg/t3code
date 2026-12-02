@@ -91,16 +91,9 @@ connection opts in. An Auto thread created with the Supervised fallback retains 
 after restart, including if Seatbelt becomes available. Pi and the other Codey permission modes
 keep their existing behavior.
 
-In Codey provider settings, enable **Enable Plan for new Auto chats** with a Codey binary that
-supports native Auto Plan v1. Start a new **Codey → Auto** chat and send `/plan` or
-`/plan <task>`. Follow-up messages stay in read-only Plan. Send `/plan cancel` to discard the
-draft and stay in Plan. Send `/plan execute` to open the existing answer card. Choose **Return to
-Auto** to leave Plan, then send a separate message to start execution. Choose **Stay in Plan**
-or cancel the card to keep planning. Confirmation grants no additional permissions.
-
-Existing Auto chats retain their original session directory. Previously enabled Plan chats
-resume in their own directory even when the setting is off. Codey builds without the required
-protocol and hosts without Seatbelt cannot open Plan-enabled chats.
+Auto Plan keeps a separate native session directory. The launch setting selects the directory for
+new chats only. Restores use the existing session path, so changing the setting does not migrate
+sessions or allow a Plan session to fall back to Supervised.
 
 Run the native-adapter smoke test with an isolated HOME and a loopback model by passing absolute
 paths to pinned Codey and stock Pi binaries:
