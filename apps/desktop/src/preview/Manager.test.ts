@@ -679,13 +679,9 @@ describe("PreviewManager", () => {
         yield* fs.writeFileString(sources[0]!, "first download");
         yield* fs.writeFileString(sources[1]!, "second download");
         const checked = yield* Deferred.make<void>();
-        const finished = makeChangeSignal();
+        const copies: Effect.Effect<void>[] = [];
         let probes = 0;
-        let completions = 0;
-        using _reveal = vi.spyOn(shell, "showItemInFolder").mockImplementation(() => {
-          completions += 1;
-          finished.notify();
-        });
+        using _reveal = vi.spyOn(shell, "showItemInFolder").mockImplementation(() => {});
         const raceTarget = `${downloads}/${existing ? "report (1).txt" : "report.txt"}`;
         const exists = (target: string) =>
           Effect.gen(function* () {
@@ -710,7 +706,10 @@ describe("PreviewManager", () => {
                 loadFailed: () => {},
                 humanStartedDownload: () => true,
                 agentLedPage: () => false,
-                placeDownload: () => true,
+                placeDownload: (_source, item, copy) => {
+                  if (copy) copies.push(copy(item.getSavePath(), item.getFilename()));
+                  return true;
+                },
               }),
               Layer.mock(PreviewPasskeys.PreviewPasskeys)({
                 bridgeEnabled: false,
@@ -726,7 +725,6 @@ describe("PreviewManager", () => {
         const listener = previewSession.on.mock.calls[0]![1] as (
           event: unknown,
           item: {
-            once: (event: string, done: (event: unknown, state: string) => void) => void;
             getFilename: () => string;
             getSavePath: () => string;
           },
@@ -736,14 +734,14 @@ describe("PreviewManager", () => {
           listener(
             {},
             {
-              once: (_event, done) => done({}, "completed"),
               getFilename: () => "report.txt",
               getSavePath: () => source,
             },
             {},
           );
         }
-        yield* finished.until(() => completions === 2);
+        expect(copies).toHaveLength(sources.length);
+        yield* Effect.all(copies, { concurrency: "unbounded", discard: true });
         const names = yield* fs.readDirectory(downloads);
         expect(names.toSorted()).toEqual(
           existing
