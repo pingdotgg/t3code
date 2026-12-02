@@ -8522,6 +8522,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     publishRef: boolean;
     reportedHead?: "head" | "other" | undefined;
     originIsFork?: boolean;
+    kind?: string;
   }) =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
@@ -8553,6 +8554,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
       const { manager } = yield* makeManager({
         providerScenario: {
+          ...(input.kind === undefined ? {} : { kind: input.kind }),
           pullRequest: {
             number: 94,
             title: "Closed fork PR",
@@ -8578,7 +8580,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         reference: "94",
         mode: "worktree",
       }).pipe(Effect.result);
-      return { repoDir, head, result };
+      return { repoDir, head, tip, result };
     });
 
   it.effect("creates a closed fork PR worktree at its recorded head, not the fork tip", () =>
@@ -8597,11 +8599,27 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("creates a closed fork PR worktree from its branch on a host without head refs", () =>
+    Effect.gen(function* () {
+      const { tip, result } = yield* closedForkPullRequest({
+        publishRef: false,
+        reportedHead: "other",
+        kind: "bitbucket",
+      });
+      const { worktreePath } = Result.getOrThrow(result);
+      expect((yield* runGit(worktreePath as string, ["rev-parse", "HEAD"])).stdout.trim()).toBe(
+        tip,
+      );
+    }),
+  );
+
   it.effect("refuses a closed fork PR worktree when its recorded head is unavailable", () =>
     Effect.gen(function* () {
       for (const input of [
         { publishRef: false, reportedHead: "head" },
         { publishRef: true, reportedHead: "other" },
+        { publishRef: false, reportedHead: "head", kind: "bitbucket" },
+        { publishRef: false, kind: "bitbucket" },
       ] as const) {
         const { repoDir, result } = yield* closedForkPullRequest(input);
         expect(Result.isFailure(result)).toBe(true);
