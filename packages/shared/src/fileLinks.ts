@@ -150,7 +150,8 @@ export function buildFileLinkParentSuffixByPath(
   for (const filePath of filePaths) {
     const pathKey = fileLinkPathKey(filePath);
     const pathSegments = pathKey.split("/").filter((segment) => segment.length > 0);
-    const basename = pathSegments[pathSegments.length - 1];
+    // Group by the composed name the label shows, so NFC and NFD spellings get suffixes.
+    const basename = pathSegments[pathSegments.length - 1]?.normalize("NFC");
     if (!basename) continue;
     const group = groups.get(basename) ?? new Set<string>();
     group.add(pathKey);

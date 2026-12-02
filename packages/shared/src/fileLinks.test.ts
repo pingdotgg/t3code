@@ -77,6 +77,13 @@ describe("buildFileLinkParentSuffixByPath", () => {
       ],
     },
     { paths: [String.raw`/repo/a/build\log.txt`, "/repo/b/log.txt"], suffixes: [] },
+    {
+      paths: ["/repo/draft/Café.md", "/repo/published/Cafe\u0301.md"],
+      suffixes: [
+        ["/repo/draft/Café.md", "repo/draft"],
+        ["/repo/published/Cafe\u0301.md", "repo/published"],
+      ],
+    },
   ])("preserves suffixes for $paths", ({ paths, suffixes }) => {
     expect([...buildFileLinkParentSuffixByPath(paths)]).toEqual(suffixes);
   });
