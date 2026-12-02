@@ -979,6 +979,7 @@ const fakeForge = () => {
   const openPullRequests: Array<PullRequest> = [];
   const pullRequestReads = {
     offsets: new Array<number>(),
+    incompleteOffset: undefined as number | undefined,
     afterPage: (_offset: number): Effect.Effect<void, WorkflowForgeError> => Effect.void,
   };
   const asked: Array<Parameters<WorkflowForge["Service"]["issues"]["list"]>[0]> = [];
@@ -1012,7 +1013,7 @@ const fakeForge = () => {
             return {
               entries: sorted.slice(from, to),
               cursors: to < sorted.length ? { "me/app": String(to) } : undefined,
-              complete: true,
+              complete: from !== pullRequestReads.incompleteOffset,
             };
           }).pipe(Effect.tap(() => pullRequestReads.afterPage(from)));
         },
@@ -2606,7 +2607,7 @@ it.effect("pull request polls stop paging through an old burst of updates", () =
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("a failed pull request page leaves openings eligible for the next scan", () =>
+it.effect("failed or incomplete pull request scans leave openings eligible for retry", () =>
   Effect.gen(function* () {
     const { boot, forge, clock } = yield* harness();
     const opened = pullRequests.opened({ project: PROJECT });
@@ -2667,9 +2668,20 @@ it.effect("a failed pull request page leaves openings eligible for the next scan
         yield* TestClock.adjust("1 minute");
         yield* workflows.sweep;
         assert.lengthOf(yield* workflows.list(), 3);
+
+        forge.openPullRequests.push(pullRequestAt(1004, at(200)));
+        forge.pullRequestReads.offsets.length = 0;
+        forge.pullRequestReads.incompleteOffset = 0;
         yield* TestClock.adjust("2 minutes");
         yield* workflows.sweep;
-        assert.lengthOf(yield* workflows.list(), 3);
+        assert.include(forge.pullRequestReads.offsets, 100);
+        assert.lengthOf(yield* workflows.list(), 4);
+
+        forge.openPullRequests.push(pullRequestAt(1005, at(5)));
+        forge.pullRequestReads.incompleteOffset = undefined;
+        yield* TestClock.adjust("1 minute");
+        yield* workflows.sweep;
+        assert.lengthOf(yield* workflows.list(), 5);
       }).pipe(Effect.ensuring(clock.open)),
       [review],
     );
