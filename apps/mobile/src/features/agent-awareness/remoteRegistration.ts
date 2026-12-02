@@ -155,6 +155,18 @@ let pendingDeviceRegistration: {
   readonly input: DeviceRegistrationInput;
   readonly context: string;
 } | null = null;
+// The relay may still apply a request it already received, so unregistration waits for it.
+let cancelledDeviceRegistrations: Promise<unknown> = Promise.resolve();
+
+function cancelActiveDeviceRegistration(): void {
+  if (!activeDeviceRegistration) return;
+  activeDeviceRegistration.controller.abort();
+  cancelledDeviceRegistrations = Promise.all([
+    cancelledDeviceRegistrations,
+    activeDeviceRegistration.operation,
+  ]);
+  activeDeviceRegistration = null;
+}
 
 interface DeviceRegistrationInput {
   readonly observedPushToken?: string;
@@ -212,8 +224,7 @@ export function setAgentAwarenessRelayTokenProvider(
     }
     androidDeviceReplayedAt = null;
     deviceRegistrationGeneration++;
-    activeDeviceRegistration?.controller.abort();
-    activeDeviceRegistration = null;
+    cancelActiveDeviceRegistration();
     pendingDeviceRegistration = null;
     registeredActivityPushTokens.clear();
   }
@@ -258,8 +269,7 @@ export function releaseAgentAwarenessRelayTokenProvider(): void {
   relayTokenProvider = null;
   relayTokenProviderIdentity = null;
   deviceRegistrationGeneration++;
-  activeDeviceRegistration?.controller.abort();
-  activeDeviceRegistration = null;
+  cancelActiveDeviceRegistration();
   pendingDeviceRegistration = null;
   androidDeviceReplayedAt = null;
   pushTokenSubscription?.remove();
@@ -314,8 +324,6 @@ const nativePushTokenRegistration = Effect.fn("remoteRegistration.nativePushToke
           )
         : true);
     if (observedPushToken) {
-      lastNativePushToken = observedPushToken;
-      nativePushTokenRotations++;
       return {
         notificationsEnabled: alertsEnabled,
         pushToken: observedPushToken,
@@ -444,10 +452,13 @@ const registerDeviceWithRelay = Effect.fn("remoteRegistration.registerDeviceWith
   }
 
   const client = yield* ManagedRelay.ManagedRelayClient;
-  yield* client.registerDevice({
-    clerkToken: token,
-    payload,
-  });
+  // Once sent, the request finishes so a sign-out's unregistration can follow it.
+  yield* client
+    .registerDevice({
+      clerkToken: token,
+      payload,
+    })
+    .pipe(Effect.uninterruptible);
   if (expectedGeneration !== deviceRegistrationGeneration) {
     // Signed out while the request was in flight: the sign-out path already
     // reset the status and cleared the record for the next account, so a
@@ -784,6 +795,9 @@ function ensurePushTokenListener(): void {
       typeof token.data === "string" &&
       token.data.trim().length > 0
     ) {
+      // Record before queueing: a sign-out can cancel the registration that carries it.
+      lastNativePushToken = token.data.trim();
+      nativePushTokenRotations++;
       enqueueDeviceRegistration(
         { observedPushToken: token.data.trim() },
         "native push token rotation registration failed",
@@ -895,6 +909,7 @@ export function __resetAgentAwarenessRemoteRegistrationForTest(): void {
   deviceRegistrationGeneration++;
   activeDeviceRegistration?.controller.abort();
   activeDeviceRegistration = null;
+  cancelledDeviceRegistrations = Promise.resolve();
   pendingDeviceRegistration = null;
   registrationStatus = "unknown";
   registeredWithPushToken = false;
@@ -926,6 +941,7 @@ export const unregisterAgentAwarenessDeviceForCurrentUser: (
     if (!deviceId) {
       return;
     }
+    yield* Effect.promise(() => cancelledDeviceRegistrations);
     yield* unregisterDeviceWithRelay({ deviceId, tokenProvider });
   },
   Effect.catch((error) =>

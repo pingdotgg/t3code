@@ -45,6 +45,7 @@ import {
   releaseAgentAwarenessRelayTokenProvider,
   setAgentAwarenessRelayTokenProvider,
   subscribeAgentAwarenessRegistrationStatus,
+  unregisterAgentAwarenessDeviceForCurrentUser,
   updateAgentAwarenessRegistrationPreferences,
   type AgentAwarenessRegistrationError,
   type AgentAwarenessRegistrationServices,
@@ -315,6 +316,12 @@ const runBackgroundOperations = Effect.fn("TestRemoteRegistration.runBackgroundO
         continue;
       }
       idlePasses = 0;
+      if (pending.signal?.aborted) {
+        yield* Effect.sync(() => {
+          pending.resolve(Exit.interrupt());
+        });
+        continue;
+      }
       const exit = yield* Effect.exit(
         pending.operation as Effect.Effect<
           unknown,
@@ -641,16 +648,23 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     }).pipe(Effect.provide(layerRelayTest));
   });
 
-  it.effect("cancels an in-flight device registration on cloud sign-out", () => {
+  it.effect("unregisters on sign-out only after an in-flight device registration settles", () => {
     let markRequested = () => {};
     const requested = new Promise<void>((resolve) => {
       markRequested = resolve;
     });
-    let requestSignal: AbortSignal | null | undefined;
+    let respond = () => {};
+    const relayRequests: string[] = [];
+    let registrationSignal: AbortSignal | null | undefined;
     stubRelayFetch((request, init) => {
-      requestSignal = request instanceof Request ? request.signal : init?.signal;
+      const method = new Request(request, init).method;
+      relayRequests.push(method);
+      if (method !== "POST") return Promise.resolve(Response.json({ ok: true }));
+      registrationSignal = request instanceof Request ? request.signal : init?.signal;
       markRequested();
-      return new Promise(() => {});
+      return new Promise((resolve) => {
+        respond = () => resolve(Response.json({ ok: true }));
+      });
     });
     Constants.expoConfig!.extra = {
       relay: {
@@ -673,9 +687,21 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       setAgentAwarenessRelayTokenProvider(null);
       expect(registration.signal?.aborted).toBe(true);
       // Stands in for the app runtime, which interrupts the run when its signal aborts.
-      yield* Fiber.interrupt(fiber);
+      const interruption = yield* Effect.forkChild(Fiber.interrupt(fiber));
+      const unregistration = yield* Effect.forkChild(
+        unregisterAgentAwarenessDeviceForCurrentUser(() => Promise.resolve("clerk-token-user-a")),
+      );
+      // oxlint-disable-next-line t3code/no-real-time-wait-in-tests -- One macrotask turn, not a timed wait: it proves an absence, since an unregistration that skipped the in-flight request would reach the relay within it.
+      yield* Effect.promise(() => new Promise<void>((resolve) => setImmediate(resolve)));
+      expect(relayRequests).toEqual(["POST"]);
+      expect(registrationSignal?.aborted).toBe(false);
 
-      expect(requestSignal?.aborted).toBe(true);
+      respond();
+      yield* Fiber.join(interruption);
+      registration.resolve(yield* Fiber.await(fiber));
+      yield* Fiber.join(unregistration);
+
+      expect(relayRequests).toEqual(["POST", "DELETE"]);
       expect(getAgentAwarenessRegistrationStatus()).toBe("unknown");
     }).pipe(Effect.provide(layerRelayTest));
   });
@@ -763,6 +789,35 @@ describe("makeRelayDeviceRegistrationRequest", () => {
 
       expect(backgroundRuntime.pending).toHaveLength(0);
       expect(tokenProvider).toHaveBeenCalledTimes(3);
+    }).pipe(Effect.provide(layerRelayTest));
+  });
+
+  it.effect("keeps a rotated push token whose registration a provider release cancelled", () => {
+    const registrations: Array<{ readonly pushToken?: string }> = [];
+    stubRelayFetch(async (request, init) => {
+      registrations.push(await new Request(request, init).json());
+      return Response.json({ ok: true });
+    });
+    Constants.expoConfig!.extra = {
+      relay: {
+        url: "https://relay.example.test/",
+      },
+    };
+    setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"), "user-a");
+
+    return Effect.gen(function* () {
+      yield* runBackgroundOperations();
+      const tokenListener = vi.mocked(Notifications.addPushTokenListener).mock.calls.at(-1)![0];
+      vi.mocked(Notifications.getDevicePushTokenAsync).mockRejectedValue(
+        new Error("lookup unavailable"),
+      );
+
+      tokenListener({ type: "ios", data: "rotated-apns-token" } as never);
+      releaseAgentAwarenessRelayTokenProvider();
+      setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"));
+      yield* runBackgroundOperations();
+
+      expect(registrations.at(-1)?.pushToken).toBe("rotated-apns-token");
     }).pipe(Effect.provide(layerRelayTest));
   });
 
