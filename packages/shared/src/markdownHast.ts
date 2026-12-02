@@ -105,7 +105,8 @@ function markStandaloneImages(node: MarkdownImageHastNode) {
   });
 }
 
-const COLOR_SCHEME_MEDIA = /^\(\s*prefers-color-scheme\s*:\s*(dark|light)\s*\)$/i;
+const COLOR_SCHEME_MEDIA =
+  /^[\t\n\f\r ]*\(\s*prefers-color-scheme\s*:\s*(dark|light)\s*\)[\t\n\f\r ]*$/i;
 const FIRST_SRCSET_URL = /^[\t\n\f\r ]*([^\t\n\f\r ]+)/;
 
 function normalizeUrlScheme(url: string): string {
