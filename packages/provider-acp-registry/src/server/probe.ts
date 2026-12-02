@@ -153,9 +153,7 @@ function terminalAuthCommand(
   method: Extract<EffectAcpSchema.AuthMethod, { readonly type: "terminal" }>,
   spawn: AcpRegistryAuthSpawnContext,
 ): string | undefined {
-  const environmentPrefix = Object.entries(method.env ?? {}).map(
-    ([name, value]) => `${name}=${shellDisplayToken(value)}`,
-  );
+  const environmentPrefix = Object.entries(method.env ?? {}).map(([name]) => `${name}=`);
   const command = [spawn.command, ...spawn.args, ...(method.args ?? [])].map(shellDisplayToken);
   const displayCommand = [...environmentPrefix, ...command].join(" ");
   return displayCommand.length <= MAX_COMMAND_LINE_LENGTH ? displayCommand : undefined;

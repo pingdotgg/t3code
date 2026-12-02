@@ -135,7 +135,7 @@ describe("ACP Registry probe", () => {
     });
   });
 
-  it("composes runnable terminal auth commands from the resolved spawn recipe", () => {
+  it("composes terminal auth display commands without env values", () => {
     const methods = normalizeAcpRegistryAuthMethods(
       [
         {
@@ -143,7 +143,7 @@ describe("ACP Registry probe", () => {
           name: "Terminal login",
           type: "terminal",
           args: ["auth", "log in"],
-          env: { FORCE_TTY: "1" },
+          env: { FORCE_TTY: "1", AGENT_TOKEN: "secret token" },
         },
       ],
       { command: "/opt/agents/devin", args: ["--acp"] },
@@ -155,7 +155,7 @@ describe("ACP Registry probe", () => {
         name: "Terminal login",
         description: null,
         type: "terminal",
-        command: "FORCE_TTY=1 /opt/agents/devin --acp auth 'log in'",
+        command: "FORCE_TTY= AGENT_TOKEN= /opt/agents/devin --acp auth 'log in'",
       },
     ]);
   });
