@@ -327,7 +327,7 @@ describe("ProcessRunner.layer", () => {
           if (own !== "/dev/null")
             expect(NodeFS.readlinkSync(`/proc/${helper}/fd/${fd}`)).not.toBe(own);
         }
-      }).pipe(Effect.provide(layerLaunched.pipe(Layer.provideMerge(NodeServices.layer)))),
+      }).pipe(Effect.provide(layerLaunched.pipe(Layer.provide(NodeServices.layer)))),
   );
 
   // Node throws some spawn errnos, such as ENOMEM, instead of emitting "error".
