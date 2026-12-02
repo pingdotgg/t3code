@@ -540,18 +540,50 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
         searchPlaceholder.isEmpty
         ? .medium()
         : .custom(identifier: .init("pickerMedium")) { context in
-          min(max(context.maximumDetentValue * 0.68, 520), context.maximumDetentValue)
+          min(max(context.maximumDetentValue * 0.64, 490), context.maximumDetentValue)
         }
       sheet.detents = [initialDetent, .large()]
       sheet.prefersGrabberVisible = true
-      sheet.prefersScrollingExpandsWhenScrolledToEdge = false
+      sheet.prefersScrollingExpandsWhenScrolledToEdge = true
     }
     navigation.presentationController?.delegate = self
     setFilters(filters)
   }
 
   func present() {
-    topViewController()?.present(navigation, animated: true)
+    topViewController()?.present(navigation, animated: true) { [weak self] in
+      self?.bindPrimaryScrollView()
+    }
+    DispatchQueue.main.async { [weak self] in
+      self?.bindPrimaryScrollView()
+    }
+  }
+
+  /// When a sheet has a narrow side rail beside a main list, bind UIKit's sheet scroll handoff
+  /// and navigation/search edge tracking to the main (widest) scroll view rather than the rail.
+  private func bindPrimaryScrollView() {
+    var scrollViews: [UIScrollView] = []
+    func collect(_ view: UIView) {
+      if let scrollView = view as? UIScrollView {
+        scrollViews.append(scrollView)
+      }
+      for subview in view.subviews { collect(subview) }
+    }
+    collect(root.view)
+    guard !scrollViews.isEmpty else { return }
+    let hasMeasuredWidths = scrollViews.contains { $0.bounds.width > 0 }
+    let primary =
+      hasMeasuredWidths
+      ? (scrollViews.max(by: { $0.bounds.width < $1.bounds.width }) ?? scrollViews[0])
+      : (scrollViews.last ?? scrollViews[0])
+    root.setContentScrollView(primary, for: .top)
+    root.setContentScrollView(primary, for: .bottom)
+    primary.alwaysBounceVertical = true
+    primary.keyboardDismissMode = .onDrag
+    for scrollView in scrollViews where scrollView !== primary {
+      scrollView.showsVerticalScrollIndicator = false
+      scrollView.keyboardDismissMode = .onDrag
+    }
   }
 
   func dismiss() {
