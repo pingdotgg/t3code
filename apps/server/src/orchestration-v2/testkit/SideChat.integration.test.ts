@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
   EventId,
@@ -25,6 +26,7 @@ import * as Duration from "effect/Duration";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
@@ -39,6 +41,7 @@ import * as EffectWorker from "../EffectWorker.ts";
 import * as EventSink from "../EventSink.ts";
 import * as Orchestrator from "../Orchestrator.ts";
 import * as ProjectionMaintenance from "../ProjectionMaintenance.ts";
+import * as ProjectStore from "../ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ThreadManagementService from "../ThreadManagementService.ts";
 import { SIDE_CHAT_OPENING_FRAMING } from "../sideChat/sideChatText.ts";
@@ -96,6 +99,7 @@ function openHarness(
       },
     ),
     EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
+    ProjectStore.layer.pipe(Layer.provide(layerDatabase)),
   );
 }
 
@@ -1510,6 +1514,65 @@ describe("side chat cascade", () => {
         assert.equal(attemptedThreadIds.filter((id) => id === secondSideChat).length, 2);
       }).pipe(Effect.provide(layer));
     }),
+  );
+
+  it.effect("keeps a lesson with side chats, and its side chats, in their project", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projects = yield* ProjectStore.ProjectStoreV2;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const destination = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-side-chat-move-",
+      });
+      const destinationId = ProjectId.make("project:side-chat:destination");
+      yield* projects.apply({
+        sequence: 1,
+        eventId: EventId.make("event:side-chat:destination-project"),
+        aggregateKind: "project",
+        aggregateId: destinationId,
+        occurredAt: "2026-12-02T00:00:00.000Z",
+        commandId: null,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        type: "project.created",
+        payload: {
+          projectId: destinationId,
+          title: "Destination",
+          workspaceRoot: destination,
+          defaultModelSelection: LESSON_SELECTION,
+          scripts: [],
+          createdAt: "2026-12-02T00:00:00.000Z",
+          updatedAt: "2026-12-02T00:00:00.000Z",
+        },
+      });
+      yield* createLesson();
+      const sideChat = yield* seedSideChatThread({
+        threadId: SIDE_CHAT_THREAD_ID,
+        anchorThreadId: LESSON_THREAD_ID,
+        sideChat: pendingSideChat({
+          anchor: observationAnchor(),
+          excerpt: OBSERVATION_EXCERPT,
+          requestId: OPEN_REQUEST_ID,
+        }),
+      });
+
+      for (const threadId of [LESSON_THREAD_ID, SIDE_CHAT_THREAD_ID]) {
+        const error = yield* orchestrator
+          .dispatch({
+            type: "thread.workspace.move",
+            commandId: CommandId.make(`command:side-chat:move:${threadId}`),
+            threadId,
+            projectId: destinationId,
+            worktreePath: null,
+            expectedProjectId: sideChat.projectId,
+            expectedWorktreePath: null,
+          })
+          .pipe(Effect.flip);
+        assert.equal(error._tag, "OrchestratorDispatchError");
+        assert.equal((yield* readThread(threadId)).projectId, sideChat.projectId);
+      }
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(openHarness(), NodeServices.layer))),
   );
 
   it.effect("refuses to unarchive a side chat while its lesson is archived", () =>

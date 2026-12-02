@@ -5117,6 +5117,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (thread.handoff?.state === "pending") {
         return yield* reject("Cancel the current machine move before changing workspace.");
       }
+      // Side-chat tree reads key on the lesson's project, so neither side of the tree may leave it.
+      if (
+        command.projectId !== thread.projectId &&
+        (thread.sideChat !== undefined ||
+          (yield* projectionStore
+            .hasSideChatChildren({ projectId: thread.projectId, parentThreadId: thread.id })
+            .pipe(mapDispatchError(command))))
+      ) {
+        return yield* reject(
+          "A side chat stays with its lesson, so a lesson with side chats stays in its project.",
+        );
+      }
       const records = yield* loadProjectionForCommand(command, ["runs", "runtimeRequests"], {
         turnItemTypes: [],
       });

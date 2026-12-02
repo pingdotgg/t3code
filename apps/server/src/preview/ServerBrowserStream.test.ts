@@ -1,3 +1,4 @@
+import { T3_LEARN_COMMAND } from "@t3tools/shared/t3LearnIdentity";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -419,7 +420,7 @@ it.effect.each([
       libraries: ["libnss3.so"],
     }),
     need: "libraries",
-    command: "sudo npx t3 browser setup",
+    command: `sudo env "PATH=$PATH" ${T3_LEARN_COMMAND} browser setup`,
   },
 ])("tells viewers the command that sets up the host ($need)", ({ error, need, command }) =>
   Effect.gen(function* () {

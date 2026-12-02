@@ -24,9 +24,9 @@ import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { BackgroundThreadContext } from "./backgroundThread";
 
-// send_to_user text is citable, but side chats anchor only on assistant replies.
+// send_to_user and proposed-plan text are citable, but side chats anchor only on assistant replies.
 const isSentMessage = (anchor: AssistantCitationSourceAnchor) =>
-  anchor.source.closest("[data-sent-message]") !== null;
+  anchor.source.closest("[data-sent-message], [data-proposed-plan]") !== null;
 
 /** The selection as a citation, when it is text in one of `viewport`'s replies. */
 function captureCitation(viewport: HTMLElement, threadRef: ScopedThreadRef) {
