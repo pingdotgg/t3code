@@ -473,7 +473,8 @@ export function spawnClaudeProcessGroup(
   child.on("error", (error: NodeJS.ErrnoException) => {
     if (spawnFailure !== undefined) Object.assign(spawnFailure, { code: error.code, cause: error });
   });
-  if (child.pid === undefined) {
+  // A launched child gets its pid on 'spawn' and reports a failed start through 'error'.
+  if (child.pid === undefined && spawn === LaunchedChild.spawnNative) {
     // EMFILE and ENFILE leave no stdio either. The errno only arrives with the event above.
     spawnFailure = new Error(
       "Failed to start the Claude CLI: the operating system refused to spawn it.",
