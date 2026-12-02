@@ -63,6 +63,7 @@ import { useRenderedAppearance } from "../hooks/useTheme";
 import { useStableCallback } from "../hooks/useStableCallback";
 import {
   buildFileDiffEntries,
+  fnv1a32,
   getDiffLineStat,
   getRenderablePatch,
   getRenderablePatchSections,
@@ -428,13 +429,13 @@ export default function DiffPanel({
   const gitSectionId =
     selectedCommitSha !== null ? `commit:${selectedCommitSha}` : selectedGitScope;
   // Repositories share relative paths, so a comment belongs to the repository it was written in.
+  // A hash keeps long paths inside the composer's section ID limit.
+  const gitRepositoryKey = fnv1a32(gitRepository?.repositoryPath ?? activeCwd ?? "").toString(36);
   const reviewSectionId = toolCallSelection
     ? `tool-call:${toolCallSelection.threadId}:${toolCallSelection.itemId}`
     : selectedTurn
       ? `turn:${selectedTurn.runId}`
-      : gitRepository === null
-        ? gitSectionId
-        : `${gitSectionId}:${gitRepository.repositoryPath}`;
+      : `${gitSectionId}:${gitRepositoryKey}`;
   const collapseScopeKey = panelThreadRef
     ? `${panelThreadRef.environmentId}:${panelThreadRef.threadId}:${reviewSectionId}`
     : null;
