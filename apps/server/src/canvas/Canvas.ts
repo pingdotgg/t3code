@@ -71,9 +71,22 @@ class CanvasFrameNotFoundError extends Schema.TaggedError<CanvasFrameNotFoundErr
   }
 }
 
+class CanvasFrameAmbiguousError extends Schema.TaggedError<CanvasFrameAmbiguousError>()(
+  "CanvasFrameAmbiguousError",
+  { files: Schema.Array(Schema.String) },
+) {
+  override get message() {
+    return `That names more than one frame. Pass one of these files: ${this.files.map((file) => JSON.stringify(file)).join(", ")}.`;
+  }
+}
+
 type CanvasThread = Pick<OrchestrationV2ThreadShell, "id" | "projectId" | "worktreePath">;
 type CanvasReadError = CanvasWorkingFolderError | CanvasFileError;
-type CanvasFrameError = CanvasReadError | CanvasFileTooLargeError | CanvasFrameNotFoundError;
+type CanvasFrameError =
+  | CanvasReadError
+  | CanvasFileTooLargeError
+  | CanvasFrameNotFoundError
+  | CanvasFrameAmbiguousError;
 
 export class Canvas extends Context.Service<
   Canvas,
@@ -222,9 +235,16 @@ const make = Effect.gen(function* () {
     selector: string,
   ) {
     const { folder, frames } = yield* getBoard(thread);
-    const frame =
-      frames.find(({ file }) => file === selector || `${CANVAS_FOLDER}/${file}` === selector) ??
-      frames.find(({ id }) => id === selector);
+    const byFile = frames.find(
+      ({ file }) => file === selector || `${CANVAS_FOLDER}/${file}` === selector,
+    );
+    const byId = frames.find(({ id }) => id === selector);
+    if (byFile !== undefined && byId !== undefined && byFile !== byId) {
+      return yield* new CanvasFrameAmbiguousError({
+        files: [byFile, byId].map(({ file }) => `${CANVAS_FOLDER}/${file}`),
+      });
+    }
+    const frame = byFile ?? byId;
     if (folder === null || frame === undefined) {
       return yield* new CanvasFrameNotFoundError({ availableFrameIds: frames.map(({ id }) => id) });
     }
