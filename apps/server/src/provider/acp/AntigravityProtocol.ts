@@ -274,7 +274,7 @@ function boundText(text: string, limit = TOOL_TEXT_LIMIT): string {
     : copyBoundedText(`${TOOL_TEXT_TRUNCATED}${text.slice(-limit)}`);
 }
 
-function boundCommandText(text: string, limit = TOOL_TEXT_LIMIT): string {
+function boundDisplayText(text: string, limit = TOOL_TEXT_LIMIT): string {
   if (
     text.length <= limit ||
     (text.length <= limit + TOOL_TEXT_TRUNCATED.length && text.startsWith(TOOL_TEXT_TRUNCATED))
@@ -299,12 +299,13 @@ function boundCommandLine(text: string, limit = TOOL_TEXT_LIMIT): string {
 
 const COMMAND_LINE_FIELDS = new Set(["CommandLine", "command_line", "commandLine", "command"]);
 
-const COMMAND_TEXT_FIELDS = new Set([
+const DISPLAY_TEXT_FIELDS = new Set([
   "aggregatedOutput",
   "combinedOutput",
   "combined_output",
   "output",
   "text",
+  "title",
 ]);
 
 /** Keeps the tail of long tool text, as every bounded tool payload does. */
@@ -346,8 +347,8 @@ function sanitizeToolValue(
         ? boundText
         : COMMAND_LINE_FIELDS.has(field)
           ? boundCommandLine
-          : COMMAND_TEXT_FIELDS.has(field)
-            ? boundCommandText
+          : DISPLAY_TEXT_FIELDS.has(field)
+            ? boundDisplayText
             : boundText;
     const text = bound(value, Math.min(TOOL_TEXT_LIMIT, budget.text));
     budget.text -= text.length;
@@ -600,7 +601,7 @@ export function normalizeAntigravitySessionUpdate(
     ...notification,
     update: {
       ...update,
-      ...(typeof update.title === "string" ? { title: boundText(update.title) } : {}),
+      ...(typeof update.title === "string" ? { title: boundDisplayText(update.title) } : {}),
       ...(update.rawInput !== undefined
         ? {
             rawInput: withSentRawInputPaths(
@@ -766,7 +767,7 @@ export function normalizeAntigravityToolCall(
     output?.working_dir;
   const cwd = nativeCwd?.trim() ? boundText(nativeCwd.trim()) : undefined;
   const nativeOutput = output?.combinedOutput ?? output?.combined_output;
-  const aggregatedOutput = nativeOutput === undefined ? undefined : boundCommandText(nativeOutput);
+  const aggregatedOutput = nativeOutput === undefined ? undefined : boundDisplayText(nativeOutput);
   const exitCode = output?.exitCode ?? output?.exit_code;
   const imagePath = localImagePath(output?.imagePath);
   const sanitizedData = sanitizeAntigravityToolPayload(toolCall.data);
@@ -813,7 +814,7 @@ export function normalizeAntigravityToolCall(
     ...toolCall,
     ...(kind !== undefined ? { kind } : {}),
     ...(command !== undefined ? { command } : {}),
-    ...(toolCall.title !== undefined ? { title: boundText(toolCall.title) } : {}),
+    ...(toolCall.title !== undefined ? { title: boundDisplayText(toolCall.title) } : {}),
     ...(command !== undefined
       ? { detail: command }
       : toolCall.detail !== undefined
@@ -1046,7 +1047,7 @@ function normalizeAntigravitySwarmToolPresentation(toolCall: AcpToolCallState): 
   return {
     ...toolCall,
     kind: presentation.kind,
-    title: boundText(presentation.title),
+    title: boundDisplayText(presentation.title),
     data: {
       ...toolCall.data,
       meta: {
