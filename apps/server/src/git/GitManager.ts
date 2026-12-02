@@ -4019,8 +4019,8 @@ export const make = Effect.gen(function* () {
         };
       }
 
-      // A nested project's cwd is below its checkout's root, which is what branch worktree paths
-      // name. Guessing the root would let the shared checkout pass as another worktree.
+      // Branch worktree paths name the checkout root, which sits above a nested project's cwd.
+      // Comparing against cwd would let the shared checkout pass as another worktree.
       const rootWorktreePath = yield* gitCore
         .execute({
           operation: "GitManager.preparePullRequestThread.worktreeRoot",
