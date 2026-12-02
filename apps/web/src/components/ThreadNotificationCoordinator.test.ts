@@ -289,7 +289,7 @@ function stubGlobal(name: string, value: unknown): Disposable {
 
 interface SetupOptions {
   readonly platform?: string;
-  readonly desktopBridge?: Partial<DesktopBridge>;
+  readonly desktopBridge?: Partial<DesktopBridge> | undefined;
   readonly isSecureContext?: boolean;
   readonly serviceWorker?: unknown;
   readonly hasServiceWorker?: boolean;
@@ -1183,6 +1183,60 @@ it("awaits first-time SW activation before presenting and closes any prior fallb
     expect(TestNotification.sent).toHaveLength(1);
   }
 });
+
+it.each(["earlier first", "later first"] as const)(
+  "clears a banner displayed after focus when cleanup lookups resolve $0",
+  async (resolutionOrder) => {
+    const { registration } = createFakeSwRegistration("activated");
+    const pendingShow = createDeferred<void>();
+    const beforeDisplay =
+      createDeferred<ReadonlyArray<{ readonly close: ReturnType<typeof vi.fn> }>>();
+    const afterDisplay =
+      createDeferred<ReadonlyArray<{ readonly close: ReturnType<typeof vi.fn> }>>();
+    const banner = { close: vi.fn() };
+    registration.showNotification.mockReturnValueOnce(pendingShow.promise);
+    registration.getNotifications
+      .mockReturnValueOnce(beforeDisplay.promise)
+      .mockReturnValueOnce(afterDisplay.promise);
+    const sw = createFakeServiceWorkerContainer({
+      register: vi.fn(async () => registration),
+    });
+    await using app = setup({
+      platform: "Win32",
+      isSecureContext: true,
+      serviceWorker: sw.container,
+    });
+    app.start();
+    await vi.advanceTimersByTimeAsync(0);
+
+    state.shells.set("one", shell({ hasPendingApprovals: true }));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(registration.showNotification).toHaveBeenCalledTimes(1);
+
+    focused = true;
+    window.dispatchEvent(new Event("focus"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(registration.getNotifications).toHaveBeenCalledTimes(1);
+
+    pendingShow.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(registration.getNotifications).toHaveBeenCalledTimes(2);
+
+    if (resolutionOrder === "earlier first") {
+      beforeDisplay.resolve([]);
+      await vi.advanceTimersByTimeAsync(0);
+      afterDisplay.resolve([banner]);
+    } else {
+      afterDisplay.resolve([banner]);
+      await vi.advanceTimersByTimeAsync(0);
+      beforeDisplay.resolve([]);
+    }
+    await vi.advanceTimersByTimeAsync(0);
+    expect(banner.close).toHaveBeenCalledTimes(1);
+    expect(state.badge).toHaveBeenLastCalledWith(0);
+    expect(state.navigate).not.toHaveBeenCalled();
+  },
+);
 
 it.each(
   (["before lookup", "during lookup"] as const).flatMap((cleanupAt) =>

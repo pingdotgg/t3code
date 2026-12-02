@@ -156,7 +156,7 @@ export function startThreadNotifications(
   let windowsSwRegistration: ServiceWorkerRegistration | null = null;
   let windowsSwRegistrationPromise: Promise<ServiceWorkerRegistration | null> | null = null;
   let windowsSwSupportsActions = true;
-  let windowsSwCleanupGeneration: number | null = null;
+  let windowsSwCleanup: { readonly showGeneration: number } | null = null;
 
   const getServiceWorkerContainer = (): ServiceWorkerContainer | null => {
     if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return null;
@@ -209,10 +209,10 @@ export function startThreadNotifications(
       ? Promise.resolve(windowsSwRegistration)
       : windowsSwRegistrationPromise;
     if (!registrationPromise) return;
-    windowsSwCleanupGeneration = expectedShowGeneration;
+    const cleanup = { showGeneration: expectedShowGeneration };
+    windowsSwCleanup = cleanup;
     const isCurrentCleanup = () =>
-      expectedShowGeneration === windowsShowGeneration &&
-      expectedShowGeneration === windowsSwCleanupGeneration;
+      expectedShowGeneration === windowsShowGeneration && windowsSwCleanup === cleanup;
     void registrationPromise
       .then((registration) => {
         if (
@@ -226,7 +226,7 @@ export function startThreadNotifications(
           .getNotifications({ tag: WINDOWS_THREAD_NOTIFICATION_TAG })
           .then((notifications) => {
             if (!isCurrentCleanup()) return;
-            windowsSwCleanupGeneration = null;
+            windowsSwCleanup = null;
             for (const notification of notifications) {
               notification.close();
             }
@@ -454,7 +454,7 @@ export function startThreadNotifications(
               }
               return;
             }
-            if (showGeneration === windowsShowGeneration) windowsSwCleanupGeneration = null;
+            if (showGeneration === windowsShowGeneration) windowsSwCleanup = null;
             const count = windowsTracker.record(
               { environmentId, threadId },
               { updateBanner: showGeneration === windowsShowGeneration },
@@ -473,8 +473,8 @@ export function startThreadNotifications(
       .finally(() => {
         if (
           showGeneration === windowsShowGeneration &&
-          windowsSwCleanupGeneration !== null &&
-          windowsSwCleanupGeneration !== showGeneration
+          windowsSwCleanup !== null &&
+          windowsSwCleanup.showGeneration !== showGeneration
         ) {
           closeWindowsBrowserSwBanners(showGeneration);
         }
