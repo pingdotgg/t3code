@@ -7,6 +7,7 @@ import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
+import { WorktreeToolkit } from "./toolkits/worktree/tools.ts";
 
 it("drops JSON noise, merges tagged unions, and keeps null where it is required", () => {
   const Every = Schema.Struct({ ms: Schema.Int });
@@ -102,5 +103,18 @@ it("advertises target.options and modelSelection.options as an object map, not a
     expect(options, tool.name).toMatchObject({ type: "object" });
     expect(options, tool.name).not.toHaveProperty("anyOf");
     expect(options, tool.name).not.toHaveProperty("items");
+  }
+});
+
+// LM Studio's OpenAI-compatible server rejects a function whose object parameters lack `properties`.
+it("advertises parameterless tools with an empty properties object", () => {
+  for (const tool of [
+    WorktreeToolkit.tools.t3_worktree_status,
+    OrchestratorToolkit.tools.t3_environment_links,
+  ]) {
+    expect(advertisedJsonSchema(tool), tool.name).toMatchObject({
+      type: "object",
+      properties: {},
+    });
   }
 });
