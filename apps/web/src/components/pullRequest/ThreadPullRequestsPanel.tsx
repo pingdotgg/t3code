@@ -27,7 +27,7 @@ import {
   PlusIcon,
 } from "lucide-react";
 import { LegendList } from "@legendapp/list/react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, select, plural, part, type Msg } from "gt-react";
 import { memo, useState } from "react";
 
 import {
@@ -77,12 +77,12 @@ import { PullRequestSpeedActions, PullRequestSpeedModeContext } from "./PullRequ
 import { changeRequestTermKind } from "./changeRequestTerm";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-const SOURCE_LABELS: Record<ThreadPullRequestLink["source"], string> = {
+const SOURCE_LABELS: Record<ThreadPullRequestLink["source"], string | Msg> = {
   manual: msg("Linked by you"),
   created: msg("Created from this thread"),
   agent: msg("Linked by the agent"),
   stack: msg("Found in the stack"),
-  "stack-dismissed": msg("Dismissed", { $context: "pull request link source" }),
+  "stack-dismissed": msg({ context: "pull request link source" })`Dismissed`,
 };
 
 function ChecksGlyph({
@@ -180,7 +180,7 @@ function LinkRowImpl({
       {depth > 0 ? <span aria-hidden className="-ml-2 h-6 w-px shrink-0 bg-border/70" /> : null}
       {status === null ? (
         <PullRequestGlyph.pullRequest
-          aria-label={gt("Waiting for host state")}
+          aria-label={gt`Waiting for host state`}
           className="size-4 shrink-0 text-muted-foreground"
         />
       ) : (
@@ -243,7 +243,7 @@ function LinkRowImpl({
                       </>
                     }
                   >
-                    <EyeIcon role="img" aria-label={gt("Watching")} className="size-3.5" />
+                    <EyeIcon role="img" aria-label={gt`Watching`} className="size-3.5" />
                   </SharedTooltipTrigger>
                 ) : null}
                 {snapshot?.checksState ? <ChecksGlyph state={snapshot.checksState} /> : null}
@@ -279,17 +279,15 @@ function LinkRowImpl({
                   }
                   label={
                     stack.kind === "native"
-                      ? gt("{host} stack of {size}: merging a layer lands the ones below it.", {
-                          host: sourceControlClients.hostLabelForChangeRequestUrl(link.url),
-                          size: stack.size,
-                        })
-                      : gt(
-                          "{size} {terms, select, mr {merge requests} cr {change requests} other {pull requests}} chained by base branch.",
+                      ? gt`${{ host: sourceControlClients.hostLabelForChangeRequestUrl(link.url) }} stack of ${{ size: stack.size }}: merging a layer lands the ones below it.`
+                      : gt`${{ size: stack.size }} ${select(
+                          { terms: changeRequestTermKind(linkHost.changeRequest) },
                           {
-                            size: stack.size,
-                            terms: changeRequestTermKind(linkHost.changeRequest),
+                            mr: "merge requests",
+                            cr: "change requests",
+                            other: "pull requests",
                           },
-                        )
+                        )} chained by base branch.`
                   }
                 >
                   <PullRequestGlyph.stack aria-hidden className="size-3" />
@@ -355,7 +353,7 @@ function LinkRowImpl({
               <Button
                 variant="ghost"
                 size="icon-micro"
-                aria-label={gt("Actions for #{number}", { number: link.number })}
+                aria-label={gt`Actions for #${{ number: link.number }}`}
                 className="relative"
               >
                 <MoreHorizontalIcon className="size-3.5" />
@@ -387,12 +385,12 @@ function LinkRowImpl({
             {onSetWatching !== null && open && (watching || canStartWatch) ? (
               <MenuItem onClick={() => onSetWatching(link, !watching)}>
                 {watching ? <EyeOffIcon className="size-3.5" /> : <EyeIcon className="size-3.5" />}
-                {watching ? gt("Stop watching") : gt("Watch for changes")}
+                {watching ? gt`Stop watching` : gt`Watch for changes`}
               </MenuItem>
             ) : null}
             <MenuItem onClick={() => onUnlink(link)}>
               <PullRequestGlyph.unlink className="size-3.5" />
-              {link.source === "stack" ? gt("Dismiss from thread") : gt("Unlink from thread")}
+              {link.source === "stack" ? gt`Dismiss from thread` : gt`Unlink from thread`}
             </MenuItem>
           </MenuPopup>
         </Menu>
@@ -421,8 +419,8 @@ export function ThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   if (configs.get(threadRef.environmentId) === undefined) {
     return (
       <PullRequestsUnavailableState
-        title={gt("Linked items unavailable")}
-        error={gt("The thread's environment is not available.")}
+        title={gt`Linked items unavailable`}
+        error={gt`The thread's environment is not available.`}
       />
     );
   }
@@ -450,8 +448,9 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
   const issues = thread?.issues ?? [];
   const projects = useProjects();
   // Derive lines before later hooks to preserve compiler caching and avoid LegendList renders.
-  const links = visibleThreadPullRequests(thread?.pullRequests ?? []);
-  const lines = pullRequestListLines(resolveThreadPullRequestChains(links));
+  const rawLinks = thread?.pullRequests ?? [];
+  const links = visibleThreadPullRequests(rawLinks);
+  const lines = pullRequestListLines(resolveThreadPullRequestChains(rawLinks));
   const lastSynced = latestSyncedAt(links);
   const linkCount = links.length;
   const modifiers = useShortcutModifierState(true);
@@ -583,7 +582,7 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
           ListHeaderComponent={
             issues.length > 0 ? (
               <>
-                <section aria-label={gt("Linked issues")} className="flex flex-col">
+                <section aria-label={gt`Linked issues`} className="flex flex-col">
                   <h2 className="px-2 py-1 text-xs font-medium text-muted-foreground">
                     <T>Issues</T>
                   </h2>
@@ -621,10 +620,19 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
         <footer className="flex items-center justify-between border-t border-border/60 px-2 py-1.5 text-2xs text-muted-foreground">
           <span>
             {linkCount > 0
-              ? gt(
-                  "{openCount, plural, one {{openCount} open} other {{openCount} open}} · {linkCount, plural, one {{linkCount} linked} other {{linkCount} linked}}",
-                  { openCount, linkCount },
-                )
+              ? gt`${plural(
+                  { openCount },
+                  {
+                    one: part`${{ openCount }} open`,
+                    other: part`${{ openCount }} open`,
+                  },
+                )} · ${plural(
+                  { linkCount },
+                  {
+                    one: part`${{ linkCount }} linked`,
+                    other: part`${{ linkCount }} linked`,
+                  },
+                )}`
               : null}
             {lastSynced ? (
               <>
