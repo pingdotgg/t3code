@@ -649,6 +649,10 @@ function ThreadRouteContent(
     label: "resume queue",
     reportFailure: false,
   });
+  const resumeStoppedThread = useAtomCommand(threadEnvironment.resumeStoppedThread, {
+    label: "resume stopped thread",
+    reportFailure: false,
+  });
   const continueThreadRun = useAtomCommand(threadEnvironment.startTurn, {
     label: "continue thread",
     reportFailure: false,
@@ -960,6 +964,7 @@ function ThreadRouteContent(
       thread: selectedThread,
       resumableRunId: composer.resumableRunId,
       queueHeld: composer.queueHeld,
+      stoppedTasks: composer.stoppedTasks,
       runtimeMode: composer.runtimeMode ?? selectedThread.runtimeMode,
       interactionMode: composer.interactionMode ?? selectedThread.interactionMode,
       modelSelection: composer.modelSelection,
@@ -969,6 +974,7 @@ function ThreadRouteContent(
       setInteractionMode: setThreadInteractionMode,
       startTurn: continueThreadRun,
       resumeQueue: resumeThreadQueue,
+      resumeStopped: resumeStoppedThread,
     });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);

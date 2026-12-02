@@ -98,6 +98,7 @@ import {
   RuntimeMode,
 } from "@t3tools/contracts";
 import { connectionBox } from "@t3tools/client-runtime/connection";
+import { hasStoppedDelegatedTasks } from "@t3tools/shared/orchestrationV2DelegatedTaskLifecycle";
 import {
   canResumeThread,
   deriveProviderSubagentStatus,
@@ -1006,6 +1007,8 @@ export default function ChatView(props: ChatViewProps) {
     !isServerThread || serverProjection === null
       ? null
       : deriveResumableRunId(serverProjection, serverRuntime);
+  const hasStoppedTasks =
+    isServerThread && serverProjection !== null && hasStoppedDelegatedTasks(serverProjection);
   const canResume =
     serverProjection !== null &&
     canResumeThread(serverProjection, resumableRunId, hasHeldQueuedRuns);
@@ -3343,6 +3346,7 @@ export default function ChatView(props: ChatViewProps) {
     activeThread,
     resumableRunId,
     hasHeldQueuedRuns,
+    hasStoppedTasks,
     canResume: canResume && missingWorkspace === null,
     isSendBusy,
     isRevertingCheckpoint,

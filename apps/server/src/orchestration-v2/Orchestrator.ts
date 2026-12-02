@@ -166,6 +166,12 @@ import {
   runOutcome,
 } from "./RestartBackgroundNote.ts";
 import {
+  delegatedTaskLifecycle,
+  liveDelegatedTaskStatus,
+  resumeDelegatedTask,
+  stopDelegatedTask,
+} from "@t3tools/shared/orchestrationV2DelegatedTaskLifecycle";
+import {
   isBufferedProviderNotification,
   isUndeliveredMailboxSteer,
 } from "./NotificationMailbox.ts";
@@ -226,6 +232,7 @@ import {
   delegatedTaskProgress,
   delegatedTaskReportRuns,
   monitorUpdateRunIds,
+  subagentHoldsCompletion,
   subagentThreadTitle,
 } from "@t3tools/provider-core/server/subagentProjection";
 import {
@@ -743,12 +750,14 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.stop":
     case "thread.handoff.update":
     case "thread.link-origin.adopt":
+    case "thread.resume":
     case "provider.switch":
       return command.threadId;
     case "delegated_task.request":
     case "delegated_task.remote.request":
     case "delegated_task.remote.complete":
     case "delegated_task.remote.stop":
+    case "delegated_task.resume":
     case "delegated_task.wake-policy":
     case "delegated_task.completion-delivery.acknowledge":
     case "delegated_task.completion-delivery.dispose":
@@ -827,6 +836,20 @@ function delegatedTasksStopEffect(command: {
   };
 }
 
+function threadResumeEffect(
+  command: Extract<OrchestrationV2Command, { readonly type: "thread.resume" }>,
+): PendingOrchestrationEffectV2 {
+  return {
+    id: `effect:${command.commandId}:thread.resume`,
+    commandId: command.commandId,
+    threadId: command.threadId,
+    request: {
+      type: "thread.resume",
+      ...(command.modelSelection === undefined ? {} : { modelSelection: command.modelSelection }),
+    },
+  };
+}
+
 const WORKSPACE_PREPARATION_INPUT = "Preparing workspace";
 /** How long automatic settlement waits for a queued turn to start. */
 export const QUEUED_TURN_START_GRACE_MS = 2 * 60 * 1_000;
@@ -845,8 +868,10 @@ function cancelledAppOwnedTask(
   task: OrchestrationV2Subagent,
   now: DateTime.Utc,
 ): OrchestrationV2Subagent {
+  // A cancelled task is finished, so no Resume reopens it.
+  const { stoppedBy: _stoppedBy, ...rest } = task;
   return {
-    ...task,
+    ...rest,
     status: "cancelled",
     completedAt: now,
     updatedAt: now,
@@ -4325,14 +4350,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         driver: task.driver,
         providerInstanceId: task.providerInstanceId,
         occurredAt: input.now,
-        payload: {
-          ...task,
-          completionDelivery: {
-            state: "disposed",
-            observedByRunId: null,
-          },
-          updatedAt: input.now,
-        },
+        // A Stop names itself on the task, so Resume can reopen it.
+        payload:
+          input.disposition === "stopped"
+            ? stopDelegatedTask(task, input.command.commandId, input.now)
+            : {
+                ...task,
+                completionDelivery: {
+                  state: "disposed",
+                  observedByRunId: null,
+                },
+                updatedAt: input.now,
+              },
       });
     }
     const deliveryRun = completionDeliveryRun(input.projection, cohort?.delivery ?? null);
@@ -10919,6 +10948,54 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (row) => row.id === message.runId,
       );
     if (run === undefined || run.delegatedTaskId !== undefined) return;
+    // Resume continues the task its Stop ended, so this run's result reaches the parent under it.
+    if (command.manualContinuationOfRunId !== undefined) {
+      const forkedNodeId = child.forkedFrom?.type === "node" ? child.forkedFrom.nodeId : undefined;
+      const {
+        runs: [source],
+      } = yield* projectionStore
+        .getThreadRecords(command.threadId, ["runs"], {
+          runIds: [command.manualContinuationOfRunId],
+        })
+        .pipe(mapDispatchError(command));
+      const taskId = source?.delegatedTaskId ?? forkedNodeId;
+      const {
+        subagents: [stopped],
+      } =
+        taskId === undefined
+          ? { subagents: [] }
+          : yield* projectionStore
+              .getThreadRecords(parentThreadId, ["subagents"], { subagentIds: [taskId] })
+              .pipe(mapDispatchError(command));
+      if (
+        stopped !== undefined &&
+        stopped.origin === "app_owned" &&
+        stopped.childThreadId === child.id &&
+        delegatedTaskLifecycle(stopped) === "stopped"
+      ) {
+        if (stopped.id !== forkedNodeId) {
+          yield* emit(
+            events,
+            command,
+          )({
+            type: "run.updated",
+            threadId: child.id,
+            runId: run.id,
+            occurredAt: message.createdAt,
+            payload: { ...run, delegatedTaskId: stopped.id },
+          });
+        }
+        yield* reopenStoppedDelegatedTask({
+          command,
+          events,
+          parentThreadId,
+          task: stopped,
+          resume: { type: "live", status: liveDelegatedTaskStatus(run) },
+          now: message.createdAt,
+        });
+        return;
+      }
+    }
     // A wake continues the follow-up whose run started the held work, else the latest, while it
     // is open, as it continues the original task.
     const latestFollowupId =
@@ -11626,6 +11703,169 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       },
     });
   });
+
+  /**
+   * Reopens a task a Stop ended. The cohort its Stop closed opens again, so the parent is owed the
+   * task's result; a live task's node and turn item show it working again, and a redelivered one
+   * is planned to reach the parent now. Returns the owner run, whose `delegatedCompletion` alone
+   * this changes, or nothing when no Stop ended the task.
+   */
+  const reopenStoppedDelegatedTask = Effect.fnUntraced(function* (input: {
+    readonly command: OrchestrationV2ServerCommand;
+    readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
+    readonly parentThreadId: ThreadId;
+    readonly task: OrchestrationV2Subagent;
+    readonly resume: Parameters<typeof resumeDelegatedTask>[1];
+    readonly now: DateTime.Utc;
+  }) {
+    const { command, events, parentThreadId, task, now } = input;
+    const reopened = resumeDelegatedTask(task, input.resume, now);
+    if (reopened === undefined) return undefined;
+    const emitEvent = emit(events, command);
+    const { parentRun: owner, ...planRecords } = yield* readDelegatedCompletionPlanRecords(
+      parentThreadId,
+      task,
+    ).pipe(mapDispatchError(command));
+    const reopenedOwner =
+      owner?.delegatedCompletion?.disposition === "stopped"
+        ? {
+            ...owner,
+            delegatedCompletion: {
+              ...owner.delegatedCompletion,
+              disposition: "open" as const,
+              reopenedAfterStop: true as const,
+            },
+          }
+        : owner;
+    const plan = isTerminalDelegatedTaskStatus(reopened.status)
+      ? yield* planDelegatedCompletionDelivery({
+          parentProjection: planRecords,
+          parentRun: reopenedOwner,
+          task: reopened,
+          updatedTask: reopened,
+          now,
+        })
+      : undefined;
+    const ownerAfter = plan?.parentRun ?? reopenedOwner;
+    if (ownerAfter !== undefined && ownerAfter !== owner) {
+      yield* emitEvent({
+        type: "run.updated",
+        threadId: parentThreadId,
+        runId: ownerAfter.id,
+        ...(ownerAfter.rootNodeId === null ? {} : { nodeId: ownerAfter.rootNodeId }),
+        providerInstanceId: ownerAfter.providerInstanceId,
+        occurredAt: now,
+        payload: ownerAfter,
+      });
+    }
+    const scope = {
+      threadId: parentThreadId,
+      ...(task.runId === null ? {} : { runId: task.runId }),
+      nodeId: task.id,
+      driver: task.driver,
+      providerInstanceId: task.providerInstanceId,
+      occurredAt: now,
+    };
+    yield* emitEvent({ ...scope, type: "subagent.updated", payload: plan?.task ?? reopened });
+    if (plan?.message !== undefined) {
+      yield* emitEvent({
+        type: "message.updated",
+        threadId: parentThreadId,
+        ...(plan.message.runId === null ? {} : { runId: plan.message.runId }),
+        ...(plan.message.nodeId === null ? {} : { nodeId: plan.message.nodeId }),
+        providerInstanceId: ownerAfter?.providerInstanceId ?? planRecords.thread.providerInstanceId,
+        occurredAt: now,
+        payload: plan.message,
+      });
+    }
+    if (reopened.status !== task.status) {
+      const parent = yield* projectionStore
+        .getThreadRecords(parentThreadId, ["nodes", "turnItems"], {
+          nodeIds: [task.id],
+          turnItemNodeIds: [task.id],
+          turnItemTypes: ["subagent"],
+        })
+        .pipe(mapDispatchError(command));
+      const node = parent.nodes.find((row) => row.id === task.id);
+      const item = parent.turnItems.find(
+        (row) => row.type === "subagent" && row.subagentId === task.id,
+      );
+      if (node !== undefined) {
+        yield* emitEvent({
+          ...scope,
+          type: "node.updated",
+          payload: { ...node, status: reopened.status, completedAt: null },
+        });
+      }
+      if (item?.type === "subagent") {
+        yield* emitEvent({
+          ...scope,
+          type: "turn-item.updated",
+          payload: {
+            ...item,
+            status: reopened.status,
+            result: null,
+            completedAt: null,
+            updatedAt: now,
+          },
+        });
+      }
+    }
+    return ownerAfter?.id;
+  });
+
+  /**
+   * What a task's child still does for it after a Stop: a run of the task's waiting or under way,
+   * or the child's own tasks its latest run awaits. With none, the task's result is final.
+   */
+  const stoppedTaskResume = Effect.fnUntraced(function* (
+    command: OrchestrationV2ServerCommand,
+    task: OrchestrationV2Subagent,
+  ) {
+    if (task.childThreadId === null) return { type: "redeliver" } as const;
+    const child = yield* projectionStore
+      .getThreadRecords(task.childThreadId, ["runs", "subagents"])
+      .pipe(mapDispatchError(command));
+    const forkedNodeId =
+      child.thread.forkedFrom?.type === "node" ? child.thread.forkedFrom.nodeId : undefined;
+    const owns = (run: OrchestrationV2Run) => (run.delegatedTaskId ?? forkedNodeId) === task.id;
+    const pending = child.runs.findLast(
+      (run) => owns(run) && (run.status === "queued" || isActiveRun(run)),
+    );
+    if (pending !== undefined)
+      return { type: "live", status: liveDelegatedTaskStatus(pending) } as const;
+    const latest = latestExecutedRun(child.runs);
+    if (latest !== null && owns(latest) && child.subagents.some(subagentHoldsCompletion))
+      return { type: "live", status: "running" } as const;
+    return { type: "redeliver" } as const;
+  });
+
+  const dispatchDelegatedTaskResume = Effect.fn("orchestrationV2.dispatch.delegatedTaskResume")(
+    function* (
+      command: Extract<OrchestrationV2ServerCommand, { readonly type: "delegated_task.resume" }>,
+      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    ) {
+      const {
+        subagents: [task],
+      } = yield* projectionStore
+        .getThreadRecords(command.parentThreadId, ["subagents"], { subagentIds: [command.taskId] })
+        .pipe(mapDispatchError(command));
+      if (
+        task === undefined ||
+        task.origin !== "app_owned" ||
+        delegatedTaskLifecycle(task) !== "stopped"
+      )
+        return undefined;
+      return yield* reopenStoppedDelegatedTask({
+        command,
+        events,
+        parentThreadId: command.parentThreadId,
+        task,
+        resume: yield* stoppedTaskResume(command, task),
+        now: yield* DateTime.now,
+      });
+    },
+  );
 
   // After blocking waits time out, enable later completions to wake the parent.
   // Hold the parent dispatch lock shared with finalization to serialize full-row writes.
@@ -17256,6 +17496,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.stop":
         cancelUnsettledEffects = yield* dispatchThreadStop(command, events, effects);
         break;
+      case "thread.resume": {
+        const thread = yield* projectionStore
+          .getThread(command.threadId)
+          .pipe(mapDispatchError(command));
+        if (thread.archivedAt !== null || thread.deletedAt !== null) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `Thread ${command.threadId} is not active.`,
+          });
+        }
+        // Resume walks threads beyond this one, so it runs after the command, as Stop's walk does.
+        yield* Ref.update(effects, (existing) => [...existing, threadResumeEffect(command)]);
+        break;
+      }
+      case "delegated_task.resume":
+        updateDelegatedCompletionOnlyRunId = yield* dispatchDelegatedTaskResume(command, events);
+        break;
       case "queued-message.promote-to-steer":
         cancelUnsettledEffects = yield* dispatchQueuedMessagePromoteToSteer(
           command,
@@ -17646,6 +17904,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "thread.pull-request-watch.checks-reopen" ||
           command.type === "thread.interrupt.unresponsive" ||
           command.type === "thread.stop" ||
+          // Resume's work is its walk; a repeat, or one for a task resumed already, is not an error.
+          command.type === "thread.resume" ||
+          command.type === "delegated_task.resume" ||
           command.type === "subagent.stop" ||
           // Closing a share again, or after it ended, is not an error.
           command.type === "thread.guest-share.close" ||
@@ -17842,6 +18103,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       command.type === "delegated_task.wake-policy" ||
       command.type === "delegated_task.remote.complete" ||
+      command.type === "delegated_task.resume" ||
       isUnobservedAcknowledgement(command)
     ) {
       yield* mapDispatchError(command)(offerDelegatedCompletionDeliveries(command.parentThreadId));

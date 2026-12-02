@@ -44,6 +44,7 @@ import {
   markThreadUnread,
   mergeThreadBack,
   promoteQueuedRun,
+  resumeStoppedThread,
   resumeThreadQueue,
   retryWorkspacePreparation,
   linkThreadPullRequest,
@@ -511,6 +512,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     resumeThreadQueue: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:resume-queue",
       execute: resumeThreadQueue,
+      scheduler,
+      concurrency,
+    }),
+    resumeStoppedThread: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:resume-stopped",
+      execute: resumeStoppedThread,
       scheduler,
       concurrency,
     }),

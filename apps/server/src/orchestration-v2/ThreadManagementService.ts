@@ -75,6 +75,9 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
 import { projectTurnItemForDetail } from "./WireProjection.ts";
 import { cancelledBeforeStart } from "./RestartBackgroundNote.ts";
+import { delegatedTaskLifecycle } from "@t3tools/shared/orchestrationV2DelegatedTaskLifecycle";
+import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
+import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -141,6 +144,7 @@ function existingThreadIdsForCommand(
     case "delegated_task.remote.request":
     case "delegated_task.remote.complete":
     case "delegated_task.remote.stop":
+    case "delegated_task.resume":
       return [command.parentThreadId];
     case "thread.created.record":
       return command.parentThreadId === command.targetThreadId
@@ -558,6 +562,18 @@ export interface ThreadManagementServiceShape {
     readonly threadId: ThreadId;
     readonly commandId: CommandId;
     readonly reason?: string | undefined;
+  }) => Effect.Effect<
+    void,
+    Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
+  >;
+  /**
+   * Undoes a Stop on a thread: resumes each delegated task the Stop ended, deepest first, so its
+   * result reaches its parent again, then the thread's own cut-short turn and held queue.
+   */
+  readonly resumeStoppedThread: (input: {
+    readonly threadId: ThreadId;
+    readonly commandId: CommandId;
+    readonly modelSelection?: ModelSelection | undefined;
   }) => Effect.Effect<
     void,
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
@@ -1999,6 +2015,133 @@ const make = Effect.gen(function* () {
     if (failures[0] !== undefined) return yield* failures[0];
   });
 
+  // A run a Stop cut short continues as Resume does from a client: natively, or by resending the
+  // message the provider never received. A provider that can do neither is left for its user.
+  const continueStoppedThread = Effect.fn("ThreadManagementService.continueStoppedThread")(
+    function* (input: {
+      readonly threadId: ThreadId;
+      readonly commandId: CommandId;
+      readonly modelSelection?: ModelSelection | undefined;
+    }) {
+      const records = yield* orchestrator.getThreadRecords(input.threadId, [
+        "runs",
+        "attempts",
+        "providerTurns",
+        "providerThreads",
+        "providerSessions",
+        "runtimeRequests",
+      ]);
+      if (records.thread.archivedAt !== null || records.thread.deletedAt !== null) return;
+      const latest = latestExecutedRun(records.runs);
+      const sessionId = records.providerThreads.find(
+        (providerThread) => providerThread.id === latest?.providerThreadId,
+      )?.providerSessionId;
+      const session =
+        sessionId == null
+          ? records.providerSessions.findLast(
+              (candidate) => candidate.providerInstanceId === latest?.providerInstanceId,
+            )
+          : records.providerSessions.find((candidate) => candidate.id === sessionId);
+      if (
+        latest?.status === "interrupted" &&
+        !records.runtimeRequests.some((request) => request.status === "pending") &&
+        (session?.capabilities.turns.supportsNativeResume !== false ||
+          unsentManualContinuationSource({ manualContinuationOfRunId: latest.id }, records) !==
+            undefined)
+      ) {
+        yield* dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${input.commandId}:continue:${input.threadId}`),
+          threadId: input.threadId,
+          messageId: MessageId.make(`message:${input.commandId}:continue:${input.threadId}`),
+          text: "",
+          attachments: [],
+          manualContinuationOfRunId: latest.id,
+          ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "server",
+        }).pipe(
+          // The task is reopened below whether or not its child continues.
+          Effect.catch((error) =>
+            Effect.logWarning("Resume could not continue a stopped thread", {
+              threadId: input.threadId,
+              error,
+            }),
+          ),
+        );
+      }
+      if (records.runs.some((run) => run.status === "queued" && run.queueHeld === true)) {
+        yield* dispatch({
+          type: "queue.resume",
+          commandId: CommandId.make(`${input.commandId}:queue:${input.threadId}`),
+          threadId: input.threadId,
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Resume could not release a stopped thread's queue", {
+              threadId: input.threadId,
+              error,
+            }),
+          ),
+        );
+      }
+    },
+  );
+
+  const resumeStoppedThread: ThreadManagementServiceShape["resumeStoppedThread"] = Effect.fn(
+    "ThreadManagementService.resumeStoppedThread",
+  )(function* (input) {
+    const failures: Array<
+      Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
+    > = [];
+    const visited = new Set<ThreadId>([input.threadId]);
+    const resumeTasks: (
+      threadId: ThreadId,
+    ) => Effect.Effect<
+      void,
+      Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
+    > = Effect.fn("ThreadManagementService.resumeStoppedTasks")(function* (threadId: ThreadId) {
+      const { subagents } = yield* orchestrator.getThreadRecords(threadId, ["subagents"]);
+      for (const task of subagents) {
+        if (task.origin !== "app_owned" || delegatedTaskLifecycle(task) !== "stopped") continue;
+        const childThreadId = task.childThreadId;
+        if (childThreadId !== null && !visited.has(childThreadId)) {
+          visited.add(childThreadId);
+          // Deepest first, so a child's turn starts with its own tasks owed to it again.
+          yield* resumeTasks(childThreadId).pipe(
+            Effect.andThen(
+              continueStoppedThread({ threadId: childThreadId, commandId: input.commandId }),
+            ),
+            Effect.catch((error) =>
+              Effect.logWarning("Resume could not resume a stopped delegated task's thread", {
+                threadId: childThreadId,
+                error,
+              }).pipe(Effect.andThen(Effect.sync(() => failures.push(error)))),
+            ),
+          );
+        }
+        // A child that continued its cut-short run reopened the task already.
+        yield* dispatch({
+          type: "delegated_task.resume",
+          commandId: CommandId.make(`${input.commandId}:resume:${task.id}`),
+          parentThreadId: threadId,
+          taskId: task.id,
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Resume could not reopen a stopped delegated task", {
+              parentThreadId: threadId,
+              taskId: task.id,
+              error,
+            }).pipe(Effect.andThen(Effect.sync(() => failures.push(error)))),
+          ),
+        );
+      }
+    });
+    yield* resumeTasks(input.threadId);
+    yield* continueStoppedThread(input);
+    if (failures[0] !== undefined) return yield* failures[0];
+  });
+
   return ThreadManagementService.of({
     ensureLegacyTranscript,
     searchThreadStream: (input) =>
@@ -2099,6 +2242,7 @@ const make = Effect.gen(function* () {
     settleThread,
     interruptThread,
     stopDelegatedTasks,
+    resumeStoppedThread,
     stopWorkflow,
     forceStopThread,
     awaitBackgroundTasks,

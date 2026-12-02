@@ -515,6 +515,10 @@
       "types": "./src/orchestrationV2ManualContinuation.ts",
       "import": "./src/orchestrationV2ManualContinuation.ts"
     },
+    "./orchestrationV2DelegatedTaskLifecycle": {
+      "types": "./src/orchestrationV2DelegatedTaskLifecycle.ts",
+      "import": "./src/orchestrationV2DelegatedTaskLifecycle.ts"
+    },
     "./hostClassification": {
       "types": "./src/hostClassification.ts",
       "import": "./src/hostClassification.ts"

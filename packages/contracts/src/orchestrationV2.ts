@@ -1141,6 +1141,11 @@ export const OrchestrationV2Subagent = Schema.Struct({
   completionDelivery: Schema.optional(OrchestrationV2DelegatedCompletionTaskDelivery),
   // The run whose unfinished task was cancelled, committed with its Stop.
   cancelledRunId: Schema.optional(RunId),
+  /**
+   * The Stop on the parent that ended this task, or disposed its result, before the result reached
+   * the parent. Resume reopens the task once and clears it; a cancel finishes the task instead.
+   */
+  stoppedBy: Schema.optional(CommandId),
   status: Schema.Literals([
     "idle",
     "pending",
@@ -3541,6 +3546,17 @@ export const OrchestrationV2Command = Schema.Union([
      */
     stopDelegatedTasks: Schema.optional(Schema.Boolean),
   }),
+  /**
+   * Undoes a Stop on this thread: resumes each delegated task the Stop ended, deepest first, so its
+   * result reaches its parent again, then this thread's interrupted turn and held queue.
+   */
+  Schema.Struct({
+    type: Schema.Literal("thread.resume"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    /** The model this thread's own continuation runs on; its saved one when absent. */
+    modelSelection: Schema.optional(ModelSelection),
+  }),
   Schema.Struct({
     type: Schema.Literal("thread.create"),
     ...OrchestrationV2CreationFields,
@@ -4266,6 +4282,17 @@ const OrchestrationV2InternalCommand = Schema.Union([
    */
   Schema.Struct({
     type: Schema.Literal("delegated_task.remote.stop"),
+    commandId: CommandId,
+    parentThreadId: ThreadId,
+    taskId: NodeId,
+  }),
+  /**
+   * Reopens a task a Stop ended whose child is not continuing a cut-short run: it is live again
+   * while its child still has work for it, else its result reaches the parent. A task no Stop
+   * ended is left as it is, so a repeat changes nothing.
+   */
+  Schema.Struct({
+    type: Schema.Literal("delegated_task.resume"),
     commandId: CommandId,
     parentThreadId: ThreadId,
     taskId: NodeId,

@@ -4,8 +4,10 @@ import {
   ContextTransferId,
   EventId,
   MessageId,
+  isOrchestrationV2WorkActive,
   NodeId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -168,6 +170,41 @@ const threadState = (threadId: ThreadId) =>
         .filter((link) => link.watch !== undefined)
         .map((link) => link.number),
     };
+  });
+
+const completeChildRun = (threadId: ThreadId, run: OrchestrationV2Run, answer: string) =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    yield* projections.apply({
+      id: EventId.make(`event:${run.id}:answer`),
+      type: "message.updated",
+      threadId,
+      runId: run.id,
+      occurredAt: now,
+      payload: {
+        id: MessageId.make(`message:${run.id}:answer`),
+        threadId,
+        runId: run.id,
+        nodeId: null,
+        role: "assistant",
+        text: answer,
+        attachments: [],
+        streaming: false,
+        createdBy: "agent",
+        creationSource: "server",
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    yield* projections.apply({
+      id: EventId.make(`event:${run.id}:completed`),
+      type: "run.updated",
+      threadId,
+      runId: run.id,
+      occurredAt: now,
+      payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+    });
   });
 
 it.effect.each([
@@ -2364,11 +2401,10 @@ it.effect.each([
 );
 
 it.effect(
-  "a child the user resumes after the parent's Stop wakes the parent when it finishes",
+  "Resume on a child its parent's Stop ended reopens that task, so the child's result reaches the parent under it",
   () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
       const threads = yield* ThreadManagementService.ThreadManagementService;
       const parentThreadId = ThreadId.make("thread:stop-resume-parent");
       yield* createWatchingThread(parentThreadId, 3);
@@ -2389,6 +2425,7 @@ it.effect(
       assert.equal(interrupted.status, "interrupted");
       const childTask = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!;
       assert.equal(childTask.status, "interrupted");
+      assert.equal(childTask.stoppedBy, stopCommandId);
 
       // The user presses Resume on the stopped child.
       const resumeMessageId = MessageId.make("message:stop-resume-child:resume");
@@ -2407,47 +2444,24 @@ it.effect(
       const resumed = (yield* orchestrator.getThreadProjection(childThreadId)).runs.find(
         (run) => run.userMessageId === resumeMessageId,
       )!;
-      assert.isDefined(resumed.delegatedTaskId);
+      // The continuation carries the task the Stop ended, so no second task stands in for it.
+      const reopened = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents;
+      assert.deepEqual(
+        reopened.map((task) => [task.id, task.stoppedBy, task.result, task.completionDelivery]),
+        [[childTask.id, undefined, null, { state: "pending", observedByRunId: null }]],
+      );
+      assert.isTrue(isOrchestrationV2WorkActive(reopened[0]!.status));
 
-      const now = yield* DateTime.now;
-      yield* projections.apply({
-        id: EventId.make("event:stop-resume-child:answer"),
-        type: "message.updated",
-        threadId: childThreadId,
-        runId: resumed.id,
-        occurredAt: now,
-        payload: {
-          id: MessageId.make("message:stop-resume-child:answer"),
-          threadId: childThreadId,
-          runId: resumed.id,
-          nodeId: null,
-          role: "assistant",
-          text: "CHILD_DONE",
-          attachments: [],
-          streaming: false,
-          createdBy: "agent",
-          creationSource: "server",
-          createdAt: now,
-          updatedAt: now,
-        },
-      });
-      yield* projections.apply({
-        id: EventId.make("event:stop-resume-child:completed"),
-        type: "run.updated",
-        threadId: childThreadId,
-        runId: resumed.id,
-        occurredAt: now,
-        payload: { ...resumed, status: "completed", startedAt: now, completedAt: now },
-      });
+      yield* completeChildRun(childThreadId, resumed, "CHILD_DONE");
       yield* orchestrator.recoverDelegatedTasks;
 
-      const followup = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
-        (task) => task.id === resumed.delegatedTaskId,
+      const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
+        (candidate) => candidate.id === childTask.id,
       );
-      assert.equal(followup?.status, "completed");
-      // The resume came after the Stop, so its result is owed to the parent like any follow-up's.
-      assert.notEqual(followup?.completionDelivery?.state, "disposed");
-      // Reopening the cohort for the follow-up must not drop the Stop note for the interrupted task.
+      assert.equal(task?.status, "completed");
+      assert.include(task?.result ?? "", "CHILD_DONE");
+      assert.notEqual(task?.completionDelivery?.state, "disposed");
+      // Resume settled what the Stop ended, so the parent is not told to start the task again.
       const parentProjection = yield* orchestrator.getThreadProjection(parentThreadId);
       assert.deepEqual(
         pendingStoppedDelegatedTasks({
@@ -2457,8 +2471,164 @@ it.effect(
           attempts: parentProjection.attempts,
           subagents: parentProjection.subagents,
           compactionMessageIds: new Set(),
-        }).map((task) => task.id),
-        [childTask.id],
+        }).map((candidate) => candidate.id),
+        [],
       );
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "Resume on a stopped parent resumes the tasks its Stop ended, deepest first, and only once",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const sql = yield* SqlClient.SqlClient;
+      // An idle parent waiting on its child and grandchild, as the scheduled threads Stop hit were.
+      const parentThreadId = ThreadId.make("thread:undo-stop-parent");
+      yield* createWatchingThread(parentThreadId, 4);
+      yield* send(parentThreadId, "plan", "start_immediately");
+      const childThreadId = yield* delegate(parentThreadId, "undo-stop child");
+      const grandchildThreadId = yield* delegate(childThreadId, "undo-stop grandchild");
+      const now = yield* DateTime.now;
+      const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+      yield* projections.apply({
+        id: EventId.make("event:undo-stop-parent:run-completed"),
+        type: "run.updated",
+        threadId: parentThreadId,
+        runId: parentRun.id,
+        occurredAt: now,
+        payload: { ...parentRun, status: "completed", startedAt: now, completedAt: now },
+      });
+
+      const stopCommandId = CommandId.make("undo-stop:stop");
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: stopCommandId,
+        threadId: parentThreadId,
+      });
+      yield* threads.stopDelegatedTasks({ threadId: parentThreadId, commandId: stopCommandId });
+      yield* orchestrator.recoverDelegatedTasks;
+      assert.deepEqual((yield* threadState(childThreadId)).runs, ["interrupted"]);
+      assert.deepEqual((yield* threadState(grandchildThreadId)).runs, ["interrupted"]);
+      const stoppedTasks = Effect.gen(function* () {
+        const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+        const child = yield* orchestrator.getThreadProjection(childThreadId);
+        return [...parent.subagents, ...child.subagents].map((task) => task.stoppedBy);
+      });
+      assert.deepEqual(yield* stoppedTasks, [
+        stopCommandId,
+        CommandId.make(`${stopCommandId}:stop:${childThreadId}`),
+      ]);
+
+      const resumeCommandId = CommandId.make("undo-stop:resume");
+      yield* orchestrator.dispatch({
+        type: "thread.resume",
+        commandId: resumeCommandId,
+        threadId: parentThreadId,
+      });
+      const effects = yield* sql<{ readonly effect_type: string }>`
+        SELECT effect_type FROM orchestration_v2_effect_outbox WHERE command_id = ${resumeCommandId}
+      `;
+      assert.deepEqual(
+        effects.map((row) => row.effect_type),
+        ["thread.resume"],
+      );
+      yield* threads.resumeStoppedThread({ threadId: parentThreadId, commandId: resumeCommandId });
+
+      // Both stopped threads continue their cut-short runs; the idle parent waits for results.
+      const continued = (threadId: ThreadId) =>
+        Effect.map(orchestrator.getThreadProjection(threadId), (projection) =>
+          projection.runs.map((run) => run.manualContinuationOfRunId !== undefined),
+        );
+      assert.deepEqual(yield* continued(childThreadId), [false, true]);
+      assert.deepEqual(yield* continued(grandchildThreadId), [false, true]);
+      assert.deepEqual((yield* threadState(parentThreadId)).runs, ["completed"]);
+      assert.deepEqual(yield* stoppedTasks, [undefined, undefined]);
+      for (const threadId of [parentThreadId, childThreadId]) {
+        const [task] = (yield* orchestrator.getThreadProjection(threadId)).subagents;
+        assert.isTrue(isOrchestrationV2WorkActive(task!.status));
+        assert.equal(task!.completionDelivery?.state, "pending");
+      }
+      // The grandchild's task was owed to the child again before the child's turn started.
+      const eventStore = yield* EventStore.EventStoreV2;
+      const firstSequence = (threadId: ThreadId) =>
+        eventStore
+          .readByCommandId({ commandId: CommandId.make(`${resumeCommandId}:continue:${threadId}`) })
+          .pipe(
+            Stream.runCollect,
+            Effect.map((events) => Math.min(...Array.from(events, (event) => event.sequence))),
+          );
+      assert.isBelow(yield* firstSequence(grandchildThreadId), yield* firstSequence(childThreadId));
+
+      // A second Resume, or a retry of this one, finds nothing stopped and changes nothing.
+      yield* threads.resumeStoppedThread({ threadId: parentThreadId, commandId: resumeCommandId });
+      yield* threads.resumeStoppedThread({
+        threadId: parentThreadId,
+        commandId: CommandId.make("undo-stop:resume-again"),
+      });
+      assert.deepEqual(yield* continued(childThreadId), [false, true]);
+      assert.deepEqual(yield* continued(grandchildThreadId), [false, true]);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "Resume hands the parent the result of a child that finished after the Stop disposed it",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const parentThreadId = ThreadId.make("thread:undo-stop-finished-parent");
+      yield* createWatchingThread(parentThreadId, 5);
+      yield* send(parentThreadId, "plan", "start_immediately");
+      const childThreadId = yield* delegate(parentThreadId, "finishes after the stop");
+      const now = yield* DateTime.now;
+      const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+      yield* projections.apply({
+        id: EventId.make("event:undo-stop-finished-parent:run-completed"),
+        type: "run.updated",
+        threadId: parentThreadId,
+        runId: parentRun.id,
+        occurredAt: now,
+        payload: { ...parentRun, status: "completed", startedAt: now, completedAt: now },
+      });
+      const stopCommandId = CommandId.make("undo-stop-finished:stop");
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: stopCommandId,
+        threadId: parentThreadId,
+      });
+      // The child ends its turn before the Stop reaches it.
+      const childRun = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+      yield* completeChildRun(childThreadId, childRun, "CHILD_DONE");
+      yield* orchestrator.recoverDelegatedTasks;
+      const [finished] = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents;
+      assert.equal(finished!.status, "completed");
+      assert.equal(finished!.completionDelivery?.state, "disposed");
+      assert.equal(finished!.stoppedBy, stopCommandId);
+
+      yield* threads.resumeStoppedThread({
+        threadId: parentThreadId,
+        commandId: CommandId.make("undo-stop-finished:resume"),
+      });
+
+      const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+      const [owed] = parent.subagents;
+      assert.equal(owed!.status, "completed");
+      assert.include(owed!.result ?? "", "CHILD_DONE");
+      assert.isUndefined(owed!.stoppedBy);
+      // The parent's run holds a wake for the result, which the continuation worker sends.
+      assert.equal(owed!.completionDelivery?.state, "claimed");
+      assert.deepEqual(
+        parent.runs.map((run) => [
+          run.delegatedCompletion?.disposition,
+          run.delegatedCompletion?.delivery?.taskIds,
+        ]),
+        [["open", [owed!.id]]],
+      );
+      // The child had nothing left to do, so it was not started again.
+      assert.deepEqual((yield* threadState(childThreadId)).runs, ["completed"]);
     }).pipe(Effect.provide(layerTest)),
 );
