@@ -59,8 +59,7 @@ async function read(start: number, end: number, as = encoding) {
   try {
     return new TextDecoder(as, { fatal: true, ignoreBOM: start > 0 }).decode(bytes);
   } catch {
-    // Neither UTF-8 nor GB18030 (a Windows-1252 export, say): say what the small preview says.
-    throw new Error("This file is not UTF-8 text. Open it in another app to view its contents.");
+    throw new PreviewError({ code: "text-not-utf8" });
   }
 }
 async function page(index: number) {
