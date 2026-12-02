@@ -448,7 +448,11 @@ function SidebarRowLayoutEditor({
         : draggedId === "title" && drag.target === null
           ? gt("The title always shows")
           : label(draggedId);
-  const liftedFromCard = drag !== null && findSidebarRowToken(layout, drag.key)?.line !== "hidden";
+  // A placed item lifts as the card draws it; a shelf chip or a spacer, which has no face, as a chip.
+  const showsFace =
+    drag !== null &&
+    draggedId !== "spacer" &&
+    findSidebarRowToken(layout, drag.key)?.line !== "hidden";
 
   return (
     <DndContext
@@ -513,20 +517,23 @@ function SidebarRowLayoutEditor({
                 placeGhost(node, pointerRef.current, geometryRef.current, drag.target);
               }}
               aria-hidden
-              className="pointer-events-none fixed top-0 left-0 z-[140] flex flex-col items-start gap-1"
+              className="pointer-events-none fixed top-0 left-0 z-[140] flex items-center gap-1.5"
             >
-              {liftedFromCard && draggedId !== "spacer" ? (
+              {showsFace ? (
                 <LiftedFace cardRef={cardRef} itemKey={drag.key} width={width} />
               ) : (
                 <ItemChip id={draggedId} className="surface-floating" />
               )}
-              <Text
-                variant="caption"
-                tone="muted"
-                render={<span className="rounded-item surface-floating px-1.5" />}
-              >
-                {ghostCaption}
-              </Text>
+              {/* A chip already carries the name; the caption then only says what a release does. */}
+              {showsFace || ghostCaption !== label(draggedId) ? (
+                <Text
+                  variant="caption"
+                  tone="muted"
+                  render={<span className="rounded-item surface-floating px-1.5" />}
+                >
+                  {ghostCaption}
+                </Text>
+              ) : null}
             </div>,
             document.body,
           )
@@ -1078,7 +1085,7 @@ function Shelf(props: {
         </Text>
       </div>
       {timeHidden ? (
-        <Text variant="caption" tone="muted">
+        <Text variant="caption" tone="muted" render={<p className="ps-1" />}>
           <T>Status stays at the end of the top line while time is hidden.</T>
         </Text>
       ) : null}
