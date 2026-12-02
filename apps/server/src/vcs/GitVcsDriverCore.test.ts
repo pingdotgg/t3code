@@ -73,6 +73,7 @@ const makeNonRepositoryHandle = () =>
   ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
     exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(128)),
+    exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(128) }),
     isRunning: Effect.succeed(false),
     kill: () => Effect.void,
     unref: Effect.succeed(Effect.void),
@@ -88,6 +89,7 @@ const makeSuccessfulHandle = (stdout: string) =>
   ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(1),
     exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+    exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
     isRunning: Effect.succeed(false),
     kill: () => Effect.void,
     unref: Effect.succeed(Effect.void),
@@ -103,6 +105,7 @@ const makeFailedHandle = (stderr: string) =>
   ChildProcessSpawner.makeHandle({
     ...makeNonRepositoryHandle(),
     exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
+    exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(1) }),
     stderr: Stream.encodeText(Stream.make(stderr)),
   });
 
@@ -2473,7 +2476,7 @@ it.effect("invalidates a ref snapshot when a mutation fails after changing Git",
   ),
 );
 
-it.effect("lists external worktree paths even within the ref snapshot refresh window", () =>
+it.effect("lists external worktrees and branches even within the ref snapshot refresh window", () =>
   Effect.gen(function* () {
     const cwd = yield* makeTmpDir();
     const path = yield* Path.Path;
@@ -2499,7 +2502,66 @@ it.effect("lists external worktree paths even within the ref snapshot refresh wi
       worktree,
     );
     assert.equal((yield* driver.listRefs(newBranchQuery)).refs[0]?.worktreePath, worktree);
+
+    yield* git(cwd, ["branch", "made-outside"]);
+    const madeOutside = yield* driver.listRefs({ cwd, refresh: true, query: "made-outside" });
+    assert.deepStrictEqual(
+      madeOutside.refs.map((ref) => [ref.name, ref.worktreePath]),
+      [["made-outside", null]],
+    );
   }).pipe(Effect.provide(layerTest), Effect.scoped),
+);
+
+it.effect(
+  "a changed or unreadable ref snapshot refreshes the ref list within its refresh window",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        let failShowRef = false;
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make((command) =>
+              failShowRef &&
+              ChildProcess.isStandardCommand(command) &&
+              command.args.includes("show-ref")
+                ? Effect.succeed(makeNonRepositoryHandle())
+                : delegate.spawn(command),
+            ),
+          ),
+        );
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd).pipe(
+          Effect.provideService(GitVcsDriver.GitVcsDriver, driver),
+        );
+        // Outside the driver, like a terminal, so its own mutation invalidation does not run.
+        const runGit = (args: ReadonlyArray<string>) =>
+          Effect.sync(() => NodeChildProcess.execFileSync("git", args, { cwd }));
+        const hasBranch = (name: string) =>
+          driver
+            .listRefs({ cwd, refresh: true })
+            .pipe(Effect.map((list) => list.refs.some((ref) => ref.name === name)));
+        yield* runGit(["branch", "old-feature"]);
+        assert.isNotNull(yield* driver.readRefSnapshot(cwd));
+        assert.isTrue(yield* hasBranch("old-feature"));
+
+        yield* runGit(["branch", "-d", "old-feature"]);
+        yield* driver.readRefSnapshot(cwd);
+        assert.isFalse(yield* hasBranch("old-feature"));
+
+        yield* runGit(["branch", "new-feature"]);
+        failShowRef = true;
+        assert.isNull(yield* driver.readRefSnapshot(cwd));
+        assert.isTrue(yield* hasBranch("new-feature"));
+      }),
+    ).pipe(
+      Effect.provide(
+        layerServerConfig.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
 );
 
 it.effect("marks the current branch when worktree metadata is unavailable", () =>
@@ -2599,6 +2661,10 @@ it.effect("reads worktrees from git that rejects worktree list -z", () =>
             return ChildProcessSpawner.makeHandle({
               pid: ChildProcessSpawner.ProcessId(1),
               exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(129)),
+              exitStatus: Effect.succeed({
+                _tag: "Exited",
+                code: ChildProcessSpawner.ExitCode(129),
+              }),
               isRunning: Effect.succeed(false),
               kill: () => Effect.void,
               unref: Effect.succeed(Effect.void),
@@ -2810,6 +2876,7 @@ it.effect.each([
         return ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(1),
           exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(128)),
+          exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(128) }),
           isRunning: Effect.succeed(false),
           kill: () => Effect.void,
           unref: Effect.succeed(Effect.void),
@@ -3021,7 +3088,13 @@ it.effect("cancels a slow submodule checkout without reporting best-effort succe
           () => Deferred.succeed(updateStopped, undefined),
         );
       }
-      return Effect.succeed(makeSuccessfulHandle(""));
+      return Effect.succeed(
+        makeSuccessfulHandle(
+          ChildProcess.isStandardCommand(command) && command.args[0] === "ls-tree"
+            ? "100644 blob 0000000000000000000000000000000000000000\t.gitmodules\0"
+            : "",
+        ),
+      );
     });
     const driver = yield* makeGitVcsDriverCore().pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -6440,9 +6513,14 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* writeTextFile(updater, "remote.txt", "remote\n");
         yield* git(updater, ["add", "remote.txt"]);
         yield* git(updater, ["commit", "-m", "remote commit"]);
-        yield* git(updater, ["push", "origin", initialBranch]);
+        yield* git(updater, ["push", "origin", initialBranch, `${initialBranch}:review-target`]);
 
         const driver = yield* GitVcsDriver.GitVcsDriver;
+        const remoteRefNames = Effect.map(
+          driver.listRefs({ cwd, refKind: "remote", query: "review-target" }),
+          ({ refs }) => refs.map((ref) => ref.name),
+        );
+        assert.deepEqual(yield* remoteRefNames, []);
         yield* git(cwd, [
           "symbolic-ref",
           "refs/remotes/origin/HEAD",
@@ -6460,10 +6538,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
         assert.equal(cachedStatus.behindCount, 0);
         assert.equal(refreshedStatus.behindCount, 1);
+        assert.deepEqual(yield* remoteRefNames, ["origin/review-target"]);
         const fresh = yield* driver.readStatusPoll(linked, "feature", false);
         if (fresh === null) return assert.fail("Expected poll inputs after the fetch");
         assert.notEqual(fresh.inputStamp, observed.inputStamp);
         assert.equal(yield* observed.inputStampAfterLookup, fresh.inputStamp);
+        assert.notEqual(fresh.refsGeneration, observed.refsGeneration);
       }),
     );
 
@@ -8580,6 +8660,62 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.include(results[0]!.detail, "GitVcsDriver.createWorktree.updateSubmodules");
         // A submodule that did clone must not be left as a bare gitdir that reads as modified.
         assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
+        // Resuming is best effort too: an unreachable submodule must not fail every later turn.
+        yield* driver.updateWorktreeSubmodules(worktreePath);
+      }).pipe(withGitFileProtocol),
+    );
+
+    it.effect("resumes submodule clones that stopped before checkout, keeping edits", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const pathService = yield* Path.Path;
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const inner = yield* makeTmpDir("git-submodule-inner-");
+        yield* initRepoWithCommit(inner);
+        for (const name of ["lib[1]", "lib1"]) {
+          const repo = yield* makeTmpDir("git-submodule-");
+          yield* initRepoWithCommit(repo);
+          if (name === "lib1") {
+            yield* git(repo, ["submodule", "add", NodeURL.pathToFileURL(inner).href, "inner"]);
+            yield* git(repo, ["commit", "-m", "add nested submodule"]);
+          }
+          yield* git(cwd, ["submodule", "add", NodeURL.pathToFileURL(repo).href, name]);
+        }
+        // A declared path that is no gitlink, here the repository itself, must not be recursed into.
+        yield* git(cwd, ["config", "-f", ".gitmodules", "submodule.self.path", "."]);
+        yield* git(cwd, ["config", "-f", ".gitmodules", "submodule.self.url", "./"]);
+        yield* git(cwd, ["add", ".gitmodules"]);
+        yield* git(cwd, ["commit", "-m", "add submodules"]);
+        const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "resume");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* driver.createWorktree({
+          cwd,
+          path: worktreePath,
+          refName: initialBranch,
+          newRefName: "feature/resume-submodules",
+        });
+        // What a clone stopped before checkout leaves: HEAD at the gitlink, no index, no files.
+        const stopBeforeCheckout = (submoduleDir: string) =>
+          Effect.gen(function* () {
+            const index = yield* git(submoduleDir, ["rev-parse", "--git-path", "index"]);
+            yield* fileSystem.remove(pathService.resolve(submoduleDir, index));
+            yield* fileSystem.remove(pathService.join(submoduleDir, "README.md"));
+          });
+        const stopped = pathService.join(worktreePath, "lib[1]");
+        const nested = pathService.join(worktreePath, "lib1", "inner");
+        yield* stopBeforeCheckout(stopped);
+        yield* stopBeforeCheckout(nested);
+        // A configured merge would leave the existing clone as it is.
+        yield* git(worktreePath, ["config", "submodule.lib[1].update", "merge"]);
+        const edit = pathService.join(worktreePath, "lib1", "README.md");
+        yield* fileSystem.writeFileString(edit, "local edit\n");
+
+        yield* driver.updateWorktreeSubmodules(worktreePath);
+
+        assert.equal(yield* fileSystem.exists(pathService.join(stopped, "README.md")), true);
+        assert.equal(yield* fileSystem.exists(pathService.join(nested, "README.md")), true);
+        assert.equal(yield* fileSystem.readFileString(edit), "local edit\n");
       }).pipe(withGitFileProtocol),
     );
 

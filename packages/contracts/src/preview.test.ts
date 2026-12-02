@@ -6,6 +6,7 @@ import { truncatePreviewTitle } from "./preview.ts";
 import {
   PreviewAutomationHost,
   PreviewAutomationInvalidSelectorError,
+  PreviewAutomationPressInput,
   PreviewAutomationStatus,
   PreviewAutomationUploadInput,
 } from "./previewAutomation.ts";
@@ -13,6 +14,7 @@ import { ProviderInstanceId } from "./providerInstance.ts";
 
 const decodeAutomationHost = Schema.decodeUnknownSync(PreviewAutomationHost);
 const decodeAutomationStatus = Schema.decodeUnknownSync(PreviewAutomationStatus);
+const decodePressInput = Schema.decodeUnknownSync(PreviewAutomationPressInput);
 const decodeUploadInput = Schema.decodeUnknownSync(PreviewAutomationUploadInput);
 
 describe("PreviewAutomationHost", () => {
@@ -58,6 +60,20 @@ describe("PreviewAutomationUploadInput", () => {
       "/tmp/t3-upload/report.txt ",
     ]);
     expect(() => decodeUploadInput({ paths: [""] })).toThrow();
+  });
+});
+
+describe("PreviewAutomationPressInput", () => {
+  it("accepts the single-space key while rejecting empty and padded keys", () => {
+    expect(decodePressInput({ key: " " })).toEqual({ key: " " });
+    expect(decodePressInput({ key: " ", modifiers: ["Shift"] })).toEqual({
+      key: " ",
+      modifiers: ["Shift"],
+    });
+    expect(decodePressInput({ key: "Enter" })).toEqual({ key: "Enter" });
+    for (const key of ["", "  ", "\t", " Enter ", " a", "a "]) {
+      expect(() => decodePressInput({ key })).toThrow();
+    }
   });
 });
 
