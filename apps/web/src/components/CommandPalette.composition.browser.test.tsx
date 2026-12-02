@@ -32,6 +32,7 @@ const scopes = vi.hoisted(() => ({
   denied: undefined as string | undefined,
   sourceControl: undefined as unknown,
   isBrowsePending: false,
+  isThreadSearchPending: false,
   lookupRepository: vi.fn(),
   hasRemote: false,
   browse: vi.fn().mockResolvedValue({ _tag: "Success", value: { entries: [] } }),
@@ -45,7 +46,8 @@ const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = 
   scopes.denied = deniedScope;
   scopes.sourceControl = sourceControl;
   scopes.hasRemote = false;
-  scopes.browse.mockClear();
+  scopes.browse.mockReset().mockResolvedValue({ _tag: "Success", value: { entries: [] } });
+  scopes.isThreadSearchPending = false;
   scopes.moveWorkspace.mockClear();
   scopes.createNewProject.mockReset().mockResolvedValue(createdProject);
   scopes.openDraft.mockReset().mockResolvedValue(undefined);
@@ -172,7 +174,7 @@ vi.mock("../state/queries", async (original) => ({
   useThreadSearch: (_environmentIds: unknown, query: string) => ({
     matches: [],
     query,
-    isPending: false,
+    isPending: scopes.isThreadSearchPending,
   }),
 }));
 vi.mock("../state/session", async (original) => ({
@@ -618,4 +620,68 @@ it("looks up a corrected repository name after the pending reply for the old one
   expect(scopes.lookupRepository).toHaveBeenLastCalledWith(
     expect.objectContaining({ input: { provider: "github", repository: "example/corrected" } }),
   );
+});
+
+function holdBrowse(partialPath: string) {
+  let finish = () => {};
+  const fallback = scopes.browse.getMockImplementation();
+  scopes.browse.mockImplementation((target: { input: { partialPath: string } }) =>
+    target.input.partialPath === partialPath
+      ? new Promise((resolve) => {
+          finish = () => resolve({ _tag: "Success", value: { entries: [] } });
+        })
+      : fallback?.(target),
+  );
+  return () => finish();
+}
+
+it("shows Local folder opening and drops the open after the palette closes", async () => {
+  setup();
+  const finishBrowse = holdBrowse("/workspace/");
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  const localFolder = page.getByRole("option", { name: /Local folder/ });
+  await localFolder.click();
+
+  await expect.element(localFolder).toHaveAttribute("aria-busy", "true");
+  await expect.element(localFolder.getByRole("status", { name: "Loading" })).toBeVisible();
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByRole("combobox")).not.toBeInTheDocument();
+  await act(() => finishBrowse());
+  await expect.element(page.getByRole("combobox")).not.toBeInTheDocument();
+
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await expect.element(page.getByRole("combobox")).toHaveValue("");
+  await expect.element(localFolder).not.toHaveAttribute("aria-busy");
+});
+
+it("shows a child folder opening until its listing arrives", async () => {
+  setup();
+  scopes.hasRemote = true;
+  const finishBrowse = holdBrowse("/remote/app/");
+  const thread = scopeThreadRef(EnvironmentId.make("remote"), ThreadId.make("thread-to-repair"));
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openThreadWorkspaceDialog(thread, "project-directory"));
+  const input = page.getByRole("combobox");
+  await expect.element(input).toHaveValue("/remote/");
+  const app = page.getByRole("option", { name: /^app/ });
+  await app.click();
+
+  await expect.element(app).toHaveAttribute("aria-busy", "true");
+  await expect.element(input).toHaveValue("/remote/");
+
+  await act(() => finishBrowse());
+  await expect.element(input).toHaveValue("/remote/app/");
+  await expect.element(page.getByRole("status", { name: "Loading" })).not.toBeInTheDocument();
+});
+
+it("shows one thread search status when no rows are listed", async () => {
+  setup();
+  scopes.isThreadSearchPending = true;
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ query: "zzzzqx" }));
+
+  await expect.element(page.getByText("Searching thread messages…")).toBeVisible();
+  await expect.element(page.getByText("Searching messages…")).not.toBeInTheDocument();
 });

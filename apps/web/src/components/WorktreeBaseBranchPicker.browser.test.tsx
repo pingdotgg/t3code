@@ -2,7 +2,10 @@ import { EnvironmentId, type VcsRef } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-const mocks = vi.hoisted(() => ({ resolvedQueries: new Set<string>() }));
+const mocks = vi.hoisted(() => ({
+  resolvedQueries: new Set<string>(),
+  fetchingNextPage: false,
+}));
 
 const REFS: VcsRef[] = ["develop", "main", "origin/main", "origin/feature/main-nav"].map(
   (name) => ({ name, current: false, isDefault: false, worktreePath: null }),
@@ -25,14 +28,14 @@ vi.mock(import("../state/queries"), async (original) => ({
               refs,
               isRepo: true,
               hasPrimaryRemote: true,
-              nextCursor: null,
-              totalCount: refs.length,
+              nextCursor: mocks.fetchingNextPage ? 1 : null,
+              totalCount: mocks.fetchingNextPage ? refs.length + 50 : refs.length,
             },
       refs,
       error: null,
       isPending: !resolved,
       isLoadingFirstPage: !resolved,
-      isFetchingNextPage: false,
+      isFetchingNextPage: mocks.fetchingNextPage,
       refresh: () => {},
       loadNext: () => {},
     };
@@ -45,6 +48,20 @@ import { WorktreeBaseBranchPicker } from "./WorktreeBaseBranchPicker";
 
 function setup() {
   mocks.resolvedQueries = new Set([""]);
+  mocks.fetchingNextPage = false;
+}
+
+function renderPicker() {
+  return render(
+    <WorktreeBaseBranchPicker
+      environmentId={EnvironmentId.make("primary")}
+      cwd="/repo"
+      value=""
+      onValueChange={() => {}}
+      startFromOrigin={false}
+      onStartFromOriginChange={() => {}}
+    />,
+  );
 }
 
 describe("WorktreeBaseBranchPicker", () => {
@@ -111,6 +128,50 @@ describe("WorktreeBaseBranchPicker", () => {
       .toHaveAttribute("data-highlighted");
     await userEvent.keyboard("{Enter}");
     expect(onValueChange).toHaveBeenCalledExactlyOnceWith("main");
+  });
+
+  it("shows loading in the empty slot, not as an extra row, until the first page arrives", async () => {
+    setup();
+    mocks.resolvedQueries = new Set();
+    await using screen = await renderPicker();
+    await userEvent.click(screen.getByRole("combobox"));
+
+    await expect.element(page.getByText("Loading refs...")).toBeVisible();
+    await expect.element(page.getByRole("status", { name: "Loading" })).toBeVisible();
+    await expect.element(page.getByText("No refs found.")).not.toBeInTheDocument();
+  });
+
+  it("keeps an empty result distinct from loading", async () => {
+    setup();
+    await using screen = await renderPicker();
+    await userEvent.click(screen.getByRole("combobox"));
+    await userEvent.type(page.getByPlaceholder("Search refs..."), "zzz");
+    mocks.resolvedQueries.add("zzz");
+    await screen.rerender(
+      <WorktreeBaseBranchPicker
+        environmentId={EnvironmentId.make("primary")}
+        cwd="/repo"
+        value=""
+        onValueChange={() => {}}
+        startFromOrigin={false}
+        onStartFromOriginChange={() => {}}
+      />,
+    );
+
+    await expect.element(page.getByText("No refs found.")).toBeVisible();
+    await expect.element(page.getByRole("status", { name: "Loading" })).not.toBeInTheDocument();
+  });
+
+  it("swaps the ref count for loading while the next page loads", async () => {
+    setup();
+    mocks.fetchingNextPage = true;
+    await using screen = await renderPicker();
+    await userEvent.click(screen.getByRole("combobox"));
+
+    await expect.element(page.getByText("Loading more refs...")).toBeVisible();
+    await expect.element(page.getByText(/^Showing /)).not.toBeInTheDocument();
+    await expect.element(page.getByRole("status", { name: "Loading" })).toBeVisible();
+    await expect.element(page.getByRole("option", { name: "develop" })).toBeVisible();
   });
 
   it("stays closed after being disabled while open", async () => {
