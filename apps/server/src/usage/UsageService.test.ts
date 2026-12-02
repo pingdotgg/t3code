@@ -2881,51 +2881,73 @@ describe("UsageService", () => {
       });
       const service = yield* UsageService.make.pipe(
         Effect.provide(
-          layerService({
-            prefix: "usage-service-accounts-test",
-            home,
-            settings: {
-              ...settings,
-              providerInstances: {
-                ...settings.providerInstances,
-                [ProviderInstanceId.make("claude-work")]: {
-                  driver: ProviderDriverKind.make("claudeAgent"),
-                  enabled: false,
-                  environment: [{ name: "CLAUDE_CONFIG_DIR", value: claudeHome, sensitive: false }],
-                },
-                [ProviderInstanceId.make("codex-work")]: {
-                  driver: ProviderDriverKind.make("codex"),
-                  config: { shadowHomePath: NodePath.join(home, "work-shadow") },
-                  environment: [{ name: "CODEX_HOME", value: codexHome, sensitive: false }],
-                },
-                [ProviderInstanceId.make("codex-alias")]: {
-                  driver: ProviderDriverKind.make("codex"),
-                  config: { homePath: alias },
-                },
-                [ProviderInstanceId.make("codex-shadow")]: {
-                  driver: ProviderDriverKind.make("codex"),
-                  config: { homePath: codexHome, shadowHomePath: NodePath.join(home, "shadow") },
-                  environment: [
-                    {
-                      name: "CODEX_HOME",
-                      value: NodePath.join(home, "ignored"),
-                      sensitive: false,
-                    },
-                  ],
-                },
-                [ProviderInstanceId.make("grok-work")]: {
-                  driver: ProviderDriverKind.make("grok"),
-                  config: { customModels: "not-a-list" },
-                  environment: [{ name: "GROK_HOME", value: grokHome, sensitive: false }],
+          Layer.merge(
+            layerService({
+              prefix: "usage-service-accounts-test",
+              home,
+              settings: {
+                ...settings,
+                providerInstances: {
+                  ...settings.providerInstances,
+                  [ProviderInstanceId.make("claude-work")]: {
+                    driver: ProviderDriverKind.make("claudeAgent"),
+                    enabled: false,
+                    environment: [
+                      { name: "CLAUDE_CONFIG_DIR", value: claudeHome, sensitive: false },
+                    ],
+                  },
+                  [ProviderInstanceId.make("codex-work")]: {
+                    driver: ProviderDriverKind.make("codex"),
+                    config: { shadowHomePath: NodePath.join(home, "work-shadow") },
+                    environment: [{ name: "CODEX_HOME", value: codexHome, sensitive: false }],
+                  },
+                  [ProviderInstanceId.make("codex-alias")]: {
+                    driver: ProviderDriverKind.make("codex"),
+                    config: { homePath: alias },
+                  },
+                  [ProviderInstanceId.make("codex-shadow")]: {
+                    driver: ProviderDriverKind.make("codex"),
+                    config: { homePath: codexHome, shadowHomePath: NodePath.join(home, "shadow") },
+                    environment: [
+                      {
+                        name: "CODEX_HOME",
+                        value: NodePath.join(home, "ignored"),
+                        sensitive: false,
+                      },
+                    ],
+                  },
+                  [ProviderInstanceId.make("grok-work")]: {
+                    driver: ProviderDriverKind.make("grok"),
+                    config: { customModels: "not-a-list" },
+                    environment: [{ name: "GROK_HOME", value: grokHome, sensitive: false }],
+                  },
                 },
               },
-            },
-          }),
+            }),
+            Layer.mock(ProjectStore.ProjectStoreV2)({
+              listProviderSessionProjects: () =>
+                Effect.succeed([
+                  {
+                    driver: "grok",
+                    nativeId: "grok-account-session",
+                    projectId: ProjectId.make("grok-project"),
+                    title: "Grok project",
+                    workspaceRoot: home,
+                  },
+                ]),
+            }),
+          ),
         ),
       );
       const summary = yield* service.readSummary(WINDOW);
       // claude-work is disabled, so its 7 tokens are neither read nor offered for access.
       assert.strictEqual(totalOutputTokens(summary), 52);
+      assert.deepStrictEqual(
+        summary.projectTotals
+          ?.filter((row) => row.provider === "grok")
+          .map((row) => [row.projectId, row.totals.outputTokens]),
+        [[ProjectId.make("grok-project"), 13]],
+      );
       assert.isFalse(
         summary.sources.some(
           (source) => source.fingerprint.resolvedHomePath === NodePath.join(claudeHome, "projects"),

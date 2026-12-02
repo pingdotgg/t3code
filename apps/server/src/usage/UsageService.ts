@@ -2,6 +2,7 @@ import {
   defaultInstanceIdForDriver,
   type ProjectId,
   providerInstanceConfigEnabledFlag,
+  ProviderDriverKind,
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
   type UsageAccessRequest,
@@ -104,11 +105,14 @@ const scanReaders = BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
 );
 
 // Provider threads key native sessions by driver kind (claudeAgent), not usage provider (claude).
-const driverKindByProvider = new Map(
+const driverKindByProvider = new Map<UsageProviderKind, ProviderDriverKind>(
   BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
     driver.usage === undefined ? [] : [[driver.usage.provider, driver.driverKind] as const],
   ),
 );
+
+// The retired Grok ACP driver still owns its saved transcript sessions.
+driverKindByProvider.set("grok", ProviderDriverKind.make("grok"));
 
 const providerRateModels = new Map(
   BUILT_IN_USAGE_DRIVERS.flatMap(({ usage }) =>
