@@ -1548,7 +1548,7 @@ function TerminalSidebarGroup({
                 if (event.target === event.currentTarget) onActiveTerminalChange(terminalId);
               }}
               className={cn(
-                "group/tab flex h-6 w-full cursor-pointer items-center gap-0.5 rounded-item pl-1.5 text-xs",
+                "group/tab flex h-6 w-full cursor-pointer items-center gap-0.5 rounded-item pr-2 pl-1.5 text-xs",
                 isActive
                   ? "surface-selected text-strong-foreground"
                   : "text-muted-foreground hover:surface-ghost-hover hover:text-foreground",
@@ -1567,7 +1567,7 @@ function TerminalSidebarGroup({
               )}
               <button
                 type="button"
-                className="flex min-w-0 flex-1 cursor-pointer items-center self-stretch pr-2 text-left"
+                className="flex min-w-0 flex-1 cursor-pointer items-center self-stretch text-left"
                 onClick={() => onActiveTerminalChange(terminalId)}
               >
                 <span className="truncate">{terminalLabel}</span>

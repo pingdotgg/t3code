@@ -1155,7 +1155,7 @@ function RightPanelTab(
                   onStartRename(surface.id);
                 }
               }}
-              className="cursor-pointer flex min-w-0 items-center before:absolute before:inset-0 before:-z-10 before:rounded-item"
+              className="cursor-pointer flex min-w-0 items-center before:absolute before:inset-0 before:-z-10"
               aria-pressed={props.active || props.selected}
               aria-label={
                 sideChatState === null

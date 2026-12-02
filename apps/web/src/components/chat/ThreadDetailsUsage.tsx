@@ -288,15 +288,15 @@ function LimitRow({
       : null;
   const details = [
     accountLabel || null,
-    pace && timeLeft !== null
-      ? `${m(PACE_LABEL[pace])} · ${gt("{timeLeft}% of the window left", { timeLeft })}`
-      : null,
-    window.resetsAt && remainingMs > 0
-      ? gt("Resets in {duration} · {time}", {
-          duration: formatDuration(remainingMs, m),
-          time: formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m),
-        })
-      : null,
+    ...(pace && timeLeft !== null
+      ? [m(PACE_LABEL[pace]), gt("{timeLeft}% of the window left", { timeLeft })]
+      : []),
+    ...(window.resetsAt && remainingMs > 0
+      ? [
+          gt("Resets in {duration}", { duration: formatDuration(remainingMs, m) }),
+          formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m),
+        ]
+      : []),
   ].filter((detail) => detail !== null);
   return (
     <UsageRow
@@ -362,11 +362,17 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
       : null;
   const details = [
     window.pace ? m(PACE_LABEL[window.pace]) : null,
-    next && reset
-      ? accounts > 1
-        ? gt("+{percent}% in {duration} · {time}", { percent: next.restoresPercent, ...reset })
-        : gt("Resets in {duration} · {time}", reset)
-      : null,
+    ...(next && reset
+      ? [
+          accounts > 1
+            ? gt("+{percent}% in {duration}", {
+                percent: next.restoresPercent,
+                duration: reset.duration,
+              })
+            : gt("Resets in {duration}", { duration: reset.duration }),
+          reset.time,
+        ]
+      : []),
     sourceLabels.length > 0 ? gt("From {sources}", { sources: sourceLabels.join(", ") }) : null,
   ].filter((detail) => detail !== null);
   return (
