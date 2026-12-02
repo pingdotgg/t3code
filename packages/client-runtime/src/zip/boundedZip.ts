@@ -87,7 +87,9 @@ export async function boundedZip(
           internalStream(type: "uint8array"): JSZip.JSZipStreamHelper<Uint8Array<ArrayBuffer>>;
         }
       ).internalStream("uint8array");
+      let stopped = false;
       const stop = (cause: unknown) => {
+        stopped = true;
         stream.pause();
         reject(cause);
       };
@@ -120,6 +122,7 @@ export async function boundedZip(
             setTimeout(() => {
               yielding = false;
               lastYield = Date.now();
+              if (stopped) return;
               if (signal.aborted) stop(signal.reason);
               else stream.resume();
             }, 0);
