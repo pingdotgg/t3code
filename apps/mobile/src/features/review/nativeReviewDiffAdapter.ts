@@ -14,7 +14,8 @@ import {
   type ReviewRenderableFile,
   type ReviewRenderableLineRow,
 } from "./reviewModel";
-import { getReviewChangeMarker, type ReviewInlineComment } from "./reviewCommentSelection";
+import type { ReviewInlineComment } from "./reviewCommentSelection";
+import { diffChangeMarker } from "@t3tools/shared/diffExcerpt";
 import { diffReviewExcerptLines, locateDiffReviewExcerpt } from "@t3tools/shared/diffReviewExcerpt";
 import { msg } from "gt-react-native";
 import { m } from "../../i18n/messages";
@@ -518,9 +519,7 @@ function insertFileComments(
   }
 
   const formattedLines = file.rows.flatMap((row) =>
-    row.kind === "line"
-      ? [`${getReviewChangeMarker(row.change ?? "context")}${row.content ?? ""}`]
-      : [],
+    row.kind === "line" ? [`${diffChangeMarker(row.change ?? "context")}${row.content ?? ""}`] : [],
   );
   const commentsByEndIndex = new Map<number, ReviewInlineComment[]>();
   for (const comment of comments) {

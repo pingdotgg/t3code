@@ -12,10 +12,15 @@ export interface DiffReviewExcerptAnchor {
   readonly preferredEnd: number;
 }
 
-/** The quoted rows of a comment's `@@` excerpt, or null when it has none. */
+/**
+ * The quoted rows of a comment's `@@` excerpt, or null when it has none. An excerpt spanning
+ * hunks has a header per run; quoted rows always start with a marker, so headers drop out.
+ */
 export function diffReviewExcerptLines(diff: string): ReadonlyArray<string> | null {
-  const [header, ...excerpt] = diff.replace(/\n+$/, "").split("\n");
-  return header?.startsWith("@@") && excerpt.length > 0 ? excerpt : null;
+  const lines = diff.replace(/\n+$/, "").split("\n");
+  if (!lines[0]?.startsWith("@@")) return null;
+  const excerpt = lines.filter((line) => !line.startsWith("@@"));
+  return excerpt.length > 0 ? excerpt : null;
 }
 
 /** Start indexes of every occurrence of `needle` in `rows`, in linear time (KMP). */
