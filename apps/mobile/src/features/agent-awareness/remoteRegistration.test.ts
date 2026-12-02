@@ -45,6 +45,7 @@ import {
   releaseAgentAwarenessRelayTokenProvider,
   setAgentAwarenessRelayTokenProvider,
   subscribeAgentAwarenessRegistrationStatus,
+  unregisterAgentAwarenessDevice,
   updateAgentAwarenessRegistrationPreferences,
   type AgentAwarenessRegistrationError,
   type AgentAwarenessRegistrationServices,
@@ -595,6 +596,45 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     expect(appStateMock.listeners).toHaveLength(0);
   });
 
+  it.effect("unregisters the signed-out account's device after Clerk ended its session", () => {
+    const fetchMock = stubRelayFetch();
+    const requests = (suffix: string) =>
+      fetchMock.mock.calls.filter(([request]) =>
+        (request instanceof Request ? request.url : String(request)).endsWith(suffix),
+      );
+    Constants.expoConfig!.extra = { relay: { url: "https://relay.example.test/" } };
+    const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+    const tokenProvider = vi.fn(() =>
+      Promise.resolve(`${encode({ alg: "RS256" })}.${encode({ sub: "user-a" })}.c2lnbmF0dXJl`),
+    );
+    setAgentAwarenessRelayTokenProvider(tokenProvider, "user-a");
+
+    return Effect.gen(function* () {
+      yield* runBackgroundOperations();
+      expect(requests("/v1/client/dpop-token")).toHaveLength(1);
+      // The stub relay's tokens live five minutes, so a return to the foreground renews.
+      appStateMock.listeners[0]?.("active");
+      yield* runBackgroundOperations();
+      expect(requests("/v1/client/dpop-token")).toHaveLength(2);
+
+      setAgentAwarenessRelayTokenProvider(null);
+      tokenProvider.mockClear();
+      yield* unregisterAgentAwarenessDevice("user-a");
+
+      expect(tokenProvider).not.toHaveBeenCalled();
+      const [request, init] = requests("/v1/mobile/devices/device-1")[0] as unknown as [
+        unknown,
+        RequestInit | undefined,
+      ];
+      expect(request instanceof Request ? request.method : init?.method).toBe("DELETE");
+      expect(
+        (request instanceof Request ? request.headers : new Headers(init?.headers)).get(
+          "authorization",
+        ),
+      ).toBe("DPoP relay-dpop-token");
+    }).pipe(Effect.provide(layerRelayTest));
+  });
+
   it.effect("registers the APNs device when cloud auth becomes available", () => {
     const fetchMock = stubRelayFetch();
     Constants.expoConfig!.extra = {
@@ -705,10 +745,12 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       },
     };
 
-    // Sign-in first reads the widget snapshot, then registers the device; fail
-    // both lookups so the queued registration is the one that must recover.
+    // Sign-in first renews the unregistration token, reads the widget snapshot,
+    // then registers the device; fail all three lookups so the queued
+    // registration is the one that must recover.
     const tokenProvider = vi
       .fn<() => Promise<string | null>>()
+      .mockRejectedValueOnce(new Error("auth unavailable"))
       .mockRejectedValueOnce(new Error("auth unavailable"))
       .mockRejectedValueOnce(new Error("auth unavailable"))
       .mockResolvedValue("clerk-token-user-a");
@@ -721,7 +763,7 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       yield* runBackgroundOperations();
 
       expect(backgroundRuntime.pending).toHaveLength(0);
-      expect(tokenProvider).toHaveBeenCalledTimes(3);
+      expect(tokenProvider).toHaveBeenCalledTimes(4);
     }).pipe(Effect.provide(layerRelayTest));
   });
 
@@ -1079,6 +1121,7 @@ describe("makeRelayDeviceRegistrationRequest", () => {
           getEnvironmentStatus: unexpected,
           connectEnvironment: unexpected,
           registerDevice: unexpected,
+          renewMobileRegistrationToken: unexpected,
           unregisterDevice: unexpected,
           registerLiveActivity: unexpected,
           getAgentActivitySnapshot,

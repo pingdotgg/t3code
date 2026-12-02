@@ -79,6 +79,7 @@ function createClient(overrides?: Partial<ManagedRelay.ManagedRelayClient["Servi
       }),
     connectEnvironment: () => Effect.die("unused"),
     registerDevice: () => Effect.die("unused"),
+    renewMobileRegistrationToken: () => Effect.die("unused"),
     unregisterDevice: () => Effect.die("unused"),
     registerLiveActivity: () => Effect.die("unused"),
     getAgentActivitySnapshot: () => Effect.die("unused"),

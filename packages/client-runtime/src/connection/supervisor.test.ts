@@ -2072,6 +2072,7 @@ describe("EnvironmentSupervisor", () => {
           };
         }),
         registerDevice: unused,
+        renewMobileRegistrationToken: unused,
         unregisterDevice: unused,
         registerLiveActivity: unused,
         getAgentActivitySnapshot: unused,

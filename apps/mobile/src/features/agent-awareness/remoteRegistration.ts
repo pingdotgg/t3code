@@ -51,12 +51,17 @@ import { supportsAgentAwarenessPush } from "./capabilities";
 import { makeRelayDeviceRegistrationRequest, resolveApsEnvironment } from "./registrationPayload";
 
 const REMOTE_ACTIVITY_REGISTRATION_RETRY_MS = 15_000;
+// Sign-out is only seen after Clerk ended the session, when nothing can mint a
+// relay token for the departing account. Unregistration spends the relay's own
+// token instead, so one is kept valid for longer than the wait between renewals.
+const UNREGISTRATION_TOKEN_RENEW_INTERVAL_MS = 10 * 60_000;
+const UNREGISTRATION_TOKEN_MIN_VALIDITY_MS = 15 * 60_000;
 
 const AgentAwarenessOperation = Schema.Literals([
   "read-notification-permissions",
   "read-native-push-token",
   "read-device-registration-relay-token",
-  "read-device-unregistration-relay-token",
+  "read-unregistration-token-renewal-relay-token",
   "read-live-activity-registration-relay-token",
   "load-device-registration-identifier",
   "load-device-registration-preferences",
@@ -107,6 +112,7 @@ let registeredWithPushToken = false;
 let nativePushTokenRotations = 0;
 let pushTokenSubscription: { remove: () => void } | null = null;
 let appStateSubscription: { remove: () => void } | null = null;
+let unregistrationTokenRenewal: ReturnType<typeof setInterval> | null = null;
 
 export type AgentAwarenessRegistrationStatus = "unknown" | "pending" | "registered" | "failed";
 let registrationStatus: AgentAwarenessRegistrationStatus = "unknown";
@@ -223,6 +229,7 @@ export function setAgentAwarenessRelayTokenProvider(
     pushTokenSubscription = null;
     appStateSubscription?.remove();
     appStateSubscription = null;
+    stopUnregistrationTokenRenewal();
     if (activeLiveActivityRegistrationRetry) {
       clearTimeout(activeLiveActivityRegistrationRetry);
       activeLiveActivityRegistrationRetry = null;
@@ -238,6 +245,7 @@ export function setAgentAwarenessRelayTokenProvider(
   }
   ensurePushTokenListener();
   ensureAppStateListener();
+  startUnregistrationTokenRenewal();
   runRegistrationInBackground(
     refreshActiveLiveActivityRemoteRegistration(),
     "active live activity registration after cloud sign-in failed",
@@ -263,6 +271,7 @@ export function releaseAgentAwarenessRelayTokenProvider(): void {
   pushTokenSubscription = null;
   appStateSubscription?.remove();
   appStateSubscription = null;
+  stopUnregistrationTokenRenewal();
   if (activeLiveActivityRegistrationRetry) {
     clearTimeout(activeLiveActivityRegistrationRetry);
     activeLiveActivityRegistrationRetry = null;
@@ -354,7 +363,10 @@ const nativePushTokenRegistration = Effect.fn("remoteRegistration.nativePushToke
 );
 
 const relayToken = Effect.fn("remoteRegistration.relayToken")(function* (
-  operation: "read-device-registration-relay-token" | "read-live-activity-registration-relay-token",
+  operation:
+    | "read-device-registration-relay-token"
+    | "read-live-activity-registration-relay-token"
+    | "read-unregistration-token-renewal-relay-token",
 ) {
   const provider = relayTokenProvider;
   if (!provider) {
@@ -462,31 +474,41 @@ const registerDeviceWithRelay = Effect.fn("remoteRegistration.registerDeviceWith
   );
 });
 
-const unregisterDeviceWithRelay = Effect.fn("remoteRegistration.unregisterDeviceWithRelay")(
-  function* (input: {
-    readonly deviceId: string;
-    readonly tokenProvider: () => Promise<string | null>;
-  }): Effect.fn.Return<void, AgentAwarenessRegistrationError, ManagedRelay.ManagedRelayClient> {
+const renewUnregistrationToken = Effect.fn("remoteRegistration.renewUnregistrationToken")(
+  function* (): Effect.fn.Return<
+    void,
+    AgentAwarenessRegistrationError,
+    ManagedRelay.ManagedRelayClient
+  > {
     if (!readRelayConfig()) return;
-    const token = yield* Effect.tryPromise({
-      try: input.tokenProvider,
-      catch: (cause) =>
-        new AgentAwarenessOperationError({
-          operation: "read-device-unregistration-relay-token",
-          cause,
-        }),
-    });
-    if (!token) {
-      return;
-    }
-
+    const token = yield* relayToken("read-unregistration-token-renewal-relay-token");
+    if (!token) return;
     const client = yield* ManagedRelay.ManagedRelayClient;
-    yield* client.unregisterDevice({
+    yield* client.renewMobileRegistrationToken({
       clerkToken: token,
-      deviceId: input.deviceId,
+      minValidityMillis: UNREGISTRATION_TOKEN_MIN_VALIDITY_MS,
     });
   },
 );
+
+function renewUnregistrationTokenInBackground(): void {
+  runRegistrationInBackground(renewUnregistrationToken(), "unregistration token renewal failed");
+}
+
+// Timers do not run while the app is suspended; the foreground listener renews on return.
+function startUnregistrationTokenRenewal(): void {
+  if (!canRegisterPushNotifications()) return;
+  unregistrationTokenRenewal ??= setInterval(
+    renewUnregistrationTokenInBackground,
+    UNREGISTRATION_TOKEN_RENEW_INTERVAL_MS,
+  );
+  renewUnregistrationTokenInBackground();
+}
+
+function stopUnregistrationTokenRenewal(): void {
+  if (unregistrationTokenRenewal) clearInterval(unregistrationTokenRenewal);
+  unregistrationTokenRenewal = null;
+}
 
 function environmentPublishesAgentActivity(environmentId: EnvironmentId): boolean {
   return (
@@ -796,6 +818,7 @@ function ensureAppStateListener(): void {
       return;
     }
     enqueueDeviceRegistration({}, "device registration after app foreground failed");
+    renewUnregistrationTokenInBackground();
     runRegistrationInBackground(
       refreshActiveLiveActivityRemoteRegistration(),
       "active live activity reconciliation after app foreground failed",
@@ -880,6 +903,7 @@ export function __resetAgentAwarenessRemoteRegistrationForTest(): void {
   pushTokenSubscription = null;
   appStateSubscription?.remove();
   appStateSubscription = null;
+  stopUnregistrationTokenRenewal();
   if (activeLiveActivityRegistrationRetry) {
     clearTimeout(activeLiveActivityRegistrationRetry);
     activeLiveActivityRegistrationRetry = null;
@@ -900,12 +924,14 @@ export function __resetAgentAwarenessRemoteRegistrationForTest(): void {
   widgetSnapshotReads = 0;
 }
 
-export const unregisterAgentAwarenessDeviceForCurrentUser: (
-  tokenProvider: () => Promise<string | null>,
+/** Removes the device from the relay for an account whose Clerk session has already ended. */
+export const unregisterAgentAwarenessDevice: (
+  accountId: string,
 ) => Effect.Effect<void, never, AgentAwarenessRegistrationServices> = Effect.fn(
-  "remoteRegistration.unregisterAgentAwarenessDeviceForCurrentUser",
+  "remoteRegistration.unregisterAgentAwarenessDevice",
 )(
-  function* (tokenProvider: () => Promise<string | null>) {
+  function* (accountId: string) {
+    if (!readRelayConfig()) return;
     const storage = yield* MobileStorage.MobileStorage;
     const deviceId = yield* storage.loadAgentAwarenessDeviceId.pipe(
       Effect.mapError(
@@ -919,7 +945,14 @@ export const unregisterAgentAwarenessDeviceForCurrentUser: (
     if (!deviceId) {
       return;
     }
-    yield* unregisterDeviceWithRelay({ deviceId, tokenProvider });
+    const client = yield* ManagedRelay.ManagedRelayClient;
+    const sent = yield* client.unregisterDevice({ accountId, deviceId });
+    if (!sent) {
+      logRegistrationError(
+        "device unregistration skipped",
+        new Error("No valid relay token is cached for the signed-out account."),
+      );
+    }
   },
   Effect.catch((error) =>
     Effect.sync(() => {

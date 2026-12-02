@@ -205,6 +205,7 @@ const makeHarness = Effect.fn("TestRemoteAuthorization.makeHarness")(function* (
         return input.bootstrap ?? BOOTSTRAP;
       }),
     registerDevice: unexpected,
+    renewMobileRegistrationToken: unexpected,
     unregisterDevice: unexpected,
     registerLiveActivity: unexpected,
     getAgentActivitySnapshot: unexpected,

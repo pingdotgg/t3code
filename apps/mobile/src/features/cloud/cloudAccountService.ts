@@ -21,7 +21,7 @@ import {
 import {
   releaseAgentAwarenessRelayTokenProvider,
   setAgentAwarenessRelayTokenProvider,
-  unregisterAgentAwarenessDeviceForCurrentUser,
+  unregisterAgentAwarenessDevice,
 } from "../agent-awareness/remoteRegistration";
 import { removeCloudEnvironments } from "./cloud-drafts";
 import { clearConnectOnboardingRequest, requestConnectOnboarding } from "./connectOnboarding";
@@ -50,32 +50,28 @@ function clerkTokenReader(clerk: ClerkInstance): () => Promise<string | null> {
     clerk.session ? await clerk.session.getToken(resolveRelayClerkTokenOptions()) : null;
 }
 
-const cleanUpCloudAccount = async (
-  clerk: ClerkInstance,
-  accountId: string | null,
-  wasActive: boolean,
-) => {
+const cleanUpCloudAccount = async (accountId: string | null, wasActive: boolean) => {
   const removal = await runAtomCommand(appAtomRegistry, removeCloudEnvironments, accountId, {
     reportFailure: false,
     reportDefect: false,
   });
   if (removal._tag !== "Success") throw squashAtomCommandFailure(removal);
-  const results = await Promise.all([
-    settleAsyncResult(() =>
+  const results = [
+    // Unregistration spends the departing account's cached relay token, so it
+    // has to finish before the cache is reset.
+    ...(wasActive && accountId !== null
+      ? [
+          await settleAsyncResult(() =>
+            runtime.runPromiseExit(unregisterAgentAwarenessDevice(accountId)),
+          ),
+        ]
+      : []),
+    await settleAsyncResult(() =>
       runtime.runPromiseExit(
         ManagedRelay.ManagedRelayClient.pipe(Effect.flatMap((client) => client.resetTokenCache)),
       ),
     ),
-    ...(wasActive
-      ? [
-          settleAsyncResult(() =>
-            runtime.runPromiseExit(
-              unregisterAgentAwarenessDeviceForCurrentUser(clerkTokenReader(clerk)),
-            ),
-          ),
-        ]
-      : []),
-  ]);
+  ];
   for (const result of results) {
     reportAtomCommandResult(result, { label: "cloud account cleanup" });
   }
@@ -91,11 +87,11 @@ export const cloudAccountService = createCloudAccountService<ClerkInstance>({
   },
   // A not-yet-presented onboarding request belongs to the account that left.
   onSignOutTransition: clearConnectOnboardingRequest,
-  cleanUp: ({ source, accountId, wasActive }) => cleanUpCloudAccount(source, accountId, wasActive),
-  prepare: async ({ source, accountId, isCurrent }) => {
+  cleanUp: ({ accountId, wasActive }) => cleanUpCloudAccount(accountId, wasActive),
+  prepare: async ({ accountId, isCurrent }) => {
     const storedAccount = await getComposerCloudAccountId();
     if (storedAccount !== null && storedAccount !== accountId) {
-      await cleanUpCloudAccount(source, storedAccount, false);
+      await cleanUpCloudAccount(storedAccount, false);
     }
     if (!isCurrent()) return;
     await restoreCloudComposerDrafts(accountId);
