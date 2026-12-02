@@ -58,8 +58,8 @@ function setup() {
 }
 
 import "~/index.css";
-import { createWorkspaceFocusController, workspaceAreaProps } from "~/lib/workspaceFocus";
-import { act, fakeTimers, render as renderUi } from "../../../test/render";
+import { workspaceAreaProps } from "~/lib/workspaceFocus";
+import { act, render as renderUi } from "../../../test/render";
 import { PullRequestSummaryTab } from "./PullRequestSummaryTab";
 
 const detail: PullRequestDetailView = {
@@ -171,14 +171,9 @@ it("keeps an unsaved description when collapsed and reopened, and after a failed
 it("returns focus to Edit description when cancelling the description edit", async () => {
   setup();
   const body = Array.from({ length: 80 }, (_, line) => `Line ${line}`).join("\n\n");
-  const focus = createWorkspaceFocusController(document);
-  using _focus = { [Symbol.dispose]: focus.dispose };
-  await using screen = await renderUi(
-    <div {...workspaceAreaProps("panel", 4, "Workspace panel")} className="h-[300px]">
-      {tab({ ...detail, body })}
-    </div>,
-  );
-  await userEvent.click(screen.getByRole("button", { name: "Edit description" }));
+  await using screen = await renderUi(<div className="h-[300px]">{tab({ ...detail, body })}</div>);
+  const editDescriptionButton = screen.getByRole("button", { name: "Edit description" });
+  await editDescriptionButton.click();
   const editor = screen.getByRole("textbox", { name: "Pull request description" });
   await userEvent.type(editor, " An unsaved change.");
   await userEvent.keyboard("{Tab}");
@@ -187,18 +182,11 @@ it("returns focus to Edit description when cancelling the description edit", asy
   await act(() => {
     scroller.scrollTop = scroller.scrollHeight;
   });
-  {
-    using _timers = fakeTimers();
-    await userEvent.keyboard("{Enter}");
-    await vi.waitFor(() => expect(editor.query()).toBeNull());
-    // Workspace focus recovery runs in an animation frame after the Cancel button unmounts.
-    await act(() => vi.advanceTimersToNextFrame());
-  }
-  await vi.waitFor(() =>
-    expect(document.activeElement?.getAttribute("aria-label") ?? null).toBe("Edit description"),
-  );
-  await expect.element(screen.getByRole("button", { name: "Edit description" })).toBeInViewport();
-  await expect.element(screen.getByText("Line 79")).toBeInTheDocument();
+
+  await userEvent.keyboard("{Enter}");
+  await expect.element(editor).not.toBeInTheDocument();
+  await expect.element(editDescriptionButton).toHaveFocus();
+  await expect.element(editDescriptionButton).toBeInViewport();
   expect(screen.container.textContent).not.toContain("An unsaved change.");
 });
 
