@@ -14,7 +14,7 @@ export interface DiffReviewExcerptAnchor {
 
 /** The quoted rows of a comment's `@@` excerpt, or null when it has none. */
 export function diffReviewExcerptLines(diff: string): ReadonlyArray<string> | null {
-  const [header, ...excerpt] = diff.replace(/\r\n/g, "\n").replace(/\n+$/, "").split("\n");
+  const [header, ...excerpt] = diff.replace(/\n+$/, "").split("\n");
   return header?.startsWith("@@") && excerpt.length > 0 ? excerpt : null;
 }
 
