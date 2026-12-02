@@ -93,6 +93,34 @@ function acceptAttachmentUploads(): Disposable {
 // One input event, where typing a key at a time takes seconds on a loaded CI runner.
 const insertText = (text: string) => cdp().send("Input.insertText", { text });
 
+/** Captures what the clipboard receives; `written` settles once every flavor is in `copied`. */
+function captureClipboard() {
+  const copied = new DataTransfer();
+  const done = Promise.withResolvers<void>();
+  const writeText = vi.spyOn(navigator.clipboard, "writeText").mockImplementation(async (text) => {
+    copied.setData("text/plain", text);
+    done.resolve();
+  });
+  const write = vi.spyOn(navigator.clipboard, "write").mockImplementation(async (items) => {
+    for (const item of items) {
+      for (const type of item.types) {
+        const blob = await item.getType(type);
+        if (type.startsWith("image/")) copied.items.add(new File([blob], "shot.png", { type }));
+        else copied.setData(type, await blob.text());
+      }
+    }
+    done.resolve();
+  });
+  return {
+    copied,
+    written: done.promise,
+    [Symbol.dispose]: () => {
+      write.mockRestore();
+      writeText.mockRestore();
+    },
+  };
+}
+
 /** Holds every call to `method` until `release`, then ends it with `end`, until disposed. */
 class LaunchRefused extends Schema.TaggedError<LaunchRefused>()("LaunchRefused", {}) {}
 
@@ -484,95 +512,73 @@ it("a new draft does not load its reserved thread before the server lists it", a
   expect(threadRequests).toEqual([]);
 });
 
-it.each(["image only", "text with an image"] as const)(
-  "a failed first send (%s) keeps the new draft and lets the user copy any failed message text",
-  async (kind) => {
-    using _environment = installFakeEnvironment([]);
-    __setClientSettingsForTests({
-      ...DEFAULT_CLIENT_SETTINGS,
-      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+it("a failed first send keeps the new draft and lets the user copy the failed message", async () => {
+  using _environment = installFakeEnvironment([]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const draftId = DraftId.make("draft-text-with-an-image-refused");
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make("thread-text-with-an-image-refused"),
     });
-    const slug = kind.replaceAll(" ", "-");
-    const draftId = DraftId.make(`draft-${slug}-refused`);
-    useComposerDraftStore
-      .getState()
-      .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
-        threadId: ThreadId.make(`thread-${slug}-refused`),
-      });
-    // A refusal fails at once; an interrupted launch would wait for a reconnect and be resent.
-    using launch = holdRpc(
-      ORCHESTRATION_V2_WS_METHODS.launchThread,
-      Effect.fail(new LaunchRefused()),
-    );
-    const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
-    await router.load();
-    await using _app = await render(<AppRoot router={router} />, {
-      // AppRoot brings its own router.
-      router: false,
-    });
-    using _uploads = acceptAttachmentUploads();
-    const editor = page.getByTestId("composer-editor");
-    await expect.element(editor).toBeVisible();
-    // The send needs the project, which arrives with the shell snapshot.
-    await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+  // A refusal fails at once; an interrupted launch would wait for a reconnect and be resent.
+  using launch = holdRpc(
+    ORCHESTRATION_V2_WS_METHODS.launchThread,
+    Effect.fail(new LaunchRefused()),
+  );
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  using _uploads = acceptAttachmentUploads();
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  // The send needs the project, which arrives with the shell snapshot.
+  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
 
-    // Each case starts blank, so the pasted image sits beside the text rather than inline.
-    expect(editor.element().textContent).toBe("");
-    await userEvent.click(editor);
-    const clipboardData = new DataTransfer();
-    clipboardData.items.add(new File([PNG], "shot.png", { type: "image/png" }));
-    editor
-      .element()
-      .dispatchEvent(
-        new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
-      );
-    await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
-    if (kind === "text with an image") await insertText("Describe this");
-    await userEvent.keyboard("{Enter}");
-    await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
-    await userEvent.keyboard("next draft");
-    await expect.element(editor).toHaveTextContent("next draft");
-    launch.release();
+  // The draft starts blank, so the pasted image sits beside the text rather than inline.
+  expect(editor.element().textContent).toBe("");
+  await userEvent.click(editor);
+  const clipboardData = new DataTransfer();
+  clipboardData.items.add(new File([PNG], "shot.png", { type: "image/png" }));
+  editor
+    .element()
+    .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
+  await insertText("Describe this");
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(launch.calls).toHaveLength(1));
+  await userEvent.keyboard("next draft");
+  await expect.element(editor).toHaveTextContent("next draft");
+  launch.release();
 
-    await expect.element(page.getByText("Message not sent")).toBeVisible();
-    await expect.element(editor).toHaveTextContent("next draft");
-    if (kind === "image only") {
-      // With no text there is nothing to copy.
-      expect(page.getByText("Copy message", { exact: true }).query()).toBeNull();
-      return;
-    }
+  await expect.element(page.getByText("Message not sent")).toBeVisible();
+  await expect.element(editor).toHaveTextContent("next draft");
 
-    const copied = new DataTransfer();
-    using _copyText = vi
-      .spyOn(navigator.clipboard, "writeText")
-      .mockImplementation(async (text) => {
-        copied.setData("text/plain", text);
-      });
-    using _copy = vi.spyOn(navigator.clipboard, "write").mockImplementation(async (items) => {
-      for (const item of items) {
-        for (const type of item.types) {
-          const blob = await item.getType(type);
-          if (type.startsWith("image/")) copied.items.add(new File([blob], "shot.png", { type }));
-          else copied.setData(type, await blob.text());
-        }
-      }
-    });
-    await page.getByRole("button", { name: "Copy message", exact: true }).click();
-    await vi.waitFor(() => expect(copied.getData("text/plain")).toContain("Describe this"));
-    await editor.click();
-    await act(() =>
-      editor
-        .element()
-        .dispatchEvent(
-          new ClipboardEvent("paste", { clipboardData: copied, bubbles: true, cancelable: true }),
-        ),
-    );
-    expect(editor.element().textContent).toContain("Describe this");
-    await vi.waitFor(() =>
-      expect(page.getByRole("img", { name: "shot.png" }).elements()).toHaveLength(1),
-    );
-  },
-);
+  using clipboard = captureClipboard();
+  await page.getByRole("button", { name: "Copy message", exact: true }).click();
+  await clipboard.written;
+  expect(clipboard.copied.getData("text/plain")).toContain("Describe this");
+  await editor.click();
+  await act(() =>
+    editor.element().dispatchEvent(
+      new ClipboardEvent("paste", {
+        clipboardData: clipboard.copied,
+        bubbles: true,
+        cancelable: true,
+      }),
+    ),
+  );
+  expect(editor.element().textContent).toContain("Describe this");
+  await vi.waitFor(() =>
+    expect(page.getByRole("img", { name: "shot.png" }).elements()).toHaveLength(1),
+  );
+});
 
 const PASTED_PICTURE = '<img src="https://example.com/shot.png">';
 it.each([
@@ -877,41 +883,82 @@ it("a stashed prompt ending in a file chip restores with the chip", async () => 
   await expect.element(chip).toBeVisible();
 });
 
-it("a rejected send leaves the timeline when a new draft was typed meanwhile", async () => {
-  const thread = threadWithHistory("rejected-send", 1);
-  using _environment = installFakeEnvironment([thread], {
-    acceptCommands: true,
-    holdCommand: (command) => command.type === "message.dispatch",
-  });
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot brings its own router.
-    router: false,
-  });
-  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+it.each(["text", "image only"] as const)(
+  "a rejected send (%s) leaves the timeline when a new draft was typed meanwhile",
+  async (kind) => {
+    const thread = threadWithHistory(`rejected-send-${kind.replaceAll(" ", "-")}`, 1);
+    using _environment = installFakeEnvironment([thread], {
+      acceptCommands: true,
+      holdCommand: (command) => command.type === "message.dispatch",
+    });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, {
+      // AppRoot brings its own router.
+      router: false,
+    });
+    using _uploads = acceptAttachmentUploads();
+    await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
 
-  const editor = page.getByTestId("composer-editor");
-  await userEvent.click(editor);
-  await userEvent.keyboard("Failed prompt{Enter}");
-  await vi.waitFor(() =>
-    expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
-  );
-  await expect.element(page.getByText("Failed prompt")).toBeVisible();
-  await userEvent.keyboard("Next draft");
+    const editor = page.getByTestId("composer-editor");
+    await userEvent.click(editor);
+    if (kind === "image only") {
+      const clipboardData = new DataTransfer();
+      clipboardData.items.add(new File([PNG], "shot.png", { type: "image/png" }));
+      editor
+        .element()
+        .dispatchEvent(
+          new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+        );
+      await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
+      await userEvent.keyboard("{Enter}");
+    } else {
+      await userEvent.keyboard("Failed prompt{Enter}");
+    }
+    await vi.waitFor(() =>
+      expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
+    );
+    if (kind === "text") await expect.element(page.getByText("Failed prompt")).toBeVisible();
+    await userEvent.keyboard("Next draft");
 
-  await rejectPendingCommand("Attachment 'sample.png' cannot be sent.");
+    await rejectPendingCommand("Attachment 'sample.png' cannot be sent.");
 
-  await expect.element(page.getByText("Attachment 'sample.png' cannot be sent.")).toBeVisible();
-  await expect.element(page.getByText("Failed prompt")).not.toBeInTheDocument();
-  expect(editor.element().textContent).toContain("Next draft");
-});
+    await expect.element(page.getByText("Attachment 'sample.png' cannot be sent.")).toBeVisible();
+    expect(editor.element().textContent).toContain("Next draft");
+    if (kind === "text") {
+      await expect.element(page.getByText("Failed prompt")).not.toBeInTheDocument();
+      return;
+    }
+
+    await expect.element(page.getByText("Message not sent")).toBeVisible();
+    // Timeline rows have their own "Copy message" buttons, labelled rather than titled.
+    const copyMessage = page.getByText("Copy message", { exact: true });
+    // The action renders with the notice, so it is there once the title is.
+    expect(copyMessage.query()).not.toBeNull();
+    using clipboard = captureClipboard();
+    await copyMessage.click();
+    await clipboard.written;
+    await editor.click();
+    await act(() =>
+      editor.element().dispatchEvent(
+        new ClipboardEvent("paste", {
+          clipboardData: clipboard.copied,
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+    );
+    await vi.waitFor(() =>
+      expect(page.getByRole("img", { name: "shot.png" }).elements()).toHaveLength(1),
+    );
+  },
+);
 
 it("Enter on an empty prompt resumes an interrupted thread", async () => {
   const history = threadWithHistory("interrupted", 1);
