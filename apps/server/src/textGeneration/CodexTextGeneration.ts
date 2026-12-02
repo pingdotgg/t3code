@@ -222,7 +222,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       );
       const [stdout, , exitCode] = yield* Effect.all(
         [
-          readStreamAsString("mcp list", child.stdout),
+          child.stdout.pipe(Stream.decodeText(), Stream.mkString),
           child.stderr.pipe(Stream.runDrain),
           child.exitCode,
         ],
