@@ -39,6 +39,27 @@ line as it is to keep the key. Keys are stored under the server's name, so after
 ask an agent to set its keys again. T3 Code never changes a value you write: a key typed into the
 file stays there in plain text and reaches the server as written.
 
+Most servers that sign in with OAuth need nothing more: the first agent session that uses one shows
+a notice with a **Sign in** button. Some, such as Google's, only accept a client you registered with
+them yourself. Give that client's ID and secret under `oauth`, the secret as a `${NAME}` variable or
+saved by an agent like any other key:
+
+```json
+{
+  "mcpServers": {
+    "gmail": {
+      "url": "https://gmailmcp.googleapis.com/mcp/v1",
+      "oauth": {
+        "clientId": "1234-abc.apps.googleusercontent.com",
+        "clientSecret": "${GMAIL_CLIENT_SECRET}"
+      }
+    }
+  }
+}
+```
+
+Only Claude and Codex use `oauth`; other agents connect to the server without it.
+
 Set `"enabled": false` on a server to switch it off without removing it. The names `t3-code` and
 `t3-code-direct` are taken by T3 Code's own servers.
 

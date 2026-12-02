@@ -14,6 +14,11 @@ declare module "vite-plus/test/browser" {
   }
 }
 
+// Files in one browser session share an origin, so storage a previous file persisted (a collapsed
+// sidebar folder, say) would seed this file's stores when they load. Setup runs before those imports.
+localStorage.clear();
+sessionStorage.clear();
+
 // Playwright's mouse outlives each test and each file, so whatever the next test mounts
 // under its last position starts hovered. Registered here rather than in render() so tests
 // that mount without it are covered too. Before each test, not after: a timed-out test keeps
@@ -23,4 +28,4 @@ beforeEach(async () => {
 });
 
 // The app initializes GT at startup; components using its hooks need the same here.
-initializeI18n(() => {});
+initializeI18n();

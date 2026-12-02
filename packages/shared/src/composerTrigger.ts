@@ -15,9 +15,9 @@ function composerFileLinkBasename(path: string): string {
   return separatorIndex >= 0 ? path.slice(separatorIndex + 1) : path;
 }
 
-// Numeric bracket entities avoid TeX `\[…\]` math delimiters; emphasis and tildes stay escaped.
+// Numeric bracket entities avoid TeX `\[…\]` math delimiters; emphasis, tildes and backticks stay escaped.
 function escapeMarkdownLinkLabel(label: string): string {
-  return label.replace(/[\\[\]*_~&]/g, (char) =>
+  return label.replace(/[\\[\]*_~&`]/g, (char) =>
     char === "[" ? "&#91;" : char === "]" ? "&#93;" : `\\${char}`,
   );
 }

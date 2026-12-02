@@ -480,7 +480,7 @@ describe("OpenCode 2 through the orchestrator", () => {
             reply("session.active", { data: { [sessionID]: { type: "running" } } }),
           ];
         }
-        if (entry.label === "message.list") {
+        if (entry.label === "session.message.get") {
           return [
             out("message.list", { sessionID, cursor: "after-turn-one", limit: "1" }),
             reply("message.list", {
@@ -497,7 +497,7 @@ describe("OpenCode 2 through the orchestrator", () => {
           ];
         }
         return entry.label === "session.prompt.response.2" ||
-          entry.label?.startsWith("message.list.")
+          entry.label === "session.message.get.response"
           ? []
           : [entry];
       });
