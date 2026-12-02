@@ -68,6 +68,7 @@
   "78344b60f407928e": "Outros",
   "f653846a95cd6e8f": "Tipo",
   "f41ea186c275b56e": "Sobre",
+  "59dd8214466eb9f2": "Assunto",
   "2f6e4f7cd364da73": "Resultado esperado",
   "9d11c93d4035de3e": "O que aconteceu",
   "c87d0595693704f9": "Alternativa utilizada",
@@ -1951,8 +1952,8 @@
   "c2f0e285ba21bf0f": "Fechar a pré-visualização flutuante",
   "2f38f2e60ed18790": "{count, plural, =1 {Ver navegador} one {Ver {count} aba do navegador} other {Ver {count} abas do navegador}}",
   "50abaf3c0482c1fb": "Acompanhe e controle as abas do navegador abertas nesta thread",
-  "a210f8081a5d0e42": {
-    "t": "Plural",
+  "be8cbe3b104ce8c6": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -1970,7 +1971,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "4d1f68ef069c7a0b": "Nova aba",
@@ -2180,8 +2181,8 @@
   "2301668017451371": "Conectando ao dispositivo...",
   "763b01de7b957db6": "{count, plural, =1 {Ver dispositivo} one {Ver {count} dispositivo} other {Ver {count} dispositivos}}",
   "1fce83f5af71f632": "Acompanhe e controle os dispositivos abertos nesta thread",
-  "459a156e0efc23f2": {
-    "t": "Plural",
+  "bf40ed08f61a3624": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -2199,7 +2200,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "9ecbf9cadd5bbf7f": "Falhas na inicialização",
@@ -2239,7 +2240,7 @@
   "d571d60b694abe9b": "Voltar 15 segundos",
   "2ca561694eb0463f": "Pausar",
   "4ff72c2acc7f6656": "Carregando…",
-  "2172bc45e188ef06": "Executar",
+  "2172bc45e188ef06": "Reproduzir",
   "5cf78d0a83b217d7": "Avançar 15 segundos",
   "393214c42bc1b7a0": "Não foi possível reproduzir este áudio. Tente novamente ou salve-o para abrir em outro app.",
   "3cef81faa5462c62": "Tabela limitada às primeiras 100 linhas e 30 colunas. Código-fonte mostra o restante.",
@@ -2524,6 +2525,7 @@
   "0cfebee8b40cdf6e": "Thread arquivada",
   "ab8222ce9132da09": "Descrição",
   "051acc34eaf9d1df": "Atividade",
+  "a315f1af55e1949b": "Não foi possível carregar os comentários.",
   "9d82ebf35bfb4043": "Nada aconteceu aqui ainda.",
   "6a717189b43e9f0e": "Aberta",
   "f8700aef3eb2cf71": "Fechada",
@@ -4662,6 +4664,7 @@
   "e20b3174f3fd3877": "Editar mensagem pendente",
   "4fd8927b7afc2a92": "Copiar mensagem",
   "36e4b8d2db087296": "Criar fork a partir desta resposta",
+  "4c31c24e9cbabe31": "Fork de {title}",
   "ae3b63552e352863": "Compartilhar resposta",
   "9f25f4ea2965cbf9": "Não foi possível confirmar a ramificação",
   "e57f98ddc8003b13": "Reconecte e verifique a lista de threads antes de tentar novamente.",
@@ -4699,6 +4702,8 @@
   "d003061fa3b5a8db": "Nenhuma conversa ainda",
   "e0677699664e568d": "Peça ao agente para inspecionar o repositório, executar um comando ou continuar a thread ativa.",
   "173dd4633f88ceeb": "Carregando atividade anterior…",
+  "0c15d90f20cb2f51": "Carregando atividade ignorada…",
+  "65ae00fc71156f86": "Carregar atividade ignorada",
   "0c9977bf1b84eef1": "Carregar atividade anterior",
   "ded43a280aed9f20": "Abrir thread",
   "5097fdc4275cdf52": "Automação",
@@ -4828,7 +4833,17 @@
   "62180f6d3648fd2f": "Nenhuma mensagem aguardando nesta fila.",
   "d506b798402041ab": "Enviar agora",
   "9a62f694ba5c35c5": "Abrindo thread…",
-  "bb24a2960c689a20": "Esta thread não está disponível no snapshot móvel atual.",
+  "8b07116d3502d01d": "Ambiente não adicionado",
+  "01b15b01b63e66c4": "Adicione-o para abrir esta thread.",
+  "8a9fd44539c96376": "{environment} está desativado",
+  "cc4f72bc59354e2e": "Thread não encontrada",
+  "ef9ea9003dc0a8db": "Ative-o para abrir esta thread.",
+  "7016fc23e61e3575": "Ela pode ter sido excluída ou não estar em {environment}.",
+  "1acc1aa4f6d58bd2": "Ativar",
+  "64f95b70a04aef95": "Conectando a {environment}",
+  "d1c609a7014144ce": "Não foi possível alcançar {environment}",
+  "e23ad820b25becae": "A thread abre quando a conexão for feita.",
+  "c8d660336f72b272": "Tentando novamente…",
   "41ca8f475c481866": "Subagente de {title}",
   "f3e00e6c416eab38": "De {origin}",
   "bdfb9e7660ab25d3": "Não foi possível retomar a thread",
@@ -4908,7 +4923,7 @@
   "c6339e4d34ec73c1": "Mostra o status completo do Pi",
   "18c6460bce3132af": "Abrir agentes, {agents}",
   "5e3c9bba8874ee07": "Abre os subagentes deste turno",
-  "033b171a794d21df": "{count, plural, one {Abrir fila, {count} mensagem} other {Abrir fila, {count} mensagens}}",
+  "ef04b61d1fb828c5": "{count, plural, one {Abrir fila, {count} mensagem} other {Abrir fila, {count} mensagens}}",
   "8b860386e64fd37e": "Abre as mensagens da fila para enviar agora, editar ou remover",
   "9d95dabc4cf982ea": "{count, plural, one {{count} na fila} other {{count} na fila}}",
   "9073907c0a93baa1": "Rolar até o fim",
@@ -5262,7 +5277,7 @@
   "ea4beda46b22b8b0": "Tokens processados",
   "212d974007cacf3f": "* se cobrado pela taxa cheia da API",
   "45340a7dc1f89d51": "{count, plural, one {Em {sessions} sessão} other {Em {sessions} sessões}}",
-  "2a57181a9d128463": "{share} do custo · {tokens} tokens",
+  "1f72a25fddc7ab59": "{share} do custo · {tokens} {n, plural, one {token} other {tokens}}",
   "d8a6a99fbdda0d3e": "{share} dos tokens · {cost}",
   "19a3f4f2ba09e787": "Totais",
   "fcc03ac164ca00af": "{tokens} por hora ativa",
@@ -5273,7 +5288,7 @@
   "be755794314f7b37": "Entrada em cache",
   "5d177ec0d4e89cde": "{share} da entrada observada",
   "1c69c1b0ae721e62": "Entrada sem cache",
-  "032c2af56f844329": "{tokens} gravações de cache",
+  "4ab74446797722c5": "{n, plural, one {{tokens} token gravado em cache} other {{tokens} tokens gravados em cache}}",
   "a35786495a908d4a": "Saída",
   "9d2acf4bdab6d880": "incl. {tokens} de raciocínio",
   "4a71eca9a6fe0137": "Sem preço",
@@ -5291,7 +5306,7 @@
   "acdde9c11660b3e7": "{cost} de adicional",
   "52eb4ae22e3de46b": "Por modelo",
   "0f806caee7d50d39": "{share} dos tokens · sem taxas conhecidas",
-  "fa8c94215417c702": "sem taxas conhecidas · {tokens} tokens",
+  "dcd7939cdfa2b1d1": "sem taxas conhecidas · {tokens} {n, plural, one {token} other {tokens}}",
   "77798cfa0f392e89": "Sem preço",
   "ab4208cfa3aa2c7c": [
     "Contado uma vez entre ambientes que compartilham um diretório de transcrições:",
@@ -5632,7 +5647,6 @@
   "b294ba924b8cd9c1": "{term, select, mr {Anexar um merge request por URL ou número} cr {Anexar uma solicitação de alteração por URL ou número} other {Anexar um pull request por URL ou número}}",
   "a7ae53d702ca2548": "Remover desta thread",
   "ae76dd262f9f5a43": "O repositório continua rastreado pelo projeto",
-  "518ca475a032d313": "{terms} vinculados",
   "28dd3410a8843fed": "Worktree",
   "a46d99e72af41cd4": "Atualizar status do repositório",
   "94662355bd93e456": "Não é um repositório Git",
