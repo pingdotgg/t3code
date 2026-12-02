@@ -3052,7 +3052,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to window keydown for thread navigation shortcuts using the current thread list
   useEffect(() => {
-    const onWindowKeyDown = (event: KeyboardEvent) => {
+    const onWindowKeyDown = (event: KeyboardEvent, capture: boolean) => {
       if (event.defaultPrevented || event.repeat || isCommandPaletteOpen() || isModelPickerOpen()) {
         return;
       }
@@ -3073,8 +3073,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           navigateToThread(scopeThreadRef(targetThread.environmentId, targetThread.id));
         return true;
       };
-      const traversalDirection = threadTraversalDirectionFromCommand(command);
-      const jumpIndex = threadJumpIndexFromCommand(command ?? "");
+      // Traversal runs before a focused editor can consume the key. Jumps wait for the
+      // bubble phase, because focused widgets (the SSH host suggestions) claim them.
+      const traversalDirection = capture ? threadTraversalDirectionFromCommand(command) : null;
+      const jumpIndex = capture ? null : threadJumpIndexFromCommand(command ?? "");
       if (traversalDirection === null && jumpIndex === null) return;
       if (isInsideConfirmation(event.target)) {
         event.preventDefault();
@@ -3093,9 +3095,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       if (jumpIndex === null) return;
       navigateToRowKey(orderedRowKeys[jumpIndex] ?? null);
     };
-    // Capture phase, so a focused editor cannot consume a bound key first.
-    window.addEventListener("keydown", onWindowKeyDown, true);
-    return () => window.removeEventListener("keydown", onWindowKeyDown, true);
+    const onCaptureKeyDown = (event: KeyboardEvent) => onWindowKeyDown(event, true);
+    const onBubbleKeyDown = (event: KeyboardEvent) => onWindowKeyDown(event, false);
+    window.addEventListener("keydown", onCaptureKeyDown, true);
+    window.addEventListener("keydown", onBubbleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onCaptureKeyDown, true);
+      window.removeEventListener("keydown", onBubbleKeyDown);
+    };
   }, [
     draftIdByRowKey,
     keybindings,

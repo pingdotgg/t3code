@@ -87,6 +87,12 @@ it("keeps custom thread shortcuts working after the composer takes focus", async
     expect(router.history.location.pathname).toBe(path(second.id));
     input.removeAttribute(attribute);
   }
+
+  // A focused widget that claims a thread jump (the SSH host suggestions) keeps it.
+  input.addEventListener("keydown", (event) => event.stopPropagation());
+  input.focus();
+  await userEvent.keyboard("{Meta>}1{/Meta}");
+  expect(router.history.location.pathname).toBe(path(second.id));
 });
 
 it("leaves thread shortcuts and their hints to the preview when their rules exclude it", async () => {
