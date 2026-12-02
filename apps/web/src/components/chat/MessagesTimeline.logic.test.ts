@@ -4799,10 +4799,27 @@ it("keeps the working header in place across worktree setup handoff", () => {
     createdAt: "2026-01-01T00:01:00Z",
     message: { ...userEntry.message, id: "user-2" as never, createdAt: "2026-01-01T00:01:00Z" },
   } as const;
+  const followUpReply = {
+    ...assistantEntry,
+    id: "reply-2",
+    createdAt: "2026-01-01T00:01:20Z",
+    message: {
+      ...assistantEntry.message,
+      id: "assistant-2" as never,
+      runId: "turn-2" as never,
+      createdAt: "2026-01-01T00:01:20Z",
+      streaming: false,
+    },
+  } as const;
   const settledSetupRows = (endedAt: string) =>
     deriveMessagesTimelineRows({
-      timelineEntries: [userEntry, { ...assistantEntry, id: "reply-1" }, followUpEntry],
-      latestRun: { ...liveTurn, status: "completed", completedAt: "2026-01-01T00:01:30Z" },
+      timelineEntries: [userEntry, assistantEntry, followUpEntry, followUpReply],
+      latestRun: {
+        runId: "turn-2" as never,
+        status: "completed",
+        startedAt: "2026-01-01T00:01:10Z",
+        completedAt: "2026-01-01T00:01:30Z",
+      },
       isWorking: false,
       turnDiffSummaries: [],
       supportsConversationRollback: false,
@@ -4810,13 +4827,16 @@ it("keeps the working header in place across worktree setup handoff", () => {
         ...snapshot,
         phase: "done",
         endedAt,
-        stages: [stage("agent", "done")],
+        stages: [{ ...stage("setup-script", "done"), status: "failed" }, stage("agent", "done")],
       },
-    }).map((row) => (row.kind === "message" ? row.message.id : row.kind));
+    }).flatMap((row) =>
+      row.kind === "message" ? [row.message.id] : row.kind === "worktree-setup" ? [row.kind] : [],
+    );
   expect(settledSetupRows("2026-01-01T00:02:00Z")).toEqual([
     "user-1",
     "assistant-1",
     "user-2",
+    "assistant-2",
     "worktree-setup",
   ]);
   expect(settledSetupRows("2026-01-01T00:00:40Z")).toEqual([
@@ -4824,6 +4844,7 @@ it("keeps the working header in place across worktree setup handoff", () => {
     "worktree-setup",
     "assistant-1",
     "user-2",
+    "assistant-2",
   ]);
 });
 

@@ -1,8 +1,18 @@
-import { ThreadId, type WorktreeSetupSnapshot } from "@t3tools/contracts";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  ThreadId,
+  type WorktreeSetupSnapshot,
+} from "@t3tools/contracts";
 import { resolveVisibleWorktreeSetup } from "@t3tools/client-runtime/worktree-setup";
 import { describe, expect, it } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";
-import { resolveWorktreeSetupSnapshot } from "./worktree-setup-state";
+import { appendPendingThreadMessages } from "./pending-thread-feed";
+import {
+  resolveWorktreeSetupAnchorIndex,
+  resolveWorktreeSetupSnapshot,
+} from "./worktree-setup-state";
 
 const threadId = ThreadId.make("setup-thread");
 const running: WorktreeSetupSnapshot = {
@@ -19,6 +29,20 @@ const running: WorktreeSetupSnapshot = {
   error: null,
 };
 
+const run = (
+  userMessageId: string,
+  requestedAt: string,
+  startedAt: string | null,
+  status: "running" | "queued" | "completed" = "completed",
+) => ({
+  userMessageId: MessageId.make(userMessageId),
+  status,
+  requestedAt: DateTime.makeUnsafe(requestedAt),
+  startedAt: startedAt === null ? null : DateTime.makeUnsafe(startedAt),
+});
+const firstMessage = { id: "first", createdAt: running.startedAt };
+const firstRun = run("first", running.startedAt, running.startedAt);
+
 describe("mobile worktree setup handoff", () => {
   it("keeps the setup identity after its card retires so the working header can take over", () => {
     const done = { ...running, phase: "done" as const, sequence: 2 };
@@ -29,22 +53,22 @@ describe("mobile worktree setup handoff", () => {
         live: held,
         recorded: null,
         runs: [],
-        followUpSent: false,
+        userMessages: [firstMessage],
       }),
     ).toBe(done);
     expect(
       resolveVisibleWorktreeSetup({
         live: held,
         recorded: null,
-        runs: [{ startedAt: DateTime.makeUnsafe(running.startedAt) }],
-        followUpSent: false,
+        runs: [firstRun],
+        userMessages: [firstMessage],
       }),
     ).toBeNull();
     const afterFirstMessageEdit = {
       live: held,
       recorded: null,
-      followUpSent: false,
-      runs: [{ startedAt: DateTime.makeUnsafe(running.startedAt) }, { startedAt: null }],
+      userMessages: [firstMessage],
+      runs: [firstRun, run("first", running.startedAt, null)],
     };
     expect(resolveVisibleWorktreeSetup(afterFirstMessageEdit)).toBeNull();
     expect(resolveWorktreeSetupSnapshot(threadId, undefined, held)).toBe(done);
@@ -53,7 +77,7 @@ describe("mobile worktree setup handoff", () => {
   it.each(["failed", "cancelled"] as const)(
     "retains %s details after the stream closes",
     (phase) => {
-      const settled = { ...running, phase, sequence: 3 };
+      const settled = { ...running, phase, sequence: 3, endedAt: "2026-09-17T00:00:30.000Z" };
       const held = resolveWorktreeSetupSnapshot(threadId, settled, running);
       expect(resolveWorktreeSetupSnapshot(threadId, null, held)).toBe(settled);
       expect(resolveWorktreeSetupSnapshot(threadId, running, held)).toBe(settled);
@@ -62,7 +86,7 @@ describe("mobile worktree setup handoff", () => {
           live: held,
           recorded: null,
           runs: [],
-          followUpSent: false,
+          userMessages: [firstMessage],
         }),
       ).toBe(settled);
       expect(
@@ -70,13 +94,13 @@ describe("mobile worktree setup handoff", () => {
           live: held,
           recorded: null,
           runs: [],
-          followUpSent: true,
+          userMessages: [firstMessage, { id: "follow-up", createdAt: "2026-09-17T00:01:00.000Z" }],
         }),
       ).toBeNull();
     },
   );
 
-  it("keeps a setup failure that settles after a follow-up started", () => {
+  it("keeps a setup failure that settles after the latest follow-up was sent", () => {
     const failedScript: WorktreeSetupSnapshot = {
       ...running,
       phase: "done",
@@ -94,27 +118,84 @@ describe("mobile worktree setup handoff", () => {
         },
       ],
     };
-    const runs = (followUpStartedAt: string) => [
-      { startedAt: DateTime.makeUnsafe(running.startedAt) },
-      { startedAt: DateTime.makeUnsafe(followUpStartedAt) },
-    ];
-    const visible = (followUpStartedAt: string) =>
+    const visible = (
+      snapshot: WorktreeSetupSnapshot,
+      followUp: { sentAt: string; startedAt: string | null; status?: "running" | "queued" },
+      shown = true,
+    ) =>
       resolveVisibleWorktreeSetup({
-        live: failedScript,
+        live: snapshot,
         recorded: null,
-        runs: runs(followUpStartedAt),
-        followUpSent: true,
+        runs: [firstRun, run("follow-up", followUp.sentAt, followUp.startedAt, followUp.status)],
+        userMessages: shown
+          ? [firstMessage, { id: "follow-up", createdAt: followUp.sentAt }]
+          : [firstMessage],
       });
-    expect(visible("2026-09-17T00:01:00.000Z")).toBe(failedScript);
-    expect(visible("2026-09-17T00:03:00.000Z")).toBeNull();
+    // Sent before the failure, its run started only afterwards.
     expect(
-      resolveVisibleWorktreeSetup({
-        live: { ...failedScript, stages: [] },
-        recorded: null,
-        runs: runs("2026-09-17T00:01:00.000Z"),
-        followUpSent: true,
+      visible(failedScript, {
+        sentAt: "2026-09-17T00:01:00.000Z",
+        startedAt: "2026-09-17T00:03:00.000Z",
+      }),
+    ).toBe(failedScript);
+    // Still queued and only shown in the queue, not the transcript.
+    expect(
+      visible(
+        failedScript,
+        { sentAt: "2026-09-17T00:01:00.000Z", startedAt: null, status: "queued" },
+        false,
+      ),
+    ).toBe(failedScript);
+    // A follow-up sent after the failure, such as a steer into the running turn, retires it.
+    expect(
+      visible(failedScript, {
+        sentAt: "2026-09-17T00:03:00.000Z",
+        startedAt: "2026-09-17T00:03:00.000Z",
       }),
     ).toBeNull();
+    expect(
+      visible(
+        failedScript,
+        { sentAt: "2026-09-17T00:03:00.000Z", startedAt: null, status: "queued" },
+        false,
+      ),
+    ).toBeNull();
+    expect(
+      visible(
+        { ...failedScript, stages: [] },
+        { sentAt: "2026-09-17T00:01:00.000Z", startedAt: "2026-09-17T00:01:00.000Z" },
+      ),
+    ).toBeNull();
+  });
+
+  it("anchors a setup that settles after a follow-up at the end of that turn", () => {
+    const queued = (id: string, createdAt: string) => ({
+      environmentId: EnvironmentId.make("env"),
+      threadId,
+      messageId: MessageId.make(id),
+      commandId: CommandId.make(id),
+      text: id,
+      attachments: [],
+      createdAt,
+    });
+    const [first, followUp] = appendPendingThreadMessages(
+      [],
+      [],
+      [queued("first", running.startedAt), queued("follow-up", "2026-09-17T00:01:00.000Z")],
+    );
+    if (first?.type !== "message" || followUp?.type !== "message") {
+      throw new Error("Expected message rows");
+    }
+    const reply = (id: string) => ({
+      ...first,
+      id,
+      message: { ...first.message, id: MessageId.make(id), role: "assistant" as const },
+    });
+    const feed = [first, reply("reply-1"), followUp, reply("reply-2")];
+    const settled = (endedAt: string) => ({ ...running, phase: "done" as const, endedAt });
+    expect(resolveWorktreeSetupAnchorIndex(feed, settled("2026-09-17T00:02:00.000Z"))).toBe(3);
+    expect(resolveWorktreeSetupAnchorIndex(feed, settled("2026-09-17T00:00:30.000Z"))).toBe(0);
+    expect(resolveWorktreeSetupAnchorIndex(feed, null)).toBe(0);
   });
 
   it("does not carry a previous thread's progress across navigation", () => {
