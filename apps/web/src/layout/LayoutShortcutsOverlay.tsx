@@ -5,7 +5,7 @@ import type {
 } from "@t3tools/contracts";
 import { evaluateWhenNode, resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import { useAtomValue } from "@effect/atom-react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import {
   Columns2Icon,
   LayersIcon,
@@ -94,7 +94,7 @@ function modifierLabel(shortcut: KeybindingShortcut): string {
 
 interface MenuRow {
   icon: LucideIcon;
-  label: string;
+  label: string | Msg;
   /**
    * The keys pressed while holding the layout modifier, and what each runs.
    * The menu answers them itself when no alt+cmd chord is bound for them
@@ -105,7 +105,7 @@ interface MenuRow {
 }
 
 /** The hold menu's three groups (pen WbSUY qlbwh). */
-const MENU_GROUPS: ReadonlyArray<{ label: string; rows: ReadonlyArray<MenuRow> }> = [
+const MENU_GROUPS: ReadonlyArray<{ label: string | Msg; rows: ReadonlyArray<MenuRow> }> = [
   {
     label: msg({ context: "shortcut group, things to open" })`Open`,
     rows: [
@@ -429,8 +429,8 @@ function LayoutHoldMenu() {
 
 /** The layout grid of the full sheet (pen F1nBI, UQkq1). */
 const SHEET_LAYOUT_GROUPS: ReadonlyArray<{
-  label: string;
-  rows: ReadonlyArray<{ label: string; commands: ReadonlyArray<KeybindingCommand> }>;
+  label: string | Msg;
+  rows: ReadonlyArray<{ label: string | Msg; commands: ReadonlyArray<KeybindingCommand> }>;
 }> = [
   {
     label: msg("Focus and move"),
@@ -494,7 +494,7 @@ const SHEET_LAYOUT_GROUPS: ReadonlyArray<{
 ];
 
 /** Areas for every other shortcut, by command prefix. */
-const SHEET_AREAS: ReadonlyArray<{ label: string; prefixes: ReadonlyArray<string> }> = [
+const SHEET_AREAS: ReadonlyArray<{ label: string | Msg; prefixes: ReadonlyArray<string> }> = [
   { label: msg("Chat and threads"), prefixes: ["chat.", "thread.", "navigation.", "sidebar."] },
   { label: msg("Composer"), prefixes: ["composer.", "modelPicker."] },
   {

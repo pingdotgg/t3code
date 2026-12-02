@@ -4,7 +4,7 @@ import type {
   ProviderInstanceId,
 } from "@t3tools/contracts";
 import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
 import { getActiveLocale, m, type MessageResolver } from "../../i18n/messages";
 import {
@@ -55,7 +55,7 @@ export function formatContextWindowCompactionMessage(
   return resolve(msg("Context compacts automatically when needed."));
 }
 
-const CONTEXT_BREAKDOWN_LABELS: Record<ContextBreakdownKind, string> = {
+const CONTEXT_BREAKDOWN_LABELS: Record<ContextBreakdownKind, string | Msg> = {
   system_prompt: msg("System prompt"),
   system_tools: msg("System tools"),
   mcp_tools: msg("MCP tools"),

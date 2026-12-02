@@ -61,7 +61,7 @@ import {
 import { useEnvironments, usePrimaryEnvironment } from "~/state/environments";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useTheme } from "./useTheme";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 import { m } from "~/i18n/messages";
 import {
   environmentSession,
@@ -475,7 +475,7 @@ export function startLegacyLayoutSettingsMigration(): () => void {
  */
 export function startLegacyThreadDetailsOrderMigration(i18n: {
   readonly whenLocaleReady: () => Promise<void>;
-  readonly translate: (message: string) => string;
+  readonly translate: (message: string | Msg) => string;
 }): () => void {
   let started = false;
   const removeLegacyKey = () => {

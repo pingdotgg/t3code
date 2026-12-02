@@ -191,7 +191,8 @@ export function TimelineApprovalCard({
   const canRespond = approval.responseCapability === "live";
   const canUseShortcuts =
     enableShortcuts && !disabled && !isResponding && canRespond && !backgroundThread && !!onRespond;
-  const options = approval.options ?? DEFAULT_APPROVAL_OPTIONS;
+  const options: ReadonlyArray<{ readonly decision: ProviderApprovalDecision }> =
+    approval.options ?? DEFAULT_APPROVAL_OPTIONS;
   const primary = resolveApprovalPrimaryDecision(options, alwaysAllow);
   const decline = options.find((option) => option.decision === "decline");
   const files = approval.requestKind === "file-change" ? (approval.files ?? []) : [];

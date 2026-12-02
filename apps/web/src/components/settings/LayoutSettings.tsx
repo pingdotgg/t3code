@@ -16,7 +16,7 @@ import {
   type LayoutSettings as LayoutSettingsValue,
   type LayoutTemplate,
 } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import {
   ArrowRightToLineIcon,
   Columns2Icon,
@@ -65,7 +65,7 @@ import { useSearchableSetting } from "./settingsSearch";
 
 interface PlacementOption<Value extends string> {
   value: Value;
-  label: string;
+  label: string | Msg;
   icon: LucideIcon;
 }
 

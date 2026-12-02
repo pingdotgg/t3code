@@ -1,6 +1,6 @@
 import type { ClientSettings } from "@t3tools/contracts";
 import { arrayMove } from "@dnd-kit/sortable";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
 // Ids are stored in client settings, so never rename one.
 export const THREAD_DETAILS_ITEMS = [
@@ -159,7 +159,7 @@ const LEGACY_CARD_TITLES = [
  */
 export function legacyThreadDetailsOrder(
   saved: unknown,
-  translate: (message: string) => string,
+  translate: (message: string | Msg) => string,
 ): ClientSettings["threadDetailsOrder"] | null {
   if (!Array.isArray(saved)) return null;
   const named = [

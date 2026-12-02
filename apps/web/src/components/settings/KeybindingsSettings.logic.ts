@@ -508,7 +508,7 @@ export function buildKeybindingCommandOptions(
 }
 
 /** Friendly names for built-in commands, shown in the Shortcuts table and settings search. */
-const COMMAND_LABELS: Partial<Record<string, string>> = {
+const COMMAND_LABELS: Partial<Record<string, string | Msg>> = {
   "workspace.focusNext": msg("Focus next workspace area"),
   "workspace.focusPrevious": msg("Focus previous workspace area"),
   "sidebar.toggle": msg("Toggle sidebar"),

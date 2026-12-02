@@ -1,5 +1,5 @@
 import { BUILT_IN_THEMES } from "@t3tools/shared/themePalettes";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { mFallback, msg, T, useGT, useMessages } from "gt-react";
 import { AppWindowIcon, MonitorIcon, MoonIcon, PaletteIcon, SunIcon } from "lucide-react";
 
 import { APP_ICON_OPTIONS, appIconOption } from "../appIcon";
@@ -195,7 +195,7 @@ export function useCommandPaletteThemeItems() {
           kind: "action",
           value: `app-icon:${option.id}`,
           title: messages(option.label),
-          searchTerms: [messages(option.label), option.label, "app icon"],
+          searchTerms: [messages(option.label), mFallback(option.label), "app icon"],
           icon: <img alt="" className="size-4" draggable={false} src={option.src} />,
           titleTrailingContent:
             currentAppIcon.id === option.id ? (

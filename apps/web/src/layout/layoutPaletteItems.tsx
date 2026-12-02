@@ -1,5 +1,5 @@
 import type { LayoutKeybindingCommand } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 import {
   ArrowDownIcon,
   ArrowDownToLineIcon,
@@ -91,7 +91,7 @@ export function buildOpenBesidePaletteItem(
 
 const LAYOUT_ENTRIES: ReadonlyArray<{
   command: LayoutKeybindingCommand;
-  title: string;
+  title: string | Msg;
   icon: LucideIcon;
   searchTerms?: ReadonlyArray<string>;
 }> = [
