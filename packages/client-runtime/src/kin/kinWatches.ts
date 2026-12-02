@@ -66,7 +66,7 @@ export function kinWatchAbout(watch: Pick<KinWatchLine, "kind" | "about">): stri
 }
 
 const stoppedBy = (by: KinWatchActor | null) =>
-  by === null || by.you ? "You" : (by.name ?? (by.kind === "code" ? "Kin" : "Someone"));
+  by === null || by.you ? "You" : (by.name ?? (by.kind === "code" ? "Avalon Flow" : "Someone"));
 
 /** The buttons a watch line offers, in order. */
 export type KinWatchAction = "look" | "stop" | "again";
@@ -353,7 +353,7 @@ export function kinFollowUpView(
     itemId: followUp.itemId,
     title: followUp.title.trim() === "" ? KIN_FOLLOW_UP_COPY.hidden : followUp.title,
     lines: [
-      `${when} ${followUp.agent?.name ?? "Kin"} ${KIN_FOLLOW_UP_ON_DUE[followUp.onDue]}.`,
+      `${when} ${followUp.agent?.name ?? "Avalon Flow"} ${KIN_FOLLOW_UP_ON_DUE[followUp.onDue]}.`,
       ...(asked === null ? [] : [asked]),
     ],
     stop: reader.ownerLevel || mine,

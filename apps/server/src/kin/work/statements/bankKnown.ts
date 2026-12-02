@@ -261,7 +261,7 @@ export const bankAnswer = (
           .join("; ")}. The invoice isn't recorded as paid until the owner confirms.`
       : bank.through === null
         ? "No bank statement is confirmed, so Avalon Flow can't see what reached the bank."
-        : `The confirmed bank statements cover every day to ${bank.through} on the accounts Avalon Flow has; Avalon Flow can't see the bank after that day.`,
+        : `The confirmed bank statements cover every day to ${bank.through} on the accounts Avalon Flow has; it can't see the bank after that day.`,
   ...(accounts && bank.accounts.length > 0
     ? {
         accounts: bank.accounts.map((one) => ({

@@ -97,7 +97,7 @@ describe("kinHostTroubleCardView", () => {
     [
       "signin",
       { count: 4, expiring: 2 },
-      "Avalon Flow keeps the 4 held turns and runs them once the account is signed in again. If Avalon Flow's settings can't sign it in, whoever set up Avalon Flow's computer can. 2 of them have set times and won't run if this lasts past them.",
+      "Avalon Flow keeps the 4 held turns and runs them once the account is signed in again. If Avalon Flow's settings can't sign it in, whoever set up its computer can. 2 of them have set times and won't run if this lasts past them.",
     ],
     [
       "space",

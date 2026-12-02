@@ -2,7 +2,7 @@
 # Set KIN_BACKUP_DEST (and, if the volume check can't see the encryption,
 # KIN_BACKUP_FLAGS=--i-know-dest-is-encrypted) in ~/.config/kin/backup.env.
 [Unit]
-Description=Back up Kin server state
+Description=Back up Avalon Flow server state
 ConditionPathExists=%h/.config/kin/backup.env
 
 [Service]

@@ -41,7 +41,7 @@ export const KIN_HOST_COPY = {
   unreadable: "Couldn't load how Avalon Flow's computer is doing.",
   onlyOwner: {
     title: "Avalon Flow's computer isn't open to you",
-    detail: "Avalon Flow's computer is looked after by whoever runs this Avalon Flow.",
+    detail: "The person who runs this Avalon Flow looks after its computer.",
   },
   measuring: "Avalon Flow is still measuring what uses the space.",
   noSpaceReading: "Avalon Flow couldn't read how much space is left.",

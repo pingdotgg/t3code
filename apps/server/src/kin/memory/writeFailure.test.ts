@@ -191,7 +191,7 @@ it.each([
   ],
   [
     "dream-remote",
-    "Avalon Flow couldn't send the nightly memory update to the online copy. Nothing Avalon Flow already remembered was lost, and tonight it reads the same days again; if this stays, ask whoever looks after Avalon Flow to check the memory repository's access.",
+    "Avalon Flow couldn't send the nightly memory update to the online copy. Nothing Avalon Flow already remembered was lost, and tonight it reads the same days again. If this stays, ask whoever looks after Avalon Flow to check the memory repository's access.",
   ],
 ] as const)("tells the owner what comes next after %s", (kind, words) => {
   assert.strictEqual(MEMORY_WRITE_FAILURE_WORDS[kind], words);

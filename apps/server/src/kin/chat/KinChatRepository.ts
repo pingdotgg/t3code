@@ -1671,13 +1671,13 @@ const make = Effect.gen(function* () {
         if (Option.isNone(org))
           return yield* new KinIdentityBootstrapError({
             message:
-              "Avalon Flow tables contain an unknown org instead of reserved org `kin-default`; restore the reserved identity or recreate the Avalon Flow tables.",
+              "Avalon Flow tables contain an unknown org instead of reserved org `kin-default`; restore the reserved identity or recreate the tables.",
           });
         const owner = yield* personOne({ orgId, personId });
         if (Option.isNone(owner))
           return yield* new KinIdentityBootstrapError({
             message:
-              "Avalon Flow org `kin-default` exists without owner person `kin-default-owner`; restore it or recreate the Avalon Flow tables.",
+              "Avalon Flow org `kin-default` exists without owner person `kin-default-owner`; restore it or recreate the tables.",
           });
         if (org.value.name !== input.orgName || owner.value.handle !== input.ownerHandle)
           yield* Effect.logInfo(

@@ -6,7 +6,7 @@ export const KIN_APP_COPY = {
   update: {
     title: "Update Avalon Flow",
     detail:
-      "This Avalon Flow app is older than your company's Avalon Flow. Install the newest version to keep going.",
+      "This app is older than your company's Avalon Flow. Install the newest version to keep going.",
     openFailed:
       "Couldn't open the link. Ask the person who runs your company's Avalon Flow for it.",
     alreadyUpdated: "Already updated? Close Avalon Flow and open it again.",
@@ -17,7 +17,7 @@ export const KIN_APP_COPY = {
     detail: "Getting the newest Avalon Flow. It opens again by itself.",
   },
   hostOlder:
-    "This company's Avalon Flow is older than this app. Ask its owner to update Avalon Flow's computer.",
+    "This company's Avalon Flow is older than this app. Ask its owner to update its computer.",
   phoneApps: {
     title: "Phone apps",
     unreadable: "Couldn't load the phone apps.",

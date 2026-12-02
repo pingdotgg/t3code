@@ -62,7 +62,7 @@ export function KinNoChat() {
   return (
     <>
       <WorkspacePageHeader electron={hasDesktopWindowChrome}>
-        <WorkspaceBreadcrumb ariaLabel="Kin" className="md:hidden">
+        <WorkspaceBreadcrumb ariaLabel="Avalon Flow" className="md:hidden">
           <WorkspaceBreadcrumbItem current>
             <h1 className="truncate">Chats</h1>
           </WorkspaceBreadcrumbItem>

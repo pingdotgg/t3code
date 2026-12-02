@@ -104,7 +104,7 @@ describe("making Kin's GitHub App from Settings", () => {
       const refused = yield* Effect.flip(flow.start([member], orgId));
       assert.strictEqual(refused.reason, "not_allowed");
       const started = yield* flow.start([owner], orgId);
-      assert.strictEqual(started.name, "Kin for Invented Studio");
+      assert.strictEqual(started.name, "Avalon Flow for Invented Studio");
       assert.match(started.path, /^\/api\/kin\/github-app\/new\?state=[\w-]{20,}$/);
     }).pipe(Effect.provide(layer)),
   );

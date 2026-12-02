@@ -219,7 +219,7 @@ function PairingForm({
       title={
         KIN_ONLY
           ? // oxlint-disable-next-line t3code/no-untranslated-copy -- Kin's copy stays English until Kin is translated
-            "Connect to your Avalon Flow"
+            "Connect to your team"
           : linked
             ? gt`Connect to ${{ environment: linked.label }}`
             : gt`Add environment`

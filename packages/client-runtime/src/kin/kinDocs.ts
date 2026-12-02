@@ -304,7 +304,7 @@ function kinDocWhen(at: string, now: Date): string {
 }
 
 const actorName = (actor: KinWorkActor, names: KinWorkNames, you: string) =>
-  actor._tag === "system" ? "Kin" : kinWorkName(actor, names, you);
+  actor._tag === "system" ? "Avalon Flow" : kinWorkName(actor, names, you);
 
 const VERB: Record<KinDocVersion["kind"], string> = {
   created: "Written",

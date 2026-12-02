@@ -204,7 +204,7 @@ interface Shortfall {
 const shortfallProblem = ({ asked, status }: Shortfall) =>
   status === 0
     ? "Avalon Flow couldn't reach GitHub to check its GitHub App, so agents work as you meanwhile. Avalon Flow keeps trying."
-    : `GitHub refused Avalon Flow's GitHub App when Avalon Flow asked ${asked} (status ${status}), so agents work as you meanwhile. Avalon Flow keeps trying.`;
+    : `GitHub refused Avalon Flow's GitHub App when it asked ${asked} (status ${status}), so agents work as you meanwhile. Avalon Flow keeps trying.`;
 
 /** What Kin knows of its App now: none set up, set up but unusable (and why), or working. */
 export type AppState =

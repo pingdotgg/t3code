@@ -1,5 +1,5 @@
 [Unit]
-Description=Hourly clear of old Kin temporary files
+Description=Hourly clear of old Avalon Flow temporary files
 
 [Timer]
 OnCalendar=hourly

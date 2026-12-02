@@ -523,7 +523,7 @@ export const submitPages = Effect.fn("KinStatements.submitPages")(function* (inp
   ].map((which): Problem => ({
     page: null,
     row: null,
-    line: `The ${which} balance you sent isn't the one Avalon Flow reads in the statement's text; Avalon Flow used the statement's.`,
+    line: `The ${which} balance you sent isn't the one Avalon Flow reads in the statement's text; it used the statement's.`,
   }));
   const problems = [...proof.problems, ...disagree];
   const rounds = input.stored.proofRounds + 1;

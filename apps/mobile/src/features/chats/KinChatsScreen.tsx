@@ -189,7 +189,7 @@ function KinChatsForHost({
   return (
     <View collapsable={false} className="flex-1 bg-screen">
       {newLeadAt === null ? (
-        <AppBar title="Kin" {...bar} />
+        <AppBar title="Avalon Flow" {...bar} />
       ) : (
         <KinChatsBar environmentId={newLeadAt.environmentId} orgId={newLeadAt.orgId} bar={bar} />
       )}
@@ -349,7 +349,7 @@ function KinChatsBar(props: {
   const target = { environmentId: props.environmentId, orgId: props.orgId };
   return (
     <AppBar
-      title="Kin"
+      title="Avalon Flow"
       {...props.bar}
       menus={[
         {

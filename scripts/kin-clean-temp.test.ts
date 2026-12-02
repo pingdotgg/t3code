@@ -154,7 +154,7 @@ main --now
 echo "builds $(ls "$BUILDS" | tr '\n' ' ')"
 echo "backups $(ls "$UPDATE_BACKUPS" | tr '\n' ' ')"`);
     expect(out[0], said).toMatch(
-      /^Cleared 5 old temporary item\(s\) and gave back .+\. Removed 2 old version\(s\) of Kin and 2 old backup\(s\)\.$/,
+      /^Cleared 5 old temporary item\(s\) and gave back .+\. Removed 2 old version\(s\) of Avalon Flow and 2 old backup\(s\)\.$/,
     );
     expect(out[1]).toMatch(/^kin-clean removed=5 freed_kb=\d+ failed=0 builds=2 backups=2$/);
     expect(out[2]).toBe("builds previous running writing ");

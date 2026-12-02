@@ -135,7 +135,7 @@ export function KinSettings(props: {
   return (
     <View collapsable={false} className="flex-1 bg-screen">
       <AppBar
-        title={inCodingApp ? "Kin" : "Settings"}
+        title={inCodingApp ? "Avalon Flow" : "Settings"}
         {...(inCodingApp
           ? settingsBack === undefined
             ? {}

@@ -424,7 +424,7 @@ function kinGitHubGuardRefusal(failed: KinGitHubGuardSetResult["failed"][number]
     case "unreachable":
       return `${repo}: Avalon Flow couldn't reach GitHub, so nothing changed.`;
     case "not_kin":
-      return `${repo}: this protection isn't Avalon Flow's, so Avalon Flow leaves it as it is.`;
+      return `${repo}: this protection isn't Avalon Flow's, so it leaves it as it is.`;
     case "refused":
       return failed.said === null
         ? `${repo}: GitHub refused.`
@@ -722,7 +722,7 @@ export function kinGitHubInstantRow(
           tone: "muted",
           label: "Every minute",
           detail:
-            "Avalon Flow didn't make this GitHub App, so it hasn't touched the App's webhook. Avalon Flow can set it, so GitHub tells Avalon Flow the moment something happens. If the App already sends its events somewhere else, Avalon Flow leaves it as it is.",
+            "Avalon Flow didn't make this GitHub App, so it hasn't touched the App's webhook. Avalon Flow can set it, so GitHub tells it the moment something happens. If the App already sends its events somewhere else, Avalon Flow leaves it as it is.",
           action: null,
           offer: true,
         }

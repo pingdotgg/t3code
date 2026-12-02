@@ -388,7 +388,7 @@ it.layer(layer)("KinWorkspace", (it) => {
         for (const name of ["invoice", "quotation", "receipt"])
           yield* fs.writeFileString(template(name), "// An older starter.\n");
         yield* git(root, "add", "--all");
-        yield* git(root, "commit", "-qm", "Avalon Flow's starter recipes, rendered by Avalon Flow");
+        yield* git(root, "commit", "-qm", "Avalon Flow's starter recipes");
         // The owner edits the quotation; the receipt is edited and then undone back to the starter.
         const edit = (name: string) =>
           Effect.gen(function* () {

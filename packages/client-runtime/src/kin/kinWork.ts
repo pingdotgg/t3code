@@ -1429,7 +1429,7 @@ const CATEGORY_LABEL = {
 } as const;
 
 export const kinWorkActorName = (actor: KinWorkActor, names: KinWorkNames) =>
-  actor._tag === "system" ? "Kin" : kinWorkName(actor, names);
+  actor._tag === "system" ? "Avalon Flow" : kinWorkName(actor, names);
 
 const principalFromText = (text: string | null): KinWorkPrincipal | null => {
   if (text === null) return null;

@@ -3415,7 +3415,7 @@ it.effect(
         const state = card(widget);
         assert.strictEqual(
           state.detail?.split("\n\n")[0],
-          `${kin.bank.key}: INR 83,500.00 received 15 Nov from Tidewater Freight. It names no invoice, and Avalon Flow has no recent rate close to the one it implies, so Avalon Flow won't guess.`,
+          `${kin.bank.key}: INR 83,500.00 received 15 Nov from Tidewater Freight. It names no invoice, and Avalon Flow has no recent rate close to the one it implies, so it won't guess.`,
         );
         assert.deepStrictEqual(
           state.options.map(({ label, action }) => [label, action?.line]),

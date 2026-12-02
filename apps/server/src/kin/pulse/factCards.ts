@@ -1124,7 +1124,7 @@ const invoiceChoiceCards = Effect.fn("KinFactCards.invoiceChoices")(function* (i
       question: `Which invoice does ${credit.key} pay?`,
       detail:
         choice.kind === "rate"
-          ? `${credit.key}: ${received} received ${shortDay(credit.date)} from ${choice.client}. It names no invoice, and Avalon Flow has no recent rate close to the one it implies, so Avalon Flow won't guess.`
+          ? `${credit.key}: ${received} received ${shortDay(credit.date)} from ${choice.client}. It names no invoice, and Avalon Flow has no recent rate close to the one it implies, so it won't guess.`
           : `${credit.key}: ${formatMoney({ minor: credit.amountMinor, currency: credit.currency })} received ${shortDay(credit.date)} from ${choice.client}. It names no invoice; each option says what Avalon Flow will record.`,
       options: plans.map((plan) => ({ label: factCardShown(plan).label, plan })),
       posted,

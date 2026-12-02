@@ -247,7 +247,7 @@ export function KinOfflineState(props: {
       detail={
         teammate
           ? `${props.resource} when you're back online.`
-          : `${props.resource} when the Avalon Flow environment reconnects.`
+          : `${props.resource} when Avalon Flow reconnects.`
       }
       {...(reconnect === null
         ? {}

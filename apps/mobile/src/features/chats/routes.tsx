@@ -89,13 +89,13 @@ export const KIN_SCREENS = {
       path: "kin",
       alias: ["kin/:environmentId/:orgId/numbers", "kin/:environmentId/:orgId/numbers/:number"],
     },
-    options: pageRoute({ title: "Kin" }),
+    options: pageRoute({ title: "Avalon Flow" }),
   }),
   // A Settings page: the name puts it in the Settings tab, beside the list on wide layouts.
   SettingsKin: createNativeStackScreen({
     screen: KinSettingsScreen,
     linking: "settings/kin",
-    options: pageRoute({ title: "Kin", itemStyle: "standard" }),
+    options: pageRoute({ title: "Avalon Flow", itemStyle: "standard" }),
   }),
   KinThisPhone: createNativeStackScreen({
     screen: KinThisPhoneScreen,

@@ -1331,7 +1331,7 @@ it.effect.each(scenarios)("memory writes through PRs: %s", (scenario) =>
           method: "POST",
           path: `/repos/${repo}/issues/${orphan}/comments`,
           body: {
-            body: "Avalon Flow closed this memory PR: no Avalon Flow memory write is waiting on it.",
+            body: "Avalon Flow closed this memory PR: no memory write is waiting on it.",
           },
         }),
       );
@@ -1440,13 +1440,13 @@ it.effect.each(scenarios)("memory writes through PRs: %s", (scenario) =>
           {
             path: `/repos/${repo}/issues/1/comments`,
             body: {
-              body: "Avalon Flow closed this memory PR: Avalon Flow saves memory without review now, so it kept these changes on its server; its next memory PR brings them to main.",
+              body: "Avalon Flow closed this memory PR: it saves memory without review now, so it kept these changes on its server; its next memory PR brings them to main.",
             },
           },
           ...[2, 3].map((number) => ({
             path: `/repos/${repo}/issues/${number}/comments`,
             body: {
-              body: "Avalon Flow closed this memory PR: Avalon Flow saves memory without review now, and its server doesn't have this PR's commit, so nothing from it was kept.",
+              body: "Avalon Flow closed this memory PR: it saves memory without review now, and its server doesn't have this PR's commit, so nothing from it was kept.",
             },
           })),
         ]);

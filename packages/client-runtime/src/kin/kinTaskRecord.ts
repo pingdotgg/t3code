@@ -1037,7 +1037,7 @@ export function kinTaskOrigin(
       : move.kind === "handedBack"
         ? `handed back by ${kinWorkName(move.by, names, "you")} · ${when(move.at)}`
         : move.kind === "handedBackChange"
-          ? `handed back by ${move.by._tag === "system" ? "Kin" : kinWorkName(move.by, names, "you")} · ${when(move.at)}`
+          ? `handed back by ${move.by._tag === "system" ? "Avalon Flow" : kinWorkName(move.by, names, "you")} · ${when(move.at)}`
           : [
               (asker !== null && samePrincipal(asker, move.giver)
                 ? `given to ${holder}`

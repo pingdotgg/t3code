@@ -21,17 +21,17 @@ export const KIN_SHELL_COPY = {
   stillUnreachable: "Still can't reach it.",
   ambiguous: "That has more than one link in it. Paste just the join link.",
   redirected:
-    "That link sent Avalon Flow somewhere else, so Avalon Flow stopped. Ask whoever sent it for a new one.",
-  tryAgain: "Avalon Flow couldn't reach your team's Avalon Flow just now. Try again.",
+    "That link sent Avalon Flow somewhere else, so it stopped. Ask whoever sent it for a new one.",
+  tryAgain: "Couldn't reach your team's Avalon Flow just now. Try again.",
   backOnTeam: (origin: string) =>
-    `Avalon Flow is back on your team's Avalon Flow at ${origin}, still signed in.`,
+    `Reconnected to your team's Avalon Flow at ${origin}, still signed in.`,
   signOutQuestion: "Sign out of your team's Avalon Flow?",
   signOutDetail: (host: string) =>
     `Avalon Flow on this computer signs out of ${host}. To come back, you'll need a new join link.`,
   signOutConfirm: "Sign Out",
   signOutClearFailed: (host: string) =>
     `Avalon Flow signed out, but it couldn't remove what ${host} stored on this computer.`,
-  clearFailed: "Avalon Flow couldn't finish signing out of your old team's Avalon Flow.",
+  clearFailed: "Couldn't finish signing out of your old team's Avalon Flow.",
   clearFailedDetail: (newOrigin: string, oldOrigin: string) =>
     `Avalon Flow is now on ${newOrigin}, but it couldn't remove what ${oldOrigin} stored on this computer.`,
 } as const;
@@ -63,7 +63,7 @@ export function kinShellJoinQuestion(input: {
   }
   if (current === null) {
     return {
-      message: `Join the Avalon Flow at ${origin}?`,
+      message: `Join Avalon Flow at ${origin}?`,
       detail:
         "A link from outside Avalon Flow asked to sign this computer in there. Join only if you expected this link.",
       confirm: "Join",
@@ -72,7 +72,7 @@ export function kinShellJoinQuestion(input: {
   }
   if (current === origin) {
     return {
-      message: `Sign in to the Avalon Flow at ${origin} again?`,
+      message: `Sign in to Avalon Flow at ${origin} again?`,
       detail:
         "Avalon Flow on this computer is already signed in there. A link from outside Avalon Flow asked to sign it in again.",
       confirm: "Sign In Again",
@@ -80,7 +80,7 @@ export function kinShellJoinQuestion(input: {
     };
   }
   return {
-    message: `Switch to the Avalon Flow at ${origin}?`,
+    message: `Switch to Avalon Flow at ${origin}?`,
     detail: `Avalon Flow on this computer is signed in to ${current}. ${staysUntil}`,
     confirm: "Switch",
     defaultToCancel: true,
@@ -97,7 +97,7 @@ export const KIN_SHELL_PAGE_HTML = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Kin</title>
+<title>Avalon Flow</title>
 <style>
 :root { color-scheme: light dark; --bg: #ffffff; --fg: #1f1611; --muted: #655c54; --line: #ddd6cc; --field: #ffffff; --primary: #2a1810; --on-primary: #f3e3cc; --danger: #b42318; --focus: #e8641a; }
 @media (prefers-color-scheme: dark) { :root { --bg: #14100d; --fg: #f3efe9; --muted: #a89f95; --line: #3a302a; --field: #1c1613; --primary: #f3e3cc; --on-primary: #2a1810; --danger: #ff8a7a; --focus: #ff8a2a; } }
@@ -131,27 +131,27 @@ button:disabled { opacity: 0.55; cursor: default; }
 <body>
 <div class="titlebar" aria-hidden="true"></div>
 <main id="join" hidden>
-  <div class="brand">${KIN_MARK_SVG}<span class="name">Kin</span></div>
+  <div class="brand">${KIN_MARK_SVG}<span class="name">Avalon Flow</span></div>
   <h1>Paste your join link</h1>
-  <p class="lead">It signs this computer in to your team's Kin.</p>
+  <p class="lead">It signs this computer in to your team's Avalon Flow.</p>
   <form id="join-form" novalidate>
     <label for="link">Join link</label>
     <input id="link" name="link" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://" aria-describedby="join-problem">
     <p id="join-problem" class="problem" role="alert"></p>
     <div class="actions">
       <button id="join-button" class="primary" type="submit" disabled>Join</button>
-      <button id="back-button" class="secondary" type="button" hidden>Back to your team's Kin</button>
+      <button id="back-button" class="secondary" type="button" hidden>Back to your team's Avalon Flow</button>
     </div>
   </form>
   <div class="hint">
     <p>Someone on your team sends you this link.</p>
-    <p>Already use Kin in a browser? Make a link there for this computer: Settings → Profile → Link a device. If you set up your company's Kin: Settings → Sharing &amp; access → Create link.</p>
+    <p>Already use Avalon Flow in a browser? Make a link there for this computer: Settings → Profile → Link a device. If you set up your company's Avalon Flow: Settings → Sharing &amp; access → Create link.</p>
   </div>
 </main>
 <main id="unreachable" hidden>
-  <div class="brand">${KIN_MARK_SVG}<span class="name">Kin</span></div>
-  <h1 id="unreachable-title">Can't reach your team's Kin.</h1>
-  <p class="lead" id="unreachable-detail">Check this computer's internet connection, or ask whoever runs your team's Kin whether it's up.</p>
+  <div class="brand">${KIN_MARK_SVG}<span class="name">Avalon Flow</span></div>
+  <h1 id="unreachable-title">Can't reach your team's Avalon Flow.</h1>
+  <p class="lead" id="unreachable-detail">Check this computer's internet connection, or ask whoever runs your team's Avalon Flow whether it's up.</p>
   <p id="unreachable-problem" class="problem" role="status"></p>
   <div class="actions">
     <button id="retry-button" class="primary" type="button">Try again</button>
@@ -172,9 +172,9 @@ export const KIN_SHELL_PAGE_SCRIPT = `"use strict";
   if (state.view === "unreachable" || state.view === "stopped") {
     $("unreachable").hidden = false;
     if (state.view === "stopped") {
-      $("unreachable-title").textContent = "Your team's Kin stopped working.";
-      $("unreachable-detail").textContent = "Kin reloaded it a few times, but it kept stopping.";
-    } else if (state.host) $("unreachable-detail").textContent = "Kin couldn't connect to " + state.host + ". Check this computer's internet connection, or ask whoever runs your team's Kin whether it's up.";
+      $("unreachable-title").textContent = "Your team's Avalon Flow stopped working.";
+      $("unreachable-detail").textContent = "Avalon Flow reloaded it a few times, but it kept stopping.";
+    } else if (state.host) $("unreachable-detail").textContent = "Avalon Flow couldn't connect to " + state.host + ". Check this computer's internet connection, or ask whoever runs your team's Avalon Flow whether it's up.";
     $("unreachable-problem").textContent = state.problem || "";
     const retry = $("retry-button");
     retry.focus();

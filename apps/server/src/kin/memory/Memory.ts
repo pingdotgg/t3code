@@ -758,7 +758,7 @@ const make = Effect.gen(function* () {
           branch,
           reason: "Reset tampered branch to anchor; unpushed work at the replaced tip is lost",
           owner:
-            "Avalon Flow's memory was changed outside Avalon Flow, so Avalon Flow put back its last saved copy. The outside changes were dropped.",
+            "Avalon Flow's memory was changed outside it, so it put back its last saved copy. The outside changes were dropped.",
         });
       }
     }).pipe(

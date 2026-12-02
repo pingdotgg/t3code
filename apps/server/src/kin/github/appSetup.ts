@@ -296,7 +296,7 @@ export const make = Effect.gen(function* () {
         ok: false,
         title: `GitHub made ${name}, but Avalon Flow couldn't keep its key`,
         detail:
-          "Avalon Flow's secret store on this computer refused it, so Avalon Flow can't use the App. Delete it on GitHub, then start again.",
+          "Avalon Flow's secret store on this computer refused it, so the App can't be used. Delete it on GitHub, then start again.",
         link: { label: "The App on GitHub", url: settingsUrl },
       } satisfies SetupOutcome;
     const at = yield* Clock.currentTimeMillis;

@@ -75,7 +75,7 @@ const SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 /** Whether a sum of minor units is still a number Kin keeps exactly. */
 export const isExact = (value: bigint) => value <= SAFE && value >= -SAFE;
 export const TOO_LARGE =
-  "Its figures run past what Avalon Flow can add up exactly, so Avalon Flow couldn't check them. Send a shorter period.";
+  "Its figures run past what Avalon Flow can add up exactly, so it couldn't check them. Send a shorter period.";
 export type TableResult =
   | { readonly _tag: "read"; readonly statement: Statement }
   | { readonly _tag: "no_table"; readonly reason: string };

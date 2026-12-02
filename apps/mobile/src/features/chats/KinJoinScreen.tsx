@@ -233,7 +233,7 @@ function KinJoinForm(props: { readonly openedLink: string }) {
                 </ListSection>
                 {target === null ? null : (
                   <Text textRole="footnote" className="px-4 text-foreground-muted">
-                    {`This joins the Avalon Flow at ${target.address}.`}
+                    {`This joins Avalon Flow at ${target.address}.`}
                   </Text>
                 )}
               </View>

@@ -5501,7 +5501,7 @@ it.effect("a question asked for someone that nobody answers lapses, and its chat
       );
       assert.match(
         (yield* Questions.lapsedTurnText(KinOrgId.make(orgId), toArjun.questionId))!.text,
-        /Arjun Nair isn't signed in to Kin, so asking again in Kin won't reach them/,
+        /Arjun Nair isn't signed in to Avalon Flow, so asking again there won't reach them/,
       );
       // Lapsed, it no longer counts among what waits on Zoya: she may be asked anew.
       assert.lengthOf(yield* Questions.openFor(KinOrgId.make(orgId), KinPersonId.make("zoya")), 0);

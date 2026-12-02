@@ -98,7 +98,10 @@ export const verifyRoster = Effect.fn("KinSessionRoster.verify")(
           _meta: {
             "io.modelcontextprotocol/protocolVersion": protocolVersion,
             "io.modelcontextprotocol/clientCapabilities": {},
-            "io.modelcontextprotocol/clientInfo": { name: "Kin roster check", version: "1" },
+            "io.modelcontextprotocol/clientInfo": {
+              name: "Kin roster check",
+              version: "1",
+            },
           },
         },
       }),

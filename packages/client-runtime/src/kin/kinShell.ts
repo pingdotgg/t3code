@@ -552,7 +552,7 @@ export const KIN_SECTIONS_PAGE = {
   title: "Sections",
   intro:
     "The parts of Avalon Flow your company uses. Turning one off hides it for everyone; nothing is deleted. Chats, Tasks and Docs are always on.",
-  olderHost: "This computer's Avalon Flow is older than sections. Update it to choose them.",
+  olderHost: "This computer's Avalon Flow is too old to change sections. Update it to choose them.",
   onlyOwner: {
     title: "Sections aren't open to you",
     detail: "The owner or a co-owner chooses the sections this company uses.",

@@ -343,7 +343,7 @@ const make = Effect.gen(function* () {
       yield* tellOwner(orgId, "guard-rails:push", {
         branch: main,
         reason:
-          "GitHub refused Avalon Flow's push of the guard-rails branch; Avalon Flow tries again with the next landing run",
+          "GitHub refused Avalon Flow's push of the guard-rails branch; it tries again with the next landing run",
       });
       return "waiting" as const;
     }
@@ -557,8 +557,8 @@ const make = Effect.gen(function* () {
           repo: target.github,
           number: pull.number,
           reason: kept
-            ? "Avalon Flow saves memory without review now, so it kept these changes on its server; its next memory PR brings them to main"
-            : "Avalon Flow saves memory without review now, and its server doesn't have this PR's commit, so nothing from it was kept",
+            ? "it saves memory without review now, so it kept these changes on its server; its next memory PR brings them to main"
+            : "it saves memory without review now, and its server doesn't have this PR's commit, so nothing from it was kept",
         })
         .pipe(
           Effect.catch(() =>
@@ -857,7 +857,7 @@ const make = Effect.gen(function* () {
           orgId,
           repo: target.github,
           number: pull.number,
-          reason: "no Avalon Flow memory write is waiting on it",
+          reason: "no memory write is waiting on it",
         })
         .pipe(
           Effect.catch(() =>

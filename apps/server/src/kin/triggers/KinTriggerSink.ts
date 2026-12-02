@@ -57,7 +57,7 @@ const refusedLaunch = (input: ThreadLaunchService.ThreadLaunchInput, why: string
           operation: "dispatch-message",
           commandId: input.commandId,
           projectId: input.projectId,
-          cause: new Error(`Kin scheduled task refused: ${why}`),
+          cause: new Error(`Avalon Flow scheduled task refused: ${why}`),
         }),
       ),
     ),
@@ -75,7 +75,7 @@ const refusedSend = (
         new OrchestratorCommandRejectedError({
           commandId: input.commandId,
           commandType,
-          cause: new Error(`Kin scheduled task refused: ${why}`),
+          cause: new Error(`Avalon Flow scheduled task refused: ${why}`),
         }),
       ),
     ),
@@ -271,7 +271,7 @@ export function wrapTaskDispatch<E, R, E2, R2>(
             return yield* new OrchestratorCommandRejectedError({
               commandId: input.commandId,
               commandType: "kin.trigger.bound_source",
-              cause: new Error("Kin trigger sources must stay unbound new_thread tasks"),
+              cause: new Error("Avalon Flow trigger sources must stay unbound new_thread tasks"),
             });
           }),
         });

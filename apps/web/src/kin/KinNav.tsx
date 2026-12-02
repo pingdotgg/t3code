@@ -86,7 +86,7 @@ function KinNavList(props: KinWorkTarget) {
   };
   return (
     <SidebarGroup>
-      <nav aria-label="Kin" className="flex flex-col gap-2">
+      <nav aria-label="Avalon Flow" className="flex flex-col gap-2">
         <SidebarMenu>
           {entries.map(({ destination, badge }) => {
             const Icon = ICON[destination];

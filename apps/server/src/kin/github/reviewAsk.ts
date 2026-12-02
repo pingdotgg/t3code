@@ -93,7 +93,7 @@ export const ASK_REFUSAL = {
   disconnected: `GitHub isn't connected to Avalon Flow. The owner or a co-owner connects it in Settings, Connections, GitHub. ${NOTHING}`,
   unreachable: `Avalon Flow couldn't reach GitHub just now. ${NOTHING}`,
   memory: (repo: string) =>
-    `${repo} is Avalon Flow's memory repo, which Avalon Flow never reviews. ${NOTHING}`,
+    `${repo} is Avalon Flow's memory repo, which it never reviews. ${NOTHING}`,
   unwatched: (repo: string, ownerLevel: boolean) =>
     `${repo} isn't a repo Avalon Flow watches, so nothing was started. ${ownerLevel ? "They add it in Settings, Connections." : "Only the owner can add it, in Settings, Connections: pass them that one step now with kin_relay, the step and the repo first, then who asked. Nothing brings it back to you: tell the asker it is with them and to ask again once it is added."}`,
   noLogin: (name: string) =>
@@ -103,7 +103,7 @@ export const PULL_REFUSAL = {
   missing: `Avalon Flow can't find this pull request. ${NOTHING}`,
   closed: `It isn't open. ${NOTHING}`,
   draft: `It is a draft: mark it ready and ask again. ${NOTHING}`,
-  kins: `Avalon Flow wrote it, so Avalon Flow doesn't review it. ${NOTHING}`,
+  kins: `Avalon Flow wrote it, so it doesn't review it. ${NOTHING}`,
   capped: `Avalon Flow has worked on it ${PER_THREAD_HOURLY} times this past hour. Ask again later. ${NOTHING}`,
   diff: `Avalon Flow couldn't read that pull request's changes just now. ${NOTHING}`,
   underWay: "a review of this head is already under way",

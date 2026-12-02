@@ -458,7 +458,7 @@ describe("kinGitHubInstantRow", () => {
       [
         "muted",
         "Every minute",
-        "Avalon Flow didn't make this GitHub App, so it hasn't touched the App's webhook. Avalon Flow can set it, so GitHub tells Avalon Flow the moment something happens. If the App already sends its events somewhere else, Avalon Flow leaves it as it is.",
+        "Avalon Flow didn't make this GitHub App, so it hasn't touched the App's webhook. Avalon Flow can set it, so GitHub tells it the moment something happens. If the App already sends its events somewhere else, Avalon Flow leaves it as it is.",
         null,
       ],
     ],

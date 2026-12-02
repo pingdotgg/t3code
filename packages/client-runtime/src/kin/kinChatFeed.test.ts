@@ -516,7 +516,7 @@ describe("rows", () => {
     });
     const rows = messageRows([agentMessage(1), page], viewer, new Set());
     const row = rows.find((one) => "message" in one && one.message.seq === 3);
-    expect(row).toMatchObject({ type: "message", authorLabel: "Kin" });
+    expect(row).toMatchObject({ type: "message", authorLabel: "Avalon Flow" });
     expect(kinMessageLayout(page)).toBe("page");
     expect(kinPageHead(page, "Zoya")?.greeting).toBe("Good morning, Zoya");
     expect(kinPageView(page.body, true).sections.map((section) => section.title)).toEqual([

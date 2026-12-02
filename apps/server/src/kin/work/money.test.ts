@@ -7707,7 +7707,7 @@ describe("money answers", () => {
         yield* turn(9, "How much cash do we have, and what is owed?");
         const seen = {
           knownThrough: "2026-10-01",
-          note: "The confirmed bank statements cover every day to 2026-10-01 on the accounts Avalon Flow has; Avalon Flow can't see the bank after that day.",
+          note: "The confirmed bank statements cover every day to 2026-10-01 on the accounts Avalon Flow has; it can't see the bank after that day.",
         };
         const asked = yield* LeadMoney.moneyQuery(scope, { view: "cash" });
         assert.deepInclude(asked.bank, seen);

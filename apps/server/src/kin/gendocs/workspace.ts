@@ -111,10 +111,7 @@ export type RecipeUndo =
     }
   | { readonly _tag: "refused"; readonly reason: string };
 // Only Kin writes commit messages here: a job's, a merge's and an undo's never read like these.
-const STARTER_SUBJECTS = [
-  "Avalon Flow's starter recipes",
-  "Avalon Flow's starter recipes, rendered by Avalon Flow",
-];
+const STARTER_SUBJECTS = ["Avalon Flow's starter recipes", "Avalon Flow's starter recipes"];
 const STARTER_RECIPES = Object.keys(STARTER_FILES).flatMap((file) => {
   const name = /^recipes\/([^/]+)\/RECIPE\.md$/.exec(file)?.[1];
   return name === undefined ? [] : [name];
@@ -361,7 +358,7 @@ export const layer = Layer.effect(
         "-q",
         "--no-verify",
         "-m",
-        "Avalon Flow's starter recipes, rendered by Avalon Flow",
+        "Avalon Flow's starter recipes",
       ]);
     });
 

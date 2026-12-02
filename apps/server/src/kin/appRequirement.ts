@@ -25,7 +25,7 @@ import * as ClientBuilds from "./clientBuilds.ts";
 import { KinServer } from "./KinServer.ts";
 
 export const TOO_OLD =
-  "This Avalon Flow app is too old for this company's Avalon Flow. Update the Avalon Flow app, then open it again.";
+  "This app is too old for this company's Avalon Flow. Update Avalon Flow, then open it again.";
 
 /** The host's release configuration, read once at start. Nothing in Kin writes it. */
 export interface KinAppRequirementSettings {

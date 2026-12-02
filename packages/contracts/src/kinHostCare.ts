@@ -187,7 +187,7 @@ function wordsByCause(card: TroubleFacts, at: (iso: string) => string): TroubleW
     case "signin":
       return {
         what: `The AI account behind ${who} is signed out, so ${card.agents.length > 1 ? "they" : "it"} couldn't work.`,
-        doing: `Avalon Flow keeps ${turns(card.count)} and runs ${them(card.count)} once the account is signed in again. If Kin's settings can't sign it in, whoever set up Kin's computer can.`,
+        doing: `Avalon Flow keeps ${turns(card.count)} and runs ${them(card.count)} once the account is signed in again. If Avalon Flow's settings can't sign it in, whoever set up its computer can.`,
         actions: ["sign_in", "retry"],
       };
     case "access":

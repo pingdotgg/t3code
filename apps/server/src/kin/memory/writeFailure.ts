@@ -18,7 +18,7 @@ export const MEMORY_WRITE_FAILURE_WORDS = {
   purge:
     "Avalon Flow couldn't save memory changes while older information was being removed from memory.",
   changed:
-    "Avalon Flow couldn't save a memory update because memory changed while Avalon Flow was working on it.",
+    "Avalon Flow couldn't save a memory update because memory changed while it was working on it.",
   remote:
     "Avalon Flow couldn't send the memory changes to the online copy. What is already saved on this server goes up with the next memory change; if this stays, ask whoever looks after Avalon Flow to check the memory repository's access.",
   review:
@@ -82,7 +82,7 @@ export const MEMORY_WRITE_FAILURE_WORDS = {
   "dream-base":
     "Avalon Flow couldn't finish the nightly memory update because the earlier version it read is gone.",
   "dream-remote":
-    "Avalon Flow couldn't send the nightly memory update to the online copy. Nothing Avalon Flow already remembered was lost, and tonight it reads the same days again; if this stays, ask whoever looks after Avalon Flow to check the memory repository's access.",
+    "Avalon Flow couldn't send the nightly memory update to the online copy. Nothing Avalon Flow already remembered was lost, and tonight it reads the same days again. If this stays, ask whoever looks after Avalon Flow to check the memory repository's access.",
   "dream-changed":
     "Avalon Flow couldn't save the nightly memory update because memory changed while it ran.",
   "missing-note": "Avalon Flow couldn't find the memory note it needed to update.",

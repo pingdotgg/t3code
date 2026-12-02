@@ -213,7 +213,7 @@ function KinHomeTabs(props: {
       );
     }
     return accessEnded ? (
-      <KinHomeMessage title="Kin" bottomClearance={bottomClearance} actions={[settings]}>
+      <KinHomeMessage title="Avalon Flow" bottomClearance={bottomClearance} actions={[settings]}>
         <EmptyState
           variant="plain"
           title={ACCESS_ENDED.title}
@@ -347,7 +347,7 @@ function KinWelcome() {
   return (
     <View collapsable={false} className="flex-1 bg-screen">
       <NativeStackScreenOptions options={{ headerTitle: undefined }} />
-      <AppBar title="Kin" />
+      <AppBar title="Avalon Flow" />
       <ScreenContent surface="screen">
         <ScreenScrollView
           className="flex-1"
@@ -357,7 +357,7 @@ function KinWelcome() {
           <EmptyState
             variant="plain"
             title="Welcome to Avalon Flow"
-            detail="Joining a team? Use the link they sent you. Running your own Avalon Flow? Connect this phone to the computer it runs on."
+            detail="Joining a team? Use the link they sent you. Running Avalon Flow for your own team? Connect this phone to the computer it runs on."
             action={
               <View className="items-center gap-3">
                 <Button
@@ -367,7 +367,7 @@ function KinWelcome() {
                 />
                 <Button
                   tone="secondary"
-                  label="Set up my own Avalon Flow"
+                  label="Set up Avalon Flow for my team"
                   onPress={() => navigation.navigate("ConnectionsNew")}
                 />
               </View>

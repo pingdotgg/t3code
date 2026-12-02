@@ -782,7 +782,7 @@ export const unconfirmedOnCard = (key: string, title: string, what: string, name
 const UNLESS_TYPED = "unless the owner or a co-owner types it to you in their own chat";
 
 const saidNoLine = (client: string, what: string, name: string, day: string) =>
-  `Not saved, and nothing on ${client} changed: ${name} said no to ${what} on Kin's card ${day}, so Avalon Flow doesn't ask again ${UNLESS_TYPED}. Invoices and quotes print what they had. Say in one line that ${name} said no to it; ${DONT} ${client}'s.`;
+  `Not saved, and nothing on ${client} changed: ${name} said no to ${what} on Avalon Flow's card ${day}, so Avalon Flow doesn't ask again ${UNLESS_TYPED}. Invoices and quotes print what they had. Say in one line that ${name} said no to it; ${DONT} ${client}'s.`;
 
 /**
  * Why a question to an owner-level person, in a turn only the owner level reads, about these
