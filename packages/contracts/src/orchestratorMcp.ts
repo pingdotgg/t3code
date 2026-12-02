@@ -956,7 +956,7 @@ export const OrchestratorMcpRequestSecretInput = Schema.Struct({
       'Values only the user has, in one card, e.g. email + password, with delivery "file". Returns `files` by name.',
   }),
   value: Schema.optional(PastedSecretValue).annotate({
-    description: 'Pasted in this thread; no card. A file unless delivery is "secretRef".',
+    description: "Pasted in this thread; no card.",
   }),
   /** Default 10 minutes. */
   timeoutMs: Schema.optional(
