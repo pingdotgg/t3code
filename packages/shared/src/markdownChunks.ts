@@ -42,6 +42,7 @@ const HTML_STANDALONE_TAG =
   /^ {0,3}(?:<[A-Za-z][A-Za-z0-9-]*(?:[ \t]+[A-Za-z_:][A-Za-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:[^ \t\r"'=<>`]+|'[^']*'|"[^"]*"))?)*[ \t]*\/?>|<\/[A-Za-z][A-Za-z0-9-]*[ \t]*>)[ \t]*\r?$/;
 const BLANK_LINE = /^[ \t]*\r?$/;
 const closesAtBlankLine = (next: string) => BLANK_LINE.test(next);
+const neverCloses = () => false;
 const flowParser = unified().use(remarkParse).use(remarkGfm).freeze();
 const HTML_FLOW_MAX_CHARS = 8 * 1024;
 // Parsing is far slower than the line scan, so a whole document shares one budget.
@@ -527,7 +528,7 @@ function splitMarkdownBlocks(
   let first = true;
   let closes: ((line: string) => boolean) | null = null;
   let ambiguousHtml = false;
-  let listCodeIndent = 0;
+  let blockIndent = 0;
   let afterBlankLine = false;
   let definitionEnd = -1;
   let pendingDefinitions: ReturnType<typeof readLinkDefinitions> | undefined;
@@ -624,9 +625,9 @@ function splitMarkdownBlocks(
     const continued = whitespace.includes("\t")
       ? " ".repeat(indent) + line.slice(whitespace.length)
       : line;
-    if (closes && listCodeIndent && !blank && indent < listCodeIndent) {
+    if (closes && blockIndent && !blank && indent < blockIndent) {
       closes = null;
-      listCodeIndent = 0;
+      blockIndent = 0;
       afterHeading = true;
       resetFlow(lineIndex);
     }
@@ -640,9 +641,18 @@ function splitMarkdownBlocks(
     if (closes !== null) {
       if (closes(continued)) {
         closes = null;
-        listCodeIndent = 0;
+        blockIndent = 0;
         closedBlock = true;
         resetFlow(lineIndex + 1);
+      } else if (
+        knownLines &&
+        !ambiguousHtml &&
+        openWrappers === 0 &&
+        closes === neverCloses &&
+        dedented &&
+        !blank
+      ) {
+        knownLines.set(lineIndex + 1, "indented-code");
       }
     } else if (first && FRONTMATTER_OPEN.test(line) && hasFrontmatterClose(sourceLines)) {
       closes = (next) => {
@@ -843,12 +853,15 @@ function splitMarkdownBlocks(
               ))
               ? blockCloser(fenceContent)
               : null;
-          const indentedListCode: boolean =
-            contentColumn > 0 && !canStartBlock && !paragraphOpen && !blank;
+          const indentedCode: boolean =
+            !canStartBlock &&
+            !paragraphOpen &&
+            !blank &&
+            (contentColumn > 0 || first || afterBlankLine || afterHeading || afterClosedBlock);
           // Indented code has no closing marker. Reprocess the first dedented line outside it.
-          listCodeIndent = indentedListCode ? contentColumn + 4 : listCloser ? fenceIndent : 0;
-          const closer: ReturnType<typeof blockCloser> = indentedListCode
-            ? () => false
+          blockIndent = indentedCode ? contentColumn + 4 : listCloser ? fenceIndent : 0;
+          const closer: ReturnType<typeof blockCloser> = indentedCode
+            ? neverCloses
             : listCloser
               ? (next: string) => listCloser(next.slice(fenceIndent))
               : blockCloser(line);
@@ -972,7 +985,7 @@ function splitMarkdownBlocks(
             !isSpanningBlockOpen(line)
           ) {
             isBodyLine[lineIndex] =
-              ATX_HEADING.test(line) || (thematicBreak && !setextHeading)
+              ATX_HEADING.test(line) || thematicBreak || setextHeading
                 ? 2
                 : (item && opensItem) || opensQuote
                   ? 3
