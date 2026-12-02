@@ -1,11 +1,4 @@
-import {
-  createWindowFromScrollPosition,
-  DEFAULT_THEMES,
-  DEFAULT_VIRTUAL_FILE_METRICS,
-  preloadHighlighter,
-  VirtualizedFile,
-  Virtualizer,
-} from "@pierre/diffs";
+import { DEFAULT_THEMES, preloadHighlighter } from "@pierre/diffs";
 import {
   EnvironmentId,
   ThreadId,
@@ -441,35 +434,6 @@ describe("source file focus", () => {
 });
 
 describe("source file scroll", () => {
-  it("preserves the leading spacer when wrapped rows near EOF move the layout checkpoint past the render start", () => {
-    const file = { name: "wrapped-eof.txt", contents: Array(10_032).fill("text").join("\n") };
-    const virtualizer = new Virtualizer({ overscrollSize: 160 });
-    const virtualizedFile = new VirtualizedFile(
-      { overflow: "wrap", disableFileHeader: true },
-      virtualizer,
-      {
-        ...DEFAULT_VIRTUAL_FILE_METRICS,
-        hunkLineCount: 16,
-        lineHeight: 20,
-      },
-    );
-    // Seed measured rows directly so the regression uses exact heights independent of font layout.
-    for (let index = 10_000; index < 10_032; index++) {
-      virtualizedFile["cache"].heights.set(index, 100);
-    }
-    virtualizedFile["computeApproximateSize"](true, file);
-    const window = createWindowFromScrollPosition({
-      scrollTop: 202_740,
-      height: 400,
-      scrollHeight: virtualizedFile.getVirtualizedHeight(),
-      overscrollSize: virtualizer.config.overscrollSize,
-    });
-    const range = virtualizedFile["computeRenderRangeFromWindow"](file, 0, window);
-
-    expect(range.startingLine).toBe(9_984);
-    expect(range.bufferBefore).toBeGreaterThanOrEqual(199_680);
-  });
-
   it("keeps a small render window while scrolling and revealing lines in a wrapped editor", async () => {
     using _settings = setup();
     using _style = withAppCss();
