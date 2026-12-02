@@ -167,7 +167,8 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       hadQueuedRuns.current = true;
       return;
     }
-    if (hadQueuedRuns.current) navigation.goBack();
+    // Edit closes the sheet itself; a second goBack would pop the thread under it.
+    if (hadQueuedRuns.current && navigation.isFocused()) navigation.goBack();
   }, [navigation, queuedRuns.length]);
 
   const act = async (runId: RunId, action: QueueAction) => {
@@ -191,7 +192,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
         );
         return;
       }
-      navigation.goBack();
+      if (navigation.isFocused()) navigation.goBack();
       const restored = await restoreQueuedMessageToDraft({
         threadKey,
         environmentId: target.environmentId,
