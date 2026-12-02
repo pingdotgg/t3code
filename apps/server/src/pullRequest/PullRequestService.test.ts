@@ -2737,6 +2737,45 @@ it.effect("routes Azure reads and writes through the requested organization's ch
   }),
 );
 
+it.effect("re-reads Azure checks after an action named by the full repository path", () =>
+  Effect.gen(function* () {
+    let reads = 0;
+    const service = yield* makeService({
+      projects: [
+        project({
+          id: "org-a",
+          title: "org-a",
+          workspaceRoot: "/org-a",
+          repository: "org-a/project/_git/web",
+          provider: SourceControlProviderKind.make("azure-devops"),
+          host: "dev.azure.com",
+        }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("azure-devops"), {
+          ...keyedByCanonicalKey,
+          getChangeRequestChecks: () =>
+            Effect.sync(() => {
+              reads += 1;
+              return { state: "open" as const, checks: [] };
+            }),
+          runAction: () => Effect.void,
+        }),
+      ],
+    });
+    const reference = {
+      projectId: "org-a" as ProjectId,
+      host: "dev.azure.com",
+      repository: "org-a/project/_git/web",
+      number: 7,
+    };
+    yield* service.checks(reference);
+    yield* service.runAction({ ...reference, action: "close" });
+    yield* service.checks(reference);
+    assert.strictEqual(reads, 2);
+  }),
+);
+
 it.effect.each([
   {
     host: "ssh.dev.azure.com",
