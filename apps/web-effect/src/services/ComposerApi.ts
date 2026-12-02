@@ -38,8 +38,10 @@ import {
 } from "@t3tools/client-runtime/connection";
 import {
   type ComposerThreadCandidate,
+  matchComposerProjectItems,
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { scopeThreadShell } from "@t3tools/client-runtime/state/models";
 import { withDeviceHubQuery } from "@t3tools/client-runtime/device/hub-access";
 import { openSpeechStream } from "@t3tools/client-runtime/voice-input";
@@ -74,6 +76,7 @@ import {
   type ProviderStatusNotice,
   type ModelOptionSelection,
   ThreadMention,
+  type ProjectMention,
   type RuntimeModeValue,
   type SendPromptInput,
 } from "../components/composer/composerSchemas.ts";
@@ -234,6 +237,8 @@ export class ComposerApi extends Context.Service<
       query: string,
       excludeThreadId?: ThreadId,
     ) => Effect.Effect<ReadonlyArray<ThreadMention>, ComposerError>;
+    /** Projects on this machine to mention with `@` as their folders; an empty query matches none. */
+    readonly searchProjects: (query: string) => Effect.Effect<ReadonlyArray<ProjectMention>>;
     /** The server's predicted next prompt for a thread, or null when it has none. */
     readonly promptSuggestion: (threadId: ThreadId) => Stream.Stream<string | null, ComposerError>;
     /**
@@ -963,6 +968,26 @@ const make = Effect.gen(function* () {
     }).map((item) => ({ threadId: item.thread.threadId, title: item.label }));
   });
 
+  const searchProjects = Effect.fn("ComposerApi.searchProjects")(function* (query: string) {
+    const environmentId = yield* rpc.environmentId;
+    const snapshot = Option.flatMap(
+      yield* Stream.runHead(shells.changes(environmentId)),
+      (state) => state.snapshot,
+    );
+    if (Option.isNone(snapshot)) return [];
+    const config = Option.getOrNull(yield* Stream.runHead(servers.config(environmentId)));
+    const scratchRoot = config?.scratchWorkspaceRoot ?? null;
+    return matchComposerProjectItems({
+      projects: snapshot.value.projects.map((project) => ({
+        ...project,
+        environmentId,
+        ...(isScratchProject(project, scratchRoot) ? { isScratch: true as const } : {}),
+      })),
+      environmentId,
+      query,
+    }).map(({ id, label, path }) => ({ id, title: label, path }));
+  });
+
   const restartAgentSession = Effect.fn("ComposerApi.restartAgentSession")(
     function* (input: {
       readonly threadId: ThreadId;
@@ -1334,6 +1359,7 @@ const make = Effect.gen(function* () {
     // A failed scan leaves the machine-wide lists, as apps/web does.
     refreshWorkspace: (input) => refreshWorkspace(input).pipe(Effect.ignore),
     searchThreads,
+    searchProjects,
     promptSuggestion: (threadId) =>
       Stream.unwrap(
         rpc.client.pipe(
@@ -1529,6 +1555,7 @@ export const makeMemory = (options?: ComposerApiMemoryOptions) =>
                   thread.title.toLowerCase().includes(query.trim().toLowerCase()),
                 ),
           ),
+        searchProjects: () => Effect.succeed([]),
         promptSuggestion: () =>
           options?.suggestion === undefined ? Stream.empty : Stream.succeed(options.suggestion),
         forkSideChat: () => Effect.succeed(ThreadId.make("thread-side-1")),

@@ -50,6 +50,7 @@ import type {
   ComposerSettings,
   ComposerSkill,
   DispatchModeValue,
+  ProjectMention,
   PullRequestMention,
   RuntimeModeValue,
   ThreadMention,
@@ -278,6 +279,7 @@ function searchSlashItems(
 interface MenuContext {
   readonly fileResults: ReadonlyArray<ProjectFileEntry>;
   readonly threadResults: ReadonlyArray<ThreadMention>;
+  readonly projectResults: ReadonlyArray<ProjectMention>;
   readonly pullRequestResults: ReadonlyArray<PullRequestMention>;
   readonly modelOptions: ReadonlyArray<ProviderModelOption>;
   readonly currentThreadId: ThreadId | undefined;
@@ -331,6 +333,15 @@ export function buildMenuItems(
       provider: option.provider,
       model: option.model,
     }));
+    // apps/web's project rows: another project's folder, by its full path.
+    const projects = context.projectResults.map((project) => ({
+      kind: "path" as const,
+      id: project.id,
+      label: project.title,
+      description: project.path,
+      path: project.path,
+      pathKind: "directory",
+    }));
     const files = context.fileResults.map((entry) => ({
       kind: "path" as const,
       id: `path:${entry.kind}:${entry.path}`,
@@ -339,7 +350,7 @@ export function buildMenuItems(
       path: entry.path,
       pathKind: entry.kind,
     }));
-    return [...threads, ...models, ...files];
+    return [...threads, ...models, ...projects, ...files];
   }
   const skills = context.provider?.skills ?? [];
   if (trigger.kind === "skill") {

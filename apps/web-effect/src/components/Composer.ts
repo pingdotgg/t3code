@@ -199,10 +199,14 @@ class SearchThreads extends Command.Service<SearchThreads>()("t3/ComposerSearchT
     Effect.gen(function* () {
       const api = yield* ComposerApi.ComposerApi;
       return ({ query, excludeThreadId }) =>
-        api.searchThreads(query, excludeThreadId).pipe(
+        Effect.all([api.searchThreads(query, excludeThreadId), api.searchProjects(query)]).pipe(
           Effect.match({
-            onSuccess: (threads) =>
-              ComposerMessage.SucceededSearchThreads({ query, threads: [...threads] }),
+            onSuccess: ([threads, projects]) =>
+              ComposerMessage.SucceededSearchThreads({
+                query,
+                threads: [...threads],
+                projects: [...projects],
+              }),
             onFailure: () => Component.noop,
           }),
         );
@@ -897,6 +901,10 @@ function menuStateOf(
             threadResults:
               trigger.kind === "path" && model.threadQuery === trigger.query
                 ? model.threadResults
+                : [],
+            projectResults:
+              trigger.kind === "path" && model.threadQuery === trigger.query
+                ? model.projectResults
                 : [],
             pullRequestResults:
               trigger.kind === "pull-request"
@@ -1646,6 +1654,7 @@ const triggerSearches = ($: ComposerStep, text: string, cursor: number | null) =
     fileResults?: [];
     threadQuery?: string;
     threadResults?: [];
+    projectResults?: [];
   } = {};
   if (trigger?.kind === "path") {
     if ($.props.cwd.length > 0 && trigger.query !== $.model.fileQuery) {
@@ -1662,6 +1671,7 @@ const triggerSearches = ($: ComposerStep, text: string, cursor: number | null) =
       );
       fields.threadQuery = trigger.query;
       fields.threadResults = [];
+      fields.projectResults = [];
     }
   }
   return { commands, fields };
@@ -2201,6 +2211,7 @@ export const ComposerNoDeps = ComposerDef.make({
       fileResults: [],
       threadQuery: null,
       threadResults: [],
+      projectResults: [],
       threadMentions: [],
       annotations: [],
       sendAfterUpload: false,
@@ -2434,8 +2445,10 @@ export const ComposerNoDeps = ComposerDef.make({
       ),
     SucceededSearchFiles: ($, { query, entries }) =>
       query === $.model.fileQuery ? $.evolve({ fileResults: entries }) : $.model,
-    SucceededSearchThreads: ($, { query, threads }) =>
-      query === $.model.threadQuery ? $.evolve({ threadResults: threads }) : $.model,
+    SucceededSearchThreads: ($, { query, threads, projects }) =>
+      query === $.model.threadQuery
+        ? $.evolve({ threadResults: threads, projectResults: projects })
+        : $.model,
     ToggledModelPicker: ($) => toggleModelPicker($),
     UpdatedModelQuery: ($, { query }) => $.evolve({ modelQuery: query, modelIndex: 0 }),
     SelectedPickerProvider: ($, { provider }) =>

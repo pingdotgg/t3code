@@ -162,6 +162,14 @@ export type ModelFavorite = typeof ModelFavorite.Type;
 export const ThreadMention = Schema.Struct({ threadId: ThreadId, title: Schema.String });
 export type ThreadMention = typeof ThreadMention.Type;
 
+/** Another project on the thread's machine, which `@` inserts as its folder. */
+export const ProjectMention = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  path: Schema.String,
+});
+export type ProjectMention = typeof ProjectMention.Type;
+
 export const PullRequestMention = Schema.Struct({
   number: Schema.Number,
   title: Schema.String,

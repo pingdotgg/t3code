@@ -27,6 +27,7 @@ import {
   ModelFavorite,
   ModelOptionSelection,
   PickerTab,
+  ProjectMention,
   RuntimeModeValue,
   StashEntry,
   StoredDraft,
@@ -160,6 +161,7 @@ export const ComposerModel = Schema.Struct({
   fileResults: Schema.Array(ProjectFileEntry),
   threadQuery: Schema.NullOr(Schema.String),
   threadResults: Schema.Array(ThreadMention),
+  projectResults: Schema.Array(ProjectMention),
   threadMentions: Schema.Array(ThreadMention),
   /** Preview annotations and terminal excerpts the draft cites, sent as context records. */
   annotations: Schema.Array(CitedContextRecord),
@@ -317,7 +319,11 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   RequestedOpenPanel: { panel: ComposerPanel },
   HoveredMenuItem: { index: Schema.Number },
   SucceededSearchFiles: { query: Schema.String, entries: Schema.Array(ProjectFileEntry) },
-  SucceededSearchThreads: { query: Schema.String, threads: Schema.Array(ThreadMention) },
+  SucceededSearchThreads: {
+    query: Schema.String,
+    threads: Schema.Array(ThreadMention),
+    projects: Schema.Array(ProjectMention),
+  },
   ToggledModelPicker: {},
   UpdatedModelQuery: { query: Schema.String },
   SelectedPickerProvider: { provider: PickerTab },
