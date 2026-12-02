@@ -595,7 +595,8 @@ describe("releaseManagedTunnelOnShutdown", () => {
       const link = yield* CloudLink.CloudLink;
       expect(
         yield* link.applyRelayConfig({
-          relayUrl: "https://relay.example.test",
+          relayUrl: "https://relay.example.test/",
+          relayIssuer: " https://issuer.example.test:443/ ",
           cloudUserId: "user-123",
           environmentCredential: "environment-credential",
           cloudMintPublicKey:
@@ -604,6 +605,13 @@ describe("releaseManagedTunnelOnShutdown", () => {
         }),
       ).toMatchObject({ ok: true, endpointRuntimeStatus: { status: "running" } });
       expect(requests).toHaveLength(1);
+      expect(requests[0]!.url).toBe(
+        "https://relay.example.test/v1/environments/env_123/tunnel/recovery",
+      );
+      expect(yield* link.linkState()).toMatchObject({
+        relayUrl: "https://relay.example.test",
+        relayIssuer: "https://issuer.example.test",
+      });
       const body = requests[0]!.body;
       if (body._tag !== "Uint8Array") throw new Error("Expected a JSON recovery request");
       expect(

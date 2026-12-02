@@ -765,6 +765,8 @@ const make = Effect.gen(function* () {
   ) {
     const apply = Effect.gen(function* () {
       yield* validateRelayConfigPayload(payload);
+      const relayUrl = normalizeSecureRelayUrl(payload.relayUrl)!;
+      const relayIssuer = normalizeSecureRelayUrl(payload.relayIssuer ?? payload.relayUrl)!;
       yield* validateCloudMintPublicKey(payload.cloudMintPublicKey);
       // Reject unsupported runtimes before they can stop a healthy tunnel.
       if (
@@ -807,11 +809,8 @@ const make = Effect.gen(function* () {
       // Store runtime config last so partial writes cannot appear managed or respawn a stale tunnel.
       yield* secrets.remove(CLOUD_ENDPOINT_RUNTIME_CONFIG);
 
-      yield* secrets.set(RELAY_URL_SECRET, stringToBytes(payload.relayUrl));
-      yield* secrets.set(
-        RELAY_ISSUER_SECRET,
-        stringToBytes(payload.relayIssuer ?? payload.relayUrl),
-      );
+      yield* secrets.set(RELAY_URL_SECRET, stringToBytes(relayUrl));
+      yield* secrets.set(RELAY_ISSUER_SECRET, stringToBytes(relayIssuer));
       yield* secrets.set(CLOUD_LINKED_USER_ID, stringToBytes(payload.cloudUserId));
       yield* secrets.set(
         RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
