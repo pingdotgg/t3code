@@ -1019,13 +1019,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         }
       } else if (word === "chftn" && !hidden())
         html += `<sup>${noteDepth === undefined ? ++noteCount : noteCount}</sup>`;
-      else if (!hidden() && word === "page") {
-        if (noteDepth === undefined) finishPage();
-        else {
-          const breakHtml = lineBreak();
-          if (html && !html.endsWith(breakHtml)) html += breakHtml;
-        }
-      }
+      else if (!hidden() && word === "page" && noteDepth === undefined) finishPage();
       // \pagebb starts the paragraph on a new page; the first paragraph has no page to leave,
       // and inside a footnote html holds the note, not the page.
       else if (!hidden() && word === "pagebb" && arg !== 0 && html && noteDepth === undefined)
@@ -1042,7 +1036,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         nestedRowEnd = -1;
       } else if (!hidden() && (word === "par" || word === "line")) html += lineBreak();
       // Writers usually end the paragraph before these breaks; a second break would add a blank line.
-      else if (!hidden() && (word === "sect" || word === "column")) {
+      // A footnote has no page of its own, so its \page is one of these breaks.
+      else if (!hidden() && (word === "sect" || word === "column" || word === "page")) {
         if (html && !html.endsWith("<br>")) html += "<br>";
       } else {
         const character = RTF_CHARACTERS.get(word!);

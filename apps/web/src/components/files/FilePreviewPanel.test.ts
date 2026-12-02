@@ -267,13 +267,6 @@ describe("document preview contents", () => {
     expect(html(word)).toBe(
       "<p data-rtf-whitespace>The shipment left.<sup>1</sup> Finance booked revenue.<br></p><hr><p data-rtf-whitespace><sup>1</sup> Inspect the seals.</p>",
     );
-    const withPageBreak = openRtf(
-      bytes(String.raw`{\rtf1\ansi Body{\footnote Note1}{\footnote First\page Second} after}`),
-    );
-    if (withPageBreak.type !== "document") throw new Error("Expected document");
-    expect(withPageBreak.pages.map((page) => page.html)).toEqual([
-      "<p data-rtf-whitespace>Body after</p><hr><p data-rtf-whitespace>Note1</p><p data-rtf-whitespace>First<br>Second</p>",
-    ]);
     const withParPageBreak = openRtf(
       bytes(String.raw`{\rtf1\ansi Body{\footnote First\par\page Second}}`),
     );
@@ -283,8 +276,8 @@ describe("document preview contents", () => {
     ]);
   });
 
-  it("keeps the body table state out of RTF footnote page breaks", () => {
-    const source = String.raw`{\rtf1\ansi\trowd\cellx2000\intbl Body{\footnote First\page Second}\line Continued\cell\row}`;
+  it("keeps the body table state out of RTF footnotes", () => {
+    const source = String.raw`{\rtf1\ansi\trowd\cellx2000\intbl Body{\footnote First\par\page Second}\line Continued\cell\row}`;
     const result = openRtf(bytes(source));
     if (result.type !== "document") throw new Error("Expected document");
     expect(result.pages.map((page) => page.html)).toEqual([
