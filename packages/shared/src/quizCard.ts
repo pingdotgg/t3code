@@ -81,7 +81,7 @@ export function cardReplyProblem(input: {
       return "This number card's reply restates a formula the learner has already seen, so the card is plug-in arithmetic. Leave the formula where you taught it, ask a case that needs a step it doesn't give (combine it with an earlier idea, or run it backwards), and give only the new case's facts in reply.";
   }
   if (input.shownBefore + input.reply.trim().length >= MIN_CARD_REPLY_CHARS) return undefined;
-  return "The learner sees only real message text and this reply; thinking, plans, and anything you wrote while thinking are summarized away and never shown. Give any verdict as visible text before the card. Then teach the idea this card tests and why it holds, in visible text or in reply, and call the card again on a case that needs a step your teaching doesn't do. If this card is the opening check or an explain-back request, set purpose instead.";
+  return "The learner sees only real message text and this reply; thinking, plans, and anything you wrote while thinking are summarized away and never shown. Give any verdict as visible text before the card. Then teach the idea this card tests, why it holds and the facts it needs, in visible text or in reply, and call the card again on a case that needs a step your teaching doesn't do. If this card is the opening check or an explain-back request, set purpose instead.";
 }
 
 /** TeX equations with a letter on each side and no digit on the right, as bare skeletons ("f=μF"). */
