@@ -2,6 +2,8 @@
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 
 import { T3_HOME } from "../e2e.config.ts";
 import { runPromise, test, WEB } from "./t3.ts";
@@ -56,21 +58,24 @@ test(
     }, file);
     await screen.getByRole("menuitem", "Open with", { exact: true }).hover();
     await app.screenshot("open-with-on-diff-file");
+    // The fake editor renames its args file into place, so each arrival is complete.
+    // The server also probes it with `--version`; wait for the launch that opens a file.
+    const watching = Promise.withResolvers<void>();
+    const openedPath = runPromise(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        return yield* fs.watch(T3_HOME, { onReady: watching.resolve }).pipe(
+          Stream.filter((event) => event._tag === "Create" && event.path === "editor-args.txt"),
+          Stream.mapEffect(() => fs.readFileString(editorArgs)),
+          Stream.map((args) => args.split("\n").at(-2)),
+          Stream.filter((opened) => opened?.startsWith(`${project}/`) === true),
+          Stream.runHead,
+        );
+      }),
+    );
+    await watching.promise;
     await screen.getByRole("menuitem", "Cursor", { exact: true }).tap();
 
-    let openedPath: string | undefined;
-    await expect
-      .poll(async () => {
-        openedPath = await runPromise(
-          Effect.gen(function* () {
-            const fs = yield* FileSystem.FileSystem;
-            const args = yield* fs.readFileString(editorArgs);
-            return args.endsWith("\n") ? args.split("\n").at(-2) : undefined;
-          }).pipe(Effect.orElseSucceed(() => undefined)),
-        );
-        return openedPath?.startsWith(`${project}/`);
-      })
-      .toBe(true);
-    expect(openedPath?.slice(project.length + 1)).toBe(file);
+    expect(Option.getOrUndefined(await openedPath)).toBe(`${project}/${file}`);
   },
 );
