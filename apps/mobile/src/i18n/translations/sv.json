@@ -4185,6 +4185,8 @@
   "8c8cf0bc2721cb2c": "Använd senaste projekt",
   "7d8bec2dc3f0e1a6": "Starta nya trådar i det senaste projekt du använde på den här enheten.",
   "e2720410a76346cd": "Beta: {feature}",
+  "caaba10ea8887955": "Unattended work profile",
+  "69142be4e00253de": "Adds unattended-work guardrails to bot profiles: read-only integration access, least-privilege identity, and measurable run, duration, and concurrency limits.",
   "c8c52fccfab3ed12": "Inaktiva dagar",
   "bd1801b4c1402c9f": "Standardvärdena för automatisk markering som klar skiljer sig åt",
   "a39859173ceced06": "Fäll in arbetande och övervakande trådar i avsnittet Arbetar. De återvänder överst i listan när de behöver dig. När detta är på sorteras aktiva trådar efter tid och kan inte flyttas.",

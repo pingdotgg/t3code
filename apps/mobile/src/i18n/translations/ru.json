@@ -4233,6 +4233,8 @@
   "8c8cf0bc2721cb2c": "Использовать последний проект",
   "7d8bec2dc3f0e1a6": "Начинать новые треды в последнем проекте, который вы использовали на этом устройстве.",
   "e2720410a76346cd": "Бета: {feature}",
+  "caaba10ea8887955": "Unattended work profile",
+  "69142be4e00253de": "Adds unattended-work guardrails to bot profiles: read-only integration access, least-privilege identity, and measurable run, duration, and concurrency limits.",
   "c8c52fccfab3ed12": "Дней бездействия",
   "bd1801b4c1402c9f": "Настройки авторазбора по умолчанию различаются",
   "a39859173ceced06": "Сворачивает выполняющиеся и отслеживающие треды в раздел «В работе». Они возвращаются наверх списка, когда требуется ваше участие. Пока это включено, активные треды упорядочены по времени и их нельзя перемещать.",

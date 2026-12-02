@@ -67,6 +67,7 @@ import {
   type BotDraft,
 } from "./botPage.logic";
 import { BotAvatar } from "./BotAvatar";
+import { BotUnattendedProfileSection } from "./BotUnattendedProfileSection";
 
 function Field({
   label,
@@ -523,6 +524,12 @@ export function BotProfileForm(props: {
           </T>
         </p>
       </div>
+
+      <BotUnattendedProfileSection
+        environmentId={environmentId}
+        draft={draft}
+        setDraft={setDraft}
+      />
 
       <Field label={gt("Workspace")} htmlFor="bot-workspace">
         <Select

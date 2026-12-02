@@ -4186,6 +4186,8 @@
   "8c8cf0bc2721cb2c": "Use last project",
   "7d8bec2dc3f0e1a6": "Start new threads in the last project you used on this device.",
   "e2720410a76346cd": "Beta: {feature}",
+  "caaba10ea8887955": "Unattended work profile",
+  "69142be4e00253de": "Adds unattended-work guardrails to bot profiles: read-only integration access, least-privilege identity, and measurable run, duration, and concurrency limits.",
   "c8c52fccfab3ed12": "Inactive days",
   "bd1801b4c1402c9f": "Auto-settle defaults differ",
   "a39859173ceced06": "Fold working and monitoring threads into a Working section. They return to the top of the list when they need you. While this is on, active threads are ordered by time and cannot be moved.",

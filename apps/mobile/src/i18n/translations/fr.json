@@ -4179,6 +4179,8 @@
   "8c8cf0bc2721cb2c": "Utiliser le dernier projet",
   "7d8bec2dc3f0e1a6": "Démarre les nouveaux fils dans le dernier projet utilisé sur cet appareil.",
   "e2720410a76346cd": "Bêta : {feature}",
+  "caaba10ea8887955": "Unattended work profile",
+  "69142be4e00253de": "Adds unattended-work guardrails to bot profiles: read-only integration access, least-privilege identity, and measurable run, duration, and concurrency limits.",
   "c8c52fccfab3ed12": "Jours d’inactivité",
   "bd1801b4c1402c9f": "Les valeurs par défaut de clôture automatique diffèrent",
   "a39859173ceced06": "Regroupe les fils en cours et en surveillance dans une section En cours. Ils reviennent en haut de la liste quand ils ont besoin de vous. Tant que l’option est activée, les fils actifs sont triés par date et ne peuvent pas être déplacés.",

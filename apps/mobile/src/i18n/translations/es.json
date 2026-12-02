@@ -4179,6 +4179,8 @@
   "8c8cf0bc2721cb2c": "Usar el último proyecto",
   "7d8bec2dc3f0e1a6": "Inicia los hilos nuevos en el último proyecto que usaste en este dispositivo.",
   "e2720410a76346cd": "Beta: {feature}",
+  "caaba10ea8887955": "Unattended work profile",
+  "69142be4e00253de": "Adds unattended-work guardrails to bot profiles: read-only integration access, least-privilege identity, and measurable run, duration, and concurrency limits.",
   "c8c52fccfab3ed12": "Días de inactividad",
   "bd1801b4c1402c9f": "Los valores predeterminados de resolución automática difieren",
   "a39859173ceced06": "Agrupa los hilos activos y en seguimiento en la sección En curso. Vuelven arriba de la lista cuando te necesitan. Mientras esté activado, los hilos activos se ordenan por tiempo y no se pueden mover.",

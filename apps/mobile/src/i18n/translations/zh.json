@@ -4181,6 +4181,8 @@
   "8c8cf0bc2721cb2c": "使用上次的项目",
   "7d8bec2dc3f0e1a6": "在此设备上你最近使用的项目中开始新会话。",
   "e2720410a76346cd": "测试版：{feature}",
+  "caaba10ea8887955": "Unattended work profile",
+  "69142be4e00253de": "Adds unattended-work guardrails to bot profiles: read-only integration access, least-privilege identity, and measurable run, duration, and concurrency limits.",
   "c8c52fccfab3ed12": "不活跃天数",
   "bd1801b4c1402c9f": "自动收尾默认值不一致",
   "a39859173ceced06": "将正在执行和监控的会话收起到“运行中”分组。需要你处理时，它们会回到列表顶部。开启后，活跃会话按时间排序，且无法移动。",
