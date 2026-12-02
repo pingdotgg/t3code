@@ -15,15 +15,12 @@ test(
     await browser.addInitScript(() => {
       const send = WebSocket.prototype.send;
       const watched = new WeakSet<WebSocket>();
-      const pending = new Map<string, "refs" | "status">();
+      const refreshRequests = new Set<string>();
       WebSocket.prototype.send = function (data) {
         if (typeof data === "string") {
           for (const request of [JSON.parse(data)].flat()) {
             if (request?.tag === "vcs.listRefs" && request.payload?.refresh === true) {
-              pending.set(String(request.id), "refs");
-            }
-            if (request?.tag === "vcs.refreshStatus" && request.payload?.localOnly === true) {
-              pending.set(String(request.id), "status");
+              refreshRequests.add(String(request.id));
             }
           }
         }
@@ -31,19 +28,13 @@ test(
           watched.add(this);
           this.addEventListener("message", (event) => {
             if (typeof event.data !== "string") return;
-            const dataset = document.documentElement.dataset;
             for (const response of [JSON.parse(event.data)].flat()) {
-              if (response?._tag !== "Exit" || response.exit?._tag !== "Success") continue;
-              const requestId = String(response.requestId);
-              const kind = pending.get(requestId);
-              pending.delete(requestId);
-              if (kind === "refs") {
-                dataset.scenarioFreshRefs = "yes";
-              }
-              if (kind === "status") {
-                dataset.scenarioStatusRefreshes = String(
-                  Number(dataset.scenarioStatusRefreshes ?? 0) + 1,
-                );
+              if (
+                response?._tag === "Exit" &&
+                response.exit?._tag === "Success" &&
+                refreshRequests.delete(String(response.requestId))
+              ) {
+                document.documentElement.dataset.scenarioFreshRefs = "yes";
               }
             }
           });
