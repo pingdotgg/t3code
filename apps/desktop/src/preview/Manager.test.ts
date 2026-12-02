@@ -4120,6 +4120,30 @@ describe("PreviewManager", () => {
           }),
         ),
     );
+
+    effectIt.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+      "does not follow symlinked artifact directories for native operations",
+      () =>
+        withArtifactManager((manager, dir, fs) =>
+          Effect.gen(function* () {
+            const outside = `${dir}/outside`;
+            yield* fs.makeDirectory(outside);
+            yield* fs.writeFileString(`${outside}/secret.png`, "secret");
+            yield* manager.saveRecording("tab_recording", "video/webm", new Uint8Array([1]));
+            yield* fs.symlink(outside, `${dir}/artifacts/link`);
+            const linkedPath = `${dir}/artifacts/link/secret.png`;
+
+            expect(yield* failureOf(manager.revealArtifact(linkedPath))).toMatchObject({
+              _tag: "PreviewArtifactPathOutsideDirectoryError",
+            });
+            expect(yield* failureOf(manager.copyArtifactToClipboard(linkedPath))).toMatchObject({
+              _tag: "PreviewArtifactPathOutsideDirectoryError",
+            });
+            expect(showItemInFolder).not.toHaveBeenCalled();
+            expect(createFromPath).not.toHaveBeenCalled();
+          }),
+        ),
+    );
   });
 
   effectIt.effect("reveals only files inside the configured browser artifact directory", () =>

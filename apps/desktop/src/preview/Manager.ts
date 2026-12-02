@@ -1045,6 +1045,31 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       ),
     );
 
+  const resolveArtifactRealPath = Effect.fn("PreviewManager.resolveArtifactRealPath")(function* (
+    artifactPath: string,
+  ) {
+    const resolvedPath = yield* resolveArtifactPath(artifactPath);
+    const realPath = yield* attemptPromise({ operation: "resolveArtifactPath", artifactPath }, () =>
+      NodeFSP.realpath(resolvedPath).catch((cause: NodeJS.ErrnoException) => {
+        if (cause.code === "ENOENT" || cause.code === "ENOTDIR") return resolvedPath;
+        throw cause;
+      }),
+    );
+    const relativePath = path.relative(resolvedArtifactDirectory, realPath);
+    if (
+      relativePath.length === 0 ||
+      relativePath === ".." ||
+      relativePath.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relativePath)
+    ) {
+      return yield* new PreviewArtifactPathOutsideDirectoryError({
+        artifactPath,
+        artifactDirectory: resolvedArtifactDirectory,
+      });
+    }
+    return realPath;
+  });
+
   const tabIdForWebContents = Effect.fnUntraced(function* (webContentsId: number) {
     const tabs = yield* SynchronizedRef.get(tabsRef);
     return (
@@ -3616,7 +3641,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const revealArtifact = Effect.fn("PreviewManager.revealArtifact")(function* (
     artifactPath: string,
   ) {
-    const resolvedPath = yield* resolveArtifactPath(artifactPath);
+    const resolvedPath = yield* resolveArtifactRealPath(artifactPath);
     yield* attempt({ operation: "revealArtifact", artifactPath: resolvedPath }, () =>
       shell.showItemInFolder(resolvedPath),
     );
@@ -3625,7 +3650,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const copyArtifactToClipboard = Effect.fn("PreviewManager.copyArtifactToClipboard")(function* (
     artifactPath: string,
   ) {
-    const resolvedPath = yield* resolveArtifactPath(artifactPath);
+    const resolvedPath = yield* resolveArtifactRealPath(artifactPath);
     const image = yield* attempt(
       { operation: "copyArtifactToClipboard.load", artifactPath: resolvedPath },
       () => nativeImage.createFromPath(resolvedPath),
