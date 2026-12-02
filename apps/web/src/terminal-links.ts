@@ -147,7 +147,6 @@ function collectMatches(
 ): TerminalLinkMatch[] {
   const matches: TerminalLinkMatch[] = [];
   pattern.lastIndex = 0;
-  const firstAsterisk = line.indexOf("*");
 
   for (const rawMatch of line.matchAll(pattern)) {
     const quotedPath = rawMatch.groups?.path;
@@ -164,10 +163,7 @@ function collectMatches(
         ? trimClosingDelimiters(
             raw,
             kind,
-            emphasis ||
-              (firstAsterisk !== -1 && firstAsterisk < start && raw.includes("*")
-                ? openingEmphasisBefore(line, start)
-                : ""),
+            emphasis || (raw.includes("*") ? openingEmphasisBefore(line, start) : ""),
           )
         : raw;
     if (trimmed.length === 0) continue;
