@@ -58,10 +58,13 @@ describe("delimited file previews", () => {
     ]);
     expect(parseDelimitedPreview("a;b\tvalue", "\t").rows).toEqual([["a;b", "value"]]);
     expect(parseDelimitedPreview("\ufeff\r\n\r\nItem;Price\r\nBolt;3,5\r\n", ",").rows).toEqual([
-      [""],
-      [""],
       ["Item", "Price"],
       ["Bolt", "3,5"],
+    ]);
+    expect(parseDelimitedPreview("\n\nA\tB\n\n1\t2\n", "\t").rows).toEqual([
+      ["A", "B"],
+      [""],
+      ["1", "2"],
     ]);
   });
   it.each([
