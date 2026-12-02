@@ -636,6 +636,8 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     },
     Effect.scoped,
     Effect.timeout("5 seconds"),
+    // Node throws ENOEXEC synchronously for non-executable-format files, which Effect surfaces as a defect.
+    Effect.catchDefect(() => Effect.succeed(null)),
     Effect.orElseSucceed(() => null),
   );
 

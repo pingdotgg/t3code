@@ -1071,6 +1071,23 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           version: null,
         });
 
+        // A synchronous spawn ENOEXEC defect on a non-ELF decoy file must not abort resolution.
+        const enoexecSpawner = ChildProcessSpawner.make(() =>
+          Effect.die(Object.assign(new Error("spawn ENOEXEC"), { code: "ENOEXEC" })),
+        );
+        const { installation: enoexecInstallation } = yield* makeHarness({
+          baseDir,
+          spawner: enoexecSpawner,
+        });
+        expect(yield* enoexecInstallation.resolve(path.join(shims, "agy"))).toMatchObject({
+          executablePath: path.join(shims, "agy"),
+          source: "override",
+          version: null,
+        });
+        expect(
+          yield* enoexecInstallation.resolve(undefined, { PATH: shims }).pipe(Effect.flip),
+        ).toMatchObject({ operation: "resolve" });
+
         const { installation: windows } = yield* makeHarness({ baseDir, platform: "win32" });
         for (const name of ["agy.EXE", "agy.cmd"]) {
           const windowsDirectory = path.join(baseDir, `windows-${name}`);
