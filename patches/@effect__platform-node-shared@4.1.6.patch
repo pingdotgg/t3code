@@ -1,5 +1,5 @@
 diff --git a/dist/NodeChildProcessSpawner.d.ts b/dist/NodeChildProcessSpawner.d.ts
-index ac7b044..0ad793f 100644
+index ac7b04423778ade34fa967d28731d0f128610759..0ad793f0c33d802d4663af1f20f383120522f62c 100644
 --- a/dist/NodeChildProcessSpawner.d.ts
 +++ b/dist/NodeChildProcessSpawner.d.ts
 @@ -35,6 +35,8 @@
@@ -32,7 +32,7 @@ index ac7b044..0ad793f 100644
      readonly currentPid: Effect.Effect<Option.Option<ProcessId>>;
  }>;
 diff --git a/dist/NodeChildProcessSpawner.js b/dist/NodeChildProcessSpawner.js
-index 0257098..f166bc3 100644
+index 025709824cffb7bb2a8f4c20b79806dea794c34e..f166bc3b5244f76c2e8fa0a673e8420a0e6645c3 100644
 --- a/dist/NodeChildProcessSpawner.js
 +++ b/dist/NodeChildProcessSpawner.js
 @@ -88,20 +88,36 @@ const isProcessAlive = (command, childProcess) => {
@@ -94,7 +94,7 @@ index 0257098..f166bc3 100644
    if (globalThis.process.platform === "win32") {
      return yield* Effect.fail(PlatformError.systemError({
 diff --git a/dist/internal/proxyProcess.js b/dist/internal/proxyProcess.js
-index edd291c..5b14884 100644
+index edd291c8c09466ff05c45f9b68f0d50c6f74f6f6..137e9fb89b05647de48bad93ba607f0af624d6e5 100644
 --- a/dist/internal/proxyProcess.js
 +++ b/dist/internal/proxyProcess.js
 @@ -164,6 +164,7 @@ class Proxy {
@@ -105,6 +105,15 @@ index edd291c..5b14884 100644
    constructor(options) {
      this.options = options;
      try {
+@@ -186,7 +187,7 @@ class Proxy {
+       }
+       this.child = NodeChildProcess.spawn(options.executable ?? globalThis.process.execPath, options.args ?? ["--input-type=module", "-e", source], {
+         env,
+-        stdio: ["inherit", "inherit", "inherit", "ipc"],
++        stdio: ["inherit", "ignore", "ignore", "ipc"],
+         windowsHide: true
+       });
+       this.pid = this.child.pid;
 @@ -295,21 +296,31 @@ class Proxy {
    }
    startTimer(key) {
@@ -155,7 +164,7 @@ index edd291c..5b14884 100644
      const command = this.commands.get(message.id);
      if (command === undefined) return;
 diff --git a/dist/internal/proxyProcessSource.js b/dist/internal/proxyProcessSource.js
-index 3cd0dab..3d11435 100644
+index 3cd0dabe30e9f90ac854462cdb65440d9acd5c83..3d11435f1ba567d0929505e85f54aa5e2d427560 100644
 --- a/dist/internal/proxyProcessSource.js
 +++ b/dist/internal/proxyProcessSource.js
 @@ -54,6 +54,8 @@ export const run = ()       => {
@@ -198,7 +207,7 @@ index 3cd0dab..3d11435 100644
    })
  }
 diff --git a/dist/internal/proxyProcessWorker.js b/dist/internal/proxyProcessWorker.js
-index 6694313..92dd0a1 100644
+index 6694313fefcd21da1d020c46e616a2cb9c318bfd..92dd0a180952127c04f1ef6fcea4d35809c83f38 100644
 --- a/dist/internal/proxyProcessWorker.js
 +++ b/dist/internal/proxyProcessWorker.js
 @@ -49,6 +49,8 @@ export const run = () => {
