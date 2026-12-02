@@ -10235,6 +10235,20 @@
       }
     ]
   ],
+  "2dc8a5c87ee3d916": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Odczytano tożsamość środowiska",
+        "declined": "Odmówiono odczytania tożsamości środowiska",
+        "failed": "Nie udało się odczytać tożsamości środowiska",
+        "inProgress": "Odczytywanie tożsamości środowiska",
+        "other": "Odczytywanie tożsamości środowiska",
+        "stopped": "Zatrzymano odczytywanie tożsamości środowiska"
+      }
+    ]
+  ],
   "b586099637c674fd": [
     [
       "status",
@@ -10737,6 +10751,7 @@
   "509b376752a0aaac": "Wyświetl listę kart podglądu",
   "289a225a6b746ff3": "Zamknij kartę podglądu",
   "71eba0368e8e3de1": "Przeczytaj preferencje środowiska",
+  "7fa3ec6d5ac4c102": "Odczytaj tożsamość środowiska",
   "4feb18d51be76d7b": "Wyświetl listę podłączonych środowisk",
   "5c45e4a749201072": "Poproś o podłączenie środowiska",
   "a8522353343a1b62": "Zapomnij podłączone środowisko",

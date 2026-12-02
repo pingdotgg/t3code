@@ -9539,6 +9539,20 @@
       }
     ]
   ],
+  "2dc8a5c87ee3d916": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Identité de l’environnement lue",
+        "declined": "Refus de lire l’identité de l’environnement",
+        "failed": "Impossible de lire l’identité de l’environnement",
+        "inProgress": "Lecture de l’identité de l’environnement",
+        "other": "Lecture de l’identité de l’environnement",
+        "stopped": "Arrêt de la lecture de l’identité de l’environnement"
+      }
+    ]
+  ],
   "b586099637c674fd": [
     [
       "status",
@@ -10041,6 +10055,7 @@
   "509b376752a0aaac": "Lister les onglets d’aperçu",
   "289a225a6b746ff3": "Fermer un onglet d’aperçu",
   "71eba0368e8e3de1": "Lire les préférences de l’environnement",
+  "7fa3ec6d5ac4c102": "Lire l’identité de l’environnement",
   "4feb18d51be76d7b": "Lister les environnements associés",
   "5c45e4a749201072": "Demander l’association d’un environnement",
   "a8522353343a1b62": "Oublier un environnement associé",

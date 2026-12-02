@@ -5113,6 +5113,20 @@
       }
     ]
   ],
+  "2dc8a5c87ee3d916": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Read environment identity",
+        "declined": "Declined to read environment identity",
+        "failed": "Failed to read environment identity",
+        "inProgress": "Reading environment identity",
+        "other": "Reading environment identity",
+        "stopped": "Stopped reading environment identity"
+      }
+    ]
+  ],
   "b586099637c674fd": [
     [
       "status",
@@ -5634,6 +5648,7 @@
   "509b376752a0aaac": "List preview tabs",
   "289a225a6b746ff3": "Close a preview tab",
   "71eba0368e8e3de1": "Read environment preferences",
+  "7fa3ec6d5ac4c102": "Read environment identity",
   "4feb18d51be76d7b": "List linked environments",
   "5c45e4a749201072": "Ask to link an environment",
   "a8522353343a1b62": "Forget a linked environment",

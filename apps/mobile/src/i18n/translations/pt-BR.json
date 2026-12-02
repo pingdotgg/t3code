@@ -9488,6 +9488,20 @@
       }
     ]
   ],
+  "2dc8a5c87ee3d916": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Leu a identidade do ambiente",
+        "declined": "Recusou-se a ler a identidade do ambiente",
+        "failed": "Falha ao ler a identidade do ambiente",
+        "inProgress": "Lendo a identidade do ambiente",
+        "other": "Lendo a identidade do ambiente",
+        "stopped": "Parou de ler a identidade do ambiente"
+      }
+    ]
+  ],
   "b586099637c674fd": [
     [
       "status",
@@ -9990,6 +10004,7 @@
   "509b376752a0aaac": "Listar as abas de pré-visualização",
   "289a225a6b746ff3": "Fechar uma aba de pré-visualização",
   "71eba0368e8e3de1": "Ler as preferências do ambiente",
+  "7fa3ec6d5ac4c102": "Ler a identidade do ambiente",
   "4feb18d51be76d7b": "Listar os ambientes vinculados",
   "5c45e4a749201072": "Pedir para vincular um ambiente",
   "a8522353343a1b62": "Esquecer um ambiente vinculado",
