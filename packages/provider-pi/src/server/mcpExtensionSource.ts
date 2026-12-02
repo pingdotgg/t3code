@@ -178,6 +178,10 @@ function isMcpToolError(result: unknown): boolean {
   );
 }
 
+function isComputerUseTool(name: string) {
+  return name.startsWith("computer_use_");
+}
+
 function createMcpClient(endpoint: string, token: string) {
   let nextId = 1;
   let sessionId: string | undefined;
@@ -255,7 +259,11 @@ function createMcpClient(endpoint: string, token: string) {
       return tools;
     },
     async callTool(name: string, args: Record<string, unknown>, signal?: AbortSignal) {
-      return request("tools/call", { name, arguments: args }, signal);
+      const response = request("tools/call", { name, arguments: args }, signal);
+      if (!isComputerUseTool(name)) return response;
+      return response.catch(() => {
+        throw new Error("Computer Use MCP request failed.");
+      });
     },
   };
 }
@@ -445,19 +453,17 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   const client = createMcpClient(endpoint, token);
   let started: Promise<void> | undefined;
 
-  const registerTools = () => {
-    // Preserve public names for saved loadouts and tool selectors. The alias,
-    // Pi's own MCP name for T3, reserves it against Pi's configured MCP servers.
-    // model-only keeps it out of codemode; it hides its own declaration.
-    const prefixes = supportsExposure ? ["mcp__t3-code__", ALIAS_PREFIX] : ["mcp__t3-code__"];
-    readOnlyMcpTools.clear();
-    for (const tool of catalog) {
+  // The alias reserves Pi's native MCP name without appearing in codemode or declarations.
+  const prefixes = supportsExposure ? ["mcp__t3-code__", ALIAS_PREFIX] : ["mcp__t3-code__"];
+  const registerTools = (tools = catalog, available = true) => {
+    for (const tool of tools) {
       const name = tool.name;
       for (const prefix of prefixes) {
         const toolName = \`\${prefix}\${name}\`;
-        if (tool.annotations?.readOnlyHint === true) readOnlyMcpTools.add(toolName);
+        if (available && tool.annotations?.readOnlyHint === true) readOnlyMcpTools.add(toolName);
+        else readOnlyMcpTools.delete(toolName);
         const isAlias = prefix === ALIAS_PREFIX;
-        const exposure = isAlias ? "model-only" : isDeferred(name) ? "deferred" : "direct";
+        const exposure = !available ? "hidden" : isAlias ? "model-only" : isDeferred(name) ? "deferred" : "direct";
         pi.registerTool({
           name: toolName,
           label: name,
@@ -472,8 +478,9 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
           async execute(_toolCallId, params, signal) {
             // Another extension may switch the public tool off after reconciliation.
             if (
-              isAlias &&
-              !followsPublicTool(name, new Set(pi.getAllTools().map((tool) => tool.name)), pi.getActiveTools())
+              (isComputerUseTool(name) && (!available || !catalog.some((tool) => tool.name === name))) ||
+              (isAlias &&
+                !followsPublicTool(name, new Set(pi.getAllTools().map((tool) => tool.name)), pi.getActiveTools()))
             ) {
               return { content: [{ type: "text", text: \`Tool \${toolName} not found\` }], details: {}, isError: true };
             }
@@ -517,6 +524,31 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // of a tool name. Register now so the bridge owns the T3 namespace even when
   // mcp.json configures it; retry a failed connection at session_start.
   await ensureStarted().catch(() => undefined);
+
+  const refreshComputerUse = async () => {
+    const listed = await ensureStarted()
+      .then(() => client.listTools(AbortSignal.timeout(10_000)))
+      .catch(() => []);
+    const previous = catalog.filter((tool) => isComputerUseTool(tool.name));
+    const next = listed.filter((tool) => isComputerUseTool(tool.name));
+    const removed = previous.filter((tool) => !next.some(({ name }) => name === tool.name));
+    const added = next.filter((tool) => !previous.some(({ name }) => name === tool.name));
+    if (removed.length === 0 && added.length === 0) return;
+    catalog = [...catalog.filter((tool) => !isComputerUseTool(tool.name)), ...next];
+    // Pi has no unregisterTool; inactive deferred tools remain searchable unless hidden.
+    registerTools(removed, false);
+    registerTools(added);
+    if (!supportsExposure) {
+      const removedNames = new Set(removed.map((tool) => "mcp__t3-code__" + tool.name));
+      const registered = new Set(pi.getAllTools().map((tool) => tool.name));
+      const active = new Set(pi.getActiveTools().filter((name) => !removedNames.has(name)));
+      for (const tool of added) {
+        const name = "mcp__t3-code__" + tool.name;
+        if (registered.has(name)) active.add(name);
+      }
+      pi.setActiveTools([...active]);
+    }
+  };
 
   const reconcileDiscovery = (ctx: Pick<ExtensionContext, "model">) => {
     if (!supportsExposure) return;
@@ -585,7 +617,8 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   });
 
   // Keep guidance in the system prompt so leading slash commands still expand.
-  pi.on("before_agent_start", (event, ctx) => {
+  pi.on("before_agent_start", async (event, ctx) => {
+    if (env(PROVIDER_FAMILY_ENV) === "codey") await refreshComputerUse();
     reconcileDiscovery(ctx);
     const instructions = ORCHESTRATION_INSTRUCTIONS + "\\n\\n" + PULL_REQUEST_LINKING_INSTRUCTIONS;
     const sections = event.systemPromptOptions?.sections;

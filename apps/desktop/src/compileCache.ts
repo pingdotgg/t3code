@@ -20,6 +20,7 @@ try {
       "compile-cache",
     );
     const prepared =
+      platform !== "darwin" &&
       process.env.ELECTRON_RUN_AS_NODE === "1" &&
       enablePreparedServerCache(process.argv[1] ?? "", directory);
     if (!prepared && !process.env.APPIMAGE) {

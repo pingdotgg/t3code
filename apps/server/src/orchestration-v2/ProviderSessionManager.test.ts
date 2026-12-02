@@ -472,6 +472,7 @@ function unimplemented(detail: string) {
 const makeProviderAdapter = Effect.fnUntraced(function* (
   state: Ref.Ref<TestProviderRuntimeState>,
   options: {
+    readonly driverKind?: ProviderDriverKind;
     readonly failEventStream?: boolean;
     readonly normalizeThreadLoadModelSelection?: (selection: ModelSelection) => ModelSelection;
     readonly capabilities?: OrchestrationV2ProviderCapabilities;
@@ -515,9 +516,10 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
       : Deferred.succeed(options.scopeCloseReached, undefined)
     ).pipe(Effect.andThen(Effect.never)),
   );
+  const driver = options.driverKind ?? CODEX_DRIVER;
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: ProviderInstanceId.make("codex"),
-    driver: CODEX_DRIVER,
+    driver,
     getCapabilities: () => Effect.succeed(options.capabilities ?? CodexCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (input) =>
@@ -545,6 +547,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
             now,
             ...(options.capabilities === undefined ? {} : { capabilities: options.capabilities }),
           }),
+          driver,
           ...(options.extensionStatuses === undefined
             ? {}
             : { extensionStatuses: options.extensionStatuses }),
@@ -565,7 +568,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
 
         return {
           instanceId: ProviderInstanceId.make("codex"),
-          driver: CODEX_DRIVER,
+          driver,
           providerSessionId: input.providerSessionId,
           ...(options.normalizeThreadLoadModelSelection === undefined
             ? {}
@@ -651,6 +654,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
 
 function layerTest(input: {
   readonly state: Ref.Ref<TestProviderRuntimeState>;
+  readonly driverKind?: ProviderDriverKind;
   readonly idleTimeoutMs?: number;
   readonly maxIdlePinMs?: number;
   readonly failEventStream?: boolean;
@@ -707,6 +711,7 @@ function layerTest(input: {
               : layerTestEventSink;
   const layerRegistry = Layer.unwrap(
     makeProviderAdapter(input.state, {
+      ...(input.driverKind === undefined ? {} : { driverKind: input.driverKind }),
       failEventStream: input.failEventStream ?? false,
       ...(input.normalizeThreadLoadModelSelection === undefined
         ? {}
@@ -2756,11 +2761,13 @@ it.effect(
 );
 
 it.effect.each([
-  { relationshipToParent: null, subagent: false },
-  { relationshipToParent: "subagent", subagent: true },
+  { driver: "codex", relationshipToParent: null, subagent: false, computerUse: false },
+  { driver: "codex", relationshipToParent: "subagent", subagent: true, computerUse: false },
+  { driver: "codey", relationshipToParent: null, subagent: false, computerUse: true },
+  { driver: "codey", relationshipToParent: "subagent", subagent: true, computerUse: false },
 ] as const)(
-  "ProviderSessionManagerV2 marks MCP credentials of delegated children ($relationshipToParent)",
-  ({ relationshipToParent, subagent }) =>
+  "ProviderSessionManagerV2 marks MCP credentials from the resolved driver and lineage ($driver, $relationshipToParent)",
+  ({ driver, relationshipToParent, subagent, computerUse }) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const mcpConfigs = yield* Ref.make<
@@ -2800,11 +2807,22 @@ it.effect.each([
           "",
         );
         assert.isDefined(token);
-        assert.equal((yield* registry.resolve(token!))?.thread.subagent, subagent);
+        const scope = yield* registry.resolve(token!);
+        assert.equal(scope?.thread.subagent, subagent);
+        assert.equal(scope?.thread.computerUseEligible === true, computerUse);
         yield* manager.close(providerSessionId);
       });
 
-      yield* effect.pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 1_000, mcpConfigs })));
+      yield* effect.pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            driverKind: ProviderDriverKind.make(driver),
+            idleTimeoutMs: 1_000,
+            mcpConfigs,
+          }),
+        ),
+      );
     }),
 );
 

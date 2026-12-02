@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import { resolveCliShimTarget } from "./DesktopCliShim.ts";
 
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
@@ -57,6 +58,29 @@ describe("DesktopEnvironment", () => {
         environment.clientAssetsDir,
         "/install/resources/server.asar/apps/server/dist/client",
       );
+    }),
+  );
+
+  it.effect("resolves the macOS CLI and accessibility worker outside ASAR", () =>
+    Effect.gen(function* () {
+      const environment = yield* makeEnvironment({ isPackaged: true });
+      assert.deepEqual(resolveCliShimTarget(environment, "/not/used"), {
+        kind: "node",
+        executable: `${environment.resourcesPath}/runtime/node`,
+        entry: `${environment.resourcesPath}/node-sidecar/apps/server/dist/bin.mjs`,
+      });
+      const workerPath = `${environment.appPath}/apps/desktop/dist-electron/snapShot/SnapShotAccessibilityWorker.cjs`;
+      const launch = DesktopEnvironment.resolveDesktopNodeWorker({
+        ...environment,
+        workerPath,
+        env: { ELECTRON_RUN_AS_NODE: "1", NODE_OPTIONS: "--trace-warnings", HOME: "/Users/alice" },
+      });
+      assert.equal(launch.execPath, `${environment.resourcesPath}/runtime/node`);
+      assert.equal(
+        launch.workerPath,
+        `${environment.resourcesPath}/node-sidecar/apps/desktop/dist-electron/snapShot/SnapShotAccessibilityWorker.cjs`,
+      );
+      assert.deepEqual(launch.env, { HOME: "/Users/alice" });
     }),
   );
 

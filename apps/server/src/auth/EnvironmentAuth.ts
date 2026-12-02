@@ -124,6 +124,7 @@ export interface AuthenticatedSession {
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
   readonly proofKeyThumbprint?: string;
   readonly expiresAt?: DateTime.DateTime;
+  readonly desktopBootstrap?: true;
 }
 
 const serverAuthInternalErrorContext = {
@@ -836,6 +837,8 @@ export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
   const devAuth = resolveReusableDevAuth(config);
+  // Subject labels are caller-supplied. Only consuming the desktop launch credential binds a session.
+  let desktopBootstrapSessionId: AuthSessionId | undefined;
 
   const authenticateToken = (
     token: string,
@@ -1212,6 +1215,12 @@ export const make = Effect.gen(function* () {
                   },
                 })
                 .pipe(
+                  Effect.tap((issued) =>
+                    Effect.sync(() => {
+                      if (grant.method === "desktop-bootstrap" && !proofKey)
+                        desktopBootstrapSessionId = issued.sessionId;
+                    }),
+                  ),
                   Effect.mapError(
                     (cause) => new ServerAuthAuthenticatedAccessTokenIssueError({ cause }),
                   ),
@@ -1646,11 +1655,17 @@ export const make = Effect.gen(function* () {
               ? { proofKeyThumbprint: session.proofKeyThumbprint }
               : {}),
             ...(session.expiresAt ? { expiresAt: session.expiresAt } : {}),
+            ...(session.sessionId === desktopBootstrapSessionId
+              ? { desktopBootstrap: true as const }
+              : {}),
           };
         }
       }
 
-      return yield* authenticateRequest(request);
+      const session = yield* authenticateRequest(request);
+      return session.sessionId === desktopBootstrapSessionId
+        ? { ...session, desktopBootstrap: true as const }
+        : session;
     });
 
   /** The expiry of a verified peer link session, moved out when this use finds it a step short. */

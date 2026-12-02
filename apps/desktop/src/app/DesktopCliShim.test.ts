@@ -3,6 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeProcess from "node:process";
 
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
@@ -103,6 +104,22 @@ const lines = (stream: NodeJS.ReadableStream) => {
 };
 
 describe("renderCliShim", () => {
+  it.skipIf(NodeProcess.platform === "win32")(
+    "runs the macOS CLI with bundled Node and clears the Electron flag",
+    () => {
+      const root = tempRoot();
+      const resources = NodePath.join(root, "Y3 Code.app", "Contents", "Resources");
+      const executable = NodePath.join(resources, "runtime", "node");
+      const entry = NodePath.join(resources, "node-sidecar", "apps/server/dist/bin.mjs");
+      writeExecutable(executable, REPORTER);
+      const shim = writeShim(root, { kind: "node", executable, entry });
+      const result = run(shim, ["--version"], { ELECTRON_RUN_AS_NODE: "1" });
+      expect(result.status).toBe(3);
+      expect(result.stdout).toBe(
+        `node= cli=${shim} home=${root}/home appimage=\n${entry}\n--version\n`,
+      );
+    },
+  );
   // Ctrl-C, an SSH hangup, or a supervisor signals the process group. systemd's default KillMode
   // also signals the mounter, and KillMode=mixed signals only the launcher.
   it.skipIf(!hasSetsid).each([

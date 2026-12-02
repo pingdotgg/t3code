@@ -137,6 +137,20 @@ export const PORT_FORWARD_LIST_CHANNEL = "desktop:port-forward-list";
 export const PORT_FORWARD_CHANGE_CHANNEL = "desktop:port-forward-change";
 export const PORT_FORWARD_SHARES_LOOPBACK_CHANNEL = "desktop:port-forward-shares-loopback";
 
+export const COMPUTER_USE_CHANNELS = {
+  getState: "desktop:computer-use:get-state",
+  setEnabled: "desktop:computer-use:set-enabled",
+  refreshPermissions: "desktop:computer-use:refresh-permissions",
+  openPermissionSettings: "desktop:computer-use:open-permission-settings",
+  listEligibleWindows: "desktop:computer-use:list-eligible-windows",
+  approveRequest: "desktop:computer-use:approve-request",
+  denyRequest: "desktop:computer-use:deny-request",
+  stop: "desktop:computer-use:stop",
+  mintExternalPairing: "desktop:computer-use:mint-external-pairing",
+  revokeExternalSession: "desktop:computer-use:revoke-external-session",
+  stateChanged: "desktop:computer-use:state-changed",
+} as const;
+
 export const MAC_PERMISSION_HELPER_CHANNEL = "desktop:mac-permission-helper";
 
 export const CHECK_SYSTEM_PERMISSION_CHANNEL = "desktop:check-system-permission";

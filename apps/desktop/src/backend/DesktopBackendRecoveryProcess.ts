@@ -4,6 +4,11 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
+import * as Electron from "electron";
+import { resolveDesktopNodeWorker } from "../app/DesktopEnvironment.ts";
+import { LEGACY_ELECTRON_EXECUTABLE } from "./DesktopBackendRecovery.ts";
+import { verifyPackagedMacBackendManifest } from "./backendIntegrity.ts";
+
 export type RecoveryWorkerMessage =
   | { readonly type: "recovering"; readonly pid: number }
   | { readonly type: "error"; readonly operation: string }
@@ -20,18 +25,49 @@ export function make(input: {
   readonly onRecovery: (pid: number) => void;
   readonly onError: (operation: string) => void;
 }) {
-  const run = (
+  const run = async (
     operation: "track" | "recover",
     deadlineMs: number,
     options: { readonly backendPid?: number; readonly signal?: AbortSignal } = {},
-  ) =>
-    new Promise<string | undefined>((resolve) => {
+  ) => {
+    // Recovery can launch the bundled Node before the primary backend starts.
+    // oxlint-disable-next-line t3code/no-global-process-runtime -- Runs at the Node worker launch boundary.
+    const platform = process.platform;
+    const isPackaged = Electron.app?.isPackaged === true;
+    if (platform === "darwin" && isPackaged) {
+      const integrity = await verifyPackagedMacBackendManifest({
+        appPath: Electron.app.getAppPath(),
+        resourcesPath: process.resourcesPath,
+      });
+      if (!integrity.ok) {
+        input.onError("verify sealed macOS backend before starting recovery worker");
+        return undefined;
+      }
+      if (options.signal?.aborted) return undefined;
+    }
+    return new Promise<string | undefined>((resolve) => {
       let record: string | undefined;
       let worker: NodeChildProcess.ChildProcess;
       try {
+        const { workerPath, execPath, env } = resolveDesktopNodeWorker({
+          workerPath: NodePath.join(__dirname, "backend", "DesktopBackendRecoveryWorker.cjs"),
+          platform,
+          isPackaged,
+          resourcesPath: process.resourcesPath,
+          electronExecPath: process.execPath,
+          path: NodePath,
+          env: process.env,
+        });
+        if (env.ELECTRON_RUN_AS_NODE === undefined) {
+          env[LEGACY_ELECTRON_EXECUTABLE] = process.execPath;
+          delete env.T3_COMPUTER_USE_DESKTOP_FD;
+          delete env.T3_COMPUTER_USE_DESKTOP_SOCKET;
+          delete env.T3_COMPUTER_USE_DESKTOP_TOKEN;
+        } else {
+          delete env[LEGACY_ELECTRON_EXECUTABLE];
+        }
         worker = NodeChildProcess.fork(
-          // Main is bundled to dist-electron/main.cjs; the worker is a separate entry under it.
-          NodePath.join(__dirname, "backend", "DesktopBackendRecoveryWorker.cjs"),
+          workerPath,
           [
             operation,
             input.appDataDirectory,
@@ -40,9 +76,8 @@ export function make(input: {
             ...(options.backendPid === undefined ? [] : [String(options.backendPid)]),
           ],
           {
-            // The default macOS Helper executable would not match the backend's recorded executable.
-            execPath: process.execPath,
-            env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+            execPath,
+            env,
             execArgv: [],
             stdio: ["ignore", "ignore", "inherit", "ipc"],
           },
@@ -83,6 +118,7 @@ export function make(input: {
       });
       worker.once("exit", finish);
     });
+  };
 
   return {
     track: async (backendPid: number) => {

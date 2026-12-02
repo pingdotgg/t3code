@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'" />
+  <title>Y3 Electron fixture</title>
+  <body>
+    <h1>Disposable window</h1>
+    <label>Disposable text <input type="text" /></label>
+    <button>Count a click</button>
+    <p aria-live="polite">Clicks: 0</p>
+    <p>
+      <label>Disposable multiline text <textarea id="multiline" rows="3"></textarea></label>
+    </p>
+    <p>Multiline value: <output id="multiline-value" for="multiline"></output></p>
+    <script src="fixture.js"></script>
+  </body>
+</html>

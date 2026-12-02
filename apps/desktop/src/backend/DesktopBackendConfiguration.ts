@@ -566,11 +566,14 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       ...buildObservabilityFragment(input.observabilitySettings),
     };
 
+    const bundledNode = DesktopEnvironment.resolveBundledMacNode(environment);
     return {
-      executablePath: process.execPath,
-      // Packaged builds have a separate cache; --require prevents cache settings leaking to provider subprocesses.
+      executablePath: bundledNode ?? process.execPath,
+      // Never pass the Electron preload/cache path to standalone Node.
       args: [
-        ...(environment.isPackaged ? ["--require", environment.compileCachePath] : []),
+        ...(environment.isPackaged && !bundledNode
+          ? ["--require", environment.compileCachePath]
+          : []),
         environment.backendEntryPath,
         "--bootstrap-fd",
         "3",
@@ -579,7 +582,8 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       cwd: environment.backendCwd,
       env: {
         ...backendChildEnvPatch(),
-        ELECTRON_RUN_AS_NODE: "1",
+        ELECTRON_RUN_AS_NODE: bundledNode ? undefined : "1",
+        ...(bundledNode ? { NODE_OPTIONS: undefined, NODE_PATH: undefined } : {}),
         T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
         T3CODE_CLI_PATH: Option.getOrUndefined(input.cliPath),
         [DESKTOP_HOST_SCOPE_ENV]: input.hostScope,
@@ -588,6 +592,14 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
       extendEnv: true,
       bootstrap,
       bootstrapDelivery: "fd3",
+      ...(bundledNode
+        ? {
+            packagedMacBackend: {
+              appPath: environment.appPath,
+              resourcesPath: environment.resourcesPath,
+            },
+          }
+        : {}),
       httpBaseUrl: backendExposure.httpBaseUrl,
       captureOutput: true,
       preflightFailure: Option.none(),

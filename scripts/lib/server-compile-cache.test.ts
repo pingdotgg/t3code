@@ -10,7 +10,8 @@ it.each([
   { platform: "freebsd", hostArch: "x64", arch: 1, reason: "unsupported target freebsd" },
   { platform: "linux", hostArch: "x64", arch: 3, reason: "unexecutable target linux/arm64" },
   { platform: "linux", hostArch: "arm64", arch: 1, reason: "unexecutable target linux/x64" },
-  { platform: "darwin", hostArch: "arm64", arch: 3, reason: "untrusted bundle", untrusted: true },
+  { platform: "linux", hostArch: "arm64", arch: 3, reason: "untrusted bundle", untrusted: true },
+  { platform: "darwin", hostArch: "arm64", arch: 1, reason: "standalone macOS Node runtime" },
 ])(
   "skips cache generation for $reason",
   async ({ platform, hostArch, arch, reason, untrusted }) => {
@@ -36,24 +37,17 @@ it.each([
   },
 );
 
-// macOS runs on an ARM64 host to exercise the Rosetta build-host check.
 it.each([
-  {
-    platform: "darwin",
-    hostArch: "arm64",
-    arch: 1,
-    resources: "Fixture.app/Contents/Resources",
-    executable: "Fixture.app/Contents/MacOS/Fixture",
-  },
-  { platform: "linux", hostArch: "x64", arch: 1, resources: "resources", executable: "fixture" },
-  { platform: "linux", hostArch: "arm64", arch: 3, resources: "resources", executable: "fixture" },
-])("prepares $platform/$hostArch cache", async ({ platform, hostArch, arch, ...layout }) => {
+  { platform: "win32", hostArch: "x64", arch: 1, executable: "Fixture.exe" },
+  { platform: "linux", hostArch: "x64", arch: 1, executable: "fixture" },
+  { platform: "linux", hostArch: "arm64", arch: 3, executable: "fixture" },
+])("prepares $platform/$hostArch cache", async ({ platform, hostArch, arch, executable }) => {
   const { spawnSync } = await import("node:child_process");
   const root = NodeFS.realpathSync(
     NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-hook-cache-")),
   );
   try {
-    const resources = NodePath.join(root, layout.resources);
+    const resources = NodePath.join(root, "resources");
     const archive = NodePath.join(resources, "app.asar");
     const dist = NodePath.join(archive, "apps/server/dist");
     const helper = NodePath.join(archive, "apps/desktop/dist-electron/serverCompileCache.cjs");
@@ -75,9 +69,10 @@ it.each([
         "-e",
         `
       const childProcess = require("node:child_process");
+      require("node:os").tmpdir = () => ${JSON.stringify(root)};
       const spawn = childProcess.spawnSync;
       childProcess.spawnSync = (executable, args, options) => {
-        require("node:assert/strict").equal(executable, ${JSON.stringify(NodePath.join(root, layout.executable))});
+        require("node:assert/strict").equal(executable, ${JSON.stringify(NodePath.join(root, executable))});
         return spawn(process.execPath, args, options);
       };
       Object.defineProperty(process, "platform", { value: ${JSON.stringify(platform)} });

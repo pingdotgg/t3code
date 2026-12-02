@@ -444,6 +444,7 @@ interface ActivePiTurn {
   messageOrdinal: number;
   readonly streamItems: Map<string, PiStreamItemState>;
   readonly toolArgs: Map<string, unknown>;
+  readonly computerUseCalls: Map<string, string>;
   readonly toolStartedAt: Map<string, DateTime.Utc>;
   readonly taskListCalls: Map<string, "started" | "finished">;
   taskList?: { readonly id: OrchestrationV2PlanArtifact["id"]; readonly startedAt: DateTime.Utc };
@@ -1771,25 +1772,22 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
         phase: "start" | "update" | "end",
       ) {
         const toolCallId = recordString(event, "toolCallId");
-        const toolName = recordString(event, "toolName") ?? "tool";
+        if (toolCallId === undefined) return;
+        const toolName =
+          turn.computerUseCalls.get(toolCallId) ?? recordString(event, "toolName") ?? "tool";
+        const computerUse = /(?:^|__)computer_use_/.test(toolName);
+        if (computerUse) turn.computerUseCalls.set(toolCallId, toolName);
         // Pi tags every phase of a call made through ctx.executeTool, such as from a codemode script.
         const parentToolCallId = recordString(event, "parentToolCallId");
-        if (toolCallId === undefined) return;
         if (phase === "update" && (toolName === "bash" || toolName === "powershell")) {
           yield* emitCommandOutputDelta(turn, toolCallId, event["partialResult"]);
           return;
         }
-        if (phase === "start") {
-          turn.toolArgs.set(toolCallId, event["args"]);
-        }
-        const args = event["args"] ?? turn.toolArgs.get(toolCallId);
         const emittedAt = yield* DateTime.now;
         const startedAt = turn.toolStartedAt.get(toolCallId) ?? emittedAt;
         turn.toolStartedAt.set(toolCallId, startedAt);
         const completed = phase === "end";
         const isError = event["isError"] === true;
-        const resultRecord = completed ? event["result"] : event["partialResult"];
-        const outputText = contentText(recordField(resultRecord, "content"));
         const status = completed
           ? isError
             ? turn.interrupted
@@ -1812,6 +1810,29 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
           status,
           completedAt: completed ? emittedAt : null,
         } as const;
+        if (computerUse) {
+          yield* emit({
+            type: "turn_item.updated",
+            driver,
+            turnItem: {
+              ...shared,
+              title: toolName,
+              type: "dynamic_tool",
+              toolName,
+              input: { redacted: true },
+              ...(completed
+                ? { output: "Computer Use tool output redacted from session history." }
+                : {}),
+            },
+          });
+          return;
+        }
+        if (phase === "start") {
+          turn.toolArgs.set(toolCallId, event["args"]);
+        }
+        const args = event["args"] ?? turn.toolArgs.get(toolCallId);
+        const resultRecord = completed ? event["result"] : event["partialResult"];
+        const outputText = contentText(recordField(resultRecord, "content"));
         if (toolName === "bash" || toolName === "powershell") {
           const exitCode =
             recordNumber(recordField(resultRecord, "structuredContent"), "exit_code") ??
@@ -4360,6 +4381,7 @@ Trust lets Codey load this worktree's project settings, extensions, skills, prom
               messageOrdinal: 0,
               streamItems: new Map(),
               toolArgs: new Map(),
+              computerUseCalls: new Map(),
               toolStartedAt: new Map(),
               taskListCalls: new Map(),
               commandOutputBytes: new Map(),

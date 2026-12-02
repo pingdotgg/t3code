@@ -3935,6 +3935,81 @@ describe("PiAdapterV2", () => {
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect("redacts Computer Use payloads across the Codey tool lifecycle", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        undefined,
+        undefined,
+        "codey",
+      );
+      const selection = { instanceId: ProviderInstanceId.make("codey"), model: "default" };
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: selection,
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread, "default", [], "Hello Codey", selection);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({ type: "agent_start" });
+
+      const typedText = "private-computer-use-input-29d6e4";
+      const axText = "private-computer-use-ax-e7d14b";
+      const png =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGPQvPbkPwAF8gLjQs7OCgAAAABJRU5ErkJggg==";
+      const args = { text: typedText, reason: typedText, refId: axText };
+      const result = {
+        content: [
+          { type: "text", text: axText },
+          { type: "image", mimeType: "image/png", data: png },
+        ],
+        structuredContent: { axText, screenshot: png },
+        details: { typedText },
+      };
+      const cases = [
+        { toolName: "computer_use_enter_text", isError: false },
+        { toolName: "t3__computer_use_request_access", isError: true },
+        { toolName: "mcp__t3-code__computer_use_get_window_state", isError: false },
+        { toolName: "mcp__t3_code__computer_use_click_control", isError: true },
+        { toolName: "mcp__other__computer_use_get_window_state", isError: true },
+      ];
+      for (const [index, { toolName, isError }] of cases.entries()) {
+        for (const phase of ["start", "update", "end"] as const) {
+          yield* fake.emit({
+            type: `tool_execution_${phase}`,
+            toolCallId: `computer-use-${index}`,
+            ...(phase === "update" && index === 0 ? {} : { toolName }),
+            ...(phase === "end" ? {} : { args }),
+            ...(phase === "update" ? { partialResult: result } : {}),
+            ...(phase === "end" ? { result, isError, error: `${typedText} ${axText} ${png}` } : {}),
+          });
+          const event = yield* takeEvent(
+            (event) => event.type === "turn_item.updated" && event.turnItem.type === "dynamic_tool",
+          );
+          if (event.type !== "turn_item.updated" || event.turnItem.type !== "dynamic_tool")
+            return yield* Effect.die("Expected a Computer Use tool item");
+          const json = JSON.stringify(event);
+          for (const sentinel of [typedText, axText, png]) assert.notInclude(json, sentinel);
+          assert.equal(event.turnItem.toolName, toolName);
+          assert.equal(
+            event.turnItem.status,
+            phase === "end" ? (isError ? "failed" : "completed") : "running",
+          );
+          assert.deepEqual(event.turnItem.input, { redacted: true });
+          assert.equal(
+            event.turnItem.output,
+            phase === "end" ? "Computer Use tool output redacted from session history." : undefined,
+          );
+        }
+      }
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect(
     "keeps large tool text readable, drops identical read mirrors, and bounds structured values",
     () =>

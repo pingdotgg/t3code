@@ -3,7 +3,7 @@ import { expect, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -11,23 +11,26 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as DesktopCliCommand from "./DesktopCliCommand.ts";
 import * as DesktopCliShim from "./DesktopCliShim.ts";
+import * as DesktopConfig from "./DesktopConfig.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 
 const environmentFor = (
   path: Path.Path,
   input: { home: string; baseDir: string; platform?: NodeJS.Platform; isPackaged?: boolean },
-) =>
-  DesktopEnvironment.DesktopEnvironment.of({
-    path,
-    platform: input.platform ?? "linux",
-    isPackaged: input.isPackaged ?? true,
+) => {
+  const resourcesPath = path.join(input.home, "install", "resources");
+  return DesktopEnvironment.layer({
+    dirname: path.join(resourcesPath, "app.asar", "apps", "desktop", "dist-electron"),
     homeDirectory: input.home,
-    baseDir: input.baseDir,
-    stateDir: path.join(input.baseDir, "userdata"),
-    desktopSettingsPath: path.join(input.baseDir, "userdata", "desktop-settings.json"),
-    serverRoot: "/opt/Y3 Code/resources/app.asar",
-    appImagePath: Option.none(),
-  } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]);
+    platform: input.platform ?? "linux",
+    processArch: "x64",
+    appVersion: "0.0.0",
+    appPath: path.join(resourcesPath, "app.asar"),
+    isPackaged: input.isPackaged ?? true,
+    resourcesPath,
+    runningUnderArm64Translation: false,
+  }).pipe(Layer.provide(DesktopConfig.layerTest({ T3CODE_HOME: input.baseDir })));
+};
 
 const commandIn = (
   input: {
@@ -45,10 +48,7 @@ const commandIn = (
     const baseDir = input.baseDir ?? path.join(input.home, ".t3");
     yield* fs.makeDirectory(path.join(baseDir, "userdata"), { recursive: true });
     const make = DesktopCliCommand.make.pipe(
-      Effect.provideService(
-        DesktopEnvironment.DesktopEnvironment,
-        environmentFor(path, { ...input, baseDir }),
-      ),
+      Effect.provide(environmentFor(path, { ...input, baseDir })),
       Effect.provideService(HostProcess.Environment, input.env ?? { PATH: "", SHELL: "/bin/zsh" }),
     );
     return yield* spawner
@@ -389,9 +389,8 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       expect(registry).toMatchObject({ path: userPath, writes: 0 });
 
       registry.failReads = false;
-      const launcherDir = DesktopCliShim.launcherPath(
-        environmentFor(yield* Path.Path, { home, baseDir: `${home}/.t3`, platform: "win32" }),
-      ).replace(/[\\/]t3\.cmd$/, "");
+      const path = yield* Path.Path;
+      const launcherDir = path.join(home, ".t3", "bin");
       yield* command.install;
       expect(registry.path).toBe(`${userPath};${launcherDir}`);
       yield* command.uninstall;
@@ -419,11 +418,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const home = yield* fs.makeTempDirectoryScoped();
-      const launcherDir = path.dirname(
-        DesktopCliShim.launcherPath(
-          environmentFor(path, { home, baseDir: path.join(home, ".t3"), platform: "win32" }),
-        ),
-      );
+      const launcherDir = path.join(home, ".t3", "bin");
       const userPath = `C:\\Tools;${launcherDir}`;
       const { registry, spawner } = fakePowerShell(userPath);
       const command = yield* commandIn({ home, platform: "win32" }, spawner);

@@ -308,6 +308,8 @@ import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import { requestUrl } from "./requestUrl.ts";
+import { isDesktopComputerUseSession } from "./mcp/McpInvocationContext.ts";
+import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
 
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
 const isProviderUploadFeedbackError = Schema.is(ProviderUploadFeedbackError);
@@ -1465,10 +1467,15 @@ export const layerWsRpc = (
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   reportProfiles: ServerBrowser.ProfileReporter,
   settingsClient: ServerSettings.SettingsClient,
+  localDesktop = false,
 ) =>
   Layer.effectContext(
     Effect.gen(function* () {
       const currentSessionId = currentSession.sessionId;
+      const mcpRegistry = Option.getOrUndefined(
+        yield* Effect.serviceOption(McpSessionRegistry.McpSessionRegistry),
+      );
+      const computerUse = mcpRegistry?.computerUse;
       const sql = yield* SqlClient.SqlClient;
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
       const intakeContext = yield* Effect.context<
@@ -2080,20 +2087,59 @@ export const layerWsRpc = (
             Effect.andThen(
               startup
                 .enqueueCommand(
-                  (command.type === "prepared-run.retry"
-                    ? threadLaunch.retryPreparation(command)
-                    : ThreadMessageIntake.dispatchCommand(
-                        ThreadManagementService.withCreationProvenance(command, {
-                          createdBy: "user",
-                          creationSource:
-                            "creationSource" in command ? command.creationSource : "web",
-                        }),
-                        {
-                          managesProviders:
-                            currentSession.scopes.includes(AuthProvidersManageScope),
-                        },
+                  (!localDesktop &&
+                  computerUse &&
+                  (command.type === "message.dispatch" ||
+                    command.type === "queued-run.edit" ||
+                    command.type === "queued-message.promote-to-steer" ||
+                    command.type === "runtime-request.respond")
+                    ? computerUse.clearLocalTurns(command.threadId)
+                    : Effect.void
+                  ).pipe(
+                    Effect.andThen(
+                      command.type === "prepared-run.retry"
+                        ? threadLaunch.retryPreparation(command)
+                        : ThreadMessageIntake.dispatchCommand(
+                            ThreadManagementService.withCreationProvenance(command, {
+                              createdBy: "user",
+                              creationSource:
+                                "creationSource" in command ? command.creationSource : "web",
+                            }),
+                            {
+                              managesProviders:
+                                currentSession.scopes.includes(AuthProvidersManageScope),
+                            },
+                          ),
+                    ),
+                    Effect.tap((result) => {
+                      if (
+                        !localDesktop ||
+                        !computerUse ||
+                        result.replayed ||
+                        command.type !== "message.dispatch" ||
+                        command.guestMessageId !== undefined ||
+                        command.notification !== undefined
                       )
-                  ).pipe(Effect.provide(intakeContext)),
+                        return Effect.void;
+                      const runEvent = result.storedEvents.find(
+                        ({ event }) =>
+                          event.type === "run.created" &&
+                          event.threadId === command.threadId &&
+                          event.payload.userMessageId === command.messageId,
+                      )?.event;
+                      const messageEvent = result.storedEvents.find(
+                        ({ event }) =>
+                          event.type === "message.updated" &&
+                          event.threadId === command.threadId &&
+                          event.payload.id === command.messageId,
+                      )?.event;
+                      return runEvent?.type === "run.created" &&
+                        messageEvent?.type === "message.updated"
+                        ? computerUse.recordLocalTurn(runEvent.payload.id, messageEvent.payload)
+                        : Effect.void;
+                    }),
+                    Effect.provide(intakeContext),
+                  ),
                 )
                 .pipe(
                   Effect.tap((result) =>
@@ -3866,7 +3912,7 @@ export const layer = Layer.unwrap(
           ),
         );
         // Desktop bootstrap sessions connect to their own backend, including same-machine WSL.
-        if (session.subject === "desktop-bootstrap") {
+        if (session.desktopBootstrap === true) {
           delete NodeHttpServerRequest.toIncomingMessage(request).headers[
             "sec-websocket-extensions"
           ];
@@ -3909,6 +3955,7 @@ export const layer = Layer.unwrap(
               serverBrowser,
               reportProfiles,
               readSettingsClient(url.value),
+              isDesktopComputerUseSession(session, request),
             ).pipe(
               Layer.provideMerge(RpcSerialization.layerJson),
               // Handler-context reporters see only request defects, not server-wide defects.

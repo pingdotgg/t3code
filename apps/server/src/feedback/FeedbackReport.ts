@@ -151,6 +151,8 @@ export const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3 environment unlink",
   "t3 browser",
   "t3 browser setup",
+  "t3 computer-use",
+  "t3 computer-use mcp",
   "t3 project",
   "t3 project add",
   "t3 project remove",

@@ -7,8 +7,41 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 import * as McpInvocationContext from "./McpInvocationContext.ts";
+
+it("requires a direct loopback peer and a loopback Host without any proxy provenance", () => {
+  const request = (remoteAddress: string | undefined, headers: Record<string, string>) =>
+    ({
+      source: { socket: { remoteAddress } },
+      headers,
+    }) as unknown as HttpServerRequest.HttpServerRequest;
+  expect(
+    McpInvocationContext.isDirectLoopbackRequest(
+      request("::ffff:127.0.0.1", { host: "127.0.0.1:3000" }),
+    ),
+  ).toBe(true);
+  expect(McpInvocationContext.isDirectLoopbackRequest(request("::1", { host: "[::1]:3000" }))).toBe(
+    true,
+  );
+  expect(
+    McpInvocationContext.isDirectLoopbackRequest(request("10.1.1.2", { host: "localhost" })),
+  ).toBe(false);
+  expect(
+    McpInvocationContext.isDirectLoopbackRequest(request(undefined, { host: "localhost" })),
+  ).toBe(false);
+  expect(
+    McpInvocationContext.isDirectLoopbackRequest(
+      request("127.0.0.1", { host: "relay.example.test" }),
+    ),
+  ).toBe(false);
+  expect(
+    McpInvocationContext.isDirectLoopbackRequest(
+      request("127.0.0.1", { host: "localhost", forwarded: "for=127.0.0.1" }),
+    ),
+  ).toBe(false);
+});
 
 it.effect("reports other missing capabilities with the neutral error", () => {
   const invocation: McpInvocationContext.McpInvocationScope = {

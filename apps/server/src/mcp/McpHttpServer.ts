@@ -35,6 +35,9 @@ import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ComputerUse from "../computerUse/ComputerUseService.ts";
+import * as ComputerUseHandlers from "./toolkits/computerUse/handlers.ts";
+import { requiresControl, toolsForHost } from "./toolkits/computerUse/tools.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
 import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
@@ -292,6 +295,9 @@ const linkedEnvironmentsOff = HttpServerResponse.jsonUnsafe(
 
 const makeMcpAuthMiddleware = Effect.gen(function* () {
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
+  const computerUse = Option.getOrUndefined(
+    yield* Effect.serviceOption(ComputerUse.ComputerUseService),
+  );
   const config = yield* Effect.serviceOption(ServerConfig.ServerConfig);
   const proxySecret = Option.getOrUndefined(config)?.y3ConnectProxySecret;
   const clients = yield* Effect.serviceOption(McpClientAuthenticator);
@@ -388,8 +394,93 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       limited.thread === undefined
         ? undefined
         : yield* Cache.get(forgeOfThread, limited.thread.threadId);
+    const thread = limited.thread;
+    const localTurns = registry.computerUse;
+    const projection = Option.getOrUndefined(projections);
+    const computerUseScope =
+      thread?.computerUseEligible === true &&
+      thread.subagent !== true &&
+      limited.client === undefined &&
+      McpInvocationContext.isDirectLoopbackRequest(request) &&
+      computerUse &&
+      localTurns &&
+      projection
+        ? yield* Effect.gen(function* () {
+            const caller = {
+              kind: "native-codey" as const,
+              sessionId: thread.providerSessionId,
+              threadId: thread.threadId,
+              label: "Codey",
+            };
+            // A launch-time tools/list can arrive before Codey starts processing the prompt.
+            const localRun = Effect.fnUntraced(
+              function* (discovery: boolean) {
+                if (!(yield* computerUse.isObservationAvailable)) return undefined;
+                const shell = yield* projection.getThreadShell(thread.threadId);
+                const runId = shell?.activeRunId;
+                if (
+                  !shell ||
+                  !runId ||
+                  !localTurns.hasLocalTurn(runId) ||
+                  shell.latestRunStopRequested ||
+                  !McpInvocationContext.isInteractiveComputerUseThread(shell)
+                )
+                  return undefined;
+                const { runs } = yield* projection.getThreadRecords(thread.threadId, ["runs"], {
+                  runIds: [runId],
+                });
+                const run = runs.find((entry) => entry.id === runId);
+                if (
+                  !run ||
+                  run.providerInstanceId !== thread.providerInstanceId ||
+                  (run.status !== "running" && !(discovery && run.status === "starting")) ||
+                  run.delegatedTaskId !== undefined ||
+                  run.restartContinuationOfRunId !== undefined ||
+                  run.manualContinuationOfRunId !== undefined ||
+                  run.usageLimitContinuationOfRunId !== undefined
+                )
+                  return undefined;
+                const messages = yield* projection.getMessagesById(thread.threadId, [
+                  run.userMessageId,
+                ]);
+                const message = messages.get(run.userMessageId);
+                return !!message &&
+                  message.createdBy === "user" &&
+                  message.creationSource === "web" &&
+                  message.scheduledTaskId === undefined &&
+                  message.senderThreadId === undefined &&
+                  message.linkedSender === undefined &&
+                  !message.workflowScript &&
+                  !message.idleCompaction &&
+                  localTurns.isLocalTurn(runId, message) &&
+                  localTurns.isCurrent(invocation)
+                  ? runId
+                  : undefined;
+              },
+              Effect.orElseSucceed(() => undefined),
+            );
+            const runId = yield* localRun(true);
+            const snapshot = runId === undefined ? undefined : yield* computerUse.getState();
+            return {
+              caller: {
+                ...caller,
+                isAuthorized: () =>
+                  runId !== undefined &&
+                  localTurns.hasLocalTurn(runId) &&
+                  localTurns.isCurrent(invocation),
+              },
+              available: snapshot?.supportsObserve === true,
+              supportsControl: snapshot?.supportsControl === true,
+              recheck:
+                runId === undefined
+                  ? Effect.succeed(false)
+                  : localRun(false).pipe(Effect.map((latest) => latest === runId)),
+            };
+          })
+        : undefined;
     return {
       ...limited,
+      ...(computerUseScope ? { computerUse: computerUseScope } : {}),
       linkedEnvironments,
       agentFeedback,
       workflows,
@@ -1676,6 +1767,52 @@ export const layerMilestoneEvents = Layer.effectDiscard(
   Layer.provide(layerWebhookTransport),
 );
 
+export const layerComputerUseToolkit = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const service = Option.getOrUndefined(
+      yield* Effect.serviceOption(ComputerUse.ComputerUseService),
+    );
+    if (!service) return;
+    for (const tool of toolsForHost(true)) {
+      const annotations = Context.make(McpSchema.EnabledWhen, () => {
+        const admission = McpInvocationContext.computerUseAdmission();
+        return (
+          admission?.available === true &&
+          (!requiresControl(tool.name) || admission.supportsControl === true)
+        );
+      });
+      yield* server.addTool({
+        tool: new McpSchema.Tool(tool),
+        annotations,
+        // Do not wrap this handler in any tool instrumentation: content and arguments are private.
+        handle: Effect.fnUntraced(function* (args: unknown) {
+          const admission = McpInvocationContext.computerUseAdmission();
+          const caller =
+            admission?.available && (yield* admission.recheck) ? admission.caller : undefined;
+          const result = yield* ComputerUseHandlers.call(service, caller, tool.name, args);
+          if (!result.isError && admission && !(yield* admission.recheck)) {
+            return new McpSchema.CallToolResult({
+              isError: true,
+              content: [
+                { type: "text", text: "Computer Use is no longer available for this session." },
+              ],
+            });
+          }
+          return new McpSchema.CallToolResult({
+            isError: result.isError,
+            content: result.content.map((block) =>
+              block.type === "image"
+                ? { ...block, data: new Uint8Array(Buffer.from(block.data, "base64")) }
+                : block,
+            ),
+          });
+        }, Effect.withTracerEnabled(false)),
+      });
+    }
+  }),
+);
+
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents),
+  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents, layerComputerUseToolkit),
 );

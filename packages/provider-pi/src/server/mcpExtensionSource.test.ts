@@ -268,6 +268,166 @@ describe("Pi MCP tool results", () => {
   });
 });
 
+describe("Codey Computer Use MCP catalog", () => {
+  const toolNames = [
+    "computer_use_request_access",
+    "computer_use_get_window_state",
+    "computer_use_click_control",
+    "computer_use_enter_text",
+  ];
+  const stateTool = "mcp__t3-code__computer_use_get_window_state";
+  const regularTool = "mcp__t3-code__preview_snapshot";
+
+  async function loadComputerUseBridge(result?: unknown, api = "openai-completions") {
+    type Tool = Awaited<ReturnType<typeof loadMcpBridge>>["tools"][number];
+    const handlers = new Map<string, (event: unknown, ctx: unknown) => unknown>();
+    const tools = new Map<string, Tool>();
+    const diagnostics: unknown[][] = [];
+    const log = (...args: unknown[]) => diagnostics.push(args);
+    const calls: string[] = [];
+    let active = new Set<string>();
+    let availability: "disabled" | "eligible" | "failed" = "disabled";
+    const source = NodeModule.stripTypeScriptTypes(
+      PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*;$/gm, "").replace(
+        "export default async function",
+        "async function",
+      ),
+    );
+    await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
+      process: {
+        env: {
+          T3_MCP_URL: "http://fixture.invalid/mcp",
+          T3_MCP_BEARER_TOKEN: "fixture-token",
+          [T3_PI_PROVIDER_FAMILY_ENV]: "codey",
+        },
+      },
+      AbortSignal,
+      Type: { Unsafe: (schema: unknown) => schema },
+      console: { log, info: log, debug: log, warn: log, error: log },
+      fetch: async (_url: string, transport: { body: string }) => {
+        const request = JSON.parse(transport.body) as {
+          id?: number;
+          method: string;
+          params?: { name: string };
+        };
+        let output: unknown = {};
+        if (request.method === "tools/list") {
+          if (availability === "failed") return new Response("temporary outage", { status: 503 });
+          output = {
+            tools: ["preview_snapshot", ...(availability === "eligible" ? toolNames : [])].map(
+              (name) => ({ name, inputSchema: { type: "object" } }),
+            ),
+          };
+        } else if (request.method === "tools/call") {
+          const name = request.params!.name;
+          calls.push(name);
+          if (name === "computer_use_get_window_state" && result instanceof Response) return result;
+          output = name === "computer_use_get_window_state" ? result : { content: [] };
+        }
+        return Response.json({ jsonrpc: "2.0", id: request.id, result: output });
+      },
+      pi: {
+        on: (name: string, handler: (event: unknown, ctx: unknown) => unknown) =>
+          handlers.set(name, handler),
+        registerCommand: () => {},
+        registerMcpServer: () => {},
+        registerTool: (tool: Tool) => {
+          const autoActive = (entry: Tool | undefined) =>
+            entry?.exposure === "direct" || entry?.exposure === "model-only";
+          if (tool.exposure === "hidden") active.delete(tool.name);
+          if (autoActive(tool) && !autoActive(tools.get(tool.name))) active.add(tool.name);
+          tools.set(tool.name, tool);
+        },
+        getAllTools: () => [
+          ...tools.values(),
+          { name: "tool_search", sourceInfo: { path: "builtin:tool-search" } },
+        ],
+        getActiveTools: () => [...active],
+        setActiveTools: (names: string[]) => {
+          active = new Set(names.filter((name) => tools.get(name)?.exposure !== "hidden"));
+        },
+      },
+    });
+    const context = { model: { api }, ui: { notify: log } };
+    const event = { systemPrompt: "base" };
+    await handlers.get("session_start")!(event, context);
+    return {
+      tools,
+      calls,
+      diagnostics,
+      active: () => [...active],
+      searchable: () =>
+        [...tools.values()].filter((tool) => tool.exposure === "deferred").map((tool) => tool.name),
+      turn: async (next: typeof availability) => {
+        availability = next;
+        await handlers.get("before_agent_start")!(event, context);
+      },
+    };
+  }
+
+  it("discovers Computer Use on the first eligible turn of an existing session", async () => {
+    const bridge = await loadComputerUseBridge();
+    assert.deepEqual(bridge.searchable(), [regularTool]);
+    assert.isFalse(bridge.active().some((name) => name.includes("__computer_use_")));
+    await bridge.turn("eligible");
+    const publicNames = toolNames.map((name) => "mcp__t3-code__" + name);
+    assert.includeMembers(bridge.active(), publicNames);
+    assert.sameMembers(bridge.searchable(), [regularTool, ...publicNames]);
+  });
+
+  it.each([
+    { availability: "disabled", api: "openai-completions" },
+    { availability: "failed", api: "anthropic-messages" },
+  ] as const)(
+    "deactivates both names and removes search exposure when the catalog is $availability",
+    async ({ availability, api }) => {
+      const bridge = await loadComputerUseBridge(undefined, api);
+      await bridge.turn("eligible");
+      const previouslyLoaded = bridge.tools.get(stateTool)!;
+      const alias = "mcp__t3_code__computer_use_get_window_state";
+      const previouslyActive = api === "openai-completions" ? stateTool : alias;
+      assert.include(bridge.active(), previouslyActive);
+      await bridge.turn(availability);
+      assert.isFalse(bridge.active().some((name) => name.includes("__computer_use_")));
+      assert.deepEqual(bridge.searchable(), [regularTool]);
+      assert.equal(bridge.tools.get(alias)?.exposure, "hidden");
+      assert.isTrue((await previouslyLoaded.execute("stale", {})).isError);
+      assert.deepEqual(bridge.calls, []);
+      assert.notExists((await bridge.tools.get(regularTool)!.execute("regular", {})).isError);
+      await bridge.turn("eligible");
+      assert.include(bridge.active(), previouslyActive);
+      assert.include(bridge.searchable(), stateTool);
+    },
+  );
+
+  it("forwards window state and PNG content without including payloads in diagnostics", async () => {
+    const content = [
+      { type: "text", text: "private-computer-use-model-ax-26f1a4" },
+      {
+        type: "image",
+        data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGN4ftH7PwAHqQMDf6TyagAAAABJRU5ErkJggg==",
+        mimeType: "image/png",
+      },
+    ];
+    const bridge = await loadComputerUseBridge({ content });
+    await bridge.turn("eligible");
+    const output = await bridge.tools.get(stateTool)!.execute("screenshot", {});
+    assert.deepEqual(output.content, content);
+    assert.deepEqual(bridge.diagnostics, []);
+  });
+
+  it("does not expose private response bodies in Computer Use transport errors", async () => {
+    const bridge = await loadComputerUseBridge(new Response("private AX text", { status: 502 }));
+    await bridge.turn("eligible");
+    const error: unknown = await bridge.tools
+      .get(stateTool)!
+      .execute("screenshot", {})
+      .catch((err: unknown) => err);
+    assert.equal(String(error), "Error: Computer Use MCP request failed.");
+    assert.deepEqual(bridge.diagnostics, []);
+  });
+});
+
 describe("Pi MCP tool exposure", () => {
   const discoveryContext = {
     model: { api: "anthropic-messages" },

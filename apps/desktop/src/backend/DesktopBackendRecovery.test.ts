@@ -11,7 +11,7 @@ import * as NodeProcess from "node:process";
 
 import { assert, describe, expect, it } from "@effect/vitest";
 
-import { make } from "./DesktopBackendRecovery.ts";
+import { make, recoverRecord, recoveryExecutableScopes } from "./DesktopBackendRecovery.ts";
 import { linuxProcessIdentity } from "./LinuxProcessIdentity.ts";
 import { loadMacProcessAuditToken } from "./MacProcessAuditToken.ts";
 
@@ -99,6 +99,57 @@ async function checkPortIsFree(port: number) {
     await new Promise<void>((resolve) => listener.close(() => resolve()));
   }
 }
+
+it("recovers only the executable associated with the current or legacy macOS record", async () => {
+  const home = "/state";
+  const legacy = "/Applications/Y3 Code.app/Contents/MacOS/Y3 Code";
+  const sidecar = "/Applications/Y3 Code.app/Contents/Resources/runtime/node";
+  const scopeFor = (file: string) =>
+    NodeCrypto.createHash("sha256")
+      .update(JSON.stringify([home, file]))
+      .digest("hex");
+  const scopes = recoveryExecutableScopes(home, sidecar, legacy);
+
+  for (const [recorded, observed, shouldSignal] of [
+    [sidecar, sidecar, true],
+    [legacy, legacy, true],
+    [sidecar, legacy, false],
+    [legacy, sidecar, false],
+    [sidecar, "/usr/local/bin/node", false],
+    [legacy, undefined, false],
+  ] as const) {
+    const token = (pid: number, version: number) => {
+      const bytes = Buffer.alloc(32);
+      bytes.writeUInt32LE(pid, 20);
+      bytes.writeUInt32LE(version, 28);
+      return bytes.toString("hex");
+    };
+    const launcher = token(530, 1);
+    const backend = token(531, 1);
+    const signaled: string[] = [];
+    const scope = scopeFor(recorded);
+    assert.equal(scopes.get(scope), recorded);
+    const recovered = await recoverRecord(
+      {
+        read: (pid) => (pid === 531 && signaled.length === 0 ? backend : token(pid, 2)),
+        executable: () => observed,
+        parent: () => 1,
+        signal: (target) => {
+          signaled.push(target);
+        },
+      },
+      { version: 1, bootId: "", scope, launcher, backend },
+      {
+        launcherPid: 600,
+        expectedExecutable: scopes.get(scope),
+        onRecovery: () => {},
+        signal: new AbortController().signal,
+      },
+    );
+    assert.equal(recovered, shouldSignal);
+    assert.deepEqual(signaled, shouldSignal ? [backend] : []);
+  }
+});
 
 describe.runIf(NodeProcess.platform === "darwin" || NodeProcess.platform === "linux")(
   "desktop backend recovery",

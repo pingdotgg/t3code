@@ -24,6 +24,7 @@ const MOVED = "Y3 Code has moved or been removed. Open the app once to update th
 export type CliShimTarget =
   | { readonly kind: "appimage"; readonly appImage: string; readonly executableName: string }
   | { readonly kind: "direct"; readonly executable: string; readonly entry: string }
+  | { readonly kind: "node"; readonly executable: string; readonly entry: string }
   | { readonly kind: "windows"; readonly executable: string; readonly entry: string };
 
 /** Embed this install's home and executable path so `sudo`, which clears the environment, uses the same install. */
@@ -77,14 +78,14 @@ export const renderCliShim = (input: {
     input.macFork
       ? 'export T3CODE_HOME="${Y3CODE_HOME:-${T3CODE_HOME:-$home}}"'
       : 'export T3CODE_HOME="${T3CODE_HOME:-$home}"',
-    "export ELECTRON_RUN_AS_NODE=1",
+    target.kind === "node" ? "unset ELECTRON_RUN_AS_NODE" : "export ELECTRON_RUN_AS_NODE=1",
     `app=${shellWord(target.kind === "appimage" ? target.appImage : target.executable)}`,
     'if [ ! -x "$app" ]; then',
     `  echo "${MOVED}" >&2`,
     "  exit 127",
     "fi",
   ];
-  if (target.kind === "direct") {
+  if (target.kind === "direct" || target.kind === "node") {
     return [...header, `exec "$app" ${shellWord(target.entry)} "$@"`, ""].join("\n");
   }
   const run = (root: string) =>
@@ -147,26 +148,36 @@ export const launcherPath = (environment: DesktopEnvironment.DesktopEnvironment[
     environment.platform === "win32" ? "t3.cmd" : "t3",
   );
 
+export function resolveCliShimTarget(
+  environment: Pick<
+    DesktopEnvironment.DesktopEnvironment["Service"],
+    "platform" | "isPackaged" | "path" | "resourcesPath" | "backendEntryPath" | "appImagePath"
+  >,
+  electronExecPath: string,
+): CliShimTarget {
+  const entry = environment.backendEntryPath;
+  const bundledNode = DesktopEnvironment.resolveBundledMacNode(environment);
+  if (bundledNode) return { kind: "node", executable: bundledNode, entry };
+  if (environment.platform === "win32")
+    return { kind: "windows", executable: electronExecPath, entry };
+  return Option.match(environment.appImagePath, {
+    onSome: (appImage) => ({
+      kind: "appimage",
+      appImage,
+      executableName: environment.path.basename(electronExecPath),
+    }),
+    onNone: () => ({ kind: "direct", executable: electronExecPath, entry }),
+  });
+}
+
 export const install = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   if (!environment.isPackaged) return Option.none<string>();
   const fs = yield* FileSystem.FileSystem;
   const path = environment.path;
-  const windows = environment.platform === "win32";
   const shimPath = launcherPath(environment);
-  const entry = path.join(environment.serverRoot, SERVER_ENTRY);
-  const target: CliShimTarget = windows
-    ? { kind: "windows", executable: process.execPath, entry }
-    : Option.match(environment.appImagePath, {
-        onSome: (appImage) => ({
-          kind: "appimage" as const,
-          appImage,
-          executableName: path.basename(process.execPath),
-        }),
-        onNone: () => ({ kind: "direct" as const, executable: process.execPath, entry }),
-      });
   const content = renderCliShim({
-    target,
+    target: resolveCliShimTarget(environment, process.execPath),
     shimPath,
     t3Home: environment.baseDir,
     macFork: environment.platform === "darwin",
