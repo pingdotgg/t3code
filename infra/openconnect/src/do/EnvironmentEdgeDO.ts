@@ -77,6 +77,7 @@ export class EnvironmentEdgeCore {
   private readonly sql: VaultSqlStorage;
   private nextChannelId = 1;
   private aggregateBufferedBytes = 0;
+  private cachedUplinkGeneration: number | null = null;
   private readonly pendingHttp = new Map<number, PendingHttpStream>();
   private readonly v1ChannelChains = new Map<number, Promise<void>>();
 
@@ -149,12 +150,18 @@ export class EnvironmentEdgeCore {
   }
 
   private getCurrentUplinkGeneration(): number {
+    if (this.cachedUplinkGeneration !== null) {
+      return this.cachedUplinkGeneration;
+    }
     const row = this.sql
       .exec(`SELECT uplink_generation FROM presence_state WHERE id = 1`)
       .toArray()[0];
-    return typeof row?.uplink_generation === "number"
-      ? row.uplink_generation
-      : Number(row?.uplink_generation ?? 0);
+    const generation =
+      typeof row?.uplink_generation === "number"
+        ? row.uplink_generation
+        : Number(row?.uplink_generation ?? 0);
+    this.cachedUplinkGeneration = generation;
+    return generation;
   }
 
   private allocateChannelId(): number {
@@ -181,11 +188,7 @@ export class EnvironmentEdgeCore {
   }
 
   private findClientSocketByChannel(channelId: number): WebSocket | null {
-    for (const ws of this.state.getWebSockets("client")) {
-      const att = this.readAttachment(ws);
-      if (att && att.channelId === channelId) return ws;
-    }
-    return null;
+    return this.state.getWebSockets(`ch:${channelId}`)[0] ?? null;
   }
 
   private readAttachment(ws: WebSocket): EdgeSocketAttachment | null {
@@ -270,38 +273,65 @@ export class EnvironmentEdgeCore {
     readonly environmentPublicKey: string;
     readonly nowIso: string;
   }): { readonly revokedCredential: boolean; readonly remainingActiveLinks: number } {
+    const activeRow = this.sql
+      .exec(
+        `SELECT 1 FROM linked_accounts
+         WHERE user_id = ? AND environment_public_key = ? AND revoked_at IS NULL
+         LIMIT 1`,
+        input.userId,
+        input.environmentPublicKey,
+      )
+      .toArray()[0];
+    if (!activeRow) {
+      const totalRemaining = this.sql
+        .exec(`SELECT COUNT(*) AS cnt FROM linked_accounts WHERE revoked_at IS NULL`)
+        .toArray()[0];
+      return {
+        revokedCredential: false,
+        remainingActiveLinks: Number(totalRemaining?.cnt ?? 0),
+      };
+    }
+
     this.sql.exec(
       `UPDATE linked_accounts SET revoked_at = ?, updated_at = ?
-       WHERE user_id = ? AND environment_public_key = ?`,
+       WHERE user_id = ? AND environment_public_key = ? AND revoked_at IS NULL`,
       input.nowIso,
       input.nowIso,
       input.userId,
       input.environmentPublicKey,
     );
-    const remaining = this.sql
+    const remainingForKey = this.sql
       .exec(
         `SELECT COUNT(*) AS cnt FROM linked_accounts
          WHERE environment_public_key = ? AND revoked_at IS NULL`,
         input.environmentPublicKey,
       )
       .toArray()[0];
-    const remainingCount = Number(remaining?.cnt ?? 0);
-    if (remainingCount === 0) {
+    const remainingForKeyCount = Number(remainingForKey?.cnt ?? 0);
+    const totalRemaining = this.sql
+      .exec(`SELECT COUNT(*) AS cnt FROM linked_accounts WHERE revoked_at IS NULL`)
+      .toArray()[0];
+    const totalRemainingCount = Number(totalRemaining?.cnt ?? 0);
+
+    let revokedCredential = false;
+    if (remainingForKeyCount === 0) {
       this.sql.exec(
         `UPDATE env_credentials SET revoked_at = ?
          WHERE environment_public_key = ? AND revoked_at IS NULL`,
         input.nowIso,
         input.environmentPublicKey,
       );
+      revokedCredential = true;
+    }
+    if (totalRemainingCount === 0) {
       this.sql.exec(`DELETE FROM held_hooks`);
       for (const ws of this.state.getWebSockets("uplink")) {
         try {
           ws.close(4403, "unlinked");
         } catch {}
       }
-      return { revokedCredential: true, remainingActiveLinks: 0 };
     }
-    return { revokedCredential: false, remainingActiveLinks: remainingCount };
+    return { revokedCredential, remainingActiveLinks: totalRemainingCount };
   }
 
   async verifyEnvironmentCredential(rawCredential: string): Promise<{
@@ -309,20 +339,22 @@ export class EnvironmentEdgeCore {
     readonly environmentPublicKey: string;
   } | null> {
     const hash = await sha256Hex(rawCredential);
-    const rows = this.sql
+    const row = this.sql
       .exec(
-        `SELECT credential_hash, environment_id, environment_public_key FROM env_credentials WHERE revoked_at IS NULL`,
+        `SELECT credential_hash, environment_id, environment_public_key
+         FROM env_credentials
+         WHERE credential_hash = ? AND revoked_at IS NULL
+         LIMIT 1`,
+        hash,
       )
-      .toArray();
-    for (const row of rows) {
-      if (timingSafeEqual(String(row.credential_hash), hash)) {
-        return {
-          environmentId: String(row.environment_id),
-          environmentPublicKey: String(row.environment_public_key),
-        };
-      }
+      .toArray()[0];
+    if (!row || !timingSafeEqual(String(row.credential_hash), hash)) {
+      return null;
     }
-    return null;
+    return {
+      environmentId: String(row.environment_id),
+      environmentPublicKey: String(row.environment_public_key),
+    };
   }
 
   getPresence(): {
@@ -394,6 +426,7 @@ export class EnvironmentEdgeCore {
 
   attachUplink(serverWs: WebSocket): number {
     const nextGeneration = this.getCurrentUplinkGeneration() + 1;
+    this.cachedUplinkGeneration = nextGeneration;
     // Advance persisted generation before closing stale sockets so old close callbacks are ignored.
     this.updatePresence({
       status: "online",
@@ -1008,14 +1041,9 @@ export class EnvironmentEdgeCore {
       } catch {}
       return;
     }
-    // Rewrite channelId authoritatively so a client can NEVER spoof another client's channel.
-    const rewritten = new Uint8Array(raw);
-    new DataView(rewritten.buffer, rewritten.byteOffset, rewritten.byteLength).setUint16(
-      3,
-      att.channelId,
-      false,
-    );
-    uplink.send(rewritten);
+    // Rewrite channelId authoritatively in-place so a client can NEVER spoof another client's channel.
+    new DataView(raw.buffer, raw.byteOffset, raw.byteLength).setUint16(3, att.channelId, false);
+    uplink.send(raw);
   }
 
   handleWebSocketClose(ws: WebSocket): void {

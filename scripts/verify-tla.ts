@@ -2,6 +2,7 @@
 // @effect-diagnostics nodeBuiltinImport:off globalConsole:off - Standalone CLI runner for TLA+ specs under specs/tla/.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 const DEFAULT_LOCAL_EVERYSTATE =
@@ -40,6 +41,29 @@ export function resolveEverystateBinary(repoRoot: string): string | null {
   return null;
 }
 
+function resolveEmbeddedConfig(
+  tlaPath: string,
+  base: string,
+): {
+  readonly cfgPath: string;
+  readonly cleanup: () => void;
+} | null {
+  const source = NodeFS.readFileSync(tlaPath, "utf8");
+  const match = /\(\*\s*TLC_CFG\r?\n([\s\S]*?)\r?\n\*\)/.exec(source);
+  if (!match?.[1]) {
+    return null;
+  }
+  const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), `verify-tla-${base}-`));
+  const cfgPath = NodePath.join(tmpDir, `${base}.cfg`);
+  NodeFS.writeFileSync(cfgPath, `${match[1].trim()}\n`, "utf8");
+  return {
+    cfgPath,
+    cleanup: () => {
+      NodeFS.rmSync(tmpDir, { recursive: true, force: true });
+    },
+  };
+}
+
 function main() {
   const args = new Set(process.argv.slice(2));
   const requireBinary = args.has("--require-everystate");
@@ -70,39 +94,47 @@ function main() {
   for (const file of specs) {
     const base = file.slice(0, -".tla".length);
     const tlaPath = NodePath.join(tlaDir, file);
-    const cfgPath = NodePath.join(tlaDir, `${base}.cfg`);
+    const explicitCfgPath = NodePath.join(tlaDir, `${base}.cfg`);
+    const embedded = NodeFS.existsSync(explicitCfgPath)
+      ? null
+      : resolveEmbeddedConfig(tlaPath, base);
+    const cfgPath = embedded ? embedded.cfgPath : explicitCfgPath;
     if (!NodeFS.existsSync(cfgPath)) {
-      console.error(`FAIL ${base}: missing config ${cfgPath}`);
+      console.error(`FAIL ${base}: missing config ${explicitCfgPath}`);
       failures += 1;
       continue;
     }
 
-    const startedAt = performance.now();
-    const run = NodeChildProcess.spawnSync(
-      binary,
-      ["-workers", "auto", "-json", "-config", cfgPath, tlaPath],
-      { encoding: "utf8", cwd: repoRoot },
-    );
-    const elapsedMs = Math.round(performance.now() - startedAt);
-
-    let parsed: EverystateJsonResult = {};
     try {
-      parsed = JSON.parse(run.stdout.trim()) as EverystateJsonResult;
-    } catch {
-      // Fallback when non-JSON error output is emitted.
-    }
+      const startedAt = performance.now();
+      const run = NodeChildProcess.spawnSync(
+        binary,
+        ["-workers", "auto", "-json", "-config", cfgPath, tlaPath],
+        { encoding: "utf8", cwd: repoRoot },
+      );
+      const elapsedMs = Math.round(performance.now() - startedAt);
 
-    if (run.status !== 0) {
-      failures += 1;
-      console.error(
-        `FAIL ${base} (exit ${run.status ?? "null"}, ${elapsedMs}ms): ${parsed.status ?? "error"}`,
-      );
-      if (run.stdout.trim()) console.error(run.stdout.trim());
-      if (run.stderr.trim()) console.error(run.stderr.trim());
-    } else {
-      console.log(
-        `PASS ${base}: distinct=${parsed.distinct ?? "?"} generated=${parsed.generated ?? "?"} depth=${parsed.depth ?? "?"} (${elapsedMs}ms)`,
-      );
+      let parsed: EverystateJsonResult = {};
+      try {
+        parsed = JSON.parse(run.stdout.trim()) as EverystateJsonResult;
+      } catch {
+        // Fallback when non-JSON error output is emitted.
+      }
+
+      if (run.status !== 0) {
+        failures += 1;
+        console.error(
+          `FAIL ${base} (exit ${run.status ?? "null"}, ${elapsedMs}ms): ${parsed.status ?? "error"}`,
+        );
+        if (run.stdout.trim()) console.error(run.stdout.trim());
+        if (run.stderr.trim()) console.error(run.stderr.trim());
+      } else {
+        console.log(
+          `PASS ${base}: distinct=${parsed.distinct ?? "?"} generated=${parsed.generated ?? "?"} depth=${parsed.depth ?? "?"} (${elapsedMs}ms)`,
+        );
+      }
+    } finally {
+      embedded?.cleanup();
     }
   }
 

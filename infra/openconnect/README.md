@@ -6,7 +6,7 @@ Open-source, 100% Cloudflare-native replacement for T3 Connect.
 
 - **Two-Origin Topology**
   - Control plane: `relay.<domain>` (Cloudflare Worker + thin D1 index + per-user SQLite `UserVaultDO`).
-  - Environment edge: `*.<envDomain>` (1st-level wildcard subdomain routed to per-environment SQLite + Hibernatable WebSocket `EnvironmentEdgeDO`). Uses Cloudflare's free Universal SSL (1st-level wildcard `*.<envDomain>`) with zero per-environment DNS API calls and full origin isolation for `/api/guest`, `/api/assets/*`, and `/mcp`.
+  - Environment edge: `*.<envDomain>` (1st-level wildcard subdomain routed to per-environment SQLite + Hibernatable WebSocket `EnvironmentEdgeDO`). Uses Cloudflare's free Universal SSL (1st-level wildcard `*.<envDomain>`) with zero per-environment DNS API calls and full origin isolation for `/api/guest`, `/api/assets/*`, and `/mcp`. Any non-16-hex subdomain on `<envDomain>` passes transparently to its DNS origin so unrelated apps on the same zone remain unaffected.
 - **Zero External SaaS**
   - Built-in WebAuthn/Passkeys, optional GitHub/Google/Apple OAuth, RFC 8628 Device Flow, OAuth 2.1 PKCE with rotating refresh tokens, Ed25519 JWKS, and WebCrypto ECDSA P-256 DPoP verification.
   - Zero Clerk, zero PlanetScale, zero Axiom.

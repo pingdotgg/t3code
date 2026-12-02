@@ -1,3 +1,5 @@
+import * as NodeBuffer from "node:buffer";
+
 import { verifyDpopProofWebCrypto } from "@t3tools/shared/dpopWebCrypto";
 import { isAllowedOrigin } from "@t3tools/shared/originValidation";
 
@@ -12,7 +14,9 @@ import { EnvironmentEdgeDO } from "./do/EnvironmentEdgeDO.ts";
 import { UserVaultDO, type VaultEnvironmentLinkRow } from "./do/UserVaultDO.ts";
 import {
   AuthCore,
+  MOBILE_CLIENT_IDS,
   parseAuthorizationHeader,
+  REGISTERED_PUBLIC_CLIENT_IDS,
   verifyBoundRequest,
   type WebAuthnVerifier,
 } from "./identity/AuthCore.ts";
@@ -30,6 +34,13 @@ export { EnvironmentEdgeDO, UserVaultDO };
 const ENDPOINT_KEY_REGEX = /^[0-9a-f]{16}$/u;
 const MAX_WEBHOOK_BODY_BYTES = 1_048_576;
 const INTERNAL_HEADER = "x-openconnect-internal";
+const DEFAULT_RELEASE_VERSION = "0.1.13-pr.16076.44";
+const DEFAULT_APPLE_APP_IDS = ["Q96FUTC5G8.dev.mvneves.mncode"];
+const DPOP_EXCHANGE_SCOPES = new Set([
+  "environment:connect",
+  "environment:status",
+  "mobile:registration",
+]);
 
 function parseEnvSubdomain(hostname: string, envDomain: string): string | null {
   const normalizedHost = hostname.trim().toLowerCase().replace(/\.$/u, "");
@@ -88,6 +99,18 @@ export function createOpenConnectFetchHandler(options?: {
     // 1. Per-Environment Wildcard Subdomain Origin (`https://<endpointKey>.<envDomain>/*`)
     // Preserves root paths for `/ws`, `/mcp`, `/.well-known/*`, `/guest`, `/api/guest/*`, `/api/assets/*`, `/api/preview/tunnel`.
     const endpointKey = parseEnvSubdomain(url.hostname, env.OPENCONNECT_ENV_DOMAIN);
+    if (endpointKey === null) {
+      const normalizedEnvDomain = env.OPENCONNECT_ENV_DOMAIN.trim()
+        .toLowerCase()
+        .replace(/^\.+|\.+$/gu, "");
+      if (
+        normalizedEnvDomain.length > 0 &&
+        url.hostname.toLowerCase().endsWith(`.${normalizedEnvDomain}`)
+      ) {
+        // Non-16-hex subdomains on the wildcard zone (e.g. standalone apps/tunnels) pass through untouched.
+        return (options?.fetchImpl ?? fetch)(request);
+      }
+    }
     if (endpointKey !== null) {
       if (url.pathname.startsWith("/internal/")) {
         return new Response("Not Found", { status: 404 });
@@ -100,8 +123,8 @@ export function createOpenConnectFetchHandler(options?: {
           return new Response("Forbidden origin", { status: 403 });
         }
       }
-      // Authoritative D1 primary lookup so freshly linked/unlinked environments route accurately across clients.
-      const db = indexDbPrimary(env);
+      // Read-replica-accelerated D1 lookup for wildcard routing.
+      const db = indexDbRead(env);
       const row = await db
         .prepare(`SELECT environment_id FROM endpoints_by_key WHERE endpoint_key = ?`)
         .bind(endpointKey)
@@ -130,8 +153,24 @@ export function createOpenConnectFetchHandler(options?: {
           ok: true,
           service: "relay",
           engine: "openconnect-cf",
+          version: env.OPENCONNECT_RELEASE_VERSION ?? DEFAULT_RELEASE_VERSION,
           colo: typeof request.cf?.colo === "string" ? request.cf.colo : "local",
         }),
+        cors,
+      );
+    }
+
+    if (request.method === "GET" && url.pathname === "/.well-known/apple-app-site-association") {
+      const configuredApps = (env.OPENCONNECT_APPLE_APP_IDS ?? "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const apps = configuredApps.length > 0 ? configuredApps : DEFAULT_APPLE_APP_IDS;
+      return withHeaders(
+        Response.json(
+          { webcredentials: { apps } },
+          { headers: { "cache-control": "public, max-age=300" } },
+        ),
         cors,
       );
     }
@@ -176,14 +215,30 @@ export function createOpenConnectFetchHandler(options?: {
       const text = await request.text();
       const params = new URLSearchParams(text);
       const subjectToken = params.get("subject_token") ?? "";
-      const clientId = params.get("client_id") ?? "t3-web";
-      const scope = params.get("scope") ?? "environment:connect environment:status";
+      const clientId = params.has("client_id") ? (params.get("client_id") ?? "") : "t3-web";
+      const rawScope = params.get("scope") ?? "environment:connect environment:status";
       const principal = await auth.verifyAccessToken(subjectToken);
       if (!principal || principal.mode !== "openconnect_bearer") {
         return withHeaders(
           Response.json({ code: "auth_invalid", reason: "invalid_bearer" }, { status: 401 }),
           cors,
         );
+      }
+      if (!REGISTERED_PUBLIC_CLIENT_IDS.has(clientId)) {
+        return withHeaders(Response.json({ error: "invalid_client" }, { status: 400 }), cors);
+      }
+      const requestedScopes = [...new Set(rawScope.split(/\s+/u).filter(Boolean))];
+      const principalScopes = new Set(principal.scope);
+      const hasValidScopes =
+        requestedScopes.length > 0 &&
+        requestedScopes.every(
+          (s) =>
+            DPOP_EXCHANGE_SCOPES.has(s) &&
+            principalScopes.has(s) &&
+            (s !== "mobile:registration" || MOBILE_CLIENT_IDS.has(clientId)),
+        );
+      if (!hasValidScopes) {
+        return withHeaders(Response.json({ error: "invalid_scope" }, { status: 403 }), cors);
       }
       const dpopCheck = await verifyDpopAndConsumeReplay(request, env, principal.userId, hint);
       if (!dpopCheck.ok) {
@@ -201,7 +256,7 @@ export function createOpenConnectFetchHandler(options?: {
       const minted = await auth.mintAccessToken({
         userId: principal.userId,
         clientId,
-        scopes: scope.split(/\s+/u).filter(Boolean),
+        scopes: requestedScopes,
         dpopThumbprint: dpopCheck.thumbprint,
       });
       return withHeaders(
@@ -211,7 +266,7 @@ export function createOpenConnectFetchHandler(options?: {
             issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
             token_type: "DPoP",
             expires_in: minted.expiresIn,
-            scope,
+            scope: requestedScopes.join(" "),
           },
           { headers: { "cache-control": "no-store" } },
         ),
@@ -256,8 +311,14 @@ export function createOpenConnectFetchHandler(options?: {
       );
     }
 
+    const hasAccountManagementScope =
+      principal.mode !== "openconnect_dpop" || principal.scope.includes("openid");
+
     // 1-RTT Environment Listing + Optional Live Presence (`GET /v1/environments?includeStatus=1`)
     if (request.method === "GET" && url.pathname === "/v1/environments") {
+      if (!hasAccountManagementScope) {
+        return withHeaders(Response.json({ error: "invalid_scope" }, { status: 403 }), cors);
+      }
       const listRes = await vault.fetch("https://vault.internal/internal/links/list");
       const { environments } = (await listRes.json()) as {
         readonly environments: Array<Record<string, unknown>>;
@@ -265,6 +326,10 @@ export function createOpenConnectFetchHandler(options?: {
       if (url.searchParams.get("includeStatus") === "1") {
         const enriched = await Promise.all(
           environments.map(async (envRec) => {
+            const endpoint = envRec.endpoint as { readonly providerKind?: string } | undefined;
+            if (endpoint?.providerKind !== "t3_relay") {
+              return envRec;
+            }
             const edgeStub = getEnvEdgeStub(env, String(envRec.environmentId), hint);
             const presenceRes = await edgeStub.fetch("https://edge.internal/internal/presence", {
               headers: { [INTERNAL_HEADER]: "1" },
@@ -295,6 +360,9 @@ export function createOpenConnectFetchHandler(options?: {
 
     // Create Environment Link Challenge (`POST /v1/client/environment-link-challenges`)
     if (request.method === "POST" && url.pathname === "/v1/client/environment-link-challenges") {
+      if (!hasAccountManagementScope) {
+        return withHeaders(Response.json({ error: "invalid_scope" }, { status: 403 }), cors);
+      }
       const body = (await request.json()) as {
         readonly notificationsEnabled: boolean;
         readonly liveActivitiesEnabled: boolean;
@@ -329,6 +397,9 @@ export function createOpenConnectFetchHandler(options?: {
 
     // Link Environment (`POST /v1/client/environment-links`) -> Zero Tunnel API Calls, Per-Env Subdomain Origin!
     if (request.method === "POST" && url.pathname === "/v1/client/environment-links") {
+      if (!hasAccountManagementScope) {
+        return withHeaders(Response.json({ error: "invalid_scope" }, { status: 403 }), cors);
+      }
       const body = (await request.json()) as {
         readonly proof: string;
         readonly notificationsEnabled: boolean;
@@ -352,9 +423,11 @@ export function createOpenConnectFetchHandler(options?: {
         );
       }
       const verifiedProof = await verifyEd25519Jwt<{
+        readonly sub?: string;
         readonly environmentId: string;
         readonly environmentPublicKey: string;
         readonly challenge: string;
+        readonly scopes?: ReadonlyArray<string>;
         readonly descriptor: { readonly label: string; readonly environmentId: string };
         readonly endpoint?: {
           readonly httpBaseUrl?: string;
@@ -373,6 +446,9 @@ export function createOpenConnectFetchHandler(options?: {
       });
       if (
         !verifiedProof ||
+        verifiedProof.sub !== verifiedProof.environmentId ||
+        !Array.isArray(verifiedProof.scopes) ||
+        !verifiedProof.scopes.every((s) => typeof s === "string") ||
         verifiedProof.descriptor.environmentId !== verifiedProof.environmentId
       ) {
         return withHeaders(
@@ -383,14 +459,24 @@ export function createOpenConnectFetchHandler(options?: {
           cors,
         );
       }
-      const verifiedChallenge = await verifyEd25519Jwt<{ readonly sub: string }>({
+      const verifiedChallenge = await verifyEd25519Jwt<{
+        readonly kind?: string;
+        readonly sub: string;
+        readonly notificationsEnabled?: boolean;
+        readonly liveActivitiesEnabled?: boolean;
+        readonly managedTunnelsEnabled?: boolean;
+      }>({
         publicKeyPem: env.OPENCONNECT_SIGNING_PUBLIC_KEY_PEM,
         token: verifiedProof.challenge,
         expectedTyp: "t3-link-challenge+jwt",
         expectedIssuer: auth.issuer,
         expectedAudience: auth.issuer,
       });
-      if (!verifiedChallenge || verifiedChallenge.sub !== principal.userId) {
+      if (
+        !verifiedChallenge ||
+        verifiedChallenge.kind !== "environment_link_challenge" ||
+        verifiedChallenge.sub !== principal.userId
+      ) {
         return withHeaders(
           Response.json(
             { code: "environment_link_proof_invalid", reason: "challenge_invalid" },
@@ -400,7 +486,29 @@ export function createOpenConnectFetchHandler(options?: {
         );
       }
 
-      const managedTunnelsEnabled = Boolean(body.managedTunnelsEnabled);
+      const requestedManaged = Boolean(body.managedTunnelsEnabled);
+      const requestedNotifications = Boolean(body.notificationsEnabled);
+      const requestedLiveActivities = Boolean(body.liveActivitiesEnabled);
+      const proofScopes = new Set(verifiedProof.scopes);
+      if (
+        (requestedManaged &&
+          (verifiedChallenge.managedTunnelsEnabled !== true ||
+            !proofScopes.has("managed_tunnels"))) ||
+        (requestedNotifications && verifiedChallenge.notificationsEnabled !== true) ||
+        (requestedLiveActivities && verifiedChallenge.liveActivitiesEnabled !== true) ||
+        ((requestedNotifications || requestedLiveActivities) &&
+          !proofScopes.has("agent_activity_notifications"))
+      ) {
+        return withHeaders(
+          Response.json(
+            { code: "environment_link_proof_invalid", reason: "invalid_signature_or_scope" },
+            { status: 400 },
+          ),
+          cors,
+        );
+      }
+
+      const managedTunnelsEnabled = requestedManaged;
       const holdWebhooksWhileOffline = Boolean(body.holdWebhooksWhileOffline);
       const environmentCredential = `oc_env_${randomBase64Url(32)}`;
       const endpointKey = managedTunnelsEnabled
@@ -576,6 +684,9 @@ export function createOpenConnectFetchHandler(options?: {
 
     // Unlink Environment (`DELETE /v1/client/environment-links/:environmentId`)
     if (request.method === "DELETE" && url.pathname.startsWith("/v1/client/environment-links/")) {
+      if (!hasAccountManagementScope) {
+        return withHeaders(Response.json({ error: "invalid_scope" }, { status: 403 }), cors);
+      }
       const environmentId = decodeURIComponent(
         url.pathname.slice("/v1/client/environment-links/".length).replace(/\/tunnel$/u, ""),
       );
@@ -587,7 +698,12 @@ export function createOpenConnectFetchHandler(options?: {
       const { revoked } = (await revRes.json()) as {
         readonly revoked: VaultEnvironmentLinkRow | null;
       };
-      if (revoked) {
+      if (
+        revoked &&
+        revoked.endpointProviderKind === "t3_relay" &&
+        revoked.managedTunnelsEnabled &&
+        revoked.endpointKey
+      ) {
         const edgeStub = getEnvEdgeStub(env, revoked.environmentId, hint);
         await edgeStub.fetch("https://edge.internal/internal/unlink-account", {
           method: "POST",
@@ -600,20 +716,13 @@ export function createOpenConnectFetchHandler(options?: {
             environmentPublicKey: revoked.environmentPublicKey,
           }),
         });
-        if (revoked.endpointKey) {
-          const db = indexDbPrimary(env);
-          await db
-            .prepare(`DELETE FROM endpoints_by_key WHERE endpoint_key = ? AND user_id = ?`)
-            .bind(revoked.endpointKey, principal.userId)
-            .run();
-        }
+        const db = indexDbPrimary(env);
+        await db
+          .prepare(`DELETE FROM endpoints_by_key WHERE endpoint_key = ? AND user_id = ?`)
+          .bind(revoked.endpointKey, principal.userId)
+          .run();
       }
       return withHeaders(Response.json({ ok: true }), cors);
-    }
-
-    // T3 Chat link (cleanly unavailable on independent self-hosted OpenConnect relays)
-    if (request.method === "GET" && url.pathname === "/v1/client/t3chat-link") {
-      return withHeaders(Response.json({ available: false, link: null }), cors);
     }
 
     // Mobile Devices List (`GET /v2/client/devices` or `GET /v1/client/devices`)
@@ -621,6 +730,9 @@ export function createOpenConnectFetchHandler(options?: {
       request.method === "GET" &&
       (url.pathname === "/v2/client/devices" || url.pathname === "/v1/client/devices")
     ) {
+      if (!hasAccountManagementScope) {
+        return withHeaders(Response.json({ error: "invalid_scope" }, { status: 403 }), cors);
+      }
       const listRes = await vault.fetch("https://vault.internal/internal/devices/list");
       return withHeaders(listRes, cors);
     }
@@ -635,6 +747,9 @@ export function createOpenConnectFetchHandler(options?: {
           ),
           cors,
         );
+      }
+      if (!principal.scope.includes("mobile:registration")) {
+        return withHeaders(Response.json({ error: "invalid_scope" }, { status: 403 }), cors);
       }
       const mobileDeviceMatch = /^\/v1\/mobile\/devices\/([^/]+)$/u.exec(url.pathname);
       if (
@@ -781,6 +896,18 @@ export function createOpenConnectFetchHandler(options?: {
 
       const edgeStub = getEnvEdgeStub(env, environmentId, hint);
       if (op === "status") {
+        if (!principal.scope.includes("environment:status")) {
+          return withHeaders(Response.json({ error: "invalid_scope" }, { status: 403 }), cors);
+        }
+        if (link.endpointProviderKind !== "t3_relay" || !link.managedTunnelsEnabled) {
+          return withHeaders(
+            Response.json(
+              { code: "environment_status_unsupported", reason: "manual_environment_link" },
+              { status: 400 },
+            ),
+            cors,
+          );
+        }
         const presenceRes = await edgeStub.fetch("https://edge.internal/internal/presence", {
           headers: { [INTERNAL_HEADER]: "1" },
         });
@@ -805,6 +932,10 @@ export function createOpenConnectFetchHandler(options?: {
         );
       }
 
+      if (!principal.scope.includes("environment:connect")) {
+        return withHeaders(Response.json({ error: "invalid_scope" }, { status: 403 }), cors);
+      }
+
       if (link.endpointProviderKind !== "t3_relay" || !link.endpointKey) {
         return withHeaders(
           Response.json({ code: "environment_endpoint_unavailable" }, { status: 502 }),
@@ -820,10 +951,25 @@ export function createOpenConnectFetchHandler(options?: {
         readonly clientProofKeyThumbprint?: string;
         readonly clientKeyThumbprint?: string;
       };
-      const requestedThumbprint =
-        reqBody.clientProofKeyThumbprint ??
-        reqBody.clientKeyThumbprint ??
-        principal.proofKeyThumbprint;
+      if (
+        (reqBody.clientProofKeyThumbprint !== undefined &&
+          reqBody.clientProofKeyThumbprint !== principal.proofKeyThumbprint) ||
+        (reqBody.clientKeyThumbprint !== undefined &&
+          reqBody.clientKeyThumbprint !== principal.proofKeyThumbprint)
+      ) {
+        return withHeaders(
+          Response.json(
+            {
+              code: "auth_invalid",
+              reason: "invalid_dpop",
+              dpopFailureReason: "key_mismatch",
+            },
+            { status: 401, headers: { "www-authenticate": "DPoP" } },
+          ),
+          cors,
+        );
+      }
+      const requestedThumbprint = principal.proofKeyThumbprint;
       const proof = await signEd25519Jwt({
         privateKeyPem: env.OPENCONNECT_SIGNING_PRIVATE_KEY_PEM,
         typ: "t3-cloud-mint+jwt",
@@ -1061,8 +1207,6 @@ async function handleRelayHookForward(
     forwarded.status === 503 ||
     forwarded.status === 504
   ) {
-    let bin = "";
-    for (let i = 0; i < bodyBytes.byteLength; i++) bin += String.fromCharCode(bodyBytes[i]!);
     const holdRes = await edgeStub.fetch("https://edge.internal/internal/hooks/hold", {
       method: "POST",
       headers: {
@@ -1075,7 +1219,7 @@ async function handleRelayHookForward(
         method: request.method,
         pathWithSearch: targetPath,
         headers,
-        bodyBase64: globalThis.btoa(bin),
+        bodyBase64: NodeBuffer.Buffer.from(bodyBytes).toString("base64"),
       }),
     });
     const holdData = (await holdRes.json().catch(() => ({ stored: false }))) as {

@@ -54,6 +54,46 @@ const MOBILE_REDIRECT_URIS = new Set([
   "t3code-preview://auth/callback",
   "mncode-preview://auth/callback",
 ]);
+export const REGISTERED_PUBLIC_CLIENT_IDS = new Set([
+  "t3-web",
+  "t3-mobile",
+  "t3code-desktop",
+  "t3-cli",
+  "mncode-web",
+  "mncode-mobile",
+  "mncode-desktop",
+  "mncode-cli",
+]);
+export const MOBILE_CLIENT_IDS = new Set(["t3-mobile", "mncode-mobile", "t3code-mobile"]);
+const SUPPORTED_OAUTH_SCOPES = new Set([
+  "openid",
+  "profile",
+  "email",
+  "offline_access",
+  "environment:connect",
+  "environment:status",
+  "mobile:registration",
+]);
+
+function resolveDefaultSessionScopes(clientId: string): ReadonlyArray<string> {
+  const base = ["openid", "profile", "email", "environment:connect", "environment:status"];
+  return MOBILE_CLIENT_IDS.has(clientId) ? [...base, "mobile:registration"] : base;
+}
+
+function validateRequestedScopesForClient(
+  clientId: string,
+  rawScope: string,
+): ReadonlyArray<string> | null {
+  const scopes = [...new Set(rawScope.split(/\s+/u).filter(Boolean))];
+  if (scopes.length === 0) return null;
+  for (const scope of scopes) {
+    if (!SUPPORTED_OAUTH_SCOPES.has(scope)) return null;
+    if (scope === "mobile:registration" && !MOBILE_CLIENT_IDS.has(clientId)) {
+      return null;
+    }
+  }
+  return scopes;
+}
 
 export interface VerifiedWebAuthnRegistration {
   readonly credentialId: string;
@@ -808,41 +848,100 @@ export class AuthCore {
     return { userId: claims.sub, familyId: claims.fam };
   }
 
+  private allowedWebRedirectUris(): Set<string> {
+    const allowed = new Set<string>();
+    const configuredRaw = (this.env.OPENCONNECT_WEB_REDIRECT_URIS ?? "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const candidates =
+      configuredRaw.length > 0
+        ? configuredRaw
+        : this.allowedAppOrigins
+            .filter((origin) => {
+              try {
+                const parsedOrigin = new URL(origin);
+                return (
+                  parsedOrigin.origin !== "null" &&
+                  parsedOrigin.origin !== this.issuer &&
+                  (parsedOrigin.protocol === "https:" || parsedOrigin.protocol === "http:")
+                );
+              } catch {
+                return false;
+              }
+            })
+            .map((origin) => `${new URL(origin).origin}/auth/callback`);
+
+    for (const candidate of candidates) {
+      if (candidate.includes("?") || candidate.includes("#")) continue;
+      try {
+        const parsed = new URL(candidate);
+        if (
+          parsed.origin !== "null" &&
+          parsed.origin !== this.issuer &&
+          (parsed.protocol === "https:" || parsed.protocol === "http:") &&
+          !parsed.pathname.startsWith("/v1/hooks/") &&
+          parsed.username === "" &&
+          parsed.password === "" &&
+          parsed.search === "" &&
+          parsed.hash === ""
+        ) {
+          allowed.add(parsed.toString());
+        }
+      } catch {
+        continue;
+      }
+    }
+    return allowed;
+  }
+
   private validateClientRedirectUri(clientId: string, redirectUri: string): boolean {
+    if (redirectUri.includes("?") || redirectUri.includes("#")) {
+      return false;
+    }
     let parsed: URL;
     try {
       parsed = new URL(redirectUri);
     } catch {
       return false;
     }
-    if (clientId === "t3-cli") {
+    if (
+      parsed.username !== "" ||
+      parsed.password !== "" ||
+      parsed.search !== "" ||
+      parsed.hash !== ""
+    ) {
+      return false;
+    }
+    if (clientId === "t3-cli" || clientId === "mncode-cli") {
       if (
         parsed.protocol !== "http:" ||
         (parsed.hostname !== "127.0.0.1" && parsed.hostname !== "[::1]") ||
         !/^\d{1,5}$/u.test(parsed.port) ||
-        parsed.pathname !== "/callback" ||
-        parsed.username !== "" ||
-        parsed.password !== "" ||
-        parsed.search !== "" ||
-        parsed.hash !== ""
+        parsed.pathname !== "/callback"
       ) {
         return false;
       }
       const port = Number(parsed.port);
       return port >= 1 && port <= 65_535;
     }
-    if (clientId === "t3code-desktop") {
+    if (clientId === "t3code-desktop" || clientId === "mncode-desktop") {
       return DESKTOP_REDIRECT_URIS.has(redirectUri);
     }
-    if (clientId === "t3code-mobile" || clientId === "t3-mobile") {
+    if (clientId === "t3code-mobile" || clientId === "t3-mobile" || clientId === "mncode-mobile") {
       return MOBILE_REDIRECT_URIS.has(redirectUri);
     }
-    if (clientId === "t3-web") {
-      return (
-        parsed.origin !== "null" &&
-        (parsed.protocol === "https:" || parsed.protocol === "http:") &&
-        isAllowedOrigin(parsed.origin, this.allowedAppOrigins)
-      );
+    if (clientId === "t3-web" || clientId === "mncode-web") {
+      if (
+        parsed.origin === "null" ||
+        parsed.origin === this.issuer ||
+        (parsed.protocol !== "https:" && parsed.protocol !== "http:") ||
+        parsed.pathname.startsWith("/v1/hooks/")
+      ) {
+        return false;
+      }
+      const allowed = this.allowedWebRedirectUris();
+      return allowed.has(redirectUri) && allowed.has(parsed.toString());
     }
     return false;
   }
@@ -1139,10 +1238,14 @@ export class AuthCore {
       } catch {
         return Response.json({ error: "invalid_dpop" }, { status: 401 });
       }
+      const clientId = body.clientId ?? "t3-web";
+      if (!REGISTERED_PUBLIC_CLIENT_IDS.has(clientId)) {
+        return Response.json({ error: "invalid_client" }, { status: 400 });
+      }
       const session = await this.issueSessionBundle({
         userId: ticket.sub,
-        clientId: body.clientId ?? "t3-web",
-        scopes: ["openid", "profile", "email", "environment:connect", "environment:status"],
+        clientId,
+        scopes: resolveDefaultSessionScopes(clientId),
         ...(dpop ? { dpopThumbprint: dpop.thumbprint } : {}),
         includeProfile: true,
         recoveryCodes,
@@ -1288,10 +1391,14 @@ export class AuthCore {
       } catch {
         return Response.json({ error: "invalid_dpop" }, { status: 401 });
       }
+      const clientId = body.clientId ?? "t3-web";
+      if (!REGISTERED_PUBLIC_CLIENT_IDS.has(clientId)) {
+        return Response.json({ error: "invalid_client" }, { status: 400 });
+      }
       const session = await this.issueSessionBundle({
         userId: indexRow.user_id,
-        clientId: body.clientId ?? "t3-web",
-        scopes: ["openid", "profile", "email", "environment:connect", "environment:status"],
+        clientId,
+        scopes: resolveDefaultSessionScopes(clientId),
         ...(dpop ? { dpopThumbprint: dpop.thumbprint } : {}),
         includeProfile: true,
         locationHint: hint,
@@ -1328,10 +1435,14 @@ export class AuthCore {
       }
       const { ok } = (await consumeRes.json()) as { readonly ok: boolean };
       if (!ok) return Response.json({ error: "invalid_recovery_code" }, { status: 401 });
+      const clientId = body.clientId ?? "t3-web";
+      if (!REGISTERED_PUBLIC_CLIENT_IDS.has(clientId)) {
+        return Response.json({ error: "invalid_client" }, { status: 400 });
+      }
       const session = await this.issueSessionBundle({
         userId: emailRow.user_id,
-        clientId: body.clientId ?? "t3-web",
-        scopes: ["openid", "profile", "email", "environment:connect", "environment:status"],
+        clientId,
+        scopes: resolveDefaultSessionScopes(clientId),
         includeProfile: true,
         locationHint: hint,
       });
@@ -1363,7 +1474,7 @@ export class AuthCore {
       const codeChallenge = url.searchParams.get("code_challenge") ?? "";
       const codeChallengeMethod = url.searchParams.get("code_challenge_method") ?? "";
       const state = url.searchParams.get("state") ?? "";
-      const scope = url.searchParams.get("scope") ?? "openid profile email offline_access";
+      const rawScope = url.searchParams.get("scope") ?? "openid profile email offline_access";
       if (
         responseType !== "code" ||
         !clientId ||
@@ -1374,6 +1485,11 @@ export class AuthCore {
       ) {
         return Response.json({ error: "invalid_request" }, { status: 400 });
       }
+      const boundedScopes = validateRequestedScopesForClient(clientId, rawScope);
+      if (!boundedScopes) {
+        return Response.json({ error: "invalid_scope" }, { status: 400 });
+      }
+      const scope = boundedScopes.join(" ");
       const cookieUser = await this.readSessionCookieUser(request, hint);
       if (cookieUser?.deleted) {
         return Response.json({ error: "account_deleted" }, { status: 403 });
@@ -1423,8 +1539,17 @@ export class AuthCore {
     // 5. RFC 8628 Device Authorization Grant (`POST /oauth/device_authorization`)
     if (method === "POST" && path === "/oauth/device_authorization") {
       const form = await this.readFormOrJson(request);
-      const clientId = String(form.client_id ?? "t3-cli");
-      const scope = String(form.scope ?? "openid profile email offline_access");
+      const clientId = typeof form.client_id === "string" ? form.client_id : "t3-cli";
+      if (!REGISTERED_PUBLIC_CLIENT_IDS.has(clientId)) {
+        return Response.json({ error: "invalid_client" }, { status: 400 });
+      }
+      const rawScope =
+        typeof form.scope === "string" ? form.scope : "openid profile email offline_access";
+      const boundedScopes = validateRequestedScopesForClient(clientId, rawScope);
+      if (!boundedScopes) {
+        return Response.json({ error: "invalid_scope" }, { status: 400 });
+      }
+      const scope = boundedScopes.join(" ");
       const deviceCode = `oc_dev_${randomBase64Url(32)}`;
       const userCode = randomUserCode();
       const nowSec = Math.floor(Date.now() / 1_000);
@@ -1465,6 +1590,9 @@ export class AuthCore {
       }
       if (authResult.status !== "ok") {
         return Response.json({ error: "unauthorized" }, { status: 401 });
+      }
+      if (!this.isAccountManagementAuthorized(authResult)) {
+        return Response.json({ error: "invalid_scope" }, { status: 403 });
       }
       const body = (await request.json()) as {
         readonly userCode: string;
@@ -1628,6 +1756,9 @@ export class AuthCore {
           },
         );
       }
+      if (!this.isAccountManagementAuthorized(authResult)) {
+        return Response.json({ error: "invalid_scope" }, { status: 403 });
+      }
       const vault = getUserVaultStub(this.env, authResult.userId, hint);
       return vault.fetch("https://vault.internal/internal/passkeys/list");
     }
@@ -1647,6 +1778,9 @@ export class AuthCore {
               : {}),
           },
         );
+      }
+      if (!this.isAccountManagementAuthorized(authResult)) {
+        return Response.json({ error: "invalid_scope" }, { status: 403 });
       }
       const credId = decodeURIComponent(path.slice("/v1/auth/passkeys/".length));
       const vault = getUserVaultStub(this.env, authResult.userId, hint);
@@ -1735,6 +1869,9 @@ export class AuthCore {
           },
         );
       }
+      if (!this.isAccountManagementAuthorized(authResult)) {
+        return Response.json({ error: "invalid_scope" }, { status: 403 });
+      }
       const vault = getUserVaultStub(this.env, authResult.userId, hint);
       const delRes = await vault.fetch("https://vault.internal/internal/account/delete", {
         method: "POST",
@@ -1761,11 +1898,24 @@ export class AuthCore {
     return null;
   }
 
+  private isAccountManagementAuthorized(authResult: {
+    readonly mode: "cookie" | "openconnect_bearer" | "openconnect_dpop";
+    readonly scope?: ReadonlyArray<string>;
+  }): boolean {
+    return authResult.mode !== "openconnect_dpop" || Boolean(authResult.scope?.includes("openid"));
+  }
+
   private async authenticateFromHeaderOrCookie(
     request: Request,
     hint: ReturnType<typeof resolveDoLocationHint>,
   ): Promise<
-    | { readonly status: "ok"; readonly userId: string; readonly clientId?: string }
+    | {
+        readonly status: "ok";
+        readonly userId: string;
+        readonly mode: "cookie" | "openconnect_bearer" | "openconnect_dpop";
+        readonly scope?: ReadonlyArray<string>;
+        readonly clientId?: string;
+      }
     | { readonly status: "deleted" }
     | { readonly status: "unauthorized"; readonly wwwAuthenticate?: string }
   > {
@@ -1785,12 +1935,16 @@ export class AuthCore {
       return {
         status: "ok",
         userId: verified.userId,
+        mode: verified.mode,
+        scope: verified.scope,
         ...(verified.clientId ? { clientId: verified.clientId } : {}),
       };
     }
     const cookie = await this.readSessionCookieUser(request, hint);
     if (cookie?.deleted) return { status: "deleted" };
-    return cookie ? { status: "ok", userId: cookie.userId } : { status: "unauthorized" };
+    return cookie
+      ? { status: "ok", userId: cookie.userId, mode: "cookie" }
+      : { status: "unauthorized" };
   }
 
   private async readFormOrJson(request: Request): Promise<Record<string, unknown>> {

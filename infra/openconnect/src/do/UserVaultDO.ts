@@ -817,18 +817,24 @@ export class UserVaultStore {
         nowIso,
         link.environmentId,
       );
-      this.sql.exec(
-        `INSERT OR IGNORE INTO deletion_outbox (id, kind, payload_json, created_at)
-         VALUES (?, 'unlink_env', ?, ?)`,
-        `unlink:${link.environmentId}`,
-        JSON.stringify({
-          userId,
-          environmentId: link.environmentId,
-          environmentPublicKey: link.environmentPublicKey,
-          endpointKey: link.endpointKey,
-        }),
-        nowIso,
-      );
+      if (
+        link.endpointProviderKind === "t3_relay" &&
+        link.managedTunnelsEnabled &&
+        link.endpointKey
+      ) {
+        this.sql.exec(
+          `INSERT OR IGNORE INTO deletion_outbox (id, kind, payload_json, created_at)
+           VALUES (?, 'unlink_env', ?, ?)`,
+          `unlink:${link.environmentId}`,
+          JSON.stringify({
+            userId,
+            environmentId: link.environmentId,
+            environmentPublicKey: link.environmentPublicKey,
+            endpointKey: link.endpointKey,
+          }),
+          nowIso,
+        );
+      }
     }
     this.sql.exec(
       `INSERT OR IGNORE INTO deletion_outbox (id, kind, payload_json, created_at)
@@ -875,11 +881,13 @@ export class UserVaultStore {
             }),
           });
           if (!res.ok) throw new Error(`edge unlink failed: ${res.status}`);
-          const db = indexDbPrimary(this.env);
-          await db
-            .prepare(`DELETE FROM endpoints_by_key WHERE endpoint_key = ? AND user_id = ?`)
-            .bind(payload.endpointKey, payload.userId)
-            .run();
+          if (payload.endpointKey) {
+            const db = indexDbPrimary(this.env);
+            await db
+              .prepare(`DELETE FROM endpoints_by_key WHERE endpoint_key = ? AND user_id = ?`)
+              .bind(payload.endpointKey, payload.userId)
+              .run();
+          }
         } else if (kind === "purge_d1_user") {
           const db = indexDbPrimary(this.env);
           await db.batch([

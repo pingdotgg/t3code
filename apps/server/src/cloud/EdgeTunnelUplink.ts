@@ -346,6 +346,7 @@ interface ActiveWsChannel {
   readonly pendingOutboundToLocal: Array<string | Uint8Array>;
   localOpen: boolean;
   closed: boolean;
+  e2eeHandshakeStarted: boolean;
   e2eeSession: EdgeE2eeSession | null;
   sendSeq: number;
   recvChain: Promise<void>;
@@ -1020,6 +1021,7 @@ export class EdgeTunnelUplink {
       pendingOutboundToLocal: [],
       localOpen: false,
       closed: false,
+      e2eeHandshakeStarted: false,
       e2eeSession: null,
       sendSeq: 0,
       recvChain: Promise.resolve(),
@@ -1076,6 +1078,27 @@ export class EdgeTunnelUplink {
   private handleClientE2eeInit(channelId: number, payload: Uint8Array): void {
     const channel = this.wsChannels.get(channelId);
     if (!channel || channel.closed) return;
+    if (channel.role !== "client_rpc" || channel.protocolVersion !== "v2") {
+      this.sendChannelErrorAndClose(
+        channelId,
+        "e2ee_unsupported",
+        "E2EE handshake is only supported on v2 RPC channels.",
+        4403,
+      );
+      this.cleanupWsChannel(channelId, channel, false);
+      return;
+    }
+    if (channel.e2eeHandshakeStarted || channel.e2eeSession !== null || channel.localWs !== null) {
+      this.sendChannelErrorAndClose(
+        channelId,
+        "e2ee_already_initialized",
+        "E2EE handshake has already been initialized for this channel.",
+        4403,
+      );
+      this.cleanupWsChannel(channelId, channel, false);
+      return;
+    }
+    channel.e2eeHandshakeStarted = true;
     channel.recvChain = channel.recvChain
       .then(async () => {
         if (channel.closed) return;
@@ -1085,6 +1108,7 @@ export class EdgeTunnelUplink {
           environmentId: this.options.environmentId,
           environmentPrivateKeyPem: this.options.environmentPrivateKeyPem,
         });
+        if (channel.closed) return;
         channel.e2eeSession = session;
         if (!this.openLocalWsForChannel(channel)) {
           return;

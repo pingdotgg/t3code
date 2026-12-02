@@ -1,9 +1,12 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "openconnect-relay",
+  "account_id": "534f5829e05a9a48adc018820257451c",
   "main": "src/worker.ts",
   "compatibility_date": "2026-05-22",
   "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
   // Stateless edge Worker runs in all 330+ Cloudflare PoPs (NO aws:us-west-2 pin).
   "observability": {
     "enabled": true,
@@ -14,27 +17,27 @@
     },
   },
   "vars": {
-    "OPENCONNECT_RELAY_ORIGIN": "https://relay.example.com",
-    "OPENCONNECT_ENV_DOMAIN": "env.example.com",
-    "OPENCONNECT_APP_ORIGINS": "https://app.example.com,http://localhost:5733,http://127.0.0.1:5733",
-    "OPENCONNECT_RP_ID": "example.com",
+    "OPENCONNECT_RELAY_ORIGIN": "https://relay.mvneves.dev",
+    "OPENCONNECT_ENV_DOMAIN": "mvneves.app",
+    "OPENCONNECT_APP_ORIGINS": "https://mvneves.dev,https://relay.mvneves.dev,http://localhost:3773,http://127.0.0.1:3773,http://localhost:5733,http://127.0.0.1:5733",
+    "OPENCONNECT_RP_ID": "mvneves.dev",
     "OPENCONNECT_RP_NAME": "mncode OpenConnect",
     "OPENCONNECT_SIGNUP_MODE": "owner_bootstrap_token",
     "OPENCONNECT_TRANSPORT_MODE": "edge_ws",
+    "OPENCONNECT_RELEASE_VERSION": "0.1.13-pr.16076.44",
   },
   // Two-origin routing:
-  // 1. Control & identity plane on relay.<domain>
-  // 2. Per-environment wildcard subdomain origin on *.<envDomain> (1st-level wildcard = $0 Free Universal SSL)
-  // Uncomment and replace with your Cloudflare zone(s) before deploying:
-  // "routes": [
-  //   { "pattern": "relay.example.com/*", "zone_name": "example.com" },
-  //   { "pattern": "*.envdomain.tld/*", "zone_name": "envdomain.tld" }
-  // ],
+  // 1. Control & identity plane on relay.mvneves.dev
+  // 2. Per-environment wildcard subdomain origin on *.mvneves.app (1st-level wildcard = $0 Free Universal SSL)
+  "routes": [
+    { "pattern": "relay.mvneves.dev/*", "zone_name": "mvneves.dev" },
+    { "pattern": "*.mvneves.app/*", "zone_name": "mvneves.app" },
+  ],
   "d1_databases": [
     {
       "binding": "INDEX_DB",
       "database_name": "openconnect-index",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "45508b52-89d1-47a1-b914-17c9a29c3a45",
       "migrations_dir": "migrations/d1",
     },
   ],
@@ -59,5 +62,46 @@
   ],
   "triggers": {
     "crons": ["*/15 * * * *"],
+  },
+  "env": {
+    "staging": {
+      "name": "openconnect-relay-staging",
+      "workers_dev": true,
+      "preview_urls": false,
+      "routes": [],
+      "triggers": {
+        "crons": [],
+      },
+      "vars": {
+        "OPENCONNECT_RELAY_ORIGIN": "https://openconnect-relay-staging.mvneves.workers.dev",
+        "OPENCONNECT_ENV_DOMAIN": "staging.mvneves.app",
+        "OPENCONNECT_APP_ORIGINS": "https://openconnect-relay-staging.mvneves.workers.dev,http://localhost:5733,http://127.0.0.1:5733",
+        "OPENCONNECT_RP_ID": "openconnect-relay-staging.mvneves.workers.dev",
+        "OPENCONNECT_RP_NAME": "mncode OpenConnect (Staging)",
+        "OPENCONNECT_SIGNUP_MODE": "owner_bootstrap_token",
+        "OPENCONNECT_TRANSPORT_MODE": "edge_ws",
+        "OPENCONNECT_RELEASE_VERSION": "0.1.13-pr.16076.44-beta1",
+      },
+      "d1_databases": [
+        {
+          "binding": "INDEX_DB",
+          "database_name": "openconnect-index-staging",
+          "database_id": "64710b12-2059-4aaa-8ec0-4bc60e4e614c",
+          "migrations_dir": "migrations/d1",
+        },
+      ],
+      "durable_objects": {
+        "bindings": [
+          {
+            "name": "USER_VAULT",
+            "class_name": "UserVaultDO",
+          },
+          {
+            "name": "ENV_EDGE",
+            "class_name": "EnvironmentEdgeDO",
+          },
+        ],
+      },
+    },
   },
 }

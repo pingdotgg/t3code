@@ -832,6 +832,7 @@ describe("OpenConnect Cloudflare Relay (End-to-End)", () => {
           environmentId: envId,
           environmentPublicKey: envKeys.publicKeyPem,
           descriptor: { environmentId: envId, label },
+          scopes: ["agent_activity_notifications", "managed_tunnels"],
         },
       });
       const linkUrl = "https://relay.example.com/v1/client/environment-links";
@@ -1270,6 +1271,7 @@ describe("OpenConnect Cloudflare Relay (End-to-End)", () => {
           environmentId: "env-shared",
           environmentPublicKey: envKeys.publicKeyPem,
           descriptor: { environmentId: "env-shared", label: "Shared" },
+          scopes: ["agent_activity_notifications", "managed_tunnels"],
         },
       });
     };
@@ -1801,7 +1803,11 @@ describe("OpenConnect Cloudflare Relay (End-to-End)", () => {
             origin: "https://app.example.com",
             dpop: await makeDpopHeader(kp, "POST", verifyUrl),
           },
-          body: JSON.stringify({ signupTicket: opt.signupTicket, credential: reg.credential }),
+          body: JSON.stringify({
+            signupTicket: opt.signupTicket,
+            credential: reg.credential,
+            clientId: "t3-mobile",
+          }),
         }),
         env,
       )
@@ -1910,6 +1916,7 @@ describe("OpenConnect Cloudflare Relay (End-to-End)", () => {
         environmentId: "env-manual",
         environmentPublicKey: envKeys.publicKeyPem,
         descriptor: { environmentId: "env-manual", label: "ManualBox" },
+        scopes: ["agent_activity_notifications"],
         endpoint: {
           httpBaseUrl: "https://local.tailnet.ts.net/",
           wsBaseUrl: "wss://local.tailnet.ts.net/ws",
@@ -2162,6 +2169,7 @@ describe("OpenConnect Cloudflare Relay (End-to-End)", () => {
         environmentId: "env-mint",
         environmentPublicKey: envKeys.publicKeyPem,
         descriptor: { environmentId: "env-mint", label: "MintBox" },
+        scopes: ["agent_activity_notifications", "managed_tunnels"],
       },
     });
     const linkUrl = "https://relay.example.com/v1/client/environment-links";
@@ -2792,5 +2800,31 @@ describe("OpenConnect Cloudflare Relay (End-to-End)", () => {
     expect(drained.delivered).toBe(2);
     expect(drained.remaining).toBe(0);
     expect(seenMethods).toEqual(["HEAD", "POST"]);
+
+    // Non-16-hex subdomains on the wildcard env domain (e.g. psicologia.mvneves.app) pass through to origin
+    const passthroughFetch = (async (input: RequestInfo | URL) => {
+      const target = input instanceof Request ? input.url : String(input);
+      return Response.json({ passthrough: target });
+    }) as typeof fetch;
+    const passthroughHandler = createOpenConnectFetchHandler({ fetchImpl: passthroughFetch });
+    const passRes = await passthroughHandler(
+      new Request("https://psicologia.env.example.com/hello"),
+      env,
+    );
+    expect(passRes.status).toBe(200);
+    expect(await passRes.json()).toEqual({
+      passthrough: "https://psicologia.env.example.com/hello",
+    });
+
+    const healthRes = await passthroughHandler(new Request("https://relay.example.com/health"), {
+      ...env,
+      OPENCONNECT_RELEASE_VERSION: "0.1.13-pr.16076.44",
+    });
+    expect(healthRes.status).toBe(200);
+    expect(await healthRes.json()).toMatchObject({
+      ok: true,
+      engine: "openconnect-cf",
+      version: "0.1.13-pr.16076.44",
+    });
   });
 });

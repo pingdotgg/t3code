@@ -1597,4 +1597,204 @@ describe("EdgeTunnelUplink", () => {
         });
       }),
   );
+
+  it.effect(
+    "pins E2EE to a single init per v2 channel and closes both channel and localWs on repeat E2EE_INIT (OC-04)",
+    () =>
+      Effect.gen(function* () {
+        const keys = yield* Effect.promise(() => generateEd25519Pair());
+        let mockUplinkWs!: MockEdgeWebSocket;
+        const localSockets: Array<MockEdgeWebSocket> = [];
+
+        const uplink = new EdgeTunnelUplink({
+          uplinkUrl: "wss://relay.example.test/v2/uplink/env-uplink-oc04",
+          connectorToken: "oc_env_secret_token",
+          localOrigin: "http://127.0.0.1:3773",
+          environmentId: descriptor.environmentId,
+          environmentPublicKeyPem: keys.publicKeyPem,
+          environmentPrivateKeyPem: keys.privateKeyPem,
+          getDescriptor: async () => descriptor,
+          createWebSocket: (url, opts) => {
+            if (url.startsWith("wss://relay.example.test")) {
+              mockUplinkWs = new MockEdgeWebSocket(url, opts);
+              return mockUplinkWs;
+            }
+            const ws = new MockEdgeWebSocket(url, opts);
+            localSockets.push(ws);
+            return ws;
+          },
+        });
+
+        yield* Effect.acquireRelease(
+          Effect.promise(() => uplink.start()),
+          () => Effect.promise(() => uplink.stop()),
+        );
+        mockUplinkWs.open();
+        yield* Effect.promise(
+          () =>
+            new Promise<void>((resolve) => {
+              const check = () => {
+                if (mockUplinkWs.sent.length > 0) resolve();
+                else setTimeout(check, 5);
+              };
+              check();
+            }),
+        );
+
+        // 1. Open v2 RPC channel 30, complete E2EE_INIT, then send a second E2EE_INIT
+        mockUplinkWs.emit("message", {
+          data: encodeEdgeMuxFrame({
+            version: EDGE_MUX_VERSION,
+            type: EdgeMuxFrameType.HELLO,
+            flags: EdgeMuxFlags.NONE,
+            channelId: 30,
+            seq: 0,
+            payload: encodeJsonPayload({
+              role: "client_rpc",
+              protocolVersion: "v2",
+              pathWithSearch: "/ws",
+              headers: { "sec-websocket-protocol": "t3-rpc-v2" },
+            }),
+          }),
+        });
+
+        const hs1 = yield* Effect.promise(() =>
+          EdgeE2eeSession.createClientHandshake({ environmentId: descriptor.environmentId }),
+        );
+        mockUplinkWs.emit("message", {
+          data: encodeEdgeMuxFrame({
+            version: EDGE_MUX_VERSION,
+            type: EdgeMuxFrameType.E2EE_INIT,
+            flags: EdgeMuxFlags.NONE,
+            channelId: 30,
+            seq: 0,
+            payload: encodeJsonPayload(hs1.init),
+          }),
+        });
+
+        yield* Effect.promise(
+          () =>
+            new Promise<void>((resolve) => {
+              const check = () => {
+                const acked = mockUplinkWs.sent
+                  .filter((x): x is Uint8Array => x instanceof Uint8Array)
+                  .map(decodeEdgeMuxFrame)
+                  .some((f) => f.channelId === 30 && f.type === EdgeMuxFrameType.E2EE_ACK);
+                if (acked && localSockets.length === 1) resolve();
+                else setTimeout(check, 5);
+              };
+              check();
+            }),
+        );
+        const localWs = localSockets[0]!;
+        localWs.open();
+
+        const hs2 = yield* Effect.promise(() =>
+          EdgeE2eeSession.createClientHandshake({ environmentId: descriptor.environmentId }),
+        );
+        mockUplinkWs.emit("message", {
+          data: encodeEdgeMuxFrame({
+            version: EDGE_MUX_VERSION,
+            type: EdgeMuxFrameType.E2EE_INIT,
+            flags: EdgeMuxFlags.NONE,
+            channelId: 30,
+            seq: 1,
+            payload: encodeJsonPayload(hs2.init),
+          }),
+        });
+
+        yield* Effect.promise(
+          () =>
+            new Promise<void>((resolve) => {
+              const check = () => {
+                const found = mockUplinkWs.sent
+                  .filter((x): x is Uint8Array => x instanceof Uint8Array)
+                  .map(decodeEdgeMuxFrame)
+                  .some((f) => f.channelId === 30 && f.type === EdgeMuxFrameType.CHANNEL_CLOSE);
+                if (found) resolve();
+                else setTimeout(check, 5);
+              };
+              check();
+            }),
+        );
+
+        const ch30Frames = mockUplinkWs.sent
+          .filter((x): x is Uint8Array => x instanceof Uint8Array)
+          .map(decodeEdgeMuxFrame)
+          .filter((f) => f.channelId === 30);
+        const errFrame = ch30Frames.find((f) => f.type === EdgeMuxFrameType.ERROR);
+        const closeFrame = ch30Frames.find((f) => f.type === EdgeMuxFrameType.CHANNEL_CLOSE);
+        expect(errFrame).toBeDefined();
+        expect(decodeJsonPayload<{ code: string }>(errFrame!.payload).code).toBe(
+          "e2ee_already_initialized",
+        );
+        expect(closeFrame).toBeDefined();
+        expect(decodeJsonPayload<{ code: number; reason: string }>(closeFrame!.payload)).toEqual({
+          code: 4403,
+          reason: "e2ee_already_initialized",
+        });
+        expect(localWs.readyState).toBe(3);
+        expect(localWs.closeCalls.length).toBeGreaterThanOrEqual(1);
+
+        // 2. Pipelined second E2EE_INIT in same tick while first init is still awaiting also aborts immediately
+        mockUplinkWs.emit("message", {
+          data: encodeEdgeMuxFrame({
+            version: EDGE_MUX_VERSION,
+            type: EdgeMuxFrameType.HELLO,
+            flags: EdgeMuxFlags.NONE,
+            channelId: 31,
+            seq: 0,
+            payload: encodeJsonPayload({
+              role: "client_rpc",
+              protocolVersion: "v2",
+              pathWithSearch: "/ws",
+              headers: { "sec-websocket-protocol": "t3-rpc-v2" },
+            }),
+          }),
+        });
+        mockUplinkWs.emit("message", {
+          data: encodeEdgeMuxFrame({
+            version: EDGE_MUX_VERSION,
+            type: EdgeMuxFrameType.E2EE_INIT,
+            flags: EdgeMuxFlags.NONE,
+            channelId: 31,
+            seq: 0,
+            payload: encodeJsonPayload(hs1.init),
+          }),
+        });
+        mockUplinkWs.emit("message", {
+          data: encodeEdgeMuxFrame({
+            version: EDGE_MUX_VERSION,
+            type: EdgeMuxFrameType.E2EE_INIT,
+            flags: EdgeMuxFlags.NONE,
+            channelId: 31,
+            seq: 1,
+            payload: encodeJsonPayload(hs2.init),
+          }),
+        });
+        yield* Effect.promise(
+          () =>
+            new Promise<void>((resolve) => {
+              const check = () => {
+                const found = mockUplinkWs.sent
+                  .filter((x): x is Uint8Array => x instanceof Uint8Array)
+                  .map(decodeEdgeMuxFrame)
+                  .some((f) => f.channelId === 31 && f.type === EdgeMuxFrameType.CHANNEL_CLOSE);
+                if (found) resolve();
+                else setTimeout(check, 5);
+              };
+              check();
+            }),
+        );
+        const ch31Close = mockUplinkWs.sent
+          .filter((x): x is Uint8Array => x instanceof Uint8Array)
+          .map(decodeEdgeMuxFrame)
+          .find((f) => f.channelId === 31 && f.type === EdgeMuxFrameType.CHANNEL_CLOSE);
+        expect(ch31Close).toBeDefined();
+        expect(decodeJsonPayload<{ code: number; reason: string }>(ch31Close!.payload)).toEqual({
+          code: 4403,
+          reason: "e2ee_already_initialized",
+        });
+      }),
+  );
 });
