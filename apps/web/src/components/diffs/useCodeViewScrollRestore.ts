@@ -37,19 +37,16 @@ export function createCodeViewScrollRestore() {
     }
     // Pierre lowers an in-range position target by the sticky header, so the last header's
     // height is unreachable; an item target offset back to the saved position is not lowered.
+    if (pending <= 0) {
+      pending = null;
+      return;
+    }
     const anchor = viewer.getRenderedItems()[0];
     const anchorTop = anchor && viewer.getTopForItem(anchor.id);
-    if (pending > 0 && (!anchor || anchorTop === undefined)) return;
-    const position = pending;
+    if (!anchor || anchorTop === undefined) return;
+    const offset = anchorTop - pending;
     pending = null;
-    if (position > 0 && anchor && anchorTop !== undefined) {
-      handle.scrollTo({
-        type: "item",
-        id: anchor.id,
-        align: "start",
-        offset: anchorTop - position,
-      });
-    }
+    handle.scrollTo({ type: "item", id: anchor.id, align: "start", offset });
   };
   return {
     update(nextScopeKey: string | null, nextSettled: boolean, nextLoadMore: (() => void) | null) {
