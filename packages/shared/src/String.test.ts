@@ -34,6 +34,9 @@ describe("truncate", () => {
     expect(truncate("Go क्ष्मा notes", 7)).toBe("Go...");
     expect(truncate("Go ক্ষমা notes", 5)).toBe("Go...");
     expect(truncate("Go क्षमा notes", 6)).toBe("Go क्ष...");
+    expect(truncate("Go क्\u200dष notes", 5)).toBe("Go...");
+    expect(truncate("Go क्\u200dष notes", 6)).toBe("Go...");
+    expect(truncate("Go क्\u200cष notes", 6)).toBe("Go क्\u200c...");
   });
 
   it("keeps Thai and Lao AM vowels with their consonant", () => {
