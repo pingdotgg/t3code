@@ -914,6 +914,8 @@ function mathWrapper(svg: Element): Element {
         }
       : {
           className: ["inline-block", "align-middle", ...MATH_SCROLL],
+          // An inherited rtl direction misplaces and clips the SVG's glyphs.
+          dir: "ltr",
           dataMarkdownMath: "inline",
           dataMarkdownCopy: `\\(${tex}\\)`,
         },
