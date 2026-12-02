@@ -68,7 +68,7 @@ export function MissingWorkspaceWarning({
                 </Button>
                 <Button
                   size="xs"
-                  variant="outline"
+                  variant="secondary"
                   onClick={() => openThreadWorkspaceDialog(thread, "scratch")}
                 >
                   <T>Continue without project</T>
@@ -174,11 +174,11 @@ function ThreadWorkspaceDialog({
             className="space-y-4"
           >
             {mode === "project" && source ? (
-              <div className="space-y-1 text-sm">
-                <div className="font-medium">
+              <div className="space-y-1">
+                <div className="text-label">
                   <T>Current folder</T>
                 </div>
-                <code className="block break-all text-xs text-muted-foreground">{source}</code>
+                <code className="block break-all text-meta text-muted-foreground">{source}</code>
               </div>
             ) : null}
             {mode === "project" ? (
@@ -195,8 +195,8 @@ function ThreadWorkspaceDialog({
                   >
                     <Radio value={project.id} />
                     <span className="min-w-0">
-                      <span className="block text-sm font-medium">{project.title}</span>
-                      <span className="block break-all font-mono text-xs text-muted-foreground">
+                      <span className="block text-label">{project.title}</span>
+                      <span className="block break-all font-mono text-meta text-muted-foreground">
                         {project.workspaceRoot}
                       </span>
                     </span>
@@ -205,7 +205,7 @@ function ThreadWorkspaceDialog({
                 {!current?.isScratch ? (
                   <label className="flex cursor-pointer items-center gap-3 rounded-lg border border-border p-3">
                     <Radio value="scratch" />
-                    <span className="text-sm font-medium">
+                    <span className="text-label">
                       <T>No project</T>
                     </span>
                   </label>
@@ -213,14 +213,14 @@ function ThreadWorkspaceDialog({
               </RadioGroup>
             ) : null}
             {error ? (
-              <p role="alert" className="text-sm text-destructive">
+              <p role="alert" className="text-body text-destructive-foreground">
                 {error}
               </p>
             ) : null}
           </form>
         </DialogPanel>
         <DialogFooter>
-          <Button variant="outline" onClick={close} disabled={pending}>
+          <Button variant="secondary" onClick={close} disabled={pending}>
             <T>Cancel</T>
           </Button>
           <Button

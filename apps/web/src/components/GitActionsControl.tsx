@@ -29,7 +29,7 @@ import type {
 import { useNavigate } from "@tanstack/react-router";
 import { shortcutLabelForCommand } from "~/keybindings";
 import * as Option from "effect/Option";
-import { memo, useEffect, useEffectEvent, useId, useState } from "react";
+import { memo, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { useNowSecond } from "../hooks/useNowSecond";
 import { flushSync } from "react-dom";

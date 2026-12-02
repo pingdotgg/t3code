@@ -3433,7 +3433,7 @@ function OpenCommandPaletteDialog(props: {
         />
       ) : null}
       {workspaceFolderError ? (
-        <div role="alert" className="px-4 py-3 text-sm text-destructive">
+        <div role="alert" className="px-4 py-3 text-body text-destructive-foreground">
           {workspaceFolderError}
         </div>
       ) : null}
