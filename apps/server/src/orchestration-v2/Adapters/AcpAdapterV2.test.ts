@@ -2113,6 +2113,148 @@ describe("AcpAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.live(
+    "declines an ordinary steer while replacement configuration is pending, then resumes with continue",
+    () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("acp-test-prompt-restart-steer-declined");
+        const threadId = ThreadId.make("thread-acp-prompt-restart-steer-declined");
+        const unauthenticated = {
+          class: "provider_error",
+          message: "Request had invalid authentication credentials.",
+          code: "UNAUTHENTICATED",
+          retryable: true,
+        } as const;
+        const configureStarted = yield* Deferred.make<void>();
+        const releaseConfigure = yield* Deferred.make<void>();
+        const promptsSent: Array<string> = [];
+        let activeNativeSessionId: string | undefined;
+        let makeRuntimeCount = 0;
+        let outcomeChecks = 0;
+        const innerMakeRuntime = makeMockRuntime({
+          childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+          mockAgentPath: yield* bundledMockAgentPath,
+          wrapRuntime: (runtime) => ({
+            ...runtime,
+            prompt: (payload) => {
+              const text = payload.prompt
+                .filter((block) => block.type === "text")
+                .map((block) => block.text)
+                .join("\n");
+              promptsSent.push(text);
+              return Effect.succeed({ stopReason: "end_turn" as const });
+            },
+          }),
+        });
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            steersWithPrompt: () => true,
+            applyModelSelection: ({ modelSelection }) =>
+              makeRuntimeCount >= 2
+                ? Deferred.succeed(configureStarted, undefined).pipe(
+                    Effect.andThen(Deferred.await(releaseConfigure)),
+                    Effect.as(modelSelection.model),
+                  )
+                : Effect.succeed(modelSelection.model),
+            watchPromptOutcome: (sessionId) =>
+              Effect.sync(() => {
+                activeNativeSessionId ??= sessionId;
+                return () => {
+                  outcomeChecks += 1;
+                  return Effect.succeed(
+                    outcomeChecks === 1
+                      ? {
+                          failure: unauthenticated,
+                          threadDisposition: "reusable" as const,
+                          resumeWith: "continue",
+                          restartRuntimeBeforeResume: true,
+                        }
+                      : undefined,
+                  );
+                };
+              }),
+            makeRuntime: (runtimeInput) => {
+              makeRuntimeCount += 1;
+              return innerMakeRuntime(runtimeInput);
+            },
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make(
+            "provider-session-acp-prompt-restart-steer-declined",
+          ),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const turnInput = makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+          ordinal: 1,
+        });
+        yield* runtime.startTurn(turnInput);
+        const eventsFiber = yield* runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* Deferred.await(configureStarted);
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const providerTurnId = idAllocator.derive.providerTurn({
+          driver: ACP_TEST_DRIVER,
+          nativeTurnId: acpScopedNativeId(instanceId, `${activeNativeSessionId}:turn:1`),
+        });
+        const steerExit = yield* runtime
+          .steerTurn({
+            threadId,
+            runId: turnInput.runId,
+            providerThread,
+            providerTurnId,
+            message: {
+              messageId: MessageId.make("message-steer-during-recovery"),
+              text: "Do not dispatch before configure",
+              attachments: [],
+              createdBy: "user",
+              creationSource: "web",
+            },
+          })
+          .pipe(Effect.exit);
+        if (!Exit.isFailure(steerExit)) {
+          return assert.fail("expected ordinary steer to be declined during replacement configure");
+        }
+        assert.instanceOf(
+          Cause.squash(steerExit.cause),
+          ProviderAdapter.ProviderAdapterSteerDeclinedError,
+        );
+        assert.lengthOf(promptsSent, 1);
+
+        yield* Deferred.succeed(releaseConfigure, undefined);
+        const events = Array.from(yield* Fiber.join(eventsFiber));
+        const terminal = events.at(-1);
+        assert.equal(terminal?.type === "turn.terminal" ? terminal.status : null, "completed");
+        assert.lengthOf(promptsSent, 2);
+        assert.equal(promptsSent[1], "continue");
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.live("does not resume a failed /compact turn with an ordinary continue prompt", () =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("acp-test-compact-no-resume");

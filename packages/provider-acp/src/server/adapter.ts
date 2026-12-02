@@ -2049,6 +2049,8 @@ interface ActiveAcpTurn {
   turnOutcomeCheck: AcpPromptOutcomeCheck | undefined;
   /** Active outcome-recovery fiber (e.g. restarting the runtime before resending `continue`). */
   outcomeRecoveryFiber: Fiber.Fiber<void> | undefined;
+  /** True from recovery admission until `continue` dispatches or recovery exits. */
+  outcomeRecoveryPending: boolean;
 }
 
 const PROMPT_OUTCOME_CHECK_TIMEOUT = Duration.seconds(5);
@@ -5684,6 +5686,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             if (
               !context.promptSettled ||
               context.finalized ||
+              context.outcomeRecoveryPending ||
               context.outcomeRecoveryFiber !== undefined
             )
               return;
@@ -10471,6 +10474,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             !context.promptSettled ||
             context.finalized ||
             context.interrupted ||
+            context.outcomeRecoveryPending ||
             context.outcomeRecoveryFiber !== undefined
           )
             return;
@@ -10484,6 +10488,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const stillCurrent = () =>
               !context.finalized &&
               !context.interrupted &&
+              !context.outcomeRecoveryPending &&
               context.outcomeRecoveryFiber === undefined &&
               context.backgroundFinalizeGeneration === generation &&
               !hasDeferredBackgroundWork(context);
@@ -11011,6 +11016,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     canRestartBeforeResume
                   ) {
                     context.outcomeResumed = true;
+                    context.outcomeRecoveryPending = true;
                     if (restartBeforeResume) {
                       yield* Ref.set(runtimeRestartRequired, true);
                     }
@@ -11019,6 +11025,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       failure: hiddenFailure.failure,
                     });
                     if (context.interrupted || context.finalized) {
+                      context.outcomeRecoveryPending = false;
                       if (!context.finalized) {
                         yield* finalizeTurn(context, "interrupted");
                       }
@@ -11093,7 +11100,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           providerTurnId: context.providerTurnId,
                           message: { ...context.input.message, text: resumeWith, attachments: [] },
                         },
-                        configureAfterRestart === undefined ? undefined : { configureAfterRestart },
+                        {
+                          fromOutcomeRecovery: true,
+                          ...(configureAfterRestart === undefined ? {} : { configureAfterRestart }),
+                        },
                       );
                     });
                     let recoveryFiber: Fiber.Fiber<void> | undefined;
@@ -11130,6 +11140,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           if (context.outcomeRecoveryFiber === recoveryFiber) {
                             context.outcomeRecoveryFiber = undefined;
                           }
+                          context.outcomeRecoveryPending = false;
                         }),
                       ),
                       Effect.forkIn(sessionScope),
@@ -11137,6 +11148,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     context.outcomeRecoveryFiber = recoveryFiber;
                     if (context.interrupted) {
                       context.outcomeRecoveryFiber = undefined;
+                      context.outcomeRecoveryPending = false;
                       yield* Fiber.interrupt(recoveryFiber).pipe(Effect.forkDetach, Effect.asVoid);
                       if (!context.finalized) {
                         yield* finalizeTurn(context, "interrupted");
@@ -11482,6 +11494,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               inactivityOutcomeCheck: undefined,
               turnOutcomeCheck: undefined,
               outcomeRecoveryFiber: undefined,
+              outcomeRecoveryPending: false,
             };
             const carryover = yield* Ref.getAndSet(carryoverSubagents, null);
             let rehydratedCarryoverSubagents: ReadonlyArray<ActiveAcpSubagent> = [];
@@ -11731,6 +11744,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const steerWithPrompt = Effect.fn("AcpAdapterV2.steerWithPrompt")(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2SteerInput,
           steerOptions?: {
+            readonly fromOutcomeRecovery?: boolean;
             readonly configureAfterRestart?: {
               readonly expectedGeneration: number;
               readonly interactionMode: ProviderAdapter.ProviderAdapterV2RuntimePolicy["interactionMode"];
@@ -11761,6 +11775,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                   driver,
                   detail: `Provider turn ${turnInput.providerTurnId} is not active and cannot be steered.`,
+                });
+              }
+              if (
+                steerOptions?.fromOutcomeRecovery !== true &&
+                (context.outcomeRecoveryPending || context.outcomeRecoveryFiber !== undefined)
+              ) {
+                return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                  driver,
+                  providerThreadId: turnInput.providerThread.id,
+                  providerTurnId: turnInput.providerTurnId,
                 });
               }
               const configureAfterRestart = steerOptions?.configureAfterRestart;
@@ -11833,6 +11857,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   context.promptSettled = false;
                   context.promptSettledStatus = null;
                   context.outcomeRecoveryFiber = undefined;
+                  context.outcomeRecoveryPending = false;
                   context.backgroundFinalizeGeneration += 1;
                   context.promptSentAt = yield* Clock.currentTimeMillis;
                   const previousPromptSettled = yield* Deferred.isDone(context.promptWireSettled);
@@ -12326,7 +12351,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             (effect, turnInput) =>
               effect.pipe(
                 Effect.mapError((cause) =>
-                  cause._tag === "ProviderAdapterSteerRunUnsupportedError"
+                  cause._tag === "ProviderAdapterSteerRunUnsupportedError" ||
+                  cause._tag === "ProviderAdapterSteerDeclinedError"
                     ? cause
                     : new ProviderAdapter.ProviderAdapterSteerRunError({
                         driver,
@@ -12610,6 +12636,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     const runTransition = Effect.gen(function* () {
                       context.interrupted = true;
                       const recoveryFiber = context.outcomeRecoveryFiber;
+                      const recoveryPending =
+                        context.outcomeRecoveryPending || recoveryFiber !== undefined;
+                      context.outcomeRecoveryPending = false;
                       if (recoveryFiber !== undefined) {
                         context.outcomeRecoveryFiber = undefined;
                         yield* Fiber.interrupt(recoveryFiber).pipe(
@@ -12627,7 +12656,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         (hardRestart ||
                           context.promptSettled ||
                           settledSoftInterrupt ||
-                          recoveryFiber !== undefined) &&
+                          recoveryPending) &&
                         !context.finalized
                       ) {
                         yield* finalizeTurn(context, "interrupted");
@@ -12654,7 +12683,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         // Settled soft interrupts have no prompt to cancel; cancel could kill background subagents.
                         if (
                           !settledSoftInterrupt &&
-                          recoveryFiber === undefined &&
+                          !recoveryPending &&
                           (yield* promptStillRunsAfterHold(context))
                         ) {
                           yield* runtime.cancel;
