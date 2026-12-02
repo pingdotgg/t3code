@@ -4268,6 +4268,38 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("reads a merge queue removal on an Enterprise host", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(
+          output(
+            encodeJson(
+              coreResponse({
+                mergeQueueRemovals: {
+                  nodes: [
+                    {
+                      __typename: "RemovedFromMergeQueueEvent",
+                      id: "RMQE_1",
+                      createdAt: "2026-07-02T00:00:00Z",
+                      reason: "failed_checks",
+                    },
+                  ],
+                },
+              }),
+            ),
+          ),
+        ),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const detail = yield* cli.getPullRequestDetail({
+        ...pullRequestInput,
+        host: "ghe.example.com",
+      });
+      expect(queryAt(0)).toContain("itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT]){");
+      expect(detail.mergeQueueRemoval?.id).toBe("RMQE_1");
+    }),
+  );
+
   const unresolvedCore = {
     ...coreResponse({ baseRef: { compare: null } }),
     errors: [unresolvedPullRef],
