@@ -60,6 +60,7 @@ import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -486,6 +487,7 @@ const layerProjectDeletionTest = Layer.mergeAll(
   RuntimeLayer.layer.pipe(Layer.provide(RuntimeLayer.layerProjectService)),
   RuntimeLayer.layerProjectService,
   RuntimeLayer.layerEventSink,
+  EffectOutbox.layer,
   ProjectionStore.layer,
   ThreadCommandExecutor.layer,
 ).pipe(
@@ -13892,20 +13894,22 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
     }).pipe(Effect.scoped),
   );
 
-  it.effect("repairing a missing project folder detaches the project's idle sessions", () =>
+  it.effect.each(["completed", "interrupted"] as const)("repairs after %s capture", (status) =>
     Effect.gen(function* () {
       const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
       const projects = yield* ProjectService.ProjectService;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
       const fileSystem = yield* FileSystem.FileSystem;
       const missing = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-repair-missing-" });
       const replacement = yield* fileSystem.makeTempDirectoryScoped({
         prefix: "t3-repair-replacement-",
       });
-      const projectId = ProjectId.make("repair-project-directory");
+      const prefix = `repair-${status}`;
+      const projectId = ProjectId.make(`${prefix}-project`);
       yield* projects.create({
-        commandId: CommandId.make("repair-project-create"),
+        commandId: CommandId.make(`${prefix}-project-create`),
         projectId,
         title: "Repair",
         workspaceRoot: missing,
@@ -13916,8 +13920,8 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
             type: "thread.create",
             createdBy: "user",
             creationSource: "web",
-            commandId: CommandId.make(`repair-${suffix}-create`),
-            threadId: ThreadId.make(`repair-${suffix}`),
+            commandId: CommandId.make(`${prefix}-${suffix}-create`),
+            threadId: ThreadId.make(`${prefix}-${suffix}`),
             projectId,
             title: suffix,
             modelSelection,
@@ -13926,16 +13930,57 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
             branch: null,
             worktreePath: null,
           })
-          .pipe(Effect.as(ThreadId.make(`repair-${suffix}`)));
+          .pipe(Effect.as(ThreadId.make(`${prefix}-${suffix}`)));
       const failed = yield* createThread("failed");
       const idle = yield* createThread("idle");
-      const providerSessionId = ProviderSessionId.make("repair-idle-session");
+      const providerSessionId = ProviderSessionId.make(`${prefix}-session`);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${prefix}-send`),
+        threadId: idle,
+        messageId: MessageId.make(`${prefix}-send`),
+        text: "Finish this turn.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      if (status === "completed") {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${prefix}-queue`),
+          threadId: idle,
+          messageId: MessageId.make(`${prefix}-queue`),
+          text: "Cancel this follow-up before it starts.",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+      }
+      const { runs, checkpointScopes } = yield* orchestrator.getThreadProjection(idle);
+      const run = runs[0]!;
+      const scopeId = checkpointScopes[0]!.id;
+      const captureEffectId = `effect:checkpoint.capture:${run.id}`;
       const now = yield* DateTime.now;
-      yield* eventSink.write({
-        commandId: CommandId.make("repair-idle-session-seed"),
+      yield* outbox.cancelUnsettled({
+        threadId: idle,
+        effectTypes: ["provider-turn.start"],
+        reason: "provider completion supplied by fixture",
+      });
+      yield* eventSink.writeWithEffects({
+        commandId: CommandId.make(`${prefix}-session-seed`),
         events: [
           {
-            id: EventId.make("repair-idle-session-event"),
+            id: EventId.make(`${prefix}-run-ended`),
+            type: "run.updated",
+            threadId: idle,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, status, startedAt: now, completedAt: now },
+          },
+          {
+            id: EventId.make(`${prefix}-session-attached`),
             type: "provider-session.attached",
             threadId: idle,
             driver,
@@ -13954,18 +13999,70 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
             },
           },
         ],
+        effects: [
+          {
+            id: captureEffectId,
+            commandId: CommandId.make(`${prefix}-capture`),
+            threadId: idle,
+            request: { type: "checkpoint.capture", runId: run.id, scopeId },
+          },
+        ],
       });
+      if (status === "completed") {
+        const queued = runs.find((candidate) => candidate.status === "queued")!;
+        assert.isAbove(queued.ordinal, run.ordinal);
+        assert.isNull(queued.startedAt);
+        yield* orchestrator.dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make(`${prefix}-cancel`),
+          threadId: idle,
+          runId: queued.id,
+        });
+      }
       yield* fileSystem.remove(missing, { recursive: true });
 
-      yield* workspace.moveWorkspace({
-        threadId: failed,
-        target: { type: "project-directory", path: replacement },
+      const target = { type: "project-directory", path: replacement } as const;
+      const root = projects.getById(projectId).pipe(Effect.map(Option.getOrThrow));
+      const session = orchestrator
+        .getThreadProjection(idle)
+        .pipe(
+          Effect.map(({ providerSessions }) =>
+            providerSessions.find(({ id }) => id === providerSessionId),
+          ),
+        );
+      const assertBlocked = Effect.fn(function* (threadId: ThreadId) {
+        const result = yield* workspace.moveWorkspace({ threadId, target }).pipe(Effect.result);
+        assert.equal((yield* root).workspaceRoot, missing);
+        const error = Option.getOrThrow(Result.getFailure(result));
+        assert.match(error.message, /saving a checkpoint/);
       });
-      const sessions = (yield* orchestrator.getThreadProjection(idle)).providerSessions;
-      assert.notEqual(
-        sessions.find((session) => session.id === providerSessionId)?.status,
-        "ready",
+      yield* assertBlocked(failed);
+      yield* assertBlocked(idle);
+      assert.equal((yield* session)?.status, "ready");
+
+      if (status === "interrupted") {
+        yield* orchestrator.dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make(`${prefix}-archive`),
+          threadId: idle,
+        });
+        yield* assertBlocked(failed);
+      }
+      assert.deepEqual(
+        yield* outbox.cancelUnsettled({
+          threadId: idle,
+          effectTypes: ["checkpoint.capture"],
+          reason: "checkpoint capture settled by fixture",
+        }),
+        [captureEffectId],
       );
+
+      assert.deepEqual(yield* workspace.moveWorkspace({ threadId: failed, target }), {
+        projectId,
+        cwd: replacement,
+      });
+      assert.equal((yield* root).workspaceRoot, replacement);
+      assert.isUndefined(yield* session);
     }).pipe(Effect.scoped),
   );
 
