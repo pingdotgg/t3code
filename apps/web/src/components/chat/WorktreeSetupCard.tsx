@@ -1,7 +1,7 @@
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { EnvironmentId, WorktreeSetupSnapshot, WorktreeSetupStage } from "@t3tools/contracts";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, select, part } from "gt-react";
 import {
   BrainIcon,
   FolderGit2Icon,
@@ -97,51 +97,86 @@ function stageLabel(
     case "fetch":
       return baseRef
         ? resolve(
-            msg(
-              "{tense, select, running {Fetching {ref}} failed {Couldn't fetch {ref}} stopped {Stopped fetching {ref}} other {Fetched {ref}}}",
-              { tense, ref: baseRef },
-            ),
+            msg`${select(
+              { tense },
+              {
+                running: part`Fetching ${{ ref: baseRef }}`,
+                failed: part`Couldn't fetch ${{ ref: baseRef }}`,
+                stopped: part`Stopped fetching ${{ ref: baseRef }}`,
+                other: part`Fetched ${{ ref: baseRef }}`,
+              },
+            )}`,
           )
         : resolve(
-            msg(
-              "{tense, select, running {Fetching base branch} failed {Couldn't fetch base branch} stopped {Stopped fetching base branch} other {Fetched base branch}}",
+            msg`${select(
               { tense },
-            ),
+              {
+                running: "Fetching base branch",
+                failed: "Couldn't fetch base branch",
+                stopped: "Stopped fetching base branch",
+                other: "Fetched base branch",
+              },
+            )}`,
           );
     case "checkout":
       return branch
         ? resolve(
-            msg(
-              "{tense, select, running {Checking out {branch}} failed {Couldn't check out {branch}} stopped {Stopped checking out {branch}} other {Checked out {branch}}}",
-              { tense, branch },
-            ),
+            msg`${select(
+              { tense },
+              {
+                running: part`Checking out ${{ branch }}`,
+                failed: part`Couldn't check out ${{ branch }}`,
+                stopped: part`Stopped checking out ${{ branch }}`,
+                other: part`Checked out ${{ branch }}`,
+              },
+            )}`,
           )
         : resolve(
-            msg(
-              "{tense, select, running {Checking out files} failed {Couldn't check out files} stopped {Stopped checking out files} other {Checked out files}}",
+            msg`${select(
               { tense },
-            ),
+              {
+                running: "Checking out files",
+                failed: "Couldn't check out files",
+                stopped: "Stopped checking out files",
+                other: "Checked out files",
+              },
+            )}`,
           );
     case "submodules":
       return resolve(
-        msg(
-          "{tense, select, running {Initializing submodules} failed {Couldn't initialize submodules} stopped {Stopped initializing submodules} other {Initialized submodules}}",
+        msg`${select(
           { tense },
-        ),
+          {
+            running: "Initializing submodules",
+            failed: "Couldn't initialize submodules",
+            stopped: "Stopped initializing submodules",
+            other: "Initialized submodules",
+          },
+        )}`,
       );
     case "setup-script":
       return script
         ? resolve(
-            msg(
-              "{tense, select, running {Running {script}} failed {Failed {script}} stopped {Stopped running {script}} other {Ran {script}}}",
-              { tense, script },
-            ),
+            msg`${select(
+              { tense },
+              {
+                running: part`Running ${{ script }}`,
+                failed: part`Failed ${{ script }}`,
+                stopped: part`Stopped running ${{ script }}`,
+                other: part`Ran ${{ script }}`,
+              },
+            )}`,
           )
         : resolve(
-            msg(
-              "{tense, select, running {Running setup script} failed {Failed setup script} stopped {Stopped running setup script} other {Ran setup script}}",
+            msg`${select(
               { tense },
-            ),
+              {
+                running: "Running setup script",
+                failed: "Failed setup script",
+                stopped: "Stopped running setup script",
+                other: "Ran setup script",
+              },
+            )}`,
           );
     case "agent":
       return tense === "stopped"
@@ -239,7 +274,7 @@ function SettledRow({
     ? {
         role: "button" as const,
         tabIndex: 0 as const,
-        "aria-label": failed ? gt("{label}, setup step failed", { label }) : label,
+        "aria-label": failed ? gt`${{ label }}, setup step failed` : label,
         "aria-expanded": expanded,
         onClick: toggle,
         onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => {
@@ -392,7 +427,7 @@ export function WorktreeSetupRows({
   const agent = snapshot.stages.find((stage) => stage.id === "agent");
   const starting =
     snapshot.phase === "running" || snapshot.phase === "done"
-      ? (startingLabel ?? (agent?.status === "running" ? gt("Starting agent") : null))
+      ? (startingLabel ?? (agent?.status === "running" ? gt`Starting agent` : null))
       : null;
   const stageRows = stages.map((stage) => (
     <StageRow
@@ -405,7 +440,7 @@ export function WorktreeSetupRows({
   ));
   return (
     <section
-      aria-label={gt("Worktree setup")}
+      aria-label={gt`Worktree setup`}
       data-worktree-setup-phase={snapshot.phase}
       className="flex min-w-0 flex-col gap-1"
     >
@@ -415,8 +450,8 @@ export function WorktreeSetupRows({
           icon={FolderGit2Icon}
           label={
             snapshot.branch
-              ? gt("Set up worktree {branch}", { branch: snapshot.branch })
-              : gt("Set up worktree")
+              ? gt`Set up worktree ${{ branch: snapshot.branch }}`
+              : gt`Set up worktree`
           }
           trailing={
             <Elapsed
@@ -438,7 +473,7 @@ export function WorktreeSetupRows({
               data-worktree-setup-stage="failure"
               data-worktree-setup-status="failed"
               icon={FolderGit2Icon}
-              label={gt("Worktree setup failed")}
+              label={gt`Worktree setup failed`}
               failed
               body={snapshot.error}
               trailing={

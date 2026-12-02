@@ -132,8 +132,8 @@ export function WorkItemCommentForm<Action extends string = never>({
         <Button size="xs" disabled={form.submitDisabled} onClick={() => form.submit("comment")}>
           <SendIcon className="size-3.5" />
           {form.submitting === "comment"
-            ? gt("Posting...")
-            : gt("Comment", { $context: "verb, submit button" })}
+            ? gt`Posting...`
+            : gt({ context: "verb, submit button" })`Comment`}
           <PullRequestSubmitKeyHint />
         </Button>
       </div>

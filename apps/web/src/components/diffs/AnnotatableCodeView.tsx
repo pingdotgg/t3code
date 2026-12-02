@@ -341,8 +341,8 @@ export function AnnotatableCodeView({
                 rangeLabel={entry.rangeLabel}
                 createdAt={entry.createdAt}
                 // Saved comments here are read back from the composer draft they live in.
-                stateLabel={entry.kind === "comment" ? gt("In composer") : undefined}
-                submitLabel={gt("Done", { $context: "button, saves a file comment" })}
+                stateLabel={entry.kind === "comment" ? gt`In composer` : undefined}
+                submitLabel={gt({ context: "button, saves a file comment" })`Done`}
                 text={entry.kind === "draft" ? draftText : entry.text}
                 onTextChange={setDraftText}
                 onCancel={() => removeEntry(entry.id)}

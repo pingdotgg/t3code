@@ -82,7 +82,7 @@ export function buildOpenBesidePaletteItem(
     groups: [
       {
         value: "open-beside",
-        label: resolve(msg("Open beside", { $context: "verb, opens a panel next to the chat" })),
+        label: resolve(msg({ context: "verb, opens a panel next to the chat" })`Open beside`),
         items,
       },
     ],
@@ -151,7 +151,7 @@ const LAYOUT_ENTRIES: ReadonlyArray<{
   },
   {
     command: "layout.centerColumn",
-    title: msg("Center column", { $context: "verb, scrolls the focused column to the middle" }),
+    title: msg({ context: "verb, scrolls the focused column to the middle" })`Center column`,
     icon: MoveHorizontalIcon,
   },
   {
@@ -250,7 +250,7 @@ export function buildLayoutPaletteItems(
       groups: [
         {
           value: "layout",
-          label: resolve(msg("Layout", { $context: "group of pane and column commands" })),
+          label: resolve(msg({ context: "group of pane and column commands" })`Layout`),
           items,
         },
       ],

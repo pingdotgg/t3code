@@ -89,10 +89,10 @@ export function PullRequestCommentBody({
             }}
           >
             {expanded
-              ? gt("Show less")
+              ? gt`Show less`
               : variant === "description"
-                ? gt("Read more")
-                : gt("Show full comment")}
+                ? gt`Read more`
+                : gt`Show full comment`}
           </InlineButton>
         </div>
       ) : null}

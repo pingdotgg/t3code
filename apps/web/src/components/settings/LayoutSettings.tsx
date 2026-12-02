@@ -89,7 +89,7 @@ const NEW_TAB_OPTIONS: ReadonlyArray<PlacementOption<LayoutNewTabPosition>> = [
 const SIDE_PANE_OPENS_ON_OPTIONS: ReadonlyArray<PlacementOption<LayoutSidePaneOpensOn>> = [
   {
     value: "last-used",
-    label: msg("Last used", { $context: "the side pane opens on its last used tab" }),
+    label: msg({ context: "the side pane opens on its last used tab" })`Last used`,
     icon: HistoryIcon,
   },
   { value: "diff", label: msg("Diff"), icon: FileDiffIcon },
@@ -162,14 +162,14 @@ export function LayoutSettings() {
           stripPreview={previewingNoRoom ? layout.whenNoRoom : null}
         />
       </section>
-      <SettingsSection title={gt("Behavior", { $context: "layout settings section" })}>
+      <SettingsSection title={gt({ context: "layout settings section" })`Behavior`}>
         <PlacementRow
           {...searchableSetting("layout-terminal-placement")}
-          title={gt("Terminal")}
+          title={gt`Terminal`}
           description={
             terminalKey
-              ? gt("Where {shortcut} opens it.", { shortcut: terminalKey })
-              : gt("Where the terminal shortcut opens it.")
+              ? gt`Where ${{ shortcut: terminalKey }} opens it.`
+              : gt`Where the terminal shortcut opens it.`
           }
           value={layout.terminalPlacement}
           defaultValue={DEFAULT_LAYOUT_SETTINGS.terminalPlacement}
@@ -178,13 +178,11 @@ export function LayoutSettings() {
         />
         <PlacementRow
           {...searchableSetting("layout-side-pane-placement")}
-          title={gt("Side pane")}
+          title={gt`Side pane`}
           description={
             sidePaneKey
-              ? gt("Where {shortcut} opens diffs, files, the browser and PRs.", {
-                  shortcut: sidePaneKey,
-                })
-              : gt("Where the side pane shortcut opens diffs, files, the browser and PRs.")
+              ? gt`Where ${{ shortcut: sidePaneKey }} opens diffs, files, the browser and PRs.`
+              : gt`Where the side pane shortcut opens diffs, files, the browser and PRs.`
           }
           value={layout.sidePanePlacement}
           defaultValue={DEFAULT_LAYOUT_SETTINGS.sidePanePlacement}
@@ -193,11 +191,11 @@ export function LayoutSettings() {
         />
         <PlacementRow
           {...searchableSetting("layout-side-pane-opens-on")}
-          title={gt("Side pane opens on")}
+          title={gt`Side pane opens on`}
           description={
             sidePaneKey
-              ? gt("The tab {shortcut} shows first.", { shortcut: sidePaneKey })
-              : gt("The tab the side pane shows first.")
+              ? gt`The tab ${{ shortcut: sidePaneKey }} shows first.`
+              : gt`The tab the side pane shows first.`
           }
           value={layout.sidePaneOpensOn}
           defaultValue={DEFAULT_LAYOUT_SETTINGS.sidePaneOpensOn}
@@ -206,11 +204,11 @@ export function LayoutSettings() {
         />
         <PlacementRow
           {...searchableSetting("layout-new-tab-position")}
-          title={gt("New tabs")}
+          title={gt`New tabs`}
           description={
             newTabKey
-              ? gt("Where {shortcut} adds a tab.", { shortcut: newTabKey })
-              : gt("Where a new tab adds a tab.")
+              ? gt`Where ${{ shortcut: newTabKey }} adds a tab.`
+              : gt`Where a new tab adds a tab.`
           }
           value={layout.newTabPosition}
           defaultValue={DEFAULT_LAYOUT_SETTINGS.newTabPosition}
@@ -220,8 +218,8 @@ export function LayoutSettings() {
         {scrollingWorkspaces ? (
           <PlacementRow
             {...searchableSetting("layout-when-no-room")}
-            title={gt("When it doesn't fit")}
-            description={gt("What happens when a new pane has no room.")}
+            title={gt`When it doesn't fit`}
+            description={gt`What happens when a new pane has no room.`}
             value={layout.whenNoRoom}
             defaultValue={DEFAULT_LAYOUT_SETTINGS.whenNoRoom}
             options={WHEN_NO_ROOM_OPTIONS}
@@ -248,16 +246,14 @@ function TrackpadSection() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
   return (
-    <SettingsSection title={gt("Trackpad")}>
+    <SettingsSection title={gt`Trackpad`}>
       <SettingsRow
         {...searchableSetting("layout-three-finger-swipe")}
-        title={gt("Three-finger swipe")}
-        description={gt(
-          'One flick moves one column, or one workspace up or down. In System Settings › Trackpad › More Gestures, set "Swipe between pages" to three fingers.',
-        )}
+        title={gt`Three-finger swipe`}
+        description={gt`One flick moves one column, or one workspace up or down. In System Settings › Trackpad › More Gestures, set "Swipe between pages" to three fingers.`}
         control={
           <Switch
-            aria-label={gt("Three-finger swipe")}
+            aria-label={gt`Three-finger swipe`}
             checked={enabled}
             disabled={!settingsHydrated}
             onCheckedChange={(layoutThreeFingerSwipe) =>
@@ -360,7 +356,7 @@ function PlacementRow<Value extends string>({
       resetAction={
         value !== defaultValue ? (
           <SettingResetButton
-            ariaLabel={gt("Reset {setting} to default", { setting: title })}
+            ariaLabel={gt`Reset ${{ setting: title }} to default`}
             onClick={() => onChange(defaultValue)}
           />
         ) : null

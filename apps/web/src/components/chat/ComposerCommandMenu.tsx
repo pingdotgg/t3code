@@ -152,13 +152,13 @@ function composerCommandItemGroup(
       if (source === "personal") {
         return {
           key: "skills:personal",
-          label: resolve(msg("Personal", { $context: "skill source group" })),
+          label: resolve(msg({ context: "skill source group" })`Personal`),
         };
       }
       if (source === "repo" || source === "project") {
         return {
           key: "skills:project",
-          label: resolve(msg("Project", { $context: "skill source group" })),
+          label: resolve(msg({ context: "skill source group" })`Project`),
         };
       }
       if (source === "app") return { key: "skills:app", label: resolve(msg("Plugins")) };
@@ -338,13 +338,13 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
           >
             {pullRequestsPending ? (
               <CommandGroup>
-                <CommandGroupLabel>{gt("Pull requests")}</CommandGroupLabel>
+                <CommandGroupLabel>{gt`Pull requests`}</CommandGroupLabel>
                 <div
                   role="status"
                   className="flex min-h-8 items-center gap-2 px-2 text-meta text-dim-foreground"
                 >
                   <Spinner aria-hidden className="size-[15px] shrink-0" />
-                  <span className="min-w-0 truncate">{gt("Loading pull requests...")}</span>
+                  <span className="min-w-0 truncate">{gt`Loading pull requests...`}</span>
                 </div>
               </CommandGroup>
             ) : null}
@@ -389,16 +389,16 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
               <span className="min-w-0 truncate">
                 {props.isLoading
                   ? props.triggerKind === "skill" || props.triggerKind === "slash-command"
-                    ? gt("Searching workspace skills...")
+                    ? gt`Searching workspace skills...`
                     : props.triggerKind === "pull-request"
-                      ? gt("Finding pull request...")
-                      : gt("Searching workspace files...")
+                      ? gt`Finding pull request...`
+                      : gt`Searching workspace files...`
                   : (props.emptyStateText ??
                     (props.triggerKind === "skill"
-                      ? gt("No skills found. Try / to browse provider commands.")
+                      ? gt`No skills found. Try / to browse provider commands.`
                       : props.triggerKind === "path"
-                        ? gt("No matching files or folders.")
-                        : gt("No matching command.")))}
+                        ? gt`No matching files or folders.`
+                        : gt`No matching command.`))}
               </span>
             </div>
           </div>
@@ -414,18 +414,18 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                         <ArrowDownIcon />
                       </>,
                     ],
-                    label: gt("Navigate"),
+                    label: gt`Navigate`,
                   },
                   {
                     keys: [<CornerDownLeftIcon key="enter" />],
                     label:
                       props.triggerKind === "slash-command"
-                        ? gt("Run", { $context: "verb, runs the highlighted command" })
-                        : gt("Insert", { $context: "verb, inserts the highlighted item" }),
+                        ? gt({ context: "verb, runs the highlighted command" })`Run`
+                        : gt({ context: "verb, inserts the highlighted item" })`Insert`,
                   },
-                  { keys: ["esc"], label: gt("Close") },
+                  { keys: ["esc"], label: gt`Close` },
                 ]
-              : [{ keys: ["esc"], label: gt("Close") }]
+              : [{ keys: ["esc"], label: gt`Close` }]
           }
         />
       </ComposerMenuSurface>

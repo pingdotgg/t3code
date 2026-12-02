@@ -123,11 +123,11 @@ export function SidebarRowLayoutRow() {
   return (
     <SettingsRow
       title={title}
-      description={gt("Choose what sidebar thread cards show, and where.")}
+      description={gt`Choose what sidebar thread cards show, and where.`}
       resetAction={
         isDefault ? null : (
           <SettingResetButton
-            ariaLabel={gt("Reset sidebar thread rows to default")}
+            ariaLabel={gt`Reset sidebar thread rows to default`}
             onClick={resetLayout}
           />
         )
@@ -182,7 +182,7 @@ export function SidebarRowLayoutSection() {
           </Text>
           {isDefault ? null : (
             <SettingResetButton
-              ariaLabel={gt("Reset sidebar thread rows to default")}
+              ariaLabel={gt`Reset sidebar thread rows to default`}
               onClick={resetLayout}
             />
           )}
@@ -364,10 +364,10 @@ function SidebarRowLayoutEditor() {
   });
 
   const lineLabels: Record<SidebarRowLine, string> = {
-    top: gt("Top", { $context: "sidebar row line" }),
-    middle: gt("Middle", { $context: "sidebar row line" }),
-    bottom: gt("Bottom", { $context: "sidebar row line" }),
-    hidden: gt("Hidden", { $context: "sidebar row items that are not shown" }),
+    top: gt({ context: "sidebar row line" })`Top`,
+    middle: gt({ context: "sidebar row line" })`Middle`,
+    bottom: gt({ context: "sidebar row line" })`Bottom`,
+    hidden: gt({ context: "sidebar row items that are not shown" })`Hidden`,
   };
   const applyMove = (key: string, target: DropTarget) => {
     const found = findSidebarRowToken(layout, key);
@@ -379,16 +379,11 @@ function SidebarRowLayoutEditor() {
       // A removed spacer leaves focus on what now sits in its place.
       const saved = resolveSidebarRowLayout(storedSidebarRowLayout(next))[found.line];
       focusKeyRef.current = (saved[found.index] ?? saved[found.index - 1])?.key ?? null;
-      setAnnouncement(gt("Removed {item}.", { item }));
+      setAnnouncement(gt`Removed ${{ item }}.`);
     } else {
       focusKeyRef.current = savedKeyAt(next, key);
       setAnnouncement(
-        gt("{item} moved to {line}, position {position} of {count}.", {
-          item,
-          line: lineLabels[target.line],
-          position: (findSidebarRowToken(next, key)?.index ?? 0) + 1,
-          count: next[target.line].length,
-        }),
+        gt`${{ item }} moved to ${{ line: lineLabels[target.line] }}, position ${{ position: (findSidebarRowToken(next, key)?.index ?? 0) + 1 }} of ${{ count: next[target.line].length }}.`,
       );
     }
     saveLayout(next);
@@ -400,12 +395,7 @@ function SidebarRowLayoutEditor() {
       const added = insertSidebarRowSpacer(layout, "bottom", Number.POSITIVE_INFINITY);
       focusKeyRef.current = savedKeyAt(added.layout, added.key);
       setAnnouncement(
-        gt("{item} moved to {line}, position {position} of {count}.", {
-          item: label("spacer"),
-          line: lineLabels.bottom,
-          position: added.layout.bottom.length,
-          count: added.layout.bottom.length,
-        }),
+        gt`${{ item: label("spacer") }} moved to ${{ line: lineLabels.bottom }}, position ${{ position: added.layout.bottom.length }} of ${{ count: added.layout.bottom.length }}.`,
       );
       saveLayout(added.layout);
       return;
@@ -455,10 +445,10 @@ function SidebarRowLayoutEditor() {
       ? null
       : drag.target?.line === "hidden"
         ? draggedId === "spacer"
-          ? gt("Release to remove")
-          : gt("Release to hide")
+          ? gt`Release to remove`
+          : gt`Release to hide`
         : draggedId === "title" && drag.target === null
-          ? gt("The title always shows")
+          ? gt`The title always shows`
           : label(draggedId);
   // A placed item lifts as the card draws it; a shelf chip or a spacer, which has no face, as a chip.
   const showsFace =
@@ -473,21 +463,19 @@ function SidebarRowLayoutEditor() {
       autoScroll={false}
       accessibility={{
         screenReaderInstructions: {
-          draggable: gt(
-            "Use the arrow keys to move this item: left and right within its line, up and down to another line.",
-          ),
+          draggable: gt`Use the arrow keys to move this item: left and right within its line, up and down to another line.`,
         },
         announcements: {
           onDragStart: ({ active }) =>
-            gt("Picked up {item}.", { item: label(tokenIdOf(layout, active.id)) }),
+            gt`Picked up ${{ item: label(tokenIdOf(layout, active.id)) }}.`,
           onDragOver: () => undefined,
           onDragMove: () => undefined,
           onDragEnd: ({ active }) =>
             droppedRef.current
-              ? gt("Dropped {item}.", { item: label(tokenIdOf(layout, active.id)) })
-              : gt("Put {item} back.", { item: label(tokenIdOf(layout, active.id)) }),
+              ? gt`Dropped ${{ item: label(tokenIdOf(layout, active.id)) }}.`
+              : gt`Put ${{ item: label(tokenIdOf(layout, active.id)) }} back.`,
           onDragCancel: ({ active }) =>
-            gt("Put {item} back.", { item: label(tokenIdOf(layout, active.id)) }),
+            gt`Put ${{ item: label(tokenIdOf(layout, active.id)) }} back.`,
         },
       }}
       onDragStart={handleDragStart}
@@ -953,7 +941,7 @@ function ItemHandle(props: {
             onKeyDown={(event) => props.onKeyMove(props.token.key, event)}
             data-layout-key={props.token.key}
             data-layout-item-line={props.line}
-            aria-label={gt("Move {item}", { item: name })}
+            aria-label={gt`Move ${{ item: name }}`}
             className={cn(
               "group/handle absolute flex cursor-grab touch-none items-center justify-center rounded-badge outline-none active:cursor-grabbing",
               "focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-solid focus-visible:outline-ring",
@@ -1020,12 +1008,12 @@ function useFormLabel() {
   const gt = useGT();
   return (form: SidebarRowItemForm) =>
     form === "compact"
-      ? gt("Icon only")
+      ? gt`Icon only`
       : form === "wide"
-        ? gt("Icon and name")
+        ? gt`Icon and name`
         : form === "truncate"
-          ? gt("One line", { $context: "thread title stays on one line" })
-          : gt("Wrap to two lines", { $context: "thread title may wrap" });
+          ? gt({ context: "thread title stays on one line" })`One line`
+          : gt({ context: "thread title may wrap" })`Wrap to two lines`;
 }
 
 /** Icon only keeps a name, such as a computer's, off the sidebar; hover still shows it. */
@@ -1039,7 +1027,7 @@ function ItemOptions(props: { layout: SidebarRowLayout; token: SidebarRowToken; 
       <PopoverSection label={props.name}>
         {forms.length > 0 ? (
           <ToggleGroup
-            aria-label={gt("Show {item} as", { item: props.name })}
+            aria-label={gt`Show ${{ item: props.name }} as`}
             variant="segmented"
             className="w-full"
             value={token.form ? [token.form] : []}
@@ -1061,14 +1049,14 @@ function ItemOptions(props: { layout: SidebarRowLayout; token: SidebarRowToken; 
           </Text>
         ) : token.id === "title" ? (
           <Text variant="caption" tone="muted">
-            {gt("The title always shows")}
+            {gt`The title always shows`}
           </Text>
         ) : null}
       </PopoverSection>
       {token.id === "title" ? null : (
         <PopoverAction
           icon={token.id === "spacer" ? Trash2Icon : EyeOffIcon}
-          label={token.id === "spacer" ? gt("Remove") : gt("Hide")}
+          label={token.id === "spacer" ? gt`Remove` : gt`Hide`}
           onClick={() =>
             saveLayout(
               moveSidebarRowToken(props.layout, token.key, "hidden", Number.POSITIVE_INFINITY),
@@ -1122,7 +1110,7 @@ function Shelf(props: {
         />
         {/* In the chips' own flow, so it never adds a row of its own. */}
         <Text variant="caption" tone="dim" render={<span aria-hidden className="ps-1" />}>
-          {gt("Drag off the card to hide")}
+          {gt`Drag off the card to hide`}
         </Text>
       </div>
       {timeHidden ? (
@@ -1155,7 +1143,7 @@ function ShelfChip(props: {
         {...attributes}
         {...listeners}
         data-layout-key={props.id}
-        aria-label={gt("Add {item}", { item: label(props.item) })}
+        aria-label={gt`Add ${{ item: label(props.item) }}`}
         className="touch-none"
         onKeyDown={(event) => props.onKeyMove(props.id, event)}
         onClick={() => props.onAdd(props.id)}
@@ -1289,7 +1277,7 @@ function EditorFooter(props: {
             onCheckedChange={props.onShowsEnvironmentsChange}
           />
           <Text variant="meta" tone="muted">
-            {gt("Multiple environments")}
+            {gt`Multiple environments`}
           </Text>
         </Label>
         <Tooltip>
@@ -1299,9 +1287,7 @@ function EditorFooter(props: {
                 type="button"
                 size="icon-xs"
                 variant="ghost-muted"
-                aria-label={gt("Randomize", {
-                  $context: "make a new random set of sample threads",
-                })}
+                aria-label={gt({ context: "make a new random set of sample threads" })`Randomize`}
                 onClick={props.onShuffle}
               />
             }
@@ -1333,7 +1319,7 @@ function Samples(props: {
   });
   // With several machines, some sample threads run on a second one.
   const remoteLabel = props.showsEnvironments
-    ? gt("Studio Mac", { $context: "sample computer name" })
+    ? gt({ context: "sample computer name" })`Studio Mac`
     : null;
   return (
     // As tall as the card and its shelf beside it; on a line of its own when they do not fit.
@@ -1380,7 +1366,7 @@ function PreviewWidthHandle(props: {
     <div
       role="separator"
       aria-orientation="vertical"
-      aria-label={gt("Preview width")}
+      aria-label={gt`Preview width`}
       aria-valuenow={props.width}
       tabIndex={0}
       // Hidden until pointed at, like the sidebar's own resize edge.

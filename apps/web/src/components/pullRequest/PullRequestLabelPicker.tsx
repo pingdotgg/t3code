@@ -5,7 +5,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
  */
 import type { EnvironmentId, PullRequestLabelCandidate, PullRequestRef } from "@t3tools/contracts";
 import { TagIcon } from "lucide-react";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useState } from "react";
 
 import { m } from "~/i18n/messages";
@@ -79,8 +79,8 @@ export function PullRequestLabelPicker({
     toastManager.add({
       type: "error",
       title: applied
-        ? m(msg("Could not put {names} on", { names: names.join(", ") }))
-        : m(msg("Could not take {names} off", { names: names.join(", ") })),
+        ? m(msg`Could not put ${{ names: names.join(", ") }} on`)
+        : m(msg`Could not take ${{ names: names.join(", ") }} off`),
       description: readableFailure(
         squashAtomCommandFailure(result),
         m(msg("The host refused it. Check that you have triage access on this repository.")),
@@ -105,26 +105,24 @@ export function PullRequestLabelPicker({
   return (
     <PullRequestCandidatePicker
       icon={<TagIcon className="size-3.5" />}
-      label={gt("Change labels")}
+      label={gt`Change labels`}
       text={text}
       allowed={allowed}
-      disabledReason={gt("Changing labels needs triage access on this repository")}
+      disabledReason={gt`Changing labels needs triage access on this repository`}
       open={open}
       onOpenChange={onOpenChange}
       query={query}
       onQueryChange={setQuery}
-      searchLabel={gt("Search labels")}
+      searchLabel={gt`Search labels`}
       popupWidth="labels"
       isPending={candidatesQuery.isPending && candidatesQuery.data === null}
       error={candidatesQuery.data === null ? candidatesQuery.error : null}
       candidates={candidates}
-      emptyLabel={gt("This repository has no labels.")}
-      noMatchLabel={gt("No label matches that.")}
-      errorLabel={gt("The labels could not be read.")}
+      emptyLabel={gt`This repository has no labels.`}
+      noMatchLabel={gt`No label matches that.`}
+      errorLabel={gt`The labels could not be read.`}
       truncated={candidatesQuery.data?.truncated === true}
-      truncatedLabel={gt(
-        "This repository has more labels than are listed here. Apply the rest on the host.",
-      )}
+      truncatedLabel={gt`This repository has more labels than are listed here. Apply the rest on the host.`}
       candidateKey={(candidate) => candidate.name}
       onSelect={(candidate) =>
         setDraft((current) =>
@@ -135,10 +133,12 @@ export function PullRequestLabelPicker({
         candidatesQuery.data ? (
           <span className="flex flex-col gap-0.5">
             <span>
-              {gt("{count, plural, other {{formatted} applied}}", {
-                count: appliedCount,
-                formatted: appliedCount.toLocaleString(),
-              })}
+              {gt`${plural(
+                { count: appliedCount },
+                {
+                  other: part`${{ formatted: appliedCount.toLocaleString() }} applied`,
+                },
+              )}`}
             </span>
             <span>
               <T>Changes save when you close</T>
@@ -170,8 +170,8 @@ export function PullRequestLabelPicker({
             </span>
             <span className="sr-only">
               {isChecked(candidate)
-                ? gt("Applied", { $context: "label is applied" })
-                : gt("Not applied", { $context: "label is applied" })}
+                ? gt({ context: "label is applied" })`Applied`
+                : gt({ context: "label is applied" })`Not applied`}
             </span>
           </>
         );

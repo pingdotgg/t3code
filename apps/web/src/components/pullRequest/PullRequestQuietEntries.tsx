@@ -1,5 +1,5 @@
 import type { PullRequestActor, ScopedThreadRef } from "@t3tools/contracts";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, plural, part } from "gt-react";
 import {
   ChevronDownIcon,
   ChevronRightIcon,
@@ -69,7 +69,7 @@ export function PullRequestCommentTime({
       <TooltipPopup>
         <span className="flex flex-col gap-0.5">
           <span>{formatFullTimestamp(createdAt, timestampFormat)}</span>
-          {url ? <span>{gt("Open comment on host")}</span> : null}
+          {url ? <span>{gt`Open comment on host`}</span> : null}
         </span>
       </TooltipPopup>
     </Tooltip>
@@ -236,7 +236,7 @@ export function PullRequestReviewEntry({
           {expandable ? (
             <CollapsibleTrigger
               variant="muted"
-              aria-label={open ? gt("Hide review text") : gt("Show review text")}
+              aria-label={open ? gt`Hide review text` : gt`Show review text`}
               className="flex-auto shrink-0 gap-1 px-0.5 text-left @[400px]:px-1 @[520px]:min-w-0 @[520px]:flex-1"
             >
               {verdict}
@@ -275,7 +275,7 @@ export function PullRequestReviewEntry({
           {expandable ? (
             <CollapsibleTrigger
               variant="muted"
-              aria-label={open ? gt("Hide review text") : gt("Show review text")}
+              aria-label={open ? gt`Hide review text` : gt`Show review text`}
               className="min-w-0 flex-1 shrink gap-1 text-left"
             >
               <span
@@ -346,12 +346,16 @@ export function PullRequestResolvedThreadRow({
   const [open, setOpen] = useState(defaultOpen);
   const label =
     path === null
-      ? gt("Overview", { $context: "pull request conversation, not tied to a file" })
+      ? gt({ context: "pull request conversation, not tied to a file" })`Overview`
       : `${path}${line ? `:${line}` : ""}`;
   const split = path === null ? null : splitPullRequestThreadPath(path, line);
-  const comments = gt("{count, plural, one {{count} comment} other {{count} comments}}", {
-    count: commentCount,
-  });
+  const comments = gt`${plural(
+    { count: commentCount },
+    {
+      one: part`${{ count: commentCount }} comment`,
+      other: part`${{ count: commentCount }} comments`,
+    },
+  )}`;
   const aligned = actionSlotCount !== undefined;
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
@@ -365,8 +369,8 @@ export function PullRequestResolvedThreadRow({
           variant="muted"
           aria-label={
             dismissed
-              ? gt("Dismissed thread on {location}, {comments}", { location: label, comments })
-              : gt("Resolved thread on {location}, {comments}", { location: label, comments })
+              ? gt`Dismissed thread on ${{ location: label }}, ${{ comments }}`
+              : gt`Resolved thread on ${{ location: label }}, ${{ comments }}`
           }
           className={cn(
             "min-w-0 flex-1 shrink text-left",

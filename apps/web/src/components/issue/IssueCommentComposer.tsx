@@ -50,7 +50,7 @@ export function IssueCommentComposer({
   const { audience, body, posting } = useAtomValue(draftAtom);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const comment = useAtomCommand(issueEnvironment.comment, { reportFailure: false });
-  const title = gt("Add a comment");
+  const title = gt`Add a comment`;
 
   const submit = async (_action: "comment", text: string) => {
     if (blocked !== null) return false;
@@ -113,8 +113,8 @@ export function IssueCommentComposer({
         form={form}
         textareaRef={textareaRef}
         completionScope={null}
-        label={gt("Add a comment")}
-        placeholder={blocked ?? gt("Leave a comment")}
+        label={gt`Add a comment`}
+        placeholder={blocked ?? gt`Leave a comment`}
       >
         {audiences ? (
           <Menu>
@@ -129,7 +129,7 @@ export function IssueCommentComposer({
                 />
               }
             >
-              {audience === "internal" ? gt("Internal note") : gt("Reply to customer")}
+              {audience === "internal" ? gt`Internal note` : gt`Reply to customer`}
               <ChevronDownIcon aria-hidden className="size-3" />
             </MenuTrigger>
             <MenuPopup align="start">
@@ -140,10 +140,10 @@ export function IssueCommentComposer({
                 }
               >
                 <MenuRadioItem value="internal" closeOnClick>
-                  {gt("Internal note")}
+                  {gt`Internal note`}
                 </MenuRadioItem>
                 <MenuRadioItem value="public" closeOnClick>
-                  {gt("Reply to customer")}
+                  {gt`Reply to customer`}
                 </MenuRadioItem>
               </MenuRadioGroup>
             </MenuPopup>

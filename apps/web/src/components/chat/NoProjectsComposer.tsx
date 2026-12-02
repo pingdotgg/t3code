@@ -196,7 +196,7 @@ export function NoProjectsComposer({
           canResume={false}
           sendDisabledReason={
             onStartWithoutProject === null
-              ? (startUnavailableReason ?? gt("Add a project first"))
+              ? (startUnavailableReason ?? gt`Add a project first`)
               : null
           }
           isPreparingWorktree={false}

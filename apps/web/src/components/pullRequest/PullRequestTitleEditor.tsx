@@ -1,6 +1,6 @@
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, PullRequestDetail, PullRequestRef } from "@t3tools/contracts";
-import { msg, T, useGT } from "gt-react";
+import { msg, T, useGT, select } from "gt-react";
 import { useState } from "react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 
@@ -71,12 +71,14 @@ export function PullRequestTitleEditor({
       onDraftChange={onValueChange}
       saving={titleSaving}
       canSave={canWriteSourceControl}
-      label={gt(
-        "{term, select, mr {Merge request} cr {Change request} other {Pull request}} title",
+      label={gt`${select(
+        { term: changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest) },
         {
-          term: changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest),
+          mr: "Merge request",
+          cr: "Change request",
+          other: "Pull request",
         },
-      )}
+      )} title`}
       onSave={(next) => void saveTitle(next)}
     />
   );
@@ -118,10 +120,7 @@ export function WorkItemTitleEditor({
           label={title}
         />
         {canEdit ? (
-          <PullRequestEditButton
-            aria-label={gt("Edit title")}
-            onClick={() => onDraftChange(title)}
-          />
+          <PullRequestEditButton aria-label={gt`Edit title`} onClick={() => onDraftChange(title)} />
         ) : null}
       </PullRequestDetailTitleRow>
     );
@@ -157,7 +156,7 @@ export function WorkItemTitleEditor({
           disabled={!canSave || saving || draft.trim().length === 0}
           onClick={() => onSave(draft)}
         >
-          {saving ? gt("Saving...") : gt("Save")}
+          {saving ? gt`Saving...` : gt`Save`}
         </Button>
       </div>
     </div>

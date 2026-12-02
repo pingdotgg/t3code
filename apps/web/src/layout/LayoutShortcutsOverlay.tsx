@@ -107,7 +107,7 @@ interface MenuRow {
 /** The hold menu's three groups (pen WbSUY qlbwh). */
 const MENU_GROUPS: ReadonlyArray<{ label: string; rows: ReadonlyArray<MenuRow> }> = [
   {
-    label: msg("Open", { $context: "shortcut group, things to open" }),
+    label: msg({ context: "shortcut group, things to open" })`Open`,
     rows: [
       {
         icon: TerminalSquareIcon,
@@ -121,7 +121,7 @@ const MENU_GROUPS: ReadonlyArray<{ label: string; rows: ReadonlyArray<MenuRow> }
       },
       {
         icon: LayoutGridIcon,
-        label: msg("Overview", { $context: "zoomed-out view of every workspace" }),
+        label: msg({ context: "zoomed-out view of every workspace" })`Overview`,
         keys: [{ key: "o", command: "layout.overview" }],
       },
     ],
@@ -148,7 +148,7 @@ const MENU_GROUPS: ReadonlyArray<{ label: string; rows: ReadonlyArray<MenuRow> }
     ],
   },
   {
-    label: msg("Arrange", { $context: "shortcut group, arranging panes" }),
+    label: msg({ context: "shortcut group, arranging panes" })`Arrange`,
     rows: [
       {
         icon: Maximize2Icon,
@@ -341,7 +341,7 @@ export function LayoutKeyboard() {
         }}
       >
         <DialogPopup
-          aria-label={gt("Keyboard shortcuts")}
+          aria-label={gt`Keyboard shortcuts`}
           showCloseButton={false}
           className="max-w-190"
           // The scroller is the sheet's one tab stop. Tab lands there and stays,
@@ -392,7 +392,7 @@ function LayoutHoldMenu() {
     <div className="pointer-events-none fixed inset-0 z-110 flex items-center justify-center bg-black/50 p-2">
       <div
         role="dialog"
-        aria-label={gt("Layout keys")}
+        aria-label={gt`Layout keys`}
         data-layout-hold-menu=""
         className="flex max-h-[calc(100dvh-1rem)] w-170 max-w-full flex-col gap-4 overflow-y-auto rounded-pane p-5 surface-popover kbd-in-popover"
       >
@@ -450,7 +450,7 @@ const SHEET_LAYOUT_GROUPS: ReadonlyArray<{
     ],
   },
   {
-    label: msg("Columns", { $context: "shortcut group" }),
+    label: msg({ context: "shortcut group" })`Columns`,
     rows: [
       { label: msg("Cycle ⅓ ½ ⅔"), commands: ["layout.cycleColumnWidth"] },
       { label: msg("Fill the window"), commands: ["layout.fill"] },
@@ -459,10 +459,10 @@ const SHEET_LAYOUT_GROUPS: ReadonlyArray<{
     ],
   },
   {
-    label: msg("Workspaces", { $context: "shortcut group, sets of panes" }),
+    label: msg({ context: "shortcut group, sets of panes" })`Workspaces`,
     rows: [
       {
-        label: msg("Switch", { $context: "verb, switch workspaces" }),
+        label: msg({ context: "verb, switch workspaces" })`Switch`,
         commands: ["layout.focusWorkspaceDown", "layout.focusWorkspaceUp"],
       },
       {
@@ -474,7 +474,7 @@ const SHEET_LAYOUT_GROUPS: ReadonlyArray<{
         commands: ["layout.moveWorkspaceDown", "layout.moveWorkspaceUp"],
       },
       {
-        label: msg("Overview", { $context: "zoomed-out view of every workspace" }),
+        label: msg({ context: "zoomed-out view of every workspace" })`Overview`,
         commands: ["layout.overview"],
       },
     ],
@@ -498,7 +498,7 @@ const SHEET_AREAS: ReadonlyArray<{ label: string; prefixes: ReadonlyArray<string
   { label: msg("Chat and threads"), prefixes: ["chat.", "thread.", "navigation.", "sidebar."] },
   { label: msg("Composer"), prefixes: ["composer.", "modelPicker."] },
   {
-    label: msg("Panels", { $context: "shortcut group" }),
+    label: msg({ context: "shortcut group" })`Panels`,
     prefixes: ["terminal.", "rightPanel.", "threadPanel.", "diff.", "preview."],
   },
   { label: msg("Everything else"), prefixes: [""] },

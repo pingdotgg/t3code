@@ -354,7 +354,7 @@ export function ImageAnnotationOverlay({
     setSaving(false);
     toastManager.add({
       type: "error",
-      title: gt("The drawing could not be saved. Try again or cancel."),
+      title: gt`The drawing could not be saved. Try again or cancel.`,
     });
     onStatusChange({ dirty: true, saving: false });
   };
@@ -521,12 +521,12 @@ export function ImageAnnotationOverlay({
   };
 
   const colorLabels: Record<string, string> = {
-    [PRIMARY_COLOR]: gt("Theme color"),
-    "#ef4444": gt("Red", { $context: "stroke color" }),
-    "#f59e0b": gt("Orange", { $context: "stroke color" }),
-    "#22c55e": gt("Green", { $context: "stroke color" }),
-    "#ffffff": gt("White", { $context: "stroke color" }),
-    "#000000": gt("Black", { $context: "stroke color" }),
+    [PRIMARY_COLOR]: gt`Theme color`,
+    "#ef4444": gt({ context: "stroke color" })`Red`,
+    "#f59e0b": gt({ context: "stroke color" })`Orange`,
+    "#22c55e": gt({ context: "stroke color" })`Green`,
+    "#ffffff": gt({ context: "stroke color" })`White`,
+    "#000000": gt({ context: "stroke color" })`Black`,
   };
 
   return (
@@ -537,7 +537,7 @@ export function ImageAnnotationOverlay({
         fill="none"
         strokeLinecap="round"
         strokeLinejoin="round"
-        aria-label={gt("Draw on {name}", { name: target.name })}
+        aria-label={gt`Draw on ${{ name: target.name }}`}
         role="img"
         className={cn(
           "absolute inset-0 size-full touch-none rounded-card",
@@ -585,8 +585,8 @@ export function ImageAnnotationOverlay({
           <Input
             ref={attachLabelInput}
             size="compact"
-            aria-label={gt("Text label")}
-            placeholder={gt("Text label")}
+            aria-label={gt`Text label`}
+            placeholder={gt`Text label`}
             value={labelDraft.input}
             onChange={(event) => {
               const input = event.target.value;
@@ -620,31 +620,31 @@ export function ImageAnnotationOverlay({
                   <ToggleGroup
                     variant="default"
                     size="sm"
-                    aria-label={gt("Drawing tool")}
+                    aria-label={gt`Drawing tool`}
                     value={[tool]}
                     onValueChange={(values) => {
                       const next = values[0];
                       if (next) selectTool(next as AnnotationTool);
                     }}
                   >
-                    <ToggleGroupItem value="draw" aria-label={gt("Draw freehand (D)")}>
+                    <ToggleGroupItem value="draw" aria-label={gt`Draw freehand (D)`}>
                       <PencilIcon />
                       <span className="max-sm:sr-only">
-                        {gt("Draw", { $context: "drawing tool, freehand pen" })}
+                        {gt({ context: "drawing tool, freehand pen" })`Draw`}
                       </span>
                     </ToggleGroupItem>
-                    <ToggleGroupItem value="arrow" aria-label={gt("Draw an arrow (A)")}>
+                    <ToggleGroupItem value="arrow" aria-label={gt`Draw an arrow (A)`}>
                       <MoveUpRightIcon />
-                      <span className="max-lg:sr-only">{gt("Arrow")}</span>
+                      <span className="max-lg:sr-only">{gt`Arrow`}</span>
                     </ToggleGroupItem>
-                    <ToggleGroupItem value="text" aria-label={gt("Add a text label (T)")}>
+                    <ToggleGroupItem value="text" aria-label={gt`Add a text label (T)`}>
                       <TypeIcon />
-                      <span className="max-lg:sr-only">{gt("Text")}</span>
+                      <span className="max-lg:sr-only">{gt`Text`}</span>
                     </ToggleGroupItem>
-                    <ToggleGroupItem value="erase" aria-label={gt("Erase a stroke (E)")}>
+                    <ToggleGroupItem value="erase" aria-label={gt`Erase a stroke (E)`}>
                       <EraserIcon />
                       <span className="max-sm:sr-only">
-                        {gt("Erase", { $context: "drawing tool, removes a stroke" })}
+                        {gt({ context: "drawing tool, removes a stroke" })`Erase`}
                       </span>
                     </ToggleGroupItem>
                   </ToggleGroup>
@@ -653,14 +653,14 @@ export function ImageAnnotationOverlay({
                     size="sm"
                     onClick={undo}
                     disabled={(!labelDraft && history.length === 0) || saving}
-                    aria-label={gt("Undo")}
+                    aria-label={gt`Undo`}
                   >
                     <Undo2Icon />
-                    <span className="max-sm:sr-only">{gt("Undo")}</span>
+                    <span className="max-sm:sr-only">{gt`Undo`}</span>
                   </Button>
                   <div
                     role="radiogroup"
-                    aria-label={gt("Stroke color")}
+                    aria-label={gt`Stroke color`}
                     className="flex items-center"
                   >
                     {STROKE_COLORS.map((swatch) => (
@@ -696,10 +696,10 @@ export function ImageAnnotationOverlay({
                 }}
                 disabled={saving}
               >
-                {gt("Cancel")}
+                {gt`Cancel`}
               </Button>
               <Button ref={doneButtonRef} size="sm" onClick={() => void done()} disabled={saving}>
-                {gt("Done")}
+                {gt`Done`}
               </Button>
             </>,
             toolbar,
