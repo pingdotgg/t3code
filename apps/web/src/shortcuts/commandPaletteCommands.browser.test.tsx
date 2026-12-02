@@ -113,6 +113,53 @@ describe("command palette shortcuts", () => {
     expect(escape.defaultPrevented).toBe(true);
   });
 
+  it("ignore composing keydowns for configured palette shortcuts", async () => {
+    setup();
+    const customKeybindings = compileResolvedKeybindingsConfig([
+      { key: "k", command: "commandPalette.toggle" },
+    ]);
+    await using screen = await render(
+      <>
+        <MountedPalette />
+        <input aria-label="Prompt" />
+      </>,
+      { router: "/" },
+    );
+    using commands = new DisposableStack();
+    commands.defer(
+      installCommandPaletteCommands(screen.router!, { keybindings: () => customKeybindings }),
+    );
+    const input = page.getByRole("textbox", { name: "Prompt" });
+    await input.fill("にほん");
+
+    for (const composition of [
+      { key: "k", code: "KeyK", isComposing: true, keyCode: 75 },
+      { key: "k", code: "KeyK", isComposing: false, keyCode: 229 },
+    ]) {
+      const event = new KeyboardEvent("keydown", {
+        ...composition,
+        bubbles: true,
+        cancelable: true,
+      });
+      input.element().dispatchEvent(event);
+      expect(event.defaultPrevented, JSON.stringify(composition)).toBe(false);
+      expect(useCommandPaletteStore.getState().open).toBe(false);
+      await expect.element(input).toHaveValue("にほん");
+      await expect.element(input).toHaveFocus();
+    }
+
+    const normal = new KeyboardEvent("keydown", {
+      key: "k",
+      code: "KeyK",
+      keyCode: 75,
+      bubbles: true,
+      cancelable: true,
+    });
+    input.element().dispatchEvent(normal);
+    expect(normal.defaultPrevented).toBe(true);
+    expect(useCommandPaletteStore.getState().open).toBe(true);
+  });
+
   it("keeps a child search open on a repeated Escape", async () => {
     setup();
     await using screen = await render(
