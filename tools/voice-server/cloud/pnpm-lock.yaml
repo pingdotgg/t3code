@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@gils/analytics':
-        specifier: file:../../../packages/client-runtime/deps/gils-analytics-0.5.6.tgz
-        version: file:../../../packages/client-runtime/deps/gils-analytics-0.5.6.tgz
+        specifier: file:../../../packages/client-runtime/deps/gils-analytics-0.5.7.tgz
+        version: file:../../../packages/client-runtime/deps/gils-analytics-0.5.7.tgz
     devDependencies:
       '@cloudflare/workers-types':
         specifier: ^5.20261125.1
@@ -247,9 +247,9 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@gils/analytics@file:../../../packages/client-runtime/deps/gils-analytics-0.5.6.tgz':
-    resolution: {integrity: sha512-tCYqtjn6k89oQhUQo00X8/Bcu/gLyqswZZvSlIVQfruX0x4yfusaWikXRYnximfm4UMvd3eGN5animgQysqOvw==, tarball: file:../../../packages/client-runtime/deps/gils-analytics-0.5.6.tgz}
-    version: 0.5.6
+  '@gils/analytics@file:../../../packages/client-runtime/deps/gils-analytics-0.5.7.tgz':
+    resolution: {integrity: sha512-u/4YFww0D33xgHRamV9ixizm5PRKFNOE+IIXLiiDgFs5cRNrIf0bhid4QZ4qhqD3e60h52DYov3tn8t+zLGhaw==, tarball: file:../../../packages/client-runtime/deps/gils-analytics-0.5.7.tgz}
+    version: 0.5.7
     hasBin: true
 
   '@img/colour@1.1.0':
@@ -1307,7 +1307,7 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@gils/analytics@file:../../../packages/client-runtime/deps/gils-analytics-0.5.6.tgz':
+  '@gils/analytics@file:../../../packages/client-runtime/deps/gils-analytics-0.5.7.tgz':
     dependencies:
       web-vitals: 6.2.3
 

@@ -82,24 +82,37 @@ interface ErrorUtilsLike {
   setGlobalHandler(handler: (error: unknown, isFatal?: boolean) => void): void;
 }
 
-/**
- * Problem reports for Gils Analytics (gils-studio/t3code#239): errors, rage taps, slow voice
- * messages and failed calls go out over the T3 connection, only after the person switched it on
- * in Settings → Diagnostics.
- */
-export function installProblemAnalytics(): () => void {
-  if (Platform.OS !== "android" && Platform.OS !== "ios") return () => {};
+function startMobileProblemAnalytics(os: "android" | "ios") {
   const { width, height } = Dimensions.get("screen");
-  const analytics = startProblemAnalytics({
+  return startProblemAnalytics({
     version: Constants.expoConfig?.version ?? "0.0.0",
     dev: __DEV__,
     locale: getActiveLocale,
     platform: "android-native",
-    os: Platform.OS,
+    os,
     device: Math.min(width, height) >= 600 ? "tablet" : "phone",
     auto: { errors: false, vitals: false, lifecycle: false, pwa: false, connectivity: false },
     ...sqliteStores(new SQLiteStorage("gils-analytics")),
   });
+}
+
+/**
+ * Problem reports for Gils Analytics: errors, rage taps, slow voice messages and failed calls go
+ * out over the T3 connection, only after the person switched it on in Settings → Diagnostics.
+ * Runs while the app's modules load, so a client that cannot start must never throw here.
+ */
+export function installProblemAnalytics(start = startMobileProblemAnalytics): () => void {
+  if (Platform.OS !== "android" && Platform.OS !== "ios") return () => {};
+  let analytics: ReturnType<typeof startProblemAnalytics>;
+  try {
+    analytics = start(Platform.OS);
+  } catch (cause) {
+    console.warn(
+      "[problem-analytics] could not start; the app runs without problem reports",
+      cause,
+    );
+    return () => {};
+  }
   const errorUtils: ErrorUtilsLike | undefined = Reflect.get(globalThis, "ErrorUtils");
   const previous = errorUtils?.getGlobalHandler();
   errorUtils?.setGlobalHandler((error, isFatal) => {
