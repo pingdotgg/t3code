@@ -309,7 +309,6 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
     ) => offerOutgoing(toProtocolMessage(requestId, { error: error.toProtocolError() }));
 
     const handleResponse = (response: typeof JsonRpcResponseEnvelope.Type) => {
-      const requestId = String(response.id);
       const protocolError = response.error;
       if (protocolError !== undefined) {
         return resolvePending(response.id, ({ deferred, method }) =>
@@ -318,7 +317,7 @@ export const makeCodexAppServerPatchedProtocol = Effect.fn("makeCodexAppServerPa
             CodexError.CodexAppServerRequestError.fromProtocolError(
               protocolError,
               method,
-              requestId,
+              String(response.id),
             ),
           ),
         );
