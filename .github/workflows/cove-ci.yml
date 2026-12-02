@@ -29,6 +29,9 @@ jobs:
       - name: Check changed files
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          # A merge or other wide change can select most of the test suite; the
+          # 900s per-step default kills it before it finishes on a 4-core runner.
+          CHECK_CHANGED_TIMEOUT: 7200
         run: |
           if [[ "$BASE" =~ ^0+$ ]]; then BASE=HEAD^; fi
           git rev-parse --verify "$BASE^{commit}" || git fetch --no-tags --depth=1 origin "$BASE"
