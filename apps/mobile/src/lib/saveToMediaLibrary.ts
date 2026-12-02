@@ -8,8 +8,9 @@ const LIBRARY_VIDEO_MIME_TYPE =
     ? /^video\/(mp4|quicktime|x-m4v)$/i
     : /^video\/(mp4|quicktime|3gpp|webm|x-matroska)$/i;
 
+// MIME types are case-insensitive; the native modules pick video or image by prefix.
 function baseMimeType(mimeType: string): string {
-  return mimeType.split(";", 1)[0]?.trim() ?? "";
+  return mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
 }
 
 // Android 9 and older need a storage permission to add media, so they keep the share sheet.
