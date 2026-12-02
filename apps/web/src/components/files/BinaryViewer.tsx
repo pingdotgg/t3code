@@ -133,6 +133,10 @@ export default function BinaryViewer(props: {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // The worker answers entry requests in order; replies to members the user left are dropped.
   const entryRepliesRef = useRef({ pending: 0, dismissed: 0 });
+  // A replacement worker reopens the archive behind the listing, replaying the accepted password.
+  const passwordRef = useRef<string | null>(null);
+  const openedRef = useRef(false);
+  const queuedRef = useRef<BinaryWorkerRequest | null>(null);
   const send = (request: BinaryWorkerRequest) => {
     setBusy(true);
     setError(null);
@@ -142,13 +146,11 @@ export default function BinaryViewer(props: {
       setBusy(false);
       workerRef.current?.terminate();
       workerRef.current = null;
-      // Reopen the archive in a fresh worker so the listing can still open other members.
-      if (request.type === "entry") {
-        setArchive(null);
-        setWorkerRun((run) => run + 1);
-      }
+      queuedRef.current = null;
+      if (request.type === "entry") setWorkerRun((run) => run + 1);
     }, 15_000);
-    workerRef.current?.postMessage(request);
+    if (request.type === "entry" && !openedRef.current) queuedRef.current = request;
+    else workerRef.current?.postMessage(request);
   };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the binary fetch, archive or database worker, message subscription, and request timeout for this file.
   useEffect(() => {
@@ -157,6 +159,7 @@ export default function BinaryViewer(props: {
       type: "module",
     });
     workerRef.current = worker;
+    openedRef.current = false;
     entryRepliesRef.current = { pending: 0, dismissed: 0 };
     const fail = (message: string) => {
       if (controller.signal.aborted) return;
@@ -167,16 +170,31 @@ export default function BinaryViewer(props: {
       workerRef.current = null;
       if (timerRef.current) clearTimeout(timerRef.current);
     };
-    timerRef.current = setTimeout(
-      () => fail(m(msg("This file took too long to preview. Close it and try again."))),
-      30_000,
-    );
+    if (workerRun === 0)
+      timerRef.current = setTimeout(
+        () => fail(m(msg("This file took too long to preview. Close it and try again."))),
+        30_000,
+      );
     worker.addEventListener("error", () =>
       fail(m(msg("Could not load the file viewer. Close it and try again."))),
     );
     worker.addEventListener("message", (event: MessageEvent<BinaryWorkerResult>) => {
       if (controller.signal.aborted) return;
       const result = event.data;
+      if (workerRun > 0 && !openedRef.current) {
+        if (result.type === "password" && passwordRef.current !== null && !result.incorrect) {
+          worker.postMessage({ type: "unlock", password: passwordRef.current });
+          return;
+        }
+        openedRef.current = result.type === "archive";
+        const queued = queuedRef.current;
+        queuedRef.current = null;
+        if (queued && openedRef.current) {
+          send(queued);
+          return;
+        }
+        entryRepliesRef.current = { pending: 0, dismissed: 0 };
+      }
       const replies = entryRepliesRef.current;
       if (replies.pending > 0 && (result.type === "entry" || result.type === "error")) {
         replies.pending -= 1;
@@ -189,8 +207,10 @@ export default function BinaryViewer(props: {
       setBusy(false);
       if (result.type === "password") setIncorrectPassword(result.incorrect);
       else if (result.type === "error") setError(previewFailureText(result));
-      else if (result.type === "archive") setArchive(result);
-      else if (result.type === "entry") setEntry(result);
+      else if (result.type === "archive") {
+        openedRef.current = true;
+        setArchive(result);
+      } else if (result.type === "entry") setEntry(result);
       else if (result.type === "rows") setRows(result);
       else {
         setDatabase(result);
@@ -272,7 +292,12 @@ export default function BinaryViewer(props: {
               setError(null);
               setEntry(null);
               const replies = entryRepliesRef.current;
-              if (selectedPath && replies.pending > replies.dismissed) {
+              if (selectedPath && queuedRef.current) {
+                queuedRef.current = null;
+                replies.pending -= 1;
+                if (timerRef.current) clearTimeout(timerRef.current);
+                setBusy(false);
+              } else if (selectedPath && replies.pending > replies.dismissed) {
                 replies.dismissed += 1;
                 if (timerRef.current) clearTimeout(timerRef.current);
                 setBusy(false);
@@ -361,6 +386,7 @@ export default function BinaryViewer(props: {
           incorrect={incorrectPassword}
           onSubmit={(password) => {
             setIncorrectPassword(null);
+            passwordRef.current = password;
             send({ type: "unlock", password });
           }}
         />
