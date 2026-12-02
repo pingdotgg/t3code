@@ -98,7 +98,7 @@ export const ev = (
 
 const externalMcpRules = [
   rule("t3-code-*", "*", "deny"),
-  rule("t3-code-thread_opencode2-adapter_*", "*", "allow"),
+  rule("t3-code-c26f2f1fb6fbbcc2_*", "*", "allow"),
 ];
 
 const nativeToolRules = [

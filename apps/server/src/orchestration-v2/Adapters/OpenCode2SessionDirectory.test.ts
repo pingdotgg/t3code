@@ -27,7 +27,7 @@ import {
 } from "./OpenCode2AdapterV2.harness.testkit.ts";
 
 const MOVED = "/work/opencode2-moved";
-const T3_SERVER = "t3-code-thread_opencode2-adapter";
+const T3_SERVER = "t3-code-c26f2f1fb6fbbcc2";
 
 const sessionMoved = ev("session.moved", {
   sessionID: SESSION,
