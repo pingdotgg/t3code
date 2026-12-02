@@ -12,6 +12,7 @@ import {
   RunId,
   ScheduledTaskId,
   SECRET_REQUEST_UNSAVED_NOTE,
+  SecretRef,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -1442,7 +1443,7 @@ it("readThread and sendToThread reach threads in other projects", async () => {
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });
 
-it("requestSecret saves a pasted value to a file without opening a card", async () => {
+it("requestSecret saves a pasted value to a file or behind a ref without opening a card", async () => {
   const projection = {
     thread: baseThread({
       threadId: parentThreadId,
@@ -1466,6 +1467,12 @@ it("requestSecret saves a pasted value to a file without opening a card", async 
     readonly value: string;
   }> = [];
   const file = "/home/user/.t3/userdata/secrets/files/0123456789abcdef0123456789abcdef";
+  const savedRefs: Array<{
+    readonly projectId: string;
+    readonly requestKey: string;
+    readonly value: string;
+  }> = [];
+  const ref = SecretRef.make("secret-ref:0123456789abcdef0123456789abcdef");
 
   const layer = layerOrchestratorService.pipe(
     Layer.provide(
@@ -1497,6 +1504,15 @@ it("requestSecret saves a pasted value to a file without opening a card", async 
                 value: input.value,
               });
               return file;
+            }),
+          savePastedRef: (input) =>
+            Effect.sync(() => {
+              savedRefs.push({
+                projectId: input.projectId,
+                requestKey: input.requestKey,
+                value: input.value,
+              });
+              return ref;
             }),
         }),
         Layer.mock(RemoteDelegation.RemoteDelegation)({}),
@@ -1538,18 +1554,20 @@ it("requestSecret saves a pasted value to a file without opening a card", async 
     expect(dispatched).toEqual([]);
     expect((yield* counted) - before).toBe(1);
 
-    const asRef = yield* service
-      .requestSecret(makeScope(), {
-        label: "Pixel PIN",
-        reason: "Unlocks the test phone.",
-        value: "482916",
-        delivery: "secretRef",
-      })
-      .pipe(Effect.flip);
-    expect(asRef.code).toBe("invalid_request");
-    expect(asRef.message).not.toContain("482916");
+    const asRef = yield* service.requestSecret(makeScope(), {
+      label: "Demo MCP token",
+      reason: "Authorizes the demo MCP server.",
+      value: "Bearer tok_FAKE",
+      delivery: "secretRef",
+      clientRequestId: "token-1",
+    });
+    expect(asRef).toEqual({ status: "saved", secretRef: ref });
+    expect(savedRefs).toEqual([
+      { projectId: projection.thread.projectId, requestKey: "token-1", value: "Bearer tok_FAKE" },
+    ]);
     expect(saved).toHaveLength(1);
     expect(dispatched).toEqual([]);
+    expect((yield* counted) - before).toBe(2);
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });
 

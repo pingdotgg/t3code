@@ -829,3 +829,28 @@ it.effect("a pasted secret is refused without a secrets directory", () =>
     }),
   ),
 );
+
+it.effect("a pasted secret can be stored behind a one-use ref for this project", () =>
+  withService(({ service, dispatched }) =>
+    Effect.gen(function* () {
+      const pasted = {
+        threadId,
+        projectId,
+        requestNamespace: "session-a",
+        requestKey: "key-1",
+        value: "Bearer tok_FAKE",
+      };
+      const ref = yield* service.savePastedRef(pasted);
+      assert.deepEqual(dispatched, []);
+      // A retry with the same key gets the same ref and keeps the first value.
+      assert.equal(yield* service.savePastedRef({ ...pasted, value: "other" }), ref);
+      const elsewhere = yield* service
+        .consume({ ref, projectId: ProjectId.make("project-2") })
+        .pipe(Effect.flip);
+      assert.equal(elsewhere.reason, "ref_unavailable");
+      assert.equal(yield* service.consume({ ref, projectId }), "Bearer tok_FAKE");
+      const reused = yield* service.consume({ ref, projectId }).pipe(Effect.flip);
+      assert.equal(reused.reason, "ref_unavailable");
+    }),
+  ),
+);
