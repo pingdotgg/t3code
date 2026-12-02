@@ -117,6 +117,12 @@ describe("splitPullRequestBody", () => {
       after?.kind === "markdown" ? after.sourceOffset + after.text.indexOf("Also") : -1;
     expect(offset).toBe(body.indexOf("Also"));
   });
+  it("renders a body whose footnote seeds pass the budget as one document", () => {
+    const body = Array.from({ length: 400 }, () => "x[^a][^a][^a]\n\nhttps://example.com/demo.mp4")
+      .concat("[^a]: note")
+      .join("\n\n");
+    expect(splitPullRequestBody(body).map((segment) => segment.kind)).toEqual(["markdown"]);
+  });
 });
 
 describe("pullRequestMarkdownExtensions", () => {

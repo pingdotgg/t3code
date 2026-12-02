@@ -19,6 +19,9 @@ type FootnoteMode = NonNullable<MarkdownExtensions["footnotes"]>;
 /** `footnotes` is how a markdown segment renders the body's footnotes. */
 export type PullRequestBodySegment = BodySegment & { readonly footnotes?: FootnoteMode };
 
+/** How much text the footnote stubs and seeds may add across all segments. */
+const FOOTNOTE_PREFIX_MAX_ADDED_LENGTH = 256 * 1024;
+
 /**
  * Lifted media renders each markdown segment as its own document. A segment that cites footnotes
  * leads with one-line stubs and the citations before it, so numbers and ids match the whole body,
@@ -31,23 +34,41 @@ export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBod
   if (labels.length === 0) return segments;
   const stubs = labels.map((label) => `[^${label}]: .`).join("\n");
   const cited: string[] = [];
-  const withStubs = segments.map((segment): PullRequestBodySegment => {
-    if (segment.kind !== "markdown") return segment;
-    const citations = markdownFootnoteCitations(segment.text, labels);
-    if (citations.length === 0) return segment;
+  const withStubs: PullRequestBodySegment[] = [];
+  let added = 0;
+  for (const segment of segments) {
+    const citations =
+      segment.kind === "markdown" ? markdownFootnoteCitations(segment.text, labels) : [];
+    if (segment.kind !== "markdown" || citations.length === 0) {
+      withStubs.push(segment);
+      continue;
+    }
     // The comment closes the last stub, so a segment opening with indented code stays code.
     const seed = cited.map((label) => `[^${label}]`).join(" ") || "<!-- -->";
     const prefix = `${stubs}\n\n${seed}\n\n`;
+    // Seeds grow with segments times citations; past the budget the body renders as one document.
+    added += prefix.length;
+    if (added > FOOTNOTE_PREFIX_MAX_ADDED_LENGTH) {
+      const text = body.replace(/^(?:\r|\n)+/u, "");
+      return [
+        {
+          id: "markdown:0",
+          kind: "markdown",
+          text: text.trimEnd(),
+          sourceOffset: body.length - text.length,
+        },
+      ];
+    }
     const footnotes = cited.length > 0 ? "omit-seeded" : "omit";
     cited.push(...citations);
     const bomLength = segment.sourceOffset === 0 && segment.text.startsWith("\uFEFF") ? 1 : 0;
-    return {
+    withStubs.push({
       ...segment,
       text: prefix + segment.text.slice(bomLength),
       sourceOffset: segment.sourceOffset + bomLength - prefix.length,
       footnotes,
-    };
-  });
+    });
+  }
   if (cited.length === 0) return segments;
   return [
     ...withStubs,
