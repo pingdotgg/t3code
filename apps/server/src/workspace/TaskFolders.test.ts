@@ -18,8 +18,10 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as TaskFolders from "./TaskFolders.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
@@ -252,6 +254,50 @@ it.live("keeps a Git project and its sibling repository side by side", () =>
       assert.isNull(yield* taskFolders.find(root));
     }),
   ),
+);
+
+it.effect("finds a thread's task folder while the writer connection is busy", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "t3-task-folder-reader-",
+    });
+    const root = path.join(directory, "task");
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const store = yield* TaskFolderStore.TaskFolderStore;
+      yield* store.put({
+        root,
+        projectId,
+        projectRoot: directory,
+        anchor: directory,
+        projectPath: root,
+        projectIsWorktree: false,
+        repositories: [],
+      });
+      const held = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const writer = yield* sql
+        .withTransaction(
+          Deferred.succeed(held, undefined).pipe(Effect.andThen(Deferred.await(release))),
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(held);
+      const found = yield* store.findContaining(path.join(root, "src"));
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(writer);
+      assert.equal(found?.root, root);
+    }).pipe(
+      Effect.provide(
+        TaskFolderStore.layer.pipe(
+          Layer.provideMerge(
+            SqlitePersistence.layerFromPath(path.join(directory, "statev2.sqlite")),
+          ),
+        ),
+      ),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect.each([
