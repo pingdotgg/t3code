@@ -1543,6 +1543,7 @@ builder with a test that fails without the fix.
 - **Release `conn-server-v0.6.4`**: installed web-panel add-ons expose live tools (#512); `preview_open` never lands on a panel tab (#578); Conn Server restart recovery no longer leaves recovered session-open effects unclaimed under contention (`b62a6898a8`); `attach_subagent` registers an existing remote thread as a subagent (#580). The version bump is its own PR.
 - **Release `conn-server-v0.6.5`**: dev-node panel session relay and revocation (#570); Orbit routing fixes in CON-6717 (#579). The version bump is its own PR.
 - **Release `conn-server-v0.6.6`**: consume Orbit Relay over NATS WSS for managed revocations and realtime events (#592); rename `conn-wire` to `conn-ws` (#591); scoped project/annotation/local-launch fixes (#587, #588, #589, #590). The version bump is its own PR.
+- **Release `conn-server-v0.7.0`**: migrate `conn-server` app layer to `laravel-rust` with `app.sqlite` migrations and encrypted secret/session storage (#595, #596); four rounds of persistence, auth, import, and process-boundary hardening (#597, #598). The version bump is its own PR.
 
 ## Partly followed to Conn `444f032be7` (the 2026-11-18 sync)
 
