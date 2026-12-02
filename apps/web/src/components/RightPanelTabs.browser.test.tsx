@@ -226,8 +226,8 @@ it("shows scroll arrows only when the panel tabs and add button cannot fit", asy
     <RightPanelTabs
       {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
       mode="inline"
-      // An inline panel keeps its own width; this one follows the container.
-      defaultWidth={4000}
+      // Maximized, the inline panel fills its container instead of keeping a resizable width.
+      maximized
       surfaces={[DIFF_SURFACE, ...files]}
     >
       {null}
@@ -244,8 +244,7 @@ it("shows scroll arrows only when the panel tabs and add button cannot fit", asy
   // Layer 6's inline strip has the add button and arrows outside the viewport: growing by the
   // overflow alone is enough once the arrows' own room counts back.
   const fitWidth = container.clientWidth + viewport.scrollWidth - viewport.clientWidth;
-  // An inline panel leaves 360px of its row to the chat beside it.
-  container.style.width = `${fitWidth + 3 + 360}px`;
+  container.style.width = `${fitWidth + 3}px`;
   await expect.element(arrows).not.toBeInTheDocument();
 
   const visibleBounds = viewport.getBoundingClientRect();
