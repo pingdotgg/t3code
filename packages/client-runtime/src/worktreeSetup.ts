@@ -22,13 +22,26 @@ export function worktreeSetupAgentStarted(snapshot: WorktreeSetupSnapshot): bool
   return snapshot.stages.some((stage) => stage.id === "agent" && stage.status === "done");
 }
 
-/** `latest` is undefined until the server answers; null means it has no setup for the thread. */
-export function resolveHeldWorktreeSetup(
-  held: WorktreeSetupSnapshot | null,
-  latest: WorktreeSetupSnapshot | null | undefined,
-): WorktreeSetupSnapshot | null {
-  if (latest === undefined) return held;
-  // The server only drops a snapshot after setup ends, so a held running one is stale.
-  if (latest === null) return held?.phase === "running" ? null : held;
-  return held?.threadId === latest.threadId && held.sequence > latest.sequence ? held : latest;
+export interface HeldWorktreeSetup {
+  readonly snapshot: WorktreeSetupSnapshot;
+  readonly released: boolean;
+}
+
+// The tracker restarts sequences once it drops a finished setup, so the next attempt wins.
+export function holdWorktreeSetupSnapshot(
+  held: HeldWorktreeSetup | null,
+  latest: WorktreeSetupSnapshot | null,
+): HeldWorktreeSetup | null {
+  if (latest === null) {
+    // The server only drops a snapshot after setup ends, so a held running one is stale.
+    if (!held || held.snapshot.phase === "running") return null;
+    return held.released ? held : { ...held, released: true };
+  }
+  if (held?.snapshot === latest && !held.released) return held;
+  return held &&
+    !held.released &&
+    held.snapshot.threadId === latest.threadId &&
+    held.snapshot.sequence > latest.sequence
+    ? held
+    : { snapshot: latest, released: false };
 }
