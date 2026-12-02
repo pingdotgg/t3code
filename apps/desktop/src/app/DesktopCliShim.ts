@@ -87,6 +87,7 @@ export const renderCliShim = (input: {
   const run = (root: string) =>
     `"${root}/${target.executableName}" "${root}/resources/app.asar/${SERVER_ENTRY}" "$@"`;
   const childScript =
+    "trap 'exit 130' INT TERM HUP; " +
     'exec 7<"$2/start"; exec 8>&-; printf "%s\\n" "$$" >"$2/cli" || exit 1; kill -USR1 "$1"; shift 2; IFS= read -r launch <&7 || exit 130; exec 7<&-; [ "$launch" = run ] || exit 130; exec "$@"';
   return [
     ...header,
@@ -121,8 +122,7 @@ export const renderCliShim = (input: {
     "fi",
     // The runtime sets this when it launches the app; the CLI skips its path-keyed compile cache on it.
     'export APPIMAGE="$app"',
-    // The shell must outlive the CLI to unmount, so it forwards TERM and HUP; the terminal sends
-    // Ctrl-C to the CLI directly. Signals before `cli=$!` cancel the launch handoff.
+    // The shell outlives the CLI for unmounting and forwards cancellation even before the child execs.
     'mkfifo "$work/start" || exit 1',
     // Keep both ends open so a group signal cannot strand a write after killing the waiting child.
     'exec 8<>"$work/start"',
@@ -131,7 +131,7 @@ export const renderCliShim = (input: {
     "pending=",
     "launch=",
     "ready=",
-    'release() { if [ -n "$worker" ] && [ -n "$ready" ] && [ -z "$launch" ]; then IFS= read -r cli <"$work/cli" || { exec 8>&-; return; }; printf \'%s\\n\' "${launch:=${pending:-run}}" >&8; exec 8>&-; trap \'\' INT; fi; }',
+    'release() { if [ -n "$worker" ] && [ -n "$ready" ] && [ -z "$launch" ]; then IFS= read -r cli <"$work/cli" || { exec 8>&-; return; }; printf \'%s\\n\' "${launch:=${pending:-run}}" >&8; exec 8>&-; fi; }',
     "trap 'ready=1; release' USR1",
     `on_signal() { pending=$1; [ -z "$cli" ] || kill -"$1" "$cli" 2>/dev/null; }`,
     "trap 'on_signal TERM' TERM",

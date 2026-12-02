@@ -155,6 +155,8 @@ describe("renderCliShim", () => {
     ["SIGINT", "the process group"],
     ["SIGTERM", "every process"],
     ["SIGTERM", "the launcher"],
+    ["SIGHUP", "the launcher"],
+    ["SIGINT", "the launcher"],
   ] as const)(
     "keeps the AppImage mounted until the server exits after %s to %s while it is running",
     async (signal, target) => {
@@ -197,22 +199,25 @@ describe("renderCliShim", () => {
   );
 
   it.skipIf(!hasSetsid).each([
-    ["SIGTERM", "before-check"],
-    ["SIGHUP", "before-check"],
-    ["SIGINT", "before-check"],
-    ["SIGINT", "after-check"],
-    ["SIGTERM", "after-check"],
-    ["SIGHUP", "after-check"],
-    ["SIGINT", "before-pid"],
-    ["SIGTERM", "before-pid"],
-    ["SIGHUP", "before-pid"],
-    ["SIGINT", "after-token"],
-    ["SIGINT", "before-reset"],
-    ["SIGINT", "before-ready"],
-    ["SIGINT", "after-ready"],
+    ["SIGTERM", "before-check", "the launcher"],
+    ["SIGHUP", "before-check", "the launcher"],
+    ["SIGINT", "before-check", "the process group"],
+    ["SIGINT", "after-check", "the process group"],
+    ["SIGTERM", "after-check", "the launcher"],
+    ["SIGHUP", "after-check", "the launcher"],
+    ["SIGINT", "before-pid", "the process group"],
+    ["SIGTERM", "before-pid", "the process group"],
+    ["SIGHUP", "before-pid", "the process group"],
+    ["SIGINT", "after-token", "the process group"],
+    ["SIGINT", "after-token", "the launcher"],
+    ["SIGTERM", "after-token", "the launcher"],
+    ["SIGHUP", "after-token", "the launcher"],
+    ["SIGINT", "before-reset", "the process group"],
+    ["SIGINT", "before-ready", "the process group"],
+    ["SIGINT", "after-ready", "the process group"],
   ] as const)(
-    "exits 130 and unmounts without launching the server if %s lands %s",
-    async (signal, phase) => {
+    "exits 130 and unmounts without launching the server if %s lands %s on %s",
+    async (signal, phase, target) => {
       const { root, shim } = fakeNodeAppImage();
       const gateFifo = NodePath.join(root, "gate");
       insertGate(
@@ -246,10 +251,7 @@ describe("renderCliShim", () => {
         await events.until((line) => line === "gate");
         mounter = Number(NodeFS.readFileSync(NodePath.join(root, "mounter.pid"), "utf8"));
 
-        process.kill(
-          phase === "before-pid" || signal === "SIGINT" ? -child.pid! : child.pid!,
-          signal,
-        );
+        process.kill(target === "the launcher" ? child.pid! : -child.pid!, signal);
         NodeFS.writeFileSync(gateFifo, "go\n");
         expect(await exited).toBe(130);
         expect(stdout.seen).toEqual([]);
@@ -269,6 +271,10 @@ describe("renderCliShim", () => {
     .skipIf(!hasSetsid)
     .each([
       [200, "control"],
+      [200, "waiting-int"],
+      [200, "waiting-group-int"],
+      [200, "waiting-group-term"],
+      [200, "waiting-group-hup"],
       ...[0, 42, 127, 130, 137, 143, 200].flatMap((status) =>
         ["collected-term", "collected-hup", "waiting-term", "waiting-hup"].map(
           (phase) => [status, phase] as const,
@@ -278,7 +284,7 @@ describe("renderCliShim", () => {
     const waiting = phase.startsWith("waiting");
     const { root, shim } = fakeNodeAppImage(
       waiting
-        ? `process.on("SIGTERM", () => console.log("stopping")); process.on("SIGHUP", () => console.log("stopping")); console.log("ready"); process.stdin.once("data", () => process.exit(${status})); process.stdin.resume();`
+        ? `process.on("SIGTERM", () => console.log("stopping")); process.on("SIGHUP", () => console.log("stopping")); process.on("SIGINT", () => console.log("stopping")); console.log("ready"); process.stdin.once("data", () => process.exit(${status})); process.stdin.resume();`
         : `process.exit(${status});`,
     );
     const beforeWait = NodePath.join(root, "before-wait");
@@ -320,7 +326,10 @@ describe("renderCliShim", () => {
       }
       if (phase !== "control") {
         mounter = Number(NodeFS.readFileSync(NodePath.join(root, "mounter.pid"), "utf8"));
-        process.kill(child.pid!, phase.endsWith("hup") ? "SIGHUP" : "SIGTERM");
+        process.kill(
+          phase.includes("-group-") ? -child.pid! : child.pid!,
+          phase.endsWith("hup") ? "SIGHUP" : phase.endsWith("int") ? "SIGINT" : "SIGTERM",
+        );
         if (waiting) await stdout.until((line) => line === "stopping");
         process.kill(mounter, "SIGWINCH");
         expect(await events.until((line) => line === "mounted" || line === "unmounted")).toBe(
