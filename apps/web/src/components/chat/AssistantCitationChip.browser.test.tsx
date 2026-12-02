@@ -706,6 +706,24 @@ describe("citation comment drops", () => {
     expect(onSave).toHaveBeenCalledWith("compare with");
   });
 
+  it("saves and closes at once when a right-click moves focus out", async () => {
+    using _source = setup();
+    const onSave = vi.fn(() => true);
+    await using _screen = await mount(undefined, onSave);
+    await typeComment("compare with");
+
+    const outside = page.getByRole("button", { name: "Outside" }).element() as HTMLButtonElement;
+    await act(async () => {
+      outside.dispatchEvent(
+        new PointerEvent("pointerdown", { bubbles: true, isPrimary: true, button: 2 }),
+      );
+      outside.focus();
+    });
+
+    await vi.waitFor(() => expect(textarea()).toBeNull());
+    expect(onSave).toHaveBeenCalledWith("compare with");
+  });
+
   it("discards and closes at once on Escape without a press", async () => {
     using _source = setup();
     const onSave = vi.fn(() => true);
