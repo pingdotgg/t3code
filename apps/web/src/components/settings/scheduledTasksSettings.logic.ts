@@ -88,35 +88,15 @@ export function scheduleLabel(
     : resolve(msg`${{ days }} at ${{ time }} ${{ zone }}`);
 }
 
-export type ScheduledTaskPhase = "upcoming" | "paused" | "finished";
-
-/** A one-time task that already ran has nothing left to schedule, whatever `enabled` says. */
-export function scheduledTaskPhase(
-  task: Pick<ScheduledTask, "enabled" | "schedule" | "nextRunAt" | "lastRunAt" | "lastRunStatus">,
-): ScheduledTaskPhase {
-  if (
+/** Mirrors the server: a one-time task that started at or after its run time can never run again. */
+export function isSpentOnceTask(
+  task: Pick<ScheduledTask, "schedule" | "nextRunAt" | "lastRunAt">,
+): boolean {
+  return (
     task.schedule.type === "once" &&
     task.nextRunAt === null &&
     task.lastRunAt !== null &&
-    task.lastRunStatus !== "running"
-  ) {
-    return "finished";
-  }
-  return task.enabled ? "upcoming" : "paused";
-}
-
-const PHASE_ORDER: Record<ScheduledTaskPhase, number> = { upcoming: 0, paused: 1, finished: 2 };
-
-/** Upcoming tasks by next run (webhooks and unscheduled last), then paused, then finished. */
-export function orderScheduledTasks<T extends Parameters<typeof scheduledTaskPhase>[0]>(
-  tasks: ReadonlyArray<T>,
-): T[] {
-  const nextRun = (task: T) =>
-    task.nextRunAt === null ? Number.POSITIVE_INFINITY : Date.parse(task.nextRunAt);
-  return tasks.toSorted(
-    (a, b) =>
-      PHASE_ORDER[scheduledTaskPhase(a)] - PHASE_ORDER[scheduledTaskPhase(b)] ||
-      nextRun(a) - nextRun(b),
+    Date.parse(task.lastRunAt) >= Date.parse(task.schedule.runAt)
   );
 }
 

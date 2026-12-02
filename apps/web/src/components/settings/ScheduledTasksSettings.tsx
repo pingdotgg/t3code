@@ -4,7 +4,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { AsyncResult } from "effect/reactivity";
 import {
-  CheckIcon,
   ChevronDownIcon,
   Clock3Icon,
   CopyIcon,
@@ -16,7 +15,7 @@ import {
   PlusIcon,
   Trash2Icon,
 } from "lucide-react";
-import { Fragment, type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import type {
   EnvironmentId,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
@@ -54,7 +53,7 @@ import {
 import { msg, T, useGT, useLocale, useMessages, Var, plural, part, type Msg } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
 
-import { formatDateTimeTimestamp, formatRelativeTime } from "../../timestampFormat";
+import { formatRelativeTime } from "../../timestampFormat";
 import { useClientSettings, useEnvironmentSettings } from "../../hooks/useSettings";
 import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
@@ -105,9 +104,8 @@ import {
   webhookDeliveryLabel,
   defaultScheduledTaskProjectId,
   matchesScheduledTaskScope,
-  orderScheduledTasks,
-  scheduledTaskPhase,
   scheduleFromDraft,
+  isSpentOnceTask,
   scheduleLabel,
   scheduledTaskDefaultModel,
   weekdayShortLabel,
@@ -395,6 +393,13 @@ const RUN_STATUS_LABELS: Record<ScheduledTask["lastRunStatus"], string | Msg> = 
   failed: msg({ context: "scheduled task run status" })`Failed`,
 };
 
+function statusVariant(status: ScheduledTask["lastRunStatus"]) {
+  if (status === "failed") return "error";
+  if (status === "succeeded") return "success";
+  if (status === "running") return "info";
+  return "outline";
+}
+
 export function ScheduledTasksSettings(target: {
   readonly environmentId?: EnvironmentId | undefined;
   readonly taskId?: ScheduledTaskId | undefined;
@@ -621,14 +626,15 @@ function ScheduledTaskEnvironmentList({
                 {connectionStatusTitle(environment.connection, messages)}
               </span>
             </EnvironmentRow>
-            {tasks ? (
-              <ScheduledTaskRows
+            {tasks?.map((task) => (
+              <ScheduledTaskRow
+                key={task.id}
                 environmentId={environment.environmentId}
-                tasks={tasks}
+                task={task}
                 timeZone={timeZone}
-                onEdit={(task) => onEdit(environment.environmentId, task)}
+                onEdit={() => onEdit(environment.environmentId, task)}
               />
-            ) : null}
+            ))}
           </div>
         );
       })}
@@ -749,55 +755,20 @@ function ScheduledTaskEnvironmentSection({
               description={gt`No tasks match this environment and project selection.`}
             />
           ) : (
-            <ScheduledTaskRows
-              environmentId={environment.environmentId}
-              tasks={tasks}
-              timeZone={tasksQuery.data?.timeZone}
-              onEdit={(task) => onEdit(environment.environmentId, task)}
-            />
+            tasks.map((task) => (
+              <ScheduledTaskRow
+                key={task.id}
+                environmentId={environment.environmentId}
+                task={task}
+                timeZone={tasksQuery.data?.timeZone}
+                onEdit={() => onEdit(environment.environmentId, task)}
+              />
+            ))
           )}
         </>
       )}
     </SettingsSection>
   );
-}
-
-function ScheduledTaskRows({
-  environmentId,
-  tasks,
-  timeZone,
-  onEdit,
-}: {
-  readonly environmentId: EnvironmentId;
-  readonly tasks: ReadonlyArray<ScheduledTask>;
-  readonly timeZone: string | undefined;
-  readonly onEdit: (task: ScheduledTask) => void;
-}) {
-  const ordered = orderScheduledTasks(tasks);
-  return ordered.map((task, index) => {
-    const phase = scheduledTaskPhase(task);
-    const startsSection =
-      phase !== "upcoming" && (index === 0 || scheduledTaskPhase(ordered[index - 1]!) !== phase);
-    return (
-      <Fragment key={task.id}>
-        {startsSection ? (
-          <p className="px-3 pt-3 pb-1 text-xs font-medium text-muted-foreground sm:px-4">
-            {phase === "paused" ? (
-              <T context="scheduled tasks section heading">Paused</T>
-            ) : (
-              <T context="scheduled tasks section heading">Finished</T>
-            )}
-          </p>
-        ) : null}
-        <ScheduledTaskRow
-          environmentId={environmentId}
-          task={task}
-          timeZone={timeZone}
-          onEdit={() => onEdit(task)}
-        />
-      </Fragment>
-    );
-  });
 }
 
 const SKELETON_ROWS = [0, 1] as const;
@@ -888,68 +859,41 @@ function ScheduledTaskRow({
       );
     }
   };
-  const phase = scheduledTaskPhase(task);
-  const lastRun =
-    task.lastRunStatus === "running" ? (
-      <Badge variant="info">{messages(RUN_STATUS_LABELS.running)}</Badge>
-    ) : task.lastRunAt === null || task.lastRunStatus === "never" ? null : (
-      <span className="inline-flex items-center gap-1">
-        {task.lastRunStatus === "failed" ? (
-          <Badge variant="error">{messages(RUN_STATUS_LABELS.failed)}</Badge>
-        ) : (
-          <>
-            <CheckIcon aria-hidden className="size-3.5 text-success" />
-            <span className="sr-only">{messages(RUN_STATUS_LABELS.succeeded)}</span>
-          </>
-        )}
-        {phase === "finished" ? (
-          gt`Ran once, ${{ time: formatDateTimeTimestamp(task.lastRunAt, timestampFormat) }}`
-        ) : (
-          <T>
-            Last run <ScheduledRelativeLabel value={task.lastRunAt} />
-          </T>
-        )}
-      </span>
-    );
   return (
     <SettingsRow
-      title={
-        phase === "upcoming" ? (
-          task.title
-        ) : (
-          <span className="text-muted-foreground">{task.title}</span>
-        )
-      }
-      description={<span className="line-clamp-1">{task.prompt}</span>}
+      title={task.title}
+      description={<span className="line-clamp-2">{task.prompt}</span>}
       status={
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          {phase === "finished" ? null : (
-            <span>
-              {scheduleLabel(
-                task.schedule,
-                timestampFormat,
-                timeZone,
-                task.nextRunAt,
-                messages,
-                locale,
-              )}{" "}
-              ·{" "}
-              {task.blockedByPolicy !== undefined ? (
-                task.blockedByPolicy
-              ) : !task.enabled ? (
-                gt`Paused`
-              ) : isWebhook ? (
-                gt`Listening`
-              ) : task.nextRunAt ? (
-                <T>
-                  Next run <ScheduledRelativeLabel value={task.nextRunAt} />
-                </T>
-              ) : (
-                gt`Not scheduled`
-              )}
-            </span>
-          )}
-          {lastRun}
+        <div className="flex flex-wrap items-center gap-2">
+          <span>
+            {scheduleLabel(
+              task.schedule,
+              timestampFormat,
+              timeZone,
+              task.nextRunAt,
+              messages,
+              locale,
+            )}{" "}
+            ·{" "}
+            {task.blockedByPolicy !== undefined ? (
+              task.blockedByPolicy
+            ) : !task.enabled ? (
+              gt`Paused`
+            ) : isWebhook ? (
+              gt`Listening`
+            ) : task.nextRunAt ? (
+              <T>
+                Next run <ScheduledRelativeLabel value={task.nextRunAt} />
+              </T>
+            ) : (
+              gt`Not scheduled`
+            )}
+          </span>
+          {task.lastRunStatus !== "never" ? (
+            <Badge variant={statusVariant(task.lastRunStatus)}>
+              {messages(RUN_STATUS_LABELS[task.lastRunStatus])}
+            </Badge>
+          ) : null}
           {task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread" ? (
             <ScheduledTaskThreadLink environmentId={environmentId} threadId={task.threadId} />
           ) : null}
@@ -958,7 +902,7 @@ function ScheduledTaskRow({
       }
       control={
         <div className="flex items-center gap-2">
-          {phase === "finished" ? null : (
+          {isSpentOnceTask(task) ? null : (
             <Switch
               checked={task.enabled}
               disabled={busy || !canOperate}
@@ -1029,10 +973,9 @@ function ScheduledTaskThreadLink({
     <Link
       to="/$environmentId/$threadId"
       params={buildThreadRouteParams(ref)}
-      className="inline-flex max-w-64 items-center gap-1 hover:text-foreground"
+      className="max-w-64 truncate underline underline-offset-2 hover:text-foreground"
     >
-      <MessageSquareIcon aria-hidden className="size-3.5 shrink-0" />
-      <span className="truncate underline underline-offset-2">{title || gt`Open thread`}</span>
+      {title || gt`Open thread`}
     </Link>
   );
 }
