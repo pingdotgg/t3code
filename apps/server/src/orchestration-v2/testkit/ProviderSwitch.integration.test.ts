@@ -145,6 +145,8 @@ function makeTestAdapter(input: {
   };
   readonly backgroundTasksEndWithProcess?: true;
   readonly backgroundWork?: Ref.Ref<boolean>;
+  /** Like Claude: interrupting or closing the CLI process ends its background work. */
+  readonly backgroundWorkEndsWithInterrupt?: true;
   readonly closedSessions?: Ref.Ref<ReadonlyArray<string>>;
   /** Like ACP: opening resumes the initial native id, and forcing a new thread restarts the runtime. */
   readonly runtimeStarts?: Ref.Ref<ReadonlyArray<string>>;
@@ -167,6 +169,10 @@ function makeTestAdapter(input: {
             ...starts,
             sessionInput.initialNativeThreadId ?? "new",
           ]);
+        }
+        if (input.backgroundWorkEndsWithInterrupt && input.backgroundWork !== undefined) {
+          const backgroundWork = input.backgroundWork;
+          yield* Effect.addFinalizer(() => Ref.set(backgroundWork, false));
         }
         if (input.closedSessions !== undefined) {
           const closedSessions = input.closedSessions;
@@ -543,7 +549,10 @@ function makeTestAdapter(input: {
               }
             }),
           steerTurn: () => Effect.void,
-          interruptTurn: () => Effect.void,
+          interruptTurn: () =>
+            input.backgroundWorkEndsWithInterrupt && input.backgroundWork !== undefined
+              ? Ref.set(input.backgroundWork, false)
+              : Effect.void,
           respondToRuntimeRequest: () => Effect.void,
           readThreadSnapshot: () =>
             unimplemented(input.driver, "readThreadSnapshot unused in provider switch test"),
@@ -5014,6 +5023,117 @@ describe("orchestration v2 provider switching", () => {
         ),
       );
     }),
+  );
+
+  // regression: #47640 Stop must reach the live session work that the switch guard refuses on
+  it.live(
+    "Stop on an idle failed thread clears the session work that refuses a provider switch",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace("stop-clears-probe-work");
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const backgroundWork = yield* Ref.make(false);
+        const threadId = ThreadId.make("thread:stop-clears-probe-work");
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const selectCodex = (attempt: string) =>
+            orchestrator.dispatch({
+              type: "thread.model-selection.set",
+              commandId: CommandId.make(`command:stop-clears-probe-work:select:${attempt}`),
+              threadId,
+              modelSelection: CODEX_MODEL_SELECTION,
+            });
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make("command:stop-clears-probe-work:create"),
+            threadId,
+            projectId: ProjectId.make("project:stop-clears-probe-work"),
+            title: "Failed resume leaves session work",
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: cwd,
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make("command:stop-clears-probe-work:send"),
+            threadId,
+            messageId: MessageId.make("message:stop-clears-probe-work:send"),
+            text: "Continue",
+            attachments: [],
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            dispatchMode: { type: "start_immediately" },
+          });
+          yield* worker.drain();
+          const failed = yield* waitForIdle(threadId);
+          assert.deepEqual(
+            failed.runs.map((run) => run.status),
+            ["failed"],
+          );
+          // Like a failed native resume whose result lands in Claude's wake buffer: only the live
+          // session probe sees work; nothing is projected as pending background work.
+          yield* Ref.set(backgroundWork, true);
+
+          const refused = yield* selectCodex("busy").pipe(Effect.flip);
+          assert.include(String(refused.cause), "press Stop");
+
+          yield* orchestrator.dispatch({
+            type: "thread.stop",
+            commandId: CommandId.make("command:stop-clears-probe-work:stop"),
+            threadId,
+          });
+          yield* worker.drain();
+
+          yield* selectCodex("after-stop");
+          yield* worker.drain();
+          const switched = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(switched.thread.modelSelection.instanceId, CODEX_MODEL_SELECTION.instanceId);
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              {
+                name: "stop-clears-probe-work",
+                runtimePolicyOverride: {
+                  cwd,
+                  approvalPolicy: "never",
+                  sandboxPolicy: {
+                    type: "readOnly",
+                    access: { type: "fullAccess" },
+                    networkAccess: false,
+                  },
+                },
+              },
+              ProviderAdapterRegistry.layerFromAdapters([
+                makeTestAdapter({
+                  instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+                  driver: CLAUDE_DRIVER,
+                  capabilities: ClaudeProviderCapabilitiesV2,
+                  modelSelection: CLAUDE_MODEL_SELECTION,
+                  responseByRunOrdinal: {},
+                  failedRunOrdinals: new Set([1]),
+                  capturedTurns,
+                  backgroundWork,
+                  backgroundWorkEndsWithInterrupt: true,
+                }),
+                makeTestAdapter({
+                  instanceId: CODEX_MODEL_SELECTION.instanceId,
+                  driver: CODEX_DRIVER,
+                  capabilities: CodexProviderCapabilitiesV2,
+                  modelSelection: CODEX_MODEL_SELECTION,
+                  responseByRunOrdinal: {},
+                  capturedTurns,
+                }),
+              ]),
+            ),
+          ),
+        );
+      }),
   );
 
   // regression: a session kept by a queued hand-off is probed when a later change detaches it
