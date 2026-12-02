@@ -87,6 +87,10 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.scheduledTasksDelete]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksRunNow]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksRotateWebhookToken]: AuthOrchestrationOperateScope,
+  // Upserting a connector creates a webhook task that runs a bot, as saving a bot does.
+  [WS_METHODS.botEventConnectorsUpsert]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botEventConnectorsDelete]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botEventConnectorsTestEvent]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsUpsert]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsSetEnabled]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsDelete]: AuthOrchestrationOperateScope,

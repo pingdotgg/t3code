@@ -72,6 +72,7 @@ export * from "./workflow.ts";
 export * from "./worktreeMcp.ts";
 export * from "./resourceUsage.ts";
 export * from "./bot.ts";
+export * from "./botEventConnector.ts";
 export * from "./rpc.ts";
 export * from "./worktreeSetup.ts";
 export * from "./secretRequest.ts";

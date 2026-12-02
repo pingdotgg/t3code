@@ -498,6 +498,17 @@ import {
   TeamMutationResult,
   TeamUpsertInput,
 } from "./bot.ts";
+import {
+  BotEventConnectorDeleteInput,
+  BotEventConnectorDeleteResult,
+  BotEventConnectorError,
+  BotEventConnectorListInput,
+  BotEventConnectorListResult,
+  BotEventConnectorTestInput,
+  BotEventConnectorTestResult,
+  BotEventConnectorUpsertInput,
+  BotEventConnectorUpsertResult,
+} from "./botEventConnector.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import {
   ProjectCloneActionInput,
@@ -714,6 +725,11 @@ export const WS_METHODS = {
   botsImportScan: "bots.importScan",
   botsImportApply: "bots.importApply",
   botsExport: "bots.export",
+  botEventConnectorsList: "botEventConnectors.list",
+  botEventConnectorsSubscribe: "botEventConnectors.subscribe",
+  botEventConnectorsUpsert: "botEventConnectors.upsert",
+  botEventConnectorsDelete: "botEventConnectors.delete",
+  botEventConnectorsTestEvent: "botEventConnectors.testEvent",
   teamsSubscribe: "teams.subscribe",
   teamsUpsert: "teams.upsert",
   teamsDelete: "teams.delete",
@@ -2600,6 +2616,37 @@ const WsBotsExportRpc = Rpc.make(WS_METHODS.botsExport, {
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
+const WsBotEventConnectorsListRpc = Rpc.make(WS_METHODS.botEventConnectorsList, {
+  payload: BotEventConnectorListInput,
+  success: BotEventConnectorListResult,
+  error: Schema.Union([BotEventConnectorError, EnvironmentAuthorizationError]),
+});
+
+const WsBotEventConnectorsSubscribeRpc = Rpc.make(WS_METHODS.botEventConnectorsSubscribe, {
+  payload: BotEventConnectorListInput,
+  success: BotEventConnectorListResult,
+  error: Schema.Union([BotEventConnectorError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsBotEventConnectorsUpsertRpc = Rpc.make(WS_METHODS.botEventConnectorsUpsert, {
+  payload: BotEventConnectorUpsertInput,
+  success: BotEventConnectorUpsertResult,
+  error: Schema.Union([BotEventConnectorError, EnvironmentAuthorizationError]),
+});
+
+const WsBotEventConnectorsDeleteRpc = Rpc.make(WS_METHODS.botEventConnectorsDelete, {
+  payload: BotEventConnectorDeleteInput,
+  success: BotEventConnectorDeleteResult,
+  error: Schema.Union([BotEventConnectorError, EnvironmentAuthorizationError]),
+});
+
+const WsBotEventConnectorsTestEventRpc = Rpc.make(WS_METHODS.botEventConnectorsTestEvent, {
+  payload: BotEventConnectorTestInput,
+  success: BotEventConnectorTestResult,
+  error: Schema.Union([BotEventConnectorError, EnvironmentAuthorizationError]),
+});
+
 const WsTeamsSubscribeRpc = Rpc.make(WS_METHODS.teamsSubscribe, {
   payload: TeamListInput,
   success: TeamListResult,
@@ -2768,6 +2815,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,
   WsBotsSubscribeRpc,
+  WsBotEventConnectorsListRpc,
+  WsBotEventConnectorsSubscribeRpc,
+  WsBotEventConnectorsUpsertRpc,
+  WsBotEventConnectorsDeleteRpc,
+  WsBotEventConnectorsTestEventRpc,
   WsBotsGetRpc,
   WsBotsUpsertRpc,
   WsBotsSetEnabledRpc,
