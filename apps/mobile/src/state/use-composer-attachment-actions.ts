@@ -35,7 +35,7 @@ export function useComposerAttachmentActions(props: {
     key: string,
     signal: AbortSignal,
     attachments: ReadonlyArray<DraftComposerAttachment>,
-    insertion: ComposerDraftInsertion | undefined,
+    insertion: ComposerDraftInsertion,
   ) => {
     if (signal.aborted) {
       await Promise.all(
@@ -45,10 +45,7 @@ export function useComposerAttachmentActions(props: {
       );
       return 0;
     }
-    return appendComposerDraftAttachments(key, attachments, {
-      appendReference: true,
-      ...(insertion ? { insertion } : {}),
-    });
+    return appendComposerDraftAttachments(key, attachments, { appendReference: true, insertion });
   };
   // A picker may finish after its draft was discarded or the composer moved off it.
   const withDraftOperation = async <T>(
@@ -122,7 +119,11 @@ export function useComposerAttachmentActions(props: {
       async ({ signal, draftKey }) => {
         const appendPasted = (attachments: ReadonlyArray<DraftComposerAttachment>) => {
           const target = draftKey();
-          return append(target, signal, attachments, target === key ? insertion : undefined);
+          // A carried paste must not replace whatever is selected in the draft it lands in.
+          const end = getComposerDraftSnapshot(target).text.length;
+          const at =
+            target === key ? insertion : captureComposerDraftInsertion(target, { start: end, end });
+          return append(target, signal, attachments, at);
         };
         try {
           const result = await convertPastedImagesToAttachments({ uris });
