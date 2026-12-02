@@ -7147,6 +7147,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const refreshCheckedOutBranch: GitVcsDriver.GitVcsDriver["Service"]["refreshCheckedOutBranch"] =
     Effect.fn("refreshCheckedOutBranch")(function* (input) {
       const { commitSha: headCommit } = yield* resolveCommit({ cwd: input.cwd, revision: "HEAD" });
+      if (
+        input.branch !== undefined &&
+        (yield* readCurrentBranch("GitVcsDriver.refreshCheckedOutBranch.branch", input.cwd)) !==
+          input.branch
+      ) {
+        return { headCommit, moved: false, onTarget: false };
+      }
       if (headCommit === input.targetCommit) {
         return { headCommit, moved: false, onTarget: true };
       }
