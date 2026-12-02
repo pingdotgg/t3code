@@ -84,14 +84,14 @@ it("opens the thread menu on a desktop title click without waiting", async () =>
 it("keeps the Escape that cancels a rename from also reaching window shortcuts", async () => {
   persisted.title = "New thread";
   await using screen = await render(header(persisted.title));
-  await screen.getByRole("button", { name: "Thread actions for New thread" }).dblClick();
+  const titleButton = screen.getByRole("button", { name: "Thread actions for New thread" });
+  await titleButton.dblClick();
   const input = screen.getByRole("textbox", { name: "Thread title" });
   await input.fill("Unsaved title");
 
-  // The thread find bar closes from a window keydown listener that skips handled events.
-  const windowEscapes: boolean[] = [];
+  const windowEscapes: KeyboardEvent[] = [];
   const recordEscape = (event: KeyboardEvent) => {
-    if (event.key === "Escape") windowEscapes.push(event.defaultPrevented);
+    if (event.key === "Escape") windowEscapes.push(event);
   };
   window.addEventListener("keydown", recordEscape);
   using _listener = {
@@ -100,6 +100,7 @@ it("keeps the Escape that cancels a rename from also reaching window shortcuts",
   await userEvent.keyboard("{Escape}");
 
   await expect.element(input).not.toBeInTheDocument();
+  await expect.element(titleButton).toHaveFocus();
   expect(persisted.title).toBe("New thread");
-  expect(windowEscapes).toEqual([true]);
+  expect(windowEscapes).toEqual([]);
 });
