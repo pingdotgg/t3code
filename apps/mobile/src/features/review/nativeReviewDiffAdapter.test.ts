@@ -384,6 +384,10 @@ describe("getCachedNativeReviewDiffData", () => {
       "line 5: THREE",
       "comment: On THREE",
     ]);
+    // Editing the commented copy leaves the other copy behind, which is not the quoted line.
+    expect(rowsAfter(onSecondCopy, ["one", "THREE", "two", "THREE;"]).at(-1)).toBe(
+      "comment: On THREE",
+    );
   });
 });
 

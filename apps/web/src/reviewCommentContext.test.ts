@@ -344,6 +344,23 @@ describe("review comment context parsing", () => {
         "refresh-edited",
       ),
     ).toEqual({ start: 2, side: "additions", end: 2, endSide: "additions" });
+
+    // Editing the commented copy leaves another copy behind, which is not the quoted line.
+    const onSecondCopy = buildDiffReviewComment({
+      id: "comment-copy",
+      sectionId: "git:working-tree",
+      sectionTitle: "Changes",
+      filePath: "notes.txt",
+      fileDiff: parse(["@@ -1,2 +1,4 @@", " one", "+THREE", " two", "+THREE"], "copies-before"),
+      range: { start: 4, side: "additions", end: 4, endSide: "additions" },
+      text: "This one.",
+    })!;
+    expect(
+      restoreDiffReviewCommentRange(
+        parse(["@@ -1,2 +1,4 @@", " one", "+THREE", " two", "+THREE;"], "copies-edited"),
+        onSecondCopy,
+      ),
+    ).toEqual({ start: 4, side: "additions", end: 4, endSide: "additions" });
   });
 
   it("anchors review comments only on lines inside the host's hunks", () => {

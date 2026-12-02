@@ -91,9 +91,8 @@ export function diffExcerptSurrounding(
 
 /**
  * The row index where the rows quoted by `excerpt` (a `formatDiffExcerpt` result) start in
- * `lines` now, or null when they are no longer there. A stored index goes stale when a refreshed
- * diff shifts its rows. Among repeated copies the one with the most recorded neighbours still
- * around it wins, then the one nearest `startIndex`.
+ * `lines` now. A copy counts only with a recorded neighbour still next to it, since without one
+ * it may be another occurrence of the same text; the most neighbours win, then the nearest.
  */
 export function locateDiffExcerpt(
   lines: ReadonlyArray<DiffExcerptRow>,
@@ -141,14 +140,15 @@ export function locateDiffExcerpt(
     return anchor.startIndex;
   }
   let best: number | null = null;
-  let bestScore = -1;
+  let bestScore = 0;
   for (let index = 0; index + quoted.length <= lines.length; index += 1) {
     if (!isQuotedAt(index)) continue;
     const candidateScore = score(index);
     if (
       candidateScore > bestScore ||
-      (candidateScore === bestScore &&
-        Math.abs(index - anchor.startIndex) < Math.abs(best! - anchor.startIndex))
+      (best !== null &&
+        candidateScore === bestScore &&
+        Math.abs(index - anchor.startIndex) < Math.abs(best - anchor.startIndex))
     ) {
       best = index;
       bestScore = candidateScore;
