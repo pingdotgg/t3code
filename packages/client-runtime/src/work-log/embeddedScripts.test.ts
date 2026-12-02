@@ -108,6 +108,9 @@ describe("embeddedScripts", () => {
     [`py -3 -c 'print(1)'`, "python", "print(1)"],
     [`"C:\\Program Files\\Python312\\python.exe" -c 'print(1)'`, "python", "print(1)"],
     [`node --eval "process.exit(0)"`, "javascript", "process.exit(0)"],
+    [`node -p "1 + 2"`, "javascript", "1 + 2"],
+    [`node -p -e "1 + 2"`, "javascript", "1 + 2"],
+    [`node --print --eval "1 + 2"`, "javascript", "1 + 2"],
     [`bun -e 'console.log(Bun.version)'`, "typescript", "console.log(Bun.version)"],
     [`deno eval 'console.log(1)'`, "typescript", "console.log(1)"],
     [`deno eval --config deno.json 'console.log(1)'`, "typescript", "console.log(1)"],
@@ -213,6 +216,13 @@ describe("embeddedScripts", () => {
         ["ruby", "puts 2", "puts 2"],
       ],
     ],
+    [
+      `osascript -l JavaScript -e 'const app = Application("Finder")' -e 'app.activate()'`,
+      [
+        ["javascript", 'const app = Application("Finder")', 'const app = Application("Finder")'],
+        ["javascript", "app.activate()", "app.activate()"],
+      ],
+    ],
   ])("finds repeated inline scripts in %s", (command, expected) => {
     expect(scriptsOf(command)).toEqual(expected);
   });
@@ -241,6 +251,7 @@ describe("embeddedScripts", () => {
     ["the file `tee` writes", `tee -a config.json <<EOF\n{}\nEOF`, "json"],
     ["its delimiter", `kubectl apply -f - <<'YAML'\nkind: Pod\nYAML`, "yaml"],
     ["the shell reading it", `bash <<'EOF'\necho hi\nEOF`, "shellscript"],
+    ["Node.js with -p", `node -p <<'EOF'\n1 + 2\nEOF`, "javascript"],
     [
       "a shell reading stdin with -s and operands",
       `bash -euxs -- prod <<'EOF'\necho "$1"\nEOF`,
