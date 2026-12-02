@@ -3031,7 +3031,8 @@ export const make = Effect.gen(function* () {
     fallbackBranch: string | null,
     threadId: ThreadId | undefined,
     emit: GitActionProgressEmitter,
-    pushRemoteRef?: { readonly remoteName: string; readonly upstreamRef: string },
+    pushRemoteRef: { readonly remoteName: string; readonly upstreamRef: string } | undefined,
+    expectedBranch: string | undefined,
   ) =>
     openPrFromBranch(
       cwd,
@@ -3074,6 +3075,7 @@ export const make = Effect.gen(function* () {
             projectId: settings.projectId,
           });
         }),
+      expectedBranch,
     );
 
   /** The worktree found for a named head can change branch before each read of its status. */
@@ -4597,6 +4599,7 @@ export const make = Effect.gen(function* () {
                     "pushRemote" in push && push.pushRemote && push.upstreamBranch
                       ? { remoteName: push.pushRemote, upstreamRef: push.upstreamBranch }
                       : undefined,
+                    stepBranch,
                   ),
                 ),
               )
