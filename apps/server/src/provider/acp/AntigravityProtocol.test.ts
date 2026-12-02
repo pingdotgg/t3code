@@ -887,6 +887,341 @@ describe("Antigravity tool results", () => {
       }),
     ).toMatchObject({ item: { aggregatedOutput: "[Earlier output truncated]\n\nok" } });
   });
+
+  it("normalizes legacy bare Searched web search calls without reclassifying file searches or rewriting 1.5.22 titles", () => {
+    const queryOnly = normalizeAntigravityToolCall(
+      parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "web-1",
+          title: "Searched",
+          kind: "search",
+          status: "completed",
+          rawInput: { query: '"poteto" verification CLI headless browser agent' },
+        },
+      }).toolCall,
+    );
+    expect(queryOnly.title).toBe("Web search");
+    expect(queryOnly.data.title).toBe("Web search");
+
+    const withDomain = normalizeAntigravityToolCall(
+      parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "web-2",
+          title: "Searching",
+          kind: "search",
+          status: "in_progress",
+          rawInput: { domain: "x.com", query: "poteto status 2094457600259842065" },
+        },
+      }).toolCall,
+    );
+    expect(withDomain.title).toBe("Web search");
+    expect(withDomain.data.title).toBe("Web search");
+
+    const started = normalizeAntigravityToolCall(
+      parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "web-3",
+          title: "Running search_web",
+          kind: "search",
+          status: "in_progress",
+          rawInput: { query: "top story on Hacker News" },
+        },
+      }).toolCall,
+    );
+    const completed = normalizeAntigravityToolCall(
+      mergeToolCallState(
+        started,
+        parseToolUpdate({
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "web-3",
+            title: "Searched",
+            status: "completed",
+          },
+        }).toolCall,
+      ),
+    );
+    expect(completed.title).toBe("Web search");
+    expect(completed.data.title).toBe("Web search");
+
+    const modernNamed = normalizeAntigravityToolCall(
+      parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "web-4",
+          name: "search_web",
+          title: '"t3code pingdotgg" on Web',
+          kind: "search",
+          status: "completed",
+          rawInput: { query: "t3code pingdotgg" },
+        },
+      }).toolCall,
+    );
+    expect(modernNamed.data.title).toBe('"t3code pingdotgg" on Web');
+    expect(modernNamed.data.name).toBe("search_web");
+
+    const withPath = normalizeAntigravityToolCall(
+      parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "file-1",
+          title: "Searched",
+          kind: "search",
+          status: "completed",
+          rawInput: { query: "TODO", path: "apps/web" },
+        },
+      }).toolCall,
+    );
+    expect(withPath.data.title).toBe("Searched");
+
+    const withLocation = normalizeAntigravityToolCall(
+      parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "file-2",
+          title: "Searched",
+          kind: "search",
+          status: "completed",
+          rawInput: { query: "README.md" },
+          locations: [{ path: "README.md" }],
+        },
+      }).toolCall,
+    );
+    expect(withLocation.data.title).toBe("Searched");
+
+    const namedLocalSearch = normalizeAntigravityToolCall(
+      parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "file-3",
+          name: "grep_search",
+          title: "Searched",
+          kind: "search",
+          status: "completed",
+          rawInput: { query: "TODO" },
+        },
+      }).toolCall,
+    );
+    expect(namedLocalSearch.data.title).toBe("Searched");
+
+    const grepQueryOnly = normalizeAntigravityToolCall(
+      parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "file-4",
+          title: "Grep",
+          kind: "search",
+          status: "completed",
+          rawInput: { query: "TODO" },
+        },
+      }).toolCall,
+    );
+    expect(grepQueryOnly.data.title).toBe("Grep");
+
+    const invalidDomain = normalizeAntigravityToolCall(
+      parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "file-5",
+          title: "Searched",
+          kind: "search",
+          status: "completed",
+          rawInput: { query: "t3code", domain: 123 },
+        },
+      }).toolCall,
+    );
+    expect(invalidDomain.data.title).toBe("Searched");
+
+    const blankQuery = normalizeAntigravityToolCall(
+      parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "file-6",
+          title: "Searched",
+          kind: "search",
+          status: "completed",
+          rawInput: { query: "   " },
+        },
+      }).toolCall,
+    );
+    expect(blankQuery.data.title).toBe("Searched");
+  });
+
+  it("reverts legacy web search normalization when later frames reveal local search fields", () => {
+    const startedWithNameAndPath = normalizeAntigravityToolCall(
+      parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "local-grep-1",
+          title: "Searching",
+          kind: "search",
+          status: "in_progress",
+          rawInput: { query: "TODO" },
+        },
+      }).toolCall,
+    );
+    expect(startedWithNameAndPath.data.title).toBe("Web search");
+
+    const completedWithNameAndPath = normalizeAntigravityToolCall(
+      mergeToolCallState(
+        startedWithNameAndPath,
+        parseToolUpdate({
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "local-grep-1",
+            name: "grep_search",
+            status: "completed",
+            rawInput: { query: "TODO", path: "apps/web" },
+            locations: [{ path: "apps/web/src/app.ts" }],
+            rawOutput: "apps/web/src/app.ts:3: // TODO",
+          },
+        }).toolCall,
+      ),
+    );
+    expect(completedWithNameAndPath.title).toBe("Searching");
+    expect(completedWithNameAndPath.data.title).toBe("Searching");
+
+    const startedLocationsOnly = normalizeAntigravityToolCall(
+      parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "local-grep-2",
+          title: "Searching",
+          kind: "search",
+          status: "in_progress",
+          rawInput: { query: "FIXME" },
+        },
+      }).toolCall,
+    );
+    const completedLocationsOnly = normalizeAntigravityToolCall(
+      mergeToolCallState(
+        startedLocationsOnly,
+        parseToolUpdate({
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "local-grep-2",
+            status: "completed",
+            locations: [{ path: "README.md" }],
+            rawOutput: "README.md:1: FIXME",
+          },
+        }).toolCall,
+      ),
+    );
+    expect(completedLocationsOnly.title).toBe("Searching");
+    expect(completedLocationsOnly.data.title).toBe("Searching");
+
+    const startedRealWebSearch = normalizeAntigravityToolCall(
+      parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "legacy-web-multiframe",
+          title: "Searching",
+          kind: "search",
+          status: "in_progress",
+          rawInput: { query: "t3code" },
+        },
+      }).toolCall,
+    );
+    const completedRealWebSearch = normalizeAntigravityToolCall(
+      mergeToolCallState(
+        startedRealWebSearch,
+        parseToolUpdate({
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "legacy-web-multiframe",
+            status: "completed",
+            rawOutput: "Sources: https://t3.codes",
+          },
+        }).toolCall,
+      ),
+    );
+    expect(completedRealWebSearch.title).toBe("Web search");
+    expect(completedRealWebSearch.data.title).toBe("Web search");
+  });
+
+  it("keeps local searches with locations out of legacy web search even when payload sanitization exhausts its node budget", () => {
+    const largeRawOutput = normalizeAntigravityToolCall(
+      parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "local-grep-large-raw-output",
+          title: "Searched",
+          kind: "search",
+          status: "completed",
+          rawInput: { query: "TODO" },
+          rawOutput: Array.from({ length: 130 }, (_, index) => ({
+            file: `src/file-${index}.ts`,
+            line: index + 1,
+            text: "// TODO",
+          })),
+          locations: [{ path: "src/file-0.ts" }],
+        },
+      }).toolCall,
+    );
+    expect(largeRawOutput.data.title).toBe("Searched");
+
+    const combinedBudget = normalizeAntigravityToolCall(
+      parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "local-grep-combined-budget",
+          title: "Searched",
+          kind: "search",
+          status: "completed",
+          rawInput: { query: "FIXME" },
+          rawOutput: Array.from({ length: 65 }, (_, index) => ({
+            file: `src/a-${index}.ts`,
+            line: index + 1,
+            text: "// FIXME",
+          })),
+          content: Array.from({ length: 60 }, (_, index) => ({
+            type: "content",
+            content: { type: "text", text: `src/a-${index}.ts:${index + 1}: // FIXME` },
+          })),
+          locations: [{ path: "src/a-0.ts" }],
+        },
+      }).toolCall,
+    );
+    expect(combinedBudget.data.title).toBe("Searched");
+
+    // A follow-up frame that omits locations still remembers changedPaths from the first frame.
+    const followUp = normalizeAntigravityToolCall(
+      mergeToolCallState(
+        largeRawOutput,
+        parseToolUpdate({
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "local-grep-large-raw-output",
+            status: "completed",
+          },
+        }).toolCall,
+      ),
+    );
+    expect(followUp.data.title).toBe("Searched");
+  });
 });
 
 describe("Antigravity served reads", () => {
