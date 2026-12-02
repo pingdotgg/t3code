@@ -148,7 +148,7 @@ export function psiAverage(
 }
 
 export interface PressureSample {
-  /** Linux PSI avg10 percentages for memory. */
+  /** Linux PSI avg10 percentages for memory: the host's, or the server cgroup's without the slice. */
   readonly memorySome: number | null;
   readonly memoryFull: number | null;
   readonly agentsMemoryFull: number | null;
@@ -446,7 +446,12 @@ const make = Effect.fn("makeHostResources")(function* () {
   const samplePressure = Effect.fnUntraced(function* () {
     const linux = platform === "linux";
     const agents = linux ? yield* agentScope.controlGroups : undefined;
-    const memoryPsi = linux ? yield* readFile("/proc/pressure/memory") : "";
+    // Host PSI also counts other cgroups stalled at their own limits. Without the agents slice,
+    // agents run in the server's cgroup (the container, in one), so its PSI is read instead.
+    const serverCgroupPath = agents === undefined ? yield* serverCgroup : null;
+    const serverMemoryPsi =
+      serverCgroupPath === null ? "" : yield* readFile(`${serverCgroupPath}/memory.pressure`);
+    const memoryPsi = linux ? serverMemoryPsi || (yield* readFile("/proc/pressure/memory")) : "";
     const cpuPsi = linux ? yield* readFile("/proc/pressure/cpu") : "";
     const ioPsi = linux ? yield* readFile("/proc/pressure/io") : "";
     const agentsPsi =
