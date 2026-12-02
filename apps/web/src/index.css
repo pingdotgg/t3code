@@ -2082,9 +2082,12 @@ code {
 }
 
 /* Markdown assumes inline images — GitHub comments lay button images out in a row — and the
-   Tailwind preflight's block-level img would stack them one per line. */
-.chat-markdown img {
-  display: inline-block;
+   Tailwind preflight's block-level img would stack them one per line. Base layer, so utilities
+   such as `hidden` still win. */
+@layer base {
+  .chat-markdown img {
+    display: inline-block;
+  }
 }
 
 .chat-markdown a {
