@@ -390,6 +390,53 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
       }
     }
   }
+
+  func setHardwareKeyboardCommands(
+    enabledCommands: [String], onCommand: (any Callback<(String), Void>)?
+  ) throws {
+    DispatchQueue.main.async {
+      MainActor.assumeIsolated {
+        T3HardwareKeyboardManager.shared.configure(
+          enabledCommands: enabledCommands, onCommand: onCommand)
+      }
+    }
+  }
+
+  func showVoicePill(
+    phase: String,
+    label: String,
+    statusLabel: String,
+    elapsedText: String,
+    retryable: Bool,
+    onCancel: any Callback<(), Void>,
+    onStop: any Callback<(), Void>,
+    onRetry: any Callback<(), Void>
+  ) throws {
+    DispatchQueue.main.async {
+      MainActor.assumeIsolated {
+        let host = UIApplication.shared.connectedScenes
+          .compactMap { ($0 as? UIWindowScene)?.keyWindow }
+          .first
+        guard let host else { return }
+        VoicePillView.show(
+          in: host,
+          phase: phase,
+          label: label,
+          statusLabel: statusLabel,
+          elapsedText: elapsedText,
+          retryable: retryable,
+          onCancel: onCancel,
+          onStop: onStop,
+          onRetry: onRetry)
+      }
+    }
+  }
+
+  func hideVoicePill() throws {
+    DispatchQueue.main.async {
+      MainActor.assumeIsolated { VoicePillView.hide() }
+    }
+  }
 }
 
 private func focusedTextInput() -> (UIView & UITextInput)? {

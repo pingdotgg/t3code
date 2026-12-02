@@ -29,7 +29,11 @@ import {
 } from "@t3tools/client-runtime/state/home-project-scopes";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { createThreadRowProviderInstanceResolver } from "@t3tools/client-runtime/state/thread-provider-instance";
-import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type EnvironmentMachineKind,
+  THREAD_JUMP_KEYBINDING_COMMANDS,
+} from "@t3tools/contracts";
 import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
 import { msg } from "gt-i18n";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
@@ -76,6 +80,12 @@ import { type FilterGroup, filterGroup, NavigationBar } from "../../ui/Navigatio
 import { useTheme } from "../../ui/theme.ts";
 import { isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
 import { HostPressurePill } from "./HostPressurePill.tsx";
+import { openAppLink } from "../../navigation/rootNavigation.ts";
+import {
+  nextEnvironmentId,
+  threadJumpIndex,
+  useHardwareKeyboardCommand,
+} from "../keyboard/hardwareKeyboardCommands.ts";
 import { PendingTaskRow } from "./PendingTaskRow.tsx";
 import { HomeEmptyState, ListEmptyCard, ShelfHeader, ShowMoreRow } from "./ThreadListParts.tsx";
 import {
@@ -784,6 +794,33 @@ function ChatsContent() {
   const openEnvironments = () =>
     rootNavigation.navigate("Tabs", { screen: "SettingsTab", params: { screen: "Environments" } });
   const emptyState = deriveHomeEmptyState(workspaceState, projects.length, m);
+
+  useHardwareKeyboardCommand(THREAD_JUMP_KEYBINDING_COMMANDS, (command) => {
+    let index = threadJumpIndex(command);
+    if (index < 0) return false;
+    for (const entry of items) {
+      if (entry.type !== "v2-thread") continue;
+      if (index-- === 0) {
+        openAppLink({
+          kind: "thread",
+          environmentId: entry.item.thread.environmentId,
+          threadId: entry.item.thread.id,
+        });
+        return true;
+      }
+    }
+    return false;
+  });
+
+  useHardwareKeyboardCommand("cycleHost", () => {
+    const next = nextEnvironmentId(
+      filterEnvironments,
+      environmentFilter === "all" ? null : environmentFilter,
+    );
+    if (next === null) return false;
+    saveFilters({ environmentId: next, projectKey: null });
+    return true;
+  });
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>

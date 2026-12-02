@@ -15,7 +15,9 @@ import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.Menu
+import android.graphics.drawable.GradientDrawable
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
@@ -87,7 +89,12 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       val density = activity.resources.displayMetrics.density
       val dp = { value: Int -> (value * density).toInt() }
 
-      val dialog = BottomSheetDialog(activity)
+      val dialog = object : BottomSheetDialog(activity) {
+        override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+          if (handleHardwareKeyEvent(event)) return true
+          return super.dispatchKeyEvent(event)
+        }
+      }
       val root = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
         layoutParams = ViewGroup.LayoutParams(
@@ -574,6 +581,111 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     }
   }
 
+  override fun setHardwareKeyboardCommands(
+    enabledCommands: Array<String>,
+    onCommand: Callback<(command: String) -> Unit>?,
+  ) {
+    enabledHardwareCommands = enabledCommands.toSet()
+    hardwareCommandCallback = onCommand
+  }
+
+  override fun showVoicePill(
+    phase: String,
+    label: String,
+    statusLabel: String,
+    elapsedText: String,
+    retryable: Boolean,
+    onCancel: Callback<() -> Unit>,
+    onStop: Callback<() -> Unit>,
+    onRetry: Callback<() -> Unit>,
+  ) {
+    mainHandler.post {
+      val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@post
+      val decor = activity.window.decorView as? ViewGroup ?: return@post
+      val density = activity.resources.displayMetrics.density
+      val dp = { value: Int -> (value * density).toInt() }
+      val dark =
+        (activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+          Configuration.UI_MODE_NIGHT_YES
+      val bg = if (dark) 0xFF1C1C1E.toInt() else 0xFFFFFFFF.toInt()
+      val fg = if (dark) 0xFFFAFAFA.toInt() else 0xFF18181B.toInt()
+      val muted = 0xFF71717A.toInt()
+      val danger = 0xFFEF4444.toInt()
+
+      val pill = voicePillView?.takeIf { it.parent === decor } ?: LinearLayout(activity).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        elevation = dp(6).toFloat()
+        background = GradientDrawable().apply {
+          setColor(bg)
+          val radius = dp(18).toFloat()
+          cornerRadii = floatArrayOf(radius, radius, 0f, 0f, 0f, 0f, radius, radius)
+          setStroke(1, if (dark) 0xFF2C2C2E.toInt() else 0xFFE4E4E7.toInt())
+        }
+        val params = FrameLayout.LayoutParams(
+          ViewGroup.LayoutParams.WRAP_CONTENT,
+          dp(36),
+          Gravity.END or Gravity.BOTTOM,
+        ).apply {
+          bottomMargin = dp(88)
+        }
+        decor.addView(this, params)
+        voicePillView = this
+      }
+
+      pill.removeAllViews()
+      pill.setPadding(dp(10), 0, dp(8), 0)
+      val isRecording = phase == "recording"
+      val isError = phase == "error"
+
+      val cancelBtn = TextView(activity).apply {
+        text = "✕"
+        setTextColor(muted)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        setPadding(dp(4), dp(4), dp(6), dp(4))
+        setOnClickListener { onCancel.callAndForget() }
+      }
+      pill.addView(cancelBtn)
+
+      val titleView = TextView(activity).apply {
+        text = if (isError) statusLabel else if (isRecording) "$label · $elapsedText" else statusLabel
+        setTextColor(if (isError) danger else fg)
+        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        maxWidth = dp(180)
+        isSingleLine = true
+      }
+      pill.addView(titleView)
+
+      if (isRecording) {
+        val stopBtn = TextView(activity).apply {
+          text = "✓"
+          setTextColor(fg)
+          setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+          setPadding(dp(8), dp(4), dp(4), dp(4))
+          setOnClickListener { onStop.callAndForget() }
+        }
+        pill.addView(stopBtn)
+      } else if (isError && retryable) {
+        val retryBtn = TextView(activity).apply {
+          text = "↻"
+          setTextColor(fg)
+          setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+          setPadding(dp(8), dp(4), dp(4), dp(4))
+          setOnClickListener { onRetry.callAndForget() }
+        }
+        pill.addView(retryBtn)
+      }
+    }
+  }
+
+  override fun hideVoicePill() {
+    mainHandler.post {
+      val pill = voicePillView ?: return@post
+      voicePillView = null
+      (pill.parent as? ViewGroup)?.removeView(pill)
+    }
+  }
+
   companion object : HybridT3UIKitSpec.Companion {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var cancelTitle = "Cancel"
@@ -581,11 +693,58 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     private var tabBarHidden = false
     private var activeSnackbar: Snackbar? = null
     private var activeSheet: BottomSheetDialog? = null
+    private var voicePillView: LinearLayout? = null
+    private var enabledHardwareCommands: Set<String> = emptySet()
+    private var hardwareCommandCallback: Callback<(command: String) -> Unit>? = null
     private var sheetFilters: List<SheetFilter> = emptyList()
     private var sheetFilterButton: MaterialButton? = null
     private var sheetFilterCallback: Callback<(id: String, on: Boolean) -> Unit>? = null
     var composeTabCallback: Callback<() -> Unit>? = null
       private set
+
+    fun handleHardwareKeyEvent(event: KeyEvent): Boolean {
+      if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount != 0) return false
+      val callback = hardwareCommandCallback ?: return false
+      if (enabledHardwareCommands.isEmpty()) return false
+      val command = hardwareCommandFor(event) ?: return false
+      if (!enabledHardwareCommands.contains(command)) return false
+      callback.callAndForget(command)
+      return true
+    }
+
+    private fun hardwareCommandFor(event: KeyEvent): String? {
+      if (!event.isCtrlPressed && !event.isMetaPressed && !event.isAltPressed && !event.isShiftPressed) {
+        return when (event.keyCode) {
+          KeyEvent.KEYCODE_DPAD_DOWN -> "paletteNext"
+          KeyEvent.KEYCODE_DPAD_UP -> "palettePrevious"
+          KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> "paletteSubmit"
+          KeyEvent.KEYCODE_ESCAPE -> "paletteDismiss"
+          else -> null
+        }
+      }
+      val primaryMod = (event.isCtrlPressed || event.isMetaPressed) && !event.isAltPressed
+      if (!primaryMod) return null
+      if (event.isShiftPressed) {
+        return when (event.keyCode) {
+          KeyEvent.KEYCODE_F -> "files"
+          KeyEvent.KEYCODE_T -> "terminal"
+          KeyEvent.KEYCODE_R -> "review"
+          KeyEvent.KEYCODE_C -> "copyThreadReference"
+          KeyEvent.KEYCODE_H -> "cycleHost"
+          else -> null
+        }
+      }
+      return when (event.keyCode) {
+        KeyEvent.KEYCODE_K -> "commandPalette"
+        KeyEvent.KEYCODE_N -> "newTask"
+        KeyEvent.KEYCODE_F -> "focusSearch"
+        KeyEvent.KEYCODE_LEFT_BRACKET -> "back"
+        KeyEvent.KEYCODE_BACKSLASH -> "toggleSidebar"
+        in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 ->
+          "thread.jump.${event.keyCode - KeyEvent.KEYCODE_1 + 1}"
+        else -> null
+      }
+    }
 
     internal fun styleTabBar(activity: FragmentActivity) {
       applyTabBarVisibilityAndTheme(activity)

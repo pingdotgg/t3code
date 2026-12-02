@@ -21,7 +21,8 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { m } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { openUrl } from "../../platform/native.ts";
-import { selectNewChatProject } from "../../state/newChat.ts";
+import { setComposerDraftText } from "../../state/composerDrafts.ts";
+import { newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -102,11 +103,23 @@ export const NOT_ARRIVED_MESSAGE = msg(
  */
 export function openNewChatOnProject(
   navigation: AnyStack,
-  ref: { readonly environmentId: EnvironmentId; readonly projectId: ProjectId },
+  ref: {
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+    readonly prompt?: string;
+  },
 ): void {
+  const applyPrompt = () => {
+    if (!ref.prompt) return;
+    const draft = appAtomRegistry.get(newChatDraftAtom);
+    if (draft !== null) {
+      setComposerDraftText(`${ref.environmentId}:${draft.threadId}`, ref.prompt);
+    }
+  };
   const routes = navigation.getState().routes;
   if (routes.some((route) => route.name === "NewChat")) {
     selectNewChatProject(ref.environmentId, ref.projectId);
+    applyPrompt();
     navigation.popTo("NewChat");
     return;
   }
@@ -114,6 +127,7 @@ export function openNewChatOnProject(
   if (firstAddProject > 0) navigation.pop(routes.length - firstAddProject);
   openAppLink({ kind: "new-chat" });
   selectNewChatProject(ref.environmentId, ref.projectId);
+  applyPrompt();
 }
 
 /**

@@ -549,6 +549,8 @@ export function Composer(props: {
   );
 
   const dictation = useDictation({
+    ownerKey: composerKey,
+    label: props.run !== undefined ? m(msg("Thread")) : m(msg("New thread")),
     read: () => {
       const text = draftRef.current;
       return {
@@ -557,7 +559,14 @@ export function Composer(props: {
         selection: selection.current ?? { start: text.length, end: text.length },
       };
     },
-    commit: replaceDraft,
+    commit: (text, nextSelection) => {
+      const loader = draftLoaders.get(composerKey);
+      if (loader) {
+        replaceDraft(text, nextSelection.end);
+      } else {
+        setComposerDraftText(composerKey, text);
+      }
+    },
   });
   const phase = dictation.state.phase;
   const capturing = phase === "preparing" || phase === "recording";
@@ -979,7 +988,12 @@ export function Composer(props: {
       {/* The expanded row spells out the model, as apps/mobile's expanded toolbar does. */}
       <ModelChip threadRef={props.threadRef} compact={!expanded} />
       {expanded ? <View layout={{ flex: 1 }} /> : null}
-      <RoundButton icon="mic" onPress={dictation.start} filled={false} />
+      <RoundButton
+        icon="mic"
+        onPress={dictation.start}
+        filled={false}
+        enabled={dictation.isAvailable}
+      />
       {showStop ? (
         <RoundButton icon="stop.fill" onPress={() => props.run?.onStop()} filled tone="danger" />
       ) : showResume ? (
@@ -996,7 +1010,7 @@ export function Composer(props: {
   return (
     <View
       ref={(view) => {
-        if (view === null || props.run === undefined) return;
+        if (view === null) return;
         draftLoaders.set(composerKey, (text) => latestReplaceDraft.current(text));
         citationInserters.set(composerKey, (citation) => latestInsertCitation.current(citation));
         return () => {

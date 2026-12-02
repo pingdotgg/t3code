@@ -239,3 +239,42 @@ export function shareFile(bytes: Uint8Array, fileName: string): Promise<boolean>
   native ??= new T3UIKit();
   return native.shareFile(Base64.encode(bytes), fileName);
 }
+
+/** See T3UIKit.setHardwareKeyboardCommands. */
+export function setHardwareKeyboardCommands(
+  enabledCommands: ReadonlyArray<string>,
+  onCommand: ((command: string) => void) | undefined,
+): void {
+  native ??= new T3UIKit();
+  native.setHardwareKeyboardCommands([...enabledCommands], onCommand);
+}
+
+/** See T3UIKit.showVoicePill. */
+export function showVoicePill(input: {
+  readonly phase: string;
+  readonly label: string;
+  readonly statusLabel: string;
+  readonly elapsedText: string;
+  readonly retryable: boolean;
+  readonly onCancel: () => void;
+  readonly onStop: () => void;
+  readonly onRetry: () => void;
+}): void {
+  native ??= new T3UIKit();
+  native.showVoicePill(
+    input.phase,
+    input.label,
+    input.statusLabel,
+    input.elapsedText,
+    input.retryable,
+    input.onCancel,
+    input.onStop,
+    input.onRetry,
+  );
+}
+
+/** See T3UIKit.hideVoicePill. */
+export function hideVoicePill(): void {
+  native ??= new T3UIKit();
+  native.hideVoicePill();
+}

@@ -41,6 +41,20 @@ export type FollowUpBehavior = typeof FollowUpBehavior.Type;
 export const ComposerEnterBehavior = Schema.Literals(["send", "newline"]);
 export type ComposerEnterBehavior = typeof ComposerEnterBehavior.Type;
 
+export const MicrophoneKindSchema = Schema.Literals(["wired", "bluetooth", "builtIn", "carPlay"]);
+
+export const MicrophoneEntrySchema = Schema.Union([
+  Schema.Struct({
+    kind: MicrophoneKindSchema,
+    uid: Schema.String,
+    name: Schema.String,
+  }),
+  Schema.Struct({
+    kind: MicrophoneKindSchema,
+  }),
+]);
+export type MicrophonePreferenceEntry = typeof MicrophoneEntrySchema.Type;
+
 /** The PR list's environment and, per environment scope (`""` for all), its filters, as in apps/mobile. */
 const PullRequestListPreferences = Schema.Struct({
   environmentId: Schema.NullOr(Schema.String),
@@ -95,6 +109,8 @@ const Preferences = Schema.Struct({
   hostPressureDismissals: Schema.Array(HostPressureDismissal),
   /** Per-environment watermark of T3 Connect devices already noticed on this phone. */
   connectDevicesSeenThrough: Schema.Record(Schema.String, Schema.Number),
+  /** apps/mobile's preferred microphone priority list. */
+  microphones: Schema.Array(MicrophoneEntrySchema),
 });
 export type Preferences = typeof Preferences.Type;
 
@@ -121,6 +137,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   workflowQuestionKind: null,
   hostPressureDismissals: [],
   connectDevicesSeenThrough: {},
+  microphones: [],
 };
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
@@ -219,6 +236,9 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.connectDevicesSeenThrough,
       DEFAULT_PREFERENCES.connectDevicesSeenThrough,
     ),
+    microphones: Array.isArray(record.microphones)
+      ? record.microphones.filter(Schema.is(MicrophoneEntrySchema))
+      : DEFAULT_PREFERENCES.microphones,
   };
 }
 

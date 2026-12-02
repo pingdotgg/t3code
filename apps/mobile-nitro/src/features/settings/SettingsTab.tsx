@@ -28,7 +28,7 @@ import { ScheduledTaskScreen, ScheduledTasksScreen } from "./ScheduledTasksScree
 import { SERVER_SETTINGS_TITLES, ServerSettingsScreen } from "./ServerSettingsScreen.tsx";
 import { SettingsScreen } from "./SettingsScreen.tsx";
 import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControlScreens.tsx";
-import { VoiceModelsScreen, VoiceScreen } from "./VoiceScreens.tsx";
+import { CloudVoiceScreen, VoiceModelsScreen, VoiceScreen } from "./VoiceScreens.tsx";
 
 const SettingsStack = createSheetStackNavigator<SettingsRoutes & AddProjectRoutes>();
 
@@ -95,6 +95,11 @@ export function SettingsTab() {
         name="VoiceModels"
         component={VoiceModelsScreen}
         options={{ title: m(msg("Transcription models")) }}
+      />
+      <SettingsStack.Screen
+        name="CloudVoice"
+        component={CloudVoiceScreen}
+        options={{ title: m(msg("Cloud providers")) }}
       />
       <SettingsStack.Screen
         name="Providers"

@@ -4,11 +4,31 @@ import { parseAppLink } from "./appLinks.ts";
 import { notificationLinkFromBody } from "./notificationLinks.ts";
 
 describe("parseAppLink", () => {
-  it("maps apps/mobile's paths onto the trial's screens", () => {
+  it("maps apps/mobile paths across t3nitro, t3code, and https://app.t3.codes", () => {
     expect(parseAppLink("t3nitro://threads/env%201/thread-1")).toEqual({
       kind: "thread",
       environmentId: "env 1",
       threadId: "thread-1",
+    });
+    expect(parseAppLink("t3code://threads/env-1/thread-2")).toEqual({
+      kind: "thread",
+      environmentId: "env-1",
+      threadId: "thread-2",
+    });
+    expect(parseAppLink("t3code-dev://threads/env-1/thread-2")).toEqual({
+      kind: "thread",
+      environmentId: "env-1",
+      threadId: "thread-2",
+    });
+    expect(parseAppLink("t3code-preview://threads/env-1/thread-2")).toEqual({
+      kind: "thread",
+      environmentId: "env-1",
+      threadId: "thread-2",
+    });
+    expect(parseAppLink("https://app.t3.codes/threads/env-1/thread-2")).toEqual({
+      kind: "thread",
+      environmentId: "env-1",
+      threadId: "thread-2",
     });
     expect(
       parseAppLink("t3nitro-dev://pull-requests/env/proj/acme%2Fapp/42?host=github.com"),
@@ -37,6 +57,102 @@ describe("parseAppLink", () => {
     });
   });
 
+  it("parses workflow runs and all thread sub-routes", () => {
+    expect(parseAppLink("https://app.t3.codes/workflows/env-1/run-9")).toEqual({
+      kind: "workflow-run",
+      environmentId: "env-1",
+      runId: "run-9",
+    });
+    expect(parseAppLink("t3nitro://threads/env-1/thread-1/files")).toEqual({
+      kind: "thread-files",
+      environmentId: "env-1",
+      threadId: "thread-1",
+    });
+    expect(parseAppLink("t3code://threads/env-1/thread-1/files/src/app%20main.ts")).toEqual({
+      kind: "thread-file",
+      environmentId: "env-1",
+      threadId: "thread-1",
+      path: "src/app main.ts",
+    });
+    expect(parseAppLink("https://app.t3.codes/threads/env-1/thread-1/browser?tabId=tab-2")).toEqual(
+      {
+        kind: "thread-browser",
+        environmentId: "env-1",
+        threadId: "thread-1",
+        tabId: "tab-2",
+      },
+    );
+    expect(parseAppLink("t3nitro://threads/env-1/thread-1/git")).toEqual({
+      kind: "thread-git",
+      environmentId: "env-1",
+      threadId: "thread-1",
+    });
+    expect(parseAppLink("t3nitro://threads/env-1/thread-1/git/commit")).toEqual({
+      kind: "thread-git-commit",
+      environmentId: "env-1",
+      threadId: "thread-1",
+    });
+    expect(parseAppLink("t3nitro://threads/env-1/thread-1/git/branches")).toEqual({
+      kind: "thread-git-branches",
+      environmentId: "env-1",
+      threadId: "thread-1",
+    });
+    expect(
+      parseAppLink(
+        "t3code://threads/env-1/thread-1/apps/item-7?conversationThreadId=child-1&revision=r2&title=Linear",
+      ),
+    ).toEqual({
+      kind: "thread-mcp-app",
+      environmentId: "env-1",
+      threadId: "thread-1",
+      itemId: "item-7",
+      conversationThreadId: "child-1",
+      revision: "r2",
+      title: "Linear",
+    });
+    expect(parseAppLink("t3code://threads/env-1/thread-1/devices")).toEqual({
+      kind: "thread-device",
+      environmentId: "env-1",
+      threadId: "thread-1",
+    });
+  });
+
+  it("parses settings routes including diagnostics, scheduled-tasks/new, and direct language", () => {
+    expect(parseAppLink("t3nitro://settings/language")).toEqual({
+      kind: "settings",
+      screen: { name: "Language" },
+    });
+    expect(parseAppLink("https://app.t3.codes/settings/diagnostics")).toEqual({
+      kind: "settings",
+      screen: { name: "Diagnostics" },
+    });
+    expect(parseAppLink("t3code://settings/scheduled-tasks/new")).toEqual({
+      kind: "settings",
+      screen: { name: "ScheduledTaskNew" },
+    });
+    expect(parseAppLink("t3code://settings/scheduled-tasks/new?environmentId=env-2")).toEqual({
+      kind: "settings",
+      screen: { name: "ScheduledTaskNew", environmentId: "env-2" },
+    });
+  });
+
+  it("extracts prompt-prefill query params for /new and /threads/:env/:id", () => {
+    expect(
+      parseAppLink(
+        "https://app.t3.codes/new?prompt=Fix+the+bug&repo=pingdotgg/t3code&provider=codex&model=gpt-5",
+      ),
+    ).toEqual({
+      kind: "new-chat",
+      promptSearch: "prompt=Fix+the+bug&repo=pingdotgg%2Ft3code&provider=codex&model=gpt-5",
+    });
+    expect(parseAppLink("t3code://threads/env-1/thread-1?prompt=Follow+up")).toEqual({
+      kind: "thread",
+      environmentId: "env-1",
+      threadId: "thread-1",
+      promptSearch: "prompt=Follow+up",
+    });
+  });
+
   it("fills Add Environment from a pairing link without connecting", () => {
     const pairingUrl = "https://box.example/#token=abc";
     expect(
@@ -46,9 +162,11 @@ describe("parseAppLink", () => {
     ).toEqual({ kind: "settings", screen: { name: "AddEnvironment", pairingUrl } });
   });
 
-  it("ignores the production app's scheme and paths without a screen", () => {
-    expect(parseAppLink("t3code://threads/env/thread")).toBeNull();
+  it("ignores unknown hosts, launcher URLs, and invalid paths", () => {
+    expect(parseAppLink("https://example.com/threads/env/thread")).toBeNull();
+    expect(parseAppLink("t3code://expo-development-client/?url=http://localhost:8081")).toBeNull();
     expect(parseAppLink("t3nitro://unknown/env/run")).toBeNull();
+    expect(parseAppLink("t3nitro://workflows/env")).toBeNull();
     expect(parseAppLink("t3nitro://pull-requests/env/proj/repo/abc")).toBeNull();
   });
 });

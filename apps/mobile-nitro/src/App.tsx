@@ -15,6 +15,8 @@ import { androidSymbolIcons } from "./ui/icons/androidSymbols.ts";
 import { ConnectDeviceApprovalCoordinator } from "./features/connection/ConnectDeviceApprovalCoordinator.tsx";
 import { HomeScreen } from "./features/home/HomeScreen.tsx";
 import { ThreadArrangementSheet } from "./features/home/ThreadArrangementSheet.tsx";
+import { HardwareKeyboardCommandProvider } from "./features/keyboard/HardwareKeyboardCommandProvider.tsx";
+import { GlobalVoiceInputControl } from "./features/voice/GlobalVoiceInputControl.tsx";
 import { IssueEditScreen } from "./features/issues/IssueEditScreen.tsx";
 import { IssueFilterSearchScreen } from "./features/issues/IssueFilterSearchScreen.tsx";
 import { IssueAssigneesScreen, IssueLabelsScreen } from "./features/issues/IssuePickerScreens.tsx";
@@ -450,6 +452,8 @@ export function App() {
           <RootStack.Screen name="Tabs" component={TabsScreen} options={{ headerShown: false }} />
         </RootStack.Navigator>
       </NavigationContainer>
+      <GlobalVoiceInputControl />
+      <HardwareKeyboardCommandProvider />
     </RegistryContext.Provider>
   );
 }

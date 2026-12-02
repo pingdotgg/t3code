@@ -775,7 +775,11 @@ export function AddProjectDestinationScreen() {
       setError(mNow(NOT_ARRIVED_MESSAGE));
       return;
     }
-    openNewChatOnProject(navigation, { environmentId: environment.environmentId, projectId });
+    openNewChatOnProject(navigation, {
+      environmentId: environment.environmentId,
+      projectId,
+      ...(params.prompt ? { prompt: params.prompt } : {}),
+    });
   };
 
   return (

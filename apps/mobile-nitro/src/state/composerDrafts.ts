@@ -109,6 +109,11 @@ export function readComposerDraft(key: string): ComposerDraft {
   return appAtomRegistry.get(state).drafts[key] ?? EMPTY_DRAFT;
 }
 
+/** Resolves once the saved drafts file has been read into memory. */
+export function waitForComposerDraftsLoaded(): Promise<void> {
+  return load();
+}
+
 /** Whether the saved drafts have been read, so a composer that mounted earlier can take its own. */
 export function useComposerDraftsReady(): boolean {
   void load();

@@ -245,4 +245,32 @@ export declare class T3UIKit extends HybridObject {
 
   /** Resolves once no native List is dragging or decelerating and the main run loop is idle. */
   waitForScrollIdle(): Promise<void>;
+
+  /**
+   * Configures global hardware keyboard shortcuts (`commandPalette`, `newTask`, `focusSearch`,
+   * `back`, `files`, `terminal`, `review`, `copyThreadReference`, `toggleSidebar`, `cycleHost`,
+   * `paletteNext`, `palettePrevious`, `paletteDismiss`, `thread.jump.1`..`thread.jump.9`).
+   */
+  setHardwareKeyboardCommands(
+    enabledCommands: string[],
+    onCommand: ((command: string) => void) | undefined,
+  ): void;
+
+  /**
+   * Shows or updates the floating edge-docked dictation pill above navigation bars and sheets
+   * while recording/transcribing continues away from its composer.
+   */
+  showVoicePill(
+    phase: string,
+    label: string,
+    statusLabel: string,
+    elapsedText: string,
+    retryable: boolean,
+    onCancel: () => void,
+    onStop: () => void,
+    onRetry: () => void,
+  ): void;
+
+  /** Removes the floating dictation pill, if shown. */
+  hideVoicePill(): void;
 }

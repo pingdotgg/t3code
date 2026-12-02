@@ -44,6 +44,8 @@ export type AddProjectRoutes = {
       readonly threadId: ThreadId;
       readonly turnItemId?: TurnItemId;
     };
+    /** Prompt from a prompt-prefill link, carried into the new chat once the clone starts. */
+    readonly prompt?: string;
   };
   AddProjectLocal: { readonly environmentId: EnvironmentId };
   AddProjectNew: { readonly environmentId?: EnvironmentId } | undefined;
@@ -305,6 +307,7 @@ export type SettingsRoutes = {
   Keyboard: undefined;
   Voice: undefined;
   VoiceModels: { readonly environmentId: EnvironmentId };
+  CloudVoice: { readonly environmentId: EnvironmentId };
   Providers: undefined;
   ServerSettings: { readonly page: ServerSettingsPage };
   SourceControlProvider: {
