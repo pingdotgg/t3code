@@ -1645,7 +1645,6 @@ export const make = Effect.gen(function* () {
           headRef: `refs/pull/${input.number}/head`,
           required: asksRequired(input.host),
           requestedReviewers,
-          mergeQueue: input.host.toLowerCase() === "github.com",
         })
         .pipe(toleratingMissingPullRef(decodePullRequestCore));
     return SourceControlRateLimit.Interactive.pipe(
@@ -1948,10 +1947,7 @@ export const make = Effect.gen(function* () {
     (input) => {
       const lookup = pullRequestLookup(input);
       if (lookup === null) return Effect.succeed(null);
-      return GraphQLResolver.request(
-        { ...lookup, mergeQueue: input.host.toLowerCase() === "github.com" },
-        watchFingerprintResolver,
-      ).pipe(
+      return GraphQLResolver.request(lookup, watchFingerprintResolver).pipe(
         Effect.map((result) => {
           const pullRequest = result.repository?.pullRequest;
           return pullRequest == null ? null : toPullRequestWatchFingerprint(pullRequest);

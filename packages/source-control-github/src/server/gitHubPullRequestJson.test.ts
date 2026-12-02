@@ -414,6 +414,7 @@ describe("pull request detail decoding", () => {
             headRef: null,
             author: null,
             autoMergeRequest: null,
+            mergeQueueRemovals: { nodes: [] },
             viewerCanUpdate: true,
             viewerDidAuthor: false,
             viewerCanUpdateBranch: false,
@@ -589,7 +590,7 @@ describe("pull request detail decoding", () => {
     expect(detailOf([], { autoMergeRequest: null }).autoMergeEnabled).toBe(false);
   });
 
-  it("reads the newest merge queue removal, and none where the queue was not asked about", () => {
+  it("reads the newest merge queue removal, and none without one", () => {
     const removal = {
       __typename: "RemovedFromMergeQueueEvent",
       id: "RMQE_1",
@@ -602,7 +603,6 @@ describe("pull request detail decoding", () => {
       reason: "Required status checks failed",
     });
     expect(detailOf([], { mergeQueueRemovals: { nodes: [] } }).mergeQueueRemoval).toBeUndefined();
-    expect(detailOf([]).mergeQueueRemoval).toBeUndefined();
   });
 
   it("shows a re-running check once, as the run that is happening now", () => {
