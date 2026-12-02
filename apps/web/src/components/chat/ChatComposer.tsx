@@ -298,6 +298,7 @@ import {
   resolveProviderSlashCommandsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { releaseThreadUndoShortcut } from "../../hooks/showThreadUndoNotice";
 import { Kbd } from "../ui/kbd";
 import { useSoftwareKeyboardOpen } from "../../hooks/useSoftwareKeyboardOpen";
 import { useStableCallback } from "../../hooks/useStableCallback";
@@ -1598,13 +1599,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const stored = getComposerDraft(attachmentDraftTarget)?.images.find(
       (image) => image.id === imageId,
     );
-    if (stored && previous && attachmentTargetKeyRef.current === attachmentTargetKey) {
+    if (
+      stored &&
+      previous &&
+      attachmentTargetKeyRef.current === attachmentTargetKey &&
       composerEditorRef.current?.recordImageHistory({
         kind: "replace",
         targetKey: attachmentTargetKey,
         previous: toRetainedComposerImage(previous, previousIndex),
         next: toRetainedComposerImage(stored, previousIndex),
-      });
+      })
+    ) {
+      releaseThreadUndoShortcut();
     }
     return stored ? { src: stored.previewUrl, file: stored.file } : null;
   };

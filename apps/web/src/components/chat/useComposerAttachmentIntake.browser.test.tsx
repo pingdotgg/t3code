@@ -497,4 +497,8 @@ it("releases thread.undo on intake and records snapshotted draft indices for emp
       expect.objectContaining({ id: storedImages[2]!.id, index: 2 }),
     ],
   });
+
+  vi.mocked(releaseThreadUndoShortcut).mockClear();
+  intake.removeComposerImage("existing");
+  expect(releaseThreadUndoShortcut).toHaveBeenCalledOnce();
 });

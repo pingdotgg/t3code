@@ -450,11 +450,15 @@ export function useComposerAttachmentIntake(input: {
       return;
     }
     const image = composerImagesRef.current.find((candidate) => candidate.id === imageId);
+    const removeWithHistory = () => {
+      removeComposerImageFromDraft(imageId, { recordHistory: true });
+      releaseThreadUndoShortcut();
+    };
     const referenced = collectInlineContextIds(promptRef.current).includes(
       image ? imageContextReference(image).contextId : "",
     );
     if (!referenced) {
-      removeComposerImageFromDraft(imageId, { recordHistory: true });
+      removeWithHistory();
       return;
     }
     const confirmation = requestConfirmDialog(
@@ -471,11 +475,11 @@ It is referenced in your text; removing it also removes every reference.`,
       { variant: "destructive" },
     );
     if (!confirmation) {
-      removeComposerImageFromDraft(imageId, { recordHistory: true });
+      removeWithHistory();
       return;
     }
     void confirmation.then((confirmed) => {
-      if (confirmed) removeComposerImageFromDraft(imageId, { recordHistory: true });
+      if (confirmed) removeWithHistory();
     });
   };
 
