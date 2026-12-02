@@ -1401,10 +1401,15 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
     markdown: string;
     selectors: ReturnType<typeof collectMobileAssistantTextSelectors>;
   } | null>(null);
-  if (quoteSelection !== null && quoteSelection.markdown !== liveMarkdown) setQuoteSelection(null);
-  const quoteChoices = quoteSelection?.selectors ?? [];
   // iOS can't present the comment sheet Cite opens while this picker is still closing.
-  const [chosenQuote, setChosenQuote] = useState<(typeof quoteChoices)[number] | null>(null);
+  const [chosenQuote, setChosenQuote] = useState<
+    ReturnType<typeof collectMobileAssistantTextSelectors>[number] | null
+  >(null);
+  if (quoteSelection !== null && quoteSelection.markdown !== liveMarkdown) {
+    setQuoteSelection(null);
+    setChosenQuote(null);
+  }
+  const quoteChoices = quoteSelection?.selectors ?? [];
   const cite = ({ selector }: (typeof quoteChoices)[number]) => {
     if (!props.citationSource || !props.onCiteAssistantText) return;
     setQuoteSelection(null);
@@ -1528,11 +1533,15 @@ function AssistantMarkdownBlocks(props: {
       definitions: props.definitions ?? (whole ? [] : markdownReferenceDefinitions(props.markdown)),
     };
   }, [m, props.markdown, props.definitions]);
+  // A fold keeps its open state through a quote's highlight, whose marks shift source offsets.
+  const foldKeys = new Map<string, number>();
   return blocks.map((block, blockIndex) => {
     if (block.kind === "details") {
+      const seen = foldKeys.get(block.summary) ?? 0;
+      foldKeys.set(block.summary, seen + 1);
       return (
         <MarkdownDetailsFold
-          key={`details:${block.sourceOffset}`}
+          key={`details:${block.summary}:${seen}`}
           summary={block.summary}
           initiallyOpen={block.open}
         >
