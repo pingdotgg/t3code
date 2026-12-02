@@ -435,6 +435,15 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
       scoreThreadSearch(lastWord, { title: "Open Cafe\u0301 today", activityAt: null }, 0),
     ).toMatchObject({ ranges: [{ start: 0, end: 10 }] });
     expect(
+      scoreThreadSearch(lastWord, { title: "Open Cafe\u1ab0teria", activityAt: null }, 0),
+    ).toBeNull();
+    expect(
+      scoreThreadSearch(lastWord, { title: "Open CaféTools", activityAt: null }, 0),
+    ).toMatchObject({ ranges: [{ start: 0, end: 9 }] });
+    expect(
+      scoreThreadSearch(lastWord, { title: "Open Cafe\u0301Tools", activityAt: null }, 0),
+    ).toMatchObject({ ranges: [{ start: 0, end: 10 }] });
+    expect(
       scoreThreadSearch(
         foldSearchQuery('"кафе install"'),
         { title: "кафе\u0301 install", activityAt: null },
