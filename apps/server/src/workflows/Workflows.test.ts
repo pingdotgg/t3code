@@ -977,6 +977,7 @@ const asTheServerReads = <A>(answer: () => A) =>
 const fakeForge = () => {
   const open: Array<Issue> = [];
   const openPullRequests: Array<PullRequest> = [];
+  const pullRequestPages = { read: 0, complete: true };
   const asked: Array<Parameters<WorkflowForge["Service"]["issues"]["list"]>[0]> = [];
   const comments: Array<string> = [];
   const pullRequest = {
@@ -988,6 +989,7 @@ const fakeForge = () => {
   return {
     open,
     openPullRequests,
+    pullRequestPages,
     asked,
     comments,
     pullRequest,
@@ -998,6 +1000,7 @@ const fakeForge = () => {
         // As the hosts list them: most recently updated first, a page at a time.
         listPage: (query) =>
           asTheServerReads(() => {
+            pullRequestPages.read++;
             const from = Number(query.cursors?.["me/app"] ?? 0);
             const to = from + (query.limit ?? 30);
             const sorted = openPullRequests.toSorted(
@@ -1006,6 +1009,7 @@ const fakeForge = () => {
             return {
               entries: sorted.slice(from, to),
               cursors: to < sorted.length ? { "me/app": String(to) } : undefined,
+              complete: pullRequestPages.complete,
             };
           }),
         // Only what a wait looks at; the rest of a pull request is the host's business.
@@ -2509,19 +2513,20 @@ it.effect("an issue opened after the workflow loaded starts one run, which can c
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+const reviewOpened = workflow(
+  "review",
+  {
+    version: 1,
+    payload: PullRequest,
+    returns: Schema.Number,
+    triggers: [pullRequests.opened({ project: PROJECT })],
+  },
+  (pullRequest) => Effect.succeed(pullRequest.number),
+);
+
 it.effect("a pull request opened behind hundreds of recently updated ones still starts a run", () =>
   Effect.gen(function* () {
     const { boot, forge } = yield* harness();
-    const review = workflow(
-      "review",
-      {
-        version: 1,
-        payload: PullRequest,
-        returns: Schema.Number,
-        triggers: [pullRequests.opened({ project: PROJECT })],
-      },
-      (pullRequest) => Effect.succeed(pullRequest.number),
-    );
     yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
@@ -2546,7 +2551,78 @@ it.effect("a pull request opened behind hundreds of recently updated ones still 
         );
         assert.deepStrictEqual(results.toSorted(), [1000, 2000]);
       }),
-      [review],
+      [reviewOpened],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("pull request looks stop rereading old updates, and still find one listed late", () =>
+  Effect.gen(function* () {
+    const { boot, forge } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* workflows.sweep;
+        for (let number = 1; number <= 250; number++) {
+          forge.openPullRequests.push(
+            pullRequestAt(
+              number,
+              "1969-12-01T00:00:00.000Z",
+              DateTime.formatIso(DateTime.makeUnsafe(60_000 + number * 100)),
+            ),
+          );
+        }
+        // The engine's own sweep looks as the minute passes; the sweep here waits for it.
+        const pagesRead = Effect.gen(function* () {
+          const before = forge.pullRequestPages.read;
+          yield* TestClock.adjust("1 minute");
+          yield* workflows.sweep;
+          return forge.pullRequestPages.read - before;
+        });
+        assert.deepStrictEqual([yield* pagesRead, yield* pagesRead, yield* pagesRead], [3, 3, 1]);
+        // Opened since the mark, and only now in the listing, behind every old one.
+        forge.openPullRequests.push(
+          pullRequestAt(1000, "1970-01-01T00:00:10.000Z", "1970-01-01T00:00:10.000Z"),
+        );
+        assert.strictEqual(yield* pagesRead, 1);
+        assert.deepStrictEqual(yield* workflows.list(), []);
+        // Five minutes after the first look, one reads back to the mark.
+        assert.strictEqual(yield* pagesRead, 3);
+        const [run] = yield* workflows.list();
+        const done = yield* workflows.waitFor(run!.runId, status("completed"));
+        assert.strictEqual(done.result, 1000);
+        assert.strictEqual(yield* pagesRead, 1);
+      }),
+      [reviewOpened],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a pull request missing from a partial listing still starts a run when it is read", () =>
+  Effect.gen(function* () {
+    const { boot, forge } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        yield* workflows.sweep;
+        forge.pullRequestPages.complete = false;
+        forge.openPullRequests.push(
+          pullRequestAt(2000, "1970-01-01T00:00:45.000Z", "1970-01-01T00:00:45.000Z"),
+        );
+        yield* TestClock.adjust("1 minute");
+        yield* workflows.sweep;
+        forge.pullRequestPages.complete = true;
+        forge.openPullRequests.push(
+          pullRequestAt(1000, "1970-01-01T00:00:30.000Z", "1970-01-01T00:00:30.000Z"),
+        );
+        yield* TestClock.adjust("1 minute");
+        yield* workflows.sweep;
+        const results = yield* Effect.forEach(yield* workflows.list(), (run) =>
+          Effect.map(workflows.waitFor(run.runId, status("completed")), (done) => done.result),
+        );
+        assert.deepStrictEqual(results.toSorted(), [1000, 2000]);
+      }),
+      [reviewOpened],
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

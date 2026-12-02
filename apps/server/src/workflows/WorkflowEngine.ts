@@ -86,6 +86,8 @@ const STOP_TIMEOUT = Duration.seconds(30);
 const STOP_CONCURRENCY = 4;
 const LOOK_EVERY = Duration.minutes(1);
 const LOOK_AT_MOST = 100;
+/** How often a pull request look reads all the way back to the trigger's mark. */
+const LOOK_BACK_EVERY = Duration.minutes(5);
 const DEFAULT_SIGNAL_TTL = Duration.days(7);
 const RESUME_LOOK_EVERY = Duration.millis(25);
 const RESUME_LOOKS = 80;
@@ -481,6 +483,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     sinceMillis: number,
   ) {
     const read: Array<PullRequest> = [];
+    let complete = true;
     let cursors: PullRequestListCursors | undefined;
     do {
       const page: PullRequestPage = yield* forge.pullRequests.listPage({
@@ -491,13 +494,24 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         cursors,
       });
       read.push(...page.entries);
+      complete &&= page.complete;
       const oldest = Math.min(
         ...page.entries.map((entry) => millisOf(entry.updatedAt) ?? Number.POSITIVE_INFINITY),
       );
       cursors = page.entries.length === 0 || oldest < sinceMillis ? undefined : page.cursors;
     } while (cursors !== undefined);
-    return read;
+    return { entries: read, complete };
   });
+  /**
+   * The mark only moves when one opens, so reading back to it each look rereads every old one
+   * updated since. Most looks stop at the newest update seen two looks ago instead, which gives a
+   * host one look to list a row late; every `LOOK_BACK_EVERY` one reads back to the mark for rows
+   * listed later still. Kept in the host's time and in memory: a restart reads back to the mark.
+   */
+  const pullRequestLooks = new Map<
+    string,
+    { readonly readSince: number; readonly newest: number; readonly lookedBackAt: number }
+  >();
 
   /**
    * Start a run for each issue or pull request opened since the trigger last looked. The first
@@ -519,21 +533,36 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         if (last !== undefined && at - last < Duration.toMillis(LOOK_EVERY)) continue;
         lookedAt.set(id, at);
         const sinceMillis = millisOf(since) ?? at;
+        const looked = pullRequestLooks.get(id);
+        const lookBack =
+          looked === undefined || at - looked.lookedBackAt >= Duration.toMillis(LOOK_BACK_EVERY);
         const found =
           trigger.kind === "issues"
-            ? forge.issues.list({
-                project: trigger.project,
-                // Closed ones too: an item can open and close between two looks.
-                state: "all",
-                sort: "created",
-                limit: LOOK_AT_MOST,
-                labels: trigger.labels,
-                query: trigger.query,
-              })
-            : pullRequestsUpdatedSince(trigger, sinceMillis);
+            ? Effect.map(
+                forge.issues.list({
+                  project: trigger.project,
+                  // Closed ones too: an item can open and close between two looks.
+                  state: "all",
+                  sort: "created",
+                  limit: LOOK_AT_MOST,
+                  labels: trigger.labels,
+                  query: trigger.query,
+                }),
+                (entries) => ({ entries, complete: true }),
+              )
+            : pullRequestsUpdatedSince(
+                trigger,
+                lookBack ? sinceMillis : Math.max(sinceMillis, looked.readSince),
+              );
         yield* found.pipe(
           Effect.flatMap(
-            Effect.fnUntraced(function* (entries: ReadonlyArray<Issue | PullRequest>) {
+            Effect.fnUntraced(function* ({
+              entries,
+              complete,
+            }: {
+              readonly entries: ReadonlyArray<Issue | PullRequest>;
+              readonly complete: boolean;
+            }) {
               // From the mark on, not after it: two items can share a moment. As times, since a
               // host writes them in its own format and the mark is ours.
               const fresh = entries
@@ -582,7 +611,21 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                     }),
                   );
                 }
-                yield* store.triggerSet(id, DateTime.formatIso(DateTime.makeUnsafe(created)));
+                // A look that is missing rows may be missing an earlier opening: the mark stays.
+                if (complete) {
+                  yield* store.triggerSet(id, DateTime.formatIso(DateTime.makeUnsafe(created)));
+                }
+              }
+              if (trigger.kind === "pullRequests" && complete) {
+                const before = looked?.newest ?? sinceMillis;
+                pullRequestLooks.set(id, {
+                  readSince: before,
+                  newest: Math.max(
+                    before,
+                    ...entries.flatMap((entry) => millisOf(entry.updatedAt) ?? []),
+                  ),
+                  lookedBackAt: lookBack ? at : looked.lookedBackAt,
+                });
               }
             }),
           ),
