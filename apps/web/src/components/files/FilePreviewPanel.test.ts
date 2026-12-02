@@ -1,3 +1,9 @@
+import {
+  createWindowFromScrollPosition,
+  DEFAULT_VIRTUAL_FILE_METRICS,
+  VirtualizedFile,
+  Virtualizer,
+} from "@pierre/diffs";
 import JSZip from "jszip";
 import { openRtf, openNotebook, openDocument } from "./extendedDocumentPreview";
 import { openEpub } from "./epubPreview";
@@ -2087,5 +2093,36 @@ Third}`;
       .file("one.xhtml", `<html><head>${head}</head><body>${body}</body></html>`);
     const book = await openEpub(archive);
     expect((await book.page(0)).title).toBe(title);
+  });
+});
+
+describe("file preview virtualizer range", () => {
+  it("preserves the leading spacer when wrapped rows near EOF move the layout checkpoint past the render start", () => {
+    const file = { name: "wrapped-eof.txt", contents: Array(10_032).fill("text").join("\n") };
+    const virtualizer = new Virtualizer({ overscrollSize: 160 });
+    const virtualizedFile = new VirtualizedFile(
+      { overflow: "wrap", disableFileHeader: true },
+      virtualizer,
+      {
+        ...DEFAULT_VIRTUAL_FILE_METRICS,
+        hunkLineCount: 16,
+        lineHeight: 20,
+      },
+    );
+    // Seed measured rows directly so the regression uses exact heights independent of font layout.
+    for (let index = 10_000; index < 10_032; index++) {
+      virtualizedFile["cache"].heights.set(index, 100);
+    }
+    virtualizedFile["computeApproximateSize"](true, file);
+    const window = createWindowFromScrollPosition({
+      scrollTop: 202_740,
+      height: 400,
+      scrollHeight: virtualizedFile.getVirtualizedHeight(),
+      overscrollSize: virtualizer.config.overscrollSize,
+    });
+    const range = virtualizedFile["computeRenderRangeFromWindow"](file, 0, window);
+
+    expect(range.startingLine).toBe(9_984);
+    expect(range.bufferBefore).toBeGreaterThanOrEqual(199_680);
   });
 });

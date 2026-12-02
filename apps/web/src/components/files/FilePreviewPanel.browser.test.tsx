@@ -434,6 +434,51 @@ describe("source file focus", () => {
 });
 
 describe("source file scroll", () => {
+  it("keeps a small render window while scrolling and revealing lines in a wrapped editor", async () => {
+    using _settings = setup();
+    using _style = withAppCss();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const relativePath = "large-wrapped.ts";
+    const contents = Array.from(
+      { length: 5_000 },
+      (_, i) => `const line${i + 1} = "${"wrapped text ".repeat(6 + (i % 5))}";\n`,
+    ).join("");
+    state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
+    const panel = (reveal: { line: number; requestId: number } | null) => (
+      <div style={{ height: 400, width: 500, display: "flex", flexDirection: "column" }}>
+        {filePreview(relativePath, null, reveal)}
+      </div>
+    );
+    const scroller = () => document.querySelector<HTMLElement>(".file-preview-virtualizer")!;
+    const shadow = () => scroller()?.querySelector("diffs-container")?.shadowRoot;
+    const row = (line: number) => shadow()?.querySelector(`[data-line="${line}"]`) ?? null;
+
+    await using screen = await render(panel(null));
+    await vi.waitFor(() => {
+      expect(row(1)).toBeInTheDocument();
+      expect(shadow()?.querySelectorAll("[data-line]").length).toBeLessThan(80);
+    });
+
+    scroller().scrollTop = 4_000;
+    await vi.waitFor(() => {
+      expect(row(1)).toBeNull();
+      const mountedRows = shadow()?.querySelectorAll("[data-line]");
+      expect(Number(mountedRows?.[0]?.getAttribute("data-line"))).toBeGreaterThan(1);
+      expect(mountedRows?.length).toBeLessThan(80);
+    });
+    await screen.rerender(panel({ line: 800, requestId: 1 }));
+    const center = (element: Element) => {
+      const { top, bottom } = element.getBoundingClientRect();
+      return (top + bottom) / 2;
+    };
+    await vi.waitFor(() => {
+      const revealed = row(800);
+      expect(revealed).toBeInTheDocument();
+      expect(Math.abs(center(revealed!) - center(scroller()))).toBeLessThan(2);
+      expect(shadow()?.querySelectorAll("[data-line]").length).toBeLessThan(80);
+    });
+  });
+
   it("returns a file tab to where it was scrolled after another file was shown", async () => {
     using _settings = setup();
     const style = document.createElement("style");
@@ -650,27 +695,27 @@ describe("source file scroll", () => {
   it.each([
     {
       label: "keeps a downward drag whose anchor stays mounted across a window shift",
-      startLine: 65,
-      initialScrollLine: 65,
+      startLine: 24,
+      initialScrollLine: 24,
       direction: "down" as const,
-      targetFirstMounted: 101,
-      expectedIncludedLine: 121,
+      anchorStaysMounted: true,
+      expectedIncludedLine: 40,
     },
     {
       label: "keeps a downward drag whose anchor unmounts on a window shift",
       startLine: 5,
       initialScrollLine: null,
       direction: "down" as const,
-      targetFirstMounted: 101,
-      expectedIncludedLine: 121,
+      anchorStaysMounted: false,
+      expectedIncludedLine: 53,
     },
     {
       label: "keeps an upward drag whose anchor unmounts on a window shift",
       startLine: 385,
       initialScrollLine: 385,
       direction: "up" as const,
-      targetFirstMounted: 201,
-      expectedIncludedLine: 290,
+      anchorStaysMounted: false,
+      expectedIncludedLine: 335,
     },
   ])(
     "$label",
@@ -679,7 +724,7 @@ describe("source file scroll", () => {
       startLine,
       initialScrollLine,
       direction,
-      targetFirstMounted,
+      anchorStaysMounted,
       expectedIncludedLine,
     }) => {
       using _settings = setup();
@@ -700,7 +745,15 @@ describe("source file scroll", () => {
       };
 
       await using screen = await render(
-        <div style={{ width: 560, height: 400, display: "flex", flexDirection: "column" }}>
+        <div
+          style={{
+            width: "min(560px, 100%)",
+            height: 400,
+            marginTop: 72,
+            display: "flex",
+            flexDirection: "column",
+          }}
+        >
           {/* Each case gets its own thread so it does not resume the previous case's scroll. */}
           {filePreview("notes.md", null, null, { environmentId, threadId: ThreadId.make(label) })}
         </div>,
@@ -708,6 +761,7 @@ describe("source file scroll", () => {
 
       const shadowRoot = () => screen.container.querySelector("diffs-container")?.shadowRoot;
       const rows = () => shadowRoot()?.querySelectorAll<HTMLElement>("[data-line]") ?? [];
+      const row = (line: number) => shadowRoot()?.querySelector(`[data-line="${line}"]`) ?? null;
       await vi.waitFor(() =>
         expect(
           shadowRoot()?.querySelector('[data-content][contenteditable="true"]'),
@@ -719,24 +773,17 @@ describe("source file scroll", () => {
         if (direction === "up") {
           await vi.waitFor(() => expect(scroller.scrollHeight).toBeGreaterThan(5000));
           scroller.scrollTop = scroller.scrollHeight;
-          await vi.waitFor(() =>
-            expect(
-              [...rows()].some((row) => row.getAttribute("data-line") === String(startLine)),
-            ).toBe(true),
-          );
+          await vi.waitFor(() => expect(row(startLine)).toBeInTheDocument());
         }
-        const target = [...rows()].find(
-          (row) => row.getAttribute("data-line") === String(initialScrollLine),
-        );
-        expect(target).toBeDefined();
+        const target = row(initialScrollLine);
+        expect(target).toBeInTheDocument();
         target!.scrollIntoView({ block: direction === "up" ? "end" : "start" });
         await vi.waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(0));
       }
 
-      const startRow = [...rows()].find(
-        (row) => row.getAttribute("data-line") === String(startLine),
-      );
-      expect(startRow).toBeDefined();
+      const startRow = row(startLine);
+      expect(startRow).toBeInTheDocument();
+      const firstMounted = rows()[0]?.getAttribute("data-line");
       const startRect = startRow!.getBoundingClientRect();
       const scrollerRect = scroller.getBoundingClientRect();
       const nearEdgeY = direction === "down" ? scrollerRect.bottom - 5 : scrollerRect.top + 5;
@@ -752,7 +799,7 @@ describe("source file scroll", () => {
           clickCount: 1,
         });
 
-      const startX = direction === "up" ? startRect.left + 140 : startRect.left + 2;
+      const startX = direction === "up" ? startRect.right - 20 : startRect.left + 2;
       // The editor records the drag anchor on the press's selectionchange; drag only after it.
       const anchored = new Promise((resolve) =>
         document.addEventListener("selectionchange", resolve, { once: true }),
@@ -760,13 +807,17 @@ describe("source file scroll", () => {
       await mouse("mousePressed", startX, startRect.top + 5);
       await anchored;
       await mouse("mouseMoved", startRect.left + 80, nearEdgeY);
+      const scrollTopBeforeEdgeDrag = scroller.scrollTop;
       await mouse("mouseMoved", startRect.left + 80, outsideEdgeY);
       await vi.waitFor(() => {
-        const firstMounted = Number(rows()[0]?.getAttribute("data-line"));
+        expect(rows()[0]?.getAttribute("data-line")).not.toBe(firstMounted);
+        expect(row(startLine) !== null).toBe(anchorStaysMounted);
+        const included = row(expectedIncludedLine)?.getBoundingClientRect();
         if (direction === "down") {
-          expect(firstMounted).toBeGreaterThanOrEqual(targetFirstMounted);
+          expect(included?.bottom).toBeLessThan(nearEdgeY);
         } else {
-          expect(firstMounted).toBeLessThanOrEqual(targetFirstMounted);
+          expect(scroller.scrollTop).toBeLessThan(scrollTopBeforeEdgeDrag);
+          expect(included?.top).toBeGreaterThan(nearEdgeY);
         }
       });
       await mouse("mouseReleased", startRect.left + 80, outsideEdgeY);

@@ -362,3 +362,57 @@ index d1fa4d5d79ba70b6cd990b0ac9df5206fe55b58d..8762624a075174f5d9f35224cf091596
      }
    },
    "publishConfig": {
+diff --git a/dist/components/VirtualizedFile.js b/dist/components/VirtualizedFile.js
+index 39d2805012f8f3abb5a07f41679551ca7fd5eb95..dc77dc41b21f96f47f9aaab988101094f31ecaac 100644
+--- a/dist/components/VirtualizedFile.js
++++ b/dist/components/VirtualizedFile.js
+@@ -616,7 +616,13 @@ var VirtualizedFile = class extends File {
+ 		}
+ 		const overflowHunks = totalHunks;
+ 		const hunkOffsets = [];
+-		const checkpoint = this.getLayoutCheckpointBeforeTop(Math.max(0, top - fileTop - totalLines * lineHeight * 2), hunkLineCount);
++		const maxStartHunk = Math.max(0, Math.ceil(lineCount / hunkLineCount) - totalHunks);
++		const maxStartLine = maxStartHunk * hunkLineCount;
++		let checkpoint = this.getLayoutCheckpointBeforeTop(Math.max(0, top - fileTop - totalLines * lineHeight * 2), hunkLineCount);
++		// EOF clamping can move the render start before the checkpoint.
++		if (checkpoint != null && checkpoint.lineIndex > maxStartLine) {
++			checkpoint = this.cache.checkpoints.findLast((candidate) => candidate.lineIndex <= maxStartLine && candidate.lineIndex % hunkLineCount === 0);
++		}
+ 		let absoluteLineTop = fileTop + (checkpoint?.top ?? codeRegionTop);
+ 		let currentLine = checkpoint?.lineIndex ?? 0;
+ 		let firstVisibleHunk;
+@@ -647,7 +653,6 @@ var VirtualizedFile = class extends File {
+ 				bufferAfter: fileHeight - headerRegion - paddingBottom
+ 			};
+ 		}
+-		const maxStartHunk = Math.max(0, Math.ceil(lineCount / hunkLineCount) - totalHunks);
+ 		const startHunk = Math.min(firstVisibleHunk, maxStartHunk);
+ 		const startingLine = startHunk * hunkLineCount;
+ 		const codeBufferBefore = hunkOffsets[startHunk] ?? 0;
+diff --git a/dist/components/VirtualizedFileDiff.js b/dist/components/VirtualizedFileDiff.js
+index 2a22f35cec93a35f71d2187999cc3f18e4502c4e..d45eab8ae798f0c1a92c4ee62e174fa0a8eeec56 100644
+--- a/dist/components/VirtualizedFileDiff.js
++++ b/dist/components/VirtualizedFileDiff.js
+@@ -1004,7 +1004,13 @@ var VirtualizedFileDiff = class extends FileDiff {
+ 		const totalHunks = totalLines / hunkLineCount;
+ 		const overflowHunks = totalHunks;
+ 		const hunkOffsets = [];
+-		const checkpoint = this.getLayoutCheckpointBeforeTop(Math.max(0, top - fileTop - totalLines * lineHeight * 2), hunkLineCount);
++		const maxStartHunk = Math.max(0, Math.ceil(lineCount / hunkLineCount) - totalHunks);
++		const maxStartLine = maxStartHunk * hunkLineCount;
++		let checkpoint = this.getLayoutCheckpointBeforeTop(Math.max(0, top - fileTop - totalLines * lineHeight * 2), hunkLineCount);
++		// EOF clamping can move the render start before the checkpoint.
++		if (checkpoint != null && checkpoint.renderedLineIndex > maxStartLine) {
++			checkpoint = this.cache.checkpoints.findLast((candidate) => candidate.renderedLineIndex <= maxStartLine && candidate.renderedLineIndex % hunkLineCount === 0);
++		}
+ 		let absoluteLineTop = fileTop + (checkpoint?.top ?? codeRegionTop);
+ 		let currentLine = checkpoint?.renderedLineIndex ?? 0;
+ 		let firstVisibleHunk;
+@@ -1064,7 +1070,6 @@ var VirtualizedFileDiff = class extends FileDiff {
+ 				bufferAfter: fileHeight - headerRegion - paddingBottom
+ 			};
+ 		}
+-		const maxStartHunk = Math.max(0, Math.ceil(lineCount / hunkLineCount) - totalHunks);
+ 		const startHunk = Math.min(firstVisibleHunk, maxStartHunk);
+ 		const startingLine = startHunk * hunkLineCount;
+ 		const codeBufferBefore = hunkOffsets[startHunk] ?? 0;
