@@ -272,7 +272,10 @@ export class ThreadWorktreeRestore extends Context.Service<
     /** A checkout this service recreated for the thread whose setup has not run yet. */
     readonly takeRecreated: (threadId: ThreadId) => Effect.Effect<RecreatedWorktree | undefined>;
     /** Hands back a checkout whose setup failed, so the next turn start runs it again. */
-    readonly keepRecreated: (threadId: ThreadId, worktree: RecreatedWorktree) => Effect.Effect<void>;
+    readonly keepRecreated: (
+      threadId: ThreadId,
+      worktree: RecreatedWorktree,
+    ) => Effect.Effect<void>;
   }
 >()("t3/workspace/restoreMissingWorktree/ThreadWorktreeRestore") {}
 
