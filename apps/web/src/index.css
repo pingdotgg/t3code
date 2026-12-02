@@ -2607,9 +2607,12 @@ code {
   margin: 0;
 }
 
-.composer-tiptap:focus,
-.composer-tiptap .ProseMirror:focus {
-  outline: none;
+/* Forced colors keeps the shared :focus-visible outline, the editor's only focus cue there. */
+@media (forced-colors: none) {
+  .composer-tiptap:focus,
+  .composer-tiptap .ProseMirror:focus {
+    outline: none;
+  }
 }
 
 .composer-tiptap :not(pre) > code {
