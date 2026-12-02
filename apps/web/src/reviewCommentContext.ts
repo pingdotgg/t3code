@@ -301,7 +301,8 @@ function findDiffReviewOccurrences(
 
 /**
  * The occurrence of `needle` whose neighbours best match the ones recorded with the comment, or
- * -1 when copies tie. A copy at `preferredIndex` with every recorded neighbour intact wins.
+ * -1 when copies tie. The copy at `preferredIndex` wins with every recorded neighbour intact, or
+ * when it ties.
  */
 function locateDiffReviewRows(
   formatted: ReadonlyArray<string>,
@@ -335,8 +336,9 @@ function locateDiffReviewRows(
       best = index;
       bestScore = score;
       tied = false;
-    } else if (score === bestScore) {
-      tied = true;
+    } else if (score === bestScore && best !== preferredIndex) {
+      tied = index !== preferredIndex;
+      if (!tied) best = index;
     }
   }
   return tied || bestScore < minimumScore ? -1 : best;

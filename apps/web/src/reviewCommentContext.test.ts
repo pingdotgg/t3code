@@ -227,6 +227,81 @@ describe("review comment context parsing", () => {
     });
   });
 
+  it("restores a diff comment on the lines it quotes after a refresh shifts them", () => {
+    const parse = (key: string, ...hunk: string[]) =>
+      parsePatchFiles(
+        ["diff --git a/notes.txt b/notes.txt", "--- a/notes.txt", "+++ b/notes.txt", ...hunk].join(
+          "\n",
+        ),
+        { cacheKeyPrefix: `restore-shifted-${key}` },
+      )[0]!.files[0]!;
+    const body = [" First line", "-Old text", "+Revised text", " Last line"];
+    const comment = (range: { start: number; end: number }, ...hunk: string[]) =>
+      buildDiffReviewComment({
+        id: "comment-shift",
+        sectionId: "turn:1",
+        sectionTitle: "Turn 1",
+        filePath: "notes.txt",
+        fileDiff: parse(`original-${hunk.length}`, ...hunk),
+        range: { ...range, side: "additions", endSide: "additions" },
+        text: "Keep this.",
+      })!;
+    const line = comment({ start: 2, end: 2 }, "@@ -1,3 +1,3 @@", ...body);
+    const at = (lineNumber: number) => ({
+      start: lineNumber,
+      side: "additions",
+      end: lineNumber,
+      endSide: "additions",
+    });
+
+    const shifted = parse("shifted", "@@ -1,3 +1,4 @@", "+Inserted line", ...body);
+    expect(restoreDiffReviewCommentRange(shifted, line)).toEqual(at(3));
+    const duplicated = parse(
+      "duplicated",
+      "@@ -1,3 +1,5 @@",
+      "+Revised text",
+      "+Inserted line",
+      ...body,
+    );
+    expect(restoreDiffReviewCommentRange(duplicated, line)).toEqual(at(4));
+    const edited = parse(
+      "edited",
+      "@@ -1,3 +1,3 @@",
+      " First line",
+      "-Old text",
+      "+Other",
+      " Last line",
+    );
+    expect(restoreDiffReviewCommentRange(edited, line)).toBeNull();
+    // Both copies lost their neighbours: the one at the stored line stays.
+    const tied = parse("tied", "@@ -1,2 +1,4 @@", " Top", "+Revised text", "+Revised text", " End");
+    expect(restoreDiffReviewCommentRange(tied, line)).toEqual(at(2));
+
+    const range = comment(
+      { start: 2, end: 3 },
+      "@@ -1,2 +1,4 @@",
+      " First line",
+      "+Added one",
+      "+Added two",
+      " Last line",
+    );
+    const split = parse(
+      "split",
+      "@@ -1,2 +1,5 @@",
+      " First line",
+      "+Added one",
+      "+Between",
+      "+Added two",
+      " Last line",
+    );
+    expect(restoreDiffReviewCommentRange(split, range)).toEqual({
+      start: 2,
+      side: "additions",
+      end: 4,
+      endSide: "additions",
+    });
+  });
+
   it("anchors review comments only on lines inside the host's hunks", () => {
     const oldLines = Array.from({ length: 30 }, (_, index) => `line ${index + 1}\n`);
     const newLines = [
