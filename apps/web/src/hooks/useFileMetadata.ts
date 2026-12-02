@@ -1,5 +1,6 @@
 import {
   AuthFilesystemReadScope,
+  FILESYSTEM_METADATA_PATH_MAX_LENGTH,
   type EnvironmentId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -48,7 +49,9 @@ export function getFileMetadataQueryAtom(
   return (
     // Servers stat what they are asked about, and a network path leaks the
     // Windows user's NTLM credentials to its host before any chip is clicked.
-    absolute && !isNetworkPath(targetPath) && targetPath.length <= 512
+    absolute &&
+      !isNetworkPath(targetPath) &&
+      targetPath.length <= FILESYSTEM_METADATA_PATH_MAX_LENGTH
       ? projectEnvironment.fileMetadata({
           environmentId,
           input: {

@@ -5,7 +5,7 @@ import {
 } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { DraftId } from "../../composerDraftStore";
+import { composerTargetKey, DraftId } from "../../composerDraftStore";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 
 type ComposerCommandKeyInput = Parameters<typeof composerCommandKeyHandler>[0];
@@ -36,16 +36,12 @@ function setup(
     followUpBehavior: "queue",
     isSoftwareKeyboardOpen: false,
     isLiteralPendingAnswer: false,
-    pendingUserInputs: [],
-    promptHistoryEntries: [],
+    readPromptHistory: () => ({ entries: [], earlier: null }),
+    canRecallPromptHistory: () => false,
+    pendingPromptHistoryRef: { current: null },
     promptHistoryPositionRef: { current: null },
     composerDraftTarget: DraftId.make("draft"),
     promptRef: { current: prompt },
-    composerImagesRef: { current: [] },
-    composerFilesRef: { current: [] },
-    composerTerminalContextsRef: { current: [] },
-    composerPreviewAnnotations: [],
-    composerReviewComments: [],
     composerEditorRef: {
       current: {
         focus: vi.fn(),
@@ -84,6 +80,7 @@ function setup(
     ...overrides,
   };
   return {
+    input,
     onKey: composerCommandKeyHandler(input),
     applyPromptReplacement,
     submitComposer,
@@ -131,4 +128,26 @@ describe("prompt suggestion keys", () => {
       dismissed: outcome === "dismissed" ? 1 : 0,
     });
   });
+});
+
+it("keeps ArrowUp in the editor after a recalled prompt changes outside the editor", () => {
+  const { input } = setup("Edited prompt", true);
+  const load = vi.fn(() => Promise.resolve());
+  const onKey = composerCommandKeyHandler({
+    ...input,
+    canRecallPromptHistory: () => true,
+    readPromptHistory: () => ({ entries: [], earlier: { cursor: "older", load } }),
+    promptHistoryPositionRef: {
+      current: {
+        targetKey: composerTargetKey(input.composerDraftTarget),
+        position: { entryId: "last-loaded-prompt", recalled: "Original prompt" },
+      },
+    },
+  });
+
+  const handled = onKey("ArrowUp", keyEvent("ArrowUp", false));
+  input.pendingPromptHistoryRef.current = null;
+
+  expect(load).not.toHaveBeenCalled();
+  expect(handled).toBe(false);
 });
