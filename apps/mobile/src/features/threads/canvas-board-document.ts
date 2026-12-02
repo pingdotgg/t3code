@@ -11,14 +11,16 @@ const escapeHtml = (text: string) =>
 
 export function canvasBoardDocument(input: {
   readonly frames: ReadonlyArray<CanvasFrame>;
+  readonly viewportWidth: number;
   readonly secret: string;
   readonly scheme: "light" | "dark";
   readonly addToChatLabel: string | null;
   readonly previewFailedLabel: string;
 }) {
-  const { frames, secret, scheme, addToChatLabel, previewFailedLabel } = input;
+  const { frames, viewportWidth, secret, scheme, addToChatLabel, previewFailedLabel } = input;
   const bounds = canvasBounds(frames);
   if (bounds === null) return "";
+  const scale = Math.min(1, Math.max(0, viewportWidth - 32) / frames[0]!.width);
   const cards = frames.map((frame, index) => {
     const name = escapeHtml(frame.name);
     return `
@@ -45,7 +47,7 @@ export function canvasBoardDocument(input: {
 <style>
   :root { color-scheme: ${scheme}; font: 14px -apple-system, system-ui, sans-serif; -webkit-text-size-adjust: 100%; }
   body { margin: 0; background: Canvas; color: CanvasText; }
-  main { position: relative; --scale: 1; min-width: 100vw; min-height: 100vh;
+  main { position: relative; --scale: ${scale}; min-width: 100vw; min-height: 100vh;
     width: calc(${bounds.width}px * var(--scale) + 240px);
     height: calc(${bounds.height}px * var(--scale) + 76px); }
   section { position: absolute; width: calc(var(--w) * var(--scale));
@@ -72,13 +74,7 @@ export function canvasBoardDocument(input: {
   const send = (kind, value) => window.ReactNativeWebView.postMessage(JSON.stringify({ secret: "${secret}", kind, value }));
   const board = document.querySelector("main");
   const previews = Array.from(document.querySelectorAll(".preview"));
-  const fit = () => {
-    const scale = Math.max(0.05, Math.min(1, (window.innerWidth - 32) / ${frames[0]!.width}));
-    board.style.setProperty("--scale", scale);
-  };
-  fit();
   window.scrollTo(board.firstElementChild.offsetLeft - 16, board.firstElementChild.offsetTop - 16);
-  window.addEventListener("resize", fit);
   board.addEventListener("click", (event) => {
     const button = event.target.closest("button");
     if (!event.isTrusted || !button) return;

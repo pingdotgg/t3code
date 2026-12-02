@@ -70,6 +70,7 @@ export function ThreadCanvasPane(props: {
   });
   const state = useAtomValue(atom);
   const refresh = useAtomRefresh(atom);
+  const [viewportWidth, setViewportWidth] = useState(0);
   const [reload, setReload] = useState(0);
   const refreshBoard = () => {
     refresh();
@@ -105,16 +106,18 @@ export function ThreadCanvasPane(props: {
             )}
           </Text>
         ) : null}
-        {state.kind === "ready" ? (
+        {state.kind === "ready" && viewportWidth > 0 ? (
           <CanvasWebBoard
             key={JSON.stringify([
               reload,
+              viewportWidth,
               locale,
               themeAppearance,
               state.frames,
               addToChat !== undefined,
             ])}
             scheme={themeAppearance}
+            viewportWidth={viewportWidth}
             cwd={cwd}
             threadRef={threadRef}
             frames={state.frames}
@@ -128,7 +131,7 @@ export function ThreadCanvasPane(props: {
             }
             onRetry={refreshBoard}
           />
-        ) : (
+        ) : state.kind === "empty" ? (
           <CanvasMessage
             title={gt("No canvas yet")}
             description={gt(
@@ -136,7 +139,7 @@ export function ThreadCanvasPane(props: {
               { folder: CANVAS_FOLDER },
             )}
           />
-        )}
+        ) : null}
       </>
     );
   }
@@ -158,7 +161,11 @@ export function ThreadCanvasPane(props: {
         }
       />
       <ScreenContent insetHorizontal>
-        <View className="flex-1" style={{ paddingTop: topInset }}>
+        <View
+          className="flex-1"
+          style={{ paddingTop: topInset }}
+          onLayout={(event) => setViewportWidth(event.nativeEvent.layout.width)}
+        >
           {content}
         </View>
       </ScreenContent>
@@ -232,6 +239,7 @@ function CanvasWarning(props: { readonly error: CanvasIndexError }) {
 
 function CanvasWebBoard(props: {
   readonly cwd: string;
+  readonly viewportWidth: number;
   readonly scheme: "light" | "dark";
   readonly threadRef: ScopedThreadRef;
   readonly frames: ReadonlyArray<CanvasFrame>;
@@ -248,6 +256,7 @@ function CanvasWebBoard(props: {
   const source = {
     html: canvasBoardDocument({
       frames: props.frames,
+      viewportWidth: props.viewportWidth,
       secret,
       scheme: props.scheme,
       addToChatLabel: props.onAddToChat ? gt("Add to chat") : null,
