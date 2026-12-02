@@ -813,14 +813,18 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
     if (exact && (words.length > 1 || quality < 1)) return null;
     // Else the shortest stretch that holds every word: the snippet starts
     // there, so it shows them all, and words close together rank above words
-    // far apart ("lakebed perf").
+    // far apart ("lakebed perf"). A short filter word far from the rest would
+    // push the highlighted words out of the snippet, so then it starts at them.
     const near = shortestSpan(positions);
     return {
       quality:
         long.length > 1 && near.length <= MESSAGE_NEAR_SPAN
           ? quality + MESSAGE_NEAR_BONUS
           : quality,
-      offset: near.start,
+      offset:
+        short.length > 0 && long.length > 0 && near.length > MESSAGE_NEAR_SPAN
+          ? shortestSpan(positions.slice(0, long.length)).start
+          : near.start,
     };
   };
 }
