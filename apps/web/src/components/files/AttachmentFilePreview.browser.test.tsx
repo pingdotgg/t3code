@@ -2390,13 +2390,8 @@ it("reauthorizes an attachment PDF when its viewer retries an expired link", asy
     );
     const retry = screen.getByRole("button", { name: "Try again", exact: true });
     await expect.element(retry).toBeVisible();
-    const failure = screen.container.querySelector('[role="alert"] p')!.textContent!;
     await retry.click();
-    const result = screen.getByText(
-      new RegExp(`^(1 / 3 pages|${failure.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})$`),
-    );
-    await expect.element(result).toBeVisible();
-    expect(result.element().textContent).toBe("1 / 3 pages");
+    await expect.element(screen.getByText("1 / 3 pages")).toBeVisible();
     expect(refresh).toHaveBeenCalledTimes(2);
     expect(fetch.mock.calls.filter(([input]) => input === expired)).toHaveLength(1);
   } finally {
