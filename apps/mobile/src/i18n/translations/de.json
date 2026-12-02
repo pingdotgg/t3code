@@ -326,18 +326,6 @@
   "79be67c8885af022": "Neu verbinden",
   "d3525873a1d4f72a": "Neuer Tab",
   "25ac3bfd75b701a9": ["Neues Gerät bei ", ["environment"], " angemeldet"],
-  "eafabd7f251f7a5b": [
-    "Neues Gerät bei ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Umgebung"],
-        "other": [["count"], " Umgebungen"]
-      }
-    ],
-    " angemeldet"
-  ],
   "dc169b011b0738a6": [
     ["device"],
     " hat sich über ",
@@ -356,25 +344,6 @@
     " sich über ",
     ["product"],
     " verbunden. Warst du das nicht, entferne sie in T3 Code auf diesem Computer unter Einstellungen → Zugriff."
-  ],
-  "264a434905bff2fe": [
-    ["device"],
-    " hat sich über ",
-    ["product"],
-    " verbunden. Warst du das nicht, entferne es in T3 Code auf jedem Computer unter Einstellungen → Zugriff."
-  ],
-  "6d9f3fb9c7f97392": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Gerät hat"],
-        "other": [["count"], " Geräte haben"]
-      }
-    ],
-    " sich über ",
-    ["product"],
-    " verbunden. Warst du das nicht, entferne sie in T3 Code auf jedem Computer unter Einstellungen → Zugriff."
   ],
   "1b724aa461039271": "Ablehnen",
   "24cb27df6ff1c9fc": "Genehmigen",
@@ -6037,6 +6006,66 @@
       }
     ]
   ],
+  "aef5df95b3f3c660": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["MCP-Server ", ["count"], "-mal geprüft"],
+        "other": ["MCP-Server ", ["count"], "-mal geprüft"]
+      }
+    ]
+  ],
+  "888e374f90f72c5c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, MCP-Server ", ["count"], "-mal zu prüfen"],
+        "other": ["Versucht, MCP-Server ", ["count"], "-mal zu prüfen"]
+      }
+    ]
+  ],
+  "e9b9f9db57cc859f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " MCP-Server eingerichtet"],
+        "other": ["", ["count"], " MCP-Server eingerichtet"]
+      }
+    ]
+  ],
+  "f80b4b6d124f8863": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " MCP-Server einzurichten"],
+        "other": ["Versucht, ", ["count"], " MCP-Server einzurichten"]
+      }
+    ]
+  ],
+  "b4bd920198f2446f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["", ["count"], " MCP-Server entfernt"],
+        "other": ["", ["count"], " MCP-Server entfernt"]
+      }
+    ]
+  ],
+  "b9a1b086b2f18ed6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " MCP-Server zu entfernen"],
+        "other": ["Versucht, ", ["count"], " MCP-Server zu entfernen"]
+      }
+    ]
+  ],
   "615176df27d7c853": [
     [
       "count",
@@ -8125,6 +8154,8 @@
   "06a6837ef2355d03": "Gespeicherte Umgebungen auf diesem Gerät werden geprüft.",
   "476fd625ccf17b09": "Keine Umgebungen verbunden",
   "e5739bec88e46560": "Füge eine Umgebung hinzu, um Projekte zu laden und Coding-Sitzungen zu starten.",
+  "7e508daf99f898ca": "Durch Fokus pausiert",
+  "50fd1e47651413b9": "Ändere oder deaktiviere deinen Fokusfilter, um deine Umgebungen wieder zu verbinden.",
   "b0a2aea74890dbd9": "Umgebung nicht verfügbar",
   "a1b1ad7638c27b05": "Die gespeicherte Umgebung ist offline. Prüfe die URL oder starte die Umgebung und versuch es dann erneut.",
   "4232ec1946495fe2": "Threads werden geladen",
@@ -9655,6 +9686,48 @@
       }
     ]
   ],
+  "51963f5d0bd9ccdf": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "MCP-Server aufgelistet",
+        "declined": "Auflisten der MCP-Server abgelehnt",
+        "failed": "MCP-Server konnten nicht aufgelistet werden",
+        "inProgress": "MCP-Server werden aufgelistet",
+        "other": "MCP-Server werden aufgelistet",
+        "stopped": "Auflisten der MCP-Server abgebrochen"
+      }
+    ]
+  ],
+  "e6cda34a73899236": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "MCP-Server eingerichtet",
+        "declined": "Einrichten des MCP-Servers abgelehnt",
+        "failed": "MCP-Server konnte nicht eingerichtet werden",
+        "inProgress": "MCP-Server wird eingerichtet",
+        "other": "MCP-Server wird eingerichtet",
+        "stopped": "Einrichten des MCP-Servers abgebrochen"
+      }
+    ]
+  ],
+  "5ab61492f25b40ff": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "MCP-Server entfernt",
+        "declined": "Entfernen des MCP-Servers abgelehnt",
+        "failed": "MCP-Server konnte nicht entfernt werden",
+        "inProgress": "MCP-Server wird entfernt",
+        "other": "MCP-Server wird entfernt",
+        "stopped": "Entfernen des MCP-Servers abgebrochen"
+      }
+    ]
+  ],
   "18b653ce619754d2": [
     [
       "status",
@@ -10065,6 +10138,9 @@
   "4dd1e2dd1d52ded5": "Umgebungseinstellungen aktualisieren",
   "ed540e076c53684e": "Designs lesen",
   "d2adc348f98c2ee6": "Design festlegen",
+  "97c5edf5963a188d": "MCP-Server auflisten",
+  "eb9a5eca00ab1289": "MCP-Server einrichten",
+  "8c543c73a3b7c3f5": "MCP-Server entfernen",
   "5d0073f8f89c6872": "Projekt-Thread starten",
   "4409a4deca3eda41": "Projekte auflisten",
   "f9e808763f69d497": "Projekt lesen",
@@ -10428,6 +10504,7 @@
   "aa738d5fa6a52e05": "Diese Verbindung kann keine Anhänge ändern.",
   "887ada5ce3e05577": "Entferne Anhänge aus dem Eingabefeld, bevor du diese Nachricht bearbeitest.",
   "47405be6479f2642": "Thread",
+  "3326a14ee3ac5341": "Zum Chat hinzufügen",
   "3751256d2cd6d469": "Vollständigen Pfad kopieren",
   "a8d56811af708de0": "Relativen Pfad kopieren",
   "e3c66e03f487e479": "URL kopieren",
@@ -10791,6 +10868,8 @@
       }
     ]
   ],
+  "ee73f305272c8fa9": "Die eingereihte Nachricht konnte nicht gespeichert werden",
+  "023ea5007bca3f66": "Warte, bis die Änderungen am Entwurf abgeschlossen sind, bevor du speicherst.",
   "452f59906fb9d03b": "Nachricht hinzufügen",
   "42e35a6d1296e101": "Zu viele Anhänge",
   "84c79b5ed7054100": "Nachricht in der Warteschlange nicht aktualisiert",
@@ -10801,8 +10880,6 @@
     ["btw"],
     ", um sie zu speichern."
   ],
-  "ee73f305272c8fa9": "Die eingereihte Nachricht konnte nicht gespeichert werden",
-  "023ea5007bca3f66": "Warte, bis die Änderungen am Entwurf abgeschlossen sind, bevor du speicherst.",
   "bec1ad1f8e0c8823": "Deine Bearbeitung ist noch im Eingabefeld.",
   "6523120a122f473a": "Zu viel Kontext",
   "13e193600720c760": "Nebenchat nicht gestartet",
@@ -10927,12 +11004,43 @@
   "df5bf028621064e9": "Relay-URL ist nicht konfiguriert.",
   "73aa965230811f18": "Die ID des Mobilgeräts konnte nicht geladen werden.",
   "aecb67f22b3e24ad": ["Die ID des Mobilgeräts konnte nicht geladen werden: ", ["detail"]],
+  "6e83fbbb615c4c51": "Lange drücken, um von diesem Gerät zu entfernen",
   "4bd35765a78a3771": [["environment"], " verwalten"],
   "35d3aee0a3844ea9": [["environment"], " von diesem Gerät entfernen"],
-  "6e83fbbb615c4c51": "Lange drücken, um von diesem Gerät zu entfernen",
   "607d719bf7cd6933": [["environment"], " aktivieren"],
   "a35685d9ad9de747": "Verknüpfte Cloud-Umgebungen werden geladen.",
   "91ca3ba7b2f9d6b6": "Keine weiteren verknüpften Cloud-Umgebungen.",
+  "eafabd7f251f7a5b": [
+    "Neues Gerät bei ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Umgebung"],
+        "other": [["count"], " Umgebungen"]
+      }
+    ],
+    " angemeldet"
+  ],
+  "264a434905bff2fe": [
+    ["device"],
+    " hat sich über ",
+    ["product"],
+    " verbunden. Warst du das nicht, entferne es in T3 Code auf jedem Computer unter Einstellungen → Zugriff."
+  ],
+  "6d9f3fb9c7f97392": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Gerät hat"],
+        "other": [["count"], " Geräte haben"]
+      }
+    ],
+    " sich über ",
+    ["product"],
+    " verbunden. Warst du das nicht, entferne sie in T3 Code auf jedem Computer unter Einstellungen → Zugriff."
+  ],
   "30da3cd3e5597bc9": "Was du versuchen kannst",
   "561f8e3097bf9636": ["Details für ", ["environment"], " einklappen"],
   "e3bd74271920fc48": ["Details für ", ["environment"], " ausklappen"],
@@ -11131,7 +11239,6 @@
   ],
   "2677b2dcc81ecb76": "Quelltext anzeigen",
   "c308e920ea5b5be3": "Vorschau anzeigen",
-  "3326a14ee3ac5341": "Zum Chat hinzufügen",
   "875b2caa1031dd9a": "Datei speichern",
   "6df2107ecf71b549": "Zu groß für eine Vorschau",
   "c2907381c6545c71": "Diese Datei konnte nicht gelesen werden",
@@ -13466,110 +13573,5 @@
   "1ab119761e56e578": "Legt helle und dunkle Darstellung fest",
   "24acaf6376f08666": ["Design ", ["theme"]],
   "fc81bc22e1922b68": ["Darstellung ", ["mode"]],
-  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt.",
-  "8c543c73a3b7c3f5": "MCP-Server entfernen",
-  "97c5edf5963a188d": "MCP-Server auflisten",
-  "aef5df95b3f3c660": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["MCP-Server ", ["count"], "-mal geprüft"],
-        "other": ["MCP-Server ", ["count"], "-mal geprüft"]
-      }
-    ]
-  ],
-  "51963f5d0bd9ccdf": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "MCP-Server aufgelistet",
-        "declined": "Auflisten der MCP-Server abgelehnt",
-        "failed": "MCP-Server konnten nicht aufgelistet werden",
-        "inProgress": "MCP-Server werden aufgelistet",
-        "other": "MCP-Server werden aufgelistet",
-        "stopped": "Auflisten der MCP-Server abgebrochen"
-      }
-    ]
-  ],
-  "b4bd920198f2446f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["", ["count"], " MCP-Server entfernt"],
-        "other": ["", ["count"], " MCP-Server entfernt"]
-      }
-    ]
-  ],
-  "eb9a5eca00ab1289": "MCP-Server einrichten",
-  "e6cda34a73899236": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "MCP-Server eingerichtet",
-        "declined": "Einrichten des MCP-Servers abgelehnt",
-        "failed": "MCP-Server konnte nicht eingerichtet werden",
-        "inProgress": "MCP-Server wird eingerichtet",
-        "other": "MCP-Server wird eingerichtet",
-        "stopped": "Einrichten des MCP-Servers abgebrochen"
-      }
-    ]
-  ],
-  "e9b9f9db57cc859f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["", ["count"], " MCP-Server eingerichtet"],
-        "other": ["", ["count"], " MCP-Server eingerichtet"]
-      }
-    ]
-  ],
-  "5ab61492f25b40ff": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "MCP-Server entfernt",
-        "declined": "Entfernen des MCP-Servers abgelehnt",
-        "failed": "MCP-Server konnte nicht entfernt werden",
-        "inProgress": "MCP-Server wird entfernt",
-        "other": "MCP-Server wird entfernt",
-        "stopped": "Entfernen des MCP-Servers abgebrochen"
-      }
-    ]
-  ],
-  "f80b4b6d124f8863": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Versucht, ", ["count"], " MCP-Server einzurichten"],
-        "other": ["Versucht, ", ["count"], " MCP-Server einzurichten"]
-      }
-    ]
-  ],
-  "b9a1b086b2f18ed6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Versucht, ", ["count"], " MCP-Server zu entfernen"],
-        "other": ["Versucht, ", ["count"], " MCP-Server zu entfernen"]
-      }
-    ]
-  ],
-  "888e374f90f72c5c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Versucht, MCP-Server ", ["count"], "-mal zu prüfen"],
-        "other": ["Versucht, MCP-Server ", ["count"], "-mal zu prüfen"]
-      }
-    ]
-  ]
+  "8d545d54c0a9e950": "Die Befehle, Bearbeitungen und Suchen ausblenden, die Agenten ausführen. „Erfolgreiche ausblenden“ behält Fehler. „Zen“ zeigt nur endgültige Antworten. Genehmigungen, Fragen und Fehler werden immer angezeigt."
 }
