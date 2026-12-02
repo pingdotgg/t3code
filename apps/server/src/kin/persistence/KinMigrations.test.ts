@@ -1,5 +1,6 @@
 import { latestOwnTextAtSql } from "../chat/KinChatRepository.ts";
 import K001ChatCore from "./migrations/K001_ChatCore.ts";
+import K003Triggers from "./migrations/K003_Triggers.ts";
 import K031LeadDeliveries from "./migrations/K031_LeadDeliveries.ts";
 import K021PushDevices from "./migrations/K021_PushDevices.ts";
 import PeopleInvitesMigration from "./migrations/K038_PeopleInvites.ts";
@@ -2209,6 +2210,7 @@ describe("Kin migrations", () => {
         const sql = yield* SqlClient.SqlClient;
         // K237 rebuilds lead deliveries, so its tables are here too.
         yield* K001ChatCore;
+        yield* K003Triggers;
         yield* K031LeadDeliveries;
         yield* BillReadsMigration;
         yield* sql`CREATE TABLE kin_wakeups (last_request_at INTEGER)`;
@@ -3241,58 +3243,69 @@ describe("Kin migrations", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect(
-    "K252 adds Files' index beside a K251 database, and dropping it puts back exactly what was",
-    () =>
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        const dropFiles = Effect.gen(function* () {
-          for (const table of [
-            "kin_files",
-            "kin_file_changes",
-            "kin_file_copies",
-            "kin_file_plans",
-          ])
-            yield* sql`DROP TABLE ${sql(table)}`;
-          yield* sql`ALTER TABLE kin_messages DROP COLUMN file_refs_json`;
-          yield* sql`DELETE FROM kin_sql_migrations WHERE migration_id >= 252`;
-        });
-        yield* dropFiles;
-        yield* sql`INSERT INTO kin_orgs (org_id, name, created_at) VALUES ('tidewater', 'Tidewater Freight', 1)`;
-        yield* sql`INSERT INTO kin_registers (org_id, register_id, name, key_prefix, created_at)
+  it.effect("K252 adds Files and K253 carries pending fires without changing existing data", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const dropAdditions = Effect.gen(function* () {
+        for (const table of ["kin_files", "kin_file_changes", "kin_file_copies", "kin_file_plans"])
+          yield* sql`DROP TABLE ${sql(table)}`;
+        yield* sql`ALTER TABLE kin_messages DROP COLUMN file_refs_json`;
+        for (const column of ["outcome_json", "attempts", "retry_at"])
+          yield* sql`ALTER TABLE kin_trigger_inbox DROP COLUMN ${sql(column)}`;
+        yield* sql`DELETE FROM kin_sql_migrations WHERE migration_id >= 252`;
+      });
+      yield* dropAdditions;
+      yield* sql`INSERT INTO kin_orgs (org_id, name, created_at) VALUES ('tidewater', 'Tidewater Freight', 1)`;
+      yield* sql`INSERT INTO kin_registers (org_id, register_id, name, key_prefix, created_at)
         VALUES ('tidewater', 'docs', 'Docs', 'D', 1)`;
-        yield* sql`INSERT INTO kin_records (org_id, record_id, register_id, key, title,
+      yield* sql`INSERT INTO kin_records (org_id, record_id, register_id, key, title,
           owner_kind, owner_id, created_by_kind, origin_key, created_at, updated_at)
         VALUES ('tidewater', 'doc-1', 'docs', 'D-1', 'Launch plan', 'person', 'rhea', 'person',
           'seed:doc-1', 1, 1)`;
-        yield* sql`INSERT INTO kin_doc_versions (org_id, record_id, version, body_kind, body, title,
+      yield* sql`INSERT INTO kin_doc_versions (org_id, record_id, version, body_kind, body, title,
           kind, summary, operations_json, actor_kind, actor_id, via, origin_key, created_at)
         VALUES ('tidewater', 'doc-1', 1, 'markdown', '# Launch', 'Launch plan', 'created', 'New',
           '[]', 'person', 'rhea', 'owner', 'seed:doc-1', 1)`;
-        const schema = yield* kinSchema;
-        const columns = yield* kinColumns;
-        const docs = sql`SELECT * FROM kin_doc_versions ORDER BY version`;
-        const before = yield* docs;
-        assert.deepStrictEqual(yield* runKinMigrations(), [[252, "Files"]]);
-        // Add-only: every table that was there reads as it did, and the new ones start empty.
-        const after = yield* kinColumns;
-        for (const [table, held] of Object.entries(columns))
-          if (table !== "kin_messages") assert.deepStrictEqual(after[table], held, table);
+      yield* sql`INSERT INTO kin_trigger_inbox (fire_id, org_id, payload_json, received_at)
+          VALUES ('pending-before-k253', 'tidewater', '{}', 42)`;
+      const schema = yield* kinSchema;
+      const columns = yield* kinColumns;
+      const docs = sql`SELECT * FROM kin_doc_versions ORDER BY version`;
+      const before = yield* docs;
+      assert.deepStrictEqual(yield* runKinMigrations(), kinMigrationsFrom(252));
+      // Add-only: every table that was there reads as it did, and the new ones start empty.
+      const after = yield* kinColumns;
+      for (const [table, held] of Object.entries(columns))
         assert.deepStrictEqual(
-          after["kin_messages"]!.slice(0, columns["kin_messages"]!.length),
-          columns["kin_messages"],
+          table === "kin_messages" || table === "kin_trigger_inbox"
+            ? after[table]!.slice(0, held.length)
+            : after[table],
+          held,
+          table,
         );
-        assert.deepStrictEqual(yield* docs, before);
-        for (const table of ["kin_files", "kin_file_changes", "kin_file_copies", "kin_file_plans"])
-          assert.isEmpty(yield* sql`SELECT 1 FROM ${sql(table)}`, table);
-        // Run twice, it changes nothing more.
-        yield* sql`DELETE FROM kin_sql_migrations WHERE migration_id = 252`;
-        assert.deepStrictEqual(yield* runKinMigrations(), [[252, "Files"]]);
-        // Reversed by dropping what it added: the schema is the K251 one again, docs untouched.
-        yield* dropFiles;
-        assert.deepStrictEqual(yield* kinSchema, schema);
-        assert.deepStrictEqual(yield* docs, before);
-      }).pipe(Effect.provide(layer)),
+      assert.deepStrictEqual(yield* docs, before);
+      for (const table of ["kin_files", "kin_file_changes", "kin_file_copies", "kin_file_plans"])
+        assert.isEmpty(yield* sql`SELECT 1 FROM ${sql(table)}`, table);
+      const carried = sql`SELECT payload_json, received_at, consumed_at, outcome_json, attempts, retry_at
+          FROM kin_trigger_inbox WHERE fire_id = 'pending-before-k253'`;
+      const expected = [
+        {
+          payload_json: "{}",
+          received_at: 42,
+          consumed_at: null,
+          outcome_json: null,
+          attempts: 0,
+          retry_at: null,
+        },
+      ];
+      assert.deepStrictEqual(yield* carried, expected);
+      yield* sql`DELETE FROM kin_sql_migrations WHERE migration_id >= 252`;
+      assert.deepStrictEqual(yield* runKinMigrations(), kinMigrationsFrom(252));
+      assert.deepStrictEqual(yield* carried, expected);
+      yield* dropAdditions;
+      assert.deepStrictEqual(yield* kinSchema, schema);
+      assert.deepStrictEqual(yield* docs, before);
+    }).pipe(Effect.provide(layer)),
   );
 
   it.effect(
