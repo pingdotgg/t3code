@@ -180,7 +180,24 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
         },
       ),
     ),
-    (child) => Effect.sync(() => child.kill("SIGTERM")),
+    (child) =>
+      Effect.gen(function* () {
+        const waitForExit = Effect.callback<void>((resume) => {
+          if (child.exitCode !== null || child.signalCode !== null) return resume(Effect.void);
+          const exited = () => resume(Effect.void);
+          child.once("exit", exited);
+          return Effect.sync(() => child.removeListener("exit", exited));
+        });
+        yield* Effect.sync(() => child.kill("SIGTERM"));
+        const exited = yield* waitForExit.pipe(
+          Effect.as(true),
+          Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.succeed(false) }),
+        );
+        if (!exited) {
+          yield* Effect.sync(() => child.kill("SIGKILL"));
+          yield* waitForExit;
+        }
+      }).pipe(Effect.ensuring(Effect.sync(() => NodeFS.closeSync(log)))),
   );
   yield* waitForPort(port);
   const origin = `http://127.0.0.1:${port}`;

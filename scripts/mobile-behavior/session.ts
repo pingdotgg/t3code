@@ -83,7 +83,34 @@ export const startMetro = Effect.fn("session.startMetro")(function* (input: {
         },
       ),
     ),
-    (child) => Effect.sync(() => child.pid !== undefined && process.kill(-child.pid, "SIGTERM")),
+    (child) =>
+      Effect.gen(function* () {
+        const kill = (signal: NodeJS.Signals) => {
+          if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null)
+            return;
+          try {
+            process.kill(-child.pid, signal);
+          } catch {
+            return;
+          }
+        };
+        const waitForExit = Effect.callback<void>((resume) => {
+          if (child.exitCode !== null || child.signalCode !== null) return resume(Effect.void);
+          const exited = () => resume(Effect.void);
+          child.once("exit", exited);
+          return Effect.sync(() => child.removeListener("exit", exited));
+        });
+        kill("SIGTERM");
+        const exited = yield* waitForExit.pipe(
+          Effect.as(true),
+          Effect.timeoutOrElse({ duration: "10 seconds", orElse: () => Effect.succeed(false) }),
+        );
+        if (!exited) {
+          if (child.pid === undefined) return;
+          kill("SIGKILL");
+          yield* waitForExit;
+        }
+      }).pipe(Effect.ensuring(Effect.sync(() => NodeFS.closeSync(log)))),
   );
   const metro = `http://${input.host}:${port}`;
   for (let attempt = 0; ; attempt++) {
