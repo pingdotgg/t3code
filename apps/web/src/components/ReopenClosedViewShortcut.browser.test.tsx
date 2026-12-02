@@ -10,7 +10,7 @@ import {
   RouterProvider,
 } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, type Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../test/render";
@@ -81,6 +81,18 @@ vi.mock(import("../state/shell"), async (original) => {
     },
   };
 });
+vi.mock(import("../state/server"), async (original) => {
+  const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  const workflows = Atom.keepAlive(Atom.make<unknown>(null));
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      workflowsLive: (() => workflows) as never,
+    },
+  };
+});
 vi.mock(import("../state/entities"), async (original) => ({
   ...(await original()),
   readThreadShell: (() => ({ projectId: "project-1", worktreePath: null })) as never,
@@ -93,6 +105,8 @@ vi.mock(import("./ui/toast"), async (original) => {
 });
 
 import { useClosedViewStore } from "../closedViewStore";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { serverEnvironment } from "../state/server";
 import { observeNavigationBlockers } from "../lib/navigationBlockers";
 import {
   ISSUES_PANEL_REF,
@@ -125,6 +139,25 @@ const snapshot = {
   canGoForward: false,
   updatedAt: "2026-09-22T12:00:00.000Z",
 } as const;
+/** Sets what every environment's workflow run list currently reports. */
+function setWorkflowRuns(result: readonly string[] | "pending" | "failed") {
+  appAtomRegistry.set(
+    // The mock serves one writable atom for every environment.
+    serverEnvironment.workflowsLive({
+      environmentId: EnvironmentId.make("remote"),
+      input: {},
+    }) as unknown as Atom.Writable<unknown>,
+    result === "pending"
+      ? AsyncResult.initial(true)
+      : result === "failed"
+        ? AsyncResult.failure(Cause.fail(new Error("offline")))
+        : AsyncResult.success({
+            runs: result.map((runId) => ({ runId })),
+            workflows: [],
+            questions: [],
+          }),
+  );
+}
 let menuAction: ((action: string) => void) | undefined;
 
 function setup() {
@@ -136,6 +169,7 @@ function setup() {
     workflowIds: ["remote"],
     shellLive: true,
   });
+  setWorkflowRuns(["run-1"]);
   state.navigate.mockResolvedValue(undefined);
   state.openPreview.mockReset();
   useClosedViewStore.setState({ entries: [] });
@@ -541,6 +575,111 @@ describe("root reopen shortcut", () => {
     });
     expect(router.state.location.search).toEqual({ env: "remote", run: "run-1" });
     expect(useClosedViewStore.getState().entries).toEqual([]);
+  });
+
+  it("skips a closed run the environment no longer has for an older closed run", async () => {
+    setup();
+    const store = useClosedViewStore.getState();
+    store.remember(workflowTab);
+    const pruned = store.remember({
+      ...workflowTab,
+      surface: {
+        ...workflowTab.surface,
+        id: "workflow-run:remote:pruned-run",
+        runId: "pruned-run",
+        title: "Skipped report",
+      },
+    });
+    await using _view = await renderShortcut();
+
+    await act(() => {
+      press();
+    });
+
+    expect(state.navigate).toHaveBeenCalledOnce();
+    expect(state.navigate).toHaveBeenLastCalledWith(
+      expect.objectContaining({ to: "/workflows", search: { env: "remote", run: "run-1" } }),
+    );
+    expect(useClosedViewStore.getState().entries.map((entry) => entry.id)).toContain(pruned);
+  });
+
+  it("keeps closed runs it could not check and restores an older tab instead", async () => {
+    setup();
+    setWorkflowRuns("failed");
+    const store = useClosedViewStore.getState();
+    store.remember({ kind: "panel-tab", threadRef: ref, surface: { kind: "diff", id: "diff" } });
+    const run = store.remember(workflowTab);
+    await using _view = await renderShortcut();
+
+    await act(() => {
+      press();
+    });
+    expect(state.navigate).toHaveBeenLastCalledWith(
+      expect.objectContaining({ to: "/$environmentId/$threadId" }),
+    );
+    expect(useClosedViewStore.getState().entries.map((entry) => entry.id)).toEqual([run]);
+    expect(state.toast).not.toHaveBeenCalled();
+
+    state.navigate.mockClear();
+    await act(() => {
+      press();
+    });
+    expect(state.navigate).not.toHaveBeenCalled();
+    expect(useClosedViewStore.getState().entries.map((entry) => entry.id)).toEqual([run]);
+    expect(state.toast).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "error", title: "Could not reopen view" }),
+    );
+  });
+
+  it("restores a newer tab without waiting for an older closed run's list", async () => {
+    setup();
+    setWorkflowRuns("pending");
+    const store = useClosedViewStore.getState();
+    const run = store.remember(workflowTab);
+    store.remember({ kind: "panel-tab", threadRef: ref, surface: { kind: "diff", id: "diff" } });
+    await using _view = await renderShortcut();
+
+    await act(() => {
+      press();
+    });
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).activeSurfaceId,
+    ).toBe("diff");
+    expect(useClosedViewStore.getState().entries.map((entry) => entry.id)).toEqual([run]);
+  });
+
+  it("keeps a tab closed while a closed run's list loads", async () => {
+    setup();
+    setWorkflowRuns("pending");
+    useRightPanelStore.getState().open(ref, "files");
+    useClosedViewStore.getState().remember({
+      ...workflowTab,
+      surface: {
+        ...workflowTab.surface,
+        id: "workflow-run:remote:pruned-run",
+        runId: "pruned-run",
+      },
+    });
+    await using _view = await renderShortcut();
+
+    await act(() => {
+      press();
+    });
+    const files = await act(() => {
+      useRightPanelStore.setState({ byThreadKey: {} });
+      return useClosedViewStore.getState().remember({
+        kind: "panel-tab",
+        threadRef: ref,
+        surface: { kind: "files", id: "files" },
+      });
+    });
+    await act(() => setWorkflowRuns(["run-1"]));
+
+    expect(state.navigate).not.toHaveBeenCalled();
+    expect(useClosedViewStore.getState().entries.map((entry) => entry.id)).toContain(files);
+    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).isOpen).toBe(
+      false,
+    );
   });
 
   it.each([

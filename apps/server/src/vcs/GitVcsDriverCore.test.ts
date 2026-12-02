@@ -9166,6 +9166,32 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect("refuses to remove a worktree through a repository that does not own it", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const otherRepo = yield* makeTmpDir();
+        yield* initRepoWithCommit(otherRepo);
+        const pathService = yield* Path.Path;
+        const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "owned");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* driver.createWorktree({
+          cwd,
+          path: worktreePath,
+          refName: initialBranch,
+          newRefName: "feature/owned",
+        });
+
+        const result = yield* Effect.result(
+          driver.removeWorktree({ cwd: otherRepo, path: worktreePath, force: true }),
+        );
+
+        assert.isTrue(Result.isFailure(result));
+        assert.isTrue(NodeFS.existsSync(pathService.join(worktreePath, ".git")));
+        assert.include(yield* git(cwd, ["worktree", "list", "--porcelain"]), worktreePath);
+      }),
+    );
+
     it.effect("prunes stale registrations when removing an already-gone worktree", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -9805,8 +9831,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.equal(empty._tag, "GitNothingToCommitError");
           assert.equal(yield* git(repository, ["rev-parse", "HEAD"]), head);
 
+          yield* writeTextFile(repository, "README.md", "for the next commit\n");
+          yield* git(repository, ["add", "README.md"]);
+          yield* writeTextFile(repository, "README.md", "still editing\n");
           const commit = yield* driver.commit(cwd, "Add a", "", {
-            stage: { filePaths: [selected] },
+            stage: { filePaths: [location === "root" ? "sub/" : selected] },
           });
           assert.match(commit.commitSha, /^[a-f0-9]{40}$/);
           assert.equal(yield* git(repository, ["log", "-1", "--pretty=%s"]), "Add a");
@@ -9815,6 +9844,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             selected,
           );
           const status = yield* git(repository, ["status", "--porcelain"]);
+          assert.equal(yield* git(repository, ["show", ":README.md"]), "for the next commit");
+          assert.include(status, "MM README.md");
           assert.include(status, "?? b.txt");
           assert.notInclude(status, "a.txt");
         }),
@@ -10277,6 +10308,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           yield* fs.chmod(path.join(cwd, ".git/hooks", name), 0o755);
         }
         yield* writeTextFile(cwd, "a.txt", "a\n");
+        yield* writeTextFile(cwd, "README.md", "saved in the index\n");
+        yield* git(cwd, ["add", "README.md"]);
+        yield* writeTextFile(cwd, "README.md", "working copy\n");
         const events: string[] = [];
         const result = yield* (yield* GitVcsDriver.GitVcsDriver)
           .commit(cwd, "Add a", "", {
@@ -10288,7 +10322,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             },
           })
           .pipe(Effect.result);
-        return { events, committed: Result.isSuccess(result) };
+        return { cwd, events, committed: Result.isSuccess(result) };
       });
 
     it.effect("reports each commit hook finishing with its exit code", () =>
@@ -10310,9 +10344,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
     it.effect("reports the exit code of a commit hook that rejects the commit", () =>
       Effect.gen(function* () {
-        const { events, committed } = yield* commitWithHooks({ "commit-msg": "exit 3" });
+        const { cwd, events, committed } = yield* commitWithHooks({ "commit-msg": "exit 3" });
         assert.isFalse(committed);
         assert.deepEqual(events, ["start commit-msg", "finish commit-msg 3"]);
+        assert.equal(yield* git(cwd, ["show", ":README.md"]), "saved in the index");
       }),
     );
 
