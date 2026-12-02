@@ -259,6 +259,14 @@ describe("quiz cards", () => {
         earlierText: String.raw`Friction opposes sliding: $f = \mu F_N$.`,
       }),
     ).toMatch(/restates a formula/u);
+    expect(
+      cardReplyProblem({
+        reply: String.raw`The part into the ramp is $W_\perp = W\cos\theta$. A 2 kg block sits on a 30° ramp.`,
+        numberCard: true,
+        shownBefore: 250,
+        shownText: String.raw`The part along the ramp is $W_\parallel = W\sin\theta$.`,
+      }),
+    ).toBeUndefined();
   });
   it("allows formulas outside a number reply or with an explain-back purpose", () => {
     const formula = String.raw`$f = \mu F_N$`;

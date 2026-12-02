@@ -84,23 +84,29 @@ export function cardReplyProblem(input: {
   return "The learner sees only real message text and this reply; thinking, plans, and anything you wrote while thinking are summarized away and never shown. Give any verdict as visible text before the card. Then teach the idea this card tests, why it holds and the facts it needs, in visible text or in reply, and call the card again on a case that needs a step your teaching doesn't do. If this card is the opening check or an explain-back request, set purpose instead.";
 }
 
-/** TeX equations with a letter on each side and no digit on the right, as bare skeletons ("f=μF"). */
+// Subscripts and commands dropped, to tell a rule ($f = \mu F_N$) from a value ($R_1 = 10$).
+const bareTex = (side: string) =>
+  side
+    .replace(/[_^](?:\{[^{}]*\}|\\[A-Za-z]+|[\p{L}\p{N}])/gu, "")
+    .replace(/\\[A-Za-z]+|\\[,;! ]|[{}\s]/gu, "");
+// Subscripts and function names kept, so W_∥ = W sin θ and W_⊥ = W cos θ stay apart.
+const texKey = (side: string) => side.replace(/\\(?:left|right|[,;! ])|[{}\s]/gu, "");
+
+/** TeX equations with a letter on each side and no digit on the right, keyed for comparison. */
 function generalEquations(text: string): ReadonlyArray<string> {
   return [...text.matchAll(MATH)].flatMap(([span]) => {
     const math =
       span.startsWith("$$") || span.startsWith("\\") ? span.slice(2, -2) : span.slice(1, -1);
-    const sides = asRead(math)
-      .replace(/[_^](?:\{[^{}]*\}|\\[A-Za-z]+|[\p{L}\p{N}])/gu, "")
-      .replace(/\\[A-Za-z]+|\\[,;! ]/gu, "")
-      .replace(/[{}\s]/gu, "")
-      .split("=");
+    const sides = asRead(math).split("=");
     return sides.flatMap((left, index) => {
       const right = sides[index + 1];
-      if (right === undefined || !/\p{L}/u.test(left) || /[0-9]/u.test(right)) return [];
+      if (right === undefined) return [];
+      const [bareLeft, bareRight] = [bareTex(left), bareTex(right)];
+      if (!/\p{L}/u.test(bareLeft) || /[0-9]/u.test(bareRight)) return [];
       // x(t) = t² is the case's own function, not a rule.
-      const argument = /^\p{L}+\((\p{L})\)$/u.exec(left)?.[1];
-      return (right.match(/\p{L}/gu) ?? []).some((letter) => letter !== argument)
-        ? [`${left}=${right}`]
+      const argument = /^\p{L}+\((\p{L})\)$/u.exec(bareLeft)?.[1];
+      return (bareRight.match(/\p{L}/gu) ?? []).some((letter) => letter !== argument)
+        ? [`${texKey(left)}=${texKey(right)}`]
         : [];
     });
   });
