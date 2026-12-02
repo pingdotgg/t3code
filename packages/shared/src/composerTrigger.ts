@@ -1,4 +1,5 @@
 import { parseMarkdownFileLink } from "./markdownLinks.ts";
+import { isNetworkPath } from "./path.ts";
 
 export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
 export type ComposerSlashCommand = "model" | "plan" | "default";
@@ -34,6 +35,11 @@ function encodeMarkdownLinkDestination(path: string): string {
 
 const DRIVE_OR_ROOTED_PATH_PATTERN = /^(?:[a-z]:[\\/]|[\\/])/i;
 const URI_SCHEME_PREFIX_PATTERN = /^[a-z][a-z\d+.-]*:/i;
+const LOCAL_FILE_URL_PREFIX = "file://";
+
+function needsFileUrlPrefix(destination: string): boolean {
+  return destination.startsWith("/") && !parseMarkdownFileLink(destination);
+}
 
 // Relative paths need `./` when the parser rejects them or reads their prefix as a URI scheme.
 function needsDotSlashPrefix(path: string): boolean {
@@ -48,11 +54,23 @@ function needsDotSlashPrefix(path: string): boolean {
 export function serializeComposerFileLink(path: string): string {
   const label = escapeMarkdownLinkLabel(composerFileLinkBasename(path));
   const destination = encodeMarkdownLinkDestination(path);
+  if (!isNetworkPath(path) && needsFileUrlPrefix(destination)) {
+    return `[${label}](${LOCAL_FILE_URL_PREFIX}${destination})`;
+  }
   return `[${label}](${needsDotSlashPrefix(path) ? `./${destination}` : destination})`;
 }
 
-/** The file a composer link names. Drops only the `./` serializeComposerFileLink adds, not one the author wrote. */
 export function composerFileLinkPath(encodedDestination: string, decodedPath: string): string {
+  if (encodedDestination.startsWith("file:///")) {
+    const destination = encodedDestination.slice(LOCAL_FILE_URL_PREFIX.length);
+    const path = decodedPath.slice(LOCAL_FILE_URL_PREFIX.length);
+    if (
+      !isNetworkPath(path) &&
+      needsFileUrlPrefix(destination) &&
+      encodeMarkdownLinkDestination(path) === destination
+    )
+      return path;
+  }
   if (!encodedDestination.startsWith("./")) return decodedPath;
   const bare = decodedPath.slice(2);
   return needsDotSlashPrefix(bare) &&
