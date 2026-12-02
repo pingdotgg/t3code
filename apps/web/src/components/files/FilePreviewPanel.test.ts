@@ -1799,6 +1799,42 @@ Third}`;
     }
   });
 
+  it("keeps each EPUB image's SVG view fragment", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="chapter.xhtml" media-type="application/xhtml+xml"/><item id="p" href="panels.svg" media-type="image/svg+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "panels.svg",
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><rect width="100" height="100" fill="red"/><rect x="100" width="100" height="100" fill="blue"/></svg>',
+      )
+      .file(
+        "chapter.xhtml",
+        '<html><head><style>p{background:url("panels.svg#svgView(viewBox(100 0 100 100))")}</style></head><body><img src="panels.svg#svgView(viewBox(0,0,100,100))" alt="red"/><img src="panels.svg#svgView(viewBox(100,0,100,100))" alt="blue"/><object type="image/svg+xml" data="panels.svg#svgView(viewBox(50,0,100,100))">mixed</object><video poster="panels.svg#svgView(viewBox(0,0,50,50))"/></body></html>',
+      );
+    const { html, assets, styles } = await (await openEpub(archive)).page(0);
+    try {
+      expect(assets).toHaveLength(1);
+      expect(styles?.[0]?.css).toContain(
+        `url("${assets[0]}#svgView(viewBox(100%200%20100%20100))")`,
+      );
+      expect(html).toContain(`poster="${assets[0]}#svgView(viewBox(0,0,50,50))"`);
+      const sources = [...html.matchAll(/src="([^"]*)"/g)].map((match) => match[1]);
+      expect(sources).toEqual([
+        `${assets[0]}#svgView(viewBox(0,0,100,100))`,
+        `${assets[0]}#svgView(viewBox(100,0,100,100))`,
+        `${assets[0]}#svgView(viewBox(50,0,100,100))`,
+      ]);
+    } finally {
+      for (const url of assets) URL.revokeObjectURL(url);
+    }
+  });
+
   it("keeps line-continued fonts in EPUB SVG stylesheets", async () => {
     const font = Buffer.concat([Buffer.from("OTTO"), Buffer.alloc(8)]).toString("base64");
     const continued = `${font.slice(0, 8)}\\\n${font.slice(8)}`;
