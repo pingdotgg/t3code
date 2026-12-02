@@ -1464,7 +1464,10 @@ export function markdownFootnoteLabels(markdown: string): string[] {
     .slice(0, labels.length);
   return labels.filter((_, index) => {
     const paragraph = paragraphs[index];
-    return paragraph !== undefined && footnoteRefAnchor(paragraph)?.properties.dataFootnoteRef !== undefined;
+    return (
+      paragraph !== undefined &&
+      footnoteRefAnchor(paragraph)?.properties.dataFootnoteRef !== undefined
+    );
   });
 }
 
