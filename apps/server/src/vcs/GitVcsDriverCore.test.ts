@@ -10572,7 +10572,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    const commitWithHooks = (hooks: Record<string, string>) =>
+    const commitWithHooks = (hooks: Record<string, string>, concurrent?: "add" | "commit") =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
         yield* writeTextFile(cwd, "format[1].txt", "original\n");
@@ -10589,7 +10589,52 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["add", "README.md"]);
         yield* writeTextFile(cwd, "README.md", "working copy\n");
         const events: string[] = [];
-        const result = yield* (yield* GitVcsDriver.GitVcsDriver)
+        const concurrentExit = yield* Ref.make<number | null>(null);
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            const handle = yield* delegate.spawn(command);
+            if (!concurrent || !ChildProcess.isStandardCommand(command)) return handle;
+            const after =
+              concurrent === "add"
+                ? ["--cached", "--name-only", head]
+                : ["rev-list", "--parents", "HEAD"];
+            if (!after.every((arg) => command.args.includes(arg))) return handle;
+            return ChildProcessSpawner.makeHandle({
+              ...handle,
+              exitCode: handle.exitCode.pipe(
+                Effect.tap(() =>
+                  Effect.gen(function* () {
+                    const file = concurrent === "add" ? "format[1].txt" : "a.txt";
+                    yield* fs.writeFileString(path.join(cwd, file), "concurrent edit\n");
+                    const args =
+                      concurrent === "add"
+                        ? ["--literal-pathspecs", "add", "--", file]
+                        : [
+                            "-c",
+                            "core.hooksPath=.git/no-hooks",
+                            "commit",
+                            "--only",
+                            "-m",
+                            "Concurrent commit",
+                            "--",
+                            file,
+                          ];
+                    yield* Ref.set(
+                      concurrentExit,
+                      NodeChildProcess.spawnSync("git", args, { cwd }).status,
+                    );
+                  }).pipe(Effect.orDie),
+                ),
+              ),
+            });
+          }),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provide(layerServerConfig),
+        );
+        const result = yield* driver
           .commit(cwd, "Add a", "", {
             stage: { filePaths: ["a.txt"] },
             progress: {
@@ -10599,11 +10644,45 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             },
           })
           .pipe(Effect.result);
-        return { cwd, head, events, committed: Result.isSuccess(result) };
+        return {
+          cwd,
+          head,
+          events,
+          committed: Result.isSuccess(result),
+          concurrentExit: yield* Ref.get(concurrentExit),
+        };
       });
 
     const formatExcludedFiles =
       "echo formatted > 'format[1].txt'\necho formatted > README.md\ngit --literal-pathspecs add -- 'format[1].txt' README.md";
+
+    it.effect("holds the index lock while synchronizing hook edits from a partial commit", () =>
+      Effect.gen(function* () {
+        const { cwd, committed, concurrentExit } = yield* commitWithHooks(
+          { "pre-commit": formatExcludedFiles },
+          "add",
+        );
+        assert.isTrue(committed);
+        assert.equal(concurrentExit, 128);
+        assert.equal(yield* git(cwd, ["show", ":format[1].txt"]), "formatted");
+        assert.equal(yield* git(cwd, ["show", ":README.md"]), "saved in the index");
+        yield* git(cwd, ["--literal-pathspecs", "add", "--", "format[1].txt"]);
+        assert.equal(yield* git(cwd, ["show", ":format[1].txt"]), "concurrent edit");
+      }),
+    );
+
+    it.effect("syncs the selected index against the latest HEAD after a concurrent commit", () =>
+      Effect.gen(function* () {
+        const { cwd, committed, concurrentExit } = yield* commitWithHooks(
+          { "pre-commit": formatExcludedFiles },
+          "commit",
+        );
+        assert.isTrue(committed);
+        assert.equal(concurrentExit, 0);
+        assert.equal(yield* git(cwd, ["show", "HEAD:a.txt"]), "concurrent edit");
+        assert.equal(yield* git(cwd, ["show", ":a.txt"]), "concurrent edit");
+      }),
+    );
 
     it.effect("reports each commit hook finishing with its exit code", () =>
       Effect.gen(function* () {

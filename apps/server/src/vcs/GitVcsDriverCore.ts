@@ -4294,6 +4294,57 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
     });
 
+  const withLockedCommitIndex = Effect.fnUntraced(function* (
+    cwd: string,
+    update: (env: NodeJS.ProcessEnv) => Effect.Effect<void, GitCommandError>,
+  ) {
+    const operation = "GitVcsDriver.commit.syncSelectedIndex";
+    const indexLocation = yield* runGitStdout(operation, cwd, ["rev-parse", "--git-path", "index"]);
+    return yield* Effect.scoped(
+      Effect.gen(function* () {
+        const physicalCwd = yield* fileSystem.realPath(cwd);
+        const indexPath = yield* fileSystem.realPath(
+          path.resolve(physicalCwd, indexLocation.replace(/\n$/, "")),
+        );
+        const lockPath = `${indexPath}.lock`;
+        const directory = yield* fileSystem.makeTempDirectoryScoped({
+          directory: path.dirname(indexPath),
+          prefix: "t3code-commit-index-",
+        });
+        const copy = path.join(directory, "index");
+        // Git owns writes to the scratch index. Hold the real lock across the snapshot and install.
+        yield* Effect.acquireUseRelease(
+          fileSystem.writeFile(lockPath, new Uint8Array(), { flag: "wx" }),
+          () =>
+            Effect.gen(function* () {
+              const { mtime } = yield* fileSystem.stat(indexPath);
+              yield* fileSystem.copyFile(indexPath, copy);
+              const indexTime = Option.match(mtime, {
+                onNone: () => 0,
+                onSome: (date) => Math.max(0, Math.floor(date.getTime() / 1000)),
+              });
+              yield* fileSystem.utimes(copy, indexTime, indexTime);
+              yield* update({ GIT_INDEX_FILE: copy });
+              // Node's rename can still publish after interruption. Keep the lock until it returns.
+              yield* fileSystem.rename(copy, indexPath).pipe(Effect.uninterruptible);
+            }),
+          () => fileSystem.remove(lockPath).pipe(Effect.ignore({ log: "Debug" })),
+        );
+      }),
+    ).pipe(
+      Effect.catchTags({
+        PlatformError: (cause) =>
+          new GitCommandError({
+            operation,
+            command: "git reset",
+            cwd,
+            detail: "Could not lock or update the Git index after the partial commit.",
+            cause,
+          }),
+      }),
+    );
+  });
+
   const commit: GitVcsDriver.GitVcsDriver["Service"]["commit"] = Effect.fn("commit")(function* (
     cwd,
     subject,
@@ -4437,37 +4488,51 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const extraPaths = splitNullSeparatedGitStdoutPaths(committed).filter(
         (file) => !isSelected(file),
       );
-      let indexPaths = { args: selection.args, stdin: selection.stdin };
-      if (extraPaths.length > 0) {
-        const staged = yield* executeGit(
-          "GitVcsDriver.commit.stagedPaths",
+      const resetIndex = (paths: ReturnType<typeof commitPathspecs>, env?: NodeJS.ProcessEnv) =>
+        runGit(
+          "GitVcsDriver.commit.syncSelectedIndex",
           cwd,
-          [...diffCached, ...names, base, "--"],
-          output,
+          ["reset", "--quiet", "HEAD", ...paths.args],
+          { stdin: paths.stdin, env },
         );
-        if (!staged.stdoutTruncated) {
-          const excluded = new Set(
-            splitNullSeparatedGitStdoutPaths(staged).filter((file) => !isSelected(file)),
-          );
-          const excludedDirectories = new Set(
-            [...excluded].flatMap((file) => [...gitPathParents(file)]),
-          );
-          // A hook can replace a directory with a file, or vice versa.
-          const safePaths = extraPaths.filter(
-            (file) =>
-              !excluded.has(file) &&
-              !excludedDirectories.has(file) &&
-              ![...gitPathParents(file)].some((parent) => excluded.has(parent)),
-          );
-          indexPaths = commitPathspecs([...selection.filePaths, ...safePaths], selection.fromStdin);
-        }
+      if (extraPaths.length === 0) {
+        yield* resetIndex(selection);
+      } else {
+        yield* withLockedCommitIndex(cwd, (env) =>
+          Effect.gen(function* () {
+            const currentHead = yield* runGitStdout("GitVcsDriver.commit.checkHead", cwd, [
+              "rev-parse",
+              "--verify",
+              "HEAD",
+            ]);
+            if (currentHead.trim() !== commitSha) return yield* resetIndex(selection, env);
+            const staged = yield* executeGit(
+              "GitVcsDriver.commit.stagedPaths",
+              cwd,
+              [...diffCached, ...names, base, "--"],
+              { ...output, env },
+            );
+            if (staged.stdoutTruncated) return yield* resetIndex(selection, env);
+            const excluded = new Set(
+              splitNullSeparatedGitStdoutPaths(staged).filter((file) => !isSelected(file)),
+            );
+            const excludedDirectories = new Set(
+              [...excluded].flatMap((file) => [...gitPathParents(file)]),
+            );
+            // A hook can replace a directory with a file, or vice versa.
+            const safePaths = extraPaths.filter(
+              (file) =>
+                !excluded.has(file) &&
+                !excludedDirectories.has(file) &&
+                ![...gitPathParents(file)].some((parent) => excluded.has(parent)),
+            );
+            yield* resetIndex(
+              commitPathspecs([...selection.filePaths, ...safePaths], selection.fromStdin),
+              env,
+            );
+          }),
+        );
       }
-      yield* runGit(
-        "GitVcsDriver.commit.syncSelectedIndex",
-        cwd,
-        ["reset", "--quiet", commitSha, ...indexPaths.args],
-        { stdin: indexPaths.stdin },
-      );
     });
     // The commit is already recorded, so a failed sync is reported, not raised.
     const indexSyncFailed = yield* syncSelectedIndex().pipe(
