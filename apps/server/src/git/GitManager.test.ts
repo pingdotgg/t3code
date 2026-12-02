@@ -4788,7 +4788,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       const gate = {
         // The push's own status read, after it learned which branch is checked out.
         matches: (args: ReadonlyArray<string>) =>
-          args.join(" ") === "rev-list --left-right --count HEAD...@{upstream}",
+          args.slice(0, 3).join(" ") === "rev-list --left-right --count",
         reached: yield* Deferred.make<void>(),
         release: yield* Deferred.make<void>(),
       };
