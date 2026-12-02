@@ -650,7 +650,7 @@ const GUARDED_LESSON_TOOLS = new Set([
   HTML_RENDER_TOOL_NAME,
 ]);
 // Their results (and course_update's input) carry pset answers and prepared quiz keys.
-const COURSE_ANSWER_TOOLS = new Set([
+export const COURSE_ANSWER_TOOLS = new Set([
   "course_read",
   "course_problems",
   "course_reference_fetch",
@@ -1365,7 +1365,17 @@ export const layer: Layer.Layer<
         const lessonThread =
           input.appThread.lesson !== undefined ||
           isSideChatThread(input.appThread) ||
-          (yield* courses.isPrepThread(input.appThread.id).pipe(Effect.orElseSucceed(() => false)));
+          (yield* courses.isPrepThread(input.appThread.id).pipe(
+            Effect.tapError(() =>
+              Effect.logWarning(
+                "Could not check course prep-thread status; continuing without prep redaction",
+                {
+                  threadId: input.appThread.id,
+                },
+              ),
+            ),
+            Effect.orElseSucceed(() => false),
+          ));
         // Set when ingestion ends or finalization settles the run's open items, which a later
         // streaming snapshot must not reopen.
         let idleFlushClosed = false;

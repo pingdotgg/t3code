@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import {
   CheckpointScopeId,
   ChatAttachmentId,
@@ -5021,6 +5022,12 @@ it.effect.each([
     assert.deepEqual(yield* Ref.get(texts), expected);
   }),
 );
+
+it("resolves every course answer tool before redacting", () => {
+  for (const name of RunExecutionService.COURSE_ANSWER_TOOLS) {
+    assert.strictEqual(resolveT3McpToolId(`mcp__t3-code__${name}`), name);
+  }
+});
 
 it.effect.each([
   {

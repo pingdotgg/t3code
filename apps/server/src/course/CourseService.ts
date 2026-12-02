@@ -393,7 +393,7 @@ export const make = Effect.fn("CourseService.make")(function* (stateDir: string)
             ...(unit.section ? { section: unit.section } : {}),
             prepared: { plan: false, quiz: false },
           })),
-          prepThreadIds: [],
+          prepThreadIds: linked.flatMap((course) => course.prepThreadIds),
           ...(source.problemSets
             ? {
                 problemSets: problemSetMetadata(source),

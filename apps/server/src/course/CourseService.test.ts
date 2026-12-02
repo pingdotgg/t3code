@@ -520,19 +520,30 @@ describe("CourseService", () => {
     ),
   );
 
-  it.effect("gives another lesson's same-titled course its own folder", () =>
+  it.effect.each([
+    { name: "another lesson", lessonThreadId: ThreadId.make("lesson-2"), replaces: false },
+    { name: "the same lesson", lessonThreadId: threadId, replaces: true },
+  ])("adds a differently titled course for $name", ({ lessonThreadId, replaces }) =>
     withService((service) =>
       Effect.gen(function* () {
         const first = yield* service.add({ lessonThreadId: threadId, title: "Курс", units: ["A"] });
         yield* service.update({ courseId: first.id, unit: 1, plan: "first lesson's plan" });
+        yield* service.recordPrepThread(first.id, ThreadId.make("old-prep"));
         const second = yield* service.add({
-          lessonThreadId: ThreadId.make("lesson-2"),
+          lessonThreadId,
           title: "Другой курс",
           units: ["B"],
         });
         assert.notStrictEqual(second.id, first.id);
         assert.isUndefined((yield* service.readUnit({ courseId: second.id, unit: 1 })).plan);
-        assert.strictEqual((yield* service.get({ id: first.id })).lessonThreadId, threadId);
+        assert.isTrue(yield* service.isPrepThread(ThreadId.make("old-prep")));
+        assert.deepStrictEqual(second.prepThreadIds, replaces ? [ThreadId.make("old-prep")] : []);
+        if (replaces) {
+          assert.strictEqual((yield* service.get({ lessonThreadId: threadId })).id, second.id);
+          assert.strictEqual((yield* service.list).length, 1);
+        } else {
+          assert.strictEqual((yield* service.get({ id: first.id })).lessonThreadId, threadId);
+        }
       }),
     ),
   );

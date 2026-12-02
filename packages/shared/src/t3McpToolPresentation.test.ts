@@ -9,6 +9,9 @@ import {
 
 describe("resolveT3McpToolPresentation", () => {
   it("recognizes every T3 tool across provider prefixes and completion suffixes", () => {
+    expect(resolveT3McpToolDefinition("mcp__t3-code__lesson_create")).toMatchObject({
+      labels: ["Start", "Starting", "Started", "a lesson"],
+    });
     for (const tool of T3_MCP_TOOL_NAMES) {
       const presentation = resolveT3McpToolPresentation(tool);
       for (const prefix of [
@@ -71,6 +74,7 @@ describe("resolveT3McpSummaryAction", () => {
     expect(resolveT3McpSummaryAction("delegate_task", { task: "x" })).toBe("delegate");
     expect(resolveT3McpSummaryAction("quiz_card", {})).toBe("quiz-card");
     expect(resolveT3McpSummaryAction("question_card", {})).toBe("question-card");
+    expect(resolveT3McpSummaryAction("lesson_create", {})).toBe("thread-create");
     expect(resolveT3McpSummaryAction("course_read", {})).toBe("course-read");
     expect(resolveT3McpSummaryAction("knowledge_map_mark_done", {})).toBe("knowledge-update");
   });
