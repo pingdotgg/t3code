@@ -696,12 +696,12 @@ const canonicalUrl = new URL(Astro.url.pathname, Astro.site);
       height: 34px;
       padding: 0 8px;
     }
+  }
 
+  /* No room beside Docs and Download; the footer still links GitHub. */
+  @media (max-width: 600px) {
     .nav-stars {
-      height: 34px;
-      gap: 6px;
-      padding: 0 12px;
-      font-size: 12px;
+      display: none;
     }
   }
 </style>
