@@ -2372,6 +2372,38 @@ it("retries a failed workspace PDF with a URL renewed after the retry", async ()
   }
 });
 
+it("reauthorizes an attachment PDF when its viewer retries an expired link", async () => {
+  using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(false);
+  const expired = URL.createObjectURL(planningPdf());
+  URL.revokeObjectURL(expired);
+  const renewed = URL.createObjectURL(planningPdf());
+  refresh.mockReset().mockResolvedValueOnce(expired).mockResolvedValue(renewed);
+  using fetch = vi.spyOn(globalThis, "fetch");
+  try {
+    await using screen = await render(
+      <AttachmentFilePreview
+        name="planning.pdf"
+        mimeType="application/pdf"
+        sizeBytes={0}
+        asset={{ environmentId: EnvironmentId.make("test"), attachmentId: "planning" }}
+      />,
+    );
+    const retry = screen.getByRole("button", { name: "Try again", exact: true });
+    await expect.element(retry).toBeVisible();
+    const failure = screen.container.querySelector('[role="alert"] p')!.textContent!;
+    await retry.click();
+    const result = screen.getByText(
+      new RegExp(`^(1 / 3 pages|${failure.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})$`),
+    );
+    await expect.element(result).toBeVisible();
+    expect(result.element().textContent).toBe("1 / 3 pages");
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(fetch.mock.calls.filter(([input]) => input === expired)).toHaveLength(1);
+  } finally {
+    URL.revokeObjectURL(renewed);
+  }
+});
+
 it("keeps a workspace PDF's page, offset and zoom when a new revision reloads it", async () => {
   assetUrlState.mockReset();
   pdfOpens.length = 0;
