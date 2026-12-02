@@ -230,7 +230,13 @@ function ThreadWorkspaceDialog({
                 <div className="text-label">
                   <T>Current folder</T>
                 </div>
-                <code className="block break-all text-meta text-muted-foreground">{source}</code>
+                <SharedTooltipTrigger
+                  render={<code className="flex min-w-0 text-meta text-muted-foreground" />}
+                  label={source}
+                  variant="code"
+                >
+                  <MiddleTruncate value={source} showTitle={false} />
+                </SharedTooltipTrigger>
               </div>
             ) : null}
             {mode === "project" ? (
@@ -248,9 +254,15 @@ function ThreadWorkspaceDialog({
                     <Radio value={project.id} />
                     <span className="min-w-0">
                       <span className="block text-label">{project.title}</span>
-                      <span className="block break-all font-mono text-meta text-muted-foreground">
-                        {project.workspaceRoot}
-                      </span>
+                      <SharedTooltipTrigger
+                        render={
+                          <span className="flex min-w-0 font-mono text-meta text-muted-foreground" />
+                        }
+                        label={project.workspaceRoot}
+                        variant="code"
+                      >
+                        <MiddleTruncate value={project.workspaceRoot} showTitle={false} />
+                      </SharedTooltipTrigger>
                     </span>
                   </label>
                 ))}
