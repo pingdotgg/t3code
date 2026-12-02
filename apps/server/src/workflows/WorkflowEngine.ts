@@ -83,7 +83,10 @@ const STOP_RETRY_EVERY = Duration.seconds(30);
 const STOP_TIMEOUT = Duration.seconds(30);
 const STOP_CONCURRENCY = 4;
 const LOOK_EVERY = Duration.minutes(1);
-const LOOK_AT_MOST = 500;
+// Issue listings are newest-created first, and some trackers refuse a page over 250. Pull
+// request listings are most recently updated first, so a new one can sit behind old ones.
+const ISSUES_LOOK_AT_MOST = 100;
+const PULL_REQUESTS_LOOK_AT_MOST = 500;
 const DEFAULT_SIGNAL_TTL = Duration.days(7);
 const RESUME_LOOK_EVERY = Duration.millis(25);
 const RESUME_LOOKS = 80;
@@ -480,6 +483,8 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         const at = DateTime.toEpochMillis(now);
         if (last !== undefined && at - last < Duration.toMillis(LOOK_EVERY)) continue;
         lookedAt.set(id, at);
+        const lookAtMost =
+          trigger.kind === "issues" ? ISSUES_LOOK_AT_MOST : PULL_REQUESTS_LOOK_AT_MOST;
         const found =
           trigger.kind === "issues"
             ? forge.issues.list({
@@ -487,14 +492,14 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                 // Closed ones too: an item can open and close between two looks.
                 state: "all",
                 sort: "created",
-                limit: LOOK_AT_MOST,
+                limit: lookAtMost,
                 labels: trigger.labels,
                 query: trigger.query,
               })
             : forge.pullRequests.list({
                 project: trigger.project,
                 state: "all",
-                limit: LOOK_AT_MOST,
+                limit: lookAtMost,
                 query: trigger.query,
               });
         const sinceMillis = millisOf(since) ?? at;
@@ -509,7 +514,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                   return created === undefined || created < sinceMillis ? [] : [{ entry, created }];
                 })
                 .toSorted((a, b) => a.created - b.created);
-              if (entries.length >= LOOK_AT_MOST && fresh.length === entries.length) {
+              if (entries.length >= lookAtMost && fresh.length === entries.length) {
                 yield* Effect.logWarning(
                   "More new items than one look reads; older ones among them start no run",
                   { trigger: id, read: entries.length },
