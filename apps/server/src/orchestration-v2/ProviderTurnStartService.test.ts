@@ -188,7 +188,12 @@ function startWithMissingWorktree(
         Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
           runForThread: () => Effect.succeed({ status: "no-script" }),
         }),
-        Layer.mock(ThreadWorktreeRestore)({ takeRecreated: () => Effect.undefined }),
+        Layer.mock(ThreadWorktreeRestore)({
+          markSetupPending: () => Effect.void,
+          pendingSetup: () => Effect.undefined,
+          setupDone: () => Effect.void,
+          runSetupOnce: (_worktreePath, setup) => setup,
+        }),
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({}),
         Layer.mock(EventSink.EventSinkV2)({ writeIfRunCurrent }),
         IdAllocator.layer,
@@ -413,13 +418,15 @@ effectIt.effect("restores a missing worktree before a send only under the worksp
       }),
     ).pipe(Effect.flatMap(Fiber.join));
     expect(restoreLeaseCreateWorktree).toHaveBeenCalledTimes(1);
-    // Turn start finds the checkout present, so it runs setup from this hand-over, once, even
-    // after a restart and for a fork sharing the checkout.
-    const { takeRecreated } = yield* ThreadWorktreeRestore.pipe(
+    // Turn start finds the checkout present and runs setup from this hand-over, after a restart
+    // too, until setup succeeds.
+    const { pendingSetup, setupDone } = yield* ThreadWorktreeRestore.pipe(
       Effect.provide(layerRestoreLeaseTest()),
     );
-    expect(yield* takeRecreated({ projectId, worktreePath })).toMatchObject({ worktreePath });
-    expect(yield* takeRecreated({ projectId, worktreePath })).toBeUndefined();
+    expect(yield* pendingSetup({ projectId, worktreePath })).toMatchObject({ worktreePath });
+    expect(yield* pendingSetup({ projectId, worktreePath })).toMatchObject({ worktreePath });
+    yield* setupDone(worktreePath);
+    expect(yield* pendingSetup({ projectId, worktreePath })).toBeUndefined();
   }).pipe(Effect.provide(layerRestoreLeaseTest())),
 );
 
@@ -435,7 +442,7 @@ effectIt.effect("a cancelled restore still hands its recreated worktree to setup
         Effect.as({} as never),
       ),
     );
-    const { restoreLeased, takeRecreated } = yield* ThreadWorktreeRestore;
+    const { restoreLeased, pendingSetup } = yield* ThreadWorktreeRestore;
     const restoring = yield* restoreLeased({
       id: ThreadId.make("thread_cancelled_restore"),
       projectId,
@@ -448,7 +455,51 @@ effectIt.effect("a cancelled restore still hands its recreated worktree to setup
     );
     yield* Deferred.succeed(release, undefined);
     yield* Fiber.join(interrupting);
-    expect(yield* takeRecreated({ projectId, worktreePath })).toMatchObject({ worktreePath });
+    expect(yield* pendingSetup({ projectId, worktreePath })).toMatchObject({ worktreePath });
+  }).pipe(Effect.provide(layerRestoreLeaseTest())),
+);
+
+effectIt.effect("runs a shared checkout's restored setup once at a time", () =>
+  Effect.gen(function* () {
+    const worktreePath = `${managedWorktreesDir}/project/feature-restore`;
+    const projectId = ProjectId.make("project_shared_setup");
+    const { restoreLeased, pendingSetup, runSetupOnce, setupDone } = yield* ThreadWorktreeRestore;
+    yield* restoreLeased({
+      id: ThreadId.make("thread_shared_setup"),
+      projectId,
+      worktreePath,
+      branch: "feature/restore",
+    });
+    const running = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const first = yield* runSetupOnce(
+      worktreePath,
+      Deferred.succeed(running, undefined).pipe(
+        Effect.andThen(Deferred.await(release)),
+        Effect.as("first"),
+      ),
+      { recreated: false },
+    ).pipe(Effect.forkChild({ startImmediately: true }));
+    yield* Deferred.await(running);
+    // Another thread sharing the checkout starts its turn without running setup again.
+    expect(yield* pendingSetup({ projectId, worktreePath })).toBeUndefined();
+    expect(
+      yield* runSetupOnce(worktreePath, Effect.succeed("second"), { recreated: false }),
+    ).toBeUndefined();
+    yield* Deferred.succeed(release, undefined);
+    expect(yield* Fiber.join(first)).toBe("first");
+    // Setup never cleared the marker, so the next turn runs it again.
+    expect(yield* pendingSetup({ projectId, worktreePath })).toMatchObject({ worktreePath });
+    // Two turns read the marker before either runs setup: the later one finds it cleared.
+    expect(yield* pendingSetup({ projectId, worktreePath })).toMatchObject({ worktreePath });
+    expect(
+      yield* runSetupOnce(worktreePath, setupDone(worktreePath).pipe(Effect.as("third")), {
+        recreated: false,
+      }),
+    ).toBe("third");
+    expect(
+      yield* runSetupOnce(worktreePath, Effect.succeed("fourth"), { recreated: false }),
+    ).toBeUndefined();
   }).pipe(Effect.provide(layerRestoreLeaseTest())),
 );
 
@@ -1615,6 +1666,8 @@ function makeLocalCommandHarness(input: {
   );
   const recreatedBeforeDispatch = { pending: input.recreatedBeforeDispatch === true };
   let allocatedPositionCount = 0;
+  const markSetupPending = vi.fn(() => Effect.void);
+  const setupDone = vi.fn<ThreadWorktreeRestore["Service"]["setupDone"]>(() => Effect.void);
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -1640,7 +1693,10 @@ function makeLocalCommandHarness(input: {
           runForThread: input.runSetup ?? (() => Effect.succeed({ status: "no-script" })),
         }),
         Layer.mock(ThreadWorktreeRestore)({
-          takeRecreated: () =>
+          markSetupPending,
+          setupDone,
+          runSetupOnce: (_worktreePath, setup) => setup,
+          pendingSetup: () =>
             Effect.sync(() => {
               if (!recreatedBeforeDispatch.pending || input.worktreePath === undefined) return;
               recreatedBeforeDispatch.pending = false;
@@ -1769,6 +1825,8 @@ function makeLocalCommandHarness(input: {
     resolveRuntimePolicy,
     repositoryRoot,
     createWorktree,
+    markSetupPending,
+    setupDone,
     open,
     fallbackEnsureThread,
     writeIfRunCurrent,
@@ -2524,11 +2582,13 @@ effectIt.effect("leaves a managed worktree folder without .git that holds user f
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-effectIt.effect.each([
+effectIt.effect.each<{ async: boolean; exitCode: number | null; clearFails?: boolean }>([
   { async: false, exitCode: 0 },
   { async: false, exitCode: 1 },
+  { async: false, exitCode: null },
   { async: true, exitCode: 0 },
-])("restored setup respects async=$async and exitCode=$exitCode", (input) =>
+  { async: false, exitCode: 0, clearFails: true },
+])("restored setup respects async=$async, exitCode=$exitCode, clearFails=$clearFails", (input) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -2564,19 +2624,39 @@ effectIt.effect.each([
         .makeDirectory(path.join(worktreePath, ".git"), { recursive: true })
         .pipe(Effect.as({} as never), Effect.orDie),
     );
+    // A marker left behind would rerun setup on the retried start instead of opening the provider.
+    if (input.clearFails === true)
+      harness.setupDone.mockImplementation(() =>
+        Effect.fail(
+          PlatformError.systemError({
+            _tag: "PermissionDenied",
+            module: "FileSystem",
+            method: "remove",
+          }),
+        ),
+      );
 
     const startup = yield* harness.start.pipe(Effect.forkChild({ startImmediately: true }));
     yield* Deferred.await(setupStarted);
     if (input.async) yield* Fiber.join(startup);
     else expect(harness.open).not.toHaveBeenCalled();
-    yield* Deferred.succeed(setupDone, { exitCode: input.exitCode, durationMs: 0 });
-    yield* Deferred.await(completionObserved);
-    yield* Fiber.join(startup);
+    if (input.exitCode === null) {
+      yield* Fiber.interrupt(startup);
+    } else {
+      yield* Deferred.succeed(setupDone, { exitCode: input.exitCode, durationMs: 0 });
+      yield* Deferred.await(completionObserved);
+      yield* Fiber.join(startup);
+    }
 
-    const failed = !input.async && input.exitCode !== 0;
-    expect(harness.projection().runs.at(-1)?.status).toBe(failed ? "failed" : "running");
+    // Setup stays pending unless it succeeds, so a failed or stopped one runs on the next send.
+    expect(harness.markSetupPending).toHaveBeenCalledWith(worktreePath);
+    const scriptFailed = !input.async && input.exitCode !== 0;
+    const failed = scriptFailed || input.clearFails === true;
+    expect(harness.setupDone).toHaveBeenCalledTimes(scriptFailed ? 0 : 1);
     expect(harness.open).toHaveBeenCalledTimes(failed ? 0 : 1);
-    if (failed) {
+    if (input.exitCode === null) return;
+    expect(harness.projection().runs.at(-1)?.status).toBe(failed ? "failed" : "running");
+    if (scriptFailed) {
       expect(harness.projection().turnItems).toMatchObject([
         {
           type: "error",
@@ -2585,6 +2665,10 @@ effectIt.effect.each([
             message: `Setup script exited with ${input.exitCode} in '${worktreePath}'.`,
           },
         },
+      ]);
+    } else if (failed) {
+      expect(harness.projection().turnItems).toMatchObject([
+        { type: "error", title: "Couldn't set up restored workspace" },
       ]);
     }
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),

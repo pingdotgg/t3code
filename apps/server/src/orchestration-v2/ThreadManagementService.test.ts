@@ -125,12 +125,7 @@ const makeLayer = (options?: {
   );
   const layerReceipts = CommandReceiptStore.layer.pipe(Layer.provide(layerDb));
   const layerWorktreeRestore =
-    options?.worktreeRestore ??
-    Layer.succeed(ThreadWorktreeRestore, {
-      takeRecreated: () => Effect.undefined,
-      restoreLeased: () => Effect.void,
-      restore: () => Effect.void,
-    });
+    options?.worktreeRestore ?? Layer.mock(ThreadWorktreeRestore)({ restore: () => Effect.void });
   const layerMgmt = Layer.fresh(ThreadManagementService.layerWithLegacyImporter).pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -340,7 +335,10 @@ it.effect.each([
   const layerTest = ThreadManagementService.layerWithLegacyImporter.pipe(
     Layer.provide(
       Layer.succeed(ThreadWorktreeRestore, {
-        takeRecreated: () => Effect.undefined,
+        markSetupPending: () => Effect.void,
+        pendingSetup: () => Effect.undefined,
+        setupDone: () => Effect.void,
+        runSetupOnce: (_worktreePath, setup) => setup,
         restoreLeased: () => Effect.void,
         restore: () =>
           Effect.fail(
