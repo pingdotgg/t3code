@@ -1297,7 +1297,7 @@ describe("PullRequestSyncReactor", () => {
     }),
   );
 
-  it.effect("leaves a forge CLI slot for reads outside the sweep", () =>
+  it.effect("leaves every forge CLI slot for reads outside the sweep", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse(NOW));
       const asked = yield* Queue.unbounded<void>();
@@ -1354,10 +1354,17 @@ describe("PullRequestSyncReactor", () => {
         yield* Deferred.succeed(fixture.activation, undefined);
         yield* Queue.takeN(asked, numbers.length);
         yield* Queue.takeN(started, 3);
-        const panel = yield* glab("panel").pipe(Effect.forkChild({ startImmediately: true }));
-        assert.strictEqual(yield* Queue.take(started), "panel");
+        const panels = yield* Effect.forEach(["panel-1", "panel-2", "panel-3", "panel-4"], (name) =>
+          glab(name).pipe(Effect.forkChild({ startImmediately: true })),
+        );
+        assert.deepStrictEqual([...(yield* Queue.takeN(started, panels.length))].toSorted(), [
+          "panel-1",
+          "panel-2",
+          "panel-3",
+          "panel-4",
+        ]);
         yield* Deferred.succeed(release, undefined);
-        yield* Fiber.join(panel);
+        yield* Effect.forEach(panels, Fiber.join);
         yield* reactor.drain;
         assert.strictEqual((yield* Ref.get(fixture.summaryCalls)).length, numbers.length);
       }).pipe(Effect.provide(fixture.layer));

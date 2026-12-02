@@ -856,7 +856,7 @@ it.effect("prunes past the kept number when runs share a start time, and tells w
   ),
 );
 
-it.effect("pruning keeps the keys of runs opened issues and pull requests started", () =>
+it.effect("pruning keeps the key of every skipped run it deletes", () =>
   withStore(
     Effect.gen(function* () {
       const store = yield* WorkflowStore.WorkflowStore;
@@ -873,10 +873,12 @@ it.effect("pruning keeps the keys of runs opened issues and pull requests starte
       }
       assert.equal(yield* store.pruneSkipped(0, 100), keys.length);
       assert.deepStrictEqual(yield* store.runs(undefined), []);
-      assert.deepStrictEqual(
-        yield* Effect.forEach(keys, (key) => store.openedRunSeen("intake", key)),
-        [true, true, false, false],
-      );
+      assert.deepStrictEqual(yield* Effect.forEach(keys, (key) => store.runSeen("intake", key)), [
+        true,
+        true,
+        true,
+        true,
+      ]);
     }),
   ),
 );
