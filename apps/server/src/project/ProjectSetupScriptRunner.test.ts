@@ -454,7 +454,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("POSIX setup co
   ])("reports a nonzero completion for $name", ({ command, exitCode }) =>
     Effect.gen(function* () {
       const result = yield* runObservedSetup(command);
-      if (exitCode === undefined) assert.isAbove(result.exitCode, 0);
+      if (exitCode === undefined) assert.isAbove(result.exitCode ?? 0, 0);
       else assert.equal(result.exitCode, exitCode);
     }),
   );
