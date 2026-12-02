@@ -1742,12 +1742,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
       return next;
     });
   });
-  const gapSeamsByRow = historyGapSeamsByRow(
-    historyControls?.gaps,
-    rows,
-    timelineRowHistoryEndOrdinal,
+  const gapRowsKey = gapSeamsKey(
+    historyGapSeamsByRow(historyControls?.gaps, rows, timelineRowHistoryEndOrdinal),
   );
-  const gapRowsKey = gapSeamsByRow.size === 0 ? "" : JSON.stringify([...gapSeamsByRow]);
+  // Rebuilt from the key, so a streamed row update keeps renderItem and the rows it renders.
+  const gapSeamsByRow = gapSeamsFromKey(gapRowsKey);
   const onLoadGap = historyControls?.onLoadGap;
   const gapControls = (rowId: string | null) =>
     onLoadGap
@@ -2000,6 +1999,16 @@ function TimelineHistoryControl(props: MessagesTimelineHistoryControls) {
       </div>
     </div>
   );
+}
+
+const NO_GAP_SEAMS: ReadonlyMap<string | null, ReadonlyArray<string>> = new Map();
+
+function gapSeamsKey(seams: ReadonlyMap<string | null, ReadonlyArray<string>>): string {
+  return seams.size === 0 ? "" : JSON.stringify([...seams]);
+}
+
+function gapSeamsFromKey(key: string): ReadonlyMap<string | null, ReadonlyArray<string>> {
+  return key === "" ? NO_GAP_SEAMS : new Map(JSON.parse(key));
 }
 
 function TimelineHistoryGap({ onLoad }: { onLoad: () => Promise<unknown> }) {
