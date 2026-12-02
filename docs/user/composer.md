@@ -25,7 +25,7 @@ Attach up to **100 files** per message:
 
 Files upload to the environment's machine as soon as you attach them, and all uploads must finish before sending. Provider and model limits still apply.
 
-- **Web and desktop**: Drag, paste, or pick files. Reloading before an upload finishes requires re-attaching.
+- **Web and desktop**: Drag or paste files, or use the paperclip to pick them. When the paperclip opens a menu, choose **Files…** for files, **Folder…** for a local folder on desktop, or **Note…** (also `Alt+Shift+N` on Windows and Linux or `⌥⇧N` on macOS) when notes are offered. Reloading before an upload finishes requires re-attaching.
 - **Mobile**: Pick files, share into RuCode via the system share sheet, or drag images in Android split screen.
 
 In the desktop app, when the thread's environment runs on this computer, drag a
@@ -171,6 +171,7 @@ Attached context—files, terminal excerpts, diff/file review comments, preview 
 
 - **Pull requests (`#`)**: On web and desktop, type `#` to browse recent PRs in the current repository (linked PRs appear first), type digits to match by number, or type a word to search by text.
 - **Threads (`@`)**: Type `@` and part of a thread title to reference a thread on the same server (or on a linked machine when Linked environments is enabled). You can also drag threads from the sidebar onto the composer, or paste a copied thread link. The prompt carries only a reference—the agent reads the thread on demand. Dropping a thread from an unlinked environment attaches a snapshot transcript file instead.
+- **Notes (`@`)** Type `@` to see today's open notes in the current project, or type words from the title to find a note to attach. See [Notes](./notes.md#attach-notes-to-a-message).
 - **Models (`@`)**: Type `@` and part of a model or provider name (e.g. `@opus` or `@opus:opencode`) to reference a model in your prompt (such as for delegation) without changing the thread's model.
 - **Images vs. files**: Images keep a thumbnail shelf above the composer plus optional inline chips; files live only as inline chips (deleting the last chip removes the file).
 
