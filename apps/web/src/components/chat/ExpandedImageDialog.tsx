@@ -408,11 +408,20 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
         <DialogTitle className="sr-only">
           {isVideo ? gt("Expanded video preview") : gt("Expanded image preview")}
         </DialogTitle>
-        <div className="relative isolate z-10 flex w-fit min-w-[min(var(--media-width),36rem)] max-w-[var(--media-width)] flex-col items-center gap-2.5">
+        <div
+          className={cn(
+            "relative isolate z-10 flex w-fit min-w-[min(var(--media-width),36rem)] flex-col items-center gap-2.5",
+            // The drawing tools may run wider than the image, up to the dialog's own width.
+            editTarget ? "max-w-full" : "max-w-[var(--media-width)]",
+          )}
+        >
           <div
             role="toolbar"
             aria-label={gt("{name} actions", { name: item.name })}
-            className="flex h-10 w-0 min-w-full items-center gap-2 rounded-card surface-popover px-1.5"
+            className={cn(
+              "flex h-10 min-w-full items-center gap-2 rounded-card surface-popover px-1.5",
+              editTarget ? "w-max max-w-full" : "w-0",
+            )}
           >
             {/* Back sits first, away from where the window's own close button is. */}
             <SharedTooltipTrigger
