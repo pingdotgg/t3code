@@ -16,7 +16,7 @@ vi.mock("../../hostedPairing", () => ({
   readHostedPairingRequest: () => ({ host: "backend.example.com", token: "one-time", label: "" }),
 }));
 
-import { HostedPairingRouteSurface } from "./PairingRouteSurface";
+import { HostedPairingRouteSurface, PairingRouteSurface } from "./PairingRouteSurface";
 
 it("sends a link's pairing token only after the user confirms the backend", async () => {
   state.connect.mockReset();
@@ -33,4 +33,29 @@ it("sends a link's pairing token only after the user confirms the backend", asyn
       pairingCode: "one-time",
     }),
   );
+});
+
+vi.mock("../team/TeamJoinForm", () => ({
+  TeamJoinForm: () => <div data-testid="team-join-form">Join form</div>,
+}));
+
+it("offers team join first and keeps admin pairing reversible", async () => {
+  await using screen = await render(
+    <PairingRouteSurface
+      auth={{
+        policy: "loopback-browser",
+        bootstrapMethods: ["one-time-token"],
+        sessionMethods: ["browser-session-cookie"],
+        sessionCookieName: "test",
+        team: { configured: true, name: "SSH Team" },
+      }}
+      onAuthenticated={() => {}}
+    />,
+  );
+  await expect.element(screen.getByRole("heading", { name: "Join SSH Team" })).toBeVisible();
+  await expect.element(screen.getByTestId("team-join-form")).toBeVisible();
+  await screen.getByRole("button", { name: "Admin / Pairing token" }).click();
+  await expect.element(screen.getByText("Pairing token", { exact: true })).toBeVisible();
+  await screen.getByRole("button", { name: "Join team", exact: true }).click();
+  await expect.element(screen.getByTestId("team-join-form")).toBeVisible();
 });

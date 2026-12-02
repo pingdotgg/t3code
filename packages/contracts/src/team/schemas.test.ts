@@ -433,7 +433,7 @@ describe("team join links", () => {
       token: "t3team_secret123",
       prefilledPseudo: "bob",
     });
-    expect(deepLink).toContain("t3code://team/join?");
+    expect(deepLink).toContain("t3code-team://team/join?");
     expect(parseTeamJoinLink(deepLink)).toEqual({
       serverUrl: "https://team.example.com:3773",
       token: "t3team_secret123",
@@ -461,8 +461,10 @@ describe("team join links", () => {
   });
 
   it("rejects non-join links and non-http server urls", () => {
-    expect(parseTeamJoinLink("t3code://pair?pairingUrl=https://example.com")).toBeNull();
-    expect(parseTeamJoinLink("t3code://team/join?server=javascript:alert(1)&token=abc")).toBeNull();
+    expect(parseTeamJoinLink("t3code-team://pair?pairingUrl=https://example.com")).toBeNull();
+    expect(
+      parseTeamJoinLink("t3code-team://team/join?server=javascript:alert(1)&token=abc"),
+    ).toBeNull();
     expect(parseTeamJoinLink("https://app.t3.codes/team/join?server=https://x.test")).toBeNull();
   });
 });
@@ -1135,5 +1137,33 @@ describe("Milestone 8 scheduled-task scoping & RBAC, and team-owned threads", ()
         activeTurnAuthorMemberId: modo.id,
       }),
     ).toBe(true);
+  });
+});
+
+it("strictly rejects upstream team join schemes and resolves same-origin web links", () => {
+  expect(
+    parseTeamJoinLink("t3code://team/join?server=http%3A%2F%2Flocalhost%3A3773&token=t3team_x"),
+  ).toBeNull();
+  expect(
+    parseTeamJoinLink("t3code-dev://team/join?server=http%3A%2F%2Flocalhost%3A3773&token=t3team_x"),
+  ).toBeNull();
+  expect(
+    parseTeamJoinLink("http://localhost:45555/team/join?reconnect=t3team_reconnect_x"),
+  ).toMatchObject({ serverUrl: "http://localhost:45555", token: "t3team_reconnect_x" });
+});
+
+it("keeps same-origin web invites usable when the forwarded port changes", () => {
+  const link = new URL(
+    buildTeamJoinWebUrl({
+      appBaseUrl: "http://localhost:3773",
+      serverUrl: "http://localhost:3773",
+      token: "t3team_test",
+    }),
+  );
+  expect(link.searchParams.has("server")).toBe(false);
+  link.port = "4773";
+  expect(parseTeamJoinLink(link.toString())).toMatchObject({
+    serverUrl: "http://localhost:4773",
+    token: "t3team_test",
   });
 });

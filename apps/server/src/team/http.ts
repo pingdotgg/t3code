@@ -6,6 +6,9 @@ import {
   TeamHttpNotFoundError,
   type TeamOperationError,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as SessionStore from "../auth/SessionStore.ts";
+import { appendSessionCookie } from "../auth/http.ts";
 import * as Effect from "effect/Effect";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpEffect from "effect/http/HttpEffect";
@@ -68,12 +71,83 @@ export const layer = HttpApiBuilder.group(
   "team",
   Effect.fnUntraced(function* (handlers) {
     const teamService = yield* TeamService.TeamService;
+    const sessions = yield* SessionStore.SessionStore;
 
     return handlers
+      .handle(
+        "previewReconnect",
+        Effect.fn("environment.team.previewReconnect")(function* (args) {
+          yield* appendCredentialResponseHeaders;
+          return yield* teamService
+            .previewReconnect(args.payload.token)
+            .pipe(Effect.mapError(mapTeamHttpError));
+        }),
+      )
+      .handle(
+        "redeemReconnect",
+        Effect.fn("environment.team.redeemReconnect")(function* (args) {
+          const request = yield* HttpServerRequest.HttpServerRequest;
+          if (args.payload.establishBrowserSession && args.headers.dpop)
+            return yield* new TeamHttpBadRequestError({
+              code: "invalid_input",
+              message: "Browser sessions cannot use DPoP.",
+            });
+          const proof = args.headers.dpop
+            ? yield* checkRequestDpopProof({ request }).pipe(
+                Effect.mapError(
+                  () =>
+                    new TeamHttpBadRequestError({
+                      code: "invalid_input",
+                      message: "Invalid DPoP proof.",
+                    }),
+                ),
+              )
+            : undefined;
+          if (proof) {
+            yield* teamService
+              .previewReconnect(args.payload.token)
+              .pipe(Effect.mapError(mapTeamHttpError));
+            yield* proof.consume.pipe(
+              Effect.mapError(
+                () =>
+                  new TeamHttpBadRequestError({
+                    code: "invalid_input",
+                    message: "Invalid DPoP proof.",
+                  }),
+              ),
+            );
+          }
+          yield* appendCredentialResponseHeaders;
+          const result = yield* teamService
+            .redeemReconnect({
+              ...args.payload,
+              client: deriveAuthClientMetadata({ request }),
+              ...(proof ? { proofKeyThumbprint: proof.thumbprint } : {}),
+            })
+            .pipe(Effect.mapError(mapTeamHttpError));
+          if (args.payload.establishBrowserSession)
+            yield* appendSessionCookie(
+              request,
+              sessions.cookieName,
+              result.accessToken,
+              DateTime.add(yield* DateTime.now, { seconds: result.expiresIn }),
+            ).pipe(
+              Effect.mapError(
+                () =>
+                  new TeamHttpInternalError({
+                    code: "internal",
+                    message: "Could not set browser session cookie.",
+                  }),
+              ),
+            );
+          return result;
+        }),
+      )
       .handle(
         "previewInvite",
         Effect.fn("environment.team.previewInvite")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* appendCredentialResponseHeaders;
           return yield* teamService
             .previewInvite(args.payload.token)
             .pipe(Effect.mapError(mapTeamHttpError));
@@ -84,6 +158,11 @@ export const layer = HttpApiBuilder.group(
         Effect.fn("environment.team.redeemInvite")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.name);
           const request = yield* HttpServerRequest.HttpServerRequest;
+          if (args.payload.establishBrowserSession && args.headers.dpop)
+            return yield* new TeamHttpBadRequestError({
+              code: "invalid_input",
+              message: "Browser sessions cannot use DPoP.",
+            });
           const proof = args.headers.dpop
             ? yield* checkRequestDpopProof({ request }).pipe(
                 Effect.mapError(
@@ -115,8 +194,9 @@ export const layer = HttpApiBuilder.group(
             );
           }
           yield* appendCredentialResponseHeaders;
-          return yield* teamService
+          const result = yield* teamService
             .redeemInvite({
+              ...(args.payload.establishBrowserSession ? { establishBrowserSession: true } : {}),
               token: args.payload.token,
               pseudo: args.payload.pseudo,
               client: deriveAuthClientMetadata({
@@ -132,6 +212,23 @@ export const layer = HttpApiBuilder.group(
               ...(proof ? { proofKeyThumbprint: proof.thumbprint } : {}),
             })
             .pipe(Effect.mapError(mapTeamHttpError));
+          if (args.payload.establishBrowserSession) {
+            yield* appendSessionCookie(
+              request,
+              sessions.cookieName,
+              result.accessToken,
+              DateTime.add(yield* DateTime.now, { seconds: result.expiresIn }),
+            ).pipe(
+              Effect.mapError(
+                () =>
+                  new TeamHttpInternalError({
+                    code: "internal",
+                    message: "Could not set browser session cookie.",
+                  }),
+              ),
+            );
+          }
+          return result;
         }),
       );
   }),

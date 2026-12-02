@@ -11,7 +11,7 @@ export const browserApiCorsAllowedHeaders = [
   TEAM_CLIENT_CAPABILITY_HEADER,
 ] as const;
 
-export const DESKTOP_RENDERER_ORIGINS = ["t3code://app", "t3code-dev://app"] as const;
+export const DESKTOP_RENDERER_ORIGINS = ["t3code-team://app", "t3code-team-dev://app"] as const;
 
 /** MCP refuses every browser Origin with 403, so the browser CORS layer must not answer for it. */
 export const MCP_HTTP_PATH = "/mcp";

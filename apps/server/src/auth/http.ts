@@ -223,7 +223,7 @@ const sessionCookieOptions = (request: HttpServerRequest.HttpServerRequest) => (
   secure: Option.exists(requestUrl(request), (url) => url.protocol === "https:"),
 });
 
-const appendSessionCookie = (
+export const appendSessionCookie = (
   request: HttpServerRequest.HttpServerRequest,
   cookieName: string,
   token: string,
@@ -321,7 +321,12 @@ export const layer = HttpApiBuilder.group(
               );
               yield* appendCredentialResponseHeaders;
             }
-            return result;
+            const team = Option.isSome(teamServiceOption)
+              ? yield* teamServiceOption.value
+                  .getPublicDescriptor()
+                  .pipe(Effect.catch(() => failEnvironmentInternal("internal_error")))
+              : null;
+            return { ...result, auth: { ...result.auth, team } };
           },
           Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
             failEnvironmentInternal("internal_error", error),

@@ -1,3 +1,4 @@
+import { useDirectTeamWeb } from "./useDirectTeamWeb";
 import { useAtomValue } from "@effect/atom-react";
 import { parseTeamJoinLink } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
@@ -37,6 +38,7 @@ export function TeamUsageModeGate({
   readonly inviteRequest?: TeamJoinDialogRequest;
   readonly requireConnectedEnvironment?: boolean;
 }) {
+  const directTeamWeb = useDirectTeamWeb();
   const gt = useGT();
   const navigate = useNavigate();
   const hydrated = useClientSettingsHydrated();
@@ -87,6 +89,7 @@ export function TeamUsageModeGate({
     setSaving(false);
   };
   if (
+    directTeamWeb ||
     !hydrated ||
     (requireConnectedEnvironment &&
       !environments.some((environment) => environment.connection.phase === "connected"))
@@ -196,7 +199,7 @@ export function TeamUsageModeGate({
                   <Input
                     id="team-usage-invite"
                     aria-label={gt("Team invite link", { $id: "team.usage.inviteLink" })}
-                    placeholder="t3code://team/join?..."
+                    placeholder="t3code-team://team/join?..."
                     value={inviteLink}
                     onChange={(event) => setInviteLink(event.currentTarget.value)}
                   />

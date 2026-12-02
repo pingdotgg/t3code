@@ -172,3 +172,5 @@ describe("Team GitHub onboarding", () => {
     ).toBeNull();
   });
 });
+
+vi.mock("./useDirectTeamWeb", () => ({ useDirectTeamWeb: () => false }));

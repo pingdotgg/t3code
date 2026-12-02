@@ -130,6 +130,14 @@ export function makeTeamWsRpcHandlers(
           : {}),
         ...(deps?.peerLinks !== undefined ? { peerLinks: deps.peerLinks } : {}),
       }),
+    [TEAM_WS_METHODS.teamCreateMemberReconnectLink]: (
+      payload: Parameters<typeof teamService.createMemberReconnectLink>[0]["payload"],
+    ) =>
+      teamService.createMemberReconnectLink({
+        sessionId,
+        payload,
+        callerScopes: deps?.callerScopes ?? [],
+      }),
     [TEAM_WS_METHODS.teamCreateInvite]: (
       payload: Parameters<typeof teamService.createInvite>[0]["payload"],
     ) => teamService.createInvite({ sessionId, payload }),

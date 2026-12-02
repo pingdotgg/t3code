@@ -763,6 +763,10 @@ export function createTeamEnvironmentAtoms<R, E>(
       label: "environment-data:team:update-my-pseudo",
       tag: TEAM_WS_METHODS.teamUpdateMyPseudo,
     }),
+    createMemberReconnectLink: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:team:member-reconnect",
+      tag: TEAM_WS_METHODS.teamCreateMemberReconnectLink,
+    }),
     createInvite: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:team:create-invite",
       tag: TEAM_WS_METHODS.teamCreateInvite,
@@ -987,6 +991,7 @@ export interface TeamInviteJoinInput {
   readonly serverUrl: string;
   readonly token: string;
   readonly pseudo: string;
+  readonly establishBrowserSession?: boolean;
 }
 
 export interface TeamInviteJoinResult {
@@ -1010,9 +1015,16 @@ export const previewTeamInviteEffect = Effect.fn("clientRuntime.team.previewInvi
 ) {
   const httpBaseUrl = yield* normalizeTeamServerUrl(input.serverUrl);
   const client = yield* HttpApiClient.make(EnvironmentHttpApi, { baseUrl: httpBaseUrl });
-  return yield* client.team.previewInvite({
-    payload: { token: input.token.trim() },
-  });
+  if (input.token.trim().startsWith("t3team_reconnect_")) {
+    const result = yield* client.team.previewReconnect({ payload: { token: input.token.trim() } });
+    return {
+      ...result,
+      prefilledPseudo: result.memberPseudo,
+      teamId: undefined,
+      reconnect: true as const,
+    };
+  }
+  return yield* client.team.previewInvite({ payload: { token: input.token.trim() } });
 });
 
 function teamBearerConnectionId(environmentId: EnvironmentId, httpBaseUrl: string): string {
@@ -1027,6 +1039,33 @@ export const redeemTeamInviteAndConnectEffect = Effect.fn("clientRuntime.team.re
       httpBaseUrl,
     }).pipe(Effect.mapError(mapRemoteEnvironmentError));
 
+    if (input.establishBrowserSession) {
+      const client = yield* HttpApiClient.make(EnvironmentHttpApi, { baseUrl: httpBaseUrl });
+      const redeemed = yield* input.token.trim().startsWith("t3team_reconnect_")
+        ? client.team.redeemReconnect({
+            headers: {},
+            payload: { token: input.token.trim(), establishBrowserSession: true },
+          })
+        : client.team.redeemInvite({
+            headers: {},
+            payload: {
+              token: input.token.trim(),
+              pseudo: input.pseudo.trim(),
+              establishBrowserSession: true,
+            },
+          });
+      const session = yield* client.auth.session({ headers: {} });
+      if (!session.authenticated)
+        return yield* new ConnectionBlockedError({
+          reason: "configuration",
+          detail: "The browser session could not be established.",
+        });
+      return {
+        environmentId: descriptor.environmentId,
+        team: redeemed.team,
+        member: redeemed.member,
+      };
+    }
     const connectionId = teamBearerConnectionId(descriptor.environmentId, httpBaseUrl);
     const provisionalRoute = {
       target: new BearerConnectionTarget({
@@ -1065,13 +1104,21 @@ export const redeemTeamInviteAndConnectEffect = Effect.fn("clientRuntime.team.re
         ? yield* signer.value
             .createProof({
               method: "POST",
-              url: environmentEndpointUrl(httpBaseUrl, "/api/team/invites/redeem"),
+              url: environmentEndpointUrl(
+                httpBaseUrl,
+                input.token.trim().startsWith("t3team_reconnect_")
+                  ? "/api/team/reconnect/redeem"
+                  : "/api/team/invites/redeem",
+              ),
             })
             .pipe(Effect.option)
         : Option.none<string>();
 
     const client = yield* HttpApiClient.make(EnvironmentHttpApi, { baseUrl: httpBaseUrl });
-    const redeemed = yield* client.team.redeemInvite({
+    const redeem = input.token.trim().startsWith("t3team_reconnect_")
+      ? client.team.redeemReconnect
+      : client.team.redeemInvite;
+    const redeemed = yield* redeem({
       headers: Option.isSome(dpopProof) ? { dpop: dpopProof.value } : {},
       payload: {
         token: input.token.trim(),

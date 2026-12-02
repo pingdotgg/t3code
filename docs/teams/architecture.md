@@ -83,11 +83,22 @@ Two supported flows:
 
 1. **Deep-link invite (primary):**
    - An `owner`, `admin`, or `modo` (up to their own role) generates a one-time or bounded-use invite link on the Team Server, optionally prefilling `pseudo` and setting the granted `role`.
-   - Format: `t3code://team/join?server=<encoded-url>&token=<invite-token>&pseudo=<optional-pseudo>` (and a hosted-web equivalent using URL fragment `#token=...` so the secret never hits a hosted origin, matching [05_remote.md](../internals/05_remote.md#hosted-web-is-a-client)).
+   - Format: `t3code-team://team/join?server=<encoded-url>&token=<invite-token>&pseudo=<optional-pseudo>` (and a hosted-web equivalent using URL fragment `#token=...` so the secret never hits a hosted origin, matching [05_remote.md](../internals/05_remote.md#hosted-web-is-a-client)).
    - Opening the link in the desktop/web app opens a Join Team modal with the server URL and prefilled `pseudo` (editable by the joining member). Confirming exchanges the invite token for a member-bound DPoP/bearer session. _(The unmodified upstream mobile app connects via a standard member-bound pairing QR/code generated from a member's desktop/web session; see [Upstream Mobile App Compatibility](#upstream-mobile-app-compatibility-no-mobile-fork).)_
 2. **Manual setup in Settings:**
    - In **Settings → Teams → Add Team**, the user enters the Team Server URL, invite token / pairing credential, and chooses their `pseudo`.
    - The server validates pseudo uniqueness and creates/binds the member session.
+
+### Direct browser access and member recovery
+
+A browser can connect directly to a configured Team Server through an SSH port-forward,
+without a desktop app or a local personal environment. Same-origin invite redemption
+establishes a member-bound HttpOnly session cookie; remote clients retain the bearer/DPoP
+flow. The primary team workspace bypasses personal workspace and local provider onboarding.
+Owners/admins may issue single-use, expiring sign-in links for existing members within
+their role ceiling. Only token hashes are persisted in the team's sidecar schema; member
+suspension, removal, or role changes invalidate outstanding links. Redemption retains the
+same member ID and associated threads and GitHub identity.
 
 ### Team identity, workspace logos & scheduled thread prefixes
 
@@ -390,7 +401,7 @@ Following `AGENTS.md` ("Hit every surface"), every user-facing team feature must
   - Stored in `ClientSettings`: `personalWorkspaceEnabled: boolean` (default `true`, reversible in **Settings → Teams** anytime) and `usageModeConfiguredAt: IsoDateTime | null` (default `null`).
   - **Mandatory first-run usage modal (never skipped via upstream `onboardingCompletedAt`):** Until `usageModeConfiguredAt` is explicitly persisted by this fork (ensuring existing upstream T3 Code users migrating to the fork are also prompted once!), a non-dismissible modal asks how the user plans to use **"T3 Code"** (without the word "team"):
     1. **Personal + company / personal use:** sets `personalWorkspaceEnabled = true`, persists `usageModeConfiguredAt`, and enters the app normally.
-    2. **Company / organization only:** sets `personalWorkspaceEnabled = false`, persists `usageModeConfiguredAt`, and immediately enters the **mandatory team onboarding gate** (cannot use the app while `personalWorkspaceEnabled === false` and 0 shared teams are connected): the user must either **Join an existing team** (invite link / server URL + token; preserving any pending `t3code://team/join?...` deep link) or **Create a new team** (with a subtle reversible escape link _"Enable personal workspace instead"_ so nobody is trapped). The same gate re-appears cleanly if a company-only user later leaves/deletes their only shared team or disables personal workspace with 0 teams connected.
+    2. **Company / organization only:** sets `personalWorkspaceEnabled = false`, persists `usageModeConfiguredAt`, and immediately enters the **mandatory team onboarding gate** (cannot use the app while `personalWorkspaceEnabled === false` and 0 shared teams are connected): the user must either **Join an existing team** (invite link / server URL + token; preserving any pending `t3code-team://team/join?...` deep link) or **Create a new team** (with a subtle reversible escape link _"Enable personal workspace instead"_ so nobody is trapped). The same gate re-appears cleanly if a company-only user later leaves/deletes their only shared team or disables personal workspace with 0 teams connected.
 - **GitHub authentication onboarding on team join (non-blocking) & Composer warning banner:**
   - Whenever a member joins a shared team and has no GitHub credential configured on that team (`myGitHubIdentity === null`), immediately present a **GitHub setup step/modal** offering **Connect with GitHub** (browser OAuth + PKCE) + **Connect via Device Code** (when the team has configured a GitHub App / OAuth App) **and** **Personal Access Token (fine-grained PAT)**, with a clear **"Skip for now"** button so joining is non-blocking. _(Team creation skips this immediate modal so the new `owner` can first register the GitHub App in Settings.)_
   - Whenever a member starts a new draft or opens/prompts a thread in a team where `myGitHubIdentity === null`, display a **prominent orange warning banner directly above the composer** explaining that the thread cannot interact with GitHub (push, PRs, issues, CI) until GitHub is connected, with a clickable **"Set up GitHub authentication"** action that opens that team's GitHub setup / **Settings → Teams → Providers & GitHub**.
@@ -445,7 +456,7 @@ To avoid the maintenance and App Store / Play Store release overhead of forking 
 1. **Additive wire protocol & stable-release alignment:**
    - Because all team RPCs (`team.*`) and sidecar tables are strictly additive and the fork tracks stable upstream releases (`vX.Y.Z`), the unmodified upstream mobile app communicates over the standard HTTP/WS protocol without breaking.
 2. **Member-bound standard pairing QR/codes (`team_pairing_meta`):**
-   - The upstream mobile app pairs via standard QR codes / pairing codes (`Settings → Sharing & access`), not `t3code://team/join`.
+   - The upstream mobile app pairs via standard QR codes / pairing codes (`Settings → Sharing & access`), not `t3code-team://team/join`.
    - Whenever an authenticated team member creates a standard pairing link on a Team Server (e.g., via **Settings → Teams → Connect mobile** or `authCreatePairingLink`), the server attaches `memberId = caller.memberId` in `team_pairing_meta`. When the upstream mobile app redeems that pairing link, the resulting session is automatically bound to that `memberId` in `team_session_meta` (inheriting their pseudo, role, Views, Follows, filtered push notifications, and GitHub identity).
 3. **Automatic non-team-aware client detection:**
    - Forked web/desktop clients send an explicit marker (e.g., `X-T3-Teams-Client: 1` header or WS handshake capability).

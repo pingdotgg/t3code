@@ -1,3 +1,4 @@
+import { isElectron } from "~/env";
 import { parseTeamJoinLink } from "@t3tools/contracts";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
@@ -34,6 +35,7 @@ function consumeTeamJoinParamsFromLocation(): TeamJoinRouteParams {
     // Strip the invite secret from the URL bar once captured in route context, preserving router state.
     const cleaned = new URL(window.location.href);
     cleaned.searchParams.delete("token");
+    cleaned.searchParams.delete("reconnect");
     cleaned.hash = "";
     window.history.replaceState(
       window.history.state,
@@ -64,10 +66,16 @@ function TeamJoinRouteView() {
   const usage = useClientSettings();
   const hydrated = useClientSettingsHydrated();
   const teams = useWorkspaceTeams();
+  const directJoin =
+    !isElectron &&
+    (!teamJoinParams.serverUrl ||
+      (URL.canParse(teamJoinParams.serverUrl) &&
+        new URL(teamJoinParams.serverUrl).origin === window.location.origin));
   const canJoin =
-    hydrated &&
-    usage.usageModeConfiguredAt !== null &&
-    (usage.personalWorkspaceEnabled || teams.length > 0);
+    directJoin ||
+    (hydrated &&
+      usage.usageModeConfiguredAt !== null &&
+      (usage.personalWorkspaceEnabled || teams.length > 0));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the cached invite secret when leaving /team/join via browser navigation
   useEffect(
@@ -81,13 +89,15 @@ function TeamJoinRouteView() {
 
   return (
     <StandalonePage>
-      <TeamUsageModeGate
-        inviteRequest={{
-          serverUrl: teamJoinParams.serverUrl,
-          token: teamJoinParams.token,
-          prefilledPseudo: teamJoinParams.pseudo,
-        }}
-      />
+      {!directJoin ? (
+        <TeamUsageModeGate
+          inviteRequest={{
+            serverUrl: teamJoinParams.serverUrl,
+            token: teamJoinParams.token,
+            prefilledPseudo: teamJoinParams.pseudo,
+          }}
+        />
+      ) : null}
       <StandalonePageHeader
         context={gt("Team invite")}
         title={gt("Join a team server")}

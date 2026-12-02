@@ -1,3 +1,4 @@
+import { isElectron } from "~/env";
 import { useAtomValue } from "@effect/atom-react";
 import {
   connectionCatalogDisplayUrl,
@@ -99,7 +100,12 @@ export function usePrimaryEnvironment(): EnvironmentPresentation | null {
 
 export function useEnvironmentHttpBaseUrl(environmentId: EnvironmentId | null): string | null {
   const prepared = usePreparedConnection(environmentId);
-  return Option.isSome(prepared) ? prepared.value.httpBaseUrl : null;
+  const primaryId = usePrimaryEnvironmentId();
+  return !isElectron && environmentId !== null && environmentId === primaryId
+    ? window.location.origin
+    : Option.isSome(prepared)
+      ? prepared.value.httpBaseUrl
+      : null;
 }
 
 export function useRelayEnvironmentDiscovery(): Discovery.RelayEnvironmentDiscoveryState {

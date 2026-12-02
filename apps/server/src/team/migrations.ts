@@ -854,6 +854,23 @@ export const TEAM_MIGRATIONS: ReadonlyArray<TeamMigration> = [
       `;
     }),
   },
+  {
+    id: 17,
+    name: "MemberReconnectTokens",
+    up: Effect.fn("TeamMigrations.MemberReconnectTokens")(function* (sql: SqlClient.SqlClient) {
+      yield* sql`CREATE TABLE team_member_reconnect_tokens (
+        id TEXT PRIMARY KEY, team_id TEXT NOT NULL REFERENCES team_workspaces(id) ON DELETE CASCADE,
+        member_id TEXT NOT NULL REFERENCES team_members(id) ON DELETE CASCADE,
+        token_hash TEXT NOT NULL UNIQUE, created_by_member_id TEXT NOT NULL,
+        created_at TEXT NOT NULL, expires_at TEXT NOT NULL, consumed_at TEXT, revoked_at TEXT
+      )`;
+      yield* sql`CREATE TRIGGER revoke_member_reconnect_tokens AFTER UPDATE OF status, role ON team_members
+        WHEN NEW.status != 'active' OR NEW.role != OLD.role BEGIN
+          UPDATE team_member_reconnect_tokens SET revoked_at = NEW.updated_at
+          WHERE member_id = NEW.id AND revoked_at IS NULL;
+        END`;
+    }),
+  },
 ];
 
 const migrationLocks = new WeakMap<SqlClient.SqlClient, Semaphore.Semaphore>();

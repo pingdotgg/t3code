@@ -1,3 +1,4 @@
+import { useDirectTeamWeb } from "./useDirectTeamWeb";
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -36,7 +37,6 @@ import {
 import { useState, type FormEvent } from "react";
 
 import { isElectron } from "~/env";
-import { configuredHostedAppUrl } from "~/hostedPairing";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useNowMinute } from "~/hooks/useNowMinute";
 import { useClientSettings, updateClientSettings } from "~/hooks/useSettings";
@@ -171,20 +171,8 @@ interface GeneratedInviteBanner {
   readonly result: TeamInviteCreatedResult;
 }
 
-function resolveShareableWebAppBaseUrl(): string {
-  if (typeof window === "undefined" || isElectron) {
-    return configuredHostedAppUrl();
-  }
-  const { protocol, hostname, origin } = window.location;
-  const isLoopback =
-    hostname === "localhost" ||
-    hostname === "127.0.0.1" ||
-    hostname === "::1" ||
-    hostname === "[::1]";
-  if ((protocol === "https:" || protocol === "http:") && !isLoopback) {
-    return origin;
-  }
-  return configuredHostedAppUrl();
+function resolveShareableWebAppBaseUrl(serverBaseUrl: string): string {
+  return !isElectron && typeof window !== "undefined" ? window.location.origin : serverBaseUrl;
 }
 
 export function TeamsSettings({
@@ -199,6 +187,7 @@ export function TeamsSettings({
   readonly initialEnvironmentId?: EnvironmentId | null;
 }) {
   const gt = useGT();
+  const directTeamWeb = useDirectTeamWeb();
   const personalEnabled = useClientSettings((settings) => settings.personalWorkspaceEnabled);
   const locationHash = useLocation({ select: (location) => location.hash });
   const { environments } = useEnvironments();
@@ -579,7 +568,7 @@ export function TeamsSettings({
     const parsed = parseTeamJoinLink(joinLinkInput);
     if (parsed === null) {
       setJoinLinkError(
-        gt("Paste a valid team invite link (t3code://team/join?... or .../team/join?...)."),
+        gt("Paste a valid team invite link (t3code-team://team/join?... or .../team/join?...)."),
       );
       return;
     }
@@ -611,7 +600,7 @@ export function TeamsSettings({
 
   const latestWebLink = activeLatestInvite
     ? buildTeamJoinWebUrl({
-        appBaseUrl: resolveShareableWebAppBaseUrl(),
+        appBaseUrl: resolveShareableWebAppBaseUrl(serverBaseUrl),
         serverUrl: activeLatestInvite.serverBaseUrl,
         token: activeLatestInvite.result.token,
         ...(activeLatestInvite.result.invite.prefilledPseudo
@@ -633,7 +622,7 @@ export function TeamsSettings({
 
   return (
     <SettingsPageContainer>
-      {!onboarding ? (
+      {!onboarding && !directTeamWeb ? (
         <SettingsSection title={gt("Workspaces", { $id: "team.usage.workspaces" })}>
           <SettingsRow
             id="teams-personal-workspace"
@@ -868,7 +857,7 @@ export function TeamsSettings({
                     environmentId={selectedEnvironmentId}
                   />
                 ) : null}
-                <PersonalWorkspaceIconSettings />
+                {!directTeamWeb ? <PersonalWorkspaceIconSettings /> : null}
                 {currentMember ? (
                   <SettingsRow
                     id="teams-pseudo"
@@ -1389,7 +1378,7 @@ export function TeamsSettings({
           <SettingsRow
             title={gt("Paste invite link")}
             description={gt(
-              "Enter a team deep link (t3code://team/join?...) or web join link shared by a teammate, or join manually with a server URL and invite token.",
+              "Enter a team deep link (t3code-team://team/join?...) or web join link shared by a teammate, or join manually with a server URL and invite token.",
             )}
           >
             <form className="mt-2 space-y-2 pb-3" onSubmit={handleOpenJoinLink}>
@@ -1403,7 +1392,7 @@ export function TeamsSettings({
                       setJoinLinkInput(event.currentTarget.value);
                       if (joinLinkError) setJoinLinkError(null);
                     }}
-                    placeholder="t3code://team/join?server=..."
+                    placeholder="t3code-team://team/join?server=..."
                   />
                 </div>
                 <Button

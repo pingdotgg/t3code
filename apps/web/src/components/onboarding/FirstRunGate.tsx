@@ -1,3 +1,4 @@
+import { useDirectTeamWeb } from "../team/useDirectTeamWeb";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { useAtomValue } from "@effect/atom-react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
@@ -74,6 +75,8 @@ export function FirstRunGate({
   readonly hostedStatic: boolean;
   readonly children: React.ReactNode;
 }) {
+  const directTeamWeb = useDirectTeamWeb();
+  enabled = enabled && !directTeamWeb;
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
   const hydrationStatus = useClientSettingsHydrationStatus();

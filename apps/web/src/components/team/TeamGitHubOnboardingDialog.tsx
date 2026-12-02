@@ -1,3 +1,4 @@
+import { useDirectTeamWeb } from "./useDirectTeamWeb";
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect } from "react";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -19,6 +20,7 @@ import { TeamGitHubSettingsSection } from "./TeamGitHubSettingsSection";
 import { closeTeamGitHubOnboarding, teamGitHubOnboardingAtom } from "./teamGitHubOnboardingState";
 
 export function TeamGitHubOnboardingDialog() {
+  const directTeamWeb = useDirectTeamWeb();
   const environmentId = useAtomValue(teamGitHubOnboardingAtom);
   const state = useTeamEnvironmentState(environmentId);
   const serverBaseUrl = useEnvironmentHttpBaseUrl(environmentId);
@@ -31,7 +33,7 @@ export function TeamGitHubOnboardingDialog() {
     if (state.myGitHubIdentity !== null) closeTeamGitHubOnboarding();
   }, [state.myGitHubIdentity]);
   if (
-    usage.usageModeConfiguredAt === null ||
+    (!directTeamWeb && usage.usageModeConfiguredAt === null) ||
     (!usage.personalWorkspaceEnabled && workspaces.length === 0) ||
     pendingJoin !== null ||
     environmentId === null ||

@@ -4,6 +4,8 @@ import * as HttpServerRespondable from "effect/http/HttpServerRespondable";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Schema from "effect/Schema";
 import {
+  TeamReconnectRequest,
+  TeamReconnectPreview,
   TeamInvitePreviewRequest,
   TeamInvitePreviewResult,
   TeamOperationErrorCode,
@@ -75,6 +77,21 @@ const TeamHttpErrors = [
 ] as const;
 
 export class EnvironmentTeamHttpApi extends HttpApiGroup.make("team")
+  .add(
+    HttpApiEndpoint.post("previewReconnect", "/api/team/reconnect/preview", {
+      payload: TeamReconnectRequest,
+      success: TeamReconnectPreview,
+      error: TeamHttpErrors,
+    }),
+  )
+  .add(
+    HttpApiEndpoint.post("redeemReconnect", "/api/team/reconnect/redeem", {
+      headers: OptionalDpopHeaders,
+      payload: TeamReconnectRequest,
+      success: TeamRedeemInviteResponse,
+      error: TeamHttpErrors,
+    }),
+  )
   .add(
     HttpApiEndpoint.post("previewInvite", "/api/team/invites/preview", {
       payload: TeamInvitePreviewRequest,

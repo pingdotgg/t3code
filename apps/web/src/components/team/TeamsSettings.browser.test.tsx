@@ -359,7 +359,7 @@ describe("TeamsSettings", () => {
     await expect
       .element(screen.getByTestId("team-invite-deeplink"))
       .toHaveValue(
-        `t3code://team/join?server=${encodeURIComponent(urlA)}&token=t3team_server_a_after`,
+        `t3code-team://team/join?server=${encodeURIComponent(urlA)}&token=t3team_server_a_after`,
       );
 
     await screen.getByTestId("team-server-select").click();
@@ -374,7 +374,7 @@ describe("TeamsSettings", () => {
     await expect
       .element(screen.getByTestId("team-invite-deeplink"))
       .toHaveValue(
-        `t3code://team/join?server=${encodeURIComponent(urlA)}&token=t3team_server_a_after`,
+        `t3code-team://team/join?server=${encodeURIComponent(urlA)}&token=t3team_server_a_after`,
       );
   });
 
@@ -409,7 +409,7 @@ describe("TeamsSettings", () => {
     await expect
       .element(screen.getByTestId("team-invite-deeplink"))
       .toHaveValue(
-        `t3code://team/join?server=${encodeURIComponent(urlA)}&token=t3team_server_a_inflight`,
+        `t3code-team://team/join?server=${encodeURIComponent(urlA)}&token=t3team_server_a_inflight`,
       );
   });
 
@@ -722,3 +722,7 @@ describe("TeamsSettings", () => {
     });
   });
 });
+
+vi.mock("./useDirectTeamWeb", () => ({ useDirectTeamWeb: () => false }));
+
+vi.mock("./MemberSignInLink", () => ({ MemberSignInLink: () => null }));

@@ -184,6 +184,9 @@ export const AuthEnvironmentBootstrapTokenType =
   "urn:t3:params:oauth:token-type:environment-bootstrap" as const;
 
 export const ServerAuthDescriptor = Schema.Struct({
+  team: Schema.optionalKey(
+    Schema.NullOr(Schema.Struct({ configured: Schema.Boolean, name: Schema.String })),
+  ),
   policy: ServerAuthPolicy,
   bootstrapMethods: Schema.Array(ServerAuthBootstrapMethod),
   sessionMethods: Schema.Array(ServerAuthSessionMethod),

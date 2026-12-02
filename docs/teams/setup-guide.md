@@ -22,7 +22,7 @@ This guide walks a team **owner** (or **admin**) through setting up a T3 Code Te
 
 ## 2. Initialize Your Team & Workspace Branding
 
-1. Connect your T3 Code Desktop or Web client to your Team Server.
+1. Connect your T3 Code Team desktop or web client to your Team Server.
 2. Open **Settings → Teams** and click **Create Team**.
 3. Enter:
    - **Team name** (required, e.g. `Acme Engineering`).
@@ -63,7 +63,7 @@ Go to **Organization Settings** (recommended for a company team; or your persona
   ```text
   https://<your-team-server>/api/team/github/oauth/callback
   ```
-  _(Must match the exact **Authorization callback URL** displayed in T3 Code's **Settings → Teams → Providers & GitHub**—same scheme, host, and port, no extra trailing slash.)_
+  _(Must match the exact **Authorization callback URL** displayed in T3 Code Team's **Settings → Teams → Providers & GitHub**—same scheme, host, and port, no extra trailing slash.)_
 - **Expire user authorization tokens:** **Checked** _(enabled by default; produces 8 h access tokens + 6-month refresh tokens managed automatically by the Team Server)_.
 - **Request user authorization (OAuth) during installation:** Optional (leave unchecked).
 - **Enable Device Flow:** **Checked** _(required for connecting from private LAN/Tailscale servers or headless flows via one-time code)_.
@@ -96,7 +96,7 @@ On the newly created GitHub App page:
    > [!IMPORTANT]
    > With GitHub Apps, user-to-server OAuth tokens can **only** access repositories where the GitHub App is installed—even if the signed-in user has access to those repositories on GitHub. If `git push` or `gh` returns `404` / `403`, verify the App is installed on that repository.
 
-### 4.3 Register the GitHub App in T3 Code
+### 4.3 Register the GitHub App in T3 Code Team
 
 1. Open **Settings → Teams → \<Your Team\> → Providers & GitHub**.
 2. In the **GitHub OAuth / App** section:
@@ -104,7 +104,7 @@ On the newly created GitHub App page:
    - **Client ID:** paste the `Iv...` Client ID
    - **Client Secret:** paste the Client Secret
    - _(GitHub Enterprise Server only: click **Enterprise URLs** and set your custom GitHub Web and API base URLs.)_
-3. Verify the read-only **Authorization callback URL** shown by T3 Code matches the Callback URL configured in GitHub.
+3. Verify the read-only **Authorization callback URL** shown by T3 Code Team matches the Callback URL configured in GitHub.
 4. Click **Save configuration**.
 
 ### 4.4 How Teammates Connect Their GitHub Accounts
@@ -154,7 +154,7 @@ Open **Settings → Teams → Access & Environments → Environments**:
 Open **Settings → Teams → Overview & Members → Invites**:
 
 1. Pick the granted **role** (`regular`, `modo`, `admin`, or `owner`—up to your own role), optional **prefilled pseudo**, **max uses**, and **expiration** (hours).
-2. Share the generated invite link (`t3code://team/join?...`) or have the member click **Join manually with server URL & token** in Settings.
+2. Share the generated invite link (`t3code-team://team/join?...`) or have the member click **Join manually with server URL & token** in Settings.
 
 | Role          | Typical use                    | Key permissions                                                                                                                                                                        |
 | ------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -206,3 +206,46 @@ No custom mobile build is needed—teammates install the official upstream T3 Co
 | OAuth callback fails on a private Tailscale/LAN server                      | Browser cannot reach the callback or GitHub rejects non-HTTPS URLs. Use **Connect via Device Code** (ensure **Enable Device Flow** is checked on the GitHub App).                        |
 | Member's offline scheduled task fails with `"GitHub reconnect required"`    | The member's GitHub App refresh token (6 months) or PAT expired, or was revoked on GitHub. Have the member click **Reconnect with GitHub** in **Settings → Teams → Providers & GitHub**. |
 | Teammate cannot see an attached runner or a View                            | Check **Settings → Teams → Access & Environments** and verify the member's role or `memberId` is included in both the environment's `accessRule` and the View's `readRule`.              |
+
+## Web-only teammates over an SSH tunnel
+
+No desktop app or local T3 environment is required. Keep a tunnel to the team server running:
+
+```sh
+ssh -L 3773:127.0.0.1:3773 <server>
+```
+
+Open `http://localhost:3773` in your browser. The pairing page shows **Join your team**:
+enter the invite token (or paste a web invite or `t3code-team://` invite) and choose
+an unused pseudo. You can also open a web invite directly. If port 3773 is busy,
+choose another local port, for example `-L 4773:127.0.0.1:3773`, and open
+`http://localhost:4773` instead.
+
+Joining creates a 90-day HttpOnly browser session for your member identity. The
+browser opens the team workspace directly; it does not create a personal workspace
+or ask you to configure providers on your machine. Threads, files, diffs, terminals,
+notes, scheduled tasks and settings use the team server and your role's permissions.
+
+Connect GitHub in the onboarding dialog or **Settings → Teams → Providers & GitHub**.
+Browser OAuth uses the forwarded browser origin; the GitHub OAuth application's
+callback must allow that origin and port. Device flow and a fine-grained PAT are
+also available. Skipping GitHub setup leaves the composer reminder so you can
+connect later.
+
+If you clear cookies or use a different browser, ask an owner or admin for a
+**Sign-in link** from **Settings → Teams → Members**. Open the web link through
+your tunnel (adjust its local port to match yours), confirm **Sign in as your
+pseudo**, and resume the same member identity, threads and GitHub connection.
+Sign-in links expire after 24 hours and work once. Suspending or removing a member
+invalidates outstanding links. Admins can only issue links within their role ceiling.
+Treat invite and sign-in links as credentials; share them privately.
+
+Admins using the browser receive web links on their current origin, including
+`localhost` over SSH. Desktop admins receive web links on the selected team server's
+origin; teammates may need to substitute their forwarded origin. The standalone
+Linux server remains `t3`, with home `~/.t3` and default port `3773`.
+
+The desktop app is **T3 Code Team**, uses `~/.t3-team`, port `3774`, and installs
+its optional CLI as `t3-team`. It can coexist with upstream T3 Code. Only
+`t3code-team://` and `t3code-team-dev://` links open this app; upstream schemes are
+not accepted.

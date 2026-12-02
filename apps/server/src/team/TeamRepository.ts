@@ -593,12 +593,33 @@ const extractRunUserMessageId = (payloadJson: string): string | null => {
   return typeof id === "string" && id.length > 0 ? id : null;
 };
 
+export interface MemberReconnectToken {
+  readonly id: string;
+  readonly teamId: string;
+  readonly memberId: TeamMemberId;
+  readonly tokenHash: string;
+  readonly createdByMemberId: TeamMemberId;
+  readonly createdAt: string;
+  readonly expiresAt: string;
+}
+
 export class TeamRepository extends Context.Service<
   TeamRepository,
   {
     readonly updateWorkspaceIcon: (
       input: Pick<TeamWorkspace, "id" | "icon" | "updatedAt">,
     ) => Effect.Effect<void, TeamRepositoryError>;
+    readonly createReconnectToken: (
+      record: MemberReconnectToken,
+    ) => Effect.Effect<boolean, TeamRepositoryError>;
+    readonly readReconnectToken: (
+      hash: string,
+      now: string,
+      consume: boolean,
+    ) => Effect.Effect<
+      Option.Option<{ readonly memberId: TeamMemberId; readonly expiresAt: string }>,
+      TeamRepositoryError
+    >;
     readonly getWorkspace: () => Effect.Effect<Option.Option<TeamWorkspace>, TeamRepositoryError>;
     readonly initializeWorkspace: (input: {
       readonly team: TeamWorkspace;
@@ -1176,6 +1197,48 @@ const make = Effect.gen(function* () {
     effect.pipe(Effect.mapError((cause) => new TeamRepositoryError({ operation, cause })));
 
   return TeamRepository.of({
+    createReconnectToken: Effect.fn("TeamRepository.createReconnectToken")(function* (record) {
+      const inserted = yield* runSql(
+        "createReconnectToken",
+        sql`INSERT INTO team_member_reconnect_tokens
+        (id, team_id, member_id, token_hash, created_by_member_id, created_at, expires_at)
+        SELECT ${record.id}, ${record.teamId}, ${record.memberId}, ${record.tokenHash}, ${record.createdByMemberId}, ${record.createdAt}, ${record.expiresAt}
+        WHERE EXISTS (
+          SELECT 1 FROM team_members issuer JOIN team_members target ON target.team_id = issuer.team_id
+          WHERE issuer.id = ${record.createdByMemberId} AND target.id = ${record.memberId}
+            AND target.team_id = ${record.teamId} AND issuer.status = 'active' AND target.status = 'active'
+            AND (issuer.role = 'owner' OR (issuer.role = 'admin' AND target.role IN ('admin', 'modo', 'regular')))
+        ) RETURNING id`,
+      );
+      return inserted.length === 1;
+    }),
+    readReconnectToken: Effect.fn("TeamRepository.readReconnectToken")(
+      function* (hash, now, consume) {
+        return yield* runSql(
+          "readReconnectToken",
+          sql.withTransaction(
+            Effect.gen(function* () {
+              const rows = yield* sql<{
+                readonly memberId: TeamMemberId;
+                readonly expiresAt: string;
+              }>`
+          SELECT member_id AS memberId, expires_at AS expiresAt FROM team_member_reconnect_tokens
+          WHERE token_hash = ${hash} AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at > ${now}
+          AND EXISTS (SELECT 1 FROM team_members WHERE id = member_id AND status = 'active')`;
+              const record = rows[0];
+              if (!record) return Option.none();
+              if (consume) {
+                const updated =
+                  yield* sql`UPDATE team_member_reconnect_tokens SET consumed_at = ${now}
+            WHERE token_hash = ${hash} AND consumed_at IS NULL AND revoked_at IS NULL RETURNING id`;
+                if (updated.length !== 1) return Option.none();
+              }
+              return Option.some(record);
+            }),
+          ),
+        );
+      },
+    ),
     updateWorkspaceIcon: Effect.fn("TeamRepository.updateWorkspaceIcon")(function* (input) {
       yield* runSql(
         "updateWorkspaceIcon",

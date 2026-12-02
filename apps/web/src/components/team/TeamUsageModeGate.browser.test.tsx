@@ -268,3 +268,5 @@ describe("TeamUsageModeGate", () => {
     await expect.element(page.getByTestId("team-company-gate")).not.toBeInTheDocument();
   });
 });
+
+vi.mock("./useDirectTeamWeb", () => ({ useDirectTeamWeb: () => false }));

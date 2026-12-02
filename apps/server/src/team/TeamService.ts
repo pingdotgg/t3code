@@ -517,11 +517,33 @@ export class TeamService extends Context.Service<
     readonly previewInvite: (
       token: string,
     ) => Effect.Effect<TeamInvitePreviewResult, TeamOperationError>;
+    readonly createMemberReconnectLink: (input: {
+      readonly callerScopes: ReadonlyArray<AuthEnvironmentScope>;
+      readonly sessionId: AuthSessionId;
+      readonly payload: { readonly memberId: TeamMemberId };
+    }) => Effect.Effect<{ token: string; expiresAt: string }, TeamOperationError>;
+    readonly previewReconnect: (
+      token: string,
+    ) => Effect.Effect<
+      { teamName: string; memberPseudo: TeamPseudo; role: TeamRole; expiresAt: string },
+      TeamOperationError
+    >;
+    readonly redeemReconnect: (input: {
+      readonly token: string;
+      readonly client: AuthClientMetadata;
+      readonly establishBrowserSession?: boolean;
+      readonly proofKeyThumbprint?: string;
+    }) => Effect.Effect<TeamRedeemInviteResponse, TeamOperationError>;
+    readonly getPublicDescriptor: () => Effect.Effect<
+      { configured: boolean; name: string } | null,
+      TeamOperationError
+    >;
     readonly redeemInvite: (input: {
       readonly token: string;
       readonly pseudo: string;
       readonly client: AuthClientMetadata;
       readonly proofKeyThumbprint?: string;
+      readonly establishBrowserSession?: boolean;
     }) => Effect.Effect<TeamRedeemInviteResponse, TeamOperationError>;
     readonly createView: (input: {
       readonly sessionId: AuthSessionId;
@@ -3715,11 +3737,140 @@ const make = Effect.gen(function* () {
     } satisfies TeamInvitePreviewResult;
   });
 
+  const resolveReconnect = Effect.fn("TeamService.resolveReconnect")(function* (
+    token: string,
+    consume: boolean,
+  ) {
+    const team = yield* requireWorkspace();
+    const record = yield* repository
+      .readReconnectToken(hashInviteToken(token), DateTime.formatIso(yield* DateTime.now), consume)
+      .pipe(Effect.mapError(toInternalError));
+    if (Option.isNone(record))
+      return yield* new TeamOperationError({
+        code: "invalid_input",
+        message: "This sign-in link is invalid or expired.",
+      });
+    const member = yield* repository
+      .getMemberById(record.value.memberId)
+      .pipe(Effect.mapError(toInternalError));
+    if (
+      Option.isNone(member) ||
+      member.value.status !== "active" ||
+      member.value.teamId !== team.id
+    )
+      return yield* new TeamOperationError({
+        code: "forbidden",
+        message: "This member is no longer active.",
+      });
+    return { team, member: member.value, expiresAt: record.value.expiresAt };
+  });
+  const createMemberReconnectLink = Effect.fn("TeamService.createMemberReconnectLink")(
+    function* (input: {
+      readonly callerScopes: ReadonlyArray<AuthEnvironmentScope>;
+      readonly sessionId: AuthSessionId;
+      readonly payload: { readonly memberId: TeamMemberId };
+    }) {
+      const team = yield* requireWorkspace();
+      const actor = yield* requireActiveMember(input.sessionId);
+      const member = yield* repository
+        .getMemberById(input.payload.memberId)
+        .pipe(Effect.mapError(toInternalError));
+      if (
+        (actor.role !== "owner" && actor.role !== "admin") ||
+        Option.isNone(member) ||
+        member.value.status !== "active" ||
+        member.value.teamId !== team.id ||
+        !canAssignTeamRole(actor.role, member.value.role)
+      )
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message: "You cannot issue a sign-in link for this member.",
+        });
+      const callerScopes = new Set(input.callerScopes);
+      if (
+        !callerScopes.has(AuthAccessWriteScope) ||
+        scopesForTeamRole(member.value.role).some((scope) => !callerScopes.has(scope))
+      )
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message: "Your session cannot delegate this member's permissions.",
+        });
+      const now = yield* DateTime.now;
+      const expiresAt = DateTime.formatIso(DateTime.add(now, { hours: 24 }));
+      const id = yield* random.uuidV4().pipe(Effect.mapError(toInternalError));
+      const secret = yield* random.uuidV4().pipe(Effect.mapError(toInternalError));
+      const token = `t3team_reconnect_${id}${secret}`;
+      const created = yield* repository
+        .createReconnectToken({
+          id,
+          teamId: team.id,
+          memberId: member.value.id,
+          tokenHash: hashInviteToken(token),
+          createdByMemberId: actor.id,
+          createdAt: DateTime.formatIso(now),
+          expiresAt,
+        })
+        .pipe(Effect.mapError(toInternalError));
+      if (!created)
+        return yield* new TeamOperationError({
+          code: "forbidden",
+          message: "You cannot issue a sign-in link for this member.",
+        });
+      return { token, expiresAt };
+    },
+  );
+  const previewReconnect = Effect.fn("TeamService.previewReconnect")(function* (token: string) {
+    const { team, member, expiresAt } = yield* resolveReconnect(token, false);
+    return { teamName: team.name, memberPseudo: member.pseudo, role: member.role, expiresAt };
+  });
+  const redeemReconnect = Effect.fn("TeamService.redeemReconnect")(function* (input: {
+    readonly token: string;
+    readonly client: AuthClientMetadata;
+    readonly establishBrowserSession?: boolean;
+    readonly proofKeyThumbprint?: string;
+  }) {
+    const { team, member } = yield* resolveReconnect(input.token, true);
+    const issued = yield* sessionStore
+      .issue({
+        subject: `team-member:${member.id}`,
+        method: input.establishBrowserSession
+          ? "browser-session-cookie"
+          : input.proofKeyThumbprint
+            ? "dpop-access-token"
+            : "bearer-access-token",
+        client: input.client,
+        scopes: scopesForTeamRole(member.role),
+        ttl: Duration.days(90),
+        ...(input.proofKeyThumbprint ? { proofKeyThumbprint: input.proofKeyThumbprint } : {}),
+      })
+      .pipe(Effect.mapError(toInternalError));
+    yield* repository
+      .bindSession({
+        sessionId: issued.sessionId,
+        teamId: team.id,
+        memberId: member.id,
+        boundAt: DateTime.formatIso(yield* DateTime.now),
+      })
+      .pipe(
+        Effect.onError(() => sessionStore.revoke(issued.sessionId).pipe(Effect.ignore)),
+        Effect.mapError(toInternalError),
+      );
+    return {
+      team,
+      member,
+      accessToken: issued.token,
+      tokenType: input.proofKeyThumbprint ? ("DPoP" as const) : ("Bearer" as const),
+      expiresIn: 90 * 86400,
+      scopes: [...issued.scopes],
+    };
+  });
+
   const redeemInvite = Effect.fn("TeamService.redeemInvite")(function* (input: {
     readonly token: string;
     readonly pseudo: string;
     readonly client: AuthClientMetadata;
     readonly proofKeyThumbprint?: string;
+    readonly establishBrowserSession?: boolean;
   }) {
     const team = yield* requireWorkspace();
     const pseudo = yield* validatePseudo(input.pseudo);
@@ -3794,7 +3945,12 @@ const make = Effect.gen(function* () {
     const issued = yield* sessionStore
       .issue({
         subject: `team-member:${member.id}`,
-        method: useDpop ? "dpop-access-token" : "bearer-access-token",
+        method: input.establishBrowserSession
+          ? "browser-session-cookie"
+          : useDpop
+            ? "dpop-access-token"
+            : "bearer-access-token",
+        ...(input.establishBrowserSession ? { ttl: Duration.days(90) } : {}),
         scopes: scopesForTeamRole(member.role),
         client: {
           ...input.client,
@@ -12861,6 +13017,13 @@ const make = Effect.gen(function* () {
     createInvite,
     revokeInvite,
     previewInvite,
+    getPublicDescriptor: Effect.fn("TeamService.getPublicDescriptor")(function* () {
+      const workspace = yield* repository.getWorkspace().pipe(Effect.mapError(toInternalError));
+      return Option.isSome(workspace) ? { configured: true, name: workspace.value.name } : null;
+    }),
+    createMemberReconnectLink,
+    previewReconnect,
+    redeemReconnect,
     redeemInvite,
     createView,
     updateView,

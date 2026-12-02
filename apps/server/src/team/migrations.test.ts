@@ -36,6 +36,7 @@ describe("team sidecar migrations", () => {
         "team_local_sync_tokens",
         "team_local_sync_watermarks",
         "team_member_preferences",
+        "team_member_reconnect_tokens",
         "team_members",
         "team_pairing_meta",
         "team_pending_remote_revocations",

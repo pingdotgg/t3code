@@ -178,13 +178,17 @@ test("following and snoozing Charlie’s thread changes notifications only for t
   const aliceFollow = alice.page.getByTestId("team-thread-follow-button");
   await aliceFollow.click();
   await expect.poll(() => aliceFollow.getAttribute("aria-pressed")).toBe("true");
-  await alice.open("/");
+  await alice.page.getByRole("button", { name: "New thread" }).first().click();
+  await alice.page.waitForURL(/\/draft\//);
   await alice.setWindowFocused(true);
 
   // 5. Bob unfocuses his window; Charlie runs Turn 2 -> Bob receives a notification!
   await bob.clearNotifications();
   await bob.setWindowFocused(false);
   await sendFollowUp("Second update for followers");
+
+  // Act on the short-lived toast before waiting for another client’s delivery.
+  await alice.page.getByRole("button", { name: "Snooze", exact: true }).click();
 
   await expect
     .poll(async () => (await bob.notifications()).length, { timeout: 25_000 })
@@ -194,7 +198,6 @@ test("following and snoozing Charlie’s thread changes notifications only for t
     true,
   );
 
-  await alice.page.getByRole("button", { name: "Snooze", exact: true }).click();
   await alice.page.getByRole("button", { name: /^Snoozed/ }).click();
   await aliceThreadRow
     .getByRole("button", { name: "Wake thread now" })

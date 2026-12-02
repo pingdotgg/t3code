@@ -1,3 +1,4 @@
+import { useDirectTeamWeb } from "./useDirectTeamWeb";
 import { TeamId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
@@ -63,7 +64,9 @@ export function useSidebarWorkspace(
   const states = useTeamStatesByEnvironment();
   const teams = useWorkspaceTeams();
   const selected = useAtomValue(workspaceAtom);
-  const personalEnabled = useClientSettings((settings) => settings.personalWorkspaceEnabled);
+  const directTeamWeb = useDirectTeamWeb();
+  const personalEnabled =
+    useClientSettings((settings) => settings.personalWorkspaceEnabled) && !directTeamWeb;
   const projectTeam = (project: Project) =>
     resolveOwningTeamEnvironment({ environmentId: project.environmentId, teamStates: states })
       ?.teamState.team?.id ??
@@ -117,7 +120,9 @@ export function TeamWorkspaceBar({
   const gt = useGT();
   const teams = useWorkspaceTeams();
   const personalIcon = useClientSettings((settings) => settings.personalWorkspaceIcon);
-  const personalEnabled = useClientSettings((settings) => settings.personalWorkspaceEnabled);
+  const directTeamWeb = useDirectTeamWeb();
+  const personalEnabled =
+    useClientSettings((settings) => settings.personalWorkspaceEnabled) && !directTeamWeb;
   const tabs = [
     ...(personalEnabled ? [{ id: null, name: "me", icon: personalIcon }] : []),
     ...teams,

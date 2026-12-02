@@ -1,3 +1,4 @@
+import { MemberSignInLink } from "./MemberSignInLink";
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -178,6 +179,12 @@ export function TeamMembersSettingsSection({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                <MemberSignInLink
+                  key={`${environmentId}:${member.id}`}
+                  environmentId={environmentId}
+                  actor={currentMember}
+                  member={member}
+                />
                 {canEditRole ? (
                   <Select
                     value={member.role}

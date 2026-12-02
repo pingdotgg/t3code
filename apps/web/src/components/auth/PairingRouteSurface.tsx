@@ -1,3 +1,4 @@
+import { TeamJoinForm } from "../team/TeamJoinForm";
 import { Alert, AlertDescription } from "../ui/alert";
 import type { AuthSessionState } from "@t3tools/contracts";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -41,6 +42,7 @@ export function PairingRouteSurface({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const [adminPairing, setAdminPairing] = useState(false);
   const [autoPairToken] = useState(peekPairingTokenFromUrl);
   const [credential, setCredential] = useState(autoPairToken ?? "");
   const [errorMessage, setErrorMessage] = useState(initialErrorMessage ?? "");
@@ -88,8 +90,32 @@ export function PairingRouteSurface({
     autoSubmit(autoPairToken);
   }, [autoPairToken]);
 
+  if (auth.team?.configured && !adminPairing && !autoPairToken)
+    return (
+      <StandalonePage>
+        <StandalonePageHeader
+          description={gt("Use an invite or sign-in link.", { $id: "team.join.description" })}
+          title={gt("Join {teamName}", { teamName: auth.team.name, $id: "team.join.server" })}
+        />
+        <TeamJoinForm
+          sameOriginOnly
+          initialServerUrl={window.location.origin}
+          initialToken=""
+          initialPseudo={null}
+          onJoined={onAuthenticated}
+        />
+        <Button variant="outline" onClick={() => setAdminPairing(true)}>
+          {gt("Admin / Pairing token", { $id: "team.join.adminPairing" })}
+        </Button>
+      </StandalonePage>
+    );
   return (
     <StandalonePage>
+      {auth.team?.configured ? (
+        <Button variant="outline" onClick={() => setAdminPairing(false)}>
+          {gt("Join team", { $id: "team.join.switch" })}
+        </Button>
+      ) : null}
       <StandalonePageHeader
         title={gt("Pair with this environment")}
         description={describeAuthGate(auth.bootstrapMethods, messages)}

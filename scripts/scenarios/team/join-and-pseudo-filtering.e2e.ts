@@ -71,12 +71,12 @@ test("mandatory usage choice, company-only join, GitHub setup, workspace filteri
     .waitFor({ state: "visible", timeout: 15_000 });
 
   const aliceDeepLink = await alice.page.getByTestId("team-invite-deeplink").inputValue();
-  expect(aliceDeepLink.startsWith("t3code://team/join?")).toBe(true);
+  expect(aliceDeepLink.startsWith("t3code-team://team/join?")).toBe(true);
 
   const aliceWebJoinLink = await alice.page.getByTestId("team-invite-weblink").inputValue();
   const parsedWebJoinUrl = new URL(aliceWebJoinLink);
-  // Generated shareable web links point to the hosted app origin, never the sender's loopback or t3code://app.
-  expect(parsedWebJoinUrl.protocol).toBe("https:");
+  // Browser invites use the sender's current origin, including loopback tunnels.
+  expect(parsedWebJoinUrl.origin).toBe(alice.origin);
   expect(parsedWebJoinUrl.pathname).toBe("/team/join");
 
   // Test Bob redeeming the web-fragment join route served by Bob's local app origin.

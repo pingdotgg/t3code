@@ -174,10 +174,12 @@ function shouldProxyToLocalServer(urlPath: string | undefined): boolean {
 }
 
 interface ProxyServerHandle {
+  readonly origin: string;
   readonly close: () => Promise<void>;
 }
 
 function startMemberOriginProxy(input: {
+  readonly preserveHost?: boolean;
   readonly proxyPort: number;
   readonly localServerPort: number;
   readonly vitePort: number;
@@ -193,7 +195,7 @@ function startMemberOriginProxy(input: {
       const targetPort = shouldProxyToLocalServer(req.url) ? input.localServerPort : input.vitePort;
       const headers: NodeHttp.OutgoingHttpHeaders = {
         ...req.headers,
-        host: `127.0.0.1:${targetPort}`,
+        host: input.preserveHost ? req.headers.host : `127.0.0.1:${targetPort}`,
       };
       const proxyReq = NodeHttp.request(
         {
@@ -226,7 +228,9 @@ function startMemberOriginProxy(input: {
           const name = req.rawHeaders[i]!;
           const value = req.rawHeaders[i + 1] ?? "";
           if (name.toLowerCase() === "host") {
-            rawHeaderLines.push(`Host: 127.0.0.1:${targetPort}`);
+            rawHeaderLines.push(
+              input.preserveHost ? `Host: ${value}` : `Host: 127.0.0.1:${targetPort}`,
+            );
           } else {
             rawHeaderLines.push(`${name}: ${value}`);
           }
@@ -249,6 +253,7 @@ function startMemberOriginProxy(input: {
     server.on("error", reject);
     server.listen(input.proxyPort, "127.0.0.1", () =>
       resolve({
+        origin: `http://127.0.0.1:${(server.address() as NodeNet.AddressInfo).port}`,
         close: () =>
           new Promise<void>((done) => {
             for (const socket of activeSockets) socket.destroy();
@@ -259,6 +264,16 @@ function startMemberOriginProxy(input: {
       }),
     );
   });
+}
+
+export async function startDirectTeamWebOrigin(viteUrl: string, serverUrl: string) {
+  const proxy = await startMemberOriginProxy({
+    preserveHost: true,
+    proxyPort: 0,
+    localServerPort: Number(new URL(serverUrl).port),
+    vitePort: Number(new URL(viteUrl).port),
+  });
+  return { origin: proxy.origin, [Symbol.asyncDispose]: proxy.close };
 }
 
 const randomUuid = SecureRandom.SecureRandom.pipe(

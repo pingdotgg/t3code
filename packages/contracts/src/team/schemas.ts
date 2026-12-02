@@ -1770,7 +1770,24 @@ export const TeamInvitePreviewResult = Schema.Struct({
 });
 export type TeamInvitePreviewResult = typeof TeamInvitePreviewResult.Type;
 
+export const TeamCreateMemberReconnectLinkInput = Schema.Struct({ memberId: TeamMemberId });
+export const TeamCreateMemberReconnectLinkResult = Schema.Struct({
+  token: TrimmedNonEmptyString,
+  expiresAt: IsoDateTime,
+});
+export const TeamReconnectRequest = Schema.Struct({
+  token: TrimmedNonEmptyString,
+  establishBrowserSession: Schema.optionalKey(Schema.Boolean),
+});
+export const TeamReconnectPreview = Schema.Struct({
+  teamName: TrimmedNonEmptyString,
+  memberPseudo: TeamPseudo,
+  role: TeamRole,
+  expiresAt: IsoDateTime,
+});
+
 export const TeamRedeemInviteRequest = Schema.Struct({
+  establishBrowserSession: Schema.optionalKey(Schema.Boolean),
   token: TrimmedNonEmptyString,
   pseudo: TrimmedNonEmptyString,
   clientLabel: Schema.optionalKey(TrimmedNonEmptyString),
@@ -2199,14 +2216,14 @@ export interface TeamJoinLinkTarget {
   readonly prefilledPseudo: string | null;
 }
 
-const TEAM_JOIN_DEEP_LINK_SCHEMES = new Set(["t3code:", "t3code-dev:"]);
+const TEAM_JOIN_DEEP_LINK_SCHEMES = new Set(["t3code-team:", "t3code-team-dev:"]);
 
 export function buildTeamJoinDeepLink(input: {
   readonly serverUrl: string;
   readonly token: string;
   readonly prefilledPseudo?: string | null;
 }): string {
-  const url = new URL("t3code://team/join");
+  const url = new URL("t3code-team://team/join");
   url.searchParams.set("server", input.serverUrl.trim());
   url.searchParams.set("token", input.token.trim());
   const pseudo = input.prefilledPseudo?.trim();
@@ -2227,7 +2244,9 @@ export function buildTeamJoinWebUrl(input: {
   readonly prefilledPseudo?: string | null;
 }): string {
   const url = new URL("/team/join", input.appBaseUrl);
-  url.searchParams.set("server", input.serverUrl.trim());
+  const server = new URL(input.serverUrl.trim());
+  if (server.origin !== url.origin || server.pathname !== "/" || server.search)
+    url.searchParams.set("server", input.serverUrl.trim());
   const fragment = new URLSearchParams();
   fragment.set("token", input.token.trim());
   const pseudo = input.prefilledPseudo?.trim();
@@ -2258,9 +2277,15 @@ export function parseTeamJoinLink(rawUrl: string): TeamJoinLinkTarget | null {
   const serverUrl = (
     parsed.searchParams.get("server") ??
     fragmentParams.get("server") ??
+    (isWebJoinRoute ? parsed.origin : "")
+  ).trim();
+  const token = (
+    fragmentParams.get("reconnect") ??
+    parsed.searchParams.get("reconnect") ??
+    fragmentParams.get("token") ??
+    parsed.searchParams.get("token") ??
     ""
   ).trim();
-  const token = (fragmentParams.get("token") ?? parsed.searchParams.get("token") ?? "").trim();
   const rawPseudo = (
     fragmentParams.get("pseudo") ??
     parsed.searchParams.get("pseudo") ??

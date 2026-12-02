@@ -4,9 +4,11 @@ import { captureDestinationFrame, findCaptureDestination } from "./feedbackGeome
 const window = (pid, title) => ({ get_pid: () => pid, get_title: () => title });
 
 it("activates only a window of the process authenticated by D-Bus", () => {
-  const target = window(42, "T3 Code");
-  expect(findCaptureDestination([window(99, "T3 Code"), target], 42, "T3 Code")).toBe(target);
-  expect(findCaptureDestination([window(99, "T3 Code")], 42, "T3 Code")).toBeUndefined();
+  const target = window(42, "T3 Code Team");
+  expect(findCaptureDestination([window(99, "T3 Code Team"), target], 42, "T3 Code Team")).toBe(
+    target,
+  );
+  expect(findCaptureDestination([window(99, "T3 Code Team")], 42, "T3 Code Team")).toBeUndefined();
   expect(findCaptureDestination([target], 42, "Title before navigation")).toBe(target);
 });
 

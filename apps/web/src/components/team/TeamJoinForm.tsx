@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { TeamInviteJoinResult } from "@t3tools/client-runtime/team";
 import {
+  parseTeamJoinLink,
   normalizeTeamPseudo,
   type TeamInvitePreviewResult,
   type TeamRole,
@@ -12,6 +13,7 @@ import {
 import { T, useGT, Var } from "gt-react";
 import { useEffect, useEffectEvent, useState, type FormEvent } from "react";
 
+import { isElectron } from "~/env";
 import { m } from "~/i18n/messages";
 import { previewTeamInvite, redeemTeamInvite } from "~/state/team";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -38,6 +40,7 @@ export function TeamJoinForm({
   initialServerUrl,
   initialToken,
   initialPseudo,
+  sameOriginOnly = false,
   onJoined,
   onCancel,
   onSubmittingChange,
@@ -45,16 +48,19 @@ export function TeamJoinForm({
   readonly initialServerUrl: string;
   readonly initialToken: string;
   readonly initialPseudo: string | null;
+  readonly sameOriginOnly?: boolean;
   readonly onJoined: (result: TeamInviteJoinResult) => void;
   readonly onCancel?: () => void;
   readonly onSubmittingChange?: (submitting: boolean) => void;
 }) {
   const gt = useGT();
   const hasInitialInvite = initialServerUrl.trim().length > 0 && initialToken.trim().length > 0;
-  const [serverUrl, setServerUrl] = useState(initialServerUrl);
+  const [serverUrl, setServerUrl] = useState(
+    initialServerUrl || (!isElectron ? window.location.origin : ""),
+  );
   const [token, setToken] = useState(initialToken);
   const [pseudo, setPseudo] = useState(initialPseudo ?? "");
-  const [preview, setPreview] = useState<TeamInvitePreviewResult | null>(null);
+  const [preview, setPreview] = useState<Omit<TeamInvitePreviewResult, "teamId"> | null>(null);
   const [previewing, setPreviewing] = useState(hasInitialInvite);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -87,20 +93,21 @@ export function TeamJoinForm({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads invite preview metadata when opening a team join link
   useEffect(() => {
-    if (!hasInitialInvite) return;
+    if (!hasInitialInvite && !token.startsWith("t3team_reconnect_")) return;
     let cancelled = false;
-    void fetchPreview(initialServerUrl, initialToken).then((result) => {
+    void fetchPreview(serverUrl, token).then((result) => {
       if (!cancelled) applyPreviewResult(result);
     });
     return () => {
       cancelled = true;
     };
-  }, [hasInitialInvite, initialServerUrl, initialToken]);
+  }, [hasInitialInvite, serverUrl, token]);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const trimmedServer = serverUrl.trim();
-    const trimmedToken = token.trim();
+    const parsedInvite = parseTeamJoinLink(token);
+    const trimmedToken = parsedInvite?.token ?? token.trim();
     const normalizedPseudo = normalizeTeamPseudo(pseudo);
     if (trimmedServer.length === 0) {
       setErrorMessage(gt("Enter a team server URL."));
@@ -110,7 +117,7 @@ export function TeamJoinForm({
       setErrorMessage(gt("Enter a team invite token."));
       return;
     }
-    if (normalizedPseudo.length < 2) {
+    if (!trimmedToken.startsWith("t3team_reconnect_") && normalizedPseudo.length < 2) {
       setErrorMessage(gt("Choose a pseudo with at least 2 characters."));
       return;
     }
@@ -122,6 +129,8 @@ export function TeamJoinForm({
       serverUrl: trimmedServer,
       token: trimmedToken,
       pseudo: normalizedPseudo,
+      establishBrowserSession:
+        !isElectron && new URL(trimmedServer).origin === window.location.origin,
     });
     setSubmitting(false);
     onSubmittingChange?.(false);
@@ -129,6 +138,8 @@ export function TeamJoinForm({
     if (result._tag === "Success") {
       openTeamGitHubOnboarding(result.value.environmentId);
       onJoined(result.value);
+      if (!isElectron && new URL(trimmedServer).origin === window.location.origin)
+        window.location.assign("/");
       return;
     }
     if (isAtomCommandInterrupted(result)) return;
@@ -189,33 +200,40 @@ export function TeamJoinForm({
             id="team-join-token"
             type="password"
             value={token}
-            onChange={(event) => setToken(event.currentTarget.value)}
+            onChange={(event) => {
+              const value = event.currentTarget.value;
+              const link = parseTeamJoinLink(value);
+              setToken(link?.token ?? value.trim());
+              if (link && !sameOriginOnly) setServerUrl(link.serverUrl);
+            }}
             placeholder="t3team_..."
             disabled={submitting}
           />
         </div>
       ) : null}
 
-      <div className="space-y-1.5">
-        <label className="block text-xs font-medium text-foreground" htmlFor="team-join-pseudo">
-          <T>Your pseudo</T>
-        </label>
-        <Input
-          id="team-join-pseudo"
-          data-testid="team-join-pseudo-input"
-          value={pseudo}
-          onChange={(event) => setPseudo(event.currentTarget.value)}
-          placeholder={gt("e.g. alice")}
-          autoComplete="off"
-          disabled={submitting}
-        />
-        <p className="text-xs text-muted-foreground">
-          <T>
-            Threads you start on this team server appear with your pseudo prefix (for example,
-            alice: Fix login bug).
-          </T>
-        </p>
-      </div>
+      {!token.startsWith("t3team_reconnect_") ? (
+        <div className="space-y-1.5">
+          <label className="block text-xs font-medium text-foreground" htmlFor="team-join-pseudo">
+            <T>Your pseudo</T>
+          </label>
+          <Input
+            id="team-join-pseudo"
+            data-testid="team-join-pseudo-input"
+            value={pseudo}
+            onChange={(event) => setPseudo(event.currentTarget.value)}
+            placeholder={gt("e.g. alice")}
+            autoComplete="off"
+            disabled={submitting}
+          />
+          <p className="text-xs text-muted-foreground">
+            <T>
+              Threads you start on this team server appear with your pseudo prefix (for example,
+              alice: Fix login bug).
+            </T>
+          </p>
+        </div>
+      ) : null}
 
       {errorMessage ? (
         <p className="text-xs text-destructive" role="alert" data-testid="team-join-error">
@@ -235,6 +253,11 @@ export function TeamJoinForm({
               <Spinner />
               <T>Joining…</T>
             </>
+          ) : token.startsWith("t3team_reconnect_") ? (
+            gt("Sign in as {pseudo}", {
+              pseudo: preview?.prefilledPseudo ?? "",
+              $id: "team.reconnect.confirm",
+            })
           ) : (
             <T>Join team</T>
           )}
