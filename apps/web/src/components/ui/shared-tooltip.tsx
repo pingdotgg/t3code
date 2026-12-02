@@ -420,6 +420,7 @@ export interface SharedTooltipTriggerProps {
 export function useSharedTooltip(
   ownContent: SharedTooltipContent,
   enabled = true,
+  shouldShow?: (anchor: HTMLElement) => boolean,
 ): SharedTooltipTriggerProps | null {
   const api = use(SharedTooltipContext);
   const scrollTracker = useTooltipScrollTracker();
@@ -449,6 +450,7 @@ export function useSharedTooltip(
     onPointerEnter: (event) => {
       if (event.pointerType === "touch" || !enabled) return;
       const trigger = event.currentTarget;
+      if (shouldShow && !shouldShow(trigger)) return;
       anchorRef.current = trigger;
       // Scrolling the timeline closes it, as it does a TooltipTrigger's.
       api.hover(trigger, content, () =>
@@ -467,13 +469,57 @@ export function useSharedTooltip(
     onFocus: (event) => {
       // A wrapper's handler sees focus bubble from the control inside it, so check the focused element.
       const focused = event.target instanceof Element ? event.target : event.currentTarget;
-      if (enabled && focused.matches(":focus-visible")) {
+      if (
+        enabled &&
+        focused.matches(":focus-visible") &&
+        (!shouldShow || shouldShow(event.currentTarget))
+      ) {
         anchorRef.current = event.currentTarget;
         api.show(event.currentTarget, content, true);
       }
     },
     onBlur: (event) => api.hide(event.currentTarget),
     onPointerDown: (event) => api.dismiss(event.currentTarget),
+  };
+}
+
+export function useDelegatedSharedTooltip(
+  getAnchor: (event: PointerEvent<HTMLElement>) => HTMLElement | undefined,
+  getLabel: (anchor: HTMLElement) => string | null,
+) {
+  const api = use(SharedTooltipContext);
+  const anchorRef = useRef<HTMLElement | undefined>(undefined);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the shared popup when the delegated DOM subtree unmounts
+  useEffect(
+    () => () => {
+      if (anchorRef.current) api?.release(anchorRef.current);
+    },
+    [api],
+  );
+
+  return {
+    onPointerMove(event: PointerEvent<HTMLElement>) {
+      if (!api || event.pointerType === "touch") return;
+      const anchor = getAnchor(event);
+      const previous = anchorRef.current;
+      if (anchor === previous) return;
+      if (previous) api.leave(previous, event.target);
+      anchorRef.current = anchor;
+      if (!anchor) return;
+      const label = getLabel(anchor);
+      if (label) api.hover(anchor, { render: () => label, contentKey: label }, () => {});
+    },
+    onPointerLeave(event: PointerEvent<HTMLElement>) {
+      if (anchorRef.current) api?.leave(anchorRef.current, event.relatedTarget);
+      anchorRef.current = undefined;
+    },
+    onPointerDown() {
+      if (anchorRef.current) api?.dismiss(anchorRef.current);
+    },
+    onScrollCapture() {
+      if (anchorRef.current) api?.release(anchorRef.current);
+      anchorRef.current = undefined;
+    },
   };
 }
 

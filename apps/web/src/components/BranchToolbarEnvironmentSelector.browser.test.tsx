@@ -128,7 +128,10 @@ it("pins from an open selector without selecting or jumping rows, then reorders 
   await expect.poll(optionLabels).toEqual(["VPS", "This machine", "Studio"]);
   expect(document.querySelectorAll('[data-slot="select-separator"]')).toHaveLength(1);
 
-  const pinStudio = document.querySelector<HTMLButtonElement>('button[title^="Pin Studio"]');
+  const pinStudio = page
+    .getByRole("option", { name: "Studio" })
+    .element()
+    .querySelector("button");
   expect(pinStudio).not.toBeNull();
   await userEvent.click(pinStudio!);
 

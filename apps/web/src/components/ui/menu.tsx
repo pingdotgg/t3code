@@ -19,7 +19,11 @@ function Menu<Payload>(props: MenuPrimitive.Root.Props<Payload>) {
   );
 }
 
-function MenuTrigger({ className, children, ...props }: MenuPrimitive.Trigger.Props) {
+function MenuTrigger({
+  className,
+  children,
+  ...props
+}: MenuPrimitive.Trigger.Props & { title?: never }) {
   return (
     <MenuPrimitive.Trigger className={className} data-slot="menu-trigger" {...props}>
       {children}

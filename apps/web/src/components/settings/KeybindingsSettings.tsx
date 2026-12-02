@@ -1293,9 +1293,14 @@ function NewKeybindingCommandSelect({
                   {shortcuts && (
                     <span className="flex shrink-0 flex-col items-end gap-1">
                       {shortcuts.map((shortcut) => (
-                        <Kbd key={shortcut.id} title={shortcut.when || undefined}>
+                        <SharedTooltipTrigger
+                          key={shortcut.id}
+                          label={shortcut.when}
+                          disabled={!shortcut.when}
+                          render={<Kbd />}
+                        >
                           {shortcut.label}
-                        </Kbd>
+                        </SharedTooltipTrigger>
                       ))}
                     </span>
                   )}

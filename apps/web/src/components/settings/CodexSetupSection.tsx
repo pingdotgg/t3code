@@ -33,6 +33,7 @@ import { ChatGptConnectionButton } from "./ChatGptConnectionButton";
 import { ChatGptUsageButton } from "./ChatGptUsageButton";
 import { ChatGptAccountPicker } from "./ChatGptAccountPicker";
 import { Input } from "../ui/input";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SettingsRow } from "./settingsLayout";
 import { AddCodexAccountDialog } from "./AddCodexAccountDialog";
@@ -822,6 +823,22 @@ function ManagedCodexSetup({
   );
 }
 
+function RuntimePathControl({
+  label,
+  path = "",
+  placeholder,
+}: {
+  readonly label: string;
+  readonly path?: string | undefined;
+  readonly placeholder: string;
+}) {
+  return (
+    <SharedTooltipTrigger label={path} disabled={!path} render={<div className="w-full sm:w-80" />}>
+      <Input aria-label={label} value={path} placeholder={placeholder} disabled />
+    </SharedTooltipTrigger>
+  );
+}
+
 export function CodexManagedRuntimeFields({
   environmentId,
   instanceId,
@@ -846,30 +863,22 @@ export function CodexManagedRuntimeFields({
         title={gt`Binary path`}
         description={gt`Selected by T3 Code.`}
         control={
-          <div className="w-full sm:w-80">
-            <Input
-              aria-label={gt`Codex binary path`}
-              value={executablePath}
-              title={executablePath}
-              placeholder={installation.error ? gt`Could not read runtime path` : gt`Not installed`}
-              disabled
-            />
-          </div>
+          <RuntimePathControl
+            label={gt`Codex binary path`}
+            path={executablePath}
+            placeholder={installation.error ? gt`Could not read runtime path` : gt`Not installed`}
+          />
         }
       />
       <SettingsRow
         title={gt`CODEX_HOME path`}
         description={gt`Shared Codex config, sessions, and state.`}
         control={
-          <div className="w-full sm:w-80">
-            <Input
-              aria-label={gt`Codex home path`}
-              value={provider?.runtimePaths?.homePath ?? ""}
-              title={provider?.runtimePaths?.homePath}
-              placeholder={gt({ context: "path cannot be read" })`Unavailable`}
-              disabled
-            />
-          </div>
+          <RuntimePathControl
+            label={gt`Codex home path`}
+            path={provider?.runtimePaths?.homePath}
+            placeholder={gt({ context: "path cannot be read" })`Unavailable`}
+          />
         }
       />
       <SettingsRow
@@ -880,19 +889,15 @@ export function CodexManagedRuntimeFields({
             : gt`This instance uses the shared Codex home directly.`
         }
         control={
-          <div className="w-full sm:w-80">
-            <Input
-              aria-label={gt`Codex shadow home path`}
-              value={provider?.runtimePaths?.shadowHomePath ?? ""}
-              title={provider?.runtimePaths?.shadowHomePath ?? undefined}
-              placeholder={
-                provider?.runtimePaths
-                  ? gt`Not used`
-                  : gt({ context: "path cannot be read" })`Unavailable`
-              }
-              disabled
-            />
-          </div>
+          <RuntimePathControl
+            label={gt`Codex shadow home path`}
+            path={provider?.runtimePaths?.shadowHomePath ?? undefined}
+            placeholder={
+              provider?.runtimePaths
+                ? gt`Not used`
+                : gt({ context: "path cannot be read" })`Unavailable`
+            }
+          />
         }
       />
     </>

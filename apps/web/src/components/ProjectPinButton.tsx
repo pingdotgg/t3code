@@ -7,6 +7,7 @@ import { resolveShortcutCommand } from "../keybindings";
 
 import { cn } from "~/lib/utils";
 import { Button } from "./ui/button";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 /** The thread pin shortcut, which pins the highlighted row in a project list. */
 export function isProjectPinShortcut(
@@ -46,24 +47,28 @@ export function ProjectPinButton(props: {
         props.active === false && "in-[[data-highlighted]:hover]:opacity-100",
       )}
     >
-      <Button
-        size="icon-xs"
-        variant="ghost-muted"
-        tabIndex={-1}
-        aria-hidden="true"
-        title={
+      <SharedTooltipTrigger
+        label={
           props.shortcutLabel ? gt`${{ action }} (${{ shortcut: props.shortcutLabel }})` : action
         }
-        onPointerDown={(event) => event.stopPropagation()}
-        onPointerUp={(event) => event.stopPropagation()}
-        onMouseDown={(event) => event.preventDefault()}
-        // Base UI select items commit on mouseup once the popup has been open briefly.
-        onMouseUp={(event) => event.stopPropagation()}
-        onClick={(event) => {
-          event.preventDefault();
-          event.stopPropagation();
-          props.onToggle();
-        }}
+        render={
+          <Button
+            size="icon-xs"
+            variant="ghost-muted"
+            tabIndex={-1}
+            aria-hidden="true"
+            onPointerDown={(event) => event.stopPropagation()}
+            onPointerUp={(event) => event.stopPropagation()}
+            onMouseDown={(event) => event.preventDefault()}
+            // Base UI select items commit on mouseup once the popup has been open briefly.
+            onMouseUp={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              props.onToggle();
+            }}
+          />
+        }
       >
         {props.pinned ? (
           <>
@@ -73,7 +78,7 @@ export function ProjectPinButton(props: {
         ) : (
           <PinIcon className="size-3.5" />
         )}
-      </Button>
+      </SharedTooltipTrigger>
     </span>
   );
 }
