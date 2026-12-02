@@ -27,7 +27,7 @@ import type {
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { ArrowDownUpIcon, LayersIcon, Plug2Icon } from "lucide-react";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, select } from "gt-react";
 
 import { m } from "~/i18n/messages";
 import { useEffect, useEffectEvent, useRef, useState, type ComponentProps } from "react";
@@ -56,6 +56,7 @@ import {
   settlePullRequestOverrides,
   comparePullRequestsByRecency,
   largestPullRequestReadCount,
+  samePullRequestListCursors,
 } from "./pullRequestList.logic";
 import {
   pullRequestListPreferences,
@@ -355,10 +356,20 @@ export function PullRequestsPage() {
     regrown: ReadonlyArray<string>;
     /** The turn refreshes a continuation was read under; a later turn makes its cursors stale. */
     turn: string;
-  }>({ key: filterKey, size: PAGE_SIZE, cursors: null, regrown: [], turn: turnRefreshToken });
+    /** Reads that failed before this page, kept as they were asked so Retry can repeat them. */
+    failed: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>>;
+  }>({
+    key: filterKey,
+    size: PAGE_SIZE,
+    cursors: null,
+    regrown: [],
+    turn: turnRefreshToken,
+    failed: [],
+  });
   const pageSize = page.key === filterKey ? page.size : PAGE_SIZE;
   const sentCursors = page.key === filterKey ? page.cursors : null;
   const sentRegrown = page.key === filterKey ? page.regrown : [];
+  const sentFailed = page.key === filterKey ? page.failed : [];
 
   if (page.key !== filterKey) {
     setPage({
@@ -367,6 +378,7 @@ export function PullRequestsPage() {
       cursors: null,
       regrown: [],
       turn: turnRefreshToken,
+      failed: [],
     });
   }
 
@@ -393,7 +405,12 @@ export function PullRequestsPage() {
         },
       ];
     });
-  const listTargets = listTargetsFor(environmentQueries);
+  const pagedTargets = listTargetsFor(environmentQueries);
+  const pagedKeys = new Set(pagedTargets.map((target) => JSON.stringify(target)));
+  const listTargets = [
+    ...pagedTargets,
+    ...sentFailed.filter((target) => !pagedKeys.has(JSON.stringify(target))),
+  ];
   const listQuery = usePullRequestHostList(listTargets);
 
   /**
@@ -670,6 +687,14 @@ export function PullRequestsPage() {
   );
   const canContinue = !showingCarried && Object.keys(nextCursors).length > 0;
   const loadMore = () => {
+    if (
+      canContinue &&
+      regrown.length === 0 &&
+      samePullRequestListCursors(nextCursors, sentCursors)
+    ) {
+      listQuery.refresh(listTargets);
+      return;
+    }
     if (canContinue) {
       setPage({
         key: filterKey,
@@ -677,6 +702,8 @@ export function PullRequestsPage() {
         cursors: nextCursors,
         regrown,
         turn: turnRefreshToken,
+        // A failed read has no next cursor; keeping it listed keeps its Retry and its later rows.
+        failed: listQuery.failed,
       });
       return;
     }
@@ -686,6 +713,7 @@ export function PullRequestsPage() {
       cursors: null,
       regrown: [],
       turn: turnRefreshToken,
+      failed: [],
     });
   };
 
@@ -701,6 +729,7 @@ export function PullRequestsPage() {
       ),
       cursors: null,
       turn: turnRefreshToken,
+      failed: [],
     };
   };
   // Every list read refetches itself when a turn completes, but a continuation would refetch only
@@ -1217,8 +1246,8 @@ export function PullRequestsPage() {
   const searchInput = (
     <PullRequestSearchInput
       value={search.q ?? ""}
-      label={gt("Search pull requests")}
-      placeholder={gt("Search pull requests, or label:bug")}
+      label={gt`Search pull requests`}
+      placeholder={gt`Search pull requests, or label:bug`}
       busy={typedQuery.length > 0 && (!querySettled || showingCarried)}
       onChange={(query) => updateListScope({ q: query || undefined })}
       onSubmit={submitQuery}
@@ -1238,7 +1267,7 @@ export function PullRequestsPage() {
       rightPanelAvailable={rightPanelAvailable}
       rightPanelOpen={rightPanelState.isOpen}
       rightPanelShortcutLabel={shortcutLabelForCommand(keybindings, "rightPanel.toggle")}
-      rightPanelUnavailableLabel={gt("Select a pull request first")}
+      rightPanelUnavailableLabel={gt`Select a pull request first`}
       onToggleTerminal={() => undefined}
       onToggleRightPanel={toggleRightPanel}
     />
@@ -1262,7 +1291,7 @@ export function PullRequestsPage() {
     </div>
   );
   const listError = listQuery.error
-    ? `${environmentLabels.get(listQuery.error.environmentId) || gt("Environment")}: ${listQuery.error.message}`
+    ? `${environmentLabels.get(listQuery.error.environmentId) || gt`Environment`}: ${listQuery.error.message}`
     : null;
   const carriedToNothing =
     shownCount === 0 &&
@@ -1271,14 +1300,14 @@ export function PullRequestsPage() {
   const listBody = (
     <>
       {!capabilityKnown ? (
-        <PullRequestListGhost rows={7} caption={gt("Loading pull requests…")} />
+        <PullRequestListGhost rows={7} caption={gt`Loading pull requests…`} />
       ) : !pullRequestsSupported ? (
         <PullRequestsUnavailableState
-          title={gt("Pull requests unavailable")}
-          error={gt("Update your T3 Code servers to browse pull requests.")}
+          title={gt`Pull requests unavailable`}
+          error={gt`Update your T3 Code servers to browse pull requests.`}
         />
       ) : firstLoad ? (
-        <PullRequestListGhost rows={7} caption={gt("Loading pull requests…")} />
+        <PullRequestListGhost rows={7} caption={gt`Loading pull requests…`} />
       ) : listError && shownCount === 0 ? (
         <PullRequestsUnavailableState
           error={listError}
@@ -1326,7 +1355,7 @@ export function PullRequestsPage() {
 
       {listError && shownCount > 0 ? (
         <div className="flex items-center justify-between gap-3 rounded-lg border border-warning/30 bg-warning-surface px-3 py-2 text-xs">
-          <span>{gt("{error} Showing the last pull requests loaded.", { error: listError })}</span>
+          <span>{gt`${{ error: listError }} Showing the last pull requests loaded.`}</span>
           <Button size="xs" variant="outline" onClick={listQuery.retry}>
             <T>Retry</T>
           </Button>
@@ -1337,7 +1366,7 @@ export function PullRequestsPage() {
           {loadingMore ? (
             <span className="flex items-center gap-2">
               <Spinner aria-hidden size="sm" />
-              {sentCursors === null ? gt("Updating pull requests") : gt("Loading more")}
+              {sentCursors === null ? gt`Updating pull requests` : gt`Loading more`}
             </span>
           ) : canContinue || pageSize < MAX_PAGE_SIZE ? (
             <Button
@@ -1359,7 +1388,7 @@ export function PullRequestsPage() {
   );
   const hostEntries = hosts.length > 0 ? hosts : expectedHosts;
   const hostMenuOptions: ReadonlyArray<PullRequestFilterOption<string>> = [
-    { value: "", label: gt("All", { $context: "all hosts" }), Icon: Plug2Icon },
+    { value: "", label: gt({ context: "all hosts" })`All`, Icon: Plug2Icon },
     ...hostEntries.map((entry) => {
       const summary = hosts.find((host) => host.host === entry.host);
       return {
@@ -1368,12 +1397,12 @@ export function PullRequestsPage() {
         Icon: getSourceControlPresentationForKind(entry.kind).Icon,
         ...(summary === undefined || summary.configured
           ? {}
-          : { unavailable: summary.detail ?? gt("This host could not be read.") }),
+          : { unavailable: summary.detail ?? gt`This host could not be read.` }),
       };
     }),
   ];
   const serverMenuOptions: ReadonlyArray<PullRequestFilterOption<string>> = [
-    { value: "", label: gt("All servers"), Icon: LayersIcon },
+    { value: "", label: gt`All servers`, Icon: LayersIcon },
     ...capableEnvironments.map((environment) => ({
       value: environment.environmentId,
       label: environment.label,
@@ -1382,9 +1411,9 @@ export function PullRequestsPage() {
   ];
   const sortMenu = (
     <PullRequestCompactFilterMenu
-      label={gt("Sort pull requests")}
+      label={gt`Sort pull requests`}
       triggerIcon={<ArrowDownUpIcon aria-hidden className="size-4" />}
-      triggerLabel={gt("Sort", { $context: "verb, sort a list" })}
+      triggerLabel={gt({ context: "verb, sort a list" })`Sort`}
       outlined
       value={sort}
       options={resolveFilterOptions(SORT_OPTIONS, resolve)}
@@ -1538,21 +1567,34 @@ export function PullRequestsPage() {
     ).changeRequest;
     void writeTextToClipboard(url, {
       target: `${terminology.singular} link`,
-      unavailableMessage: msg(
-        "Clipboard API is unavailable while copying {term, select, mr {merge request} cr {change request} other {pull request}} link.",
+      unavailableMessage: msg`Clipboard API is unavailable while copying ${select(
         { term: changeRequestTermKind(terminology) },
-      ),
-      failureMessage: msg(
-        "Failed to copy {term, select, mr {merge request} cr {change request} other {pull request}} link to the clipboard.",
+        {
+          mr: "merge request",
+          cr: "change request",
+          other: "pull request",
+        },
+      )} link.`,
+      failureMessage: msg`Failed to copy ${select(
         { term: changeRequestTermKind(terminology) },
-      ),
+        {
+          mr: "merge request",
+          cr: "change request",
+          other: "pull request",
+        },
+      )} link to the clipboard.`,
     }).then(undefined, (error) => {
       toastManager.add({
         type: "error",
         title: m(
-          msg("Failed to copy {term, select, mr {MR} cr {change request} other {PR}} link", {
-            term: changeRequestTermKind(terminology),
-          }),
+          msg`Failed to copy ${select(
+            { term: changeRequestTermKind(terminology) },
+            {
+              mr: "MR",
+              cr: "change request",
+              other: "PR",
+            },
+          )} link`,
         ),
         description: thrownErrorMessage(error, m) ?? m(msg("An error occurred.")),
       });

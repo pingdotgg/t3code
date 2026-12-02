@@ -38,9 +38,7 @@ function linkedAtLabel(value: string, locale: string, resolve: MessageResolver):
   return Number.isNaN(linkedAt.getTime())
     ? resolve(msg("Link date unavailable"))
     : resolve(
-        msg("Linked {date}", {
-          date: new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(linkedAt),
-        }),
+        msg`Linked ${{ date: new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(linkedAt) }}`,
       );
 }
 
@@ -56,10 +54,7 @@ function endpointLabel(
 function confirmDeregister(environment: RelayClientEnvironmentRecord, onConfirm: () => void) {
   const title = m(msg("Deregister server?"));
   const message = m(
-    msg(
-      "“{environment}” will be removed from this account. {product} access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.",
-      { environment: environment.label, product: "T3 Connect" },
-    ),
+    msg`“${{ environment: environment.label }}” will be removed from this account. ${{ product: "T3 Connect" }} access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.`,
   );
   Dialog.confirm({
     title,
@@ -154,25 +149,25 @@ export function T3ConnectProfilePage() {
           traceId,
           cause,
         });
-        const cleanupMessage = gt(
-          "The server was removed from your account, but tunnel cleanup could not be confirmed. Retry to finish cleanup.",
-        );
+        const message = gt`The server was removed from your account, but tunnel cleanup could not be confirmed. Retry to finish cleanup.`;
         Dialog.alert(
-          gt("Server removed; cleanup unconfirmed"),
+          gt`Server removed; cleanup unconfirmed`,
           traceId
-            ? gt("{message}\n\nTrace ID: {traceId}", { message: cleanupMessage, traceId })
-            : cleanupMessage,
+            ? gt`${{ message }}
+
+Trace ID: ${{ traceId }}`
+            : message,
           [
-            { text: gt("Retry cleanup"), onPress: () => void handleDeregister(environment, true) },
+            { text: gt`Retry cleanup`, onPress: () => void handleDeregister(environment, true) },
             ...(traceId
               ? [
                   {
-                    text: gt("Copy trace ID"),
+                    text: gt`Copy trace ID`,
                     onPress: () => copyTextWithHaptic(traceId, { target: "connection-trace-id" }),
                   },
                 ]
               : []),
-            { text: gt("OK"), style: "cancel" },
+            { text: gt`OK`, style: "cancel" },
           ],
         );
       } else if (
@@ -199,7 +194,7 @@ export function T3ConnectProfilePage() {
     const message =
       cause instanceof Error
         ? (errorDisplayMessage(cause, m) ?? cause.message)
-        : gt("Could not deregister the server.");
+        : gt`Could not deregister the server.`;
     const traceId = findErrorTraceId(cause);
     console.error("[t3-connect] Could not deregister environment", {
       environmentId: environment.environmentId,
@@ -208,19 +203,21 @@ export function T3ConnectProfilePage() {
       cause,
     });
     Dialog.alert(
-      retryCleanup ? gt("Could not finish tunnel cleanup") : gt("Could not deregister server"),
-      traceId ? gt("{message}\n\nTrace ID: {traceId}", { message, traceId }) : message,
-      [
-        ...(traceId
-          ? [
-              {
-                text: gt("Copy trace ID"),
-                onPress: () => copyTextWithHaptic(traceId, { target: "connection-trace-id" }),
-              },
-            ]
-          : []),
-        { text: gt("OK"), style: "cancel" },
-      ],
+      retryCleanup ? gt`Could not finish tunnel cleanup` : gt`Could not deregister server`,
+      traceId
+        ? gt`${{ message }}
+
+Trace ID: ${{ traceId }}`
+        : message,
+      traceId
+        ? [
+            {
+              text: gt`Copy trace ID`,
+              onPress: () => copyTextWithHaptic(traceId, { target: "connection-trace-id" }),
+            },
+            { text: gt`OK`, style: "cancel" },
+          ]
+        : undefined,
     );
   };
 
@@ -247,7 +244,7 @@ export function T3ConnectProfilePage() {
   const environmentMenuActions = [
     {
       id: "deregister",
-      title: gt("Deregister"),
+      title: gt`Deregister`,
       image: "trash",
       attributes: { destructive: true },
     },
@@ -265,17 +262,17 @@ export function T3ConnectProfilePage() {
         />
       }
     >
-      <ClerkSectionHeader>{gt("Registered servers")}</ClerkSectionHeader>
+      <ClerkSectionHeader>{gt`Registered servers`}</ClerkSectionHeader>
 
       {environmentsState.error ? (
         <>
           <ClerkRow
-            title={gt("Could not load {product} environments", { product: "T3 Connect" })}
+            title={gt`Could not load ${{ product: "T3 Connect" }} environments`}
             subtitle={environmentsState.error}
           />
           {errorTraceId ? (
             <ClerkButtonRow
-              label={gt("Copy trace ID")}
+              label={gt`Copy trace ID`}
               onPress={() => {
                 copyTextWithHaptic(errorTraceId, { target: "connection-trace-id" });
               }}
@@ -311,9 +308,7 @@ export function T3ConnectProfilePage() {
                     }
                   >
                     <Pressable
-                      accessibilityLabel={gt("Actions for {environment}", {
-                        environment: environment.label,
-                      })}
+                      accessibilityLabel={gt`Actions for ${{ environment: environment.label }}`}
                       accessibilityRole="button"
                       disabled={deregisteringEnvironmentId !== null}
                       className="size-[30px] items-center justify-center active:opacity-60 disabled:opacity-50"
@@ -335,23 +330,19 @@ export function T3ConnectProfilePage() {
         ))
       ) : (
         <ClerkRow
-          title={gt("No servers registered")}
-          subtitle={gt("Link a server from its local Settings to reach it through {product}.", {
-            product: "T3 Connect",
-          })}
+          title={gt`No servers registered`}
+          subtitle={gt`Link a server from its local Settings to reach it through ${{ product: "T3 Connect" }}.`}
         />
       )}
 
       {cleanupRows.length > 0 ? (
         <>
-          <ClerkSectionHeader>{gt("Server removed; cleanup unconfirmed")}</ClerkSectionHeader>
+          <ClerkSectionHeader>{gt`Server removed; cleanup unconfirmed`}</ClerkSectionHeader>
           {cleanupRows.map((environment) => (
             <View key={environment.environmentId}>
               <ClerkRow
                 title={environment.label}
-                subtitle={gt(
-                  "The server was removed from your account, but tunnel cleanup could not be confirmed. Retry to finish cleanup.",
-                )}
+                subtitle={gt`The server was removed from your account, but tunnel cleanup could not be confirmed. Retry to finish cleanup.`}
                 accessory={
                   deregisteringEnvironmentId === environment.environmentId ? (
                     <AppActivityIndicator
@@ -362,7 +353,7 @@ export function T3ConnectProfilePage() {
                 }
               />
               <ClerkButtonRow
-                label={gt("Retry cleanup")}
+                label={gt`Retry cleanup`}
                 disabled={deregisteringEnvironmentId !== null}
                 onPress={() => void handleDeregister(environment, true)}
               />

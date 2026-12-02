@@ -41,9 +41,7 @@ function linkedAtLabel(
   return Number.isNaN(linkedAt.getTime())
     ? resolve(msg("Link date unavailable"))
     : resolve(
-        msg("Linked {date}", {
-          date: new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(linkedAt),
-        }),
+        msg`Linked ${{ date: new Intl.DateTimeFormat(locale, { dateStyle: "medium" }).format(linkedAt) }}`,
       );
 }
 
@@ -93,9 +91,7 @@ function T3ConnectEnvironmentRow(props: {
             <div
               className="rounded-lg border border-input bg-muted/32 px-5 py-4 shadow-xs/5"
               role="group"
-              aria-label={gt("Confirm deregistration of {environment}", {
-                environment: environment.label,
-              })}
+              aria-label={gt`Confirm deregistration of ${{ environment: environment.label }}`}
             >
               <h4 className="text-sm leading-4.5 font-semibold text-foreground">
                 <T>Deregister server</T>
@@ -126,7 +122,7 @@ function T3ConnectEnvironmentRow(props: {
                   disabled={props.mutationPending}
                   onClick={() => props.onDeregister(environment)}
                 >
-                  {props.mutationPending ? gt("Deregistering…") : gt("Deregister")}
+                  {props.mutationPending ? gt`Deregistering…` : gt`Deregister`}
                 </Button>
               </div>
             </div>
@@ -166,7 +162,7 @@ function T3ConnectTunnelUsage() {
               {tunnelUpgradeCopy(usage.upgrade, m)}{" "}
               {usage.upgrade === "link" ? (
                 <InlineButton disabled={t3Chat.pending !== null} onClick={() => void t3Chat.link()}>
-                  {t3Chat.pending === "link" ? gt("Opening…") : gt("Link T3 Chat")}
+                  {t3Chat.pending === "link" ? gt`Opening…` : gt`Link T3 Chat`}
                 </InlineButton>
               ) : (
                 <a
@@ -240,24 +236,22 @@ export function T3ConnectUserProfilePage() {
           traceId,
           cause,
         });
-        const cleanupMessage = gt(
-          "The server was removed from your account, but tunnel cleanup could not be confirmed. Retry to finish cleanup.",
-        );
+        const cleanupMessage = gt`The server was removed from your account, but tunnel cleanup could not be confirmed. Retry to finish cleanup.`;
         const description = traceId
-          ? gt("{message} Trace ID: {traceId}", { message: cleanupMessage, traceId })
+          ? gt`${{ message: cleanupMessage }} Trace ID: ${{ traceId }}`
           : cleanupMessage;
         const toastId =
           cleanup?.toastId ??
           toastManager.add({
             type: "warning",
-            title: gt("Server removed; cleanup unconfirmed"),
+            title: gt`Server removed; cleanup unconfirmed`,
             description,
             timeout: 0,
           });
         toastManager.update(toastId, {
           description,
           actionProps: {
-            children: gt("Retry cleanup"),
+            children: gt`Retry cleanup`,
             onClick: () => void handleDeregister(environment, { toastId }),
           },
         });
@@ -266,8 +260,8 @@ export function T3ConnectUserProfilePage() {
       if (cleanup) toastManager.close(cleanup.toastId);
       toastManager.add({
         type: "success",
-        title: gt("Server deregistered"),
-        description: gt("T3 Connect access was revoked and a host space is now available."),
+        title: gt`Server deregistered`,
+        description: gt`T3 Connect access was revoked and a host space is now available.`,
       });
       return;
     }
@@ -284,7 +278,7 @@ export function T3ConnectUserProfilePage() {
     // The relay may have removed it before failing.
     environmentsState.refresh();
     const cause = squashAtomCommandFailure(result);
-    const message = thrownErrorMessage(cause, m) ?? gt("Could not deregister the server.");
+    const message = thrownErrorMessage(cause, m) ?? gt`Could not deregister the server.`;
     const traceId = findErrorTraceId(cause);
     console.error("[t3-connect] Could not deregister environment", {
       environmentId: environment.environmentId,
@@ -295,12 +289,12 @@ export function T3ConnectUserProfilePage() {
     toastManager.add(
       stackedThreadToast({
         type: "error",
-        title: cleanup ? gt("Could not finish tunnel cleanup") : gt("Could not deregister server"),
+        title: cleanup ? gt`Could not finish tunnel cleanup` : gt`Could not deregister server`,
         description: relayFailureReason(cause) ?? message,
         ...(traceId
           ? {
               actionProps: {
-                children: gt("Copy trace ID"),
+                children: gt`Copy trace ID`,
                 onClick: () => void navigator.clipboard?.writeText(traceId),
               },
               actionVariant: "outline",
@@ -327,9 +321,7 @@ export function T3ConnectUserProfilePage() {
   return (
     <ClerkUserProfilePage
       title="T3 Connect"
-      description={gt(
-        "Environments registered to your account. Connections on this device are managed in Settings.",
-      )}
+      description={gt`Environments registered to your account. Connections on this device are managed in Settings.`}
       action={
         <ClerkUserProfileRefreshButton
           disabled={deregisteringEnvironmentId !== null}

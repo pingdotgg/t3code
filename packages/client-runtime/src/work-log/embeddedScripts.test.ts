@@ -125,6 +125,8 @@ describe("embeddedScripts", () => {
     ],
     [`node --env-file-if-exists .env.local -e 'console.log(1)'`, "javascript", "console.log(1)"],
     [`node --experimental-loader ./loader.mjs -e 'console.log(1)'`, "javascript", "console.log(1)"],
+    [`node --title 'build job' -e 'console.log(42)'`, "javascript", "console.log(42)"],
+    [`node --inspect-port 9234 -e 'console.log(42)'`, "javascript", "console.log(42)"],
     [`ruby -e 'puts 1'`, "ruby", "puts 1"],
     [`ruby -I lib -e 'puts 1'`, "ruby", "puts 1"],
     [`ruby -ne 'print if /foo/' input.txt`, "ruby", "print if /foo/"],

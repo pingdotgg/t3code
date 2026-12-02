@@ -3,7 +3,9 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
+import { CommandId, ProjectId } from "./baseSchemas.ts";
 import { OrchestrationProjectShell } from "./orchestrationProject.ts";
+import { WorkspaceListFoldersResult } from "./workspaceFolders.ts";
 
 import {
   ProjectFaviconPath,
@@ -15,6 +17,7 @@ import {
   ProjectCreatePayload,
   ProjectUpdatePayload,
   ProjectMutation,
+  ProjectTrackedFolders,
   ProjectSearchContentsError,
   ProjectSearchEntriesError,
   ProjectWriteFileError,
@@ -66,6 +69,18 @@ describe("project RPC errors", () => {
         }).relativePath,
       ).toBe(relativePath);
       expect(roundTrip(ProjectWriteFileResult, { relativePath }).relativePath).toBe(relativePath);
+      const folderPath = `${cwd}/${relativePath}`;
+      const folder = { path: folderPath, name: "deps" };
+      expect(roundTrip(ProjectTrackedFolders, [folder])).toEqual([folder]);
+      const listing = { folders: [{ ...folder, state: "plain" as const }] };
+      expect(roundTrip(WorkspaceListFoldersResult, listing)).toEqual(listing);
+      const untrack = {
+        type: "project.update" as const,
+        commandId: CommandId.make("untrack-folder"),
+        projectId: ProjectId.make("project-1"),
+        untrackFolders: [folderPath],
+      };
+      expect(roundTrip(ProjectMutation, untrack)).toEqual(untrack);
       for (const FileError of [ProjectReadFileError, ProjectWriteFileError]) {
         const error = new FileError({
           cwd,
