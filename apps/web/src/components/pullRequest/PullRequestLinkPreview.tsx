@@ -36,6 +36,15 @@ type PullRequestLinkElement = ReactElement<
   ComponentPropsWithoutRef<"a"> | ComponentPropsWithoutRef<"button">
 >;
 
+let pendingLinkLookup: AbortController | null = null;
+
+// Shared by every link so a newer click cancels an older link's pending lookup.
+function startLinkLookup() {
+  pendingLinkLookup?.abort();
+  pendingLinkLookup = new AbortController();
+  return pendingLinkLookup.signal;
+}
+
 export function PullRequestLinkPreview({
   link,
   originalUrl,
@@ -97,9 +106,10 @@ export function PullRequestLinkPreview({
             if (resolvingClick) return;
             setOpen(false);
             setResolvingClick(true);
-            void readPreview(target)
+            const signal = startLinkLookup();
+            void readPreview(target, { signal })
               .then(async (result) => {
-                if (isAtomCommandInterrupted(result)) return;
+                if (isAtomCommandInterrupted(result) || signal.aborted) return;
                 if (result._tag === "Success" && onOpenPullRequest?.(result.value.url)) return;
                 await onOpenFallback?.(originalUrl);
               })
