@@ -17130,7 +17130,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause: `Provider instance ${nextInstanceId} is disabled for this project. Choose another provider or enable it before sending this message.`,
           });
         }
-        if (worktreeSetupPending(projection)) {
+        // A later run can finish while an older worktree setup still blocks the queue.
+        if (
+          thread.worktreePath === null &&
+          (worktreeSetupPending(projection) ||
+            worktreeSetupPending(
+              yield* loadProjectionForCommand(command, ["runs"], {
+                runStatuses: ["failed", "interrupted"],
+              }),
+            ))
+        ) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
