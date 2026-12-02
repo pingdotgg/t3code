@@ -352,6 +352,16 @@ it.each<{
     listed: { "naïve.txt": "ONE", "café.txt": "TWO", "cafè.txt": "THREE" },
   },
   {
+    name: "a UTF-8 name whose Latin-1 reading is another member's PAX path",
+    members: [
+      { path: E_ACUTE_UTF8, contents: "ONE" },
+      { type: "x", path: "PaxHeader", contents: `20 path=caf\xC3\x83\xC2\xA9.txt\n` },
+      { path: "ignored", contents: "TWO" },
+      { path: "x\xE8", contents: "THREE" },
+    ],
+    listed: { "café.txt": "ONE", "cafÃ©.txt": "TWO", xè: "THREE" },
+  },
+  {
     name: "UTF-8 names when only unlisted names are Latin-1",
     members: [
       { path: `${E_ACUTE_UTF8}\0\xFF`, contents: "ONE" },
