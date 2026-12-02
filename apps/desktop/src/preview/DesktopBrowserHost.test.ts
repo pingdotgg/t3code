@@ -1706,7 +1706,7 @@ describe("DesktopBrowserHost", () => {
       }),
   );
 
-  it.effect("forwards a held completion once after 30 seconds while the copy keeps running", () => {
+  it.effect("forwards a held completion once when the copy outlasts 30 seconds", () => {
     const warnings: unknown[] = [];
     return Effect.gen(function* () {
       const host = yield* makeDrawnHost;
@@ -1735,11 +1735,9 @@ describe("DesktopBrowserHost", () => {
           ),
         ),
       ).toBe(true);
-      item.emit("done", {}, "completed");
-      yield* TestClock.adjust("30 seconds");
-
       const params = { guid: "human", state: "completed" };
       debuggee.emit("Page.downloadProgress", params);
+      item.emit("done", {}, "completed");
       yield* TestClock.adjust("29999 millis");
       expect(downloads).toEqual([]);
       expect(warnings).toEqual([]);

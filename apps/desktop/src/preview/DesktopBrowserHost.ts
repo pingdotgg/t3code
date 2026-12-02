@@ -715,7 +715,13 @@ export const make = Effect.gen(function* () {
       item.once("done", (_event, state) => {
         if (state !== "completed") return release();
         runFork(
-          copy(item.getSavePath(), item.getFilename()).pipe(Effect.ensuring(Effect.sync(release))),
+          Effect.gen(function* () {
+            const copying = yield* Effect.forkDetach(copy(item.getSavePath(), item.getFilename()));
+            const copied = yield* Effect.timeoutOption(Fiber.await(copying), DOWNLOAD_COPY_TIMEOUT);
+            if (Option.isNone(copied)) {
+              yield* Effect.logWarning("preview download copy still pending after 30 seconds");
+            }
+          }).pipe(Effect.ensuring(Effect.sync(release))),
         );
       });
     }
@@ -780,36 +786,12 @@ export const make = Effect.gen(function* () {
           tab.pendingDownloadGuid = typeof guid === "string" ? guid : null;
         }
         if (method === "Page.downloadProgress" || method === "Browser.downloadProgress") {
-          const progress = params as { guid?: string; state?: string } | undefined;
+          const { guid, state } = (params ?? {}) as { guid?: string; state?: string };
           const relay = tab.relay;
-          if (progress?.guid && tab.downloadCompletions.has(progress.guid)) {
-            if (progress.state === "canceled") tab.downloadCompletions.delete(progress.guid);
-            if (progress.state === "completed" && relay) {
-              // Playwright can delete the shared file as soon as it sees completion.
-              const { guid } = progress;
-              if (tab.downloadCompletions.get(guid)) return;
-              const forward = () => relay.event(method, params, sessionId);
-              const release: () => void = () => {
-                runFork(Fiber.interrupt(timeout));
-                forward();
-              };
-              const timeout = runFork(
-                Effect.sleep(DOWNLOAD_COPY_TIMEOUT).pipe(
-                  Effect.andThen(
-                    Effect.suspend(() => {
-                      if (tab.downloadCompletions.get(guid) !== release) return Effect.void;
-                      tab.downloadCompletions.delete(guid);
-                      forward();
-                      return Effect.logWarning(
-                        "preview download copy still pending after 30 seconds",
-                      );
-                    }),
-                  ),
-                ),
-              );
-              tab.downloadCompletions.set(guid, release);
-              return;
-            }
+          // Playwright can delete the shared file as soon as it sees completion.
+          if (state === "completed" && relay && guid && tab.downloadCompletions.has(guid)) {
+            tab.downloadCompletions.set(guid, () => relay.event(method, params, sessionId));
+            return;
           }
         }
         trackFrameSession(tab, method, params);
