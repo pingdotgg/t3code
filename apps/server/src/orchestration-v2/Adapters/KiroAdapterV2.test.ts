@@ -485,9 +485,10 @@ const terminalStatus = (events: ReadonlyArray<ProviderAdapterV2Event>) => {
 };
 
 describe("KiroAdapterV2", () => {
-  it.effect("opens a session and refuses compaction on a deployment with no Kiro extensions", () =>
+  it.effect("opens a session without Kiro extensions and sends no compaction threshold", () =>
     runKiroScript({
       scenario: "no-extensions",
+      autoCompactionThreshold: 35,
       frames: [
         outbound("initialize"),
         answer("initialize", KIRO_V3_INITIALIZE_WITHOUT_EXTENSIONS),
@@ -537,20 +538,6 @@ describe("KiroAdapterV2", () => {
             kiro: { settings: { compaction: { enabled: true, autoCompactionThreshold: 35 } } },
           },
         }),
-        answer("session/new", sessionSetup([modeOption])),
-      ],
-      drive: () => Effect.void,
-    }).pipe(Effect.provide(testLayer)),
-  );
-
-  it.effect("sends no compaction threshold to a Kiro that advertises no range", () =>
-    runKiroScript({
-      scenario: "compaction-threshold-unadvertised",
-      autoCompactionThreshold: 35,
-      frames: [
-        outbound("initialize"),
-        answer("initialize", KIRO_V3_INITIALIZE_WITHOUT_EXTENSIONS),
-        outbound("session/new", { cwd: "<workspace>", mcpServers: "<any>" }),
         answer("session/new", sessionSetup([modeOption])),
       ],
       drive: () => Effect.void,

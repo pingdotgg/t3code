@@ -27,6 +27,32 @@ const thresholdInCliJson = (text: string): number | undefined => {
 };
 
 /**
+ * Kiro reads its home from `KIRO_HOME` only when that is an ordinary absolute
+ * profile directory. Home directories, filesystem roots and home ancestors
+ * fall back to `~/.kiro`, as Kiro does.
+ */
+export const resolveKiroHome = Effect.fn("resolveKiroHome")(function* (input: {
+  readonly configuredKiroHome: string | undefined;
+  readonly homeDirectory: string;
+}) {
+  const path = yield* Path.Path;
+  const homeDirectory = path.resolve(input.homeDirectory);
+  const configured = input.configuredKiroHome?.trim();
+  if (configured === undefined || configured.length === 0 || !path.isAbsolute(configured)) {
+    return path.join(homeDirectory, ".kiro");
+  }
+  const absolute = path.resolve(configured);
+  if (absolute === path.parse(absolute).root) return path.join(homeDirectory, ".kiro");
+  const relativeToHome = path.relative(absolute, homeDirectory);
+  const homeOrAncestor =
+    relativeToHome === "" ||
+    (!relativeToHome.startsWith(`..${path.sep}`) &&
+      relativeToHome !== ".." &&
+      !path.isAbsolute(relativeToHome));
+  return homeOrAncestor ? path.join(homeDirectory, ".kiro") : absolute;
+});
+
+/**
  * Kiro's agent applies only the threshold its client sends at session setup;
  * `cli.json` is read by Kiro's own TUI, which forwards it. T3 reads it the same
  * way: the workspace's `.kiro/settings/cli.json` over the Kiro home's.
