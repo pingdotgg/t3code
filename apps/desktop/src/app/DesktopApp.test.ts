@@ -19,6 +19,9 @@ import { vi } from "vite-plus/test";
 vi.mock("electron", () => ({}));
 vi.mock("@clerk/electron", () => ({ createClerkBridge: vi.fn() }));
 vi.mock("@clerk/electron/storage", () => ({ storage: vi.fn() }));
+vi.mock("../backend/DesktopBackendRecoveryProcess.ts", () => ({
+  make: () => ({ recover: () => Promise.resolve() }),
+}));
 vi.mock("../ipc/DesktopIpcHandlers.ts", () => ({
   installDesktopIpcHandlers: () => Effect.void,
 }));
@@ -117,7 +120,8 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           whenReady: stub.record("ready"),
         } as unknown as ElectronApp.ElectronApp["Service"]),
         Effect.provideService(ElectronDialog.ElectronDialog, {
-          showErrorBox: () => Effect.die("unexpected fatal startup error"),
+          showErrorBox: (_title: string, detail: string) =>
+            Effect.die(new Error(`unexpected fatal startup error: ${detail}`)),
         } as unknown as ElectronDialog.ElectronDialog["Service"]),
         Effect.provideService(DesktopEnvironment.DesktopEnvironment, {
           platform: "linux",
