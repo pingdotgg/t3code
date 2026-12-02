@@ -40,6 +40,7 @@ import {
   WEBHOOK_FILTER_OPS,
   type WebhookFilterDraft,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
+import { isSpentOnceTask } from "@t3tools/client-runtime/scheduled-task-spent";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import type { MessageResolver } from "../../i18n/messages";
@@ -1695,11 +1696,15 @@ function EnvironmentTasks({
                 ...(task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread"
                   ? [{ id: "thread", title: gt`Open thread` }]
                   : []),
-                {
-                  id: "toggle",
-                  title: task.enabled ? gt`Pause` : gt`Resume`,
-                  attributes: { disabled: !canOperate },
-                },
+                ...(isSpentOnceTask(task)
+                  ? []
+                  : [
+                      {
+                        id: "toggle",
+                        title: task.enabled ? gt`Pause` : gt`Resume`,
+                        attributes: { disabled: !canOperate },
+                      },
+                    ]),
                 ...(task.schedule.type === "webhook"
                   ? []
                   : [{ id: "run", title: gt`Run now`, attributes: { disabled: !canOperate } }]),

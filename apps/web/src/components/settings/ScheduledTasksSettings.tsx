@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
 import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
+import { isSpentOnceTask } from "@t3tools/client-runtime/scheduled-task-spent";
 import { AsyncResult } from "effect/reactivity";
 import {
   ChevronDownIcon,
@@ -105,7 +106,6 @@ import {
   defaultScheduledTaskProjectId,
   matchesScheduledTaskScope,
   scheduleFromDraft,
-  isSpentOnceTask,
   scheduleLabel,
   scheduledTaskDefaultModel,
   weekdayShortLabel,
