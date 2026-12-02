@@ -78,6 +78,7 @@ import { composerDraftEnvironmentId } from "../lib/composerAttachmentUploadQueue
 const COMPOSER_DRAFTS_SCHEMA_VERSION = 1;
 const COMPOSER_DRAFTS_DIRECTORY = "composer-drafts";
 const COMPOSER_DRAFTS_FILE = "drafts.json";
+const COMPOSER_DRAFTS_REPAIR_BACKUP_FILE = "drafts.before-repair.json";
 const PERSIST_DEBOUNCE_MS = 200;
 
 export const composerContextImportsAtom = Atom.make<Record<string, boolean>>({}).pipe(
@@ -557,6 +558,117 @@ const decodePersistedComposerDraftsDocument = Schema.decodeUnknownSync(
   PersistedComposerDraftsSchema,
 );
 
+// The whole file decodes at once on the happy path. When one value no longer fits the schema
+// (an app update tightened a field), only that value is dropped: one bad field must never hide
+// every draft, because the user's typed text lives nowhere else.
+const PersistedComposerDraftsEnvelopeSchema = Schema.Struct({
+  schemaVersion: Schema.Literal(COMPOSER_DRAFTS_SCHEMA_VERSION),
+  drafts: Schema.Record(Schema.String, Schema.Unknown),
+  stickyModelSelection: Schema.optional(Schema.Unknown),
+  modelOptionMemory: Schema.optional(Schema.Unknown),
+  cloudAccountId: Schema.optional(Schema.Unknown),
+  signedOutDrafts: Schema.optional(
+    Schema.Record(
+      Schema.String,
+      Schema.Struct({
+        drafts: Schema.Record(Schema.String, Schema.Unknown),
+        queuedMessages: Schema.Array(Schema.Unknown),
+      }),
+    ),
+  ),
+});
+const decodePersistedComposerDraftsEnvelope = Schema.decodeUnknownSync(
+  PersistedComposerDraftsEnvelopeSchema,
+);
+const decodeComposerDraftOption = Schema.decodeUnknownOption(ComposerDraftSchema);
+const decodeDraftAttachmentOption = Schema.decodeUnknownOption(DraftComposerAttachmentSchema);
+const decodeQueuedThreadMessageOption = Schema.decodeUnknownOption(QueuedThreadMessageSchema);
+const PersistedComposerDraftsSchemaFields = PersistedComposerDraftsSchema.fields;
+
+function salvagePersistedComposerDraft(value: unknown): typeof ComposerDraftSchema.Type | null {
+  if (typeof value !== "object" || value === null) return null;
+  const raw = value as Record<string, unknown>;
+  const kept: Record<string, unknown> = {
+    text: typeof raw.text === "string" ? raw.text : "",
+    attachments: Array.isArray(raw.attachments)
+      ? raw.attachments.filter((attachment) =>
+          Option.isSome(decodeDraftAttachmentOption(attachment)),
+        )
+      : [],
+  };
+  // Each remaining field is kept only if the draft still decodes with it.
+  for (const field of Object.keys(ComposerDraftSchema.fields)) {
+    if (field === "text" || field === "attachments" || raw[field] === undefined) continue;
+    const candidate = { ...kept, [field]: raw[field] };
+    if (Option.isSome(decodeComposerDraftOption(candidate))) kept[field] = raw[field];
+  }
+  return Option.getOrNull(decodeComposerDraftOption(kept));
+}
+
+function salvagePersistedComposerDrafts(
+  drafts: Readonly<Record<string, unknown>>,
+): Record<string, typeof ComposerDraftSchema.Type> {
+  return Object.fromEntries(
+    Object.entries(drafts).flatMap(([key, value]) => {
+      const draft = salvagePersistedComposerDraft(value);
+      return draft === null ? [] : [[key, draft] as const];
+    }),
+  );
+}
+
+const decodeStickyModelSelectionOption = Schema.decodeUnknownOption(ModelSelectionSchema);
+const decodeModelOptionMemoryOption = Schema.decodeUnknownOption(
+  PersistedComposerDraftsSchemaFields.modelOptionMemory,
+);
+const decodeCloudAccountIdOption = Schema.decodeUnknownOption(Schema.String);
+
+/** Decodes the drafts file, salvaging what still fits when part of it no longer does. */
+function decodePersistedComposerDraftsLeniently(value: unknown): {
+  readonly document: typeof PersistedComposerDraftsSchema.Type;
+  readonly repaired: boolean;
+} {
+  try {
+    return { document: decodePersistedComposerDraftsDocument(value), repaired: false };
+  } catch {
+    // A file from a newer schema version stays unread (and unwritten) rather than downgraded.
+    const envelope = decodePersistedComposerDraftsEnvelope(value);
+    const stickyModelSelection = Option.getOrUndefined(
+      decodeStickyModelSelectionOption(envelope.stickyModelSelection),
+    );
+    const modelOptionMemory = Option.getOrUndefined(
+      decodeModelOptionMemoryOption(envelope.modelOptionMemory),
+    );
+    const cloudAccountId = Option.getOrUndefined(
+      decodeCloudAccountIdOption(envelope.cloudAccountId),
+    );
+    const signedOutDrafts =
+      envelope.signedOutDrafts === undefined
+        ? undefined
+        : Object.fromEntries(
+            Object.entries(envelope.signedOutDrafts).map(([id, saved]) => [
+              id,
+              {
+                drafts: salvagePersistedComposerDrafts(saved.drafts),
+                queuedMessages: saved.queuedMessages.flatMap((message) =>
+                  Option.toArray(decodeQueuedThreadMessageOption(message)),
+                ),
+              },
+            ]),
+          );
+    return {
+      document: {
+        schemaVersion: envelope.schemaVersion,
+        drafts: salvagePersistedComposerDrafts(envelope.drafts),
+        ...(stickyModelSelection !== undefined ? { stickyModelSelection } : {}),
+        ...(modelOptionMemory !== undefined ? { modelOptionMemory } : {}),
+        ...(cloudAccountId !== undefined ? { cloudAccountId } : {}),
+        ...(signedOutDrafts !== undefined ? { signedOutDrafts } : {}),
+      },
+      repaired: true,
+    };
+  }
+}
+
 const EMPTY_DRAFT: ComposerDraft = {
   text: "",
   attachments: [],
@@ -758,10 +870,13 @@ export function decodePersistedComposerState(value: unknown): {
   readonly stickyModelSelection: ModelSelection | null;
   readonly modelOptionMemory: ModelOptionMemoryState;
   readonly cloudDrafts: ComposerCloudDraftState;
+  /** Part of the file no longer fit the schema and was dropped; the rest was kept. */
+  readonly repaired: boolean;
 } {
-  const parsed = decodePersistedComposerDraftsDocument(value);
+  const { document: parsed, repaired } = decodePersistedComposerDraftsLeniently(value);
   const now = new Date().toISOString();
   return {
+    repaired,
     drafts: Object.fromEntries(
       Object.entries(parsed.drafts)
         .map(([key, draft]) =>
@@ -812,6 +927,17 @@ async function getComposerDraftsFile() {
   return new File(directory, COMPOSER_DRAFTS_FILE);
 }
 
+async function keepRepairedComposerDraftsBackup(
+  file: Awaited<ReturnType<typeof getComposerDraftsFile>>,
+  raw: string,
+): Promise<void> {
+  const { File } = await import("expo-file-system");
+  await writeFileAtomically(
+    new File(file.parentDirectory, COMPOSER_DRAFTS_REPAIR_BACKUP_FILE),
+    raw,
+  );
+}
+
 async function loadPersistedComposerState(): Promise<
   ReturnType<typeof decodePersistedComposerState>
 > {
@@ -824,12 +950,21 @@ async function loadPersistedComposerState(): Promise<
         stickyModelSelection: null,
         modelOptionMemory: {},
         cloudDrafts: { accountId: null, signedOut: {} },
+        repaired: false,
       };
     }
     operation = "read";
     const raw = await file.text();
     operation = "decode";
-    return decodePersistedComposerState(JSON.parse(raw) as unknown);
+    const decoded = decodePersistedComposerState(JSON.parse(raw) as unknown);
+    if (decoded.repaired) {
+      console.warn("[composer-drafts] dropped values that no longer decode; kept the rest");
+      // The next save rewrites the file without what was dropped, so keep the original.
+      await keepRepairedComposerDraftsBackup(file, raw).catch((cause: unknown) =>
+        console.warn("[composer-drafts] could not back up the repaired drafts file", cause),
+      );
+    }
+    return decoded;
   } catch (cause) {
     throw new ComposerDraftPersistenceError({
       operation,
@@ -2009,6 +2144,11 @@ export function clearComposerDraft(
   }
 }
 
+/**
+ * Drops an environment's drafts that hold no text or files. Written ones stay: removing a machine
+ * is often a step in pairing it again, and a written draft must never vanish with it (Gerrit,
+ * 2026-12-02). They come back with the same environment, and a new-task draft can move elsewhere.
+ */
 export function removeComposerDraftsForEnvironment(
   drafts: Record<string, ComposerDraft>,
   environmentId: EnvironmentId,
@@ -2017,9 +2157,14 @@ export function removeComposerDraftsForEnvironment(
   return Object.fromEntries(
     Object.entries(drafts).filter(
       ([draftKey, draft]) =>
-        !draftKey.startsWith(environmentPrefix) && draft.project?.environmentId !== environmentId,
+        composerDraftHoldsUserContent(draft) ||
+        (!draftKey.startsWith(environmentPrefix) && draft.project?.environmentId !== environmentId),
     ),
   );
+}
+
+function composerDraftHoldsUserContent(draft: ComposerDraft): boolean {
+  return draft.text.trim().length > 0 || draft.attachments.length > 0;
 }
 
 export function createNewTaskDraft(project: {
@@ -2128,8 +2273,8 @@ export async function clearComposerDraftsEnvironment(environmentId: EnvironmentI
   const environmentPrefix = `${environmentId}:`;
   abortComposerDraftOperationsWhere(
     (draftKey) =>
-      draftKey.startsWith(environmentPrefix) ||
-      (current[draftKey] !== undefined && next[draftKey] === undefined),
+      next[draftKey] === undefined &&
+      (draftKey.startsWith(environmentPrefix) || current[draftKey] !== undefined),
   );
 
   if (persistTimer !== null) {
