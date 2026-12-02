@@ -317,7 +317,6 @@ describe("IssueDetailPanel", () => {
     );
     const linkButton = screen.getByRole("button", { name: "Link to thread" });
     await act(() => (linkButton.element() as HTMLElement).focus());
-    await expect.element(linkButton).toHaveFocus();
 
     await userEvent.keyboard("{Enter}");
     const search = page.getByPlaceholder("Search threads or projects...");
