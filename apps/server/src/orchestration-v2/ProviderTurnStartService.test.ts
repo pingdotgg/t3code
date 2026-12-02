@@ -331,7 +331,8 @@ const layerRestoreLeaseTest = () =>
       Layer.mergeAll(
         layerNoTaskFolders,
         Layer.succeed(FileSystem.FileSystem, {
-          exists: restoreLeaseExists,
+          exists: (target: string) =>
+            restoreLeaseFiles.has(target) ? Effect.succeed(true) : restoreLeaseExists(),
           realPath: (target: string) => Effect.succeed(normalize(target)),
           makeDirectory: () => Effect.void,
           writeFileString: (target: string) => Effect.sync(() => restoreLeaseFiles.add(target)),

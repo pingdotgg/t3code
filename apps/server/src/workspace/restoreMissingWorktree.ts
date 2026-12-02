@@ -292,10 +292,12 @@ export const layerThreadWorktreeRestore = Layer.effect(
     // server or a fork sharing the checkout still runs setup, once.
     const pendingSetupDir = path.join(stateDir, "pending-worktree-setup");
     const digest = yield* Digest.Digest;
-    const pendingSetupMarker = (worktreePath: string) =>
-      digest
-        .digest(Digest.sha256, new TextEncoder().encode(path.resolve(worktreePath)))
-        .pipe(Effect.map((hash) => path.join(pendingSetupDir, Hex.encode(hash))));
+    const pendingSetupMarker = Effect.fn("ThreadWorktreeRestore.pendingSetupMarker")(
+      (worktreePath: string) =>
+        digest
+          .digest(Digest.sha256, new TextEncoder().encode(path.resolve(worktreePath)))
+          .pipe(Effect.map((hash) => path.join(pendingSetupDir, Hex.encode(hash)))),
+    );
     const restoreLeased = Effect.fn("ThreadWorktreeRestore.restoreLeased")(
       function* (thread: WorktreeThread) {
         const result = yield* restore(thread);
@@ -327,17 +329,21 @@ export const layerThreadWorktreeRestore = Layer.effect(
         worktreePath,
       }: Pick<WorktreeThread, "projectId" | "worktreePath">) {
         if (worktreePath === null) return undefined;
-        const claimed = yield* pendingSetupMarker(worktreePath).pipe(
-          Effect.flatMap((marker) => fileSystem.remove(marker)),
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
-        );
-        if (!claimed) return undefined;
+        const marker = yield* pendingSetupMarker(worktreePath);
+        if (!(yield* fileSystem.exists(marker).pipe(Effect.orElseSucceed(() => false)))) {
+          return undefined;
+        }
+        // Resolve the project before claiming, so a failed lookup leaves setup for the next turn.
         const project = yield* projects.getById(projectId).pipe(
           Effect.map(Option.getOrUndefined),
           Effect.orElseSucceed(() => undefined),
         );
-        return project === undefined ? undefined : { project, worktreePath };
+        if (project === undefined) return undefined;
+        const claimed = yield* fileSystem.remove(marker).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        );
+        return claimed ? { project, worktreePath } : undefined;
       }),
     };
   }),
