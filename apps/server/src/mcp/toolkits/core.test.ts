@@ -43,6 +43,7 @@ import {
 } from "../../orchestration-v2/Orchestrator.ts";
 
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
+import * as CheckpointDiffQuery from "../../checkpointing/CheckpointDiffQuery.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadLaunchService from "../../orchestration-v2/ThreadLaunchService.ts";
@@ -727,6 +728,85 @@ const clientScope = (
   client: { sessionId: "session-1", label: "Claude Code", access },
   issuedAt: 0,
   capabilities: new Set(["orchestration", "worktree", "pull-requests", "issues"]),
+});
+
+it.effect("an outside MCP client can list changed files with thread read access", () => {
+  const target = McpToolAccessTestkit.liveThreadShell(threadId);
+  const runId = RunId.make("run:changed-files");
+  const deniedThreadId = ThreadId.make("thread:deleted-files");
+  const arguments_ = { threadId, runId, limit: 1 };
+  const readOnly = clientScope("read-only");
+  const files = [{ path: "src/main.ts", status: "modified" }] as const;
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const tool = server.tools.find(({ tool }) => tool.name === "t3_thread_changed_files");
+    expect(tool?.tool.annotations?.readOnlyHint).toBe(true);
+
+    const call = (input: typeof arguments_, invocation: McpInvocationContext.McpInvocationScope) =>
+      server
+        .callTool({ name: "t3_thread_changed_files", arguments: input })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    const allowed = yield* call(arguments_, readOnly);
+    expect(allowed.structuredContent).toEqual({
+      threadId,
+      runId,
+      status: "ready",
+      files,
+      nextCursor: null,
+    });
+    const missingCapability = yield* call(arguments_, { ...readOnly, capabilities: new Set() });
+    expect(declaredFailure(missingCapability)).toMatchObject({ code: "capability_denied" });
+    const missingThread = yield* call({ ...arguments_, threadId: deniedThreadId }, readOnly);
+    expect(declaredFailure(missingThread)).toMatchObject({ code: "thread_not_found" });
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerThreadChangedFilesToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(ThreadManagement.ThreadManagementService)({
+              getThreadShell: (id) => Effect.succeed(id === threadId ? target : null),
+              getProjectThreadRecords: (input, fields) => {
+                expect(input.threadId).toBe(threadId);
+                expect(fields).toEqual([]);
+                return Effect.succeed({ thread: target } as never);
+              },
+            }),
+            Layer.mock(CheckpointDiffQuery.CheckpointDiffQuery)({
+              getRunChangedFiles: (input) => {
+                expect(input).toMatchObject({
+                  threadId,
+                  runId,
+                  projectId: target.projectId,
+                  limit: 1,
+                });
+                return Effect.succeed({
+                  threadId,
+                  runId,
+                  status: "ready",
+                  files,
+                  nextCursor: null,
+                });
+              },
+            }),
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+            Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+            Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+            Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({}),
+            Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+            Layer.mock(ProjectService.ProjectService)({}),
+            Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+          ),
+        ),
+      ),
+    ),
+  );
 });
 
 it.effect("a client caller targets any thread within its ceiling and cannot act as a thread", () =>

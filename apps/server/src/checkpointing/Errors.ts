@@ -1,4 +1,4 @@
-import { NonNegativeInt, ThreadId, type VcsError } from "@t3tools/contracts";
+import { NonNegativeInt, RunId, ThreadId, type VcsError } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import type { ProjectionRepositoryError } from "../persistence/Errors.ts";
@@ -76,6 +76,11 @@ export class CheckpointRefUnavailableError extends Schema.TaggedError<Checkpoint
     return `Checkpoint unavailable for thread ${this.threadId} turn ${this.turnCount}: Checkpoint ref is unavailable for turn ${this.turnCount}.`;
   }
 }
+
+export class CheckpointRunNotFoundError extends Schema.TaggedError<CheckpointRunNotFoundError>()(
+  "CheckpointRunNotFoundError",
+  { threadId: ThreadId, runId: RunId },
+) {}
 
 export type CheckpointStoreError = VcsError;
 

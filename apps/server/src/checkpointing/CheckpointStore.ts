@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import type { CheckpointStoreError } from "./Errors.ts";
-import type { VcsCheckpointOps } from "../vcs/VcsDriver.ts";
+import type { VcsCheckpointOps, VcsDiffCheckpointsInput } from "../vcs/VcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 
 export interface CaptureCheckpointInput {
@@ -36,20 +36,7 @@ export interface RestoreCheckpointInput {
   readonly excludePaths?: ReadonlyArray<string>;
 }
 
-export interface DiffCheckpointsInput {
-  readonly cwd: string;
-  readonly fromCheckpointRef: CheckpointRef;
-  readonly toCheckpointRef: CheckpointRef;
-  readonly fallbackFromToHead?: boolean;
-  readonly ignoreWhitespace: boolean;
-  readonly format?: "patch" | "numstat";
-  /** Maximum bytes collected from the diff command. */
-  readonly maxOutputBytes?: number;
-  /** Limits the diff to these exact paths. An empty list yields an empty diff. */
-  readonly filePaths?: ReadonlyArray<string>;
-  /** Folders below `cwd` left out of the diff, as in a capture. */
-  readonly excludePaths?: ReadonlyArray<string>;
-}
+export type DiffCheckpointsInput = VcsDiffCheckpointsInput;
 
 export interface ListAuthoredPathsInput {
   readonly cwd: string;

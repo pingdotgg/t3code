@@ -91,6 +91,10 @@ T3 Code.
 - To hand off work, start a thread with `t3_thread_launch`, then follow it with
   `t3_thread_wait` or `t3_thread_read`, instead of `create_threads` or
   `delegate_task`.
+- To list a completed run's changed files in a single Git repository, call
+  `t3_thread_changed_files` with its `threadId` and `runId`. It returns
+  repository-relative paths and change types. Retry if the run is still
+  `pending`. Pass `nextCursor` as `cursor` for the next page.
 - Tools that default to the caller's own project or thread need an explicit
   `projectId` or `threadId`.
 - To list threads across projects, call `t3_thread_list` with

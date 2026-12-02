@@ -14,7 +14,7 @@ import * as Scope from "effect/Scope";
 import { describe, expect } from "vite-plus/test";
 
 import * as Base64Url from "effect/encoding/Base64Url";
-import { parseTurnDiffFilesFromNumstat } from "./Diffs.ts";
+import { parseCheckpointChangedFiles, parseTurnDiffFilesFromNumstat } from "./Diffs.ts";
 import * as CheckpointStore from "./CheckpointStore.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -395,6 +395,23 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
           { path: renamedPath, previousPath: "rename-old.txt", additions: 1, deletions: 1 },
         ].toSorted((left, right) => left.path.localeCompare(right.path));
         expect(firstSummary).toEqual(expectedFiles);
+
+        const metadata = yield* checkpointStore.diffCheckpoints({
+          ...input,
+          format: "name-status",
+        });
+        expect(parseCheckpointChangedFiles(metadata)).toEqual(
+          [
+            { path: "binary.bin", status: "modified" },
+            { path: "copied.txt", status: "added" },
+            { path: "copy-source.txt", status: "modified" },
+            { path: "deleted.txt", status: "deleted" },
+            { path: "empty.txt", status: "added" },
+            { path: addedPath, status: "added" },
+            { path: renamedPath, previousPath: "rename-old.txt", status: "renamed" },
+          ].sort((left, right) => (left.path < right.path ? -1 : left.path > right.path ? 1 : 0)),
+        );
+        expect(metadata).not.toContain("keep one");
 
         yield* fileSystem.remove(NodePath.join(tmp, "empty.txt"));
         yield* writeTextFile(NodePath.join(tmp, "copy-source.txt"), "replacement\n");

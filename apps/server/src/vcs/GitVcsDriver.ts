@@ -2271,6 +2271,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         }
       }
 
+      const format = input.format ?? "patch";
+      const formatArgs = {
+        patch: ["--patch"],
+        numstat: ["--numstat", "-z"],
+        "name-status": ["--name-status", "-z", "--find-renames=50%"],
+      }[format];
       const result = yield* execute({
         operation,
         cwd: input.cwd,
@@ -2281,7 +2287,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           "-c",
           "diff.suppressBlankEmpty=false",
           "diff",
-          ...(input.format === "numstat" ? ["--numstat", "-z"] : ["--patch"]),
+          ...formatArgs,
           "--no-color",
           "--no-ext-diff",
           "--no-textconv",
@@ -2299,7 +2305,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         ],
         allowNonZeroExit: true,
         maxOutputBytes: input.maxOutputBytes ?? VcsDriver.CHECKPOINT_DIFF_MAX_OUTPUT_BYTES,
-        outputMode: input.format === "numstat" ? "error" : "truncate",
+        outputMode: format === "patch" ? "truncate" : "error",
       });
 
       if (result.exitCode !== 0) {
