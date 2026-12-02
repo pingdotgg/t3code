@@ -25,6 +25,7 @@ import type {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isNetworkPath, isWindowsAbsolutePath } from "@t3tools/shared/path";
+import { PATH_QUERY_PREFIX_PATTERN } from "@t3tools/shared/searchRanking";
 
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import {
@@ -226,7 +227,7 @@ export const make = Effect.gen(function* () {
   const search: WorkspaceEntries["Service"]["search"] = Effect.fn("WorkspaceEntries.search")(
     function* (input) {
       const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd);
-      const normalizedQuery = input.query.trim().replace(/^[@./]+/, "");
+      const normalizedQuery = input.query.trim().replace(PATH_QUERY_PREFIX_PATTERN, "");
       const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "paths");
       markSearched(indexKey, yield* Clock.currentTimeMillis);
       const result = yield* Effect.gen(function* () {
