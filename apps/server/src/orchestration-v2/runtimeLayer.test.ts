@@ -4624,10 +4624,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         const key = { host: "github.com", repository: "pingdotgg/t3code", number: 7 };
         const url = "https://github.com/pingdotgg/t3code/pull/7";
         // The web, desktop and mobile clients dispatch watch and link changes directly. Theirs land
-        // after every read the agent's start makes and ahead of its own registration.
+        // after every read the agent's start makes and ahead of its own registration. A link
+        // and unlink leave the thread as the start saw it, but must still keep it unlinked.
         const cases = [
           { name: "stop", linked: false, client: ["start", "stop"], pullRequests: 1 },
           { name: "unlink", linked: true, client: ["unlink"], pullRequests: 0 },
+          { name: "relink", linked: false, client: ["link", "unlink"], pullRequests: 0 },
         ] as const;
         for (const { name, linked, client, pullRequests } of cases) {
           const threadId = ThreadId.make(`runtime-pull-request-watch-client-${name}`);
@@ -4657,21 +4659,30 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           }
           const clientCommands = Effect.forEach(client, (action) =>
             orchestrator.dispatch(
-              action === "unlink"
+              action === "link"
                 ? {
-                    type: "thread.pull-request.unlink",
+                    type: "thread.pull-request.link",
                     commandId: CommandId.make(`pr-watch-client-${name}-${action}`),
                     threadId,
                     ...key,
+                    url,
+                    source: "manual",
                   }
-                : {
-                    type: "thread.pull-request.watch",
-                    commandId: CommandId.make(`pr-watch-client-${name}-${action}`),
-                    threadId,
-                    ...key,
-                    watching: action === "start",
-                    ...(action === "start" && { link: { url, source: "manual" as const } }),
-                  },
+                : action === "unlink"
+                  ? {
+                      type: "thread.pull-request.unlink",
+                      commandId: CommandId.make(`pr-watch-client-${name}-${action}`),
+                      threadId,
+                      ...key,
+                    }
+                  : {
+                      type: "thread.pull-request.watch",
+                      commandId: CommandId.make(`pr-watch-client-${name}-${action}`),
+                      threadId,
+                      ...key,
+                      watching: action === "start",
+                      ...(action === "start" && { link: { url, source: "manual" as const } }),
+                    },
             ),
           );
           const service = yield* PullRequestWatchService.PullRequestWatchService.pipe(
