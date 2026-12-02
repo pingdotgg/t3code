@@ -25,7 +25,10 @@ const SHORT_SETTLED_WITH_NOTES = msg(
   "{count, plural, =1 {Settled} other {Settled {count}}} · {notes, plural, one {{notes} note marked done} other {{notes} notes marked done}},",
 );
 
-/** Fills the free space in the sidebar footer's utility row, so it never moves or covers the list. */
+/**
+ * Fills the free space in the sidebar footer's utility row, so it never moves or covers the list.
+ * A settle summary with notes is too long for that gap and takes its own row for about 5 seconds.
+ */
 export function SidebarThreadUndoNotice() {
   const notice = useThreadUndoNotice((state) => state.notice);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -52,7 +55,7 @@ export function SidebarThreadUndoNotice() {
 
   return (
     <SidebarMenuItem
-      className="@container flex min-w-0 flex-1"
+      className={cn("@container flex min-w-0 flex-1", withNotes && "order-last basis-full")}
       aria-hidden={!summary}
       inert={!summary}
     >

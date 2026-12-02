@@ -5,8 +5,15 @@ import { page } from "vite-plus/test/browser";
 import "~/index.css";
 import { act, clickWithFakeTimers, fakeTimers, render } from "../../../test/render";
 import { showThreadUndoNotice } from "../../hooks/showThreadUndoNotice";
-import { SidebarFooter, SidebarMenu, SidebarMenuItem } from "../ui/sidebar";
+import { SidebarMenu, SidebarProvider } from "../ui/sidebar";
+import { SidebarChromeFooter } from "./SidebarChrome";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
+
+vi.mock(import("../../state/environments"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  usePullRequestsSupported: () => true,
+  useIssuesSupported: () => true,
+}));
 
 function noticeTimers() {
   const timers = fakeTimers();
@@ -45,24 +52,20 @@ function NoticeRow() {
   );
 }
 
-// The default sidebar is 16rem wide; four icon buttons leave the notice a narrow slot.
-function NarrowFooter() {
+function DefaultWidthFooter() {
   return (
-    <SidebarFooter className="w-64" data-testid="footer">
-      <SidebarMenu className="flex-row items-center">
-        {[0, 1, 2, 3].map((index) => (
-          <SidebarMenuItem key={index} className="shrink-0">
-            <div className="size-8" />
-          </SidebarMenuItem>
-        ))}
-        <SidebarThreadUndoNotice />
-      </SidebarMenu>
-    </SidebarFooter>
+    <SidebarProvider>
+      <div className="w-64">
+        <SidebarChromeFooter />
+      </div>
+    </SidebarProvider>
   );
 }
 
-it("wraps the settle summary with notes inside the default-width footer instead of clipping it", async () => {
-  await using screen = await render(<NarrowFooter />);
+const lineHeight = (element: Element) => Number.parseFloat(getComputedStyle(element).lineHeight);
+
+it("gives the settle summary with notes the whole footer width, unclipped, beside Undo", async () => {
+  await using screen = await render(<DefaultWidthFooter />);
   await using _timers = noticeTimers();
   await act(() => showNotice(2));
   const text = screen.getByText("Settled · 2 notes marked done,", { exact: true });
@@ -70,37 +73,49 @@ it("wraps the settle summary with notes inside the default-width footer instead 
   await expect.element(text).toBeVisible();
   await expect.element(undo).toBeVisible();
 
-  const footer = screen.getByTestId("footer").element().getBoundingClientRect();
-  const line = text.element().parentElement!;
-  const lineRect = line.getBoundingClientRect();
-  const textRect = text.element().getBoundingClientRect();
+  const footer = document.querySelector<HTMLElement>('[data-slot="sidebar-footer"]')!;
+  const footerRect = footer.getBoundingClientRect();
+  const textElement = text.element();
+  const textRect = textElement.getBoundingClientRect();
   const undoRect = undo.element().getBoundingClientRect();
+  const settings = screen.getByRole("button", { name: "Settings" }).element();
 
-  expect(footer.width).toBe(256);
-  expect(lineRect.height).toBeGreaterThan(24);
-  expect(line.scrollHeight).toBeLessThanOrEqual(line.clientHeight);
-  expect(text.element().scrollHeight).toBeLessThanOrEqual(text.element().clientHeight);
-  expect(text.element().scrollWidth).toBeLessThanOrEqual(text.element().clientWidth);
+  expect(footerRect.width).toBe(256);
+  expect(document.querySelectorAll('[data-slot="sidebar-footer"] ul > li > button')).toHaveLength(
+    6,
+  );
+  expect(textElement.scrollWidth).toBeLessThanOrEqual(textElement.clientWidth);
+  expect(textElement.scrollHeight).toBeLessThanOrEqual(textElement.clientHeight);
   for (const rect of [textRect, undoRect]) {
-    expect(rect.top).toBeGreaterThanOrEqual(lineRect.top);
-    expect(rect.bottom).toBeLessThanOrEqual(lineRect.bottom);
-    expect(rect.left).toBeGreaterThanOrEqual(footer.left);
-    expect(rect.right).toBeLessThanOrEqual(footer.right);
+    expect(rect.left).toBeGreaterThanOrEqual(footerRect.left);
+    expect(rect.right).toBeLessThanOrEqual(footerRect.right);
+    expect(rect.top).toBeGreaterThanOrEqual(footerRect.top);
+    expect(rect.bottom).toBeLessThanOrEqual(footerRect.bottom);
   }
-  expect(undoRect.right).toBe(lineRect.right);
-  expect(textRect.bottom).toBeLessThanOrEqual(undoRect.top);
+  expect(textRect.height).toBeLessThanOrEqual(2 * lineHeight(textElement));
+  expect(undo.element().scrollWidth).toBeLessThanOrEqual(undo.element().clientWidth);
+  expect(undoRect.width).toBeGreaterThan(lineHeight(textElement));
+  expect(textRect.top).toBeGreaterThanOrEqual(settings.getBoundingClientRect().bottom);
 });
 
-it("keeps the settle summary without notes on one clipped line", async () => {
-  await using screen = await render(<NarrowFooter />);
+it("keeps the settle summary without notes on one line in the utility row", async () => {
+  await using screen = await render(<DefaultWidthFooter />);
   await using _timers = noticeTimers();
+  const settings = screen.getByRole("button", { name: "Settings" }).element();
+  const rowTop = settings.getBoundingClientRect().top;
   await act(() => showNotice(undefined));
   const text = screen.getByText("Settled,", { exact: true });
-  await expect.element(text).toBeVisible();
+  const undo = screen.getByRole("button", { name: /undo/i });
+  await expect.element(undo).toBeVisible();
   const line = text.element().parentElement!;
   expect(line).toHaveClass("h-6", "flex-wrap", "leading-6", "whitespace-nowrap");
   expect(line).not.toHaveClass("h-auto", "flex-wrap-reverse", "whitespace-normal");
   expect(line.getBoundingClientRect().height).toBe(24);
+  expect(settings.getBoundingClientRect().top).toBe(rowTop);
+  expect(undo.element().getBoundingClientRect().top).toBeGreaterThanOrEqual(rowTop);
+  expect(undo.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    settings.getBoundingClientRect().bottom,
+  );
 });
 
 it.each([
