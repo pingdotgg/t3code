@@ -142,7 +142,10 @@ it.effect.each([
         viewports.push(JSON.parse(event.data));
         return;
       }
-      frames.push(new Uint8Array(event.data as ArrayBuffer));
+      const data = new Uint8Array(event.data as ArrayBuffer);
+      // The empty message ahead of the first frame times the link; viewers only ack it.
+      if (data.byteLength === 0) return socket.send(JSON.stringify({ type: "ack" }));
+      frames.push(data);
       if (frames.length === 2) return received.resolve();
       for (const message of mutations) socket.send(JSON.stringify(message));
       socket.send("malformed input");
@@ -231,6 +234,7 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
     );
     socket.binaryType = "arraybuffer";
     socket.addEventListener("message", (event) => {
+      if (typeof event.data !== "string" && (event.data as ArrayBuffer).byteLength === 0) return;
       received.push(
         typeof event.data === "string"
           ? JSON.parse(event.data).type
@@ -253,15 +257,18 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
     yield* releasedCount(3);
     expect(released).toEqual([1, 2, 3]);
 
+    // The first ack answers the empty message sent ahead of frame 1 and gives the link's
+    // latency; the second answers frame 1 and shows the link is done with it.
     next = Promise.withResolvers();
+    socket.send(JSON.stringify({ type: "ack" }));
     socket.send(JSON.stringify({ type: "ack" }));
     yield* Effect.promise(() => next.promise);
     expect(received).toEqual([1, "probe", 4]);
     yield* releasedCount(4);
     expect(released).toEqual([1, 2, 3, 4]);
 
-    // A second prompt ack shows the link carries more, so two frames go out unacked.
-    // The frame waiting behind them is still replaced by a newer one, never sent after it.
+    // The measured link takes frames without waiting for each ack, up to six unacked.
+    // The frame waiting behind them is replaced by a newer one, never sent after it.
     const receivedCount = (count: number) =>
       Effect.promise(async () => {
         while (received.length < count) {
@@ -269,20 +276,17 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
           await next.promise;
         }
       });
-    yield* Queue.offer(output, frame(5));
-    socket.send(JSON.stringify({ type: "ack" }));
-    yield* receivedCount(4);
     yield* Queue.offerAll(output, [
-      frame(6),
-      frame(7),
-      frame(8),
+      ...[5, 6, 7, 8, 9, 10, 11].map(frame),
       { _tag: "probe", x: 0, y: 0, editable: false },
     ]);
-    yield* receivedCount(6);
-    expect(received).toEqual([1, "probe", 4, 5, 6, "probe"]);
+    yield* receivedCount(9);
+    expect(received).toEqual([1, "probe", 4, 5, 6, 7, 8, 9, "probe"]);
+    // Frame 4 went out on an idle link, so an empty message is acked ahead of it again.
     socket.send(JSON.stringify({ type: "ack" }));
-    yield* receivedCount(7);
-    expect(received).toEqual([1, "probe", 4, 5, 6, "probe", 8]);
+    socket.send(JSON.stringify({ type: "ack" }));
+    yield* receivedCount(10);
+    expect(received).toEqual([1, "probe", 4, 5, 6, 7, 8, 9, "probe", 11]);
 
     const closed = new Promise<void>((resolve) =>
       socket.addEventListener("close", () => resolve(), { once: true }),

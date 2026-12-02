@@ -34,6 +34,7 @@ const TAB_GONE_CODE = 4404;
 
 const DEFAULT_QUALITY = 70;
 const MAX_SOCKET_BUFFER_BYTES = 8 * 1024 * 1024;
+const LATENCY_PROBE = new Uint8Array(0);
 const textDecoder = new TextDecoder();
 
 const intParam = (params: URLSearchParams, name: string, fallback: number, max: number) => {
@@ -129,10 +130,10 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
         return HttpServerResponse.empty();
       }
       const viewer = attached.viewer;
-      // `write` returns once the frame is queued, so the viewer's `ack` messages
-      // say what the link carries. Only as many frames as it has carried without
-      // queuing are on the wire and only the newest waits behind them, so replies
-      // never queue behind stale images on a slow link.
+      // `write` returns once the frame is queued, so the viewer's `ack` messages say when
+      // the link is done with it. A frame is sent only once the link has carried those
+      // before it and only the newest waits meanwhile, so replies never queue behind stale
+      // images on a slow link.
       const window = makePreviewFrameWindow();
       let pending: Frame | null = null;
       const disconnectSlowViewer = Effect.sync(() => transport.destroy()).pipe(
@@ -149,19 +150,29 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
       // Chromium is released when its frame is sent or superseded: holding it for the
       // viewer's ack would cap capture at the frames Chromium leaves unacked per round trip.
       const sendFrame = (frame: Frame, now: number) => {
-        window.sent(now);
-        return Effect.andThen(write(frame.data), Effect.forkScoped(frame.ack));
+        // Viewers ack every binary message and cannot decode an empty one, so it paints
+        // nothing and its ack times the link without an image on it.
+        const probing = window.idle();
+        if (probing) window.sent(now, 0);
+        window.sent(now, frame.data.byteLength);
+        return Effect.andThen(
+          probing ? Effect.andThen(write(LATENCY_PROBE), write(frame.data)) : write(frame.data),
+          Effect.forkScoped(frame.ack),
+        );
       };
       const sendOutput = Effect.zip(Queue.take(viewer.output), Clock.currentTimeMillis).pipe(
         Effect.flatMap(([output, now]) => {
           switch (output._tag) {
             case "frame": {
-              // A waiting frame is older, so a newer one replaces it rather than passing it.
-              if (pending === null && window.canSend(now)) return sendFrame(output, now);
+              // A waiting frame is older, so a newer one replaces it and never follows it.
               const superseded = pending;
-              pending = output;
+              const sending = window.canSend(now);
+              pending = sending ? null : output;
               // Never sent, but Chromium still waits for its ack.
-              return superseded ? Effect.forkScoped(superseded.ack) : Effect.void;
+              return Effect.andThen(
+                superseded ? Effect.forkScoped(superseded.ack) : Effect.void,
+                sending ? sendFrame(output, now) : Effect.void,
+              );
             }
             case "viewport":
             case "control":

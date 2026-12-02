@@ -1,83 +1,68 @@
 const MAX_FRAMES_IN_FLIGHT = 6;
-const QUEUE_DELAY_MS = 50;
-const BASELINE_BUCKET_MS = 5_000;
 const STALE_AFTER_MS = 2_000;
-const GROWTH_HOLD_MS = 5_000;
-const FASTER_LINK_RATIO = 0.75;
+const LATENCY_BUCKET_MS = 5_000;
 
-// How many unacked frames a viewer's link may carry. One caps the stream at a frame per round
-// trip; more delay replies on a slow link. A frame behind another that returns on time shows
-// the link carries both. One that returns late right after the limit rose shows it does not,
-// and that limit is not tried again until round trips show a faster link.
+// Whether a viewer's link is done carrying the frames it was sent, so that the next one waits
+// behind none of them and a reply behind at most one. An empty message sent ahead of a frame
+// on an idle link returns in the link's latency; what a frame takes beyond that is its
+// transfer time. Nothing is assumed of a link that has not just been measured.
 export const makePreviewFrameWindow = () => {
-  let limit = 1;
   let lastAckAt = Number.NEGATIVE_INFINITY;
-  let reducedAt = Number.NEGATIVE_INFINITY;
-  let ceiling = MAX_FRAMES_IN_FLIGHT;
-  let ceilingRoundTrip = 0;
-  // The limit rose and no frame that filled it has returned yet.
-  let unproven = false;
   let bucketAt = Number.NEGATIVE_INFINITY;
-  let fastest = Number.POSITIVE_INFINITY;
-  let fastestBefore = Number.POSITIVE_INFINITY;
-  // `filled` is the limit a frame filled when it was sent, or 0 when it left room.
-  const inFlight: Array<{ readonly sentAt: number; readonly filled: number }> = [];
+  let latency = Number.POSITIVE_INFINITY;
+  let latencyBefore = Number.POSITIVE_INFINITY;
+  let msPerByte: number | null = null;
+  let freeAt = Number.NEGATIVE_INFINITY;
+  // A latency probe has no bytes.
+  const inFlight: Array<{ readonly sentAt: number; readonly bytes: number }> = [];
 
   const forgetStale = (now: number) => {
-    if (now - lastAckAt <= STALE_AFTER_MS) return false;
-    limit = 1;
-    unproven = false;
-    fastest = fastestBefore = Number.POSITIVE_INFINITY;
-    return true;
+    if (now - lastAckAt <= STALE_AFTER_MS) return;
+    latency = latencyBefore = Number.POSITIVE_INFINITY;
+    msPerByte = null;
   };
 
   return {
+    /** An idle link can be measured: send an empty message and report it before the frame. */
+    idle: () => inFlight.length === 0,
     canSend: (now: number) => {
       forgetStale(now);
-      return inFlight.length < limit;
+      if (inFlight.length === 0) return true;
+      if (msPerByte === null) return false;
+      let frames = 0;
+      let busyUntil = freeAt;
+      for (const sent of inFlight) {
+        if (sent.bytes > 0) frames += 1;
+        busyUntil = Math.max(busyUntil, sent.sentAt) + sent.bytes * msPerByte;
+      }
+      return frames < MAX_FRAMES_IN_FLIGHT && now >= busyUntil;
     },
-    sent: (now: number) => {
-      inFlight.push({ sentAt: now, filled: inFlight.length + 1 >= limit ? limit : 0 });
+    sent: (now: number, bytes: number) => {
+      inFlight.push({ sentAt: now, bytes });
     },
     acked: (now: number) => {
-      const frame = inFlight.shift();
-      if (frame === undefined) return;
-      const first = forgetStale(now);
+      const acked = inFlight.shift();
+      if (acked === undefined) return;
+      forgetStale(now);
       lastAckAt = now;
-      const roundTrip = now - frame.sentAt;
-      if (now - bucketAt > BASELINE_BUCKET_MS) {
-        bucketAt = now;
-        fastestBefore = fastest;
-        fastest = roundTrip;
-      } else {
-        fastest = Math.min(fastest, roundTrip);
-      }
-      const baseline = Math.min(fastest, fastestBefore);
-      if (roundTrip - baseline > QUEUE_DELAY_MS) {
-        // Frames sent before the last reduction report the queue it already answered.
-        if (frame.sentAt < reducedAt) return;
-        if (unproven) {
-          limit -= 1;
-          ceiling = limit;
-          ceilingRoundTrip = baseline;
+      const roundTrip = now - acked.sentAt;
+      if (acked.bytes === 0) {
+        // The shortest recent probe: a delayed one must not pass for the link's latency.
+        if (now - bucketAt > LATENCY_BUCKET_MS) {
+          bucketAt = now;
+          latencyBefore = latency;
+          latency = roundTrip;
         } else {
-          // This limit has carried frames on time, so the queue may pass: try it again later.
-          limit = Math.max(1, limit >> 1);
+          latency = Math.min(latency, roundTrip);
         }
-        reducedAt = now;
-        unproven = false;
         return;
       }
-      if (roundTrip < ceilingRoundTrip * FASTER_LINK_RATIO) {
-        ceiling = MAX_FRAMES_IN_FLIGHT;
-        ceilingRoundTrip = 0;
-      }
-      if (frame.filled !== limit) return;
-      unproven = false;
-      if (!first && limit < ceiling && now - reducedAt >= GROWTH_HOLD_MS) {
-        limit += 1;
-        unproven = true;
-      }
+      const known = Math.min(latency, latencyBefore);
+      if (!Number.isFinite(known)) return;
+      freeAt = now - known;
+      // No ack returns sooner than the link allows, so the latest one is never too low a
+      // measure, and a late one slows only the frame after it.
+      msPerByte = Math.max(0, roundTrip - known) / acked.bytes;
     },
   };
 };
