@@ -9881,7 +9881,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const cwd = yield* makeTmpDir();
         yield* initRepoWithCommit(cwd);
         const fs = yield* FileSystem.FileSystem;
-        const hookPath = (yield* Path.Path).join(cwd, ".git", "hooks", "post-commit");
+        const path = yield* Path.Path;
+        yield* git(cwd, ["config", "core.hooksPath", ".git/hooks"]);
+        const hookPath = path.join(cwd, ".git", "hooks", "post-commit");
         yield* fs.writeFileString(
           hookPath,
           '#!/bin/sh\n: > "$(git rev-parse --absolute-git-dir)/index.lock"\n',
@@ -9891,10 +9893,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* writeTextFile(cwd, "b.txt", "b\n");
         const driver = yield* GitVcsDriver.GitVcsDriver;
 
-        const { commitSha } = yield* driver.commit(cwd, "Add a", "", {
+        const { commitSha, indexSyncFailed } = yield* driver.commit(cwd, "Add a", "", {
           stage: { filePaths: ["a.txt"] },
         });
 
+        assert.isTrue(yield* fs.exists(path.join(cwd, ".git", "index.lock")));
+        assert.isTrue(indexSyncFailed);
         assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), commitSha);
         assert.equal(yield* git(cwd, ["log", "-1", "--pretty=%s"]), "Add a");
       }),
