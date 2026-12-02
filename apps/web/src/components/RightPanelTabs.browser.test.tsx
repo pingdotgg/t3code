@@ -242,12 +242,19 @@ it("shows scroll arrows only when the panel tabs and add button cannot fit", asy
   )!;
   await expect.element(arrows).toBeVisible();
 
-  // Layer 6's inline strip has the add button and arrows outside the viewport: growing by the
-  // overflow alone is enough once the arrows' own room counts back.
+  // Layer 6's inline strip has the arrows outside the viewport, so their room comes back once
+  // they hide. The panel gets the row less the chat column's 360 px.
   const panelHost = screen.container.querySelector<HTMLElement>(
     '[data-preview-panel-mode="inline"]',
   )!;
-  const fitWidth = panelHost.offsetWidth + viewport.scrollWidth - viewport.clientWidth + 360;
+  const arrowsElement = arrows.element() as HTMLElement;
+  const arrowsRoom =
+    arrowsElement.offsetWidth +
+    (Number.parseFloat(
+      getComputedStyle(arrowsElement.closest("[data-right-panel-tabbar]")!).columnGap,
+    ) || 0);
+  const fitWidth =
+    panelHost.offsetWidth + viewport.scrollWidth - viewport.clientWidth - arrowsRoom + 360;
   container.style.width = `${fitWidth + 3}px`;
   await expect.element(arrows).not.toBeInTheDocument();
 
