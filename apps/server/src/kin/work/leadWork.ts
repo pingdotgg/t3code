@@ -456,7 +456,7 @@ export const QueryResult = Schema.Struct({
 const TEXT_NOTE =
   "text matches only an entry's own title and notes, never its client's or project's name: ask by client or project for theirs.";
 const NOT_BANK_WORD =
-  "An agent wrote or changed this entry, so it isn't the bank's word that this money moved: it may be only what someone's mail said. Avalon Flow offers no card from it; until a bank statement or alert shows the money, say the bank doesn't show it yet.";
+  "An agent wrote or changed this entry, so it isn't the bank's word that this money moved: it may be only what someone's mail said. Kin offers no card from it; until a bank statement or alert shows the money, say the bank doesn't show it yet.";
 /** An invoice's or quote's issued number, in whatever shape its company's series gives. */
 const IssuedNumber = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(40)).annotate({
   description: "An issued invoice's or quote's number, such as INV/26-27/004.",
@@ -1268,7 +1268,7 @@ export const resolveWho = Effect.fn("KinWorkTools.resolveWho")(function* (
 });
 
 const ROUTED_TO_ASKER =
-  "Avalon Flow gave it to the person who asked, not the owner: in someone else's chat a task is the owner's only with a reason only the owner can do it.";
+  "Kin gave it to the person who asked, not the owner: in someone else's chat a task is the owner's only with a reason only the owner can do it.";
 const NEEDS_OWNER =
   "It stays the owner's, with your reason on it: say in one line it waits on the owner and why.";
 const WAITS_ON_CARD =
@@ -2688,7 +2688,7 @@ const paymentSourceText = (
     case "agent":
       return `recorded by ${name({ _tag: "agent", agentId: source.agentId }) ?? "an agent"}`;
     case "recorded":
-      return "recorded in Avalon Flow";
+      return "recorded in Kin";
   }
 };
 
@@ -3852,7 +3852,7 @@ export const repeatedPromise = (input: {
       ? "with no due day"
       : `due ${formatKinWhen(input.dueAt, "day", { zone: input.zone, locale: KIN_TEXT_LOCALE }).replace(/,/g, "")}`
   }. Tell them so in one line, and nothing about when or how to do it${
-    input.dueAt === null ? "" : "; Avalon Flow tells its holder on its day"
+    input.dueAt === null ? "" : "; Kin tells its holder on its day"
   }. Pass ${input.besides} only if this is another one.`;
 
 /**

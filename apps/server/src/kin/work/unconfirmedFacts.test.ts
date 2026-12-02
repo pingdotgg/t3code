@@ -525,7 +525,7 @@ it.effect(
       });
       assert.strictEqual(
         first.unconfirmed,
-        `On the card Avalon Flow showed Rhea: C-1. Not saved: GSTIN "${NEW}". Until Rhea taps Use it, invoices and quotes print what they had; never say it is added or on the record, or give it as Invented Harbourline's.`,
+        `On the card Kin showed Rhea: C-1. Not saved: GSTIN "${NEW}". Until Rhea taps Use it, invoices and quotes print what they had; never say it is added or on the record, or give it as Invented Harbourline's.`,
       );
       // The same value again, in a later turn, asks nothing more.
       yield* LeadWork.update(scope, {
@@ -598,7 +598,7 @@ it.effect(
       const kept = yield* LeadWork.get(scope, { key: "C-2" });
       assert.strictEqual(kept.address, "Invented 1 Quay Road");
       assert.deepStrictEqual(kept.unconfirmed, [
-        `Declined Billing address: "Invented 9 Dock Lane": Rhea said no to it on Avalon Flow's card today. Don't propose it or ask about it again unless the owner or a co-owner types it to you in their own chat.`,
+        `Declined Billing address: "Invented 9 Dock Lane": Rhea said no to it on Kin's card today. Don't propose it or ask about it again unless the owner or a co-owner types it to you in their own chat.`,
       ]);
       // Once Rhea sets the address by hand, that no is over, even after it changes again; only a
       // new Not this brings the line back.
@@ -619,7 +619,7 @@ it.effect(
       const [anotherNo] = yield* cards;
       yield* answer(anotherNo!.widgetId, ownerId, false);
       assert.deepStrictEqual((yield* LeadWork.get(scope, { key: "C-2" })).unconfirmed, [
-        `Declined Billing address: "Invented 9 Dock Lane": Rhea said no to it on Avalon Flow's card today. Don't propose it or ask about it again unless the owner or a co-owner types it to you in their own chat.`,
+        `Declined Billing address: "Invented 9 Dock Lane": Rhea said no to it on Kin's card today. Don't propose it or ask about it again unless the owner or a co-owner types it to you in their own chat.`,
       ]);
 
       // A field changed since it was proposed no longer waits: Rhea typed the same number, so
@@ -723,7 +723,7 @@ it.effect(
       });
       assert.include(
         later.unconfirmed,
-        `Rhea said no to GSTIN "29ccccc 2222 c1z5" on Avalon Flow's card today,`,
+        `Rhea said no to GSTIN "29ccccc 2222 c1z5" on Kin's card today,`,
       );
       assert.notInclude(later.unconfirmed, "2026-11-24");
       assert.lengthOf(yield* forSaltmarsh, 0);

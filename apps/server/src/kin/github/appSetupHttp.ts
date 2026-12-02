@@ -45,7 +45,7 @@ const respond = Effect.fn("KinGitHubAppSetup.respond")(
     return yield* run(setup.value, url.value);
   },
   Effect.catchCause((cause) =>
-    Effect.logWarning("Avalon Flow's GitHub App set-up page failed.", cause).pipe(
+    Effect.logWarning("Kin's GitHub App set-up page failed.", cause).pipe(
       Effect.as(
         html(
           setupHtml(

@@ -394,11 +394,11 @@ describe("telling bills on one review apart", () => {
   });
 
   it("says once that Kin couldn't read a bill", () => {
-    const generic = kinBillRowView(
-      row({ state: "unreadable", problem: "Avalon Flow could not read this one" }),
-    );
-    expect([generic.label, generic.problem]).toEqual(["Couldn't read this one", null]);
-    expect(generic.accessibilityLabel).not.toContain("could not read");
+    for (const problem of ["Avalon Flow could not read this one", "Kin could not read this one"]) {
+      const generic = kinBillRowView(row({ state: "unreadable", problem }));
+      expect([generic.label, generic.problem]).toEqual(["Couldn't read this one", null]);
+      expect(generic.accessibilityLabel).not.toContain("could not read");
+    }
     const why = kinBillRowView(row({ state: "unreadable", problem: "It is for 0" }));
     expect(why.problem).toBe("It is for 0");
   });

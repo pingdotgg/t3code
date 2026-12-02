@@ -173,7 +173,7 @@ export const KIN_SHELL_PAGE_SCRIPT = `"use strict";
     $("unreachable").hidden = false;
     if (state.view === "stopped") {
       $("unreachable-title").textContent = "Your team's Avalon Flow stopped working.";
-      $("unreachable-detail").textContent = "Avalon Flow reloaded it a few times, but it kept stopping.";
+      $("unreachable-detail").textContent = "This window reloaded it a few times, but it kept stopping.";
     } else if (state.host) $("unreachable-detail").textContent = "Avalon Flow couldn't connect to " + state.host + ". Check this computer's internet connection, or ask whoever runs your team's Avalon Flow whether it's up.";
     $("unreachable-problem").textContent = state.problem || "";
     const retry = $("retry-button");

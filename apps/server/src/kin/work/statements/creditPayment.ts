@@ -133,7 +133,7 @@ const drawSameChoice = Effect.fn("KinCreditPayment.drawSameChoice")(function* (
 ) {
   if (words.length === 0 && choice.options.length > 1)
     return yield* refuse(
-      `Avalon Flow can't tell which invoice ${credit.key} pays: name one or more after it, such as ${credit.key} ${choice.options[0]!.invoice.key}.`,
+      `Kin can't tell which invoice ${credit.key} pays: name one or more after it, such as ${credit.key} ${choice.options[0]!.invoice.key}.`,
     );
   const chosen =
     words.length === 0
@@ -225,16 +225,16 @@ export const drawPayment = Effect.fn("KinCreditPayment.draw")(function* (
     });
   if (yield* agentWrote(orgId, bank.recordId))
     return yield* refuse(
-      `${bank.key} was written or changed by an agent, so Avalon Flow can't take it as the bank's word that money came in. ${NOTHING_ASKED} A person can record the payment on the invoice.`,
+      `${bank.key} was written or changed by an agent, so Kin can't take it as the bank's word that money came in. ${NOTHING_ASKED} A person can record the payment on the invoice.`,
     );
   const match = yield* creditMatch(orgId, bank.recordId);
   if (match === undefined || (match.first.length === 0 && match.choice?.kind !== "same"))
     return yield* refuse(
-      `${bank.key} isn't an unexplained credit that Avalon Flow's bank matching takes for an open invoice's payment. ${NOTHING_ASKED}`,
+      `${bank.key} isn't an unexplained credit that Kin's bank matching takes for an open invoice's payment. ${NOTHING_ASKED}`,
     );
   if (match.recorded !== undefined)
     return yield* refuse(
-      `${bank.key} may be the payment already recorded on ${match.recorded.key} on ${match.recorded.paidOn}, so Avalon Flow offers no card for it. ${NOTHING_ASKED}`,
+      `${bank.key} may be the payment already recorded on ${match.recorded.key} on ${match.recorded.paidOn}, so Kin offers no card for it. ${NOTHING_ASKED}`,
     );
   if (match.choice?.kind === "same")
     return yield* drawSameChoice(
@@ -249,7 +249,7 @@ export const drawPayment = Effect.fn("KinCreditPayment.draw")(function* (
   if (invoiceWord === undefined) {
     if (first.length > 1)
       return yield* refuse(
-        `${bank.key} fits ${names(first)} equally, so Avalon Flow can't pick one. Offer one option per invoice, with targets ${first.map((one) => targetOf(bank.key, one)).join(" and ")}.`,
+        `${bank.key} fits ${names(first)} equally, so Kin can't pick one. Offer one option per invoice, with targets ${first.map((one) => targetOf(bank.key, one)).join(" and ")}.`,
       );
     pair = first[0];
   } else {
@@ -257,7 +257,7 @@ export const drawPayment = Effect.fn("KinCreditPayment.draw")(function* (
     pair = first.find((one) => one.invoice.recordId === invoice.recordId);
     if (pair === undefined)
       return yield* refuse(
-        `Avalon Flow ranks ${names(first)} first for ${bank.key}, not ${invoice.key}. Offer ${first.map((one) => targetOf(bank.key, one)).join(" and ")} instead.`,
+        `Kin ranks ${names(first)} first for ${bank.key}, not ${invoice.key}. Offer ${first.map((one) => targetOf(bank.key, one)).join(" and ")} instead.`,
       );
   }
   const chosen = pair!;

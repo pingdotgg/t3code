@@ -878,7 +878,7 @@ export const saveRead = Effect.fn("KinStatements.saveRead")(function* (input: {
       text: CURRENCY_QUESTION,
       state: choiceCardState({
         question: CURRENCY_QUESTION,
-        detail: `Avalon Flow couldn't tell from ${clamp(before?.fileName ?? "the file", 80)}. Avalon Flow's guess is ${choices[0]}.`,
+        detail: `Avalon Flow couldn't tell from ${clamp(before?.fileName ?? "the file", 80)}. Its guess is ${choices[0]}.`,
         options: choices.slice(0, 8).map((code) => ({ label: code })),
       }),
     });

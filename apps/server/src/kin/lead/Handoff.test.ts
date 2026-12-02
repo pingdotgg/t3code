@@ -1552,7 +1552,7 @@ it.effect(
         assert.deepStrictEqual(yield* sideways, {
           to: "Dev Kulkarni",
           sent: true,
-          note: "Dev Kulkarni hasn't signed in to Avalon Flow yet: it waits in their chat with you and reaches them when they do. Nobody was alerted.",
+          note: "Dev Kulkarni hasn't signed in to Kin yet: it waits in their chat with you and reaches them when they do. Nobody was alerted.",
         });
         assert.deepStrictEqual(
           (yield* passedOn((yield* chatOf("dev"))!)).map(({ body }) => body),
@@ -1593,7 +1593,7 @@ it.effect(
         assert.deepStrictEqual(yield* handoff.relay(scopeFor(chief), atCheckIn, postTo), {
           to: me,
           sent: true,
-          note: `Left for ${me}'s next check-in with you (Afternoon check-in, Tue 17 Nov, 15:30 on the company's clock), which Avalon Flow gives it to tell once; if none tells it by the day after, it is sent as a message. Tell Zoya Sheikh ${me} hears it then.`,
+          note: `Left for ${me}'s next check-in with you (Afternoon check-in, Tue 17 Nov, 15:30 on the company's clock), which Kin gives it to tell once; if none tells it by the day after, it is sent as a message. Tell Zoya Sheikh ${me} hears it then.`,
         });
         assert.deepStrictEqual(
           yield* sql`SELECT chat_id AS "chatId", person_id AS "personId", body FROM kin_held_posts

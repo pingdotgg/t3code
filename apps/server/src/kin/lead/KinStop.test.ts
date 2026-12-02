@@ -586,7 +586,7 @@ describe("KinStop", () => {
             body: [
               "Avalon Flow resumed. 11 queued events expired.",
               "Renewals (from Meera)",
-              ...Array.from({ length: 9 }, () => "Chief of staff (from Kin)"),
+              ...Array.from({ length: 9 }, () => "Chief of staff (from Avalon Flow)"),
               "and 1 more",
             ].join("\n"),
           },

@@ -26,6 +26,11 @@ const rejections = [
     "Avalon Flow's unowned folders only hold item and journal files",
     "only holds notes and journal entries",
   ],
+  ["Hidden paths are not allowed in Kin's unowned folders", "hidden file"],
+  [
+    "Kin's unowned folders only hold item and journal files",
+    "only holds notes and journal entries",
+  ],
   ["Symlink or invalid ancestor", "unsafe location"],
   ["Use appendJournal for journal additions", "wrong way to add a journal entry"],
   ["Source is not in the current batch", "source was outside"],

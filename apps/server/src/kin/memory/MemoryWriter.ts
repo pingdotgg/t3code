@@ -76,7 +76,7 @@ import {
 } from "./writeFailure.ts";
 
 export const RESTART_JOURNAL_LINE =
-  "Avalon Flow restarted during this turn; what was noted before the restart may not have been saved.";
+  "Kin restarted during this turn; what was noted before the restart may not have been saved.";
 const FINISHED_KEPT = 1_000;
 const RESTART_OWNER_NOTICE =
   "Avalon Flow restarted while an agent was working, so something it said it saved may not have been kept. If it matters, tell it again.";

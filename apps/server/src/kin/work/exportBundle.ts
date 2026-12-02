@@ -575,14 +575,14 @@ const make = Effect.fn("KinExport.make")(function* (
   );
 
   const readme = [
-    `Everything Kin keeps for ${org?.name ?? "the company"}, taken out on ${dayIn(yield* Clock.currentTimeMillis, zone)}.`,
+    `Everything Avalon Flow keeps for ${org?.name ?? "the company"}, taken out on ${dayIn(yield* Clock.currentTimeMillis, zone)}.`,
     "",
     KIN_EXPORT_HOLDS,
     "",
     KIN_EXPORT_LEAVES,
     "",
     "kin.jsonl  Clients, contacts, projects, every list and its entries with their payments, in the format `kin import` reads.",
-    "           Restore it on the computer running Kin with: t3 kin import --file kin.jsonl --apply",
+    "           Restore it on the computer running Avalon Flow with: t3 kin import --file kin.jsonl --apply",
     "           What it makes is owned by whoever imports it.",
     "docs/      Each doc as it reads now, and the files docs show.",
     "files/     Files kept on entries, such as invoice PDFs and receipts, and on their comments.",

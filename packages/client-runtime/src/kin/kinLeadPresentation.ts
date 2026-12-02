@@ -213,7 +213,7 @@ export const KIN_OTHER_PROVIDER_AGENTS = {
   row: `Let agents run on ${switched.map((facts) => facts.label).join(" and ")} models`,
   rowDetail: `Set ${switched.map((facts) => facts.label).join(" and ")} up first, under This computer, Providers and models.`,
   title: "Agents on other providers",
-  detail: `An experiment: agents may also run on ${switched.map((facts) => facts.label).join(" and ")} models. As on Claude, in your own chats they have a shell, files and the web, each step checked by Avalon Flow, and in chats others read only their Avalon Flow tools. Set the provider up under Settings, Providers first.`,
+  detail: `An experiment: agents may also run on ${switched.map((facts) => facts.label).join(" and ")} models. As on Claude, in your own chats they have a shell, files and the web, each step checked by Avalon Flow, and in chats others read only their own tools. Set the provider up under Settings, Providers first.`,
 };
 
 /** The host's switch on Settings → Agents, web and phone: a reply clears its turn's progress updates. */

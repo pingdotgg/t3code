@@ -196,7 +196,7 @@ export const makeKinHandlers = Effect.fn("makeKinHandlers")(function* (
   const guarded: Record<string, unknown> = {};
   for (const [tag, handler] of Object.entries(handlers)) {
     const rpc = group.requests.get(tag) as Rpc.AnyWithProps | undefined;
-    if (!rpc) throw new Error(`no Avalon Flow rpc ${tag}`);
+    if (!rpc) throw new Error(`no Kin rpc ${tag}`);
     if (!filesOn && FILES_METHODS.has(tag)) {
       const unknown = `Unknown request tag: ${tag}`;
       guarded[tag] = RpcSchema.isStreamSchema(rpc.successSchema)

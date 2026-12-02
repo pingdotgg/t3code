@@ -314,7 +314,7 @@ export const checkDreamNotice = Effect.fn("KinHostBackup.checkDreamNotice")(func
           id: first.ownerDate,
           outsideQuietHours: true,
           scope: "nightly-streak",
-          body: `Avalon Flow's nightly memory update has failed three nights in a row\n\nEach night Avalon Flow reads the day and writes down what is worth remembering. That has not finished for three nights, so nothing new was remembered from them. Nothing Avalon Flow already remembered was lost, and tonight it will read those days again.${reason === "" ? "" : `\n\nFor whoever looks after Avalon Flow, the last night stopped on: ${reason}${/[.!?]$/.test(reason) ? "" : "."}`}`,
+          body: `Avalon Flow's nightly memory update has failed three nights in a row\n\nEach night it reads the day and writes down what is worth remembering. That has not finished for three nights, so nothing new was remembered from them. Nothing it already remembered was lost, and tonight it will read those days again.${reason === "" ? "" : `\n\nFor whoever looks after it, the last night stopped on: ${reason}${/[.!?]$/.test(reason) ? "" : "."}`}`,
         }
       : undefined,
     { rememberUntilRecovery: true },

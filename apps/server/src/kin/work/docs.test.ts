@@ -3241,7 +3241,7 @@ it.effect(
       assert.strictEqual(reasonOf(refused), "not_allowed");
       assert.strictEqual(
         "message" in refused ? refused.message : "",
-        "Only the owner or a co-owner changes that. Nothing was written. Draft it for Owner instead: send it up with kin_ask to Owner, the draft as its detail and draft naming its kind and the client or deal key, keeping a price or term Mate gave, named as theirs, and leaving blank any other only Owner decides; Avalon Flow adds the buttons Approve and Changes first. Then tell Mate in one line that it is with Owner to approve.",
+        "Only the owner or a co-owner changes that. Nothing was written. Draft it for Owner instead: send it up with kin_ask to Owner, the draft as its detail and draft naming its kind and the client or deal key, keeping a price or term Mate gave, named as theirs, and leaving blank any other only Owner decides; Kin adds the buttons Approve and Changes first. Then tell Mate in one line that it is with Owner to approve.",
       );
       const docs = sql`SELECT 1 FROM kin_records WHERE org_id = ${orgId} AND register_id = 'docs'`;
       assert.lengthOf(yield* docs, 0);

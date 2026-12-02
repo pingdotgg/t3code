@@ -268,7 +268,7 @@ const MONEY_ROLES = new Set<Role | undefined>(["debit", "credit", "amount"]);
 const noText = (page: number) =>
   `Page ${page} could not be checked against the file: it has no text Avalon Flow can read.`;
 const unsettled = (page: number) =>
-  `Page ${page} prints no column header Avalon Flow could place its numbers by, and its balances don't run on from row to row, so it couldn't tell each line's amount from its balance.`;
+  `Page ${page} prints no column header Avalon Flow could place its numbers by, and its balances don't run on from row to row, so Avalon Flow couldn't tell each line's amount from its balance.`;
 
 /**
  * Ties each row to a dated line of its page's text: its date, amount and any balance must be

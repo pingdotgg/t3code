@@ -49,7 +49,7 @@ export const CompanySectionsResult = Schema.Struct({
 });
 
 export const SECTIONS_PROPOSED_NEXT =
-  "Nothing has changed yet. Avalon Flow showed this change on a card in this chat; it applies when they tap Confirm. Say so in one line.";
+  "Nothing has changed yet. Kin showed this change on a card in this chat; it applies when they tap Confirm. Say so in one line.";
 
 const runPropose = Effect.fnUntraced(function* (
   lead: Lead,
@@ -84,7 +84,7 @@ const runPropose = Effect.fnUntraced(function* (
     {
       chatId: chat.chatId,
       clientMessageId: `kin-shell:${changeId}`,
-      question: "Change how Kin is set up for this company?",
+      question: "Change how Avalon Flow is set up for this company?",
       detail: lines.join("\n"),
       yes: "Confirm",
       no: "Cancel",

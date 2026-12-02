@@ -464,7 +464,7 @@ describe("KinGitHubWatch", () => {
       assert.strictEqual(posted?.status, "posted");
       assert.strictEqual(
         posted?.next,
-        `Posted on the PR. Tell the owner in one line with the link. Avalon Flow added this line to the review: "Checks at ${head.slice(0, 7)}: 0 passed, 1 failed (dispatch)." Say it as written; you ran no tests.`,
+        `Posted on the PR. Tell the owner in one line with the link. Kin added this line to the review: "Checks at ${head.slice(0, 7)}: 0 passed, 1 failed (dispatch)." Say it as written; you ran no tests.`,
       );
       assert.include(github.world.reviews[0], {
         commit_id: head,

@@ -1805,7 +1805,7 @@ const make = Effect.gen(function* () {
           return {
             itemId: id,
             scheduled,
-            note: `No question was posted. Planned for its due time: ${set}; Avalon Flow checks then who and what still stand.${
+            note: `No question was posted. Planned for its due time: ${set}; Kin checks then who and what still stand.${
               scheduled === "start" || scheduled === "due_card"
                 ? " Nothing starts on its own then, so confirm that they will be asked, not that it will start."
                 : ""
@@ -1838,9 +1838,7 @@ const make = Effect.gen(function* () {
               "That schedule fetches watched numbers. Change it with numbers_watch, or archive the number to stop it.",
             );
           if (input.itemId !== undefined && isFeedSchedule(input.itemId))
-            return yield* invalid(
-              "That id is a feed's. Leave itemId out and Avalon Flow picks one.",
-            );
+            return yield* invalid("That id is a feed's. Leave itemId out and Kin picks one.");
           yield* checkSource(ctx, input.sourceEventId);
           const source = (yield* writerAuthority.resolve(ctx.orgId, ctx.wakeupId)).sources.get(
             input.sourceEventId,

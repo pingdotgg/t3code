@@ -357,7 +357,7 @@ it.layer(layer)("KinWorkspace", (it) => {
       yield* git(root, "checkout", "-q", "--orphan", "older");
       yield* git(root, "rm", "-rqf", "--ignore-unmatch", "recipes/credit-note");
       yield* git(root, "add", "--all");
-      yield* git(root, "commit", "-qm", "Avalon Flow's starter recipes");
+      yield* git(root, "commit", "-qm", "Kin's starter recipes");
       yield* git(root, "branch", "-M", "main");
       const listed = yield* Effect.gen(function* () {
         const fresh = yield* Workspace.KinWorkspace;
@@ -388,7 +388,7 @@ it.layer(layer)("KinWorkspace", (it) => {
         for (const name of ["invoice", "quotation", "receipt"])
           yield* fs.writeFileString(template(name), "// An older starter.\n");
         yield* git(root, "add", "--all");
-        yield* git(root, "commit", "-qm", "Avalon Flow's starter recipes");
+        yield* git(root, "commit", "-qm", "Kin's starter recipes, rendered by Kin");
         // The owner edits the quotation; the receipt is edited and then undone back to the starter.
         const edit = (name: string) =>
           Effect.gen(function* () {

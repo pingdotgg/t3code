@@ -125,7 +125,7 @@ export const answerChoice = Effect.fn("KinCardAnswers.answer")(function* (
     yield* KinChatService,
   );
   if (input.plan === undefined && input.via === "tap" && input.option.kind === "yes")
-    yield* followOn("Avalon Flow couldn't track the card answer", chosenWork(input));
+    yield* followOn("Kin couldn't track the card answer", chosenWork(input));
   const currency = yield* answerCurrencyCard({
     orgId: input.orgId,
     widgetId: input.widget.widgetId,
@@ -162,7 +162,7 @@ export const answerChoice = Effect.fn("KinCardAnswers.answer")(function* (
     currency === undefined &&
     !(sentBack !== undefined && "refused" in sentBack)
   )
-    yield* followOn("Avalon Flow couldn't prepare the card decision", saveDecision(input, scope));
+    yield* followOn("Kin couldn't prepare the card decision", saveDecision(input, scope));
   if (made?._tag === "made")
     yield* sql.afterCommit(
       afterTap(

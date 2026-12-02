@@ -57,7 +57,7 @@ const denied = (message: string) => new KinChatError({ reason: "not_allowed", me
 const sha256 = (value: string) => NodeCrypto.createHash("sha256").update(value).digest("hex");
 /** A recipe for a document of money or terms: what it is written from is private whatever it reads. */
 const MONEY_RECIPE = /quote|invoice|receipt|statement|contract|proposal/i;
-const PAUSED = "Avalon Flow is paused by the owner, so nothing new is made until they resume it.";
+const PAUSED = "Kin is paused by the owner, so nothing new is made until they resume it.";
 type Result = typeof DocumentResult.Type;
 const answer = (result: Result) => result;
 
@@ -151,7 +151,7 @@ export const fileDocument = leadTool("KinAgentFiles.document", (lead, input: Doc
     if (yield* isOrgPaused(lead.orgId)) return yield* denied(PAUSED);
     if (input.file === undefined)
       return yield* invalid(
-        "Nothing was filed. Without a recipe, make the file with your own tools and give its full path in file; kin_recipes lists the files Avalon Flow makes itself.",
+        "Nothing was filed. Without a recipe, make the file with your own tools and give its full path in file; kin_recipes lists the files Kin makes itself.",
       );
     if (
       (input.inputs !== undefined && Object.keys(input.inputs).length > 0) ||
@@ -228,7 +228,7 @@ type Draft = {
 };
 
 const kept = (name: string, folder: string) =>
-  `Edit recipes/${name}/ in ${folder} with your own tools, then call kin_document again with writeRecipe and recipe ${name} to keep it: Avalon Flow checks RECIPE.md, renders the sample and commits only that folder. Read recipes/ there for working examples: recipes/invoice/ shows computed fields, the logo and brand colours, and a template.`;
+  `Edit recipes/${name}/ in ${folder} with your own tools, then call kin_document again with writeRecipe and recipe ${name} to keep it: Kin checks RECIPE.md, renders the sample and commits only that folder. Read recipes/ there for working examples: recipes/invoice/ shows computed fields, the logo and brand colours, and a template.`;
 
 /**
  * `kin_document` with `writeRecipe`: the first call prepares a folder holding the workspace's
@@ -307,11 +307,11 @@ export const writeRecipe = leadTool("KinAgentFiles.writeRecipe", (lead, input: D
         if (copied !== undefined) return copied;
         return yield* sampleLeak(lead.orgId, change.sample);
       },
-      Effect.orElseSucceed(() => "Avalon Flow couldn't check its sample; try again"),
+      Effect.orElseSucceed(() => "Kin couldn't check its sample; try again"),
     );
     const refused = (reason: string) =>
       invalid(
-        `Avalon Flow didn't keep the ${name} recipe: ${reason}. Fix it in ${folder} with your own tools, then call again.`,
+        `Kin didn't keep the ${name} recipe: ${reason}. Fix it in ${folder} with your own tools, then call again.`,
       );
     // git can't stage a folder that isn't there yet: nothing has been written.
     const written = yield* fs.exists(path.join(folder, "recipes", name));
@@ -414,7 +414,7 @@ export const writeRecipe = leadTool("KinAgentFiles.writeRecipe", (lead, input: D
       draft: false,
       documents,
       ...(sensitive ? { sensitive: true as const } : {}),
-      next: `Avalon Flow rendered the ${name} recipe's sample and committed it (${change.commit.slice(0, 12)})${change.left.length === 0 ? "" : `; it left out ${change.left.join(", ")}`}. Make documents with it with kin_document; kin_recipe_undo with recipe ${name} puts the look back as it was.`,
+      next: `Kin rendered the ${name} recipe's sample and committed it (${change.commit.slice(0, 12)})${change.left.length === 0 ? "" : `; it left out ${change.left.join(", ")}`}. Make documents with it with kin_document; kin_recipe_undo with recipe ${name} puts the look back as it was.`,
     });
   }),
 );

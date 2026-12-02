@@ -242,7 +242,7 @@ const buttonsOn = (
     .join(", ")}.`;
 
 export const ASKED =
-  "Nothing was sent. Avalon Flow posted a card with exactly this for the owner. Only a tap on Confirm sends it; Cancel drops it. Tell them in one short line to check the card. A typed yes doesn't send it.";
+  "Nothing was sent. Kin posted a card with exactly this for the owner. Only a tap on Confirm sends it; Cancel drops it. Tell them in one short line to check the card. A typed yes doesn't send it.";
 /** A call that became a Confirm card because the turn had read outside text. */
 export const DRAFTED =
   "Nothing was sent: this exact action waits on a Confirm card, marked as drafted after outside text, and runs only if the owner or a co-owner taps Confirm there; Cancel drops it. Tell them once in one short line that it is waiting, and don't ask for it again in words.";
@@ -287,9 +287,9 @@ export const NO_OWN_MAILBOX =
   "No mailbox of theirs is connected, so nothing can be read or sent from one here. They can connect their own in Settings › Connections › Your mailboxes; until then, write the mail as a doc under the client with draft kind mail.";
 /** A card from a person's own mailbox: theirs alone to Confirm. */
 export const ASKED_OWN =
-  "Nothing was sent. Avalon Flow posted a card with exactly this from the person's own mailbox. Only their tap on Confirm sends it; Cancel drops it. Tell them in one short line to check the card. A typed yes doesn't send it.";
+  "Nothing was sent. Kin posted a card with exactly this from the person's own mailbox. Only their tap on Confirm sends it; Cancel drops it. Tell them in one short line to check the card. A typed yes doesn't send it.";
 export const OWN_CONFIRM_ONLY =
-  "Only the person whose mailbox this is confirms what Avalon Flow sends from it, so nothing was sent.";
+  "Only the person whose mailbox this is confirms what Kin sends from it, so nothing was sent.";
 /** Why a card from a person's own mailbox closed when the mailbox went. */
 export const MAILBOX_GONE = "The mailbox it would go from was disconnected, so nothing was sent.";
 /** Why a card closed when its mailbox moved (`moveMailbox`), to someone's own or the company's. */

@@ -110,6 +110,7 @@ const AUTO_READS = 2;
 const UNCLEAR_CURRENCY = "Couldn't read: currency.";
 const PAYER_WORDS_REQUIRED = "The message must say who paid or who is to be repaid.";
 const COULD_NOT_READ = "Avalon Flow could not read this one";
+const LEGACY_UNSHOWN_PHOTO = "Kin can't read this kind of photo: add it as a JPEG or PNG.";
 const UNSHOWN_PHOTO = "Avalon Flow can't read this kind of photo: add it as a JPEG or PNG.";
 /** A clean read whose amount or date is the owner's to check: reading it again reads the same. */
 const CHECK_IT = {
@@ -890,8 +891,9 @@ const needReason = (row: Row, records: ReadonlyMap<string, RecordBrief>) => {
       return "the date is more than ten years back: check it.";
     case "It is for 0":
       return "the amount is zero: no expense.";
+    case LEGACY_UNSHOWN_PHOTO:
     case UNSHOWN_PHOTO:
-      return "Avalon Flow can't read this kind of photo: add it as a JPEG or PNG.";
+      return UNSHOWN_PHOTO;
   }
   // Recognize only the exact reader example; no word from the reader goes onto the card.
   if (row.problem !== null && /^[^:]+: two different totals[.!]?$/iu.test(row.problem))
@@ -2367,8 +2369,8 @@ export const recutForChat = Effect.fn("KinBills.recutForChat")(function* (
       const withdrawn = counted(withdraw.filter((row) => row.cut === 0).length, "piece");
       return {
         result: input.whole
-          ? `${name} goes back to be read as one bill. Avalon Flow withdrew ${withdrawn}. The card in this chat shows how it goes. Say so in one line and stop.`
-          : `${name} goes back to be cut again with those words. Avalon Flow withdrew ${withdrawn}. The card in this chat shows the new pieces. Say so in one line and stop.`,
+          ? `${name} goes back to be read as one bill. Kin withdrew ${withdrawn}. The card in this chat shows how it goes. Say so in one line and stop.`
+          : `${name} goes back to be cut again with those words. Kin withdrew ${withdrawn}. The card in this chat shows the new pieces. Say so in one line and stop.`,
       };
     }),
   );
@@ -2803,7 +2805,7 @@ const cutTarget = Effect.fn("KinBills.cutTarget")(function* (
   const bills = yield* turnBills(turn.orgId, turn.agentId, turn.wakeupId);
   if (bills.size === 0 || !(yield* billsOnly(turn)))
     return yield* cutRefusal(
-      "bill_cut answers only the bills Avalon Flow handed this turn.",
+      "bill_cut answers only the bills Kin handed this turn.",
       "not_allowed",
     );
   const file = bills.get(id);
@@ -3308,7 +3310,10 @@ const rowView = Effect.fn("KinBills.rowView")(function* (
       ? {}
       : { problem: row.problem === UNCLEAR_CURRENCY ? "The currency isn't clear." : row.problem }),
     ...(row.state === "unreadable" ? checkOf(row.problem, onlyCurrencyUnclear(row)) : {}),
-    ...(row.state === "unreadable" && row.problem === UNSHOWN_PHOTO ? { wrongKind: true } : {}),
+    ...(row.state === "unreadable" &&
+    (row.problem === UNSHOWN_PHOTO || row.problem === LEGACY_UNSHOWN_PHOTO)
+      ? { wrongKind: true }
+      : {}),
     ...(record === undefined ? {} : { expense: expenseView(record, zone) }),
     ...(twin === undefined ? {} : { duplicateOf: { key: twin.key, title: twin.title } }),
     ...(row.mailFrom === null || row.mailAt === null

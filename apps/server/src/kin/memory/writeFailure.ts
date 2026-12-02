@@ -121,6 +121,8 @@ const rejectionReasons: Readonly<Record<string, MemoryWriteFailure>> = {
   "Disallowed memory path: names are ASCII letters, digits, . _ -, and agent config or Windows device names are reserved":
     "file-name",
   "INDEX.md must be a file": "index-folder",
+  "Hidden paths are not allowed in Kin's unowned folders": "hidden",
+  "Kin's unowned folders only hold item and journal files": "file-shape",
   "Hidden paths are not allowed in Avalon Flow's unowned folders": "hidden",
   "Avalon Flow's unowned folders only hold item and journal files": "file-shape",
   "Symlink or invalid ancestor": "unsafe-location",

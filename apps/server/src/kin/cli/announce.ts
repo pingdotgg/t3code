@@ -103,7 +103,7 @@ export const announceToServer = Effect.fn("kin.cli.announce")(function* (
     ),
     Effect.catchCause(() =>
       Console.error(
-        "Saved. Kin's running server couldn't be told, so screens already open show it once they are opened again.",
+        "Saved. Avalon Flow's running server couldn't be told, so screens already open show it once they are opened again.",
       ),
     ),
   );

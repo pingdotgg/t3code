@@ -482,7 +482,7 @@ const make = Effect.gen(function* () {
                   const consume = isPermanent(cause) || giveUp;
                   const failures = (retry?.failures ?? 0) + 1;
                   yield* (consume || failures === 1 ? Effect.logWarning : Effect.logDebug)(
-                    "Avalon Flow deferral fire processing failed",
+                    "Kin deferral fire processing failed",
                     {
                       orgId,
                       fireId: fire.fireId,

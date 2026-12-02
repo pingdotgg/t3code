@@ -258,8 +258,8 @@ const make = Effect.gen(function* () {
   ) {
     if (ids.length === 0) return [];
     const names = yield* sql<{ chat: string; from: string }>`SELECT
-        COALESCE(c.title, CASE c.kind WHEN 'direct' THEN l.name ELSE 'Group' END, 'Kin') AS chat,
-        COALESCE(p.display_name, a.display_name, 'Kin') AS "from"
+        COALESCE(c.title, CASE c.kind WHEN 'direct' THEN l.name ELSE 'Group' END, 'Avalon Flow') AS chat,
+        COALESCE(p.display_name, a.display_name, 'Avalon Flow') AS "from"
       FROM kin_events e
       LEFT JOIN kin_leads l ON l.org_id = e.org_id AND l.agent_id = e.agent_id
       LEFT JOIN kin_chats c ON c.org_id = e.org_id AND c.chat_id = COALESCE(

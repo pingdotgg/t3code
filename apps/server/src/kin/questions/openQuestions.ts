@@ -295,7 +295,7 @@ export const planAsk = Effect.fn("KinQuestions.planAsk")(function* (input: {
     wanted === "none" ? null : input.labels.find((one) => one.trim().toLowerCase() === wanted);
   if (label === undefined)
     return yield* refuse(
-      `default is the label of a done or drop action Avalon Flow may run if they haven't answered (one of ${input.labels
+      `default is the label of a done or drop action Kin may run if they haven't answered (one of ${input.labels
         .map((one) => `“${one}”`)
         .join(", ")}), or "none" to wait for their answer.`,
     );
@@ -2245,7 +2245,7 @@ export const dueTurnText = Effect.fn("KinQuestions.dueTurnText")(function* (
   const clock = yield* personClock(orgId, row.personId);
   const who = yield* personName(orgId, row.personId);
   return {
-    text: `Your question to ${who}, asked ${dayWord(row.askedAt, now, clock.zone)}, got no answer by its day, and its card now says you went with your default. Do “${row.defaultLabel}” now with your tools, inside the company only: anything that would send, post or move money stays on its Confirm card. Avalon Flow tells ${who} it went with “${row.defaultLabel}”, so don't say that again. Don't ask it again.`,
+    text: `Your question to ${who}, asked ${dayWord(row.askedAt, now, clock.zone)}, got no answer by its day, and its card now says you went with your default. Do “${row.defaultLabel}” now with your tools, inside the company only: anything that would send, post or move money stays on its Confirm card. Kin tells ${who} it went with “${row.defaultLabel}”, so don't say that again. Don't ask it again.`,
     data: {
       question: row.question,
       options: row.options.map((option) => option.label),
@@ -2277,7 +2277,7 @@ export const undoneTurnText = Effect.fn("KinQuestions.undoneTurnText")(function*
     return `Your question to ${who}, “${row.question}”: ${who} undid the answer you took from their words. ${now}`;
   }
   if (row.state !== "default_taken" || row.defaultLabel === null) return undefined;
-  return `Your question to ${yield* personName(orgId, row.personId)}, “${row.question}”, got no answer, so Avalon Flow took your default “${row.defaultLabel}”. It has now been undone: what it changed is back as it was. Don't do it again or ask the same again; ask anew only if it still needs deciding.`;
+  return `Your question to ${yield* personName(orgId, row.personId)}, “${row.question}”, got no answer, so Kin took your default “${row.defaultLabel}”. It has now been undone: what it changed is back as it was. Don't do it again or ask the same again; ask anew only if it still needs deciding.`;
 });
 
 /**
@@ -2346,7 +2346,7 @@ export const lapsedTurnText = Effect.fn("KinQuestions.lapsedTurnText")(function*
   const zone = (yield* personClock(orgId, asker ?? row.personId)).zone;
   const unsigned = row.raisedAt === null;
   return {
-    text: `Your question for ${forWhom}, “${row.question}”, asked of ${who} on ${dayOf(row.askedAt, zone)}, lapsed: nobody answered${unsigned ? `, and ${who} isn't signed in to Avalon Flow, so asking again there won't reach them` : ""}. Avalon Flow told ${forWhom} in one line, so don't repeat that, and don't ask ${who} again on a card. In one or two sentences, tell ${forWhom} what you'll do without the answer, or that you'll ask someone else or take it to the owner, and then do it.`,
+    text: `Your question for ${forWhom}, “${row.question}”, asked of ${who} on ${dayOf(row.askedAt, zone)}, lapsed: nobody answered${unsigned ? `, and ${who} isn't signed in to Kin, so asking again in Kin won't reach them` : ""}. Kin told ${forWhom} in one line, so don't repeat that, and don't ask ${who} again on a card. In one or two sentences, tell ${forWhom} what you'll do without the answer, or that you'll ask someone else or take it to the owner, and then do it.`,
     data: {
       question: row.question,
       asked: who,
@@ -2436,7 +2436,7 @@ export const askedForSection = Effect.fn("KinQuestions.askedForSection")(functio
     lines.push(
       `- ${row.questionId}, to ${yield* personName(input.orgId, row.personId)}, ${dayWord(row.askedAt, input.now, zone).replace(/^on /, "")}: “${row.question}”; ${
         row.widgetId === null
-          ? "held for their quiet hours or away days: Avalon Flow posts it when they're free"
+          ? "held for their quiet hours or away days: Kin posts it when they're free"
           : "waiting on their answer in their chat with you"
       }`,
     );

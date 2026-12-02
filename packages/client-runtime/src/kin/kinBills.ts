@@ -290,6 +290,7 @@ function kinBillAmountText(amount: string | undefined, currency: string | undefi
 
 // The host's own problem when it has no more to say: the label already says it.
 const COULD_NOT_READ = "Avalon Flow could not read this one";
+const LEGACY_COULD_NOT_READ = "Kin could not read this one";
 
 const blank = (value: string | undefined) =>
   value === undefined || value.trim() === "" ? null : value.trim();
@@ -436,7 +437,9 @@ export function kinBillRowView(
       ? KIN_BILLS.currencyAssumed(currency)
       : null;
   const problem =
-    row.state !== "unreadable" || row.problem === COULD_NOT_READ
+    row.state !== "unreadable" ||
+    row.problem === COULD_NOT_READ ||
+    row.problem === LEGACY_COULD_NOT_READ
       ? null
       : kinBillNeedsDate(row) && row.problem === "Couldn't read: date"
         ? KIN_BILLS.needsDate

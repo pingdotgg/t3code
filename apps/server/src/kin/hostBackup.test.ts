@@ -308,7 +308,7 @@ it.effect(
       yield* HostBackupCheck.check();
       yield* HostBackupCheck.check();
       const body =
-        "Avalon Flow's nightly memory update has failed three nights in a row\n\nEach night Avalon Flow reads the day and writes down what is worth remembering. That has not finished for three nights, so nothing new was remembered from them. Nothing Avalon Flow already remembered was lost, and tonight it will read those days again.\n\nFor whoever looks after Avalon Flow, the last night stopped on: A memory note claims agent from kin-dream; the source was owner from rhea.";
+        "Avalon Flow's nightly memory update has failed three nights in a row\n\nEach night it reads the day and writes down what is worth remembering. That has not finished for three nights, so nothing new was remembered from them. Nothing it already remembered was lost, and tonight it will read those days again.\n\nFor whoever looks after it, the last night stopped on: A memory note claims agent from kin-dream; the source was owner from rhea.";
       assert.deepStrictEqual(yield* told, [{ body, resolvedAt: null }]);
       yield* night(14, "failed", "The dream session failed");
       yield* HostBackupCheck.check();

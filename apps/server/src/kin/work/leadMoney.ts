@@ -676,7 +676,7 @@ export const PaymentResult = Schema.Union([
 ]);
 
 const PAYMENT_PROPOSED_NEXT =
-  "Nothing is recorded yet. Avalon Flow put this payment to the owner on a card. Say in one short line that it is there to check and confirm, and that nothing is recorded until they tap Confirm; a typed yes doesn't record it. Never say it is recorded, marked paid or done.";
+  "Nothing is recorded yet. Kin put this payment to the owner on a card. Say in one short line that it is there to check and confirm, and that nothing is recorded until they tap Confirm; a typed yes doesn't record it. Never say it is recorded, marked paid or done.";
 export const paymentProposedNext = (noBankEvidence: boolean) =>
   noBankEvidence
     ? `${PAYMENT_PROPOSED_NEXT} The card tells the owner that no bank statement or alert shows this money yet.`
@@ -704,16 +704,16 @@ export const alreadyRecordedNext = (
 };
 
 export const TAKE_BACK_PROPOSED_NEXT =
-  "Nothing is taken back yet. Avalon Flow put this to the owner on a card. Say in one short line that it is there to check and confirm, and that the payment stays recorded until they tap Confirm. Never say it is taken back or done.";
+  "Nothing is taken back yet. Kin put this to the owner on a card. Say in one short line that it is there to check and confirm, and that the payment stays recorded until they tap Confirm. Never say it is taken back or done.";
 const TAKE_BACK_NO_CARD_NEXT =
-  "Nothing was taken back. Avalon Flow couldn't show the owner a card for it, so ask them to take the payment back themselves on the invoice in Money.";
+  "Nothing was taken back. Kin couldn't show the owner a card for it, so ask them to take the payment back themselves on the invoice in Money.";
 const PAYMENT_NO_CARD_NEXT =
-  "Nothing was recorded. Avalon Flow couldn't show the owner a card for this payment, so ask them to record it themselves in Money.";
+  "Nothing was recorded. Kin couldn't show the owner a card for this payment, so ask them to record it themselves in Money.";
 
 const CORRECT_PROPOSED_NEXT =
-  "Nothing is changed yet. Avalon Flow put the correction to the owner on one card. Say in one short line that it is there to check and confirm; the payment stays as it is until then.";
+  "Nothing is changed yet. Kin put the correction to the owner on one card. Say in one short line that it is there to check and confirm; the payment stays as it is until then.";
 const CORRECT_NO_CARD_NEXT =
-  "Nothing was changed. Avalon Flow couldn't show the owner a correction card, so ask them to correct the payment themselves in Money.";
+  "Nothing was changed. Kin couldn't show the owner a correction card, so ask them to correct the payment themselves in Money.";
 
 /**
  * A recorded payment taken back or corrected, validated and read as its card would show it: the

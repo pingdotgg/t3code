@@ -1660,7 +1660,7 @@ it.effect(
                   Effect.sync(() =>
                     assert.strictEqual(
                       asked.note,
-                      `Posted in Dev Malhotra's chat with you, waiting on them.${n === "held" ? " It didn't ring, as they are away." : ""} Their answer wakes you in their chat with you; Avalon Flow tells this chat when it is approved or made.`,
+                      `Posted in Dev Malhotra's chat with you, waiting on them.${n === "held" ? " It didn't ring, as they are away." : ""} Their answer wakes you in their chat with you; Kin tells this chat when it is approved or made.`,
                     ),
                   ),
                 ),
@@ -1796,7 +1796,7 @@ it.effect("who may be asked for someone else, and what refuses it", () =>
         state: "posted",
         retry: false,
         signedIn: false,
-        note: "Dev Malhotra hasn't signed in to Avalon Flow yet: it waits in their chat with you, and if they haven't signed in by its day, it lapses and this chat is told. Their answer wakes you in their chat with you; Avalon Flow tells this chat when it is approved or made.",
+        note: "Dev Malhotra hasn't signed in to Kin yet: it waits in their chat with you, and if they haven't signed in by its day, it lapses and this chat is told. Their answer wakes you in their chat with you; Kin tells this chat when it is approved or made.",
       });
       const devChat = yield* chiefChat("dev");
       const stored = yield* cardOf(toDev.questionId);
@@ -2380,7 +2380,7 @@ it.effect("the owner's Approve writes a sent-up proposal, or queues a turn to ma
             { label: "Changes first", kind: "yes" },
           ],
         }),
-        "Avalon Flow writes this card's buttons, Approve and Changes first: leave out options when you send a draft up.",
+        "Kin writes this card's buttons, Approve and Changes first: leave out options when you send a draft up.",
       );
       yield* refused(fromZoya({ detail: " " }), "Put the draft itself in detail.");
       // Her mail or post is filed as her own card, whose Send to is hers to press.
@@ -2431,7 +2431,7 @@ it.effect("the owner's Approve writes a sent-up proposal, or queues a turn to ma
       // Kin showed her the draft, so the agent only says where it is.
       assert.strictEqual(
         zoya.note,
-        "Posted in Rhea Rao's chat with you, waiting on them. Their answer wakes you in their chat with you; Avalon Flow tells this chat when it is approved or made. Avalon Flow showed Zoya Sheikh the draft here; say in one line it is with Rhea Rao.",
+        "Posted in Rhea Rao's chat with you, waiting on them. Their answer wakes you in their chat with you; Kin tells this chat when it is approved or made. Kin showed Zoya Sheikh the draft here; say in one line it is with Rhea Rao.",
       );
       // Her own turn runs for no approval: the resolver says so, and nothing is shown as one.
       const zoyaWake = { orgId: org, agentId: chief, wakeupId: zoya.turn };
@@ -4832,7 +4832,7 @@ it.effect("after the owner's Changes first, her redraft comes back to her to app
       }).pipe(Effect.provideService(KinIdentity, identity));
       assert.include(
         after.note,
-        "This is Zoya Sheikh's mail back from Rhea Rao's Changes first, but Avalon Flow couldn't put it to Rhea Rao again: Zoya Sheikh is no longer here. Nothing was asked.",
+        "This is Zoya Sheikh's mail back from Rhea Rao's Changes first, but Kin couldn't put it to Rhea Rao again: Zoya Sheikh is no longer here. Nothing was asked.",
       );
       assert.lengthOf(yield* drafts, roundsLeft);
       assert.deepStrictEqual(yield* herMessages, leftWith);
@@ -5310,7 +5310,7 @@ it.effect("a question asked for someone away is in their chat at once, then is r
       assert.strictEqual(asked.state, "posted");
       assert.strictEqual(
         asked.note,
-        "Dev Malhotra hasn't signed in to Avalon Flow yet: it waits in their chat with you, and if they haven't signed in by its day, it lapses and this chat is told. Their answer wakes you in their chat with you; Avalon Flow tells this chat when it is approved or made.",
+        "Dev Malhotra hasn't signed in to Kin yet: it waits in their chat with you, and if they haven't signed in by its day, it lapses and this chat is told. Their answer wakes you in their chat with you; Kin tells this chat when it is approved or made.",
       );
       // Away, his card is in his chat now. Its day counts from when it was asked, as any
       // question's does.
@@ -5501,7 +5501,7 @@ it.effect("a question asked for someone that nobody answers lapses, and its chat
       );
       assert.match(
         (yield* Questions.lapsedTurnText(KinOrgId.make(orgId), toArjun.questionId))!.text,
-        /Arjun Nair isn't signed in to Avalon Flow, so asking again there won't reach them/,
+        /Arjun Nair isn't signed in to Kin, so asking again in Kin won't reach them/,
       );
       // Lapsed, it no longer counts among what waits on Zoya: she may be asked anew.
       assert.lengthOf(yield* Questions.openFor(KinOrgId.make(orgId), KinPersonId.make("zoya")), 0);

@@ -49,7 +49,7 @@ it.prop(
 );
 
 it.prop(
-  "an amount Avalon Flow writes reads back as the same amount in the same currency",
+  "an amount Kin writes reads back as the same amount in the same currency",
   [money, currency],
   ([amount, fallback]) => {
     const read = parseAmount(formatMoney(amount), fallback);

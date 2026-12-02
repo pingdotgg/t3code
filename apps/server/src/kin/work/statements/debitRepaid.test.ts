@@ -498,7 +498,7 @@ it.layer(layer)((it) => {
       });
       assert.strictEqual(
         yield* kin.draw("BNK-9"),
-        "BNK-9 may be the repayment already marked by hand for Zoya Rao on 2026-11-22, so Avalon Flow offers no card for it. Nothing was asked; tell the owner what you see instead.",
+        "BNK-9 may be the repayment already marked by hand for Zoya Rao on 2026-11-22, so Kin offers no card for it. Nothing was asked; tell the owner what you see instead.",
       );
       // One of the day's two marks set back to owed: the other still explains its own debit.
       yield* mark("EXP-5", "owed", null);
@@ -1037,7 +1037,7 @@ it.layer(layer)((it) => {
         assert.deepStrictEqual(yield* hand.told(at), []);
         assert.strictEqual(
           yield* hand.draw("BNK-12"),
-          "BNK-12 may be the repayment already marked by hand for Zoya Rao on 2026-11-20, so Avalon Flow offers no card for it. Nothing was asked; tell the owner what you see instead.",
+          "BNK-12 may be the repayment already marked by hand for Zoya Rao on 2026-11-20, so Kin offers no card for it. Nothing was asked; tell the owner what you see instead.",
         );
 
         yield* records.update(org, owner, "BNK-9", { state: "open", category: null });
@@ -1112,7 +1112,7 @@ it.layer(layer)((it) => {
       assert.deepStrictEqual(yield* kin.told(), ["repaid_seen:BNK-11"]);
       assert.strictEqual(
         yield* kin.draw("BNK-10"),
-        "BNK-10 may be the repayment already marked by hand for Zoya Rao on 2026-11-20, so Avalon Flow offers no card for it. Nothing was asked; tell the owner what you see instead.",
+        "BNK-10 may be the repayment already marked by hand for Zoya Rao on 2026-11-20, so Kin offers no card for it. Nothing was asked; tell the owner what you see instead.",
       );
       assert.strictEqual(yield* kin.draw("BNK-11"), "EXP-8");
     }),
@@ -1131,7 +1131,7 @@ it.layer(layer)((it) => {
       assert.deepStrictEqual(yield* kin.told(at), []);
       assert.strictEqual(
         yield* kin.draw("BNK-12"),
-        "BNK-12 may be the repayment already marked by hand for Zoya Rao on 2026-11-20, so Avalon Flow offers no card for it. Nothing was asked; tell the owner what you see instead.",
+        "BNK-12 may be the repayment already marked by hand for Zoya Rao on 2026-11-20, so Kin offers no card for it. Nothing was asked; tell the owner what you see instead.",
       );
     }),
   );
@@ -1154,7 +1154,7 @@ it.layer(layer)((it) => {
       assert.deepStrictEqual(yield* kin.told(at), []);
       assert.strictEqual(
         yield* kin.draw("BNK-14"),
-        "BNK-14 may be the repayment already marked by hand for Zoya Rao on 2026-11-27, so Avalon Flow offers no card for it. Nothing was asked; tell the owner what you see instead.",
+        "BNK-14 may be the repayment already marked by hand for Zoya Rao on 2026-11-27, so Kin offers no card for it. Nothing was asked; tell the owner what you see instead.",
       );
     }),
   );
@@ -1176,7 +1176,7 @@ it.layer(layer)((it) => {
       assert.deepStrictEqual(yield* kin.told(), []);
       assert.strictEqual(
         yield* kin.draw("BNK-9"),
-        "BNK-9 may be the repayment already marked by hand for Zoya Rao on 2026-11-22, so Avalon Flow offers no card for it. Nothing was asked; tell the owner what you see instead.",
+        "BNK-9 may be the repayment already marked by hand for Zoya Rao on 2026-11-22, so Kin offers no card for it. Nothing was asked; tell the owner what you see instead.",
       );
     }),
   );
@@ -1193,7 +1193,7 @@ it.layer(layer)((it) => {
       assert.deepStrictEqual(yield* kin.told(), ["repaid_seen:BNK-5:short"]);
       assert.strictEqual(
         yield* kin.draw("BNK-3"),
-        "BNK-3 names Zoya Rao but doesn't add up exactly to their oldest owed expenses, so Avalon Flow marks nothing and offers no card for it. Nothing was asked; tell the owner what you see instead.",
+        "BNK-3 names Zoya Rao but doesn't add up exactly to their oldest owed expenses, so Kin marks nothing and offers no card for it. Nothing was asked; tell the owner what you see instead.",
       );
     }),
   );
@@ -1207,7 +1207,7 @@ it.layer(layer)((it) => {
       assert.deepStrictEqual(yield* kin.told(), []);
       assert.strictEqual(
         yield* kin.draw("BNK-6"),
-        "BNK-6 is dated after today, so Avalon Flow offers no card for it.",
+        "BNK-6 is dated after today, so Kin offers no card for it.",
       );
     }),
   );

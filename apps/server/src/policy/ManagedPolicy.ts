@@ -234,7 +234,7 @@ const make = Effect.gen(function* () {
   );
   if (policy.summary !== undefined) {
     yield* Effect.logInfo("Managed policy applies.", {
-      path: policy.hasInstalledPolicy ? policy.path : kinPolicySource,
+      path: policy.hasInstalledPolicy ? policy.path : "Kin's built-in policy",
       organization: policy.summary.organization,
       lockedSettings: policy.summary.lockedSettings,
     });

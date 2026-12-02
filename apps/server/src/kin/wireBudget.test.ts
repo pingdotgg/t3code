@@ -741,7 +741,7 @@ const connections = Layer.mock(KinConnections)({
     } satisfies KinMyMailbox),
 });
 
-withLayer(Layer.merge(layer, connections))("Avalon Flow wire budget", (it) => {
+withLayer(Layer.merge(layer, connections))("Kin wire budget", (it) => {
   it.effect("hot reads and one change's stream fit kinWireBudget.json", () =>
     Effect.gen(function* () {
       yield* seed(BASE_SIZE);
@@ -986,7 +986,7 @@ const chatBudget = Effect.fn("KinWireBudget.chat")(function* () {
   return measured;
 });
 
-withLayer(chatLayer)("Avalon Flow chat wire budget", (it) => {
+withLayer(chatLayer)("Kin chat wire budget", (it) => {
   it.effect(
     "the team room's list, history, pins, backlog, card and reaction fit kinWireBudget.json",
     () =>

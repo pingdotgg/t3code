@@ -228,7 +228,7 @@ export interface CountryAsk {
 export const countryFirstMessage = (owner: string, ask: CountryAsk = {}) =>
   `Nothing was ${ask.saved === true ? "saved" : "created"}: ${NOT_CHOSEN}, ${
     ask.forTeammate === true
-      ? "and Avalon Flow records no money until an owner chooses it in Settings, Company details."
+      ? "and Kin records no money until an owner chooses it in Settings, Company details."
       : `so Kin can't tell its currency or tax. ${
           ask.answeringChooser === true
             ? "The person you're answering chooses it themselves, in Settings, Company details: tell them so in your reply, naming no currency for the amount. Kin wakes you here once it is chosen, so they needn't tell you. No question or tool of yours can set it."
@@ -423,7 +423,7 @@ export const rememberRefused = Effect.fn("KinCompanyProfile.rememberRefused")(fu
 
 /** The wake's own line: the country now chosen, and that what was refused can be recorded. */
 export const countryChosenLine = (country: string, currency: string) =>
-  `This company's country is chosen now: ${country}, so Avalon Flow keeps its books in ${currency}. What Avalon Flow refused you before for want of it can be recorded now.`;
+  `This company's country is chosen now: ${country}, so Kin keeps its books in ${currency}. What Kin refused you before for want of it can be recorded now.`;
 
 /**
  * Whether a document may print a client's tax number: never for a company that said it is not

@@ -134,7 +134,7 @@ export const detailRoom = (options: ReadonlyArray<KinChoiceOption>) => {
 };
 /** Why `kin_ask` made no card: its detail would have to be cut. */
 export const detailTooLong = (length: number, room: number) =>
-  `detail is ${length.toLocaleString("en-US")} characters, and with the lines Avalon Flow adds for options with an action this card holds ${room.toLocaleString("en-US")} of it: shorten detail and ask again.`;
+  `detail is ${length.toLocaleString("en-US")} characters, and with the lines Kin adds for options with an action this card holds ${room.toLocaleString("en-US")} of it: shorten detail and ask again.`;
 /**
  * An option that runs an action shows the server's button and line and has no yes/no kind, so no
  * reaction can pick it. The lines are in `detail` too, for clients that don't read `action`.

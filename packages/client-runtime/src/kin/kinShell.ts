@@ -89,11 +89,11 @@ const NO_SINGULAR: Readonly<Record<string, string>> = {
     "A receipt is the note you give for money received. None yet.",
   "This client has no open invoice to set it against.": "No open invoice to set it against.",
   "Taken off its client.": "Taken out of Clients.",
-  "Kin doesn't message your client. Forward the link yourself.":
+  "Avalon Flow doesn't message your client. Forward the link yourself.":
     "Avalon Flow doesn't message them. Forward the link yourself.",
-  "Your company's accounts and each client's, through one posting service. Social drafts the week; nothing goes out until you confirm.":
-    "Your company's accounts and those of your clients, through one posting service. Social drafts the week; nothing goes out until you confirm.",
-  "Add the client in Kin first; each client's accounts connect on their own.":
+  "Your company's accounts and each client's, through one posting service. Your agents draft the week's posts; nothing goes out until you confirm.":
+    "Your company's accounts and those of your clients, through one posting service. Your agents draft the week's posts; nothing goes out until you confirm.",
+  "Add the client in Avalon Flow first; each client's accounts connect on their own.":
     "Add them in Clients first; each one's accounts connect on their own.",
   "Make a preview to send the client": "Make a preview to send them",
   "Add the tag to contacts on their client's page to put them on it.":
@@ -552,7 +552,7 @@ export const KIN_SECTIONS_PAGE = {
   title: "Sections",
   intro:
     "The parts of Avalon Flow your company uses. Turning one off hides it for everyone; nothing is deleted. Chats, Tasks and Docs are always on.",
-  olderHost: "This computer's Avalon Flow is too old to change sections. Update it to choose them.",
+  olderHost: "This computer's Avalon Flow is too old for sections. Update it to choose them.",
   onlyOwner: {
     title: "Sections aren't open to you",
     detail: "The owner or a co-owner chooses the sections this company uses.",

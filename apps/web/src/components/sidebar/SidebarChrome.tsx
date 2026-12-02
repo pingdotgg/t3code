@@ -201,6 +201,7 @@ function SidebarBrandMark({
   onBackdrop: boolean;
   product?: string;
 }) {
+  // Branding makes the default product the own name too, so the home link takes this branch.
   const ownName = product === "Avalon Flow";
   return (
     <span className="inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight">

@@ -32,7 +32,7 @@ const cases = [
   ],
   ["its child session", "dpop-access-token", "reusable-dev-token", rhea, "live", false],
   [
-    "device paired before Avalon Flow recorded how",
+    "device paired before Kin recorded how",
     "browser-session-cookie",
     "migration",
     rhea,

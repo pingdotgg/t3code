@@ -460,8 +460,8 @@ export const reviewCard = (
         : review.source === "agent"
           ? [
               statement.check.status === "adds_up"
-                ? "Avalon Flow's lead read these rows from the statement's pages, and it found each one in the PDF's own text."
-                : "Avalon Flow's lead read these rows from the statement's pages; it couldn't tie them all to the PDF's text.",
+                ? "Avalon Flow's lead read these rows from the statement's pages, and Avalon Flow found each one in the PDF's own text."
+                : "Avalon Flow's lead read these rows from the statement's pages; Avalon Flow couldn't tie them all to the PDF's text.",
             ]
           : []),
     ].map((line) => clamp(line, 300)),

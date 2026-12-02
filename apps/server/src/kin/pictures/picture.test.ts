@@ -435,7 +435,7 @@ describe("kin_picture", () => {
       }
       assert.strictEqual(
         PICTURE_SENTENCES.cannotDraw,
-        "Avalon Flow can't draw pictures on this server right now, so nothing was made.",
+        "Kin can't draw pictures on this server right now, so nothing was made.",
       );
       assert.deepStrictEqual(placed, []);
       assert.deepStrictEqual(yield* pictureFiles, before);

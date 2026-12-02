@@ -106,7 +106,7 @@ export const readNowState = Effect.fn("KinNowState.read")(function* (input: {
     for (const [index, { link, name }] of github.entries()) {
       const state = states[index]?.[0];
       if (state === undefined) {
-        lines.push(`${link}: Avalon Flow couldn't check it now`);
+        lines.push(`${link}: Kin couldn't check it now`);
         continue;
       }
       const author = state.author === undefined ? "" : ` by ${state.author}`;

@@ -50,7 +50,7 @@ export const settledLine = (settled: Settled) => {
   if (settled._tag === "reading")
     return settled.scanned
       ? `It is a scan of ${settled.pages} page${settled.pages === 1 ? "" : "s"} with no text: read its rows from the page images with statement_read.`
-      : `Avalon Flow's own table reading didn't prove out, so its ${settled.pages} page${settled.pages === 1 ? "" : "s"} wait for you to read with statement_read.`;
+      : `Kin's own table reading didn't prove out, so its ${settled.pages} page${settled.pages === 1 ? "" : "s"} wait for you to read with statement_read.`;
   const { statement } = settled.review;
   const groups = [...settled.review.matches.values()];
   const count = (group: string) => groups.filter((one) => one.group === group).length;

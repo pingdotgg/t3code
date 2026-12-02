@@ -844,7 +844,7 @@ describe("Fix bills by talking", () => {
           assert.deepStrictEqual(yield* review, settled);
           return;
         }
-        assert.include((yield* recut).result, "read as one bill. Avalon Flow withdrew 2 pieces.");
+        assert.include((yield* recut).result, "read as one bill. Kin withdrew 2 pieces.");
         const pending = (yield* review).bills;
         assert.lengthOf(pending, 1);
         assert.include(pending[0], { sha256: initial.bills[0]!, state: "reading" });
@@ -1094,7 +1094,7 @@ describe("Fix bills by talking", () => {
         });
         assert.strictEqual(
           answer.result,
-          "Photo 1 goes back to be cut again with those words. Avalon Flow withdrew 1 piece. The card in this chat shows the new pieces. Say so in one line and stop.",
+          "Photo 1 goes back to be cut again with those words. Kin withdrew 1 piece. The card in this chat shows the new pieces. Say so in one line and stop.",
         );
         yield* endTurn(fixing);
         const cutting = yield* claimTurn(4);
@@ -1213,10 +1213,7 @@ describe("Fix bills by talking", () => {
           photo: named ? 1 : "1",
           words,
         });
-        assert.include(
-          answer.result,
-          named ? "Avalon Flow withdrew 3 pieces." : "Avalon Flow withdrew 2 pieces.",
-        );
+        assert.include(answer.result, named ? "Kin withdrew 3 pieces." : "Kin withdrew 2 pieces.");
         const sql = yield* SqlClient.SqlClient;
         const saved =
           yield* sql`SELECT 1 FROM kin_bill_reads WHERE sha256 = ${dismissed} AND dismissed_at IS NOT NULL`;
@@ -1320,7 +1317,7 @@ describe("Fix bills by talking", () => {
         }),
         {
           result:
-            "Photo 1 goes back to be cut again with those words. Avalon Flow withdrew 0 pieces. The card in this chat shows the new pieces. Say so in one line and stop.",
+            "Photo 1 goes back to be cut again with those words. Kin withdrew 0 pieces. The card in this chat shows the new pieces. Say so in one line and stop.",
         },
       );
       yield* endTurn(wakeupId);
@@ -1530,7 +1527,7 @@ describe("bills in bulk", () => {
       assert.strictEqual(event._tag, "bills.read");
       if (event._tag !== "bills.read") return;
       const turn = (yield* billTurn(orgId, event))!;
-      assert.include(turn.text, " A .txt file is a mail's text as Avalon Flow saved it. ");
+      assert.include(turn.text, " A .txt file is a mail's text as Kin saved it. ");
       assert.notInclude(turn.text, "\nReceipt");
       assert.deepStrictEqual(
         turn.attachments.map((file) => file.name),
@@ -3093,7 +3090,7 @@ describe("bills in bulk", () => {
           added: 2,
           alreadyAdded: 0,
           notBills: 1,
-          next: "Avalon Flow reads them in the background; its card in the chat shows how it goes. Say so in one line and stop.",
+          next: "Kin reads them in the background; its card in the chat shows how it goes. Say so in one line and stop.",
         });
         // The files stay on Rhea's own message, where the owner level opens them (`KinChatService`).
         assert.deepStrictEqual(
@@ -3188,6 +3185,12 @@ describe("bills in bulk", () => {
       assert.isUndefined(heic!.readClean);
       // Reading it again would read the same: the row offers no Read again.
       assert.isTrue(heic!.wrongKind);
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE kin_bill_reads
+        SET problem = 'Kin can''t read this kind of photo: add it as a JPEG or PNG.'
+        WHERE state = 'unreadable' AND batch_id = ${added.batchId}`;
+      const [legacy] = (yield* Bills.list(as(rhea), { orgId, batchId: added.batchId })).bills;
+      assert.isTrue(legacy!.wrongKind);
       const { events } = yield* claimTurn(1);
       const event = events[0]!;
       if (event._tag !== "bills.read") return assert.fail("no bills turn");
@@ -3261,7 +3264,7 @@ describe("bills in bulk", () => {
       assert.isTrue(yield* toolAdmitted(hers, "payment_record", {}));
       assert.include(yield* Bills.cut(hers, { bill: "B1", boxes: threeBoxes }).pipe(Effect.flip), {
         reason: "not_allowed",
-        message: "bill_cut answers only the bills Avalon Flow handed this turn. Nothing was cut.",
+        message: "bill_cut answers only the bills Kin handed this turn. Nothing was cut.",
       });
       yield* endTurn(asked.wakeupId);
       // The bills turn: a bill's text can reach nothing but its own answer.

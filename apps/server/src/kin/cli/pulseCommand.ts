@@ -25,7 +25,7 @@ export const pulseCommand = Command.make("pulse", {
   ...authLocationFlags,
   org: Flag.String("org").pipe(
     Flag.withSchema(KinOrgId),
-    Flag.withDescription("The Kin organisation to read."),
+    Flag.withDescription("The Avalon Flow organisation to read."),
     Flag.withDefault(KinOrgId.make("kin-default")),
   ),
   at: Flag.String("at").pipe(
@@ -38,7 +38,7 @@ export const pulseCommand = Command.make("pulse", {
   ),
 }).pipe(
   Command.withDescription(
-    "Print what needs attention as Kin computes it, as of now or --at. Reads the database read-only and wakes nobody: for test runs.",
+    "Print what needs attention as Avalon Flow computes it, as of now or --at. Reads the database read-only and wakes nobody: for test runs.",
   ),
   Command.withHandler(
     Effect.fn("kin.pulse")(
@@ -46,7 +46,7 @@ export const pulseCommand = Command.make("pulse", {
         const kin = yield* KinEnabled.KinEnabled.pipe(Effect.provide(KinEnabled.layer));
         if (!kin.enabled)
           return yield* fail(
-            "Kin is off on this host. Run with KIN_ENABLED=true, as the Kin server does.",
+            "Avalon Flow is off on this host. Run with KIN_ENABLED=true, as the server does.",
           );
         const at = Option.isNone(flags.at)
           ? yield* Clock.currentTimeMillis
