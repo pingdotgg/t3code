@@ -551,53 +551,61 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
     }),
   );
 
-  it.effect("removes the temporary base ref when shutdown interrupts the fetch", () =>
-    Effect.gen(function* () {
-      const repositories = yield* makeRepositories;
-      const driver = yield* GitVcsDriver.GitVcsDriver;
-      const fetched = yield* Deferred.make<void>();
-      const stored = yield* Deferred.make<void>();
+  it.effect.each(["fetch", "addWorktree"] as const)(
+    "cleans up the temporary Git state when shutdown interrupts %s",
+    (operation) =>
+      Effect.gen(function* () {
+        const repositories = yield* makeRepositories;
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const written = yield* Deferred.make<void>();
+        const stored = yield* Deferred.make<void>();
 
-      yield* Effect.gen(function* () {
-        const context = yield* Layer.build(
-          makeLayer({
-            ...repositories,
-            stored,
-            generate: () => Effect.die("The base fetch has not returned yet."),
-          }).pipe(
-            Layer.provide(
-              Layer.succeed(GitVcsDriver.GitVcsDriver, {
-                ...driver,
-                execute: (call) => {
-                  const execute = driver.execute(call);
-                  if (call.operation !== "PullRequestReviewGuideService.fetch") return execute;
-                  // Git has written the ref while the server is still awaiting the fetch.
-                  return execute.pipe(
-                    Effect.andThen(Deferred.succeed(fetched, undefined)),
-                    Effect.andThen(Effect.never),
-                  );
-                },
-              }),
+        yield* Effect.gen(function* () {
+          const context = yield* Layer.build(
+            makeLayer({
+              ...repositories,
+              stored,
+              generate: () => Effect.die("The checkout is still starting."),
+            }).pipe(
+              Layer.provide(
+                Layer.succeed(GitVcsDriver.GitVcsDriver, {
+                  ...driver,
+                  execute: (call) => {
+                    const execute = driver.execute(call);
+                    if (call.operation !== `PullRequestReviewGuideService.${operation}`)
+                      return execute;
+                    // Git has written its state while the server is still awaiting the command.
+                    return execute.pipe(
+                      Effect.andThen(Deferred.succeed(written, undefined)),
+                      Effect.andThen(Effect.never),
+                    );
+                  },
+                }),
+              ),
             ),
-          ),
-        );
-        const service = Context.get(
-          context,
-          PullRequestReviewGuideService.PullRequestReviewGuideService,
-        );
-        yield* service.generate(reference);
-        yield* Deferred.await(fetched);
-      }).pipe(Effect.scoped);
+          );
+          const service = Context.get(
+            context,
+            PullRequestReviewGuideService.PullRequestReviewGuideService,
+          );
+          yield* service.generate(reference);
+          yield* Deferred.await(written);
+        }).pipe(Effect.scoped);
 
-      assert.strictEqual(
-        yield* git(repositories.workspace, [
-          "for-each-ref",
-          "refs/t3/review-guide/",
-          "--format=%(refname)",
-        ]),
-        "",
-      );
-    }),
+        assert.strictEqual(
+          yield* git(repositories.workspace, [
+            "for-each-ref",
+            "refs/t3/review-guide/",
+            "--format=%(refname)",
+          ]),
+          "",
+        );
+        const worktrees = yield* git(repositories.workspace, ["worktree", "list", "--porcelain"]);
+        assert.strictEqual(
+          worktrees.split("\n").filter((line) => line.startsWith("worktree ")).length,
+          1,
+        );
+      }),
   );
 
   it.effect("refuses generation when the verified remote disappeared despite a usable origin", () =>
