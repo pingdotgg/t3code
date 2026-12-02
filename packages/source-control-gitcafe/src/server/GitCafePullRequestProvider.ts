@@ -500,6 +500,11 @@ export const make = Effect.gen(function* () {
     const path = yield* pullPath(operation, input);
     const pull = yield* readPull(operation, input);
     const listed = yield* readPages(operation, input, `${path}/${list.name}`, Listed);
+    if (listed.next !== null)
+      return yield* failure(
+        operation,
+        `GitCafe returned too many ${list.name} to rewrite the whole list safely.`,
+      );
     const current = listed.items.map((item) => item.id);
     const next = on
       ? [...new Set([...current, ...ids])]

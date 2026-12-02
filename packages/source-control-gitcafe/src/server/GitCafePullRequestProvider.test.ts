@@ -1224,6 +1224,34 @@ describe("GitCafePullRequestProvider", () => {
     }).pipe(Effect.provide(server.layer));
   });
 
+  it.effect("refuses to rewrite a reviewer list that exceeds the page limit", () => {
+    const server = fakeGitCafe({
+      "GET /repos/owner/repo/pulls/7": pull,
+      "GET /repos/owner/repo/pulls/7/reviewers": (request: SentRequest) => {
+        const page =
+          request.query.get("after") === null
+            ? 0
+            : Number(request.query.get("after")!.slice("cursor-".length));
+        return {
+          items: Array.from({ length: 100 }, (_, index) => ({ id: `act_${page}_${index}` })),
+          next: `cursor-${page + 1}`,
+        };
+      },
+      "PUT /repos/owner/repo/pulls/7/reviewers": { version: 5, items: [] },
+    });
+    return Effect.gen(function* () {
+      const provider = yield* GitCafePullRequestProvider.make;
+      const result = yield* provider
+        .setReviewerRequest({
+          ...target,
+          reviewers: [{ id: "act_new", kind: "user" }],
+          requested: true,
+        })
+        .pipe(Effect.result);
+      assert.strictEqual(result._tag, "Failure");
+      assert.deepStrictEqual(server.writes(), []);
+    }).pipe(Effect.provide(server.layer));
+  });
   it.effect("names the missing scopes when the token may not request reviewers", () => {
     const server = fakeGitCafe({
       "GET /repos/owner/repo/pulls/7": pull,
