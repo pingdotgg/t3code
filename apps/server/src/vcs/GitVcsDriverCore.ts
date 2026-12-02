@@ -6699,17 +6699,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     options?: Pick<GitVcsDriver.CreateWorktreeOptions, "progress" | "submodules">,
   ) {
     const progress = options?.progress;
+    // Ask HEAD, because sparse patterns can leave .gitmodules out of the working tree. ls-tree
+    // lists nothing for a missing file and fails only when it cannot read HEAD.
+    const hasGitmodules = (repositoryPath: string) =>
+      runGitStdout("GitVcsDriver.createWorktree.findSubmodules", repositoryPath, [
+        "ls-tree",
+        "-z",
+        "HEAD",
+        "--",
+        ".gitmodules",
+      ]).pipe(Effect.map((entry) => entry.length > 0));
     // worktree add leaves submodules empty, potentially omitting project skills, tools or source.
-    // Ask HEAD, because sparse patterns can leave .gitmodules out of the working tree.
-    const probe = yield* executeGit(
-      "GitVcsDriver.createWorktree.findSubmodules",
-      worktreePath,
-      ["cat-file", "-e", "HEAD:.gitmodules"],
-      { allowNonZeroExit: true },
-    ).pipe(Effect.option);
+    const probe = yield* hasGitmodules(worktreePath).pipe(Effect.option);
     // A probe that could not run says nothing about the submodules; report them incomplete.
     if (probe._tag === "None") return false;
-    const hasSubmodules = probe.value.exitCode === 0;
+    const hasSubmodules = probe.value;
     const submoduleMode = !hasSubmodules
       ? { value: "none" as const, source: "environment" as const }
       : resolveProjectFileBackedSetting(
@@ -6759,8 +6763,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ...(onSubmoduleLine ? ["--progress"] : []),
             // A clone left by a failed update already has HEAD at the gitlink, so Git would skip it.
             // Literal, so `lib[1]` cannot also match a populated `lib1` and discard its edits.
+            // --checkout, since a configured merge or rebase would not fill an existing clone.
             ...(paths.length > 0
-              ? ["--force", "--", ...paths.map((path) => `:(literal)${path}`)]
+              ? ["--force", "--checkout", "--", ...paths.map((path) => `:(literal)${path}`)]
               : []),
           ],
           {
@@ -6786,17 +6791,27 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ) => Effect.Effect<void, GitCommandError> = Effect.fn(
         "GitVcsDriver.createWorktree.checkOutUncheckedSubmodules",
       )(function* (repositoryPath) {
+        // Probes fail rather than read as "nothing to do", so recovery keeps its retry.
+        if (!(yield* hasGitmodules(repositoryPath))) return;
+        const listed = yield* executeGit(
+          "GitVcsDriver.createWorktree.listSubmodules",
+          repositoryPath,
+          // HEAD, not the working tree: sparse patterns can leave .gitmodules out.
+          ["config", "-z", "--blob", "HEAD:.gitmodules", "--get-regexp", "^submodule\\..*\\.path$"],
+          { allowNonZeroExit: true },
+        );
+        // Exit 1 means no submodule declares a path.
+        if (listed.exitCode !== 0 && listed.exitCode !== 1) {
+          return yield* new GitCommandError({
+            operation: "GitVcsDriver.createWorktree.listSubmodules",
+            command: "git config --blob HEAD:.gitmodules",
+            cwd: repositoryPath,
+            detail: listed.stderr.trim() || `git config exited with ${listed.exitCode}`,
+          });
+        }
         // Records are "submodule.<name>.path\n<path>".
         const declaredPaths = splitNullSeparatedPaths(
-          yield* runGitStdout("GitVcsDriver.createWorktree.listSubmodules", repositoryPath, [
-            "config",
-            "-z",
-            // HEAD, not the working tree: sparse patterns can leave .gitmodules out.
-            "--blob",
-            "HEAD:.gitmodules",
-            "--get-regexp",
-            "^submodule\\..*\\.path$",
-          ]).pipe(Effect.orElseSucceed(() => "")),
+          listed.exitCode === 0 ? listed.stdout : "",
           false,
         ).flatMap((record) => {
           const newline = record.indexOf("\n");
@@ -6824,7 +6839,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   "HEAD",
                   "--",
                   ...declaredPaths,
-                ]).pipe(Effect.orElseSucceed(() => "")),
+                ]),
                 false,
               ).flatMap((entry) => {
                 // Entries are "<mode> <type> <object>\t<path>".
@@ -6839,6 +6854,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const states = yield* Effect.forEach(submodulePaths, (submodulePath) => {
           const submoduleDir = path.join(repositoryPath, submodulePath);
           return fileSystem.exists(path.join(submoduleDir, ".git")).pipe(
+            Effect.orElseSucceed(() => false),
             Effect.flatMap((cloned) =>
               cloned
                 ? runGitStdout("GitVcsDriver.createWorktree.findSubmoduleIndex", submoduleDir, [
@@ -6847,13 +6863,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                     "index",
                   ]).pipe(
                     Effect.flatMap((index) =>
-                      fileSystem.exists(path.resolve(submoduleDir, index.trim())),
+                      fileSystem
+                        .exists(path.resolve(submoduleDir, index.trim()))
+                        .pipe(Effect.orElseSucceed(() => false)),
                     ),
                     Effect.map((hasIndex) => (hasIndex ? "checkedOut" : "unchecked")),
                   )
                 : Effect.succeed("absent" as const),
             ),
-            Effect.orElseSucceed(() => "absent" as const),
             Effect.map((state) => ({ submodulePath, submoduleDir, state })),
           );
         });
