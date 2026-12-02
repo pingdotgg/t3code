@@ -4,6 +4,6 @@ export const OPTIONAL_NAVIGATION_ENTRIES = ["pullRequests", "issues", "usage"] a
 
 export const NAVIGATION_ENTRY_LABELS = {
   pullRequests: msg("Pull requests"),
-  issues: msg("Issues", { $context: "sidebar link to the list of issues" }),
+  issues: msg({ context: "sidebar link to the list of issues" })`Issues`,
   usage: msg("Usage"),
 };

@@ -1,7 +1,7 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import {
-  continueIssuePage,
+  applyIssueContinuations,
   groupIssues,
   holdIssuePages,
   issueFilterScopes,
@@ -20,9 +20,9 @@ import type {
   IssueListSort,
   IssueListState,
 } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
-import { msg, useGT, useMessages } from "gt-react-native";
-import { use, useEffect, useRef, useState, type ReactNode } from "react";
+import { AsyncResult, Atom } from "effect/reactivity";
+import { msg, useGT, useMessages, type Msg } from "gt-react-native";
+import { use, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Keyboard, Platform, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -42,14 +42,17 @@ import { NativePrimaryColumnContext } from "../../native/v5-workspace-context";
 import { useProjects } from "../../state/entities";
 import { issueEnvironment, useIssueList } from "../../state/issues";
 import { useDebouncedValue } from "../../state/queries";
-import { environmentServerConfigsAtom } from "../../state/server";
+import { environmentPresentations } from "../../state/presentation";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useWorkspaceState } from "../../state/workspace";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { useSearchScrollRestoration } from "../layout/workspace/useSearchScrollRestoration";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
-import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
-import { issueParamsKey } from "./issueParams";
+import {
+  useWorkspaceTabControls,
+  useWorkspaceTabsSelector,
+} from "../layout/workspace/WorkspaceTabsContext";
+import { isSelectedIssueRow, issueParamsKey } from "./issueParams";
 import { IssueListRow } from "./IssueListRow";
 import type { PullRequestFilterMenu } from "../pull-requests/PullRequestListFilters";
 import { issueListFiltersAtom, issueSearchQuery } from "./issueListFilters";
@@ -59,20 +62,20 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 
 const DEFAULT_ISSUE_LIST_INPUT = { state: "open", involvement: "all", limit: 50 } as const;
 const STATES = {
-  open: msg("Open", { $context: "issue state" }),
-  closed: msg("Closed", { $context: "issue state" }),
+  open: msg({ context: "issue state" })`Open`,
+  closed: msg({ context: "issue state" })`Closed`,
   all: msg("All states"),
-} as const satisfies Record<IssueListState, string>;
+} as const satisfies Record<IssueListState, string | Msg>;
 const INVOLVEMENT = {
-  all: msg("Everyone", { $context: "issue filter" }),
+  all: msg({ context: "issue filter" })`Everyone`,
   assigned: msg("Assigned to you"),
   authored: msg("Opened by you"),
   mentioned: msg("Mentioning you"),
-} as const satisfies Record<IssueInvolvement, string>;
+} as const satisfies Record<IssueInvolvement, string | Msg>;
 const SORTS = {
   updated: msg("Recently updated"),
-  created: msg("Newest", { $context: "sort order" }),
-} as const satisfies Record<IssueListSort, string>;
+  created: msg({ context: "sort order" })`Newest`,
+} as const satisfies Record<IssueListSort, string | Msg>;
 // A 12dp inset keeps 16dp chips concentric with Android's 28dp ScreenContent corner.
 const FILTER_ROW_STYLE =
   Platform.OS === "android"
@@ -80,13 +83,13 @@ const FILTER_ROW_STYLE =
     : { paddingHorizontal: 16, paddingTop: 2, paddingBottom: 10, gap: 8 };
 
 function choices<Value extends string>(
-  options: Readonly<Record<Value, string>>,
+  options: Readonly<Record<Value, string | Msg>>,
   selected: Value,
   resolve: MessageResolver,
   /** Prefixes the ids, for a menu that holds more than one set of choices. */
   field?: string,
 ) {
-  return (Object.entries(options) as Array<[Value, string]>).map(([id, title]) => ({
+  return (Object.entries(options) as Array<[Value, string | Msg]>).map(([id, title]) => ({
     id: field ? `${field}:${id}` : id,
     title: resolve(title),
     state: id === selected ? ("on" as const) : ("off" as const),
@@ -113,9 +116,11 @@ export function IssuesScreen(
   const gt = useGT();
   const messages = useMessages();
   const primaryColumn = use(NativePrimaryColumnContext);
-  const workspace = useWorkspaceTabs()!;
+  const workspace = useWorkspaceTabControls()!;
+  const tab = useWorkspaceTabsSelector((state) => state.tabs.issues)!;
   const { environments } = useWorkspaceState();
-  const configs = useAtomValue(environmentServerConfigsAtom);
+  // Without providers, so a provider status check does not re-render the list.
+  const configs = useAtomValue(environmentPresentations.serverConfigsAtom);
   const projects = useProjects();
   const insets = useSafeAreaInsets();
   const contentTopInset = useContentTopInset();
@@ -124,7 +129,6 @@ export function IssuesScreen(
   const bottomSafeArea =
     Platform.OS === "ios" ? (columnSafeBottom ?? insets.bottom) : insets.bottom;
   const listRef = useRef<LegendListRef>(null);
-  const tab = workspace.state.tabs.issues;
   const [initialScrollOffset] = useState(() => workspace.getScrollOffset("issues"));
   useSearchScrollRestoration(tab.searchMode, () => {
     void listRef.current?.scrollToOffset({
@@ -159,8 +163,20 @@ export function IssuesScreen(
     .sort((left, right) => left.environmentId.localeCompare(right.environmentId));
   const list = useIssueList(targets);
 
-  const [pages, setPages] = useState<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map());
-  const held = holdIssuePages(list.answers, pages, JSON.stringify(targets));
+  const [pagesAtom] = useState(() =>
+    Atom.make<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map()),
+  );
+  const [pages, setPages] = useAtom(pagesAtom);
+  const listKey = JSON.stringify(targets);
+  const held = holdIssuePages(list.answers, pages, listKey);
+  const activeListKey = useRef<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tracks which listing is mounted when a continuation settles.
+  useLayoutEffect(() => {
+    activeListKey.current = listKey;
+    return () => {
+      activeListKey.current = null;
+    };
+  }, [listKey]);
   const loadPage = useAtomCommand(issueEnvironment.listPage, { reportFailure: false });
   const readPage = async (environmentId: EnvironmentId, cursors: IssueListCursors) => {
     const result = await loadPage({ environmentId, input: { ...listInput, cursors } });
@@ -190,17 +206,16 @@ export function IssuesScreen(
     loading.current = true;
     setLoadingMore(true);
     const loaded = await Promise.all(
-      continuable.map(
-        async ([environmentId, page]) =>
-          [
-            environmentId,
-            continueIssuePage(page, await readPage(environmentId, page.nextCursors)),
-          ] as const,
-      ),
+      continuable.map(async ([environmentId, page]) => ({
+        environmentId,
+        page,
+        result: await readPage(environmentId, page.nextCursors),
+      })),
     );
     loading.current = false;
     setLoadingMore(false);
-    setPages(new Map([...held, ...loaded]));
+    if (activeListKey.current !== listKey) return;
+    setPages((current) => applyIssueContinuations(current, list.readAnswers(), listKey, loaded));
   };
 
   const groups = groupIssues(held, query, projects, sort);
@@ -213,7 +228,7 @@ export function IssuesScreen(
       ...(group.tracker.configured
         ? []
         : [
-            `${group.tracker.host}: ${group.tracker.detail === null ? gt("This tracker cannot be read.") : issueTrackerDetailText(group.tracker.detail, messages)}`,
+            `${group.tracker.host}: ${group.tracker.detail === null ? gt`This tracker cannot be read.` : issueTrackerDetailText(group.tracker.detail, messages)}`,
           ]),
       ...group.errors.map((error) => `${error.projectTitle}: ${error.message}`),
     ]),
@@ -254,36 +269,33 @@ export function IssuesScreen(
           actions: [
             {
               id: "state",
-              title: gt("State", { $context: "issue state filter" }),
+              title: gt({ context: "issue state filter" })`State`,
               subactions: choices(STATES, state, messages, "state"),
             },
             {
               id: "involvement",
-              title: gt("Involvement"),
+              title: gt`Involvement`,
               subactions: choices(INVOLVEMENT, involvement, messages, "involvement"),
             },
             {
               id: "labels",
-              title:
-                labels.length === 0
-                  ? gt("Labels…")
-                  : gt("Labels ({count})…", { count: labels.length }),
+              title: labels.length === 0 ? gt`Labels…` : gt`Labels (${{ count: labels.length }})…`,
             },
             {
               id: "assignee",
               title:
                 assignee === null
-                  ? gt("Assignee…")
-                  : gt("Assignee: {name}…", { name: assignee.name ?? assignee.login }),
+                  ? gt`Assignee…`
+                  : gt`Assignee: ${{ name: assignee.name ?? assignee.login }}…`,
             },
             {
               id: "sort",
-              title: gt("Sort", { $context: "noun, sort order menu" }),
+              title: gt({ context: "noun, sort order menu" })`Sort`,
               subactions: choices(SORTS, sort, messages, "sort"),
             },
             {
               id: "reset",
-              title: gt("Reset filters"),
+              title: gt`Reset filters`,
               attributes: { disabled: !customized },
             },
           ],
@@ -348,7 +360,7 @@ export function IssuesScreen(
           <IssueListRow
             item={item}
             onSelect={selectIssue}
-            selected={selectedKey === rowKey(item)}
+            selected={isSelectedIssueRow(selectedKey, item)}
             sidebar={sidebar}
           />
         )}
@@ -370,7 +382,7 @@ export function IssuesScreen(
                 read={(preferences) => preferences.issueSavedViews}
                 write={(issueSavedViews) => ({ issueSavedViews })}
                 list="issue"
-                suggestedName={involvement === "assigned" ? gt("Issues Assigned to Me") : ""}
+                suggestedName={involvement === "assigned" ? gt`Issues Assigned to Me` : ""}
                 matches={issueViewMatches}
                 scope={{
                   query: tab.searchMode === "resting" ? "" : tab.query,
@@ -398,7 +410,7 @@ export function IssuesScreen(
               <ListFilterMenu
                 label={messages(STATES[state])}
                 active={state !== "open"}
-                accessibilityLabel={gt("Filter by state")}
+                accessibilityLabel={gt`Filter by state`}
                 actions={choices(STATES, state, messages)}
                 onSelect={(id) => {
                   setState(id as IssueListState);
@@ -408,7 +420,7 @@ export function IssuesScreen(
               <ListFilterMenu
                 label={messages(INVOLVEMENT[involvement])}
                 active={involvement !== "all"}
-                accessibilityLabel={gt("Filter by involvement")}
+                accessibilityLabel={gt`Filter by involvement`}
                 actions={choices(INVOLVEMENT, involvement, messages)}
                 onSelect={(id) => {
                   setInvolvement(id as IssueInvolvement);
@@ -418,27 +430,27 @@ export function IssuesScreen(
               <Chip
                 label={
                   labels.length === 0
-                    ? gt("Labels")
+                    ? gt`Labels`
                     : labels.length === 1
                       ? labels[0]!
-                      : gt("Labels {count}", { count: labels.length })
+                      : gt`Labels ${{ count: labels.length }}`
                 }
                 selected={labels.length > 0}
                 trailingIcon="chevron.down"
                 glass
                 colorScheme={themeAppearance}
-                accessibilityLabel={gt("Filter by label")}
+                accessibilityLabel={gt`Filter by label`}
                 onPress={() =>
                   navigation.navigate("IssueFilterSearch", { kind: "labels", scopes: filterScopes })
                 }
               />
               <Chip
-                label={assignee === null ? gt("Assignee") : (assignee.name ?? assignee.login)}
+                label={assignee === null ? gt`Assignee` : (assignee.name ?? assignee.login)}
                 selected={assignee !== null}
                 trailingIcon="chevron.down"
                 glass
                 colorScheme={themeAppearance}
-                accessibilityLabel={gt("Filter by assignee")}
+                accessibilityLabel={gt`Filter by assignee`}
                 onPress={() =>
                   navigation.navigate("IssueFilterSearch", {
                     kind: "assignee",
@@ -449,7 +461,7 @@ export function IssuesScreen(
               <ListFilterMenu
                 label={messages(SORTS[sort])}
                 active={sort !== "updated"}
-                accessibilityLabel={gt("Sort issues")}
+                accessibilityLabel={gt`Sort issues`}
                 actions={choices(SORTS, sort, messages)}
                 onSelect={(id) => {
                   setSort(id as IssueListSort);
@@ -469,7 +481,7 @@ export function IssuesScreen(
             <View className="items-center py-5">
               <AppActivityIndicator
                 colorClassName="accent-icon"
-                accessibilityLabel={gt("Loading more issues")}
+                accessibilityLabel={gt`Loading more issues`}
               />
             </View>
           ) : needsRetry ? (
@@ -478,8 +490,8 @@ export function IssuesScreen(
                 <Text className="text-xs text-foreground-muted">{moreFailure}</Text>
               ) : null}
               <Button
-                label={gt("Try again")}
-                accessibilityLabel={gt("Retry loading more issues")}
+                label={gt`Try again`}
+                accessibilityLabel={gt`Retry loading more issues`}
                 onPress={() => void loadMore(true)}
               />
             </View>
@@ -487,8 +499,8 @@ export function IssuesScreen(
             // A filtered page can be too short to scroll, which leaves nothing to reach the end of.
             <View className="items-center py-4">
               <Button
-                label={gt("Load more")}
-                accessibilityLabel={gt("Load more issues")}
+                label={gt`Load more`}
+                accessibilityLabel={gt`Load more issues`}
                 onPress={() => void loadMore()}
               />
             </View>
@@ -504,26 +516,26 @@ export function IssuesScreen(
               <EmptyState
                 title={
                   list.error
-                    ? gt("Couldn't load issues")
+                    ? gt`Couldn't load issues`
                     : connected.length > 0
                       ? query
-                        ? gt("No results")
-                        : gt("No matching issues")
+                        ? gt`No results`
+                        : gt`No matching issues`
                       : capable.length > 0
-                        ? gt("Environment offline")
+                        ? gt`Environment offline`
                         : environments.length > 0
-                          ? gt("Issues unavailable")
-                          : gt("Connect an environment")
+                          ? gt`Issues unavailable`
+                          : gt`Connect an environment`
                 }
                 detail={
                   list.error ??
                   (connected.length > 0
-                    ? gt("Issues from your environments' projects appear here.")
+                    ? gt`Issues from your environments' projects appear here.`
                     : capable.length > 0
-                      ? gt("Reconnect to load issues.")
+                      ? gt`Reconnect to load issues.`
                       : environments.length > 0
-                        ? gt("Update the environment's T3 Code server to browse issues.")
-                        : gt("Add an environment in Settings to browse its issues."))
+                        ? gt`Update the environment's T3 Code server to browse issues.`
+                        : gt`Add an environment in Settings to browse its issues.`)
                 }
                 variant="plain"
               />
