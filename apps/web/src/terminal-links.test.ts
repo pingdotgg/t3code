@@ -352,6 +352,11 @@ describe("extractTerminalLinks", () => {
     ["**(https://example.com/docs)**", "https://example.com/docs", 3],
     ["**[https://example.com/docs]**.", "https://example.com/docs", 3],
     ["**see (https://example.com/docs)**", "https://example.com/docs", 7],
+    ["**see https://example.com**", "https://example.com", 6],
+    ["**see https://example.com.**", "https://example.com", 6],
+    ["(**see https://example.com**)", "https://example.com", 7],
+    ["*see `https://example.com/?q=*`*", "https://example.com/?q=*", 6],
+    ["a ` stray **see (https://example.com)**", "https://example.com", 17],
     ["https://example.com/search?q=)*", "https://example.com/search?q=)*", 0],
     ["**see** (https://example.com/q=)*", "https://example.com/q=)*", 9],
     ["**see**: https://example.com/search?q=)**", "https://example.com/search?q=)**", 9],
@@ -371,6 +376,9 @@ describe("extractTerminalLinks", () => {
     ["see **/etc/hosts** now", "/etc/hosts", 6],
     ["(**./src/main.ts:12:3**)", "./src/main.ts:12:3", 3],
     ["**~/notes/todo.md**.", "~/notes/todo.md", 2],
+    ["**see ./src/app.ts**", "./src/app.ts", 6],
+    ["**(see ./src/app.ts)**", "./src/app.ts", 7],
+    ["(**see ./src/app.ts**)", "./src/app.ts", 7],
   ])("ends a path before the Markdown emphasis marks around it in %s", (line, text, start) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start, end: start + text.length },
