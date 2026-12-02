@@ -98,7 +98,7 @@ import {
   TimelineRowTimestamp,
 } from "./TimelineRowParts";
 import { UserMessageContextReferenceChip } from "./UserMessageContextChips";
-import { NOTE_CONTEXT_KIND } from "~/lib/noteContext";
+import { decodeSentNote, NOTE_CONTEXT_KIND } from "~/lib/noteContext";
 import { sentNotePreview } from "./notePreview/sentNotePreview";
 import {
   resolvePreviewAnnotationImage,
@@ -747,6 +747,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
     const record = asKnownContextRecord(contextRecord);
     const noteRecordPresent =
       reference.kind === NOTE_CONTEXT_KIND && contextRecord?.kind === NOTE_CONTEXT_KIND;
+    const sentNote = noteRecordPresent ? decodeSentNote(contextRecord) : undefined;
     if (record?.kind === "file" && userAudio.some((file) => file.id === record.attachmentId))
       return null;
     const annotationImage =
@@ -771,6 +772,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           reference={reference}
           record={record}
           noteRecordPresent={noteRecordPresent}
+          sentNote={sentNote}
           notePreview={
             noteRecordPresent
               ? sentNotePreview({

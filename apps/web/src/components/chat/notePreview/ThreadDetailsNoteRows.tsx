@@ -9,6 +9,7 @@ import { cn } from "~/lib/utils";
 import { issueEnvironment, useLinkedIssueDetail } from "~/state/issues";
 import { useEnvironmentQuerySelector } from "~/state/query";
 
+import { NoteTitleText } from "../../issue/NoteTitleText";
 import { IssueGlyph, issueStatePresentation } from "../../issue/issuePresentation";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../../ui/collapsible";
 import { ThreadDetailsControl } from "../ThreadDetailsControl";
@@ -54,7 +55,9 @@ function LinkedNoteRow({
         aria-hidden
         className={cn("size-4 shrink-0", state?.toneClassName ?? "text-muted-foreground")}
       />
-      <span className="min-w-0 flex-1 truncate">{detail?.title ?? link.title}</span>
+      <span className="min-w-0 flex-1 truncate">
+        <NoteTitleText title={detail?.title ?? link.title} noteKey={link.key} />
+      </span>
       {state && (
         <span className="max-w-1/2 truncate text-end text-xs text-muted-foreground">
           {state.label}

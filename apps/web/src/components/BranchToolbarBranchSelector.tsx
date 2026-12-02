@@ -2,6 +2,7 @@ import { ThreadDetailsControl } from "./chat/ThreadDetailsControl";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import { ComposerContextLabel } from "./ComposerContextLabel";
 import { useRightPanelStore } from "../rightPanelStore";
+import { useNavigate } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
@@ -47,7 +48,9 @@ import { cn } from "../lib/utils";
 import { THREAD_DETAILS_PANEL_ICON_CLASS } from "./chat/threadDetailsPanelStyles";
 import { ThreadDetailsThreadPrRows } from "./chat/ThreadDetailsPrRows";
 import { ThreadDetailsIssueRows } from "./chat/ThreadDetailsIssueRows";
+import { threadNoteLinkTarget } from "./chat/notePicker/noteLinkTargets";
 import { ThreadDetailsNoteRows } from "./chat/notePreview/ThreadDetailsNoteRows";
+import { noteLinkOptions } from "./notes/notesSearch.logic";
 import { parsePullRequestReference } from "@t3tools/client-runtime/pull-request-link-input";
 import { getSourceControlPresentation } from "../sourceControlPresentation";
 import { changeRequestTermKind } from "./pullRequest/changeRequestTerm";
@@ -132,6 +135,7 @@ export function BranchToolbarBranchSelector({
   onComposerFocusRequest,
 }: BranchToolbarBranchSelectorProps) {
   const gt = useGT();
+  const navigate = useNavigate();
   const messages = useMessages();
   const composerFloatingLayerProps = useComposerMenuProps();
   const canWriteSourceControl = useEnvironmentScope(environmentId, AuthSourceControlWriteScope);
@@ -978,7 +982,13 @@ export function BranchToolbarBranchSelector({
               links={linkedIssues.filter((link) => !isNoteIssueLink(link))}
               threadRef={threadRef}
             />
-            <ThreadDetailsNoteRows links={linkedIssues} threadRef={threadRef} />
+            <ThreadDetailsNoteRows
+              links={linkedIssues}
+              threadRef={threadRef}
+              onOpenNote={(link) =>
+                void navigate(noteLinkOptions(threadNoteLinkTarget(threadRef.environmentId, link)))
+              }
+            />
           </>
         ) : null}
       </div>

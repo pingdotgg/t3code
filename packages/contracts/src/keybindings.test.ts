@@ -33,6 +33,7 @@ it.effect("drops resolved rules with commands this build does not know", () =>
       { command: "thread.nextWaiting", shortcut },
       { command: "slack.open", shortcut },
       { command: "notes.capture", shortcut },
+      { command: "composer.attachNote", shortcut },
       { command: "board.open", shortcut },
     ]);
     assert.deepEqual(
@@ -44,6 +45,7 @@ it.effect("drops resolved rules with commands this build does not know", () =>
         "thread.nextWaiting",
         "slack.open",
         "notes.capture",
+        "composer.attachNote",
         "board.open",
       ],
     );
@@ -55,6 +57,17 @@ it.effect.each([
   { key: "a", command: "thread.nextWaiting", when: "prefixActive" },
 ] as const)("accepts the configurable prefix rule $command", (rule) =>
   Effect.gen(function* () {
+    assert.deepStrictEqual(yield* decode(KeybindingRule, rule), rule);
+  }),
+);
+
+it.effect("accepts a customized attach-note rule from disk", () =>
+  Effect.gen(function* () {
+    const rule = {
+      key: "alt+shift+j",
+      command: "composer.attachNote" as const,
+      when: "!terminalFocus",
+    };
     assert.deepStrictEqual(yield* decode(KeybindingRule, rule), rule);
   }),
 );

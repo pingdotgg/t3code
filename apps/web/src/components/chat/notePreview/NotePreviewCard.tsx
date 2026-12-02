@@ -6,6 +6,7 @@ import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
 import { formatDateTimeTimestamp } from "~/timestampFormat";
 
+import { NoteTitleText } from "../../issue/NoteTitleText";
 import { issueStatePresentation } from "../../issue/issuePresentation";
 import { markdownExcerpt } from "../../pullRequest/pullRequestDetail.logic";
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../../ui/preview-card";
@@ -71,7 +72,7 @@ export function NotePreviewCard({
           className="mt-0.5 size-4 shrink-0 text-(--context-chip-note)"
         />
         <p className="line-clamp-2 text-sm leading-snug font-medium wrap-anywhere text-foreground">
-          {note.title}
+          <NoteTitleText title={note.title} noteKey={note.key} />
         </p>
       </div>
       {state !== null || repository !== null ? (

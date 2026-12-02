@@ -6,17 +6,16 @@ import type {
   SnapShotSource,
 } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import { T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
+import { CircleAlertIcon, ImageIcon, NotebookPenIcon, PlayIcon, XIcon } from "lucide-react";
 import {
-  CircleAlertIcon,
-  FileIcon,
-  FolderIcon,
-  ImageIcon,
-  PaperclipIcon,
-  PlayIcon,
-  XIcon,
-} from "lucide-react";
-import { type ComponentProps, type Ref, useLayoutEffect, useRef } from "react";
+  type ComponentProps,
+  type ReactNode,
+  type Ref,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import {
   type ComposerFileAttachment,
@@ -44,7 +43,6 @@ import { AttachmentFilePreview } from "../files/AttachmentFilePreview";
 import { AttachmentImage } from "../media/AttachmentImage";
 import { Button } from "../ui/button";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ComposerImageThumbnail } from "./ComposerImageThumbnail";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import type { PreparingComposerImage } from "./preparingComposerImages";
@@ -74,6 +72,9 @@ function ComposerAttachmentUploadProgress({
   return useAttachmentUploadProgress(id, upload) ?? fallback ?? null;
 }
 
+const COMPOSER_IMAGE_FRAME_CLASS =
+  "relative h-16 w-16 overflow-hidden rounded-lg border border-border/80";
+
 function ComposerImageFallback() {
   const gt = useGT();
   return (
@@ -84,6 +85,56 @@ function ComposerImageFallback() {
     >
       <ImageIcon aria-hidden="true" className="size-4" />
     </span>
+  );
+}
+
+export function ComposerNoteImageTile({
+  name,
+  src,
+  noteTitle,
+}: {
+  name: string;
+  src: string | null;
+  noteTitle: string;
+}) {
+  const m = useMessages();
+  const [image, setImage] = useState<{ src: string; status: "loaded" | "failed" } | null>(null);
+  const status = image?.src === src ? image.status : "loading";
+
+  return (
+    <div
+      role="group"
+      aria-label={name}
+      className={cn(COMPOSER_IMAGE_FRAME_CLASS, "shrink-0 snap-start bg-background")}
+    >
+      {status !== "loaded" && <ComposerImageFallback />}
+      {src && status !== "failed" && (
+        <AttachmentImage
+          key={src}
+          name={name}
+          src={src}
+          alt=""
+          className={cn(
+            "absolute inset-0 size-full object-cover",
+            status === "loading" && "invisible",
+          )}
+          onLoad={() => setImage({ src, status: "loaded" })}
+          onError={() => setImage({ src, status: "failed" })}
+        />
+      )}
+      <SharedTooltipTrigger
+        render={
+          <span
+            role="img"
+            aria-label={m(msg("Note"))}
+            className="absolute end-1 top-1 inline-flex rounded bg-background/85 p-0.5 text-(--context-chip-note)"
+          />
+        }
+        label={noteTitle}
+      >
+        <NotebookPenIcon aria-hidden="true" className="size-3" />
+      </SharedTooltipTrigger>
+    </div>
   );
 }
 
@@ -169,6 +220,7 @@ export function ComposerAttachmentMediaRow({
   onFileOpen,
   onRemoveImage,
   onRemoveFile,
+  children,
 }: {
   readonly images: ReadonlyArray<ComposerImageAttachment>;
   readonly expandedImages: ReadonlyArray<ComposerImageAttachment>;
@@ -190,6 +242,7 @@ export function ComposerAttachmentMediaRow({
   readonly onFileOpen: (attachment: ChatFileAttachment) => void;
   readonly onRemoveImage: (imageId: string) => void;
   readonly onRemoveFile: (fileId: string) => void;
+  readonly children?: ReactNode;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -198,8 +251,9 @@ export function ComposerAttachmentMediaRow({
   const nonPersistedImageIdSet = new Set(nonPersistedImageIds);
   return (
     <div
+      data-testid="composer-attachment-media"
       className={cn(
-        "mb-3 flex max-w-full gap-2",
+        "mb-3 flex max-w-full gap-2 empty:hidden",
         pendingSnapShotIds.length > 0 ||
           expandedImages.some((image) => image.source?.kind === "snap-shot")
           ? "snap-x snap-proximity overflow-x-auto overscroll-x-contain pb-1 scrollbar-thumb-foreground/18 scrollbar-track-transparent [scrollbar-width:thin] [&::-webkit-scrollbar]:h-2.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:border-3 [&::-webkit-scrollbar-thumb]:border-transparent [&::-webkit-scrollbar-thumb]:bg-foreground/18 [&::-webkit-scrollbar-thumb]:bg-clip-content [&::-webkit-scrollbar-thumb:hover]:bg-foreground/28 [&::-webkit-scrollbar-track]:mx-1 [&::-webkit-scrollbar-track]:bg-transparent"
@@ -234,7 +288,7 @@ export function ComposerAttachmentMediaRow({
                 "group/attachment shrink-0 snap-start bg-background",
                 source?.kind === "snap-shot"
                   ? SNAP_SHOT_ATTACHMENT_FRAME_CLASS
-                  : "relative h-16 w-16 overflow-hidden rounded-lg border border-border/80",
+                  : COMPOSER_IMAGE_FRAME_CLASS,
                 snapShotAnimationPending && "invisible",
               )}
             >
@@ -449,6 +503,7 @@ export function ComposerAttachmentMediaRow({
           </div>
         );
       })}
+      {children}
     </div>
   );
 }
@@ -771,76 +826,5 @@ export function ComposerAttachInput({
         });
       }}
     />
-  );
-}
-
-export function ComposerAttachButton({
-  onOpenPicker,
-  onPickFolder,
-}: {
-  readonly onOpenPicker: () => void;
-  /** Present when a folder can be attached; the button then opens a Files / Folder menu. */
-  readonly onPickFolder?: (() => void) | undefined;
-}) {
-  const gt = useGT();
-  // The clip's weight sits in its upper loop; 1px down reads as centered on the row.
-  const icon = <PaperclipIcon className="translate-y-px" />;
-  if (onPickFolder === undefined) {
-    return (
-      <SharedTooltipTrigger
-        render={
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onPointerDown={(event) => event.preventDefault()}
-            onClick={onOpenPicker}
-            aria-label={gt("Attach files")}
-          />
-        }
-        label={
-          <>
-            <T>Attach files</T>
-          </>
-        }
-      >
-        {icon}
-      </SharedTooltipTrigger>
-    );
-  }
-  return (
-    <Menu>
-      <SharedTooltipTrigger
-        render={
-          <MenuTrigger
-            render={
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label={gt("Attach files or a folder")}
-              />
-            }
-          />
-        }
-        label={
-          <>
-            <T>Attach files or a folder</T>
-          </>
-        }
-      >
-        {icon}
-      </SharedTooltipTrigger>
-      <MenuPopup align="start" {...composerFloatingLayerProps}>
-        <MenuItem onClick={onOpenPicker}>
-          <FileIcon />
-          <T context="attach menu item, opens a file picker">Files…</T>
-        </MenuItem>
-        <MenuItem onClick={onPickFolder}>
-          <FolderIcon />
-          <T context="attach menu item, opens a folder picker">Folder…</T>
-        </MenuItem>
-      </MenuPopup>
-    </Menu>
   );
 }

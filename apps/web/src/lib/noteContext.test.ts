@@ -15,6 +15,7 @@ import { formatInlineContextReference } from "./composerContextReferences";
 import {
   decodeSentNote,
   isNoteIssueLink,
+  isUntitledNote,
   type NoteChipRef,
   noteChecklistDraft,
   noteChipFromRecord,
@@ -221,6 +222,23 @@ describe("noteContextReference", () => {
   });
 });
 
+describe("isUntitledNote", () => {
+  it.each([
+    { title: "", key: "2026-12-01-ab12cd34", expected: true },
+    { title: "   ", key: "release-checklist", expected: true },
+    { title: "2026-12-01-ab12cd34", key: "2026-12-01-ab12cd34", expected: true },
+    { title: " 2026-12-01-ab12cd34 ", key: "2026-12-01-ab12cd34", expected: true },
+    { title: "2026-12-01-planning", key: "2026-12-01-ab12cd34", expected: false },
+    { title: "2026-12-01-ab12cd34", key: "2026-12-01-planning", expected: false },
+    { title: "2026-12-01-weekly-planning", key: "2026-12-01-weekly-planning", expected: false },
+    { title: "release-checklist", key: "release-checklist", expected: false },
+    { title: "Plan the onboarding rework", key: "2026-12-01-ab12cd34", expected: false },
+    { title: "2026-12-01 standup", key: "2026-12-01-ab12cd34", expected: false },
+  ])("returns $expected for title $title with key $key", ({ title, key, expected }) => {
+    expect(isUntitledNote(title, key)).toBe(expected);
+  });
+});
+
 describe("noteContextLabel", () => {
   it.each([
     { title: "", key: "release-checklist", expected: "release-checklist" },
@@ -237,7 +255,11 @@ describe("noteContextLabel", () => {
 });
 
 describe("decodeSentNote", () => {
-  const sentRef = note("release-checklist", "Old draft title");
+  const sentRef = {
+    ...note("release-checklist", "Old draft title"),
+    host: "notes.example.test",
+    scope: "acme/widgets",
+  };
   const sentSnapshot: IssueSnapshotResult = {
     title: "[Tighten] the release checklist",
     state: { category: "open", name: "In progress" },
@@ -248,8 +270,10 @@ describe("decodeSentNote", () => {
   const sentRecord = noteSnapshotRecords(sentRef, sentSnapshot).note;
   const sentPayload = payloadOf(sentRecord);
 
-  it("returns exactly the snapshot fields, including the raw title and body", () => {
+  it("returns the note identity alongside the raw snapshot title and body", () => {
     expect(decodeSentNote(sentRecord)).toStrictEqual({
+      host: "notes.example.test",
+      scope: "acme/widgets",
       key: "release-checklist",
       title: "[Tighten] the release checklist",
       state: "In progress",
@@ -311,8 +335,10 @@ describe("decodeSentNote", () => {
     });
   });
 
-  it("decodes a snapshot without tracker metadata or an instruction", () => {
+  it("decodes a snapshot without a tracker or an instruction", () => {
     const payload = {
+      host: "notes.example.test",
+      scope: "acme/widgets",
       key: "release-timing",
       title: "Record release timing",
       state: "Done",
@@ -370,6 +396,21 @@ describe("decodeSentNote", () => {
     { name: "a JSON string", payload: JSON.stringify(sentPayload) },
   ])("rejects $name as the payload", ({ payload }) => {
     expect(decodeSentNote({ ...sentRecord, payload })).toBeUndefined();
+  });
+
+  it.each([
+    { field: "host", value: undefined },
+    { field: "scope", value: undefined },
+    { field: "host", value: 0 },
+    { field: "scope", value: null },
+  ])("keeps the snapshot when $field is $value", ({ field, value }) => {
+    const { [field]: _value, ...rest } = sentPayload;
+    const payload = value === undefined ? rest : { ...rest, [field]: value };
+    expect(decodeSentNote({ ...sentRecord, payload })).toMatchObject({
+      [field]: "",
+      title: "[Tighten] the release checklist",
+      text: "    Review the build\n\nThen verify the checksums.\n",
+    });
   });
 
   it.each(["key", "title", "state", "repository", "text", "truncated"])(

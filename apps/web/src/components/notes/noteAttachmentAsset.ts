@@ -2,7 +2,7 @@ import type { AssetResource, EnvironmentId, IssueRef } from "@t3tools/contracts"
 
 import { useAssetUrls } from "~/assets/assetUrls";
 
-function noteAttachmentResource(note: IssueRef, name: string): AssetResource {
+export function noteAttachmentResource(note: IssueRef, name: string): AssetResource {
   return {
     _tag: "issue-attachment",
     projectId: note.projectId,

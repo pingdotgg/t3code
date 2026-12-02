@@ -385,6 +385,19 @@ describe("NotesPage list", () => {
     expect(screen.container.textContent).not.toContain("Archived attempt");
   });
 
+  it("lists a note titled by its generated id as Untitled note, never the id", async () => {
+    const generated = "2026-12-01-ab12cd34";
+    await using notes = await setup();
+    notes.show(notesPage([note(generated, generated, at(1, 11, 9))]));
+    await using screen = await notes.render();
+
+    await expect.element(rowFor("Untitled note")).toBeVisible();
+    expect(screen.container.textContent).not.toContain(generated);
+    await expect
+      .element(page.getByRole("checkbox", { name: "Select Untitled note" }))
+      .toBeInTheDocument();
+  });
+
   it("puts a clicked note in the URL and marks its row selected", async () => {
     await using notes = await setup({ q: "the" });
     notes.show(notesPage([callBank, shipRelease]));
@@ -410,6 +423,35 @@ describe("NotesPage list", () => {
     await expect.element(rowFor("Ship the release notes")).toHaveAttribute("aria-current", "true");
     expect(rowFor("Call the bank").element().getAttribute("aria-current")).toBeNull();
     await expect.element(screen.getByRole("article")).toHaveTextContent(shipRelease.key);
+  });
+
+  it("leaves the list where it is when a clicked row is already fully visible", async () => {
+    const many = Array.from({ length: 40 }, (_, index) =>
+      note(
+        `2026-12-01-note${String(index).padStart(4, "0")}`,
+        `Filler note ${index}`,
+        new Date(NOW.getTime() - index * 60_000),
+      ),
+    );
+    await using notes = await setup();
+    notes.show(notesPage(many));
+    await using _screen = await notes.render();
+
+    const scroller = document.scrollingElement!;
+    scroller.scrollTop = 200;
+    const scrollTop = scroller.scrollTop;
+    expect(scrollTop).toBeGreaterThan(0);
+    const nearTop = [...document.querySelectorAll<HTMLElement>("[data-note-row]")].find(
+      (row) => row.getBoundingClientRect().top >= 8,
+    )!;
+
+    const button = [...nearTop.querySelectorAll("button")].find((candidate) =>
+      candidate.textContent?.startsWith("Filler note"),
+    )!;
+    await act(() => button.click());
+    await vi.waitFor(() => expect(button.getAttribute("aria-current")).toBe("true"));
+
+    expect(scroller.scrollTop).toBe(scrollTop);
   });
 
   it("hands a named note the list does not show to the pane, which says it is gone", async () => {
@@ -661,5 +703,38 @@ describe("Open notes in the command palette", () => {
     await vi.waitFor(() =>
       expect(state.navigate).toHaveBeenCalledWith({ to: "/notes", search: NO_SEARCH }),
     );
+  });
+});
+
+describe("NotesPage selection from the address bar", () => {
+  it("marks the row of a note named by a link from another project, and scrolls it into view", async () => {
+    const many = Array.from({ length: 40 }, (_, index) =>
+      note(
+        `2026-12-01-note${String(index).padStart(4, "0")}`,
+        `Filler note ${index}`,
+        new Date(NOW.getTime() - index * 60_000),
+      ),
+    );
+    const target = many[30]!;
+    await using notes = await setup({
+      environmentId,
+      projectId: ProjectId.make("another-project"),
+      key: target.key,
+    });
+    notes.show(notesPage(many));
+    await using _screen = await notes.render();
+
+    const row = rowFor("Filler note 30");
+    await expect.element(row).toHaveAttribute("aria-current", "true");
+    const list = row.element().closest(".overflow-y-auto")!;
+    const margin = 8;
+    await vi.waitFor(() => {
+      const rowRect = row.element().closest("li")!.getBoundingClientRect();
+      const listRect = list.getBoundingClientRect();
+      const visibleTop = Math.max(listRect.top, 0);
+      const visibleBottom = Math.min(listRect.bottom, window.innerHeight);
+      expect(rowRect.top).toBeGreaterThanOrEqual(visibleTop + margin);
+      expect(rowRect.bottom).toBeLessThanOrEqual(visibleBottom - margin);
+    });
   });
 });

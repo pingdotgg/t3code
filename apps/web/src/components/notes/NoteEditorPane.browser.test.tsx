@@ -289,6 +289,76 @@ describe("NoteEditorPane autosave", () => {
     expect(page.getByText("A note needs a title.").query()).not.toBeNull();
   });
 
+  describe("a note titled by its generated id", () => {
+    const generatedKey = "2026-12-02-n0t1tl06";
+    const untitledField = () => page.getByRole("textbox", { name: "Untitled note", exact: true });
+
+    it("shows an empty field with the Untitled note placeholder and sends nothing on leaving", async () => {
+      using pane = setup(
+        AsyncResult.success(
+          detail({ key: generatedKey, displayKey: generatedKey, title: generatedKey }),
+        ),
+      );
+      using _timers = fakeTimers();
+      await using screen = await pane.render();
+      const field = untitledField().element() as HTMLInputElement;
+
+      expect(field).toHaveValue("");
+      expect(field.placeholder).toBe("Untitled note");
+      expect(screen.getByRole("article", { name: "Untitled note" }).query()).not.toBeNull();
+      expect(screen.container.textContent).not.toContain(generatedKey);
+      expect(field.getAttribute("aria-invalid")).toBeNull();
+
+      await act(() => field.focus());
+      await act(() => field.blur());
+      await act(() => vi.advanceTimersByTimeAsync(800));
+      await screen.unmount();
+
+      expect(calls.update).not.toHaveBeenCalled();
+    });
+
+    it("stays untitled and valid after a character is typed and deleted, sending nothing", async () => {
+      using pane = setup(
+        AsyncResult.success(
+          detail({ key: generatedKey, displayKey: generatedKey, title: generatedKey }),
+        ),
+      );
+      using _timers = fakeTimers();
+      await using screen = await pane.render();
+      const field = untitledField().element() as HTMLInputElement;
+
+      await act(() => field.focus());
+      await typeInto(field, "a");
+      await typeInto(field, "");
+      await act(() => vi.advanceTimersByTimeAsync(800));
+
+      expect(field).toHaveValue("");
+      expect(field.placeholder).toBe("Untitled note");
+      expect(field.getAttribute("aria-invalid")).toBeNull();
+      expect(screen.getByText("A note needs a title.").query()).toBeNull();
+      expect(calls.update).not.toHaveBeenCalled();
+    });
+
+    it("saves the title typed into it", async () => {
+      using pane = setup(
+        AsyncResult.success(
+          detail({ key: generatedKey, displayKey: generatedKey, title: generatedKey }),
+        ),
+      );
+      using _timers = fakeTimers();
+      await using _screen = await pane.render();
+      const field = untitledField().element() as HTMLInputElement;
+
+      await act(() => field.focus());
+      await typeInto(field, "Fix the retry copy");
+      await act(() => field.blur());
+      await act(() => vi.advanceTimersByTimeAsync(0));
+
+      expect(updateInputs()).toEqual([{ ...reference, title: "Fix the retry copy" }]);
+      expect(field).toHaveValue("Fix the retry copy");
+    });
+  });
+
   it("keeps a refused edit, reads Not saved, and Retry sends it again", async () => {
     using pane = setup(AsyncResult.success(detail()));
     using _timers = fakeTimers();

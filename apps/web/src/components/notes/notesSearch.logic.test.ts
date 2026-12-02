@@ -124,13 +124,18 @@ describe("isSelectedNote", () => {
 
   it.each([
     { field: "environmentId", value: "remote" },
-    { field: "projectId", value: "gadgets" },
     { field: "key", value: 43 },
   ])("selects nothing when only $field differs", ({ field, value }) => {
     expect(isSelectedNote(notesSearchFromUrl({ ...selection, [field]: value }), note)).toBe(false);
   });
 
-  it("selects the exact three-field match regardless of the query", () => {
+  it("selects the note by environment and key when the link came from another project", () => {
+    expect(isSelectedNote(notesSearchFromUrl({ ...selection, projectId: "gadgets" }), note)).toBe(
+      true,
+    );
+  });
+
+  it("selects the match regardless of the query", () => {
     expect(isSelectedNote(notesSearchFromUrl(selection), note)).toBe(true);
   });
 });

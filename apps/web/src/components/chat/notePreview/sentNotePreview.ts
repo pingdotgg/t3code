@@ -33,6 +33,7 @@ export function sentNotePreview(input: {
   }
 
   return {
+    key: sent.key,
     title: sent.title,
     state: noteIssueState(sent.state),
     repository: sent.repository,

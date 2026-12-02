@@ -43,6 +43,7 @@ import {
   uploadedAttachmentContextRecord,
 } from "~/lib/composerContextRecords";
 import type { TerminalContextDraft } from "~/lib/terminalContext";
+import { useNoteTitleText } from "./issue/NoteTitleText";
 import { NOTE_CONTEXT_KIND, type NoteChipRef, noteContextId } from "~/lib/noteContext";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 import { isQueuedFileAttachment, isQueuedImageAttachment } from "./chat/queuedMessageEdit";
@@ -246,6 +247,24 @@ function ContextChip(props: {
       label={props.label}
       aria-label={props.detailsMode === "tooltip" ? `${kindLabel}, ${props.label}` : undefined}
       tooltip={props.detailsMode === "tooltip" ? props.details : undefined}
+    />
+  );
+}
+
+function NoteContextChip(props: {
+  title: string;
+  noteKey: string;
+  detailsMode: ContextPresentationCapability["details"];
+}) {
+  const label = useNoteTitleText()(props.title, props.noteKey);
+  return (
+    <ContextChip
+      icon={<NotebookPenIcon />}
+      label={label}
+      kindLabel={msg("Note")}
+      details={label}
+      detailsMode={props.detailsMode}
+      kind="note"
     />
   );
 }
@@ -665,13 +684,10 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
       canRender: (entry) => entry.kind === NOTE_CONTEXT_KIND,
       render: (entry, context, definition) =>
         entry.kind === NOTE_CONTEXT_KIND ? (
-          <ContextChip
-            icon={<NotebookPenIcon />}
-            label={entry.record.title}
-            kindLabel={msg("Note")}
-            details={entry.record.title}
+          <NoteContextChip
+            title={entry.record.title}
+            noteKey={entry.record.key}
             detailsMode={definition.capabilities.details}
-            kind="note"
           />
         ) : (
           <UnresolvedContextChip label={context.label} />
