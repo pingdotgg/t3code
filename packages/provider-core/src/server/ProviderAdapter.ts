@@ -512,10 +512,11 @@ export class ProviderAdapterEventStreamError extends Schema.TaggedError<Provider
   }
 }
 
-// Only fixed reasons reach failure messages; detail can contain private configuration.
+// Only fixed reasons reach normalized failures; detail can contain private configuration.
 const ProviderAdapterFailureReason = Schema.Literals([
   "previous_turn_active",
   "attachment_unreadable",
+  "process_start_failed",
 ]);
 export type ProviderAdapterFailureReason = typeof ProviderAdapterFailureReason.Type;
 

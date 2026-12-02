@@ -14790,6 +14790,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ? new ProviderAdapter.ProviderAdapterProtocolError({
                     driver: CLAUDE_PROVIDER,
                     detail: CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
+                    ...(!Predicate.isTagged(error.cause, "ClaudeConversationNotFoundError")
+                      ? { reason: "process_start_failed" as const }
+                      : {}),
                     cause: error,
                   })
                 : error;
@@ -15288,6 +15291,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                   driver: CLAUDE_PROVIDER,
                   detail: CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
+                  ...(!querySession.stopping &&
+                  (querySession.exitCause === undefined ||
+                    !isClaudeConversationNotFound(querySession.exitCause))
+                    ? { reason: "process_start_failed" as const }
+                    : {}),
                   ...(querySession.exitCause === undefined
                     ? {}
                     : { cause: querySession.exitCause }),

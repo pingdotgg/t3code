@@ -1,8 +1,9 @@
-import type {
-  OrchestrationV2ProviderFailure,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2TurnItem,
-  RunId,
+import {
+  ORCHESTRATION_V2_PROVIDER_PROCESS_START_FAILURE_CODE,
+  type OrchestrationV2ProviderFailure,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
+  type RunId,
 } from "@t3tools/contracts";
 
 /**
@@ -13,6 +14,7 @@ import type {
  */
 export type SetupFailure = "signin" | "access" | "model" | "program";
 export function setupFailure(failure: OrchestrationV2ProviderFailure): SetupFailure | null {
+  if (failure.code === ORCHESTRATION_V2_PROVIDER_PROCESS_START_FAILURE_CODE) return "program";
   if (failure.message.includes("program exited before the turn started")) return "program";
   if (failure.code === "authentication_failed" || failure.code === "api_error_401") return "signin";
   if (failure.code === "api_error_403" || failure.class === "permission_error") return "access";
