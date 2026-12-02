@@ -1545,6 +1545,29 @@ impl<'de> Deserialize<'de> for Node {
             }
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Node, A::Error> {
                 let mut fields = Vec::new();
+                if let Some((key, value)) = map.next_entry::<String, Node>()? {
+                    // Under `serde_json`'s `arbitrary_precision` feature, `deserialize_any`
+                    // delivers floats, `-0`, and out-of-range integers as a single-key
+                    // `"$serde_json::private::Number"` map holding the raw JSON number text.
+                    if key == "$serde_json::private::Number" {
+                        if let Some((next_key, next_value)) = map.next_entry::<String, Node>()? {
+                            fields.push((key, value));
+                            fields.push((next_key, next_value));
+                            while let Some((k, v)) = map.next_entry::<String, Node>()? {
+                                fields.push((k, v));
+                            }
+                            return Ok(Node::Object(fields));
+                        }
+                        if let Node::Leaf(Value::String(raw)) = &value
+                            && let Ok(number) = raw.parse::<serde_json::Number>()
+                        {
+                            return Ok(Node::Leaf(Value::Number(number)));
+                        }
+                        fields.push((key, value));
+                        return Ok(Node::Object(fields));
+                    }
+                    fields.push((key, value));
+                }
                 while let Some((key, value)) = map.next_entry::<String, Node>()? {
                     fields.push((key, value));
                 }
@@ -1563,8 +1586,22 @@ impl<'de> Deserialize<'de> for Node {
             fn visit_i64<E>(self, v: i64) -> Result<Node, E> {
                 Ok(Node::Leaf(Value::from(v)))
             }
+            fn visit_i128<E>(self, v: i128) -> Result<Node, E> {
+                Ok(Node::Leaf(
+                    serde_json::Number::from_i128(v)
+                        .or_else(|| serde_json::Number::from_f64(v as f64))
+                        .map_or(Value::Null, Value::Number),
+                ))
+            }
             fn visit_u64<E>(self, v: u64) -> Result<Node, E> {
                 Ok(Node::Leaf(Value::from(v)))
+            }
+            fn visit_u128<E>(self, v: u128) -> Result<Node, E> {
+                Ok(Node::Leaf(
+                    serde_json::Number::from_u128(v)
+                        .or_else(|| serde_json::Number::from_f64(v as f64))
+                        .map_or(Value::Null, Value::Number),
+                ))
             }
             fn visit_f64<E>(self, v: f64) -> Result<Node, E> {
                 Ok(Node::Leaf(Value::from(v)))
@@ -1783,5 +1820,88 @@ mod tests {
     fn the_base_dir_is_the_home_above_userdata() {
         assert_eq!(base_dir(Path::new("/h/.t3/userdata")), Path::new("/h/.t3"));
         assert_eq!(base_dir(Path::new("/tmp/state")), Path::new("/tmp/state"));
+    }
+
+    #[test]
+    fn node_decodes_floats_neg_zero_and_large_integers_normally_and_as_private_number_maps() {
+        let cases = [
+            ("0.5", 0.5_f64),
+            ("-0", 0.0_f64),
+            ("18446744073709551616", 18446744073709551616.0_f64),
+            ("-9223372036854775809", -9223372036854775809.0_f64),
+            ("999999999999999999999999999999999999999", 1e39_f64),
+        ];
+
+        for (raw, expected) in cases {
+            let direct: Node = serde_json::from_str(raw).expect("direct number decodes");
+            match &direct {
+                Node::Leaf(Value::Number(n)) => {
+                    assert_eq!(n.as_f64(), Some(expected), "direct {raw}")
+                }
+                other => panic!("expected Node::Leaf(Number) for {raw}, got {other:?}"),
+            }
+
+            let val: Value = serde_json::from_str(raw).expect("Value parses");
+            let from_val: Node = serde_json::from_value(val).expect("from_value decodes");
+            match &from_val {
+                Node::Leaf(Value::Number(n)) => {
+                    assert_eq!(n.as_f64(), Some(expected), "from_value {raw}")
+                }
+                other => panic!("expected Node::Leaf(Number) from Value for {raw}, got {other:?}"),
+            }
+
+            let wrapped = format!(r#"{{"$serde_json::private::Number":"{raw}"}}"#);
+            let via_map: Node = serde_json::from_str(&wrapped).expect("private number map decodes");
+            match &via_map {
+                Node::Leaf(Value::Number(n)) => {
+                    assert_eq!(n.as_f64(), Some(expected), "private map {raw}")
+                }
+                other => panic!("expected Node::Leaf(Number) for wrapped {raw}, got {other:?}"),
+            }
+        }
+
+        // Schema object containing floats, -0, and out-of-range integers keeps all numeric leaves.
+        let schema: Node = serde_json::from_str(
+            r#"{"type":"object","properties":{"score":{"minimum":0.5,"default":-0,"maximum":18446744073709551616}}}"#,
+        )
+        .expect("schema with numeric constraints decodes");
+        assert!(
+            matches!(
+                schema.path(&["properties", "score", "minimum"]),
+                Some(Node::Leaf(Value::Number(n))) if n.as_f64() == Some(0.5)
+            ),
+            "minimum decoded as numeric leaf"
+        );
+        assert!(
+            matches!(
+                schema.path(&["properties", "score", "default"]),
+                Some(Node::Leaf(Value::Number(n))) if n.as_f64() == Some(0.0)
+            ),
+            "default -0 decoded as numeric leaf"
+        );
+        assert!(
+            matches!(
+                schema.path(&["properties", "score", "maximum"]),
+                Some(Node::Leaf(Value::Number(n))) if n.as_f64() == Some(18446744073709551616.0)
+            ),
+            "maximum out-of-range int decoded as numeric leaf"
+        );
+
+        // Multi-key object or non-number value keeps Object form.
+        let multi: Node =
+            serde_json::from_str(r#"{"$serde_json::private::Number":"0.5","extra":1}"#)
+                .expect("multi-key object decodes");
+        assert!(
+            matches!(multi, Node::Object(ref f) if f.len() == 2),
+            "multi-key object stays Object: {multi:?}"
+        );
+
+        let non_num: Node =
+            serde_json::from_str(r#"{"$serde_json::private::Number":"not-a-number"}"#)
+                .expect("non-number object decodes");
+        assert!(
+            matches!(non_num, Node::Object(ref f) if f.len() == 1),
+            "non-number string stays Object: {non_num:?}"
+        );
     }
 }

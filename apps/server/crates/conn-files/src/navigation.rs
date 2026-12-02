@@ -379,6 +379,8 @@ async fn warm_reflection(root: &Path) -> Result<(), String> {
         Command::new("phpactor")
             .args(["class:reflect", "stdClass"])
             .current_dir(root)
+            .env_remove("CONN_LARAVEL_APP_KEY")
+            .env_remove("CONN_LARAVEL_APP_PREVIOUS_KEYS")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -435,6 +437,8 @@ async fn direct_definition(root: &Path, lookup: &Lookup) -> Option<ResolvedSite>
             "--config-extra={\"class_to_file.brute_force_conversion\":false}",
         ])
         .current_dir(root)
+        .env_remove("CONN_LARAVEL_APP_KEY")
+        .env_remove("CONN_LARAVEL_APP_PREVIOUS_KEYS")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -540,6 +544,8 @@ impl Session {
         }
         let mut child = command
             .current_dir(root)
+            .env_remove("CONN_LARAVEL_APP_KEY")
+            .env_remove("CONN_LARAVEL_APP_PREVIOUS_KEYS")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

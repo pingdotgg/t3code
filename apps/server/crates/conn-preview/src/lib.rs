@@ -78,6 +78,8 @@ impl Browser {
         command
             .args(&input.args)
             .current_dir(&input.directory)
+            .env_remove("CONN_LARAVEL_APP_KEY")
+            .env_remove("CONN_LARAVEL_APP_PREVIOUS_KEYS")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::piped())

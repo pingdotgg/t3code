@@ -108,3 +108,121 @@ fn subcommand_help_works_on_readonly_state_dir_and_version_exits_0() {
         "auth --version should print conn-server version, got: {stdout}"
     );
 }
+
+#[test]
+fn leading_and_trailing_state_dir_token_only_outputs_exact_65_bytes() {
+    let dir = TempDir::new("token-only");
+    let dir_str = dir.0.to_str().expect("utf8 path");
+
+    for args in [
+        vec![
+            "--state-dir",
+            dir_str,
+            "auth",
+            "session",
+            "issue",
+            "--label",
+            "Check",
+            "--token-only",
+        ],
+        vec![
+            "auth",
+            "session",
+            "issue",
+            "--label",
+            "Check",
+            "--token-only",
+            "--state-dir",
+            dir_str,
+        ],
+    ] {
+        let out = Command::new(bin())
+            .args(&args)
+            .output()
+            .expect("run auth session issue --token-only");
+        assert!(
+            out.status.success(),
+            "args {args:?} failed (exit {:?}): stderr={}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            out.stdout.len(),
+            65,
+            "expected exactly 65 bytes (<64-char-token>\\n) for {args:?}, got {} bytes: {:?}",
+            out.stdout.len(),
+            String::from_utf8_lossy(&out.stdout)
+        );
+        assert!(
+            out.stdout.ends_with(b"\n"),
+            "expected trailing newline for {args:?}"
+        );
+        let token = &out.stdout[..64];
+        assert!(
+            token.iter().all(|b| b.is_ascii_hexdigit()),
+            "expected 64 hex chars for {args:?}, got {:?}",
+            String::from_utf8_lossy(token)
+        );
+    }
+}
+
+#[test]
+fn mixed_leading_and_trailing_state_dir_issues_credential_only_in_winning_directory() {
+    let dir_a = TempDir::new("mixed-a");
+    let dir_b = TempDir::new("mixed-b");
+    let a_str = dir_a.0.to_str().expect("utf8 path a");
+    let b_str = dir_b.0.to_str().expect("utf8 path b");
+
+    let out = Command::new(bin())
+        .args([
+            "--state-dir",
+            a_str,
+            "auth",
+            "session",
+            "issue",
+            "--state-dir",
+            b_str,
+            "--label",
+            "TargetB",
+            "--token-only",
+        ])
+        .output()
+        .expect("run mixed --state-dir auth session issue");
+    assert!(
+        out.status.success(),
+        "mixed --state-dir failed (exit {:?}): stderr={}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.stdout.len(), 65, "expected 64-char token + newline");
+
+    // Credential MUST be present in B and NOT in A (and A must not have been initialized).
+    assert!(
+        !dir_a.0.join("app.sqlite").exists(),
+        "losing state dir A must not have app.sqlite created"
+    );
+    let list_b = Command::new(bin())
+        .args(["auth", "session", "list", "--state-dir", b_str, "--json"])
+        .output()
+        .expect("list sessions in B");
+    assert!(list_b.status.success());
+    let parsed_b: serde_json::Value =
+        serde_json::from_slice(&list_b.stdout).expect("valid json from B");
+    assert_eq!(
+        parsed_b.as_array().map(Vec::len),
+        Some(1),
+        "winning state dir B must contain the issued session: {parsed_b}"
+    );
+    assert_eq!(parsed_b[0]["client"]["label"], "TargetB");
+
+    let list_a = Command::new(bin())
+        .args(["auth", "session", "list", "--state-dir", a_str, "--json"])
+        .output()
+        .expect("list sessions in A");
+    assert!(list_a.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&list_a.stdout).trim(),
+        "[]",
+        "losing state dir A must have zero sessions"
+    );
+}

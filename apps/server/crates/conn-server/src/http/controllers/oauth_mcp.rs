@@ -22,6 +22,11 @@ use crate::{
 
 use super::{app_state, no_store};
 
+/// Builds OAuth endpoint URLs from `Host` and `X-Forwarded-Proto`.
+///
+/// Falls back to [`crate::http::ForwardedProto`] captured before Laravel's `TrustProxies` runs so
+/// `origin/main` unconditional `X-Forwarded-Proto` parity holds across reverse proxies and
+/// `oneshot` tests without `ConnectInfo`.
 fn urls(headers: &HeaderMap, forwarded_proto: Option<&crate::http::ForwardedProto>) -> Urls {
     let proto = headers
         .get("x-forwarded-proto")

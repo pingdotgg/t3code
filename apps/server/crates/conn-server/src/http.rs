@@ -53,12 +53,15 @@ impl std::fmt::Debug for AppState {
 }
 
 pub fn router(state: AppState) -> Router {
-    let laravel_router = match state.deps.laravel_app.as_ref() {
+    let (laravel_router, extra_routes) = match state.deps.laravel_app.as_ref() {
         Some(app) => {
             app.attach_state(state.clone());
-            app.router()
+            (app.router(), app.extra_routes())
         }
-        None => crate::laravel_app::router_for_state(state.clone()),
+        None => (
+            crate::laravel_app::router_for_state(state.clone()),
+            Arc::from([]),
+        ),
     };
     // Raw Axum streaming/specialized routes match first; all standard REST routes are served by
     // the embedded Laravel router. CORS wraps the combined outermost router so every route
@@ -67,24 +70,34 @@ pub fn router(state: AppState) -> Router {
         .route("/ws", get(ws))
         .merge(crate::routes::router())
         .with_state(state)
-        .fallback_service(laravel_router.layer(axum_middleware::from_fn(laravel_parity)))
+        .fallback_service(laravel_router.layer(axum_middleware::from_fn_with_state(
+            extra_routes,
+            laravel_parity,
+        )))
         .layer(axum_middleware::from_fn(cors))
 }
 
-/// Original `x-forwarded-proto` header captured before Laravel's `TrustProxies` runs, so
-/// `OAuthMcpController` sees the exact proxy scheme even when `ConnectInfo<SocketAddr>` is
-/// absent (such as in unit tests).
+/// Original `x-forwarded-proto` header captured before Laravel's `TrustProxies` runs.
+///
+/// Preserves `origin/main` unconditional `X-Forwarded-Proto` parity across reverse proxies and
+/// `oneshot` unit tests where `ConnectInfo<SocketAddr>` is absent.
 #[derive(Clone, Debug)]
 pub struct ForwardedProto(pub(crate) Option<String>);
 
-/// Preserves exact Axum path matching and `405 Method Not Allowed` empty-body semantics for
-/// routes served by the embedded Laravel router:
-/// - Rejects non-root trailing slashes (e.g. `/health/`) with `404` instead of normalizing.
+/// Preserves exact Axum path matching, empty `404` fallback, and `405 Method Not Allowed`
+/// empty-body semantics for routes served by the embedded Laravel router:
+/// - Short-circuits any path not registered in [`controllers::register_routes`] (including
+///   non-root trailing slashes like `/health/`) with an empty `404` so unmatched requests never
+///   reach Laravel's `ServeDir` (`<state-dir>/public`) or HTML 404 renderer.
 /// - Captures `x-forwarded-proto` before Laravel's `TrustProxies` runs.
 /// - Strips Laravel's negotiated error body on `405`, preserving the `Allow` header.
-async fn laravel_parity(mut request: Request, next: Next) -> Response {
+async fn laravel_parity(
+    State(extra_routes): State<Arc<[String]>>,
+    mut request: Request,
+    next: Next,
+) -> Response {
     let path = request.uri().path();
-    if path.len() > 1 && path.ends_with('/') {
+    if !controllers::is_registered_path(path) && !extra_routes.iter().any(|uri| uri == path) {
         return StatusCode::NOT_FOUND.into_response();
     }
     let forwarded_proto = request
@@ -3517,6 +3530,20 @@ done
             .lines()
             .any(|line| line.to_ascii_lowercase().starts_with("allow:"));
         assert!(has_allow, "405 response must preserve Allow header: {head}");
+
+        for path in ["/health", "/does-not-exist"] {
+            let (status, head, body) =
+                call_full(addr, &format!("OPTIONS {path} HTTP/1.1"), "").await;
+            assert_eq!(status, 204, "OPTIONS {path} must return 204");
+            assert!(
+                body.is_empty(),
+                "OPTIONS {path} body must be empty, got: {body:?}"
+            );
+            assert!(
+                head.contains("access-control-allow-origin: *"),
+                "OPTIONS {path} must include CORS headers: {head}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -3778,6 +3805,110 @@ done
             "expected authorization code in redirectTo, got: {redirect_to}"
         );
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn unmatched_routes_and_public_files_return_empty_404() {
+        let dir =
+            std::env::temp_dir().join(format!("conn-http-public-fallback-{}", auth::random_hex(6)));
+        let public_dir = dir.join("public");
+        std::fs::create_dir_all(&public_dir).unwrap();
+        std::fs::write(public_dir.join("secret.txt"), "top-secret-contents").unwrap();
+
+        let laravel_app = crate::laravel_app::AppHandle::boot_with_options(&dir, None, None)
+            .await
+            .unwrap();
+        let auth = AuthStore::open(dir.clone()).unwrap();
+        let (_tx, descriptor) = tokio::sync::watch::channel(json!({ "ok": true }));
+        let deps = crate::methods::Deps {
+            laravel_app: Some(laravel_app.clone()),
+            ..Default::default()
+        };
+        let state = AppState {
+            table: Arc::new(MethodTable::new()),
+            auth,
+            descriptor,
+            engine: None,
+            deps,
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let app = router(state);
+        tokio::spawn(async move {
+            let _ = axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .await;
+        });
+
+        for path in [
+            "/secret.txt",
+            "/oauth/authorize",
+            "/.well-known/oauth-authorization-server",
+            "/does-not-exist",
+            "/health/",
+        ] {
+            let (status, body) = call(addr, &format!("GET {path} HTTP/1.1"), "").await;
+            assert_eq!(status, 404, "expected 404 for {path}");
+            assert!(
+                body.is_empty(),
+                "expected empty 0-byte 404 body for {path}, got {} bytes: {body:?}",
+                body.len()
+            );
+        }
+
+        laravel_app.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn registered_laravel_routes_disable_default_timeout_and_match_path_guard() {
+        let dir =
+            std::env::temp_dir().join(format!("conn-http-routes-timeout-{}", auth::random_hex(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let laravel_app = crate::laravel_app::AppHandle::boot_with_options(&dir, None, None)
+            .await
+            .unwrap();
+        let routes = laravel_app.app().routes();
+        let controller_routes: Vec<_> = routes
+            .iter()
+            .filter(|route| {
+                route
+                    .handler
+                    .starts_with("conn_server::http::controllers::")
+            })
+            .collect();
+        assert_eq!(
+            controller_routes.len(),
+            29,
+            "expected all 29 migrated REST routes"
+        );
+        for route in controller_routes {
+            assert!(
+                route
+                    .middleware
+                    .iter()
+                    .any(|mw| mw.ends_with("::Timeout") || mw == "Timeout"),
+                "route {} {} must apply Timeout::none(), got middleware {:?}",
+                route.methods.join("|"),
+                route.uri,
+                route.middleware
+            );
+            let sample_path = route
+                .uri
+                .replace("{use}", "rpc")
+                .replace("{thread_id}", "thread-123");
+            assert!(
+                controllers::is_registered_path(&sample_path),
+                "is_registered_path must accept registered route {} (sample {sample_path})",
+                route.uri
+            );
+        }
+
+        laravel_app.shutdown().await;
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

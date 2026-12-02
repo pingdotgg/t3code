@@ -28,7 +28,6 @@ use tokio::sync::{Mutex, Notify, mpsc, watch};
 
 use crate::{
     laravel_app::AppHandle,
-    models::ScheduledTaskRecord,
     services::{clock::Clock, secrets::SecretRequests},
 };
 
@@ -347,49 +346,94 @@ impl std::fmt::Debug for Inner {
 /// The stored tasks and the credentials of their webhooks.
 type Loaded = (Vec<ScheduledTask>, HashMap<String, webhook::Credentials>);
 
-/// Loads a legacy `scheduled-tasks.json` file (including one written by `t3_carry`). A file
-/// that does not parse moves aside, so the server still starts; a task that does not decode
-/// is dropped with a warning.
-fn load_legacy_json(path: &Path) -> Result<Loaded, String> {
+#[derive(Default)]
+struct LegacyJsonLoaded {
+    tasks: Vec<ScheduledTask>,
+    credentials: HashMap<String, webhook::Credentials>,
+    rejected_count: usize,
+}
+
+/// Loads a legacy `scheduled-tasks.json` file (including one written by `t3_carry`).
+///
+/// Rejects malformed top-level JSON, wrong-type `tasks` / `webhooks` fields, and tracks any
+/// undecodable task, over-cap task, or malformed webhook credential in `rejected_count` so
+/// `import_legacy_json` never marks import complete or deletes a partially-imported source file.
+fn load_legacy_json(path: &Path) -> Result<LegacyJsonLoaded, String> {
     let text = match std::fs::read(path) {
         Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(LegacyJsonLoaded::default());
+        }
         Err(error) => {
             return Err(format!("cannot read {}: {error}", path.display()));
         }
     };
     let mut credentials: HashMap<String, webhook::Credentials> = HashMap::new();
+    let mut malformed_webhooks: HashSet<String> = HashSet::new();
+    let mut rejected_count = 0usize;
     let rows = match serde_json::from_slice::<Value>(&text) {
         Ok(Value::Object(mut file)) => {
-            if let Some(Value::Object(hooks)) = file.remove("webhooks") {
-                for (id, value) in hooks {
-                    if let Ok(stored) = serde_json::from_value::<webhook::Credentials>(value) {
-                        credentials.insert(id, stored);
+            match file.remove("webhooks") {
+                Some(Value::Object(hooks)) => {
+                    for (id, value) in hooks {
+                        match serde_json::from_value::<webhook::Credentials>(value) {
+                            Ok(stored) => {
+                                credentials.insert(id, stored);
+                            }
+                            Err(error) => {
+                                eprintln!(
+                                    "scheduled tasks: skipped malformed legacy webhook credentials for {id}: {error}"
+                                );
+                                malformed_webhooks.insert(id);
+                                rejected_count += 1;
+                            }
+                        }
                     }
+                }
+                Some(Value::Null) | None => {}
+                Some(_) => {
+                    return Err(format!(
+                        "scheduled tasks: {} `webhooks` field is not a JSON object; leaving file in place and legacy import incomplete",
+                        path.display()
+                    ));
                 }
             }
             match file.remove("tasks") {
                 Some(Value::Array(rows)) => rows,
-                _ => Vec::new(),
+                None => Vec::new(),
+                Some(_) => {
+                    return Err(format!(
+                        "scheduled tasks: {} `tasks` field is not a JSON array; leaving file in place and legacy import incomplete",
+                        path.display()
+                    ));
+                }
             }
         }
         _ => {
-            let aside = path.with_extension("json.unreadable");
-            eprintln!(
-                "scheduled tasks: {} does not parse; moved to {}",
-                path.display(),
-                aside.display()
-            );
-            let _ = std::fs::rename(path, aside);
-            return Ok(Default::default());
+            return Err(format!(
+                "scheduled tasks: {} does not parse as a JSON object; leaving file in place and legacy import incomplete",
+                path.display()
+            ));
         }
     };
     let mut tasks = Vec::with_capacity(rows.len().min(MAX_TASKS));
     for row in rows {
         match from_json::<ScheduledTask>(row) {
+            Ok(task) if malformed_webhooks.contains(&task.id) => {
+                eprintln!(
+                    "scheduled tasks: deferred task {} until its malformed legacy webhook credentials are repaired",
+                    task.id
+                );
+            }
             Ok(task) if tasks.len() < MAX_TASKS => tasks.push(task),
-            Ok(task) => eprintln!("scheduled tasks: over {MAX_TASKS}; dropped {}", task.id),
-            Err(error) => eprintln!("scheduled tasks: skipped an undecodable task: {error}"),
+            Ok(task) => {
+                eprintln!("scheduled tasks: over {MAX_TASKS}; dropped {}", task.id);
+                rejected_count += 1;
+            }
+            Err(error) => {
+                eprintln!("scheduled tasks: skipped an undecodable task: {error}");
+                rejected_count += 1;
+            }
         }
     }
     // Only webhook tasks keep credentials, and each shows its endpoint.
@@ -403,7 +447,11 @@ fn load_legacy_json(path: &Path) -> Result<Loaded, String> {
             .get(&task.id)
             .map(|c| webhook::endpoint(&task.id, c));
     }
-    Ok((tasks, credentials))
+    Ok(LegacyJsonLoaded {
+        tasks,
+        credentials,
+        rejected_count,
+    })
 }
 
 /// Writes `scheduled-tasks.json` in `state_dir` from a T3 server's tasks, once, before the
@@ -525,8 +573,34 @@ async fn upsert_task_in_tx(
     Ok(())
 }
 
+struct RawScheduledTaskRow {
+    task_id: String,
+    title: String,
+    prompt: String,
+    enabled: bool,
+    schedule_json: String,
+    project_id: String,
+    thread_id: Option<String>,
+    thread_mode: Option<String>,
+    workspace_strategy_json: String,
+    model_selection_json: String,
+    runtime_mode: String,
+    interaction_mode: String,
+    created_by: String,
+    creation_source: String,
+    created_at_iso: String,
+    updated_at_iso: String,
+    next_run_at: Option<String>,
+    last_run_at: Option<String>,
+    last_run_status: String,
+    last_run_error: Option<String>,
+    run_count: i64,
+    webhook_token: Option<String>,
+    webhook_secret: Option<String>,
+}
+
 fn decode_record(
-    record: ScheduledTaskRecord,
+    record: RawScheduledTaskRow,
 ) -> Result<(ScheduledTask, Option<webhook::Credentials>), String> {
     let parse_json = |text: &str, field: &str| -> Result<Value, String> {
         serde_json::from_str(text).map_err(|e| format!("bad {field}: {e}"))
@@ -561,9 +635,7 @@ fn decode_record(
     let credentials = if matches!(schedule, ScheduledTaskSchedule::Webhook(_)) {
         record.webhook_token.map(|token| webhook::Credentials {
             token,
-            secret: record
-                .webhook_secret
-                .map(laravel::crypt::Encrypted::into_inner),
+            secret: record.webhook_secret,
         })
     } else {
         None
@@ -612,20 +684,30 @@ async fn import_legacy_json(app: &AppHandle, state_dir: &Path, now_ms: i64) -> R
         })
         .await
         .map_err(|e| format!("{e:#}"))?;
+    let legacy_path = state_dir.join(FILE_NAME);
     if already_recorded {
+        retire_legacy_json_after_checkpoint(app, legacy_path).await;
         return Ok(());
     }
 
-    let legacy_path = state_dir.join(FILE_NAME);
-    let (legacy_tasks, legacy_credentials) =
-        tokio::task::spawn_blocking(move || load_legacy_json(&legacy_path))
-            .await
-            .map_err(|e| e.to_string())??;
+    let read_path = legacy_path.clone();
+    let legacy = tokio::task::spawn_blocking(move || load_legacy_json(&read_path))
+        .await
+        .map_err(|e| e.to_string())??;
+    let complete = legacy.rejected_count == 0;
 
     app.scope(async || {
         laravel::db::transaction(async |tx| {
-            for task in &legacy_tasks {
+            // Acquire SQLite's RESERVED write lock before any decision-making reads.
+            laravel::db::query!(
+                tx,
+                "DELETE FROM legacy_imports WHERE source = '__scheduled_tasks_write_lock__'"
+            )
+            .delete()
+            .await?;
+            for task in &legacy.tasks {
                 let id = task.id.clone();
+                let task_marker = format!("{LEGACY_IMPORT_SOURCE}:task:{id}");
                 let exists = !laravel::db::query!(
                     tx,
                     "SELECT 1 FROM scheduled_tasks WHERE task_id = {id} LIMIT 1"
@@ -633,45 +715,193 @@ async fn import_legacy_json(app: &AppHandle, state_dir: &Path, now_ms: i64) -> R
                 .select()
                 .await?
                 .is_empty();
-                if !exists {
-                    upsert_task_in_tx(tx, task, legacy_credentials.get(&task.id)).await?;
+                let previously_imported = !laravel::db::query!(
+                    tx,
+                    "SELECT 1 FROM legacy_imports WHERE source = {task_marker} LIMIT 1"
+                )
+                .select()
+                .await?
+                .is_empty();
+                if !exists && !previously_imported {
+                    upsert_task_in_tx(tx, task, legacy.credentials.get(&task.id)).await?;
+                    laravel::db::query!(
+                        tx,
+                        "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms) VALUES ({task_marker}, {now_ms})"
+                    )
+                    .insert()
+                    .await?;
                 }
             }
-            let source = LEGACY_IMPORT_SOURCE;
-            laravel::db::query!(
-                tx,
-                "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms) VALUES ({source}, {now_ms})"
-            )
-            .insert()
-            .await?;
+            if complete {
+                let source = LEGACY_IMPORT_SOURCE;
+                laravel::db::query!(
+                    tx,
+                    "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms) VALUES ({source}, {now_ms})"
+                )
+                .insert()
+                .await?;
+            }
             Ok(())
         })
         .await
     })
     .await
-    .map_err(|e| format!("{e:#}"))
+    .map_err(|e| format!("{e:#}"))?;
+
+    if !complete {
+        eprintln!(
+            "scheduled tasks: {} legacy entries failed validation; leaving {} in place and legacy import incomplete",
+            legacy.rejected_count,
+            legacy_path.display()
+        );
+        return Ok(());
+    }
+
+    retire_legacy_json_after_checkpoint(app, legacy_path).await;
+    Ok(())
+}
+
+async fn retire_legacy_json_after_checkpoint(app: &AppHandle, legacy_path: PathBuf) {
+    let exists = tokio::task::spawn_blocking({
+        let check = legacy_path.clone();
+        move || check.try_exists().unwrap_or(false)
+    })
+    .await
+    .unwrap_or(false);
+    if !exists {
+        return;
+    }
+    match app.durable_checkpoint().await {
+        Ok(true) => {}
+        Ok(false) => {
+            eprintln!(
+                "scheduled tasks: WAL checkpoint busy; retaining {} for retry on next boot",
+                legacy_path.display()
+            );
+            return;
+        }
+        Err(error) => {
+            eprintln!(
+                "scheduled tasks: WAL checkpoint failed ({error}); retaining {} for retry on next boot",
+                legacy_path.display()
+            );
+            return;
+        }
+    }
+    let _ = tokio::task::spawn_blocking(move || match std::fs::remove_file(&legacy_path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => eprintln!(
+            "scheduled tasks: could not remove retired {}: {error}",
+            legacy_path.display()
+        ),
+    })
+    .await;
 }
 
 async fn load_from_db(app: &AppHandle) -> Result<Loaded, String> {
-    let records = app
-        .scope(async || ScheduledTaskRecord::query().get().await)
+    app.scope(async || -> Result<Loaded, String> {
+        let rows = laravel::db::query!(
+            "SELECT task_id, title, prompt, enabled, schedule_json, project_id, thread_id,
+                    thread_mode, workspace_strategy_json, model_selection_json, runtime_mode,
+                    interaction_mode, created_by, creation_source, created_at, updated_at,
+                    next_run_at, last_run_at, last_run_status, last_run_error, run_count,
+                    webhook_token, webhook_secret
+             FROM scheduled_tasks ORDER BY rowid ASC"
+        )
+        .select()
         .await
         .map_err(|error| format!("scheduled tasks: cannot load from app.sqlite: {error:#}"))?;
-    let mut tasks = Vec::with_capacity(records.len().min(MAX_TASKS));
-    let mut credentials = HashMap::new();
-    for record in records {
-        match decode_record(record) {
-            Ok((task, creds)) if tasks.len() < MAX_TASKS => {
-                if let Some(creds) = creds {
-                    credentials.insert(task.id.clone(), creds);
+
+        let mut tasks = Vec::with_capacity(rows.len().min(MAX_TASKS));
+        let mut credentials = HashMap::new();
+        for row in rows {
+            let task_id = match row.try_get::<String>("task_id") {
+                Ok(id) => id,
+                Err(error) => {
+                    eprintln!("scheduled tasks: skipped unreadable task row: {error:#}");
+                    continue;
                 }
-                tasks.push(task);
+            };
+            let webhook_secret_cipher = match row.try_get::<Option<String>>("webhook_secret") {
+                Ok(value) => value,
+                Err(error) => {
+                    eprintln!(
+                        "scheduled tasks: skipped unreadable task {task_id} (webhook_secret): {error:#}"
+                    );
+                    continue;
+                }
+            };
+            let webhook_secret = match webhook_secret_cipher {
+                Some(cipher) => match laravel::crypt::decrypt_string(&cipher) {
+                    Ok(plain) => Some(plain),
+                    Err(error)
+                        if error
+                            .chain()
+                            .any(|cause| cause.is::<laravel::crypt::DecryptError>()) =>
+                    {
+                        eprintln!(
+                            "scheduled tasks: skipped undecryptable task {task_id}: {error:#}"
+                        );
+                        continue;
+                    }
+                    Err(error) => {
+                        return Err(format!(
+                            "scheduled tasks: cannot decrypt task {task_id}: {error:#}"
+                        ));
+                    }
+                },
+                None => None,
+            };
+            let raw = match (|| -> laravel::Result<RawScheduledTaskRow> {
+                Ok(RawScheduledTaskRow {
+                    task_id: task_id.clone(),
+                    title: row.try_get("title")?,
+                    prompt: row.try_get("prompt")?,
+                    enabled: row.try_get("enabled")?,
+                    schedule_json: row.try_get("schedule_json")?,
+                    project_id: row.try_get("project_id")?,
+                    thread_id: row.try_get("thread_id")?,
+                    thread_mode: row.try_get("thread_mode")?,
+                    workspace_strategy_json: row.try_get("workspace_strategy_json")?,
+                    model_selection_json: row.try_get("model_selection_json")?,
+                    runtime_mode: row.try_get("runtime_mode")?,
+                    interaction_mode: row.try_get("interaction_mode")?,
+                    created_by: row.try_get("created_by")?,
+                    creation_source: row.try_get("creation_source")?,
+                    created_at_iso: row.try_get("created_at")?,
+                    updated_at_iso: row.try_get("updated_at")?,
+                    next_run_at: row.try_get("next_run_at")?,
+                    last_run_at: row.try_get("last_run_at")?,
+                    last_run_status: row.try_get("last_run_status")?,
+                    last_run_error: row.try_get("last_run_error")?,
+                    run_count: row.try_get("run_count")?,
+                    webhook_token: row.try_get("webhook_token")?,
+                    webhook_secret,
+                })
+            })() {
+                Ok(raw) => raw,
+                Err(error) => {
+                    eprintln!("scheduled tasks: skipped unreadable task {task_id}: {error:#}");
+                    continue;
+                }
+            };
+            match decode_record(raw) {
+                Ok((task, creds)) if tasks.len() < MAX_TASKS => {
+                    if let Some(creds) = creds {
+                        credentials.insert(task.id.clone(), creds);
+                    }
+                    tasks.push(task);
+                }
+                Ok((task, _)) => eprintln!("scheduled tasks: over {MAX_TASKS}; dropped {}", task.id),
+                Err(error) => {
+                    eprintln!("scheduled tasks: skipped undecodable task {task_id}: {error}")
+                }
             }
-            Ok((task, _)) => eprintln!("scheduled tasks: over {MAX_TASKS}; dropped {}", task.id),
-            Err(error) => eprintln!("scheduled tasks: skipped an undecodable task: {error}"),
         }
-    }
-    Ok((tasks, credentials))
+        Ok((tasks, credentials))
+    })
+    .await
 }
 
 impl ScheduledTasks {
@@ -726,12 +956,39 @@ impl ScheduledTasks {
         Ok(service)
     }
 
-    /// Cancels the timer and outcome waits, then drains completion writes already under way
-    /// before `engine` and `laravel_app` shut down.
+    /// Cancels the timer and outcome waits, rejects new webhook admissions, and drains in-flight
+    /// webhook dispatches and completion writes within a bounded deadline before `engine` and
+    /// `laravel_app` shut down.
     pub async fn stop(&self) {
+        const STOP_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
         self.inner.stopped.send_replace(true);
-        if let Some(handle) = self.inner.timer_handle.lock().await.take() {
+        let deadline = tokio::time::Instant::now() + STOP_DRAIN_TIMEOUT;
+        if let Some(mut handle) = self.inner.timer_handle.lock().await.take()
+            && tokio::time::timeout_at(deadline, &mut handle)
+                .await
+                .is_err()
+        {
+            handle.abort();
             let _ = handle.await;
+        }
+        // Block new webhook admissions and wait for any in-flight admission between the entry
+        // check and `JoinSet::spawn` to finish registering (or exit) before draining dispatches.
+        if let Ok(mut gate) =
+            tokio::time::timeout_at(deadline, self.inner.hooks.admission_gate.write()).await
+        {
+            *gate = true;
+        }
+        {
+            let mut dispatches = self.inner.hooks.dispatch_tasks.lock().await;
+            let drain = async { while dispatches.join_next().await.is_some() {} };
+            if tokio::time::timeout_at(deadline, drain).await.is_err() {
+                dispatches.abort_all();
+                while dispatches.join_next().await.is_some() {}
+            }
+            self.inner
+                .hooks
+                .dispatch_closed
+                .store(true, std::sync::atomic::Ordering::Release);
         }
         loop {
             let pending: Vec<tokio::task::JoinHandle<()>> = {
@@ -745,10 +1002,20 @@ impl ScheduledTasks {
             if pending.is_empty() {
                 break;
             }
-            for handle in pending {
-                let _ = handle.await;
+            for mut handle in pending {
+                if tokio::time::timeout_at(deadline, &mut handle)
+                    .await
+                    .is_err()
+                {
+                    handle.abort();
+                    let _ = handle.await;
+                }
             }
         }
+    }
+
+    pub(super) fn is_stopped(&self) -> bool {
+        *self.inner.stopped.borrow()
     }
 
     fn now(&self) -> i64 {
@@ -1689,6 +1956,9 @@ impl ScheduledTasks {
     /// recorded success. A one-time task whose turn completed at or after its `runAt` is spent
     /// and removed; its thread stays.
     fn follow_outcome(&self, task_id: &str, started_iso: &str, thread_id: &str, message_id: &str) {
+        if self.is_stopped() {
+            return;
+        }
         let service = self.clone();
         let (task_id, started_iso) = (task_id.to_owned(), started_iso.to_owned());
         let (thread_id, message_id) = (thread_id.to_owned(), message_id.to_owned());

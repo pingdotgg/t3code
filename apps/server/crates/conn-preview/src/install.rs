@@ -208,6 +208,8 @@ async fn configured_browser(path: PathBuf) -> Result<PathBuf, ExecutableError> {
     let mut command = tokio::process::Command::new(&path);
     command
         .arg("--version")
+        .env_remove("CONN_LARAVEL_APP_KEY")
+        .env_remove("CONN_LARAVEL_APP_PREVIOUS_KEYS")
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null())

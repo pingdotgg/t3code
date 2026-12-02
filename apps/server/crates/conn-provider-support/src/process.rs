@@ -106,6 +106,37 @@ impl std::fmt::Debug for Process {
     }
 }
 
+/// Embedded server encryption keys that must never leak to spawned provider child processes.
+pub const STRIPPED_SERVER_ENV: &[&str] =
+    &["CONN_LARAVEL_APP_KEY", "CONN_LARAVEL_APP_PREVIOUS_KEYS"];
+
+fn build_command(spec: &LaunchSpec) -> Command {
+    let mut command = Command::new(&spec.program);
+    command
+        .args(&spec.args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        // The login shell's PATH (`conn_support::login_env`); the spec's variables win.
+        .envs(conn_support::login_env::vars());
+    #[cfg(unix)]
+    command.process_group(0);
+    if let Some(cwd) = &spec.cwd {
+        command.current_dir(cwd);
+    }
+    for key in &spec.env_remove {
+        command.env_remove(key);
+    }
+    for (key, value) in &spec.env_set {
+        command.env(key, value);
+    }
+    for key in STRIPPED_SERVER_ENV {
+        command.env_remove(key);
+    }
+    command
+}
+
 impl Process {
     /// Starts the child in its own process group. Events arrive on `events` until
     /// [`ProcEvent::Exited`]. Stdout lines longer than `max_line_bytes` are dropped.
@@ -126,26 +157,7 @@ impl Process {
         events: mpsc::Sender<ProcEvent>,
         on_stderr: Option<StderrObserver>,
     ) -> io::Result<Process> {
-        let mut command = Command::new(&spec.program);
-        command
-            .args(&spec.args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            // The login shell's PATH (`conn_support::login_env`); the spec's variables win.
-            .envs(conn_support::login_env::vars());
-        #[cfg(unix)]
-        command.process_group(0);
-        if let Some(cwd) = &spec.cwd {
-            command.current_dir(cwd);
-        }
-        for key in &spec.env_remove {
-            command.env_remove(key);
-        }
-        for (key, value) in &spec.env_set {
-            command.env(key, value);
-        }
+        let mut command = build_command(spec);
         conn_support::spawn_guard::check(command.as_std());
         let mut child = command.spawn()?;
         let pid = child.id().unwrap_or(0);
@@ -759,5 +771,29 @@ mod tests {
             wait_gone(pid, Duration::from_secs(5)).await,
             "grandchild {pid} survived the group kill"
         );
+    }
+
+    #[test]
+    fn provider_command_always_strips_conn_laravel_encryption_keys() {
+        let mut spec = sh("exit 0");
+        spec.env_set = vec![
+            ("CONN_LARAVEL_APP_KEY".into(), "leaked".into()),
+            ("CONN_LARAVEL_APP_PREVIOUS_KEYS".into(), "leaked-old".into()),
+            ("SAFE_VAR".into(), "ok".into()),
+        ];
+        let command = build_command(&spec);
+        let envs: std::collections::HashMap<_, _> = command
+            .as_std()
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|s| s.to_string_lossy().into_owned()),
+                )
+            })
+            .collect();
+        assert_eq!(envs.get("CONN_LARAVEL_APP_KEY"), Some(&None));
+        assert_eq!(envs.get("CONN_LARAVEL_APP_PREVIOUS_KEYS"), Some(&None));
+        assert_eq!(envs.get("SAFE_VAR"), Some(&Some("ok".to_owned())));
     }
 }

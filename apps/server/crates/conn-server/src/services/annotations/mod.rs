@@ -13,7 +13,7 @@ use std::{
 use conn_contract::{AnnotationCapture, AnnotationRemoveInputScope, to_json};
 use conn_engine::BoxFuture;
 use conn_mcp::AnnotationsPort;
-use laravel::{model::create, time::Timestamp};
+use laravel::time::Timestamp;
 use serde_json::{Map, Value, json};
 use tokio::sync::{Mutex, broadcast, mpsc};
 
@@ -26,6 +26,7 @@ mod record;
 /// The most annotations one project keeps.
 pub const MAX_PER_PROJECT: usize = 1_000;
 const SCREENSHOT_EXTENSIONS: [&str; 3] = ["jpg", "png", "webp"];
+const SCREENSHOTS_SUBDIR: &str = "screenshots";
 /// The largest screenshot, decoded (8 MiB).
 pub const MAX_SCREENSHOT_BYTES: usize = 8 * 1024 * 1024;
 /// The most removed ids kept per project; the oldest go first.
@@ -210,6 +211,112 @@ fn screenshot_file(dir: &Path, id: &str, extension: &str) -> PathBuf {
     dir.join(format!("{id}.{extension}"))
 }
 
+fn write_versioned_screenshot(
+    dir: &Path,
+    id: &str,
+    extension: &str,
+    bytes: &[u8],
+) -> io::Result<(String, PathBuf)> {
+    use std::io::Write as _;
+
+    let nonce = conn_support::uuid_v4();
+    let rel = format!("{SCREENSHOTS_SUBDIR}/{nonce}/{id}.{extension}");
+    let screenshots_root = dir.join(SCREENSHOTS_SUBDIR);
+    let version_dir = screenshots_root.join(&nonce);
+    std::fs::create_dir_all(&version_dir)?;
+    let target = version_dir.join(format!("{id}.{extension}"));
+
+    let write_res = (|| -> io::Result<()> {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o644);
+        }
+        let mut file = options.open(&target)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        #[cfg(unix)]
+        {
+            std::fs::File::open(&version_dir)?.sync_all()?;
+            std::fs::File::open(&screenshots_root)?.sync_all()?;
+        }
+        Ok(())
+    })();
+
+    if let Err(error) = write_res {
+        let _ = std::fs::remove_file(&target);
+        let _ = std::fs::remove_dir(&version_dir);
+        return Err(error);
+    }
+
+    Ok((rel, target))
+}
+
+fn resolve_versioned_screenshot(dir: &Path, rel: &str) -> Option<PathBuf> {
+    let mut parts = Path::new(rel).components();
+    let first = parts.next()?;
+    let second = parts.next()?;
+    let third = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    match (first, second, third) {
+        (
+            std::path::Component::Normal(root),
+            std::path::Component::Normal(_),
+            std::path::Component::Normal(_),
+        ) if root == SCREENSHOTS_SUBDIR => Some(dir.join(rel)),
+        _ => None,
+    }
+}
+
+fn remove_versioned_screenshot(dir: &Path, rel: &str) {
+    if let Some(path) = resolve_versioned_screenshot(dir, rel) {
+        let _ = std::fs::remove_file(&path);
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::remove_dir(parent);
+        }
+    }
+}
+
+fn cleanup_orphaned_screenshots(dir: &Path, live_files: &HashSet<String>) {
+    let screenshots_root = dir.join(SCREENSHOTS_SUBDIR);
+    let Ok(entries) = std::fs::read_dir(&screenshots_root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let nonce = entry.file_name().to_string_lossy().into_owned();
+        let prefix = format!("{SCREENSHOTS_SUBDIR}/{nonce}/");
+        let referenced = live_files.iter().any(|rel| rel.starts_with(&prefix));
+        if !referenced {
+            let _ = std::fs::remove_dir_all(&path);
+        }
+    }
+}
+
+async fn acquire_write_lock_tx(
+    tx: &mut laravel::db::AnyTransaction<'_>,
+    project_id: &str,
+) -> laravel::Result<()> {
+    let project = project_id.to_owned();
+    laravel::db::query!(
+        tx,
+        "INSERT INTO annotation_project_sequences (project_id, last_number, revision) \
+         VALUES ({project}, 0, 0) \
+         ON CONFLICT(project_id) DO UPDATE SET revision = annotation_project_sequences.revision"
+    )
+    .statement()
+    .await?;
+    Ok(())
+}
+
 fn remove_screenshots(dir: &Path, id: &str, keep: Option<&str>) {
     for extension in SCREENSHOT_EXTENSIONS {
         if Some(extension) != keep {
@@ -289,6 +396,7 @@ struct LegacyProjectData {
     revision: i64,
     deleted: Vec<String>,
     records: Vec<Map<String, Value>>,
+    rejected_count: usize,
 }
 
 fn load_legacy_project(dir: &Path) -> io::Result<Option<LegacyProjectData>> {
@@ -314,6 +422,7 @@ fn load_legacy_project(dir: &Path) -> io::Result<Option<LegacyProjectData>> {
         .and_then(|v| i64::try_from(v).ok())
         .unwrap_or(0);
     let mut records = Vec::new();
+    let mut rejected_count = 0usize;
     for entry in std::fs::read_dir(dir)? {
         let name = entry?.file_name().to_string_lossy().into_owned();
         let Some(id) = name.strip_suffix(".json") else {
@@ -326,15 +435,19 @@ fn load_legacy_project(dir: &Path) -> io::Result<Option<LegacyProjectData>> {
         let parsed = parse_disk_json(&text);
         let Some(Value::Object(raw)) = parsed else {
             eprintln!("annotations: skipped an unreadable legacy annotation file {name}");
+            rejected_count += 1;
             continue;
         };
         if raw.get("id").and_then(Value::as_str).unwrap_or_default() != id {
+            eprintln!("annotations: skipped legacy annotation file {name} with mismatched id");
+            rejected_count += 1;
             continue;
         }
         let decoded = match record::decode(raw) {
             Ok(decoded) => decoded,
             Err(error) => {
                 eprintln!("annotations: skipped an invalid legacy annotation file {name}: {error}");
+                rejected_count += 1;
                 continue;
             }
         };
@@ -360,6 +473,7 @@ fn load_legacy_project(dir: &Path) -> io::Result<Option<LegacyProjectData>> {
         revision,
         deleted: deleted_order,
         records,
+        rejected_count,
     }))
 }
 
@@ -507,123 +621,169 @@ impl Annotations {
         let now_ms = self.inner.clock.now_ms();
         let project = project_id.to_owned();
         let source = format!("annotations:{project_id}");
-        self.inner
+        let complete = legacy.as_ref().is_none_or(|data| data.rejected_count == 0);
+
+        let live_screenshots = self
+            .inner
             .app
-            .scope(async || -> Result<(), AnnotationError> {
-                if let Some(data) = legacy {
-                    for id in data.deleted {
-                        laravel::db::query!(
-                            "INSERT OR IGNORE INTO annotation_tombstones (project_id, annotation_id) VALUES ({project}, {id})"
-                        )
-                        .insert()
-                        .await
-                        .map_err(|_| AnnotationError::store("Could not read the annotations."))?;
-                    }
-                    for rec in data.records {
-                        let annotation_id = rec
-                            .get("id")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned();
-                        let exists = Annotation::query()
-                            .filter(
-                                Annotation::project_id.eq(project.clone())
-                                    & Annotation::annotation_id.eq(annotation_id.clone()),
-                            )
-                            .first()
-                            .await
-                            .map_err(|_| AnnotationError::store("Could not read the annotations."))?;
-                        if exists.is_some() {
-                            continue;
-                        }
-                        let number = rec
-                            .get("number")
-                            .and_then(Value::as_u64)
-                            .and_then(|v| i64::try_from(v).ok())
-                            .unwrap_or(0);
-                        let revision = rec
-                            .get("revision")
-                            .and_then(Value::as_u64)
-                            .and_then(|v| i64::try_from(v).ok())
-                            .unwrap_or(0);
-                        let status = rec
-                            .get("status")
-                            .and_then(Value::as_str)
-                            .unwrap_or("todo")
-                            .to_owned();
-                        let comment = rec
-                            .get("comment")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned();
-                        let summary = rec
-                            .get("summary")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned);
-                        let question = rec
-                            .get("question")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(false);
-                        let has_screenshot = rec
-                            .get("hasScreenshot")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(false);
-                        let created_at_iso = rec
-                            .get("createdAt")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned();
-                        let claimed_at_iso = rec
-                            .get("claimedAt")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned);
-                        let completed_at_iso = rec
-                            .get("completedAt")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned);
-                        let payload_json = extract_extra_payload(rec);
-                        create!(Annotation {
-                            project_id: project.clone(),
-                            annotation_id,
-                            number,
-                            revision,
-                            status,
-                            comment,
-                            summary,
-                            question,
-                            has_screenshot,
-                            created_at_iso,
-                            claimed_at_iso,
-                            completed_at_iso,
-                            payload_json,
-                        })
-                        .await
-                        .map_err(|_| AnnotationError::store("Could not read the annotations."))?;
-                    }
-                    let last_number = data.last_number;
-                    let revision = data.revision;
-                    laravel::db::query!(
-                        "INSERT INTO annotation_project_sequences (project_id, last_number, revision) \
-                         VALUES ({project}, {last_number}, {revision}) \
-                         ON CONFLICT(project_id) DO UPDATE SET \
-                           last_number = MAX(last_number, excluded.last_number), \
-                           revision = MAX(revision, excluded.revision)"
+            .scope(async || -> Result<HashSet<String>, AnnotationError> {
+                let live_files = laravel::db::transaction(async |tx| {
+                    acquire_write_lock_tx(tx, &project).await?;
+                    let already = !laravel::db::query!(
+                        tx,
+                        "SELECT source FROM legacy_imports WHERE source = {source} LIMIT 1"
                     )
-                    .insert()
-                    .await
-                    .map_err(|_| AnnotationError::store("Could not read the annotations."))?;
-                }
-                laravel::db::query!(
-                    "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms) VALUES ({source}, {now_ms})"
-                )
-                .insert()
+                    .select()
+                    .await?
+                    .is_empty();
+                    if !already {
+                        if let Some(data) = legacy {
+                            for id in data.deleted {
+                                laravel::db::query!(
+                                    tx,
+                                    "INSERT OR IGNORE INTO annotation_tombstones (project_id, annotation_id) VALUES ({project}, {id})"
+                                )
+                                .insert()
+                                .await?;
+                            }
+                            let ts = Timestamp::now();
+                            for rec in data.records {
+                                let annotation_id = rec
+                                    .get("id")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default()
+                                    .to_owned();
+                                let already_exists = !laravel::db::query!(
+                                    tx,
+                                    "SELECT 1 FROM annotations WHERE project_id = {project} AND annotation_id = {annotation_id} LIMIT 1"
+                                )
+                                .select()
+                                .await?
+                                .is_empty();
+                                let tombstoned = !laravel::db::query!(
+                                    tx,
+                                    "SELECT 1 FROM annotation_tombstones WHERE project_id = {project} AND annotation_id = {annotation_id} LIMIT 1"
+                                )
+                                .select()
+                                .await?
+                                .is_empty();
+                                if already_exists || tombstoned {
+                                    continue;
+                                }
+                                let number = rec
+                                    .get("number")
+                                    .and_then(Value::as_u64)
+                                    .and_then(|v| i64::try_from(v).ok())
+                                    .unwrap_or(0);
+                                let revision = rec
+                                    .get("revision")
+                                    .and_then(Value::as_u64)
+                                    .and_then(|v| i64::try_from(v).ok())
+                                    .unwrap_or(0);
+                                let status = rec
+                                    .get("status")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("todo")
+                                    .to_owned();
+                                let comment = rec
+                                    .get("comment")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default()
+                                    .to_owned();
+                                let summary = rec
+                                    .get("summary")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_owned);
+                                let question = rec
+                                    .get("question")
+                                    .and_then(Value::as_bool)
+                                    .unwrap_or(false);
+                                let has_screenshot = rec
+                                    .get("hasScreenshot")
+                                    .and_then(Value::as_bool)
+                                    .unwrap_or(false);
+                                let screenshot_file: Option<String> = None;
+                                let created_at_iso = rec
+                                    .get("createdAt")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or_default()
+                                    .to_owned();
+                                let claimed_at_iso = rec
+                                    .get("claimedAt")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_owned);
+                                let completed_at_iso = rec
+                                    .get("completedAt")
+                                    .and_then(Value::as_str)
+                                    .map(str::to_owned);
+                                let payload_json = extract_extra_payload(rec);
+                                laravel::db::query!(
+                                    tx,
+                                    "INSERT INTO annotations ( \
+                                        project_id, annotation_id, number, revision, status, comment, \
+                                        summary, question, has_screenshot, screenshot_file, created_at_iso, \
+                                        claimed_at_iso, completed_at_iso, payload_json, \
+                                        created_at, updated_at \
+                                     ) VALUES ( \
+                                        {project}, {annotation_id}, {number}, {revision}, {status}, {comment}, \
+                                        {summary}, {question}, {has_screenshot}, {screenshot_file}, {created_at_iso}, \
+                                        {claimed_at_iso}, {completed_at_iso}, {payload_json}, \
+                                        {ts}, {ts} \
+                                     )"
+                                )
+                                .insert()
+                                .await?;
+                            }
+                            let last_number = data.last_number;
+                            let revision = data.revision;
+                            laravel::db::query!(
+                                tx,
+                                "INSERT INTO annotation_project_sequences (project_id, last_number, revision) \
+                                 VALUES ({project}, {last_number}, {revision}) \
+                                 ON CONFLICT(project_id) DO UPDATE SET \
+                                   last_number = MAX(last_number, excluded.last_number), \
+                                   revision = MAX(revision, excluded.revision)"
+                            )
+                            .insert()
+                            .await?;
+                        }
+                        if complete {
+                            laravel::db::query!(
+                                tx,
+                                "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms) VALUES ({source}, {now_ms})"
+                            )
+                            .insert()
+                            .await?;
+                        }
+                    }
+                    let shot_rows = laravel::db::query!(
+                        tx,
+                        "SELECT screenshot_file FROM annotations \
+                         WHERE project_id = {project} AND screenshot_file IS NOT NULL"
+                    )
+                    .select()
+                    .await?;
+                    let live_files = shot_rows
+                        .into_iter()
+                        .filter_map(|row| row.try_get::<Option<String>>("screenshot_file").ok().flatten())
+                        .collect::<HashSet<String>>();
+                    Ok(live_files)
+                })
                 .await
                 .map_err(|_| AnnotationError::store("Could not read the annotations."))?;
-                Ok(())
+                Ok(live_files)
             })
             .await?;
 
-        self.mark_imported_cached(project_id);
+        let dir_for_cleanup = dir.to_path_buf();
+        let _ = tokio::task::spawn_blocking(move || {
+            cleanup_orphaned_screenshots(&dir_for_cleanup, &live_screenshots);
+        })
+        .await;
+
+        if complete {
+            self.mark_imported_cached(project_id);
+        }
         Ok(())
     }
 
@@ -738,11 +898,12 @@ impl Annotations {
         let payload_json = extract_extra_payload(fields);
         let project = project_id.to_owned();
 
-        // Check tombstones, existing record, and capacity before writing screenshot to disk.
-        let existing = self
-            .inner
+        // Fast pre-check before touching disk so tombstoned or over-cap requests fail without
+        // writing any screenshot file. All invariants are re-verified inside the write-locked
+        // transaction below.
+        self.inner
             .app
-            .scope(async || -> Result<Option<Annotation>, AnnotationError> {
+            .scope(async || -> Result<(), AnnotationError> {
                 let removed = laravel::db::query!(
                     "SELECT annotation_id FROM annotation_tombstones \
                      WHERE project_id = {project} AND annotation_id = {id}"
@@ -753,15 +914,15 @@ impl Annotations {
                 if !removed.is_empty() {
                     return Err(AnnotationError::Removed { id: id.clone() });
                 }
-                let existing = Annotation::query()
-                    .filter(
-                        Annotation::project_id.eq(project.clone())
-                            & Annotation::annotation_id.eq(id.clone()),
-                    )
-                    .first()
-                    .await
-                    .map_err(|_| AnnotationError::store("Could not read the annotations."))?;
-                if existing.is_none() {
+                let exists = !laravel::db::query!(
+                    "SELECT 1 FROM annotations \
+                     WHERE project_id = {project} AND annotation_id = {id} LIMIT 1"
+                )
+                .select()
+                .await
+                .map_err(|_| AnnotationError::store("Could not read the annotations."))?
+                .is_empty();
+                if !exists {
                     let rows = laravel::db::query!(
                         "SELECT COUNT(*) AS count FROM annotations WHERE project_id = {project}"
                     )
@@ -778,91 +939,204 @@ impl Annotations {
                         ));
                     }
                 }
-                Ok(existing)
+                Ok(())
             })
             .await?;
 
-        let has_new_image = image.is_some();
-        if let Some(image) = image {
+        // Publish and fsync an immutable versioned screenshot file BEFORE committing its
+        // reference in SQLite so publication failure aborts cleanly without mutating the DB or
+        // overwriting an existing screenshot.
+        let published_image: Option<(String, PathBuf)> = if let Some(image) = image {
             let dir_owned = dir.clone();
             let id_owned = id.clone();
-            tokio::task::spawn_blocking(move || {
-                std::fs::create_dir_all(&dir_owned)?;
-                conn_support::fs::write_atomic(
-                    &screenshot_file(&dir_owned, &id_owned, image.extension),
-                    &image.bytes,
-                    0o644,
-                )?;
-                remove_screenshots(&dir_owned, &id_owned, Some(image.extension));
-                Ok::<(), io::Error>(())
+            let extension = image.extension;
+            let bytes = image.bytes;
+            let published = tokio::task::spawn_blocking(move || {
+                write_versioned_screenshot(&dir_owned, &id_owned, extension, &bytes)
             })
             .await
             .map_err(|_| AnnotationError::store("Could not save the screenshot."))?
             .map_err(AnnotationError::store_io("Could not save the screenshot."))?;
-        }
+            Some(published)
+        } else {
+            None
+        };
+        let new_screenshot_rel = published_image.as_ref().map(|(rel, _)| rel.clone());
 
-        let (saved, next_revision) = self
+        let tx_result = self
             .inner
             .app
-            .scope(async || -> Result<(Annotation, i64), AnnotationError> {
-                let next_revision = laravel::db::transaction(async |tx| {
-                    let (last_number, revision) = load_sequence_tx(tx, &project).await?;
-                    let next_revision = revision + 1;
-                    let has_screenshot =
-                        has_new_image || existing.as_ref().is_some_and(|row| row.has_screenshot);
-                    let updated_at = Timestamp::now();
-                    if let Some(existing) = existing {
-                        let row_id = existing.id;
-                        laravel::db::query!(
+            .scope(
+                async || -> Result<(i64, Option<String>), AnnotationError> {
+                    let mut domain_error: Option<AnnotationError> = None;
+                    let tx_outcome = laravel::db::transaction(async |tx| {
+                        // Acquire SQLite's RESERVED write lock BEFORE any decision-making reads.
+                        acquire_write_lock_tx(tx, &project).await?;
+                        let tombstoned = !laravel::db::query!(
                             tx,
-                            "UPDATE annotations \
-                             SET comment = {comment}, \
-                                 has_screenshot = {has_screenshot}, \
-                                 payload_json = {payload_json}, \
-                                 revision = {next_revision}, \
-                                 updated_at = {updated_at} \
-                             WHERE id = {row_id}"
+                            "SELECT 1 FROM annotation_tombstones \
+                             WHERE project_id = {project} AND annotation_id = {id} LIMIT 1"
                         )
-                        .update()
-                        .await?;
-                        save_sequence_tx(
+                        .select()
+                        .await?
+                        .is_empty();
+                        if tombstoned {
+                            domain_error = Some(AnnotationError::Removed { id: id.clone() });
+                            return Err(laravel::Error::msg("annotation_removed"));
+                        }
+
+                        let existing_row = laravel::db::query!(
                             tx,
-                            &project,
-                            last_number.max(existing.number),
-                            next_revision,
+                            "SELECT id, number, has_screenshot, screenshot_file FROM annotations \
+                             WHERE project_id = {project} AND annotation_id = {id} LIMIT 1"
                         )
-                        .await?;
-                    } else {
-                        let number = last_number + 1;
-                        let created_at = updated_at;
-                        let status = "todo".to_owned();
-                        let summary: Option<String> = None;
-                        let question = false;
-                        let claimed_at_iso: Option<String> = None;
-                        let completed_at_iso: Option<String> = None;
-                        laravel::db::query!(
-                            tx,
-                            "INSERT INTO annotations ( \
-                                project_id, annotation_id, number, revision, status, comment, \
-                                summary, question, has_screenshot, created_at_iso, \
-                                claimed_at_iso, completed_at_iso, payload_json, \
-                                created_at, updated_at \
-                             ) VALUES ( \
-                                {project}, {id}, {number}, {next_revision}, {status}, {comment}, \
-                                {summary}, {question}, {has_screenshot}, {now_iso}, \
-                                {claimed_at_iso}, {completed_at_iso}, {payload_json}, \
-                                {created_at}, {updated_at} \
-                             )"
-                        )
-                        .insert()
-                        .await?;
-                        save_sequence_tx(tx, &project, number, next_revision).await?;
+                        .select()
+                        .await?
+                        .into_iter()
+                        .next();
+
+                        let existing = match existing_row {
+                            Some(row) => Some((
+                                row.try_get::<i64>("id")?,
+                                row.try_get::<i64>("number")?,
+                                row.try_get::<bool>("has_screenshot")?,
+                                row.try_get::<Option<String>>("screenshot_file")?,
+                            )),
+                            None => None,
+                        };
+
+                        if existing.is_none() {
+                            let rows = laravel::db::query!(
+                                tx,
+                                "SELECT COUNT(*) AS count FROM annotations WHERE project_id = {project}"
+                            )
+                            .select()
+                            .await?;
+                            let count = rows
+                                .first()
+                                .and_then(|row| row.try_get::<i64>("count").ok())
+                                .unwrap_or(0);
+                            if usize::try_from(count).unwrap_or(usize::MAX) >= MAX_PER_PROJECT {
+                                domain_error = Some(AnnotationError::invalid(
+                                    "This project has 1000 annotations. Remove some first.",
+                                ));
+                                return Err(laravel::Error::msg("annotation_capacity"));
+                            }
+                        }
+
+                        let (last_number, revision) = load_sequence_tx(tx, &project).await?;
+                        let next_revision = revision + 1;
+                        let has_screenshot = new_screenshot_rel.is_some()
+                            || existing.as_ref().is_some_and(|(_, _, has, _)| *has);
+                        let next_screenshot_file = new_screenshot_rel.clone().or_else(|| {
+                            existing
+                                .as_ref()
+                                .and_then(|(_, _, _, existing_file)| existing_file.clone())
+                        });
+                        let old_screenshot_file = if new_screenshot_rel.is_some() {
+                            existing
+                                .as_ref()
+                                .and_then(|(_, _, _, existing_file)| existing_file.clone())
+                        } else {
+                            None
+                        };
+                        let updated_at = Timestamp::now();
+                        if let Some((row_id, existing_number, _, _)) = existing {
+                            laravel::db::query!(
+                                tx,
+                                "UPDATE annotations \
+                                 SET comment = {comment}, \
+                                     has_screenshot = {has_screenshot}, \
+                                     screenshot_file = {next_screenshot_file}, \
+                                     payload_json = {payload_json}, \
+                                     revision = {next_revision}, \
+                                     updated_at = {updated_at} \
+                                 WHERE id = {row_id}"
+                            )
+                            .update()
+                            .await?;
+                            save_sequence_tx(
+                                tx,
+                                &project,
+                                last_number.max(existing_number),
+                                next_revision,
+                            )
+                            .await?;
+                        } else {
+                            let number = last_number + 1;
+                            let created_at = updated_at;
+                            let status = "todo".to_owned();
+                            let summary: Option<String> = None;
+                            let question = false;
+                            let claimed_at_iso: Option<String> = None;
+                            let completed_at_iso: Option<String> = None;
+                            laravel::db::query!(
+                                tx,
+                                "INSERT INTO annotations ( \
+                                    project_id, annotation_id, number, revision, status, comment, \
+                                    summary, question, has_screenshot, screenshot_file, created_at_iso, \
+                                    claimed_at_iso, completed_at_iso, payload_json, \
+                                    created_at, updated_at \
+                                 ) VALUES ( \
+                                    {project}, {id}, {number}, {next_revision}, {status}, {comment}, \
+                                    {summary}, {question}, {has_screenshot}, {next_screenshot_file}, {now_iso}, \
+                                    {claimed_at_iso}, {completed_at_iso}, {payload_json}, \
+                                    {created_at}, {updated_at} \
+                                 )"
+                            )
+                            .insert()
+                            .await?;
+                            save_sequence_tx(tx, &project, number, next_revision).await?;
+                        }
+                        Ok((next_revision, old_screenshot_file))
+                    })
+                    .await;
+
+                    if let Some(err) = domain_error {
+                        return Err(err);
                     }
-                    Ok(next_revision)
-                })
-                .await
-                .map_err(|_| AnnotationError::store("Could not save the annotation."))?;
-                let saved = Annotation::query()
+                    tx_outcome
+                        .map_err(|_| AnnotationError::store("Could not save the annotation."))
+                },
+            )
+            .await;
+
+        let (next_revision, old_screenshot_file) = match tx_result {
+            Ok(result) => result,
+            Err(error) => {
+                if let Some((rel, _)) = published_image {
+                    let dir_owned = dir.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        remove_versioned_screenshot(&dir_owned, &rel);
+                    })
+                    .await;
+                }
+                return Err(error);
+            }
+        };
+
+        if let Some((new_rel, _)) = published_image {
+            let dir_owned = dir.clone();
+            let id_owned = id.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Some(old_rel) = old_screenshot_file
+                    && old_rel != new_rel
+                {
+                    remove_versioned_screenshot(&dir_owned, &old_rel);
+                }
+                // Retire any pre-versioned legacy `<dir>/<id>.<ext>` file after commit.
+                remove_screenshots(&dir_owned, &id_owned, None);
+            })
+            .await;
+        }
+
+        self.notify(project_id, next_revision);
+        // A reload failure cannot roll back the committed row or its screenshot.
+        let saved = self
+            .inner
+            .app
+            .scope(async || {
+                Annotation::query()
                     .filter(
                         Annotation::project_id.eq(project.clone())
                             & Annotation::annotation_id.eq(id.clone()),
@@ -870,12 +1144,9 @@ impl Annotations {
                     .first()
                     .await
                     .map_err(|_| AnnotationError::store("Could not save the annotation."))?
-                    .ok_or_else(|| AnnotationError::store("Could not save the annotation."))?;
-                Ok((saved, next_revision))
+                    .ok_or_else(|| AnnotationError::store("Could not save the annotation."))
             })
             .await?;
-
-        self.notify(project_id, next_revision);
         Ok(row_to_json(&saved))
     }
 
@@ -894,89 +1165,123 @@ impl Annotations {
         let _guard = lock.lock().await;
         self.ensure_imported_locked(project_id, &dir).await?;
 
+        struct RemoveOutcome {
+            ids: Vec<String>,
+            screenshot_files: Vec<Option<String>>,
+            next_revision: Option<i64>,
+        }
+
         let project = project_id.to_owned();
-        let (removed, next_revision) = self
+        let outcome = self
             .inner
             .app
-            .scope(
-                async || -> Result<(Vec<String>, Option<i64>), AnnotationError> {
-                    let rows = Annotation::query()
-                        .filter(Annotation::project_id.eq(project.clone()))
-                        .order_by(Annotation::number.asc())
-                        .get()
-                        .await
-                        .map_err(|_| AnnotationError::store("Could not remove the annotations."))?;
-                    let candidates: Vec<&Annotation> = match &ids {
-                        None => rows.iter().collect(),
+            .scope(async || -> Result<RemoveOutcome, AnnotationError> {
+                laravel::db::transaction(async |tx| {
+                    // Acquire SQLite's RESERVED write lock BEFORE reading candidate rows.
+                    acquire_write_lock_tx(tx, &project).await?;
+                    let rows = laravel::db::query!(
+                        tx,
+                        "SELECT annotation_id, status, screenshot_file FROM annotations \
+                         WHERE project_id = {project} ORDER BY number ASC"
+                    )
+                    .select()
+                    .await?;
+                    let mut loaded = Vec::with_capacity(rows.len());
+                    for row in rows {
+                        loaded.push((
+                            row.try_get::<String>("annotation_id")?,
+                            row.try_get::<String>("status")?,
+                            row.try_get::<Option<String>>("screenshot_file")?,
+                        ));
+                    }
+                    let candidates: Vec<&(String, String, Option<String>)> = match &ids {
+                        None => loaded.iter().collect(),
                         Some(ids) => ids
                             .iter()
                             .filter(|id| is_annotation_id(id))
-                            .filter_map(|id| rows.iter().find(|r| r.annotation_id == *id))
+                            .filter_map(|id| loaded.iter().find(|r| r.0 == *id))
                             .collect(),
                     };
-                    let removed: Vec<String> = candidates
-                        .into_iter()
-                        .filter(|r| match scope {
-                            Some(AnnotationRemoveInputScope::Done) => r.status == "done",
-                            Some(AnnotationRemoveInputScope::Idle) => r.status != "in_progress",
+                    let mut removed = Vec::new();
+                    let mut removed_files = Vec::new();
+                    for (annotation_id, status, screenshot_file) in candidates {
+                        let matches_scope = match scope {
+                            Some(AnnotationRemoveInputScope::Done) => status == "done",
+                            Some(AnnotationRemoveInputScope::Idle) => status != "in_progress",
                             None => true,
-                        })
-                        .map(|r| r.annotation_id.clone())
-                        .collect();
+                        };
+                        if matches_scope {
+                            removed.push(annotation_id.clone());
+                            removed_files.push(screenshot_file.clone());
+                        }
+                    }
                     if removed.is_empty() {
-                        return Ok((Vec::new(), None));
+                        return Ok(RemoveOutcome {
+                            ids: Vec::new(),
+                            screenshot_files: Vec::new(),
+                            next_revision: None,
+                        });
                     }
 
-                    let next_revision = laravel::db::transaction(async |tx| {
-                        for id in &removed {
-                            laravel::db::query!(
-                                tx,
-                                "INSERT OR IGNORE INTO annotation_tombstones (project_id, annotation_id) \
-                                 VALUES ({project}, {id})"
-                            )
-                            .insert()
-                            .await?;
-                            laravel::db::query!(
-                                tx,
-                                "DELETE FROM annotations \
-                                 WHERE project_id = {project} AND annotation_id = {id}"
-                            )
-                            .delete()
-                            .await?;
-                        }
-
-                        // Prune oldest tombstones beyond MAX_TOMBSTONES.
-                        let keep = i64::try_from(MAX_TOMBSTONES).unwrap_or(10_000);
+                    for id in &removed {
                         laravel::db::query!(
                             tx,
-                            "DELETE FROM annotation_tombstones \
-                             WHERE project_id = {project} AND id NOT IN ( \
-                                 SELECT id FROM annotation_tombstones \
-                                 WHERE project_id = {project} \
-                                 ORDER BY id DESC LIMIT {keep} \
-                             )"
+                            "INSERT OR IGNORE INTO annotation_tombstones (project_id, annotation_id) \
+                             VALUES ({project}, {id})"
+                        )
+                        .insert()
+                        .await?;
+                        laravel::db::query!(
+                            tx,
+                            "DELETE FROM annotations \
+                             WHERE project_id = {project} AND annotation_id = {id}"
                         )
                         .delete()
                         .await?;
+                    }
 
-                        let (last_number, revision) = load_sequence_tx(tx, &project).await?;
-                        let next_revision = revision + 1;
-                        save_sequence_tx(tx, &project, last_number, next_revision).await?;
-                        Ok(next_revision)
+                    // Prune oldest tombstones beyond MAX_TOMBSTONES.
+                    let keep = i64::try_from(MAX_TOMBSTONES).unwrap_or(10_000);
+                    laravel::db::query!(
+                        tx,
+                        "DELETE FROM annotation_tombstones \
+                         WHERE project_id = {project} AND id NOT IN ( \
+                             SELECT id FROM annotation_tombstones \
+                             WHERE project_id = {project} \
+                             ORDER BY id DESC LIMIT {keep} \
+                         )"
+                    )
+                    .delete()
+                    .await?;
+
+                    let (last_number, revision) = load_sequence_tx(tx, &project).await?;
+                    let next_revision = revision + 1;
+                    save_sequence_tx(tx, &project, last_number, next_revision).await?;
+                    Ok(RemoveOutcome {
+                        ids: removed,
+                        screenshot_files: removed_files,
+                        next_revision: Some(next_revision),
                     })
-                    .await
-                    .map_err(|_| AnnotationError::store("Could not remove the annotations."))?;
-
-                    Ok((removed, Some(next_revision)))
-                },
-            )
+                })
+                .await
+                .map_err(|_| AnnotationError::store("Could not remove the annotations."))
+            })
             .await?;
+
+        let RemoveOutcome {
+            ids: removed,
+            screenshot_files: removed_files,
+            next_revision,
+        } = outcome;
 
         if let Some(next_revision) = next_revision {
             let removed_for_fs = removed.clone();
             let dir_owned = dir;
             let _ = tokio::task::spawn_blocking(move || {
-                for id in &removed_for_fs {
+                for (id, rel) in removed_for_fs.iter().zip(removed_files.iter()) {
+                    if let Some(rel) = rel {
+                        remove_versioned_screenshot(&dir_owned, rel);
+                    }
                     remove_screenshots(&dir_owned, id, None);
                 }
             })
@@ -1013,29 +1318,36 @@ impl Annotations {
                     let updated_at = Timestamp::now();
                     match id {
                         Some(target_id) => {
-                            let existing = Annotation::query()
-                                .filter(
-                                    Annotation::project_id.eq(project.clone())
-                                        & Annotation::annotation_id.eq(target_id.clone()),
+                            let mut domain_error: Option<AnnotationError> = None;
+                            let tx_outcome = laravel::db::transaction(async |tx| {
+                                acquire_write_lock_tx(tx, &project).await?;
+                                let existing = laravel::db::query!(
+                                    tx,
+                                    "SELECT id, annotation_id, status FROM annotations \
+                                     WHERE project_id = {project} AND annotation_id = {target_id} LIMIT 1"
                                 )
-                                .first()
-                                .await
-                                .map_err(|_| {
-                                    AnnotationError::store("Could not read the annotations.")
-                                })?
-                                .ok_or_else(|| AnnotationError::NotFound {
-                                    project_id: project.clone(),
-                                    id: target_id.clone(),
-                                })?;
-                            if existing.status != "todo" {
-                                return Err(AnnotationError::Conflict {
-                                    id: existing.annotation_id,
-                                    status: existing.status,
-                                    expected: "todo".to_owned(),
-                                });
-                            }
-                            let row_id = existing.id;
-                            let next_revision = laravel::db::transaction(async |tx| {
+                                .select()
+                                .await?
+                                .into_iter()
+                                .next();
+                                let Some(existing) = existing else {
+                                    domain_error = Some(AnnotationError::NotFound {
+                                        project_id: project.clone(),
+                                        id: target_id.clone(),
+                                    });
+                                    return Err(laravel::Error::msg("annotation_not_found"));
+                                };
+                                let row_id: i64 = existing.try_get("id")?;
+                                let annotation_id: String = existing.try_get("annotation_id")?;
+                                let status: String = existing.try_get("status")?;
+                                if status != "todo" {
+                                    domain_error = Some(AnnotationError::Conflict {
+                                        id: annotation_id,
+                                        status,
+                                        expected: "todo".to_owned(),
+                                    });
+                                    return Err(laravel::Error::msg("annotation_conflict"));
+                                }
                                 let (last_number, revision) = load_sequence_tx(tx, &project).await?;
                                 let next_revision = revision + 1;
                                 let affected = laravel::db::query!(
@@ -1054,22 +1366,23 @@ impl Annotations {
                                 .update()
                                 .await?;
                                 if affected == 0 {
-                                    return Ok(None);
+                                    domain_error = Some(AnnotationError::Conflict {
+                                        id: annotation_id,
+                                        status,
+                                        expected: "todo".to_owned(),
+                                    });
+                                    return Err(laravel::Error::msg("annotation_conflict"));
                                 }
                                 save_sequence_tx(tx, &project, last_number, next_revision).await?;
-                                Ok(Some(next_revision))
+                                Ok((row_id, next_revision))
                             })
-                            .await
-                            .map_err(|_| {
+                            .await;
+                            if let Some(err) = domain_error {
+                                return Err(err);
+                            }
+                            let (row_id, next_revision) = tx_outcome.map_err(|_| {
                                 AnnotationError::store("Could not save the annotation.")
                             })?;
-                            let Some(next_revision) = next_revision else {
-                                return Err(AnnotationError::Conflict {
-                                    id: existing.annotation_id,
-                                    status: existing.status,
-                                    expected: "todo".to_owned(),
-                                });
-                            };
                             let updated = Annotation::find(row_id)
                                 .await
                                 .map_err(|_| {
@@ -1081,23 +1394,24 @@ impl Annotations {
                             Ok(Some((updated, next_revision)))
                         }
                         None => {
-                            let candidate = Annotation::query()
-                                .filter(
-                                    Annotation::project_id.eq(project.clone())
-                                        & Annotation::status.eq("todo")
-                                        & Annotation::question.eq(false),
+                            let claimed_row = laravel::db::transaction(async |tx| {
+                                acquire_write_lock_tx(tx, &project).await?;
+                                let candidate = laravel::db::query!(
+                                    tx,
+                                    "SELECT id FROM annotations \
+                                     WHERE project_id = {project} \
+                                       AND status = 'todo' \
+                                       AND question = 0 \
+                                     ORDER BY number ASC LIMIT 1"
                                 )
-                                .order_by(Annotation::number.asc())
-                                .first()
-                                .await
-                                .map_err(|_| {
-                                    AnnotationError::store("Could not read the annotations.")
-                                })?;
-                            let Some(candidate) = candidate else {
-                                return Ok(None);
-                            };
-                            let row_id = candidate.id;
-                            let next_revision = laravel::db::transaction(async |tx| {
+                                .select()
+                                .await?
+                                .into_iter()
+                                .next();
+                                let Some(candidate) = candidate else {
+                                    return Ok(None);
+                                };
+                                let row_id: i64 = candidate.try_get("id")?;
                                 let (last_number, revision) = load_sequence_tx(tx, &project).await?;
                                 let next_revision = revision + 1;
                                 let affected = laravel::db::query!(
@@ -1119,13 +1433,13 @@ impl Annotations {
                                     return Ok(None);
                                 }
                                 save_sequence_tx(tx, &project, last_number, next_revision).await?;
-                                Ok(Some(next_revision))
+                                Ok(Some((row_id, next_revision)))
                             })
                             .await
                             .map_err(|_| {
                                 AnnotationError::store("Could not save the annotation.")
                             })?;
-                            let Some(next_revision) = next_revision else {
+                            let Some((row_id, next_revision)) = claimed_row else {
                                 return Ok(None);
                             };
                             let updated = Annotation::find(row_id)
@@ -1179,32 +1493,42 @@ impl Annotations {
             .app
             .scope(
                 async || -> Result<(Annotation, Option<i64>), AnnotationError> {
-                    let current = Annotation::query()
-                        .filter(
-                            Annotation::project_id.eq(project.clone())
-                                & Annotation::annotation_id.eq(id.clone()),
-                        )
-                        .first()
-                        .await
-                        .map_err(|_| AnnotationError::store("Could not read the annotations."))?
-                        .ok_or_else(|| AnnotationError::NotFound {
-                            project_id: project.clone(),
-                            id: id.clone(),
-                        })?;
-                    if current.status == "done" {
-                        return Ok((current, None));
-                    }
-                    if current.status != "in_progress" {
-                        return Err(AnnotationError::Conflict {
-                            id: current.annotation_id,
-                            status: current.status,
-                            expected: "in_progress".to_owned(),
-                        });
-                    }
                     let updated_at = Timestamp::now();
-                    let next_summary = trimmed_summary.or(current.summary);
-                    let row_id = current.id;
-                    let next_revision = laravel::db::transaction(async |tx| {
+                    let mut domain_error: Option<AnnotationError> = None;
+                    let tx_outcome = laravel::db::transaction(async |tx| {
+                        acquire_write_lock_tx(tx, &project).await?;
+                        let current = laravel::db::query!(
+                            tx,
+                            "SELECT id, annotation_id, status, summary FROM annotations \
+                             WHERE project_id = {project} AND annotation_id = {id} LIMIT 1"
+                        )
+                        .select()
+                        .await?
+                        .into_iter()
+                        .next();
+                        let Some(current) = current else {
+                            domain_error = Some(AnnotationError::NotFound {
+                                project_id: project.clone(),
+                                id: id.clone(),
+                            });
+                            return Err(laravel::Error::msg("annotation_not_found"));
+                        };
+                        let row_id: i64 = current.try_get("id")?;
+                        let annotation_id: String = current.try_get("annotation_id")?;
+                        let status: String = current.try_get("status")?;
+                        let existing_summary: Option<String> = current.try_get("summary")?;
+                        if status == "done" {
+                            return Ok((row_id, None));
+                        }
+                        if status != "in_progress" {
+                            domain_error = Some(AnnotationError::Conflict {
+                                id: annotation_id,
+                                status,
+                                expected: "in_progress".to_owned(),
+                            });
+                            return Err(laravel::Error::msg("annotation_conflict"));
+                        }
+                        let next_summary = trimmed_summary.clone().or(existing_summary);
                         let (last_number, revision) = load_sequence_tx(tx, &project).await?;
                         let next_revision = revision + 1;
                         laravel::db::query!(
@@ -1220,15 +1544,19 @@ impl Annotations {
                         .update()
                         .await?;
                         save_sequence_tx(tx, &project, last_number, next_revision).await?;
-                        Ok(next_revision)
+                        Ok((row_id, Some(next_revision)))
                     })
-                    .await
-                    .map_err(|_| AnnotationError::store("Could not save the annotation."))?;
+                    .await;
+                    if let Some(err) = domain_error {
+                        return Err(err);
+                    }
+                    let (row_id, changed_revision) = tx_outcome
+                        .map_err(|_| AnnotationError::store("Could not save the annotation."))?;
                     let updated = Annotation::find(row_id)
                         .await
                         .map_err(|_| AnnotationError::store("Could not save the annotation."))?
                         .ok_or_else(|| AnnotationError::store("Could not save the annotation."))?;
-                    Ok((updated, Some(next_revision)))
+                    Ok((updated, changed_revision))
                 },
             )
             .await?;
@@ -1271,32 +1599,42 @@ impl Annotations {
             .app
             .scope(
                 async || -> Result<(Annotation, Option<i64>), AnnotationError> {
-                    let current = Annotation::query()
-                        .filter(
-                            Annotation::project_id.eq(project.clone())
-                                & Annotation::annotation_id.eq(id.clone()),
-                        )
-                        .first()
-                        .await
-                        .map_err(|_| AnnotationError::store("Could not read the annotations."))?
-                        .ok_or_else(|| AnnotationError::NotFound {
-                            project_id: project.clone(),
-                            id: id.clone(),
-                        })?;
-                    if current.status == "todo" {
-                        return Ok((current, None));
-                    }
-                    if current.status != "in_progress" {
-                        return Err(AnnotationError::Conflict {
-                            id: current.annotation_id,
-                            status: current.status,
-                            expected: "in_progress".to_owned(),
-                        });
-                    }
                     let updated_at = Timestamp::now();
-                    let next_summary = text_summary.or(current.summary);
-                    let row_id = current.id;
-                    let next_revision = laravel::db::transaction(async |tx| {
+                    let mut domain_error: Option<AnnotationError> = None;
+                    let tx_outcome = laravel::db::transaction(async |tx| {
+                        acquire_write_lock_tx(tx, &project).await?;
+                        let current = laravel::db::query!(
+                            tx,
+                            "SELECT id, annotation_id, status, summary FROM annotations \
+                             WHERE project_id = {project} AND annotation_id = {id} LIMIT 1"
+                        )
+                        .select()
+                        .await?
+                        .into_iter()
+                        .next();
+                        let Some(current) = current else {
+                            domain_error = Some(AnnotationError::NotFound {
+                                project_id: project.clone(),
+                                id: id.clone(),
+                            });
+                            return Err(laravel::Error::msg("annotation_not_found"));
+                        };
+                        let row_id: i64 = current.try_get("id")?;
+                        let annotation_id: String = current.try_get("annotation_id")?;
+                        let status: String = current.try_get("status")?;
+                        let existing_summary: Option<String> = current.try_get("summary")?;
+                        if status == "todo" {
+                            return Ok((row_id, None));
+                        }
+                        if status != "in_progress" {
+                            domain_error = Some(AnnotationError::Conflict {
+                                id: annotation_id,
+                                status,
+                                expected: "in_progress".to_owned(),
+                            });
+                            return Err(laravel::Error::msg("annotation_conflict"));
+                        }
+                        let next_summary = text_summary.clone().or(existing_summary);
                         let (last_number, revision) = load_sequence_tx(tx, &project).await?;
                         let next_revision = revision + 1;
                         laravel::db::query!(
@@ -1314,15 +1652,19 @@ impl Annotations {
                         .update()
                         .await?;
                         save_sequence_tx(tx, &project, last_number, next_revision).await?;
-                        Ok(next_revision)
+                        Ok((row_id, Some(next_revision)))
                     })
-                    .await
-                    .map_err(|_| AnnotationError::store("Could not save the annotation."))?;
+                    .await;
+                    if let Some(err) = domain_error {
+                        return Err(err);
+                    }
+                    let (row_id, changed_revision) = tx_outcome
+                        .map_err(|_| AnnotationError::store("Could not save the annotation."))?;
                     let updated = Annotation::find(row_id)
                         .await
                         .map_err(|_| AnnotationError::store("Could not save the annotation."))?
                         .ok_or_else(|| AnnotationError::store("Could not save the annotation."))?;
-                    Ok((updated, Some(next_revision)))
+                    Ok((updated, changed_revision))
                 },
             )
             .await?;
@@ -1348,7 +1690,7 @@ impl Annotations {
 
         let project = project_id.to_owned();
         let annotation_id = id.clone();
-        let has_screenshot = self
+        let row = self
             .inner
             .app
             .scope(async || {
@@ -1361,13 +1703,16 @@ impl Annotations {
                     .await
             })
             .await
-            .map_err(|_| AnnotationError::store("Could not read the annotations."))?
-            .is_some_and(|row| row.has_screenshot);
+            .map_err(|_| AnnotationError::store("Could not read the annotations."))?;
 
-        if !has_screenshot {
+        let Some(row) = row.filter(|row| row.has_screenshot) else {
             return Ok(None);
-        }
+        };
+        let screenshot_rel = row.screenshot_file;
         tokio::task::spawn_blocking(move || {
+            if let Some(rel) = screenshot_rel {
+                return resolve_versioned_screenshot(&dir, &rel).filter(|file| file.exists());
+            }
             SCREENSHOT_EXTENSIONS
                 .iter()
                 .map(|extension| screenshot_file(&dir, &id, extension))

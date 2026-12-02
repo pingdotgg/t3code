@@ -78,6 +78,9 @@ pub fn scrub_inherited_env(command: &mut Command) {
     for name in dropped {
         command.env_remove(name);
     }
+    command
+        .env_remove("CONN_LARAVEL_APP_KEY")
+        .env_remove("CONN_LARAVEL_APP_PREVIOUS_KEYS");
 }
 
 /// Settings for every run: a bare repository opens only when named, the fsmonitor daemon
@@ -450,6 +453,19 @@ mod tests {
         {
             assert!(!drops(OsStr::new(name)), "{name}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scrub_inherited_env_strips_laravel_keys() {
+        let mut command = Command::new("/bin/sh");
+        command
+            .args(["-c", "test -z \"${CONN_LARAVEL_APP_KEY+x}\" && test -z \"${CONN_LARAVEL_APP_PREVIOUS_KEYS+x}\" && test \"$GIT_AUTHOR_NAME\" = author"])
+            .env("CONN_LARAVEL_APP_KEY", "test-only-key")
+            .env("CONN_LARAVEL_APP_PREVIOUS_KEYS", "test-only-previous-key")
+            .env("GIT_AUTHOR_NAME", "author");
+        scrub_inherited_env(&mut command);
+        assert!(command.status().expect("run child").success());
     }
 
     #[test]

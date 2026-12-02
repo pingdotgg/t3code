@@ -53,6 +53,12 @@ impl<'de> Deserialize<'de> for JsNumber {
             fn visit_u64<E: de::Error>(self, v: u64) -> Result<JsNumber, E> {
                 Ok(JsNumber(v as f64))
             }
+            fn visit_i128<E: de::Error>(self, v: i128) -> Result<JsNumber, E> {
+                Ok(JsNumber(v as f64))
+            }
+            fn visit_u128<E: de::Error>(self, v: u128) -> Result<JsNumber, E> {
+                Ok(JsNumber(v as f64))
+            }
             fn visit_str<E: de::Error>(self, v: &str) -> Result<JsNumber, E> {
                 match v {
                     "NaN" => Ok(JsNumber(f64::NAN)),
@@ -353,11 +359,57 @@ mod tests {
         let neg_inf: JsNumber = serde_json::from_str("\"-Infinity\"").expect("-Infinity decodes");
         assert_eq!(neg_inf, JsNumber(f64::NEG_INFINITY), "-Infinity value");
 
-        for (raw, expected) in [("7.5", 7.5), ("0", 0.0), ("-42", -42.0), ("1.25e2", 125.0)] {
+        let neg_zero: JsNumber = serde_json::from_str("-0").expect("negative zero decodes");
+        assert_eq!(neg_zero, JsNumber(0.0), "negative zero numeric value");
+        assert!(
+            neg_zero.0.is_sign_negative(),
+            "negative zero keeps negative sign"
+        );
+
+        let over_u64_val: serde_json::Value =
+            serde_json::from_str("18446744073709551616").expect("over-u64 JSON parses");
+        let over_u64: JsNumber =
+            serde_json::from_value(over_u64_val).expect("over-u64 decodes from Value");
+        assert_eq!(over_u64, JsNumber(18446744073709551616.0), "over-u64 value");
+
+        let under_i64_val: serde_json::Value =
+            serde_json::from_str("-9223372036854775809").expect("under-i64 JSON parses");
+        let under_i64: JsNumber =
+            serde_json::from_value(under_i64_val).expect("under-i64 decodes from Value");
+        assert_eq!(
+            under_i64,
+            JsNumber(-9223372036854775809.0),
+            "under-i64 value"
+        );
+
+        let huge_int_val: serde_json::Value =
+            serde_json::from_str("999999999999999999999999999999999999999")
+                .expect("huge integer JSON parses");
+        let huge_int: JsNumber =
+            serde_json::from_value(huge_int_val).expect("huge integer decodes from Value");
+        assert_eq!(huge_int, JsNumber(1e39), "huge integer value");
+
+        for (raw, expected) in [
+            ("0.5", 0.5),
+            ("7.5", 7.5),
+            ("0", 0.0),
+            ("-0", -0.0),
+            ("-42", -42.0),
+            ("1.25e2", 125.0),
+            ("18446744073709551616", 18446744073709551616.0),
+            ("-9223372036854775809", -9223372036854775809.0),
+            ("999999999999999999999999999999999999999", 1e39),
+        ] {
             let input = format!(r#"{{"$serde_json::private::Number":"{raw}"}}"#);
             let decoded: JsNumber =
                 serde_json::from_str(&input).expect("private number map decodes");
             assert_eq!(decoded, JsNumber(expected), "private number map for {raw}");
+            if raw == "-0" {
+                assert!(
+                    decoded.0.is_sign_negative(),
+                    "private number map preserves -0 sign"
+                );
+            }
         }
 
         for bad in [

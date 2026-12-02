@@ -72,6 +72,9 @@ pub async fn run_collect(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    for name in crate::process::STRIPPED_SERVER_ENV {
+        command.env_remove(name);
+    }
     if let Some(cwd) = cwd {
         command.current_dir(cwd);
     }
@@ -269,6 +272,32 @@ mod tests {
         assert_eq!(out.stdout, "out\n");
         assert_eq!(out.stderr, "err\n");
         assert_eq!(out.code, 3);
+    }
+
+    #[tokio::test]
+    async fn run_collect_strips_laravel_keys_from_explicit_environment() {
+        let mut environment = path_env();
+        environment.extend([
+            ("CONN_LARAVEL_APP_KEY".into(), "test-only-key".into()),
+            (
+                "CONN_LARAVEL_APP_PREVIOUS_KEYS".into(),
+                "test-only-previous-key".into(),
+            ),
+            ("KEPT".into(), "kept".into()),
+        ]);
+        let out = run_collect(
+            "sh",
+            &["-c", "test -z \"${CONN_LARAVEL_APP_KEY+x}\" && test -z \"${CONN_LARAVEL_APP_PREVIOUS_KEYS+x}\" && printf %s \"$KEPT\""],
+            &environment,
+            None,
+            None,
+            Duration::from_secs(5),
+        )
+        .await
+        .expect("probe runs")
+        .expect("probe finishes");
+        assert_eq!(out.code, 0);
+        assert_eq!(out.stdout, "kept");
     }
 
     #[tokio::test]

@@ -28,8 +28,20 @@ use laravel::{
 /// Persistent `APP_KEY` file in the server state directory (`0600`).
 pub const APP_KEY_FILE: &str = "laravel-app.key";
 
+/// Prefix for temporary key files staged before atomic publication.
+pub const APP_KEY_TMP_PREFIX: &str = "laravel-app.key.tmp-";
+
+/// Conn-specific environment variable for overriding the embedded Laravel `APP_KEY`.
+pub const APP_KEY_ENV: &str = "CONN_LARAVEL_APP_KEY";
+
+/// Conn-specific environment variable for previous embedded Laravel encryption keys.
+pub const APP_PREVIOUS_KEYS_ENV: &str = "CONN_LARAVEL_APP_PREVIOUS_KEYS";
+
 /// Dedicated SQLite database for `laravel-rust` models and tables.
 pub const APP_DB_FILE: &str = "app.sqlite";
+
+/// Advisory lock file serializing `migrate --force` across daemon and CLI processes (`0600`).
+pub const MIGRATE_LOCK_FILE: &str = "app.sqlite.migrate.lock";
 
 /// Optional callback that registers Laravel routes during [`AppHandle::boot_with_options`].
 pub type RouteConfigurator = Box<dyn FnOnce(&mut laravel::routing::Routing) + Send>;
@@ -39,6 +51,12 @@ pub type RouteConfigurator = Box<dyn FnOnce(&mut laravel::routing::Routing) + Se
 pub enum LaravelAppError {
     #[error("cannot prepare state directory or APP_KEY file: {0}")]
     Io(#[from] io::Error),
+    #[error("invalid Laravel encryption key: {0}")]
+    InvalidKey(String),
+    #[error(
+        "refusing to generate a new {key_path} because {db_path} already contains encrypted records; restore the original laravel-app.key or set {APP_KEY_ENV}"
+    )]
+    MissingKeyForEncryptedDb { key_path: String, db_path: String },
     #[error("background task failed while preparing Laravel state: {0}")]
     Join(String),
     #[error("cannot configure Laravel application: {0}")]
@@ -91,6 +109,9 @@ pub struct AppHandle {
     key_path: PathBuf,
     auth_slot: AuthStoreSlot,
     state_slot: LateAppState,
+    /// Additional route URIs registered via `boot_with_options`'s `configure_routing` callback
+    /// (empty in production; used by tests that mount extra Laravel probe routes).
+    extra_routes: Arc<[String]>,
     /// Test-only: route DB operations through an unpaused helper runtime so `#[tokio::test(start_paused = true)]`
     /// tests do not trip SQLx's `acquire_timeout` or Laravel's connection-parking sweep timer.
     #[cfg(test)]
@@ -121,14 +142,14 @@ fn run_on_test_runtime<T: Send>(future: impl std::future::Future<Output = T> + S
 
 impl AppHandle {
     /// Boots the embedded Laravel application for `state_dir`, persisting `APP_KEY` at
-    /// `<state-dir>/laravel-app.key` (unless `APP_KEY` is set in the process environment),
-    /// forwarding `APP_PREVIOUS_KEYS` when present, opening `<state-dir>/app.sqlite`, and
-    /// running pending migrations programmatically.
+    /// `<state-dir>/laravel-app.key` (unless `CONN_LARAVEL_APP_KEY` is set in the process
+    /// environment), forwarding `CONN_LARAVEL_APP_PREVIOUS_KEYS` when present, opening
+    /// `<state-dir>/app.sqlite`, and running pending migrations programmatically.
     pub async fn boot(state_dir: &Path) -> Result<Self, LaravelAppError> {
         Self::boot_with_keys(
             state_dir,
-            std::env::var("APP_KEY").ok(),
-            std::env::var("APP_PREVIOUS_KEYS").ok(),
+            std::env::var(APP_KEY_ENV).ok(),
+            std::env::var(APP_PREVIOUS_KEYS_ENV).ok(),
             None,
         )
         .await
@@ -159,27 +180,57 @@ impl AppHandle {
                 load_or_create_app_key(&state_dir_owned, app_key_override.as_deref())?;
             let db_path = state_dir_owned.join(APP_DB_FILE);
             ensure_private_sqlite_file(&db_path)?;
-            Ok::<_, io::Error>((app_key, key_path, db_path))
+            Ok::<_, LaravelAppError>((app_key, key_path, db_path))
         })
         .await
         .map_err(|error| LaravelAppError::Join(error.to_string()))??;
 
+        let validated_previous_keys =
+            validate_previous_keys(app_previous_keys_override.as_deref())?;
+
         let auth_slot = AuthStoreSlot::default();
         let state_slot = LateAppState::default();
+        let has_custom_routing = configure_routing.is_some();
         let app = build_application(
             state_dir,
             &db_path,
             app_key,
-            app_previous_keys_override,
+            validated_previous_keys,
             auth_slot.clone(),
             state_slot.clone(),
             configure_routing,
         )?;
+        let extra_routes: Arc<[String]> = if has_custom_routing {
+            app.routes()
+                .iter()
+                .filter(|route| {
+                    route.handler.starts_with("conn_server::")
+                        && !route
+                            .handler
+                            .starts_with("conn_server::http::controllers::")
+                })
+                .map(|route| route.uri.clone())
+                .collect::<Vec<_>>()
+                .into()
+        } else {
+            Arc::from([])
+        };
         app.boot()
             .await
             .map_err(|error| LaravelAppError::Boot(format!("{error:#}")))?;
+        app.encrypter()
+            .map_err(|error| LaravelAppError::InvalidKey(error.to_string()))?;
 
+        let state_dir_for_lock = state_dir.to_path_buf();
+        let _migrate_lock = tokio::task::spawn_blocking(move || {
+            let lock = acquire_migration_lock(&state_dir_for_lock)?;
+            sweep_abandoned_key_tmp_files(&state_dir_for_lock);
+            Ok::<_, io::Error>(lock)
+        })
+        .await
+        .map_err(|error| LaravelAppError::Join(error.to_string()))??;
         let migrate = app.command("migrate --force").await;
+        drop(_migrate_lock);
         if migrate.exit_code() != 0 {
             let output = format!("{}{}", migrate.output(), migrate.error_output());
             return Err(LaravelAppError::Migrate {
@@ -199,6 +250,7 @@ impl AppHandle {
             key_path,
             auth_slot,
             state_slot,
+            extra_routes,
             #[cfg(test)]
             use_test_runtime: false,
         })
@@ -255,6 +307,11 @@ impl AppHandle {
         self.app.clone().into_router()
     }
 
+    /// Returns any extra `conn_server` route URIs registered through `boot_with_options`.
+    pub(crate) fn extra_routes(&self) -> Arc<[String]> {
+        Arc::clone(&self.extra_routes)
+    }
+
     /// Returns the underlying [`Application`].
     pub const fn app(&self) -> &Application {
         &self.app
@@ -268,6 +325,43 @@ impl AppHandle {
     /// Returns the `<state-dir>/laravel-app.key` path.
     pub fn key_path(&self) -> &Path {
         &self.key_path
+    }
+
+    /// Runs a non-blocking SQLite WAL checkpoint (`PRAGMA wal_checkpoint(PASSIVE)`) and verifies
+    /// that all WAL frames were flushed into `<state-dir>/app.sqlite` (`busy == 0 && log >= 0 &&
+    /// checkpointed == log`), followed by `sync_all()` on the database file.
+    ///
+    /// Returns `Ok(true)` only when the durability boundary is verified (safe to unlink a retired
+    /// legacy source file), or `Ok(false)` when an active reader prevented a full checkpoint
+    /// (caller must retain the legacy file for retry on a later boot).
+    pub async fn durable_checkpoint(&self) -> Result<bool, LaravelAppError> {
+        let checkpointed = self
+            .scope(async || -> laravel::Result<bool> {
+                let rows = laravel::db::query!("PRAGMA wal_checkpoint(PASSIVE)")
+                    .select()
+                    .await?;
+                let Some(row) = rows.first() else {
+                    return Ok(false);
+                };
+                let busy: i64 = row.try_get("busy")?;
+                let log: i64 = row.try_get("log")?;
+                let checkpointed: i64 = row.try_get("checkpointed")?;
+                Ok(busy == 0 && log >= 0 && checkpointed == log)
+            })
+            .await
+            .map_err(|error| LaravelAppError::Boot(format!("wal checkpoint failed: {error:#}")))?;
+        if checkpointed {
+            let db_path = self.db_path.clone();
+            tokio::task::spawn_blocking(move || {
+                if db_path.try_exists()? {
+                    fs::File::open(&db_path)?.sync_all()?;
+                }
+                Ok::<(), io::Error>(())
+            })
+            .await
+            .map_err(|error| LaravelAppError::Join(error.to_string()))??;
+        }
+        Ok(checkpointed)
     }
 
     /// Gracefully closes the `app.sqlite` database pool during server shutdown.
@@ -414,56 +508,235 @@ fn build_application(
     Ok(builder.try_create()?)
 }
 
-/// Resolves `APP_KEY` from an explicit env override or loads/generates `<state-dir>/laravel-app.key`.
-fn load_or_create_app_key(
-    state_dir: &Path,
-    env_override: Option<&str>,
-) -> io::Result<(String, PathBuf)> {
+/// Exclusive advisory lock guard serializing `migrate --force` on `<state-dir>/app.sqlite`.
+#[derive(Debug)]
+pub(crate) struct MigrationLockGuard(
+    #[expect(
+        dead_code,
+        reason = "holds the OS file descriptor open for the duration of the flock"
+    )]
+    fs::File,
+);
+
+/// Acquires an exclusive `flock` advisory lock on `<state-dir>/app.sqlite.migrate.lock` (`0600`).
+pub(crate) fn acquire_migration_lock(state_dir: &Path) -> io::Result<MigrationLockGuard> {
     fs::create_dir_all(state_dir)?;
-    let key_path = state_dir.join(APP_KEY_FILE);
-    if let Some(override_key) = env_override.map(str::trim).filter(|key| !key.is_empty()) {
-        return Ok((override_key.to_owned(), key_path));
-    }
-    if key_path.try_exists()? {
-        let existing = fs::read_to_string(&key_path)?;
-        let trimmed = existing.trim();
-        if !trimmed.is_empty() {
-            return Ok((trimmed.to_owned(), key_path));
-        }
-    }
-    let generated = Encrypter::generate_key(Cipher::Aes256Cbc);
-    write_new_private_key(&key_path, &generated)
-}
-
-/// Atomically creates `<state-dir>/laravel-app.key` (`0600`) without clobbering a key written by
-/// a concurrent process. If another process created the file first, reads and returns its key.
-fn write_new_private_key(key_path: &Path, generated: &str) -> io::Result<(String, PathBuf)> {
-    use std::io::Write as _;
-
+    let lock_path = state_dir.join(MIGRATE_LOCK_FILE);
     let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
+    options.read(true).write(true).create(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt as _;
         options.mode(0o600);
     }
-    match options.open(key_path) {
-        Ok(mut file) => {
-            file.write_all(format!("{generated}\n").as_bytes())?;
-            file.sync_all()?;
+    let file = options.open(&lock_path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+        rustix::fs::flock(&file, rustix::fs::FlockOperation::LockExclusive)
+            .map_err(io::Error::from)?;
+    }
+    Ok(MigrationLockGuard(file))
+}
+
+/// Validates that `raw` is a 32-byte AES-256 Laravel key using Laravel's own strict
+/// [`Encrypter::new`] parser (canonical standard base64 with zero trailing bits, or 32 raw bytes).
+pub(crate) fn validate_aes256_app_key(raw: &str) -> Result<String, LaravelAppError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(LaravelAppError::InvalidKey(
+            "key must not be empty".to_owned(),
+        ));
+    }
+    Encrypter::new(trimmed, Cipher::Aes256Cbc).map_err(|error| {
+        LaravelAppError::InvalidKey(format!("{error} (expected a 32-byte AES-256 key)"))
+    })?;
+    Ok(trimmed.to_owned())
+}
+
+fn validate_previous_keys(raw: Option<&str>) -> Result<Option<String>, LaravelAppError> {
+    let Some(value) = raw.map(str::trim).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    let mut validated = Vec::new();
+    for part in value.split(',') {
+        let trimmed = part.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        validated.push(validate_aes256_app_key(trimmed)?);
+    }
+    if validated.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(validated.join(",")))
+    }
+}
+
+/// Sweeps any abandoned `laravel-app.key.tmp-*` (or legacy `laravel-app.key.*.tmp`) files left
+/// behind in `state_dir` by a crashed process. Must be called while holding `acquire_migration_lock`.
+fn sweep_abandoned_key_tmp_files(state_dir: &Path) {
+    let Ok(entries) = fs::read_dir(state_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let is_tmp = name.starts_with(APP_KEY_TMP_PREFIX)
+            || (name.starts_with("laravel-app.key.") && name.ends_with(".tmp"));
+        if is_tmp {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// Returns `true` if `<state-dir>/app.sqlite` already exists on disk and contains any rows
+/// encrypted with `APP_KEY` (`scheduled_tasks.webhook_secret`, `test_logins`, `secret_requests`,
+/// or `secrets`).
+fn db_has_encrypted_rows(db_path: &Path) -> io::Result<bool> {
+    if !db_path.try_exists()? {
+        return Ok(false);
+    }
+    if fs::metadata(db_path)?.len() == 0 {
+        return Ok(false);
+    }
+    let conn = rusqlite::Connection::open_with_flags(
+        db_path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|error| {
+        io::Error::other(format!(
+            "open {} to check encrypted rows: {error}",
+            db_path.display()
+        ))
+    })?;
+
+    let checks = [
+        (
+            "scheduled_tasks",
+            "SELECT 1 FROM scheduled_tasks WHERE webhook_secret IS NOT NULL AND TRIM(webhook_secret) != '' LIMIT 1",
+        ),
+        ("test_logins", "SELECT 1 FROM test_logins LIMIT 1"),
+        ("secret_requests", "SELECT 1 FROM secret_requests LIMIT 1"),
+        ("secrets", "SELECT 1 FROM secrets LIMIT 1"),
+    ];
+
+    for (table, sql) in checks {
+        let exists: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+                [table],
+                |row| row.get(0),
+            )
+            .map_err(|error| io::Error::other(format!("inspect {table} table: {error}")))?;
+        if !exists {
+            continue;
+        }
+        let has_row = match conn.query_row(sql, [], |_| Ok(true)) {
+            Ok(true) => true,
+            Ok(false) => false,
+            Err(rusqlite::Error::QueryReturnedNoRows) => false,
+            Err(error) => {
+                return Err(io::Error::other(format!(
+                    "query encrypted rows in {table}: {error}"
+                )));
+            }
+        };
+        if has_row {
+            return Ok(true);
+        }
+    }
+
+    Ok(false)
+}
+
+/// Resolves `APP_KEY` from an explicit env override or loads/generates `<state-dir>/laravel-app.key`.
+fn load_or_create_app_key(
+    state_dir: &Path,
+    env_override: Option<&str>,
+) -> Result<(String, PathBuf), LaravelAppError> {
+    fs::create_dir_all(state_dir)?;
+    let key_path = state_dir.join(APP_KEY_FILE);
+    if let Some(override_key) = env_override.map(str::trim).filter(|key| !key.is_empty()) {
+        let validated = validate_aes256_app_key(override_key)?;
+        return Ok((validated, key_path));
+    }
+    if key_path.try_exists()? {
+        let existing = fs::read_to_string(&key_path)?;
+        let trimmed = existing.trim();
+        if !trimmed.is_empty() {
+            let validated = validate_aes256_app_key(trimmed)?;
+            return Ok((validated, key_path));
+        }
+    }
+    let _lock = acquire_migration_lock(state_dir)?;
+    if key_path.try_exists()? {
+        let existing = fs::read_to_string(&key_path)?;
+        let trimmed = existing.trim();
+        if !trimmed.is_empty() {
+            let validated = validate_aes256_app_key(trimmed)?;
+            return Ok((validated, key_path));
+        }
+    }
+    let db_path = state_dir.join(APP_DB_FILE);
+    if db_has_encrypted_rows(&db_path)? {
+        return Err(LaravelAppError::MissingKeyForEncryptedDb {
+            key_path: key_path.display().to_string(),
+            db_path: db_path.display().to_string(),
+        });
+    }
+    let generated = Encrypter::generate_key(Cipher::Aes256Cbc);
+    let created = write_new_private_key(&key_path, &generated)?;
+    sweep_abandoned_key_tmp_files(state_dir);
+    Ok(created)
+}
+
+/// Atomically creates `<state-dir>/laravel-app.key` (`0600`) without clobbering a key written by
+/// a concurrent process. Writes to a private `laravel-app.key.tmp-<uuid>` file, `sync_all()`s it,
+/// publishes via exclusive `hard_link`, removes the temp file, and propagates parent directory
+/// `sync_all()` errors. On `AlreadyExists`, reads and validates the winning key without ever
+/// overwriting it.
+fn write_new_private_key(
+    key_path: &Path,
+    generated: &str,
+) -> Result<(String, PathBuf), LaravelAppError> {
+    use std::io::Write as _;
+
+    let parent = key_path
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "key_path has no parent"))?;
+    let tmp_path = parent.join(format!("{APP_KEY_TMP_PREFIX}{}", conn_support::uuid_v4()));
+
+    let link_result = (|| -> io::Result<()> {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&tmp_path)?;
+        file.write_all(format!("{generated}\n").as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        fs::hard_link(&tmp_path, key_path)
+    })();
+    let _ = fs::remove_file(&tmp_path);
+
+    match link_result {
+        Ok(()) => {
+            #[cfg(unix)]
+            {
+                fs::File::open(parent)?.sync_all()?;
+            }
             Ok((generated.to_owned(), key_path.to_path_buf()))
         }
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
             let existing = fs::read_to_string(key_path)?;
-            let trimmed = existing.trim();
-            if !trimmed.is_empty() {
-                Ok((trimmed.to_owned(), key_path.to_path_buf()))
-            } else {
-                conn_support::fs::write_private(key_path, format!("{generated}\n").as_bytes())?;
-                Ok((generated.to_owned(), key_path.to_path_buf()))
-            }
+            let validated = validate_aes256_app_key(&existing)?;
+            Ok((validated, key_path.to_path_buf()))
         }
-        Err(error) => Err(error),
+        Err(error) => Err(LaravelAppError::Io(error)),
     }
 }
 
@@ -517,7 +790,7 @@ fn app_migrations() -> laravel::db::Migrations {
 ///
 /// Must be called outside any Tokio runtime before invoking [`Application::run`].
 pub fn build_cli_application(state_dir: &Path) -> Result<Application, LaravelAppError> {
-    let app_key_override = std::env::var("APP_KEY").ok();
+    let app_key_override = std::env::var(APP_KEY_ENV).ok();
     let (app_key, _key_path) = load_or_create_app_key(state_dir, app_key_override.as_deref())?;
     let db_path = state_dir.join(APP_DB_FILE);
     ensure_private_sqlite_file(&db_path)?;
@@ -544,11 +817,14 @@ pub fn build_cli_application(state_dir: &Path) -> Result<Application, LaravelApp
 /// Builds an ephemeral, read-only `laravel::Application` for CLI `--help` / inspection without
 /// touching or creating any files in the state directory.
 pub fn build_cli_application_ephemeral() -> Result<Application, LaravelAppError> {
-    let app_key = std::env::var("APP_KEY")
+    let app_key = match std::env::var(APP_KEY_ENV)
         .ok()
         .map(|k| k.trim().to_owned())
         .filter(|k| !k.is_empty())
-        .unwrap_or_else(|| Encrypter::generate_key(Cipher::Aes256Cbc));
+    {
+        Some(raw) => validate_aes256_app_key(&raw)?,
+        None => Encrypter::generate_key(Cipher::Aes256Cbc),
+    };
     let sqlite_options = SqliteConnectOptions::new().in_memory(true);
     let mut connection = ConnectionConfig::sqlite(sqlite_options);
     connection.max_connections = 1;
@@ -577,10 +853,9 @@ fn build_cli_app_with_connection(
         ("FEATURE_STORE", "memory".to_owned()),
         ("WORKFLOW_STORE", "memory".to_owned()),
     ];
-    if let Ok(previous_keys) = std::env::var("APP_PREVIOUS_KEYS")
-        && !previous_keys.trim().is_empty()
-    {
-        pairs.push(("APP_PREVIOUS_KEYS", previous_keys));
+    let previous_keys = std::env::var(APP_PREVIOUS_KEYS_ENV).ok();
+    if let Some(validated) = validate_previous_keys(previous_keys.as_deref())? {
+        pairs.push(("APP_PREVIOUS_KEYS", validated));
     }
 
     let env = Env::from_iter(pairs);
@@ -600,6 +875,8 @@ fn build_cli_app_with_connection(
             crate::console::register(commands);
         })
         .try_create()?;
+    app.encrypter()
+        .map_err(|error| LaravelAppError::InvalidKey(error.to_string()))?;
 
     Ok(app)
 }
@@ -769,6 +1046,7 @@ mod tests {
             "2026_12_01_000004_create_secret_requests_table",
             "2026_12_01_000005_create_scheduled_tasks_tables",
             "2026_12_01_000006_create_auth_tables",
+            "2026_12_02_000007_harden_annotations_and_webhook_replay_keys",
         ] {
             assert!(
                 ran.iter().any(|name| name == expected),
@@ -896,6 +1174,180 @@ mod tests {
             );
         }
 
+        app.shutdown().await;
+    }
+
+    #[test]
+    fn concurrent_first_boot_key_creation_agrees_on_single_key() {
+        let dir = TempDir::new("concurrent-key");
+        let barrier = Arc::new(std::sync::Barrier::new(8));
+        let mut handles = Vec::new();
+        for _ in 0..8 {
+            let state_dir = dir.0.clone();
+            let barrier = Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                load_or_create_app_key(&state_dir, None)
+                    .expect("concurrent key creation must succeed")
+                    .0
+            }));
+        }
+        let keys: Vec<String> = handles
+            .into_iter()
+            .map(|h| h.join().expect("join thread"))
+            .collect();
+        let on_disk = fs::read_to_string(dir.0.join(APP_KEY_FILE))
+            .expect("read winning key")
+            .trim()
+            .to_owned();
+        assert!(!on_disk.is_empty());
+        for key in keys {
+            assert_eq!(
+                key, on_disk,
+                "every concurrent caller must observe the exact same winning key"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_aes256_app_key_rejects_short_and_malformed_keys() {
+        // 16-byte AES-128 key must be rejected.
+        let aes128_b64 = Encrypter::generate_key(Cipher::Aes128Cbc);
+        let err = validate_aes256_app_key(&aes128_b64).unwrap_err();
+        assert!(
+            matches!(err, LaravelAppError::InvalidKey(_)),
+            "expected InvalidKey for AES-128 key, got: {err}"
+        );
+        assert!(
+            err.to_string().contains("32-byte AES-256"),
+            "error should explain 32-byte requirement: {err}"
+        );
+
+        // Invalid base64 must be rejected.
+        assert!(matches!(
+            validate_aes256_app_key("base64:!!!not-base64!!!"),
+            Err(LaravelAppError::InvalidKey(_))
+        ));
+
+        // 32-byte AES-256 key must be accepted.
+        let aes256_b64 = Encrypter::generate_key(Cipher::Aes256Cbc);
+        assert_eq!(
+            validate_aes256_app_key(&aes256_b64).expect("valid aes256"),
+            aes256_b64
+        );
+    }
+
+    #[tokio::test]
+    async fn refuses_to_regenerate_missing_key_when_encrypted_rows_exist() {
+        let dir = TempDir::new("missing-key-encrypted-db");
+        let app = AppHandle::boot_with_options(&dir.0, None, None)
+            .await
+            .expect("initial boot");
+
+        // Insert a test_login row into app.sqlite.
+        app.scope(async || {
+            laravel::db::query!(
+                "INSERT INTO test_logins (login_id, label, url, username, password, created_by, created_at_iso)
+                 VALUES ('id-1', 'demo', 'https://example.test', 'user', 'enc-pw', 'test', '2026-01-01T00:00:00Z')"
+            )
+            .statement()
+            .await
+            .expect("insert test_login");
+        })
+        .await;
+        app.shutdown().await;
+
+        // Remove laravel-app.key and verify boot refuses to silently generate a new one.
+        let key_path = dir.0.join(APP_KEY_FILE);
+        let saved_key = fs::read_to_string(&key_path).expect("read key");
+        fs::remove_file(&key_path).expect("remove key");
+
+        let err = AppHandle::boot_with_options(&dir.0, None, None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, LaravelAppError::MissingKeyForEncryptedDb { .. }),
+            "expected MissingKeyForEncryptedDb, got: {err}"
+        );
+        assert!(
+            !key_path.exists(),
+            "must not write a fresh laravel-app.key when refusing regeneration"
+        );
+
+        // Explicit override key still succeeds.
+        let recovered =
+            AppHandle::boot_with_options(&dir.0, Some(saved_key.trim().to_owned()), None)
+                .await
+                .expect("boot with explicit override key");
+        recovered.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn concurrent_first_boot_migrations_succeed_without_race() {
+        let dir = TempDir::new("concurrent-migrate");
+        let mut tasks = tokio::task::JoinSet::new();
+        for _ in 0..4 {
+            let state_dir = dir.0.clone();
+            tasks.spawn(async move { AppHandle::boot_with_options(&state_dir, None, None).await });
+        }
+        let mut handles = Vec::new();
+        while let Some(res) = tasks.join_next().await {
+            let handle = res
+                .expect("task should not panic")
+                .expect("concurrent boot + migrate must succeed");
+            handles.push(handle);
+        }
+        for handle in handles {
+            handle.shutdown().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn boot_rejects_non_canonical_base64_padding_key_and_sweeps_abandoned_tmp_files() {
+        let dir = TempDir::new("non-canonical-key");
+        // 32 zero bytes in canonical standard base64 ends with `A=`; changing the last data char
+        // to `B` sets a non-zero trailing padding bit which Laravel's `Encrypter::new` rejects.
+        let non_canonical = "base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB=".to_owned();
+
+        assert!(
+            matches!(
+                validate_aes256_app_key(&non_canonical),
+                Err(LaravelAppError::InvalidKey(_))
+            ),
+            "non-canonical base64 padding must be rejected by validate_aes256_app_key"
+        );
+        let active_err = AppHandle::boot_with_options(&dir.0, Some(non_canonical.clone()), None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(active_err, LaravelAppError::InvalidKey(_)),
+            "boot must reject non-canonical active key, got: {active_err}"
+        );
+        let prev_err = AppHandle::boot_with_keys(&dir.0, None, Some(non_canonical), None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(prev_err, LaravelAppError::InvalidKey(_)),
+            "boot must reject non-canonical CONN_LARAVEL_APP_PREVIOUS_KEYS entry, got: {prev_err}"
+        );
+
+        // Abandoned temp key files must be swept during boot recovery.
+        let abandoned_new = dir.0.join(format!("{APP_KEY_TMP_PREFIX}deadbeef"));
+        let abandoned_old = dir.0.join("laravel-app.key.old-uuid.tmp");
+        fs::write(&abandoned_new, b"stale").expect("write abandoned tmp");
+        fs::write(&abandoned_old, b"stale-old").expect("write legacy abandoned tmp");
+
+        let app = AppHandle::boot_with_options(&dir.0, None, None)
+            .await
+            .expect("normal boot succeeds");
+        assert!(
+            !abandoned_new.exists(),
+            "boot recovery must sweep abandoned laravel-app.key.tmp-* files"
+        );
+        assert!(
+            !abandoned_old.exists(),
+            "boot recovery must sweep legacy abandoned laravel-app.key.*.tmp files"
+        );
         app.shutdown().await;
     }
 }

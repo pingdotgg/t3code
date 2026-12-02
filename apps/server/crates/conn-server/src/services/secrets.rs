@@ -307,17 +307,29 @@ impl SecretRequests {
         let now = self.0.clock.now_ms();
         for (id, store_name) in legacy_files {
             let store_name_read = store_name.clone();
-            let raw = self
+            let bytes = match self
                 .disk(move |dir, _| {
                     secret_store::read(dir, &store_name_read)
                         .map_err(|_| SecretError("read_failed"))
                 })
-                .await?;
-            let Some(bytes) = raw else {
-                continue;
+                .await
+            {
+                Ok(Some(bytes)) => bytes,
+                Ok(None) => continue,
+                Err(_) => {
+                    eprintln!("secret requests: skipped unreadable legacy file {store_name}");
+                    continue;
+                }
             };
-            let stored: LegacyStored =
-                serde_json::from_slice(&bytes).map_err(|_| SecretError("read_failed"))?;
+            let stored: LegacyStored = match serde_json::from_slice(&bytes) {
+                Ok(stored) => stored,
+                Err(error) => {
+                    eprintln!(
+                        "secret requests: skipped malformed legacy file {store_name}: {error}"
+                    );
+                    continue;
+                }
+            };
             let expires_at_ms = stored.saved_at.saturating_add(TTL_MS);
 
             if now > expires_at_ms || now.saturating_sub(stored.saved_at) > TTL_MS {
@@ -358,13 +370,28 @@ impl SecretRequests {
                 })
                 .await?;
 
-            // Remove the legacy .bin file only after SQLite commit succeeded.
-            let store_name_remove = store_name.clone();
-            self.disk(move |dir, _| {
-                secret_store::remove(dir, &store_name_remove)
-                    .map_err(|_| SecretError("store_failed"))
-            })
-            .await?;
+            // Remove the legacy .bin file only after SQLite commit AND a verified WAL durability
+            // checkpoint succeed; otherwise leave it for retry on a later sweep or boot.
+            match self.0.app.durable_checkpoint().await {
+                Ok(true) => {
+                    let store_name_remove = store_name.clone();
+                    self.disk(move |dir, _| {
+                        secret_store::remove(dir, &store_name_remove)
+                            .map_err(|_| SecretError("store_failed"))
+                    })
+                    .await?;
+                }
+                Ok(false) => {
+                    eprintln!(
+                        "secret requests: WAL checkpoint busy; retaining legacy {store_name} for retry"
+                    );
+                }
+                Err(error) => {
+                    eprintln!(
+                        "secret requests: WAL checkpoint failed ({error}); retaining legacy {store_name} for retry"
+                    );
+                }
+            }
         }
 
         Ok(())
@@ -1366,6 +1393,94 @@ pub(crate) mod tests {
         assert!(
             keep_file.exists(),
             "unrelated file must not be touched by sweeper"
+        );
+
+        app.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn malformed_legacy_secret_file_is_isolated_from_valid_and_sqlite_claims() {
+        let dir = TempDir::new("isolated-malformed-legacy");
+        let secrets_dir = dir.0.join("secrets");
+        let now_ms = 1_700_000_000_000i64;
+        let clock = Arc::new(TestClock::new(now_ms));
+
+        let bad_id = "00000000000000000000000000000001";
+        let good_id = "00000000000000000000000000000002";
+        let sql_id = "00000000000000000000000000000003";
+
+        // 1. Write 1 corrupt legacy file and 1 valid legacy file.
+        conn_support::secret_store::write(
+            &secrets_dir,
+            &format!("secret-request-{bad_id}"),
+            b"{ not valid json",
+        )
+        .expect("write corrupt legacy");
+        let good_payload = json!({
+            "projectId": "proj-1",
+            "value": "legacy-good-secret",
+            "savedAt": now_ms,
+        })
+        .to_string()
+        .into_bytes();
+        conn_support::secret_store::write(
+            &secrets_dir,
+            &format!("secret-request-{good_id}"),
+            &good_payload,
+        )
+        .expect("write good legacy");
+
+        let app = AppHandle::boot_with_options(&dir.0, None, None)
+            .await
+            .expect("boot app");
+        // 2. Also insert 1 claim directly into SQLite.
+        let sql_ref = format!("secret-ref:{sql_id}");
+        app.scope(async || {
+            super::create!(super::SecretRequest {
+                reference: sql_ref.clone(),
+                project_id: "proj-1".to_owned(),
+                value: "sqlite-secret".to_owned(),
+                saved_at_ms: now_ms,
+                expires_at_ms: now_ms + TTL_MS,
+                spent: false,
+            })
+            .await
+        })
+        .await
+        .expect("insert sqlite claim");
+
+        let engine = Arc::new(TestEngine {
+            records: std::sync::Mutex::new(json!({})),
+            fail_record: false,
+        });
+        let secrets = SecretRequests::new(app.clone(), &dir.0, engine, clock);
+
+        // Unrelated SQLite claim and valid legacy claim must both succeed!
+        let sql_claim = secrets.claim(&sql_ref).await.expect("claim sql1");
+        assert_eq!(
+            sql_claim.read("proj-1").await.expect("read sql1"),
+            "sqlite-secret"
+        );
+        drop(sql_claim);
+
+        let good_claim = secrets
+            .claim(&format!("secret-ref:{good_id}"))
+            .await
+            .expect("claim good1");
+        assert_eq!(
+            good_claim.read("proj-1").await.expect("read good1"),
+            "legacy-good-secret"
+        );
+        drop(good_claim);
+
+        // Accessing the corrupted reference fails cleanly.
+        let bad_claim = secrets
+            .claim(&format!("secret-ref:{bad_id}"))
+            .await
+            .expect("claim bad1");
+        assert!(
+            bad_claim.read("proj-1").await.is_err(),
+            "corrupted legacy reference must fail cleanly"
         );
 
         app.shutdown().await;

@@ -137,6 +137,32 @@ impl Formatter for JsFormatter<'_> {
         writer.write_all(js_number(value).as_bytes())
     }
 
+    fn write_number_str<W: ?Sized + io::Write>(
+        &mut self,
+        writer: &mut W,
+        value: &str,
+    ) -> io::Result<()> {
+        // When `serde_json/arbitrary_precision` is unified across the workspace, `Value::Number`
+        // serializes through `write_number_str` instead of `write_f64`. Preserve exact integer
+        // literals as `write_i64`/`write_u64` do (normalizing `-0` to `0`), format finite
+        // float/exponent tokens with `js_number` so `"1.0"` renders as `"1"` and `"1e21"` as
+        // `"1e+21"`, and render overflowing non-finite floats (such as `1e400`) as `"null"`,
+        // matching JavaScript's `JSON.stringify(JSON.parse(...))`.
+        if value == "-0" {
+            return writer.write_all(b"0");
+        }
+        if value.parse::<i64>().is_ok() || value.parse::<u64>().is_ok() {
+            return self.0.write_number_str(writer, value);
+        }
+        if let Ok(number) = value.parse::<f64>() {
+            if number.is_finite() {
+                return writer.write_all(js_number(number).as_bytes());
+            }
+            return writer.write_all(b"null");
+        }
+        self.0.write_number_str(writer, value)
+    }
+
     fn begin_array<W: ?Sized + io::Write>(&mut self, writer: &mut W) -> io::Result<()> {
         self.0.begin_array(writer)
     }
@@ -263,6 +289,23 @@ mod tests {
         assert_eq!(js_number(1.5e300), "1.5e+300", "large");
         assert_eq!(js_number(1e20), "100000000000000000000", "below 1e21");
         assert_eq!(js_number(2.5e-7), "2.5e-7", "tiny");
+
+        let format_str = |token: &str| {
+            let mut out = Vec::new();
+            let mut formatter = JsFormatter(PrettyFormatter::new());
+            formatter
+                .write_number_str(&mut out, token)
+                .expect("write_number_str");
+            String::from_utf8(out).expect("utf8")
+        };
+        assert_eq!(format_str("-0"), "0", "signed integer zero");
+        assert_eq!(format_str("-0.0"), "0", "signed float zero");
+        assert_eq!(format_str("-0e0"), "0", "signed exponent zero");
+        assert_eq!(format_str("1e400"), "null", "positive non-finite float");
+        assert_eq!(format_str("-1e400"), "null", "negative non-finite float");
+        assert_eq!(format_str("1.0"), "1", "integral float");
+        assert_eq!(format_str("1e21"), "1e+21", "scientific notation");
+        assert_eq!(format_str("9007199254740993"), "9007199254740993", "i64");
     }
 
     #[test]

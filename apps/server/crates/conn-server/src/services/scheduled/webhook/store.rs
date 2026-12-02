@@ -173,6 +173,19 @@ pub async fn mark_failed(app: &AppHandle, delivery_id: &str, message: &str) -> R
     let message = message.to_owned();
     app.scope(async || {
         laravel::db::transaction(async |tx| {
+            // Execute the UPDATE first so SQLite acquires the RESERVED write lock before
+            // reading, avoiding WAL SQLITE_BUSY_SNAPSHOT under concurrent commits.
+            let updated = laravel::db::query!(
+                tx,
+                "UPDATE scheduled_task_webhook_deliveries
+                 SET outcome = 'dispatch_failed', error = {message}
+                 WHERE delivery_id = {delivery_id}"
+            )
+            .update()
+            .await?;
+            if updated == 0 {
+                return Ok(());
+            }
             let rows = laravel::db::query!(
                 tx,
                 "SELECT task_id FROM scheduled_task_webhook_deliveries WHERE delivery_id = {delivery_id}"
@@ -183,14 +196,6 @@ pub async fn mark_failed(app: &AppHandle, delivery_id: &str, message: &str) -> R
                 return Ok(());
             };
             let task: String = found.try_get("task_id")?;
-            laravel::db::query!(
-                tx,
-                "UPDATE scheduled_task_webhook_deliveries
-                 SET outcome = 'dispatch_failed', error = {message}
-                 WHERE delivery_id = {delivery_id}"
-            )
-            .update()
-            .await?;
             // An oversized prompt moves the row into the suppression bucket.
             prune(tx, &task, bucket("dispatch_failed", Some(&message))).await?;
             Ok(())
@@ -397,174 +402,267 @@ pub async fn import_legacy_sqlite(app: &AppHandle, state_dir: &Path, now_ms: i64
     }
 
     let legacy_path = state_dir.join(LEGACY_FILE_NAME);
-    let (deliveries, replay_keys) =
-        tokio::task::spawn_blocking(move || read_legacy_sqlite(&legacy_path, now_ms))
+    let legacy_exists = {
+        let legacy_path = legacy_path.clone();
+        tokio::task::spawn_blocking(move || {
+            legacy_path.try_exists().map_err(|error| {
+                format!(
+                    "cannot stat legacy webhook store {}: {error}",
+                    legacy_path.display()
+                )
+            })
+        })
+        .await
+        .map_err(|e| e.to_string())??
+    };
+
+    if legacy_exists {
+        const LEGACY_IMPORT_BATCH_SIZE: usize = 200;
+
+        let mut last_delivery_rowid: i64 = 0;
+        loop {
+            let legacy_path = legacy_path.clone();
+            let (batch, next_rowid) = tokio::task::spawn_blocking(move || {
+                read_legacy_deliveries_batch(
+                    &legacy_path,
+                    last_delivery_rowid,
+                    LEGACY_IMPORT_BATCH_SIZE,
+                )
+            })
             .await
             .map_err(|e| e.to_string())??;
+            if batch.is_empty() {
+                break;
+            }
+            let batch_len = batch.len();
+            app.scope(async || {
+                laravel::db::transaction(async |tx| {
+                    for row in batch {
+                        let delivery_id = row.delivery_id;
+                        let task_id = row.task_id;
+                        let received_at = row.received_at;
+                        let method = row.method;
+                        let query = row.query;
+                        let headers_json = row.headers_json;
+                        let body = row.body;
+                        let body_bytes = row.body_bytes;
+                        let body_truncated = row.body_truncated;
+                        let outcome = row.outcome;
+                        let signature_verified = row.signature_verified;
+                        let missing_fields_json = row.missing_fields_json;
+                        let rendered_prompt = row.rendered_prompt;
+                        let error = row.error;
+                        laravel::db::query!(
+                            tx,
+                            "INSERT OR IGNORE INTO scheduled_task_webhook_deliveries (
+                               delivery_id, task_id, received_at, method, query, headers_json, body, body_bytes,
+                               body_truncated, outcome, signature_verified, missing_fields_json, rendered_prompt, error)
+                             VALUES (
+                               {delivery_id}, {task_id}, {received_at}, {method}, {query}, {headers_json}, {body}, {body_bytes},
+                               {body_truncated}, {outcome}, {signature_verified}, {missing_fields_json}, {rendered_prompt}, {error})"
+                        )
+                        .insert()
+                        .await?;
+                    }
+                    Ok(())
+                })
+                .await
+            })
+            .await
+            .map_err(|e| format!("{e:#}"))?;
+            let Some(next_rowid) = next_rowid else {
+                break;
+            };
+            last_delivery_rowid = next_rowid;
+            if batch_len < LEGACY_IMPORT_BATCH_SIZE {
+                break;
+            }
+        }
+
+        let mut last_key_rowid: i64 = 0;
+        loop {
+            let legacy_path = legacy_path.clone();
+            let (batch, next_rowid) = tokio::task::spawn_blocking(move || {
+                read_legacy_replay_keys_batch(
+                    &legacy_path,
+                    now_ms,
+                    last_key_rowid,
+                    LEGACY_IMPORT_BATCH_SIZE,
+                )
+            })
+            .await
+            .map_err(|e| e.to_string())??;
+            if batch.is_empty() {
+                break;
+            }
+            let batch_len = batch.len();
+            app.scope(async || {
+                laravel::db::transaction(async |tx| {
+                    for key in batch {
+                        let task_id = key.task_id;
+                        let replay_key = key.replay_key;
+                        let delivery_id = key.delivery_id;
+                        let expires_at = key.expires_at;
+                        laravel::db::query!(
+                            tx,
+                            "INSERT INTO scheduled_task_webhook_replay_keys (task_id, replay_key, delivery_id, expires_at)
+                             VALUES ({task_id}, {replay_key}, {delivery_id}, {expires_at})
+                             ON CONFLICT(task_id, replay_key, delivery_id) DO UPDATE SET
+                               expires_at = MAX(expires_at, excluded.expires_at)"
+                        )
+                        .insert()
+                        .await?;
+                    }
+                    Ok(())
+                })
+                .await
+            })
+            .await
+            .map_err(|e| format!("{e:#}"))?;
+            let Some(next_rowid) = next_rowid else {
+                break;
+            };
+            last_key_rowid = next_rowid;
+            if batch_len < LEGACY_IMPORT_BATCH_SIZE {
+                break;
+            }
+        }
+    }
 
     app.scope(async || {
-        laravel::db::transaction(async |tx| {
-            for row in deliveries {
-                let delivery_id = row.delivery_id;
-                let task_id = row.task_id;
-                let received_at = row.received_at;
-                let method = row.method;
-                let query = row.query;
-                let headers_json = row.headers_json;
-                let body = row.body;
-                let body_bytes = row.body_bytes;
-                let body_truncated = row.body_truncated;
-                let outcome = row.outcome;
-                let signature_verified = row.signature_verified;
-                let missing_fields_json = row.missing_fields_json;
-                let rendered_prompt = row.rendered_prompt;
-                let error = row.error;
-                laravel::db::query!(
-                    tx,
-                    "INSERT OR IGNORE INTO scheduled_task_webhook_deliveries (
-                       delivery_id, task_id, received_at, method, query, headers_json, body, body_bytes,
-                       body_truncated, outcome, signature_verified, missing_fields_json, rendered_prompt, error)
-                     VALUES (
-                       {delivery_id}, {task_id}, {received_at}, {method}, {query}, {headers_json}, {body}, {body_bytes},
-                       {body_truncated}, {outcome}, {signature_verified}, {missing_fields_json}, {rendered_prompt}, {error})"
-                )
-                .insert()
-                .await?;
-            }
-            for key in replay_keys {
-                let task_id = key.task_id;
-                let replay_key = key.replay_key;
-                let delivery_id = key.delivery_id;
-                let expires_at = key.expires_at;
-                let exists = !laravel::db::query!(
-                    tx,
-                    "SELECT 1 FROM scheduled_task_webhook_replay_keys
-                     WHERE task_id = {task_id} AND replay_key = {replay_key} AND delivery_id = {delivery_id}
-                     LIMIT 1"
-                )
-                .select()
-                .await?
-                .is_empty();
-                if !exists {
-                    laravel::db::query!(
-                        tx,
-                        "INSERT INTO scheduled_task_webhook_replay_keys (task_id, replay_key, delivery_id, expires_at)
-                         VALUES ({task_id}, {replay_key}, {delivery_id}, {expires_at})"
-                    )
-                    .insert()
-                    .await?;
-                }
-            }
-            let source = LEGACY_IMPORT_SOURCE;
-            laravel::db::query!(
-                tx,
-                "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms) VALUES ({source}, {now_ms})"
-            )
-            .insert()
-            .await?;
-            Ok(())
-        })
+        let source = LEGACY_IMPORT_SOURCE;
+        laravel::db::query!(
+            "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms) VALUES ({source}, {now_ms})"
+        )
+        .insert()
         .await
     })
     .await
-    .map_err(|e| format!("{e:#}"))
+    .map_err(|e| format!("{e:#}"))?;
+    Ok(())
 }
 
-fn read_legacy_sqlite(
-    path: &Path,
-    now_ms: i64,
-) -> Result<(Vec<DeliveryRow>, Vec<LegacyReplayKey>)> {
-    if !path.try_exists().map_err(|error| {
-        format!(
-            "cannot stat legacy webhook store {}: {error}",
-            path.display()
-        )
-    })? {
-        return Ok((Vec::new(), Vec::new()));
-    }
+fn open_legacy_sqlite(path: &Path) -> Result<rusqlite::Connection> {
     let flags =
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    let conn = rusqlite::Connection::open_with_flags(path, flags).map_err(|error| {
+    rusqlite::Connection::open_with_flags(path, flags).map_err(|error| {
         format!(
             "cannot open legacy webhook store {}: {error}",
             path.display()
         )
-    })?;
-    let has_table = |name: &str| -> Result<bool> {
-        match conn.query_row(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
-            [name],
-            |_| Ok(()),
-        ) {
-            Ok(()) => Ok(true),
-            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(false),
-            Err(error) => Err(format!(
-                "cannot inspect legacy webhook store table {name}: {error}"
-            )),
-        }
-    };
-    let mut deliveries = Vec::new();
-    if has_table("scheduled_task_webhook_deliveries")? {
-        let mut stmt = conn
-            .prepare(
-                "SELECT delivery_id, task_id, received_at, method, query, headers_json, body, body_bytes,
-                        body_truncated, outcome, signature_verified, missing_fields_json, rendered_prompt, error
-                 FROM scheduled_task_webhook_deliveries
-                 ORDER BY received_at ASC, rowid ASC",
-            )
-            .map_err(|error| format!("cannot prepare legacy webhook deliveries query: {error}"))?;
-        let rows = stmt
-            .query_map([], |row| {
-                Ok(DeliveryRow {
-                    delivery_id: row.get(0)?,
+    })
+}
+
+fn legacy_has_table(conn: &rusqlite::Connection, name: &str) -> Result<bool> {
+    match conn.query_row(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1",
+        [name],
+        |_| Ok(()),
+    ) {
+        Ok(()) => Ok(true),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(false),
+        Err(error) => Err(format!(
+            "cannot inspect legacy webhook store table {name}: {error}"
+        )),
+    }
+}
+
+fn read_legacy_deliveries_batch(
+    path: &Path,
+    after_rowid: i64,
+    limit: usize,
+) -> Result<(Vec<DeliveryRow>, Option<i64>)> {
+    let conn = open_legacy_sqlite(path)?;
+    if !legacy_has_table(&conn, "scheduled_task_webhook_deliveries")? {
+        return Ok((Vec::new(), None));
+    }
+    let mut stmt = conn
+        .prepare(
+            "SELECT rowid, delivery_id, task_id, received_at, method, query, headers_json, body, body_bytes,
+                    body_truncated, outcome, signature_verified, missing_fields_json, rendered_prompt, error
+             FROM scheduled_task_webhook_deliveries
+             WHERE rowid > ?1
+             ORDER BY rowid ASC
+             LIMIT ?2",
+        )
+        .map_err(|error| format!("cannot prepare legacy webhook deliveries query: {error}"))?;
+    let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
+    let rows = stmt
+        .query_map(rusqlite::params![after_rowid, limit_i64], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                DeliveryRow {
+                    delivery_id: row.get(1)?,
+                    task_id: row.get(2)?,
+                    received_at: row.get(3)?,
+                    method: row.get(4)?,
+                    query: row.get(5)?,
+                    headers_json: row.get(6)?,
+                    body: row.get(7)?,
+                    body_bytes: row.get(8)?,
+                    body_truncated: row.get(9)?,
+                    outcome: row.get(10)?,
+                    signature_verified: row.get(11)?,
+                    missing_fields_json: row.get(12)?,
+                    rendered_prompt: row.get(13)?,
+                    error: row.get(14)?,
+                },
+            ))
+        })
+        .map_err(|error| format!("cannot query legacy webhook deliveries: {error}"))?;
+    let mut deliveries = Vec::with_capacity(limit);
+    let mut last_rowid = None;
+    for row in rows {
+        let (rowid, delivery) =
+            row.map_err(|error| format!("cannot read legacy webhook delivery row: {error}"))?;
+        last_rowid = Some(rowid);
+        deliveries.push(delivery);
+    }
+    Ok((deliveries, last_rowid))
+}
+
+fn read_legacy_replay_keys_batch(
+    path: &Path,
+    now_ms: i64,
+    after_rowid: i64,
+    limit: usize,
+) -> Result<(Vec<LegacyReplayKey>, Option<i64>)> {
+    let conn = open_legacy_sqlite(path)?;
+    if !legacy_has_table(&conn, "scheduled_task_webhook_replay_keys")? {
+        return Ok((Vec::new(), None));
+    }
+    let mut stmt = conn
+        .prepare(
+            "SELECT rowid, task_id, replay_key, delivery_id, expires_at
+             FROM scheduled_task_webhook_replay_keys
+             WHERE expires_at > ?1 AND rowid > ?2
+             ORDER BY rowid ASC
+             LIMIT ?3",
+        )
+        .map_err(|error| format!("cannot prepare legacy webhook replay keys query: {error}"))?;
+    let limit_i64 = i64::try_from(limit).unwrap_or(i64::MAX);
+    let rows = stmt
+        .query_map(rusqlite::params![now_ms, after_rowid, limit_i64], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                LegacyReplayKey {
                     task_id: row.get(1)?,
-                    received_at: row.get(2)?,
-                    method: row.get(3)?,
-                    query: row.get(4)?,
-                    headers_json: row.get(5)?,
-                    body: row.get(6)?,
-                    body_bytes: row.get(7)?,
-                    body_truncated: row.get(8)?,
-                    outcome: row.get(9)?,
-                    signature_verified: row.get(10)?,
-                    missing_fields_json: row.get(11)?,
-                    rendered_prompt: row.get(12)?,
-                    error: row.get(13)?,
-                })
-            })
-            .map_err(|error| format!("cannot query legacy webhook deliveries: {error}"))?;
-        for row in rows {
-            deliveries.push(
-                row.map_err(|error| format!("cannot read legacy webhook delivery row: {error}"))?,
-            );
-        }
+                    replay_key: row.get(2)?,
+                    delivery_id: row.get(3)?,
+                    expires_at: row.get(4)?,
+                },
+            ))
+        })
+        .map_err(|error| format!("cannot query legacy webhook replay keys: {error}"))?;
+    let mut keys = Vec::with_capacity(limit);
+    let mut last_rowid = None;
+    for row in rows {
+        let (rowid, key) =
+            row.map_err(|error| format!("cannot read legacy webhook replay key row: {error}"))?;
+        last_rowid = Some(rowid);
+        keys.push(key);
     }
-    let mut keys = Vec::new();
-    if has_table("scheduled_task_webhook_replay_keys")? {
-        let mut stmt = conn
-            .prepare(
-                "SELECT task_id, replay_key, delivery_id, expires_at
-                 FROM scheduled_task_webhook_replay_keys
-                 WHERE expires_at > ?1",
-            )
-            .map_err(|error| format!("cannot prepare legacy webhook replay keys query: {error}"))?;
-        let rows = stmt
-            .query_map([now_ms], |row| {
-                Ok(LegacyReplayKey {
-                    task_id: row.get(0)?,
-                    replay_key: row.get(1)?,
-                    delivery_id: row.get(2)?,
-                    expires_at: row.get(3)?,
-                })
-            })
-            .map_err(|error| format!("cannot query legacy webhook replay keys: {error}"))?;
-        for row in rows {
-            keys.push(
-                row.map_err(|error| format!("cannot read legacy webhook replay key row: {error}"))?,
-            );
-        }
-    }
-    Ok((deliveries, keys))
+    Ok((keys, last_rowid))
 }
 
 #[cfg(test)]
@@ -908,6 +1006,133 @@ mod tests {
             "replay key must be imported on retry"
         );
 
+        app.shutdown().await;
+        std::fs::remove_dir_all(dir).expect("clean up");
+    }
+
+    #[tokio::test]
+    async fn streaming_legacy_webhook_import_handles_multiple_batches_and_idempotent_rerun() {
+        let dir = std::env::temp_dir().join(format!(
+            "conn-webhook-streaming-{}-{}",
+            std::process::id(),
+            conn_support::uuid_v4()
+        ));
+        let app = AppHandle::boot_with_options(&dir, None, None)
+            .await
+            .expect("boot app");
+        let legacy_path = dir.join(LEGACY_FILE_NAME);
+        let conn = rusqlite::Connection::open(&legacy_path).expect("open legacy");
+        conn.execute_batch(
+            "CREATE TABLE scheduled_task_webhook_deliveries (
+               delivery_id TEXT PRIMARY KEY,
+               task_id TEXT NOT NULL,
+               received_at TEXT NOT NULL,
+               method TEXT NOT NULL,
+               query TEXT NOT NULL,
+               headers_json TEXT NOT NULL,
+               body TEXT NOT NULL,
+               body_bytes INTEGER NOT NULL,
+               body_truncated INTEGER NOT NULL,
+               outcome TEXT NOT NULL,
+               signature_verified INTEGER NOT NULL,
+               missing_fields_json TEXT NOT NULL,
+               rendered_prompt TEXT,
+               error TEXT
+             );
+             CREATE TABLE scheduled_task_webhook_replay_keys (
+               task_id TEXT NOT NULL,
+               replay_key TEXT NOT NULL,
+               delivery_id TEXT NOT NULL,
+               expires_at INTEGER NOT NULL
+             );",
+        )
+        .expect("create legacy tables");
+        for i in 0..450 {
+            conn.execute(
+                "INSERT INTO scheduled_task_webhook_deliveries (
+                   delivery_id, task_id, received_at, method, query, headers_json, body, body_bytes,
+                   body_truncated, outcome, signature_verified, missing_fields_json, rendered_prompt, error)
+                 VALUES (?1, 'task-1', '2026-04-01T00:00:00.000Z', 'POST', '', '{}', '{}', 2, 0, 'accepted', 0, '[]', 'p', NULL)",
+                [format!("del-{i:04}")],
+            )
+            .expect("insert legacy delivery");
+        }
+        for i in 0..5 {
+            conn.execute(
+                "INSERT INTO scheduled_task_webhook_replay_keys (task_id, replay_key, delivery_id, expires_at)
+                 VALUES ('task-1', ?1, ?2, 9999999999)",
+                [format!("rk-{i}"), format!("del-{i:04}")],
+            )
+            .expect("insert legacy replay key");
+        }
+        drop(conn);
+
+        import_legacy_sqlite(&app, &dir, 1000)
+            .await
+            .expect("first streaming import");
+        let count = app
+            .scope(async || {
+                let rows = laravel::db::query!(
+                    "SELECT COUNT(*) AS cnt FROM scheduled_task_webhook_deliveries"
+                )
+                .select()
+                .await?;
+                rows[0].try_get::<i64>("cnt")
+            })
+            .await
+            .expect("count deliveries");
+        assert_eq!(count, 450, "all 450 deliveries across batches must import");
+
+        // Simulate interruption by clearing legacy_imports marker and re-running idempotently.
+        app.scope(async || {
+            let source = LEGACY_IMPORT_SOURCE;
+            laravel::db::query!("DELETE FROM legacy_imports WHERE source = {source}")
+                .delete()
+                .await
+        })
+        .await
+        .expect("clear marker");
+        import_legacy_sqlite(&app, &dir, 1000)
+            .await
+            .expect("idempotent re-import");
+        let count_after = app
+            .scope(async || {
+                let rows = laravel::db::query!(
+                    "SELECT COUNT(*) AS cnt FROM scheduled_task_webhook_deliveries"
+                )
+                .select()
+                .await?;
+                rows[0].try_get::<i64>("cnt")
+            })
+            .await
+            .expect("count deliveries after rerun");
+        assert_eq!(count_after, 450);
+
+        app.shutdown().await;
+        std::fs::remove_dir_all(dir).expect("clean up");
+    }
+
+    #[tokio::test]
+    async fn mark_failed_acquires_write_lock_without_busy_snapshot() {
+        let dir = std::env::temp_dir().join(format!(
+            "conn-webhook-mark-failed-{}-{}",
+            std::process::id(),
+            conn_support::uuid_v4()
+        ));
+        let app = AppHandle::boot_with_options(&dir, None, None)
+            .await
+            .expect("boot app");
+        let r = row("del-1", "accepted", "2026-04-01T00:00:00.000Z");
+        record(&app, &r).await.expect("record");
+        mark_failed(&app, "del-1", "boom")
+            .await
+            .expect("mark_failed");
+        let loaded = get(&app, &r.task_id, "del-1")
+            .await
+            .expect("get")
+            .expect("found");
+        assert_eq!(loaded.outcome, "dispatch_failed");
+        assert_eq!(loaded.error.as_deref(), Some("boom"));
         app.shutdown().await;
         std::fs::remove_dir_all(dir).expect("clean up");
     }

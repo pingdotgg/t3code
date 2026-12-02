@@ -40,9 +40,9 @@ fn main() -> ExitCode {
             );
             return ExitCode::SUCCESS;
         }
-        let app = if has_flag_before_separator(&raw_args, &["--help", "-h"]) {
+        let (app, resolved_state_dir) = if has_flag_before_separator(&raw_args, &["--help", "-h"]) {
             match conn_server::laravel_app::build_cli_application_ephemeral() {
-                Ok(app) => app,
+                Ok(app) => (app, None),
                 Err(error) => {
                     eprintln!("conn-server: {error}");
                     return ExitCode::FAILURE;
@@ -57,14 +57,14 @@ fn main() -> ExitCode {
                 }
             };
             match conn_server::laravel_app::build_cli_application(&state_dir) {
-                Ok(app) => app,
+                Ok(app) => (app, Some(state_dir)),
                 Err(error) => {
                     eprintln!("conn-server: {error}");
                     return ExitCode::FAILURE;
                 }
             }
         };
-        if let Some(normalized) = normalize_leading_state_dir_args(&raw_args) {
+        if let Some(normalized) = normalize_console_args(&raw_args, resolved_state_dir.as_deref()) {
             return run_normalized_console(app, normalized);
         }
         return app.run();
@@ -74,57 +74,186 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Returns true when any of `flags` appears before `--`.
+/// Conn's console subcommands handled by the embedded Laravel console kernel.
+const CONN_CONSOLE_COMMANDS: &[&str] = &["pair", "auth", "project", "thread", "environment"];
+
+/// CLI flags that consume the immediately following argument as their value.
+fn takes_value(flag: &str) -> bool {
+    matches!(
+        flag,
+        "--state-dir"
+            | "--base-dir"
+            | "--home-dir"
+            | "--label"
+            | "--subject"
+            | "--ttl"
+            | "--scope"
+            | "--scopes"
+            | "--base-url"
+            | "--title"
+            | "--access"
+            | "--gateway-url"
+            | "--project"
+            | "--provider"
+            | "--model"
+            | "--worktree"
+            | "--branch"
+            | "--messages"
+    )
+}
+
+/// Returns true when any of `flags` appears as a flag (not a flag value) before `--`.
 fn has_flag_before_separator(raw: &[String], flags: &[&str]) -> bool {
-    for arg in raw {
+    let mut iter = raw.iter();
+    while let Some(arg) = iter.next() {
         if arg == "--" {
             break;
         }
         if flags.contains(&arg.as_str()) {
             return true;
         }
+        if takes_value(arg) {
+            let _ = iter.next();
+        }
     }
     false
 }
 
-/// Reorders leading `--state-dir` / `--base-dir` / `--home-dir` flags after the first positional
-/// subcommand so Laravel's `default_to_serve` heuristic never mistakes them for `serve` flags.
-fn normalize_leading_state_dir_args(raw: &[String]) -> Option<Vec<String>> {
+fn is_state_dir_eq_flag(arg: &str) -> bool {
+    arg.starts_with("--state-dir=")
+        || arg.starts_with("--base-dir=")
+        || arg.starts_with("--home-dir=")
+}
+
+fn is_state_dir_bare_flag(arg: &str) -> bool {
+    matches!(arg, "--state-dir" | "--base-dir" | "--home-dir")
+}
+
+/// Normalizes leading options and canonicalizes state-directory flags for a Conn console command.
+///
+/// - Reorders leading options before a Conn console subcommand after the subcommand arguments
+///   (before `--`) so Laravel's `default_to_serve` heuristic never mistakes them for `serve`
+///   flags and clap accepts subcommand-specific leading flags.
+/// - When `resolved_state_dir` is `Some(winner)`, strips ALL complete `--state-dir`,
+///   `--base-dir`, and `--home-dir` occurrences (both leading and trailing, before `--`,
+///   honoring value-taking flags) and appends a single canonical `--state-dir <winner>` before
+///   `--`, guaranteeing `main.rs` and the console command always target the exact same instance.
+fn normalize_console_args(
+    raw: &[String],
+    resolved_state_dir: Option<&std::path::Path>,
+) -> Option<Vec<String>> {
+    let sep = raw.iter().position(|a| a == "--").unwrap_or(raw.len());
+    let before_sep = &raw[..sep];
+
     let mut leading = Vec::new();
+    let mut had_leading_options = false;
+    let mut stripped_state_flags = 0usize;
+    let mut has_dangling_state_flag = false;
+
     let mut index = 0;
-    while index < raw.len() {
-        let arg = &raw[index];
-        if matches!(arg.as_str(), "--state-dir" | "--base-dir" | "--home-dir") {
-            leading.push(arg.clone());
-            if let Some(value) = raw.get(index + 1) {
+    while index < before_sep.len() {
+        let arg = &before_sep[index];
+        if !arg.starts_with('-') {
+            break;
+        }
+        had_leading_options = true;
+        if resolved_state_dir.is_some() {
+            if is_state_dir_eq_flag(arg) {
+                stripped_state_flags += 1;
+                index += 1;
+                continue;
+            }
+            if is_state_dir_bare_flag(arg) {
+                if index + 1 < before_sep.len() {
+                    stripped_state_flags += 1;
+                    index += 2;
+                } else {
+                    has_dangling_state_flag = true;
+                    leading.push(arg.clone());
+                    index += 1;
+                }
+                continue;
+            }
+        }
+        leading.push(arg.clone());
+        if !arg.contains('=') && takes_value(arg) {
+            if let Some(value) = before_sep.get(index + 1) {
                 leading.push(value.clone());
                 index += 2;
             } else {
                 index += 1;
             }
-            continue;
-        }
-        if arg.starts_with("--state-dir=")
-            || arg.starts_with("--base-dir=")
-            || arg.starts_with("--home-dir=")
-        {
-            leading.push(arg.clone());
+        } else {
             index += 1;
-            continue;
         }
-        break;
     }
-    if leading.is_empty() || index >= raw.len() {
+
+    if index >= before_sep.len() {
         return None;
     }
-    let mut normalized = Vec::with_capacity(raw.len());
-    normalized.push(raw[index].clone());
+
+    let mut trailing = Vec::with_capacity(before_sep.len() - index);
+    while index < before_sep.len() {
+        let arg = &before_sep[index];
+        if resolved_state_dir.is_some() {
+            if is_state_dir_eq_flag(arg) {
+                stripped_state_flags += 1;
+                index += 1;
+                continue;
+            }
+            if is_state_dir_bare_flag(arg) {
+                if index + 1 < before_sep.len() {
+                    stripped_state_flags += 1;
+                    index += 2;
+                } else {
+                    has_dangling_state_flag = true;
+                    trailing.push(arg.clone());
+                    index += 1;
+                }
+                continue;
+            }
+        }
+        trailing.push(arg.clone());
+        if !arg.contains('=') && takes_value(arg) {
+            if let Some(value) = before_sep.get(index + 1) {
+                trailing.push(value.clone());
+                index += 2;
+            } else {
+                index += 1;
+            }
+        } else {
+            index += 1;
+        }
+    }
+
+    if !had_leading_options && stripped_state_flags == 0 {
+        return None;
+    }
+
+    let mut normalized = Vec::with_capacity(raw.len() + 2);
+    normalized.extend(trailing);
     normalized.extend(leading);
-    normalized.extend_from_slice(&raw[index + 1..]);
+    if let Some(winner) = resolved_state_dir
+        && !has_dangling_state_flag
+    {
+        let winner_str = winner.to_string_lossy().into_owned();
+        if winner_str.starts_with('-') {
+            normalized.push(format!("--state-dir={winner_str}"));
+        } else {
+            normalized.push("--state-dir".to_owned());
+            normalized.push(winner_str);
+        }
+    }
+    normalized.extend_from_slice(&raw[sep..]);
     Some(normalized)
 }
 
 /// Runs a normalized CLI invocation through the Laravel console kernel and forwards stdout/stderr.
+///
+/// `laravel-rust 0.1.4` keeps `Application::run_with` private and does not expose a non-testing
+/// custom-argv runner or binary-name setter, so leading-option invocations run through
+/// `MakesConsoleRequests::command_args`. None of Conn's console commands use interactive Laravel
+/// prompts (and `thread` reads stdin/writes stdout directly), so buffering is safe here.
 fn run_normalized_console(app: laravel::Application, args: Vec<String>) -> ExitCode {
     use std::io::Write as _;
 
@@ -152,62 +281,58 @@ fn run_normalized_console(app: laravel::Application, args: Vec<String>) -> ExitC
     ExitCode::from(result.exit_code())
 }
 
-/// Returns true when the command line targets a migrated Laravel console command or a built-in
-/// Laravel console utility, while keeping `serve`/`start`, `--help`/`-h`/`help`, and `--version`
-/// on the untouched daemon path.
+/// Returns true ONLY when the command line targets one of Conn's known console subcommands
+/// (`pair`, `auth`, `project`, `thread`, `environment`), while keeping `serve`/`start`,
+/// `--help`/`-h`/`help`, `--version`, paths containing `:`, and unknown commands off Laravel.
 fn should_dispatch_laravel_console(raw: &[String]) -> bool {
     let mut iter = raw.iter();
     while let Some(arg) = iter.next() {
-        if matches!(arg.as_str(), "--state-dir" | "--base-dir" | "--home-dir") {
-            let _ = iter.next();
-            continue;
-        }
-        if arg.starts_with("--state-dir=")
-            || arg.starts_with("--base-dir=")
-            || arg.starts_with("--home-dir=")
-        {
-            continue;
-        }
-        if arg.starts_with('-') {
+        if arg == "--" {
             return false;
         }
-        return matches!(
-            arg.as_str(),
-            "pair" | "auth" | "project" | "thread" | "environment" | "list" | "migrate" | "about"
-        ) || arg.contains(':');
+        if arg.starts_with('-') {
+            if !arg.contains('=') && takes_value(arg) {
+                let _ = iter.next();
+            }
+            continue;
+        }
+        return CONN_CONSOLE_COMMANDS.contains(&arg.as_str());
     }
     false
 }
 
-/// Pre-scans raw CLI arguments for `--state-dir`, `--base-dir`, and `--home-dir` before booting
-/// the Laravel CLI application.
+/// Pre-scans raw CLI arguments (before `--`) for `--state-dir`, `--base-dir`, and `--home-dir`
+/// before booting the Laravel CLI application. Repeated flags take the last value in original
+/// argument order (`--base-dir` and `--home-dir` share one alias slot; `--state-dir` overrides
+/// `--base-dir`/`--home-dir`).
 fn prescan_state_dir(raw: &[String]) -> Result<PathBuf, String> {
     let mut state_dir = None;
     let mut base_dir = None;
-    let mut home_dir = None;
     let mut iter = raw.iter();
     while let Some(arg) = iter.next() {
+        if arg == "--" {
+            break;
+        }
         if let Some(value) = arg.strip_prefix("--state-dir=") {
             state_dir = Some(PathBuf::from(value));
         } else if arg == "--state-dir" {
             if let Some(value) = iter.next() {
                 state_dir = Some(PathBuf::from(value));
             }
-        } else if let Some(value) = arg.strip_prefix("--base-dir=") {
+        } else if let Some(value) = arg
+            .strip_prefix("--base-dir=")
+            .or_else(|| arg.strip_prefix("--home-dir="))
+        {
             base_dir = Some(PathBuf::from(value));
-        } else if arg == "--base-dir" {
+        } else if arg == "--base-dir" || arg == "--home-dir" {
             if let Some(value) = iter.next() {
                 base_dir = Some(PathBuf::from(value));
             }
-        } else if let Some(value) = arg.strip_prefix("--home-dir=") {
-            home_dir = Some(PathBuf::from(value));
-        } else if arg == "--home-dir"
-            && let Some(value) = iter.next()
-        {
-            home_dir = Some(PathBuf::from(value));
+        } else if !arg.contains('=') && takes_value(arg) {
+            let _ = iter.next();
         }
     }
-    conn_server::home::resolve_state_dir(state_dir, base_dir.or(home_dir))
+    conn_server::home::resolve_state_dir(state_dir, base_dir)
 }
 
 fn run_server() {
@@ -326,4 +451,180 @@ fn run_server() {
     runtime.block_on(serve_with_instances(options, vec![], Some(instances)));
     // Dropping the tasks drops provider children, which kills them (`kill_on_drop`).
     runtime.shutdown_timeout(std::time::Duration::from_secs(2));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn s(items: &[&str]) -> Vec<String> {
+        items.iter().map(|i| (*i).to_owned()).collect()
+    }
+
+    #[test]
+    fn dispatch_only_allows_known_conn_console_commands() {
+        for cmd in ["pair", "auth", "project", "thread", "environment"] {
+            assert!(
+                should_dispatch_laravel_console(&s(&[cmd])),
+                "{cmd} must dispatch to Laravel console"
+            );
+        }
+        // Reject Laravel internal commands and colon-containing paths.
+        for rejected in [
+            "migrate",
+            "migrate:fresh",
+            "db:seed",
+            "queue:work",
+            "key:generate",
+            "list",
+            "about",
+            "./dir:with-colon",
+            "serve",
+        ] {
+            assert!(
+                !should_dispatch_laravel_console(&s(&[rejected])),
+                "{rejected} must NOT dispatch to Laravel console"
+            );
+        }
+        // Leading options before a known subcommand still dispatch.
+        assert!(should_dispatch_laravel_console(&s(&[
+            "--access",
+            "full-access",
+            "environment",
+            "link-orbit",
+            "env-1",
+        ])));
+        // Args after `--` are never inspected.
+        assert!(!should_dispatch_laravel_console(&s(&["--", "auth"])));
+    }
+
+    #[test]
+    fn flag_scan_honors_separator_and_ignores_flag_values() {
+        assert!(!has_flag_before_separator(
+            &s(&["auth", "session", "issue", "--label", "-h"]),
+            &["--help", "-h"]
+        ));
+        assert!(!has_flag_before_separator(
+            &s(&["project", "add", "/tmp/p", "--title", "-V"]),
+            &["--version", "-V"]
+        ));
+        assert!(!has_flag_before_separator(
+            &s(&["thread", "send", "t1", "--", "-h"]),
+            &["--help", "-h"]
+        ));
+        assert!(has_flag_before_separator(
+            &s(&["auth", "--help"]),
+            &["--help", "-h"]
+        ));
+    }
+
+    #[test]
+    fn prescan_state_dir_honors_separator_and_takes_last_repeated_value() {
+        let dir = prescan_state_dir(&s(&[
+            "--state-dir",
+            "/tmp/first",
+            "--state-dir",
+            "/tmp/second",
+            "auth",
+            "session",
+            "list",
+            "--",
+            "--state-dir",
+            "/tmp/ignored",
+        ]))
+        .expect("prescan");
+        assert_eq!(dir, PathBuf::from("/tmp/second"));
+    }
+
+    #[test]
+    fn normalize_console_args_preserves_separator_and_canonicalizes_mixed_state_dirs() {
+        let normalized = normalize_console_args(
+            &s(&[
+                "--access",
+                "full-access",
+                "environment",
+                "link-orbit",
+                "env-1",
+            ]),
+            None,
+        )
+        .expect("should normalize");
+        assert_eq!(
+            normalized,
+            s(&[
+                "environment",
+                "link-orbit",
+                "env-1",
+                "--access",
+                "full-access"
+            ])
+        );
+
+        let with_sep = normalize_console_args(
+            &s(&["--state-dir", "/tmp/s", "thread", "send", "t1", "--", "-h"]),
+            Some(std::path::Path::new("/tmp/s")),
+        )
+        .expect("should normalize with separator");
+        assert_eq!(
+            with_sep,
+            s(&["thread", "send", "t1", "--state-dir", "/tmp/s", "--", "-h"])
+        );
+
+        // Mixed leading + trailing --state-dir must keep the single last-wins directory (B)
+        // and honor value-taking flags such as `--label --state-dir`.
+        let mixed_raw = s(&[
+            "--state-dir",
+            "/tmp/a",
+            "auth",
+            "session",
+            "issue",
+            "--label",
+            "--state-dir",
+            "--state-dir",
+            "/tmp/b",
+            "--token-only",
+        ]);
+        let winner = prescan_state_dir(&mixed_raw).expect("prescan mixed");
+        assert_eq!(winner, PathBuf::from("/tmp/b"));
+        let mixed_norm = normalize_console_args(&mixed_raw, Some(&winner))
+            .expect("should canonicalize mixed state-dir");
+        assert_eq!(
+            mixed_norm,
+            s(&[
+                "auth",
+                "session",
+                "issue",
+                "--label",
+                "--state-dir",
+                "--token-only",
+                "--state-dir",
+                "/tmp/b",
+            ])
+        );
+
+        // Mixed --base-dir and --home-dir resolve last-wins in original order.
+        let alias_raw = s(&[
+            "--base-dir",
+            "/tmp/base-a",
+            "auth",
+            "session",
+            "list",
+            "--home-dir",
+            "/tmp/home-b",
+        ]);
+        let alias_winner = prescan_state_dir(&alias_raw).expect("prescan base/home");
+        assert_eq!(alias_winner, PathBuf::from("/tmp/home-b/userdata"));
+        let alias_norm = normalize_console_args(&alias_raw, Some(&alias_winner))
+            .expect("should canonicalize base/home");
+        assert_eq!(
+            alias_norm,
+            s(&[
+                "auth",
+                "session",
+                "list",
+                "--state-dir",
+                "/tmp/home-b/userdata",
+            ])
+        );
+    }
 }

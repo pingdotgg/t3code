@@ -59,7 +59,7 @@ pub fn var_os(name: &str) -> Option<OsString> {
 }
 
 /// The whole environment a child starts from: the server's own variables with the login
-/// shell's values on top, as text.
+/// shell's values on top, as text, excluding the server's Laravel encryption keys.
 ///
 /// A name or value that is not valid Unicode is converted lossily, as Node does for
 /// `process.env`. `std::env::vars` would panic on one, and a panic stops the server.
@@ -86,6 +86,12 @@ fn overlay_onto(
             None => env.push((name.to_owned(), value)),
         }
     }
+    env.retain(|(name, _)| {
+        !matches!(
+            name.as_str(),
+            "CONN_LARAVEL_APP_KEY" | "CONN_LARAVEL_APP_PREVIOUS_KEYS"
+        )
+    });
     env
 }
 
@@ -248,6 +254,8 @@ pub fn read_login_shell(
         .arg("-ilc")
         .arg(command)
         .envs(extra_env.iter().map(|(k, v)| (*k, v)))
+        .env_remove("CONN_LARAVEL_APP_KEY")
+        .env_remove("CONN_LARAVEL_APP_PREVIOUS_KEYS")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -357,6 +365,11 @@ mod tests {
             vec![
                 ("PATH", OsString::from("/login:/usr/bin")),
                 ("JAVA_HOME", OsString::from("/jdk")),
+                ("CONN_LARAVEL_APP_KEY", OsString::from("overlay-key")),
+                (
+                    "CONN_LARAVEL_APP_PREVIOUS_KEYS",
+                    OsString::from("overlay-previous-key"),
+                ),
             ],
         );
         assert_eq!(
@@ -366,6 +379,40 @@ mod tests {
                 ("ODD".to_owned(), "a\u{fffd}".to_owned()),
                 ("JAVA_HOME".to_owned(), "/jdk".to_owned()),
             ]
+        );
+    }
+
+    #[test]
+    fn child_env_strips_laravel_keys() {
+        const CHILD: &str = "CONN_TEST_LOGIN_ENV_CHILD";
+        let keys = ["CONN_LARAVEL_APP_KEY", "CONN_LARAVEL_APP_PREVIOUS_KEYS"];
+        if std::env::var_os(CHILD).is_some() {
+            let env = child_env();
+            for key in keys {
+                assert!(std::env::var_os(key).is_some(), "fixture includes {key}");
+                assert!(!env.iter().any(|(name, _)| name == key), "leaked {key}");
+            }
+            assert!(
+                env.iter()
+                    .any(|(name, value)| name == CHILD && value == "1")
+            );
+            return;
+        }
+        let output = Command::new(std::env::current_exe().expect("test executable"))
+            .args([
+                "--exact",
+                "login_env::tests::child_env_strips_laravel_keys",
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .envs(keys.map(|key| (key, "test-only-key")))
+            .output()
+            .expect("run child test");
+        assert!(
+            output.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
         );
     }
 

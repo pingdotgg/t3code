@@ -280,9 +280,11 @@ impl Json {
             Self::Null => out.push_str("null"),
             Self::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
             Self::Number(n) => {
-                // `JSON.stringify(1.0)` is `1`.
+                // `JSON.stringify(1.0)` is `1` and `JSON.stringify(-0)` is `0`.
+                // Under `arbitrary_precision`, `-0` has `is_f64() == false`, so also normalize
+                // any zero with `f == 0.0`.
                 match n.as_f64() {
-                    Some(f) if n.is_f64() && f.fract() == 0.0 && f.abs() < 9.0e15 => {
+                    Some(f) if (n.is_f64() || f == 0.0) && f.fract() == 0.0 && f.abs() < 9.0e15 => {
                         let _ = write!(out, "{}", f as i64);
                     }
                     _ => {
@@ -361,8 +363,18 @@ impl<'de> Deserialize<'de> for Json {
             fn visit_i64<E>(self, n: i64) -> Result<Json, E> {
                 Ok(Json::Number(n.into()))
             }
+            fn visit_i128<E>(self, n: i128) -> Result<Json, E> {
+                Ok(serde_json::Number::from_i128(n)
+                    .or_else(|| serde_json::Number::from_f64(n as f64))
+                    .map_or(Json::Null, Json::Number))
+            }
             fn visit_u64<E>(self, n: u64) -> Result<Json, E> {
                 Ok(Json::Number(n.into()))
+            }
+            fn visit_u128<E>(self, n: u128) -> Result<Json, E> {
+                Ok(serde_json::Number::from_u128(n)
+                    .or_else(|| serde_json::Number::from_f64(n as f64))
+                    .map_or(Json::Null, Json::Number))
             }
             fn visit_f64<E>(self, n: f64) -> Result<Json, E> {
                 Ok(serde_json::Number::from_f64(n).map_or(Json::Null, Json::Number))
@@ -382,8 +394,31 @@ impl<'de> Deserialize<'de> for Json {
             }
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Json, A::Error> {
                 let mut entries: Vec<(String, Json)> = Vec::new();
-                while let Some((key, value)) = map.next_entry::<String, Json>()? {
+                if let Some((key, value)) = map.next_entry::<String, Json>()? {
+                    // Under `serde_json`'s `arbitrary_precision` feature, `deserialize_any`
+                    // delivers floats, `-0`, and out-of-range integers as a single-key
+                    // `"$serde_json::private::Number"` map holding the raw JSON number text.
+                    if key == "$serde_json::private::Number" {
+                        if let Some((next_key, next_value)) = map.next_entry::<String, Json>()? {
+                            set(&mut entries, &key, value);
+                            set(&mut entries, &next_key, next_value);
+                            while let Some((k, v)) = map.next_entry::<String, Json>()? {
+                                set(&mut entries, &k, v);
+                            }
+                            return Ok(Json::Object(entries));
+                        }
+                        if let Json::String(raw) = &value
+                            && let Ok(number) = raw.parse::<serde_json::Number>()
+                        {
+                            return Ok(Json::Number(number));
+                        }
+                        set(&mut entries, &key, value);
+                        return Ok(Json::Object(entries));
+                    }
                     // `JSON.parse` keeps the last value of a repeated key in its first place.
+                    set(&mut entries, &key, value);
+                }
+                while let Some((key, value)) = map.next_entry::<String, Json>()? {
                     set(&mut entries, &key, value);
                 }
                 Ok(Json::Object(entries))
@@ -461,6 +496,73 @@ mod tests {
             apply("--dangerously-skip-permissions", None)
                 .unwrap()
                 .skip_permissions
+        );
+    }
+
+    #[test]
+    fn json_decodes_floats_neg_zero_and_large_integers_normally_and_as_private_number_maps() {
+        let cases = [
+            ("0.5", 0.5_f64),
+            ("-0", 0.0_f64),
+            ("18446744073709551616", 18446744073709551616.0_f64),
+            ("-9223372036854775809", -9223372036854775809.0_f64),
+            ("999999999999999999999999999999999999999", 1e39_f64),
+        ];
+
+        for (raw, expected) in cases {
+            let direct: Json = serde_json::from_str(raw).expect("direct number decodes");
+            match &direct {
+                Json::Number(n) => assert_eq!(n.as_f64(), Some(expected), "direct {raw}"),
+                other => panic!("expected Json::Number for {raw}, got {other:?}"),
+            }
+
+            let val: serde_json::Value = serde_json::from_str(raw).expect("Value parses");
+            let from_val: Json = serde_json::from_value(val).expect("from_value decodes");
+            match &from_val {
+                Json::Number(n) => assert_eq!(n.as_f64(), Some(expected), "from_value {raw}"),
+                other => panic!("expected Json::Number from Value for {raw}, got {other:?}"),
+            }
+
+            let wrapped = format!(r#"{{"$serde_json::private::Number":"{raw}"}}"#);
+            let via_map: Json = serde_json::from_str(&wrapped).expect("private number map decodes");
+            match &via_map {
+                Json::Number(n) => assert_eq!(n.as_f64(), Some(expected), "private map {raw}"),
+                other => panic!("expected Json::Number for wrapped {raw}, got {other:?}"),
+            }
+        }
+
+        // `--settings` with float, -0, and out-of-range integer preserves key order and numbers.
+        let applied = apply(
+            r#"--settings '{"temp":0.5,"zero":-0,"whole":1.0,"big":18446744073709551616}'"#,
+            None,
+        )
+        .expect("settings with floats and large ints apply");
+        let settings = Json::Object(applied.settings.expect("settings parsed"));
+        let text = settings.to_text();
+        assert!(
+            text.starts_with(r#"{"temp":0.5,"zero":0,"whole":1,"big":"#),
+            "settings preserved as numbers without private wrapper: {text}"
+        );
+        assert!(
+            !text.contains("$serde_json::private::Number"),
+            "no private number token leaked: {text}"
+        );
+
+        // Multi-key object or non-number value keeps Object form.
+        let multi: Json =
+            serde_json::from_str(r#"{"$serde_json::private::Number":"0.5","extra":1}"#)
+                .expect("multi-key object decodes");
+        assert!(
+            matches!(multi, Json::Object(ref e) if e.len() == 2),
+            "multi-key object stays Object: {multi:?}"
+        );
+
+        let non_num: Json =
+            serde_json::from_str(r#"{"$serde_json::private::Number":"not-a-number"}"#)
+                .expect("non-number object decodes");
+        assert!(
+            matches!(non_num, Json::Object(ref e) if e.len() == 1),
+            "non-number string stays Object: {non_num:?}"
         );
     }
 }

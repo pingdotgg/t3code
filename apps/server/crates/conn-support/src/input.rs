@@ -59,15 +59,74 @@ enum Test {
     #[serde(rename = "isInt")]
     Int,
     #[serde(rename = "isGreaterThanOrEqualTo")]
-    Minimum { minimum: f64 },
+    Minimum {
+        #[serde(deserialize_with = "deserialize_f64")]
+        minimum: f64,
+    },
     #[serde(rename = "isLessThanOrEqualTo")]
-    Maximum { maximum: f64 },
+    Maximum {
+        #[serde(deserialize_with = "deserialize_f64")]
+        maximum: f64,
+    },
     #[serde(rename = "isBetween")]
-    Between { minimum: f64, maximum: f64 },
+    Between {
+        #[serde(deserialize_with = "deserialize_f64")]
+        minimum: f64,
+        #[serde(deserialize_with = "deserialize_f64")]
+        maximum: f64,
+    },
     #[serde(rename = "isPattern")]
     Pattern { source: String, flags: String },
     #[serde(rename = "maxArea")]
     MaxArea { max_area: u64 },
+}
+
+/// Deserializes `f64` inside flattened/internally-tagged schema checks, including when
+/// `serde_json`'s `arbitrary_precision` buffers non-integer floats, `-0`, or out-of-range
+/// integers through `deserialize_any` as `{"$serde_json::private::Number": "..."}`.
+fn deserialize_f64<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
+    use serde::de::{self, Unexpected, Visitor};
+
+    struct FloatVisitor;
+    impl<'de> Visitor<'de> for FloatVisitor {
+        type Value = f64;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a finite JSON number")
+        }
+        fn visit_f64<E: de::Error>(self, v: f64) -> Result<f64, E> {
+            Ok(v)
+        }
+        fn visit_i64<E: de::Error>(self, v: i64) -> Result<f64, E> {
+            Ok(v as f64)
+        }
+        fn visit_u64<E: de::Error>(self, v: u64) -> Result<f64, E> {
+            Ok(v as f64)
+        }
+        fn visit_i128<E: de::Error>(self, v: i128) -> Result<f64, E> {
+            Ok(v as f64)
+        }
+        fn visit_u128<E: de::Error>(self, v: u128) -> Result<f64, E> {
+            Ok(v as f64)
+        }
+        fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<f64, A::Error> {
+            let Some(key) = map.next_key::<String>()? else {
+                return Err(de::Error::invalid_type(Unexpected::Map, &self));
+            };
+            if key != "$serde_json::private::Number" {
+                return Err(de::Error::invalid_type(Unexpected::Map, &self));
+            }
+            let raw: String = map.next_value()?;
+            if map.next_key::<de::IgnoredAny>()?.is_some() {
+                return Err(de::Error::invalid_type(Unexpected::Map, &self));
+            }
+            raw.parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite())
+                .ok_or_else(|| de::Error::invalid_value(Unexpected::Str(&raw), &self))
+        }
+    }
+
+    deserializer.deserialize_any(FloatVisitor)
 }
 
 /// A schema failure before the caller applies its wire error format.
@@ -474,5 +533,54 @@ mod tests {
         assert!(rules.check("version", &mut json!(1)).is_ok());
         assert!(rules.check("version", &mut json!(2)).is_err());
         assert!(rules.check("version", &mut json!("1")).is_err());
+    }
+
+    #[test]
+    fn flattened_numeric_checks_decode_floats_neg_zero_and_large_integers() {
+        let direct = Rules::parse(
+            r#"{
+                "range": {
+                    "kind": "Number",
+                    "expected": "number",
+                    "checks": [
+                        {"id": "isGreaterThanOrEqualTo", "minimum": -0, "expected": ">= 0"},
+                        {"id": "isLessThanOrEqualTo", "maximum": 18446744073709551616, "expected": "<= big"},
+                        {"id": "isBetween", "minimum": 0.5, "maximum": 999999999999999999999999999999999999999, "expected": "in range"}
+                    ]
+                }
+            }"#,
+        )
+        .expect("direct float/neg-zero/large-int checks parse");
+        assert!(
+            direct.check("range", &mut json!(0.5)).is_ok(),
+            "0.5 passes direct range"
+        );
+        assert!(
+            direct.check("range", &mut json!(0.25)).is_err(),
+            "0.25 fails direct range"
+        );
+
+        let wrapped = Rules::parse(
+            r#"{
+                "range": {
+                    "kind": "Number",
+                    "expected": "number",
+                    "checks": [
+                        {"id": "isGreaterThanOrEqualTo", "minimum": {"$serde_json::private::Number": "-0"}, "expected": ">= 0"},
+                        {"id": "isLessThanOrEqualTo", "maximum": {"$serde_json::private::Number": "18446744073709551616"}, "expected": "<= big"},
+                        {"id": "isBetween", "minimum": {"$serde_json::private::Number": "0.5"}, "maximum": {"$serde_json::private::Number": "999999999999999999999999999999999999999"}, "expected": "in range"}
+                    ]
+                }
+            }"#,
+        )
+        .expect("private number map checks parse");
+        assert!(
+            wrapped.check("range", &mut json!(0.5)).is_ok(),
+            "0.5 passes private-number-map range"
+        );
+        assert!(
+            wrapped.check("range", &mut json!(0.25)).is_err(),
+            "0.25 fails private-number-map range"
+        );
     }
 }

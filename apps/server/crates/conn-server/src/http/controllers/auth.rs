@@ -205,6 +205,13 @@ async fn issue_ticket(state: &AppState, headers: &HeaderMap, route: Option<&str>
                 .into_response(),
         ),
         Ok(Ok(None)) => auth_invalid("invalid_credential"),
+        Ok(Err(crate::auth::AuthError::TicketCapacityReached(_))) => no_store(
+            (
+                StatusCode::TOO_MANY_REQUESTS,
+                Json(json!({ "error": "websocket_ticket_capacity_reached" })),
+            )
+                .into_response(),
+        ),
         Ok(Err(error)) => {
             eprintln!("conn-server: websocket ticket auth failed: {error}");
             internal_reason("websocket_ticket_issuance_failed")

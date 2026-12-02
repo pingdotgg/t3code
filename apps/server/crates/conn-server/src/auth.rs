@@ -398,6 +398,8 @@ impl std::fmt::Debug for IssuedSession {
 pub enum AuthError {
     #[error("auth store unavailable: {0}")]
     StoreUnavailable(String),
+    #[error("websocket ticket capacity limit reached ({0} active tickets)")]
+    TicketCapacityReached(usize),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -627,6 +629,9 @@ struct Ticket {
 
 /// Marker key in `legacy_imports` preventing re-import of `auth.json`.
 const LEGACY_IMPORT_SOURCE: &str = "auth_json";
+/// Marker key in `legacy_imports` tracking that Conn-native records from `auth.json` were
+/// already imported once, so subsequent T3 carry retries only reconcile T3-origin records.
+const LEGACY_IMPORT_NATIVE_SOURCE: &str = "auth_json_native";
 /// `auth_meta` key prefix tracking the SHA-256 digest of the last applied `auth.json` carry.
 const AUTH_META_CARRY_DIGEST_PREFIX: &str = "auth_json_carry_digest:";
 /// `auth_meta` key prefix recording T3-carried sessions revoked or dropped in SQLite so a later
@@ -634,6 +639,9 @@ const AUTH_META_CARRY_DIGEST_PREFIX: &str = "auth_json_carry_digest:";
 const AUTH_META_REVOKED_T3_SESSION_PREFIX: &str = "t3_revoked_session:";
 /// Maximum number of WS ticket keys kept in `AuthStore`'s bounded sweep ring.
 const MAX_TRACKED_TICKET_KEYS: usize = 1024;
+/// Maximum number of active WS tickets tracked per session so one bearer cannot evict other
+/// clients' unexpired tickets.
+const MAX_TRACKED_TICKETS_PER_SESSION: usize = 64;
 
 #[derive(Clone, Default)]
 struct DbAuthState {
@@ -704,9 +712,10 @@ pub struct AuthStore {
     desktop: Mutex<Option<DesktopBootstrap>>,
     /// T3's `server-signing-key`, read once when a T3-signed token first arrives.
     t3_key: Mutex<Option<Option<Vec<u8>>>>,
-    /// Bounded ring of issued WS ticket cache keys and their expiries so expired entries are
-    /// explicitly forgotten from `laravel::cache`'s `MemoryStore`.
-    ticket_keys: Mutex<VecDeque<(String, u64)>>,
+    /// Bounded ring of issued WS ticket cache keys, owning session id, and expiry so expired
+    /// entries are explicitly forgotten from `laravel::cache`'s `MemoryStore` and per-session
+    /// caps prevent cross-session eviction.
+    ticket_keys: Mutex<VecDeque<(String, String, u64)>>,
     /// State directory (`<state-dir>`); `None` keeps everything in memory (tests).
     state_dir: Option<PathBuf>,
     /// Embedded Laravel application backing `app.sqlite` and `laravel::cache`.
@@ -742,12 +751,14 @@ impl AuthStore {
     }
 
     /// Finalizes the legacy `auth.json` import marker once `t3-carry.pending` has been removed,
-    /// without re-importing an already-applied carry generation or resurrecting revoked sessions.
+    /// reconciling any final carry-digest changes without resurrecting revoked sessions.
     pub fn finalize_legacy_import(&self) -> io::Result<()> {
         let (Some(state_dir), Some(app)) = (&self.state_dir, &self.app) else {
             return Ok(());
         };
-        ensure_imported(state_dir, app)
+        ensure_imported(state_dir, app)?;
+        let mut state = self.lock();
+        self.reload(&mut state)
     }
 
     /// Opens the auth store backed by `app.sqlite` and `laravel::cache` using an already-booted
@@ -1297,26 +1308,45 @@ impl AuthStore {
             expires_at_ms,
         };
         if let Some(app) = self.app.clone() {
+            let session_id = hex(&ticket.session);
             drop(state);
             let cache_key = ticket_cache_key(&ticket_hash);
-            let to_forget = {
-                let mut keys = crate::lock(&self.ticket_keys);
-                let mut expired = Vec::new();
-                keys.retain(|(key, exp)| {
-                    if *exp <= now {
-                        expired.push(key.clone());
-                        false
-                    } else {
-                        true
-                    }
-                });
-                while keys.len() >= MAX_TRACKED_TICKET_KEYS {
-                    if let Some((oldest, _)) = keys.pop_front() {
-                        expired.push(oldest);
-                    }
+            let mut keys = crate::lock(&self.ticket_keys);
+            let mut to_forget = Vec::new();
+            // 1. Evict expired tickets first.
+            keys.retain(|(key, _, exp)| {
+                if *exp <= now {
+                    to_forget.push(key.clone());
+                    false
+                } else {
+                    true
                 }
-                expired
-            };
+            });
+            // 2. Enforce per-session cap so one bearer cannot evict other sessions' tickets.
+            let mut session_count = keys.iter().filter(|(_, sid, _)| sid == &session_id).count();
+            while session_count >= MAX_TRACKED_TICKETS_PER_SESSION {
+                if let Some(pos) = keys.iter().position(|(_, sid, _)| sid == &session_id)
+                    && let Some((old_key, _, _)) = keys.remove(pos)
+                {
+                    to_forget.push(old_key);
+                    session_count -= 1;
+                } else {
+                    break;
+                }
+            }
+            // 3. Enforce global cap fairly: when full of live tickets, evict the issuer's own
+            // oldest ticket first; if the issuer holds zero live tickets and all slots hold other
+            // sessions' live tickets, decline issuance cleanly instead of evicting another
+            // client's live ticket.
+            while keys.len() >= MAX_TRACKED_TICKET_KEYS {
+                if let Some(pos) = keys.iter().position(|(_, sid, _)| sid == &session_id)
+                    && let Some((old_key, _, _)) = keys.remove(pos)
+                {
+                    to_forget.push(old_key);
+                } else {
+                    return Err(AuthError::TicketCapacityReached(MAX_TRACKED_TICKET_KEYS));
+                }
+            }
             let cache_key_put = cache_key.clone();
             let put_result = run_async(async move {
                 app.scope(async || -> laravel::Result<()> {
@@ -1338,7 +1368,7 @@ impl AuthStore {
                     "could not cache ws ticket: {error}"
                 )));
             }
-            crate::lock(&self.ticket_keys).push_back((cache_key, expires_at_ms));
+            keys.push_back((cache_key, session_id, expires_at_ms));
         } else {
             state.tickets.insert(ticket_hash, ticket);
         }
@@ -1414,15 +1444,14 @@ impl AuthStore {
 
     /// Whether a live session carries `label`. `t3-orbit-register` issues one labeled
     /// "Orbit Gateway", so this says whether Orbit has registered this server.
-    pub fn has_session_labeled(&self, label: &str) -> bool {
+    /// Fails closed with [`AuthError`] when the backing store cannot be refreshed.
+    pub fn has_session_labeled(&self, label: &str) -> Result<bool, AuthError> {
         let now = now_ms();
-        let Ok(state) = self.try_refresh_read() else {
-            return false;
-        };
-        state
+        let state = self.try_refresh_read()?;
+        Ok(state
             .sessions
             .values()
-            .any(|s| s.expires_at_ms > now && s.client.label.as_deref() == Some(label))
+            .any(|s| s.expires_at_ms > now && s.client.label.as_deref() == Some(label)))
     }
 
     /// Unspent, unexpired pairing links, oldest first. Purpose-bound codes are not listed
@@ -1787,43 +1816,80 @@ impl AuthStore {
         };
 
         const NO_AUTH_CHANGE_SENTINEL: &str = "__conn_auth_no_change__";
-        let no_change: Mutex<Option<(R, DbAuthState)>> = Mutex::new(None);
-        let tx_result = run_async(async {
-            let no_change = &no_change;
-            app.scope(async move || {
-                laravel::db::transaction(async move |tx| {
-                    // Acquire SQLite's RESERVED write lock BEFORE any SELECT so concurrent
-                    // processes serialize cleanly and never overwrite each other's writes.
-                    acquire_write_lock_tx(tx).await?;
-                    let loaded = load_db_state_tx(tx).await?;
-                    let mut before_state = State::default();
-                    replace_persistent_at(&mut before_state, loaded.clone(), now);
-                    let mut next = before_state.clone();
-                    let (result, mutation_changes) = change(&mut next);
-                    // Saved whenever the stored records changed, announced or not: a spent
-                    // approval or peer-link code announces nothing but must not come back in
-                    // another process.
-                    let persisted_changed = !mutation_changes.is_empty()
-                        || next.pairing != before_state.pairing
-                        || next.sessions != before_state.sessions
-                        || next.spent_t3 != before_state.spent_t3
-                        || next.revoked_t3_sessions != before_state.revoked_t3_sessions
-                        || next.t3_carried_at != before_state.t3_carried_at;
-                    if !persisted_changed {
-                        *crate::lock(no_change) = Some((result, loaded));
-                        return Err(laravel::Error::msg(NO_AUTH_CHANGE_SENTINEL));
-                    }
-                    let after_snapshot = snapshot_from_state(&next);
-                    let new_rev = persist_db_state_tx(tx, after_snapshot.clone()).await?;
-                    Ok((result, loaded, after_snapshot, new_rev, mutation_changes))
-                })
-                .await
-            })
-            .await
-        });
+        // Run the synchronous `change` closure on the caller's stack while the worker thread
+        // holds the SQLite write transaction open, so callers never need `'static` borrows.
+        let (loaded_tx, loaded_rx) = std::sync::mpsc::sync_channel::<DbAuthState>(1);
+        let (after_tx, after_rx) = tokio::sync::oneshot::channel::<Option<DbAuthState>>();
+        let (done_tx, done_rx) = std::sync::mpsc::sync_channel::<laravel::Result<i64>>(1);
+        auth_worker_tx()
+            .send(Box::pin(async move {
+                let res = app
+                    .scope(async move || {
+                        laravel::db::transaction(async move |tx| {
+                            // Acquire SQLite's RESERVED write lock BEFORE any SELECT so concurrent
+                            // processes serialize cleanly and never overwrite each other's writes.
+                            acquire_write_lock_tx(tx).await?;
+                            let loaded = load_db_state_tx(tx).await?;
+                            if loaded_tx.send(loaded).is_err() {
+                                return Err(laravel::Error::msg(NO_AUTH_CHANGE_SENTINEL));
+                            }
+                            let Ok(Some(after_snapshot)) = after_rx.await else {
+                                return Err(laravel::Error::msg(NO_AUTH_CHANGE_SENTINEL));
+                            };
+                            persist_db_state_tx(tx, after_snapshot).await
+                        })
+                        .await
+                    })
+                    .await;
+                let _ = done_tx.send(res);
+            }))
+            .expect("auth DB worker channel closed");
 
-        match tx_result {
-            Ok((result, loaded, mut committed, new_rev, mutation_changes)) => {
+        let loaded = match loaded_rx.recv() {
+            Ok(loaded) => loaded,
+            Err(_) => {
+                let err = done_rx
+                    .recv()
+                    .expect("auth DB worker exited")
+                    .expect_err("worker exited without sending loaded state");
+                return Err(io::Error::other(format!(
+                    "cannot persist auth tables: {err}"
+                )));
+            }
+        };
+
+        let mut before_state = State::default();
+        replace_persistent_at(&mut before_state, loaded.clone(), now);
+        let mut next = before_state.clone();
+        let (result, mutation_changes) = change(&mut next);
+        // Saved whenever the stored records changed, announced or not: a spent
+        // approval or peer-link code announces nothing but must not come back in
+        // another process.
+        let persisted_changed = !mutation_changes.is_empty()
+            || next.pairing != before_state.pairing
+            || next.sessions != before_state.sessions
+            || next.spent_t3 != before_state.spent_t3
+            || next.revoked_t3_sessions != before_state.revoked_t3_sessions
+            || next.t3_carried_at != before_state.t3_carried_at;
+
+        if !persisted_changed {
+            let _ = after_tx.send(None);
+            let _ = done_rx.recv();
+            let mut state = self.lock();
+            let reload_changes = if loaded.revision != state.revision {
+                apply_reloaded_at(&mut state, loaded, now)
+            } else {
+                state.purge(now)
+            };
+            drop(state);
+            self.announce(reload_changes);
+            return Ok(result);
+        }
+
+        let after_snapshot = snapshot_from_state(&next);
+        let _ = after_tx.send(Some(after_snapshot.clone()));
+        match done_rx.recv().expect("auth DB worker exited") {
+            Ok(new_rev) => {
                 // Update in-memory cache and broadcast strictly AFTER SQLite commit.
                 let mut state = self.lock();
                 let reload_changes = if loaded.revision != state.revision {
@@ -1831,6 +1897,7 @@ impl AuthStore {
                 } else {
                     state.purge(now)
                 };
+                let mut committed = after_snapshot;
                 committed.revision = new_rev;
                 replace_persistent_at(&mut state, committed, now);
                 drop(state);
@@ -1838,24 +1905,9 @@ impl AuthStore {
                 self.announce(mutation_changes);
                 Ok(result)
             }
-            Err(error) => {
-                if error.to_string().contains(NO_AUTH_CHANGE_SENTINEL)
-                    && let Some((result, loaded)) = crate::lock(&no_change).take()
-                {
-                    let mut state = self.lock();
-                    let reload_changes = if loaded.revision != state.revision {
-                        apply_reloaded_at(&mut state, loaded, now)
-                    } else {
-                        state.purge(now)
-                    };
-                    drop(state);
-                    self.announce(reload_changes);
-                    return Ok(result);
-                }
-                Err(io::Error::other(format!(
-                    "cannot persist auth tables: {error}"
-                )))
-            }
+            Err(error) => Err(io::Error::other(format!(
+                "cannot persist auth tables: {error}"
+            ))),
         }
     }
 
@@ -2166,28 +2218,42 @@ fn session_to_contract(
     }
 }
 
-fn auth_runtime() -> &'static tokio::runtime::Runtime {
-    static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
-        tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .expect("build auth DB runtime")
-    });
-    &RUNTIME
+type BoxedAuthFuture = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+
+fn auth_worker_tx() -> &'static tokio::sync::mpsc::UnboundedSender<BoxedAuthFuture> {
+    static WORKER_TX: LazyLock<tokio::sync::mpsc::UnboundedSender<BoxedAuthFuture>> =
+        LazyLock::new(|| {
+            let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<BoxedAuthFuture>();
+            std::thread::Builder::new()
+                .name("conn-auth-db".to_owned())
+                .spawn(move || {
+                    let rt = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .expect("build auth DB current_thread runtime");
+                    rt.block_on(async move {
+                        while let Some(fut) = rx.recv().await {
+                            tokio::spawn(fut);
+                        }
+                    });
+                })
+                .expect("spawn auth DB worker thread");
+            tx
+        });
+    &WORKER_TX
 }
 
-fn run_async<T: Send>(future: impl std::future::Future<Output = T> + Send) -> T {
-    if tokio::runtime::Handle::try_current().is_ok() {
-        std::thread::scope(|scope| {
-            scope
-                .spawn(|| auth_runtime().block_on(future))
-                .join()
-                .expect("auth DB runtime thread")
-        })
-    } else {
-        auth_runtime().block_on(future)
-    }
+fn run_async<T: Send + 'static>(
+    future: impl std::future::Future<Output = T> + Send + 'static,
+) -> T {
+    let (reply_tx, reply_rx) = std::sync::mpsc::sync_channel(1);
+    auth_worker_tx()
+        .send(Box::pin(async move {
+            let result = future.await;
+            let _ = reply_tx.send(result);
+        }))
+        .expect("auth DB worker channel closed");
+    reply_rx.recv().expect("auth DB worker exited")
 }
 
 fn ticket_cache_key(ticket_hash: &Hash) -> String {
@@ -2202,6 +2268,45 @@ fn t3_carry_pending_lists_auth(state_dir: &Path) -> io::Result<bool> {
     }
 }
 
+/// Returns `true` when `state_dir` is a T3 state directory whose first Conn daemon cutover
+/// has not started yet (`statev2.sqlite` exists, `engine.sqlite` does not).
+fn t3_cutover_unstarted(state_dir: &Path) -> io::Result<bool> {
+    Ok(state_dir.join("statev2.sqlite").try_exists()?
+        && !state_dir.join("engine.sqlite").try_exists()?)
+}
+
+fn retire_legacy_auth_file(state_dir: &Path) {
+    let auth_path = state_dir.join("auth.json");
+    match fs::remove_file(&auth_path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(_) => {}
+    }
+}
+
+fn retire_legacy_auth_file_after_checkpoint(state_dir: &Path, app: &AppHandle) {
+    let auth_path = state_dir.join("auth.json");
+    if !auth_path.try_exists().unwrap_or(false) {
+        return;
+    }
+    let app_cp = app.clone();
+    match run_async(async move { app_cp.durable_checkpoint().await }) {
+        Ok(true) => retire_legacy_auth_file(state_dir),
+        Ok(false) => {
+            eprintln!(
+                "conn-server: auth: WAL checkpoint busy; retaining {} for retry on next boot",
+                auth_path.display()
+            );
+        }
+        Err(error) => {
+            eprintln!(
+                "conn-server: auth: WAL checkpoint failed ({error}); retaining {} for retry on next boot",
+                auth_path.display()
+            );
+        }
+    }
+}
+
 fn ms_to_i64(ms: u64) -> i64 {
     i64::try_from(ms).unwrap_or(i64::MAX)
 }
@@ -2213,17 +2318,21 @@ fn i64_to_ms(ms: i64) -> u64 {
 /// Safe one-shot legacy import of `<state-dir>/auth.json` into `app.sqlite`.
 ///
 /// - Skips if `legacy_imports` already has `source = "auth_json"` (rechecked inside the write
-///   transaction after acquiring SQLite's write lock).
-/// - Reads `auth.json` while briefly holding `auth.lock`, hashes its bytes to track the applied
-///   carry generation in `auth_meta`, and inserts sessions, pairing links, spent T3 pairings, and
-///   `t3_carried_at_ms` inside one write transaction (`INSERT OR IGNORE`), skipping any T3 session
-///   previously revoked or dropped in SQLite (`t3_revoked_session:<id>`).
-/// - Once a carry generation digest is applied, reopening or finishing carry (`t3-carry.pending`
-///   removed) skips re-importing the same `auth.json` bytes so revocations and `--inert` drops
-///   are preserved, while still finalizing `legacy_imports("auth_json")`.
-/// - Writes `legacy_imports("auth_json")` ONLY when `t3-carry.pending` does not list `auth.json`
-///   and the transaction succeeds. Never writes the marker on transient I/O or SQL errors. Leaves
-///   `auth.json` untouched on disk.
+///   transaction after acquiring SQLite's write lock), and retries retiring any leftover
+///   `auth.json` on disk once T3 cutover is complete.
+/// - Holds `auth.lock` across checking pending/cutover markers, reading and hashing `auth.json`,
+///   applying the SQLite transaction, and retiring `auth.json`, so no process can read a stale
+///   carry generation and apply it after a newer generation.
+/// - Whenever the carry digest changed (including during finalization when `mark_imported` is
+///   true), reconciles all T3-origin rows from the latest `auth.json` so sessions/links revoked
+///   upstream in T3 are removed, while skipping any T3 session previously revoked locally in
+///   SQLite (`t3_revoked_session:<id>`).
+/// - Tracks Conn-native `auth.json` import separately (`legacy_imports("auth_json_native")`) so
+///   subsequent T3 carry retries or finalization with a changed digest only reconcile T3-origin
+///   records and never resurrect revoked native sessions or spent native pairing links.
+/// - Writes `legacy_imports("auth_json")` and retires `auth.json` on disk ONLY when
+///   `t3-carry.pending` does not list `auth.json` AND T3 cutover is not unstarted
+///   (`!(statev2.sqlite && !engine.sqlite)`).
 fn ensure_imported(state_dir: &Path, app: &AppHandle) -> io::Result<()> {
     let app_check = app.clone();
     let already_imported = run_async(async move {
@@ -2242,14 +2351,25 @@ fn ensure_imported(state_dir: &Path, app: &AppHandle) -> io::Result<()> {
             .await
     })
     .map_err(|error| io::Error::other(format!("cannot check legacy_imports: {error}")))?;
+    let auth_path = state_dir.join("auth.json");
     if already_imported {
+        if auth_path.try_exists().unwrap_or(false) {
+            let _import_lock = lock_file(&auth_path)?;
+            if !t3_carry_pending_lists_auth(state_dir).unwrap_or(true)
+                && !t3_cutover_unstarted(state_dir).unwrap_or(true)
+            {
+                retire_legacy_auth_file_after_checkpoint(state_dir, app);
+            }
+        }
         return Ok(());
     }
 
+    // Hold `auth.lock` across reading `auth.json` and applying it to SQLite so concurrent CLI and
+    // daemon processes cannot read an older carry generation, pause, and overwrite a newer one.
+    let _import_lock = lock_file(&auth_path)?;
     let pending = t3_carry_pending_lists_auth(state_dir)?;
-    let auth_path = state_dir.join("auth.json");
+    let unstarted_t3 = t3_cutover_unstarted(state_dir)?;
     let legacy_file: Option<(AuthFile, String)> = if auth_path.try_exists()? {
-        let _lock = lock_file(&auth_path)?;
         match fs::read(&auth_path) {
             Ok(bytes) => {
                 let digest = hex(&Sha256::digest(&bytes));
@@ -2264,7 +2384,7 @@ fn ensure_imported(state_dir: &Path, app: &AppHandle) -> io::Result<()> {
         None
     };
 
-    let mark_imported = !pending;
+    let mark_imported = !pending && !unstarted_t3;
     let imported_at_ms = ms_to_i64(now_ms());
     let app_tx = app.clone();
     run_async(async move {
@@ -2287,6 +2407,17 @@ fn ensure_imported(state_dir: &Path, app: &AppHandle) -> io::Result<()> {
                         return Ok(());
                     }
 
+                    let native_source = LEGACY_IMPORT_NATIVE_SOURCE;
+                    let native_already_imported = laravel::db::query!(
+                        tx,
+                        "SELECT source FROM legacy_imports WHERE source = {native_source}"
+                    )
+                    .select()
+                    .await?
+                    .into_iter()
+                    .next()
+                    .is_some();
+
                     let applied_digest_key: Option<String> = laravel::db::query!(
                         tx,
                         "SELECT key FROM auth_meta WHERE key LIKE 'auth_json_carry_digest:%' LIMIT 1"
@@ -2300,21 +2431,23 @@ fn ensure_imported(state_dir: &Path, app: &AppHandle) -> io::Result<()> {
                     if let Some((file, digest)) = legacy_file {
                         let digest_key = format!("{AUTH_META_CARRY_DIGEST_PREFIX}{digest}");
                         if applied_digest_key.as_deref() != Some(digest_key.as_str()) {
-                            // While `t3-carry.pending` lists `auth.json`, a repeated carry-over
-                            // with a new digest may have refreshed T3's sessions/links; replace
-                            // only T3-carried rows so sessions/links issued here stay intact.
-                            if !mark_imported {
-                                laravel::db::query!(
-                                    tx,
-                                    "DELETE FROM auth_sessions WHERE t3_signed = 1"
-                                )
+                            // Whenever the carry digest changed (including during finalization
+                            // when `mark_imported` is true), reconcile all T3-origin rows from the
+                            // latest `auth.json` so sessions/links revoked upstream in T3 are
+                            // deleted, while Conn-native credentials stay untouched.
+                            laravel::db::query!(
+                                tx,
+                                "DELETE FROM auth_sessions WHERE t3_signed = 1"
+                            )
+                            .statement()
+                            .await?;
+                            laravel::db::query!(tx, "DELETE FROM pairing_links WHERE t3 = 1")
                                 .statement()
                                 .await?;
-                                laravel::db::query!(tx, "DELETE FROM pairing_links WHERE t3 = 1")
-                                    .statement()
-                                    .await?;
-                            }
                             for s in file.sessions {
+                                if native_already_imported && !s.t3_signed {
+                                    continue;
+                                }
                                 let scopes_json =
                                     serde_json::to_string(&s.scopes).unwrap_or_else(|_| "[]".into());
                                 let issued_at_ms = ms_to_i64(s.issued_at_ms);
@@ -2354,6 +2487,9 @@ fn ensure_imported(state_dir: &Path, app: &AppHandle) -> io::Result<()> {
                                 .await?;
                             }
                             for l in file.pairing_links {
+                                if native_already_imported && !l.t3 {
+                                    continue;
+                                }
                                 let scopes_json =
                                     serde_json::to_string(&l.scopes).unwrap_or_else(|_| "[]".into());
                                 let created_at_ms = ms_to_i64(l.created_at_ms);
@@ -2384,10 +2520,19 @@ fn ensure_imported(state_dir: &Path, app: &AppHandle) -> io::Result<()> {
                                 )
                                 .statement()
                                 .await?;
-                            } else if !mark_imported {
+                            } else {
                                 laravel::db::query!(
                                     tx,
                                     "DELETE FROM auth_meta WHERE key = 't3_carried_at_ms'"
+                                )
+                                .statement()
+                                .await?;
+                            }
+                            if !native_already_imported {
+                                laravel::db::query!(
+                                    tx,
+                                    "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms)
+                                     VALUES ({native_source}, {imported_at_ms})"
                                 )
                                 .statement()
                                 .await?;
@@ -2428,7 +2573,12 @@ fn ensure_imported(state_dir: &Path, app: &AppHandle) -> io::Result<()> {
             })
             .await
     })
-    .map_err(|error| io::Error::other(format!("cannot import legacy auth.json: {error}")))
+    .map_err(|error| io::Error::other(format!("cannot import legacy auth.json: {error}")))?;
+
+    if mark_imported {
+        retire_legacy_auth_file_after_checkpoint(state_dir, app);
+    }
+    Ok(())
 }
 
 async fn acquire_write_lock_tx(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
@@ -4381,10 +4531,18 @@ mod tests {
 
         // Simulate finish_carry() removing t3-carry.pending while auth.json remains on disk.
         fs::remove_file(&pending_path).expect("remove t3-carry.pending");
-        assert!(auth_path.exists(), "retained auth.json stays on disk");
+        assert!(
+            auth_path.exists(),
+            "auth.json is still present before finalization"
+        );
 
-        // Reopen after finish_carry(): s-revoked must stay revoked and legacy_imports finalized.
-        let after = AuthStore::open(auth_path).expect("reopen after finish_carry");
+        // Reopen after finish_carry(): s-revoked must stay revoked, legacy_imports finalized,
+        // and auth.json cleanly retired from disk.
+        let after = AuthStore::open(auth_path.clone()).expect("reopen after finish_carry");
+        assert!(
+            !auth_path.exists(),
+            "auth.json must be retired on disk after verified complete import"
+        );
         assert!(
             after
                 .authenticate_bearer(&revoked_tok)
@@ -4672,7 +4830,7 @@ mod tests {
             .expect("issue session");
 
         let mut old_keys = Vec::new();
-        for _ in 0..120 {
+        for _ in 0..MAX_TRACKED_TICKETS_PER_SESSION {
             let (ticket, _) = store
                 .issue_ticket_with_ttl(&session.token, Some("rpc"), TICKET_TTL_MS)
                 .expect("issue ticket ok")
@@ -4681,8 +4839,8 @@ mod tests {
         }
         assert_eq!(
             store.tracked_ticket_count(),
-            120,
-            "all 120 live tickets should be tracked"
+            MAX_TRACKED_TICKETS_PER_SESSION,
+            "all live tickets up to the per-session cap should be tracked"
         );
 
         // Advance test wall clock past `TICKET_TTL_MS` while `MemoryStore`'s own wall clock has
@@ -4740,6 +4898,621 @@ mod tests {
             "all 20 short-TTL tickets must be pruned after real time expiry"
         );
 
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cli_open_before_first_daemon_boot_leaves_t3_import_eligible() {
+        let dir = std::env::temp_dir().join(format!(
+            "conn-auth-t3-cli-first-{}-{}",
+            std::process::id(),
+            conn_support::uuid_v4()
+        ));
+        fs::create_dir_all(&dir).expect("create temp dir");
+
+        // Simulate an unstarted T3 state dir: statev2.sqlite exists, engine.sqlite does NOT.
+        fs::write(dir.join("statev2.sqlite"), b"stub").expect("write statev2.sqlite");
+
+        // CLI opens AuthStore (e.g. `auth session list` / `auth session issue`) before daemon boot.
+        let cli_store = AuthStore::open(dir.join("auth.json")).expect("cli open");
+        let pre_boot_session = cli_store
+            .issue_session(SessionRequest {
+                scopes: vec!["orchestration:read".into()],
+                label: Some("pre-boot-cli".into()),
+                subject: None,
+                ttl_ms: SESSION_TTL_MS,
+            })
+            .expect("issue pre-boot session");
+        drop(cli_store);
+
+        // Now simulate daemon carry_t3_state writing auth.json + t3-carry.pending, then creating
+        // engine.sqlite, opening AuthStore, removing t3-carry.pending, and calling finalize.
+        let t3_token = "t3-carried-token-00000000000000000000000000000000000000000000000";
+        let now = now_ms();
+        let auth_file = AuthFile {
+            version: 1,
+            pairing_links: Vec::new(),
+            sessions: vec![StoredSession {
+                id: "s-t3-carried".into(),
+                token_hash: hex(&hash(t3_token)),
+                subject: "owner".into(),
+                scopes: vec!["orchestration:read".into()],
+                method: "pairing".into(),
+                client: ClientInfo {
+                    label: Some("carried-client".into()),
+                    ..Default::default()
+                },
+                issued_at_ms: now,
+                expires_at_ms: now + SESSION_TTL_MS,
+                last_connected_at_ms: None,
+                runtime_mode_ceiling: None,
+                peer_link: false,
+                t3_signed: true,
+            }],
+            spent_t3_pairing: Vec::new(),
+            t3_carried_at_ms: Some(now),
+        };
+        let auth_path = dir.join("auth.json");
+        let pending_path = dir.join("t3-carry.pending");
+        fs::write(&pending_path, "auth.json\n").expect("write t3-carry.pending");
+        fs::write(
+            &auth_path,
+            serde_json::to_vec(&auth_file).expect("serialize auth.json"),
+        )
+        .expect("write auth.json");
+        fs::write(dir.join("engine.sqlite"), b"stub").expect("write engine.sqlite");
+
+        let daemon_store = AuthStore::open(auth_path.clone()).expect("daemon open");
+        assert!(
+            daemon_store
+                .authenticate_bearer(&pre_boot_session.token)
+                .expect("check pre-boot")
+                .is_some(),
+            "pre-boot Conn session must be preserved"
+        );
+        assert!(
+            daemon_store
+                .client_sessions(None)
+                .iter()
+                .any(|s| s.session_id == "s-t3-carried"),
+            "T3 carried session must be imported even after CLI opened AuthStore first"
+        );
+        assert!(
+            auth_path.exists(),
+            "auth.json must stay while t3-carry.pending is present"
+        );
+
+        fs::remove_file(&pending_path).expect("remove pending");
+        daemon_store
+            .finalize_legacy_import()
+            .expect("finalize legacy import");
+        assert!(
+            !auth_path.exists(),
+            "auth.json must be retired after finalize_legacy_import"
+        );
+
+        drop(daemon_store);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn changed_carry_digest_does_not_resurrect_revoked_native_credentials() {
+        let dir = std::env::temp_dir().join(format!(
+            "conn-auth-native-no-resurrect-{}-{}",
+            std::process::id(),
+            conn_support::uuid_v4()
+        ));
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let auth_path = dir.join("auth.json");
+        let pending_path = dir.join("t3-carry.pending");
+        let now = now_ms();
+
+        let native_tok = "native-token-000000000000000000000000000000000000000000000000000";
+        let native_code = "native-pair-code-1234";
+        let t3_tok = "t3-token-0000000000000000000000000000000000000000000000000000000";
+
+        let mut auth_file = AuthFile {
+            version: 1,
+            pairing_links: vec![StoredPairing {
+                id: "p-native".into(),
+                code_hash: hex(&hash(native_code)),
+                scopes: vec!["orchestration:read".into()],
+                subject: "owner".into(),
+                label: Some("native-link".into()),
+                created_at_ms: now,
+                expires_at_ms: now + SESSION_TTL_MS,
+                t3: false,
+                session_ttl_ms: None,
+            }],
+            sessions: vec![
+                StoredSession {
+                    id: "s-native".into(),
+                    token_hash: hex(&hash(native_tok)),
+                    subject: "owner".into(),
+                    scopes: vec!["orchestration:read".into()],
+                    method: "pairing".into(),
+                    client: ClientInfo {
+                        label: Some("native-client".into()),
+                        ..Default::default()
+                    },
+                    issued_at_ms: now,
+                    expires_at_ms: now + SESSION_TTL_MS,
+                    last_connected_at_ms: None,
+                    runtime_mode_ceiling: None,
+                    peer_link: false,
+                    t3_signed: false,
+                },
+                StoredSession {
+                    id: "s-t3".into(),
+                    token_hash: hex(&hash(t3_tok)),
+                    subject: "owner".into(),
+                    scopes: vec!["orchestration:read".into()],
+                    method: "pairing".into(),
+                    client: ClientInfo {
+                        label: Some("t3-client".into()),
+                        ..Default::default()
+                    },
+                    issued_at_ms: now,
+                    expires_at_ms: now + SESSION_TTL_MS,
+                    last_connected_at_ms: None,
+                    runtime_mode_ceiling: None,
+                    peer_link: false,
+                    t3_signed: true,
+                },
+            ],
+            spent_t3_pairing: Vec::new(),
+            t3_carried_at_ms: Some(now),
+        };
+        fs::write(&pending_path, "auth.json\n").expect("write pending");
+        fs::write(&auth_path, serde_json::to_vec(&auth_file).unwrap()).expect("write auth.json");
+
+        let first = AuthStore::open(auth_path.clone()).expect("first open");
+        assert!(
+            first
+                .revoke_session(None, "s-native")
+                .expect("revoke native ok")
+                .expect("not current")
+        );
+        assert!(
+            first
+                .revoke_pairing_link("p-native")
+                .expect("revoke native link")
+        );
+        drop(first);
+
+        // Change carry digest by updating t3_carried_at_ms in auth.json while still pending.
+        auth_file.t3_carried_at_ms = Some(now + 1000);
+        fs::write(&auth_path, serde_json::to_vec(&auth_file).unwrap()).expect("rewrite auth.json");
+
+        let second = AuthStore::open(auth_path).expect("second open");
+        assert!(
+            second
+                .authenticate_bearer(native_tok)
+                .expect("check native tok")
+                .is_none(),
+            "revoked Conn-native session must NOT be resurrected on changed carry digest"
+        );
+        assert!(
+            second.pairing_link("p-native").is_none(),
+            "revoked/spent Conn-native pairing link must NOT be resurrected on changed carry digest"
+        );
+        assert!(
+            second
+                .client_sessions(None)
+                .iter()
+                .any(|s| s.session_id == "s-t3"),
+            "T3-origin session must still be reconciled"
+        );
+
+        drop(second);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn per_session_ws_ticket_cap_prevents_cross_session_eviction() {
+        let dir = std::env::temp_dir().join(format!(
+            "conn-auth-ticket-cap-{}-{}",
+            std::process::id(),
+            conn_support::uuid_v4()
+        ));
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let store = AuthStore::open(dir.join("auth.json")).expect("open store");
+
+        let victim = store
+            .issue_session(SessionRequest {
+                scopes: vec!["orchestration:read".into()],
+                label: Some("victim".into()),
+                subject: None,
+                ttl_ms: SESSION_TTL_MS,
+            })
+            .expect("victim session");
+        let spammer = store
+            .issue_session(SessionRequest {
+                scopes: vec!["orchestration:read".into()],
+                label: Some("spammer".into()),
+                subject: None,
+                ttl_ms: SESSION_TTL_MS,
+            })
+            .expect("spammer session");
+
+        let (victim_ticket, _) = store
+            .issue_ticket(&victim.token, Some("rpc"))
+            .expect("victim ticket ok")
+            .expect("victim ticket");
+
+        // Spammer mints far more than MAX_TRACKED_TICKETS_PER_SESSION tickets.
+        let mut spammer_tickets = Vec::new();
+        for _ in 0..(MAX_TRACKED_TICKETS_PER_SESSION + 20) {
+            let (t, _) = store
+                .issue_ticket(&spammer.token, Some("rpc"))
+                .expect("spammer ticket ok")
+                .expect("spammer ticket");
+            spammer_tickets.push(t);
+        }
+
+        // Victim's unexpired ticket must STILL authenticate!
+        assert!(
+            store
+                .authenticate_ticket(&victim_ticket, "rpc")
+                .expect("victim auth ok")
+                .is_some(),
+            "spammer minting tickets must never evict another session's unexpired ticket"
+        );
+        // Spammer's oldest ticket was evicted, newest still works.
+        assert!(
+            store
+                .authenticate_ticket(&spammer_tickets[0], "rpc")
+                .expect("spammer oldest ok")
+                .is_none(),
+            "spammer's oldest ticket should be evicted once per-session cap is exceeded"
+        );
+        assert!(
+            store
+                .authenticate_ticket(spammer_tickets.last().unwrap(), "rpc")
+                .expect("spammer newest ok")
+                .is_some(),
+            "spammer's newest ticket must remain valid"
+        );
+        assert_eq!(
+            store.tracked_ticket_count(),
+            MAX_TRACKED_TICKETS_PER_SESSION + 1
+        );
+
+        drop(store);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn final_carry_digest_change_reconciles_upstream_revoked_t3_session_when_mark_imported() {
+        let dir = std::env::temp_dir().join(format!(
+            "conn-auth-final-reconcile-{}-{}",
+            std::process::id(),
+            conn_support::uuid_v4()
+        ));
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let auth_path = dir.join("auth.json");
+        let pending_path = dir.join("t3-carry.pending");
+        let now = now_ms();
+
+        let native_tok = "native-final-0000000000000000000000000000000000000000000000000000";
+        let gen_a = AuthFile {
+            version: 1,
+            pairing_links: vec![StoredPairing {
+                id: "p-t3-revoked".into(),
+                code_hash: hex(&hash("t3-pair-code-revoked")),
+                scopes: vec!["orchestration:read".into()],
+                subject: "owner".into(),
+                label: Some("t3-link".into()),
+                created_at_ms: now,
+                expires_at_ms: now + SESSION_TTL_MS,
+                t3: true,
+                session_ttl_ms: None,
+            }],
+            sessions: vec![
+                StoredSession {
+                    id: "s-native".into(),
+                    token_hash: hex(&hash(native_tok)),
+                    subject: "owner".into(),
+                    scopes: vec!["orchestration:read".into()],
+                    method: "pairing".into(),
+                    client: ClientInfo {
+                        label: Some("native-client".into()),
+                        ..Default::default()
+                    },
+                    issued_at_ms: now,
+                    expires_at_ms: now + SESSION_TTL_MS,
+                    last_connected_at_ms: None,
+                    runtime_mode_ceiling: None,
+                    peer_link: false,
+                    t3_signed: false,
+                },
+                StoredSession {
+                    id: "s-revoked-upstream".into(),
+                    token_hash: hex(&t3_session_key("s-revoked-upstream")),
+                    subject: "owner".into(),
+                    scopes: vec!["orchestration:read".into()],
+                    method: "pairing".into(),
+                    client: ClientInfo {
+                        label: Some("revoked-t3".into()),
+                        ..Default::default()
+                    },
+                    issued_at_ms: now,
+                    expires_at_ms: now + SESSION_TTL_MS,
+                    last_connected_at_ms: None,
+                    runtime_mode_ceiling: None,
+                    peer_link: false,
+                    t3_signed: true,
+                },
+                StoredSession {
+                    id: "s-kept-t3".into(),
+                    token_hash: hex(&t3_session_key("s-kept-t3")),
+                    subject: "owner".into(),
+                    scopes: vec!["orchestration:read".into()],
+                    method: "pairing".into(),
+                    client: ClientInfo {
+                        label: Some("kept-t3".into()),
+                        ..Default::default()
+                    },
+                    issued_at_ms: now,
+                    expires_at_ms: now + SESSION_TTL_MS,
+                    last_connected_at_ms: None,
+                    runtime_mode_ceiling: None,
+                    peer_link: false,
+                    t3_signed: true,
+                },
+            ],
+            spent_t3_pairing: Vec::new(),
+            t3_carried_at_ms: Some(now),
+        };
+        fs::write(&pending_path, "auth.json\n").expect("write pending");
+        fs::write(&auth_path, serde_json::to_vec(&gen_a).unwrap()).expect("write gen A");
+
+        let store = AuthStore::open(auth_path.clone()).expect("open gen A");
+        assert!(
+            store
+                .client_sessions(None)
+                .iter()
+                .any(|s| s.session_id == "s-revoked-upstream"),
+            "gen A imports T3 session"
+        );
+        // Revoke the Conn-native session locally and issue a fresh Conn-native session in SQLite.
+        assert!(
+            store
+                .revoke_session(None, "s-native")
+                .expect("revoke native")
+                .expect("not current")
+        );
+        let local = store
+            .issue_session(SessionRequest {
+                scopes: vec!["orchestration:read".into()],
+                label: Some("fresh-local".into()),
+                subject: None,
+                ttl_ms: SESSION_TTL_MS,
+            })
+            .expect("issue fresh local");
+
+        // Upstream T3 revokes `s-revoked-upstream` and `p-t3-revoked`, writes gen B, and clears
+        // `t3-carry.pending` so finalization runs with `mark_imported == true`.
+        let gen_b = AuthFile {
+            version: 1,
+            pairing_links: Vec::new(),
+            sessions: vec![gen_a.sessions[0].clone(), gen_a.sessions[2].clone()],
+            spent_t3_pairing: Vec::new(),
+            t3_carried_at_ms: Some(now + 2_000),
+        };
+        fs::write(&auth_path, serde_json::to_vec(&gen_b).unwrap()).expect("write gen B");
+        fs::remove_file(&pending_path).expect("clear pending");
+
+        store
+            .finalize_legacy_import()
+            .expect("finalize legacy import with digest change");
+
+        let sessions = store.client_sessions(None);
+        assert!(
+            !sessions
+                .iter()
+                .any(|s| s.session_id == "s-revoked-upstream"),
+            "T3 session revoked upstream must be deleted even when mark_imported == true"
+        );
+        assert!(
+            store.pairing_link("p-t3-revoked").is_none(),
+            "T3 pairing link removed upstream must be deleted even when mark_imported == true"
+        );
+        assert!(
+            sessions.iter().any(|s| s.session_id == "s-kept-t3"),
+            "remaining T3 session must stay valid"
+        );
+        assert!(
+            !sessions.iter().any(|s| s.session_id == "s-native"),
+            "locally revoked Conn-native session must stay revoked"
+        );
+        assert!(
+            store
+                .authenticate_bearer(&local.token)
+                .expect("local auth")
+                .is_some(),
+            "Conn-native session issued in SQLite must stay intact"
+        );
+        assert!(
+            !auth_path.exists(),
+            "auth.json must be retired after finalization"
+        );
+
+        drop(store);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ensure_imported_holds_auth_lock_across_read_and_apply() {
+        let dir = std::env::temp_dir().join(format!(
+            "conn-auth-lock-order-{}-{}",
+            std::process::id(),
+            conn_support::uuid_v4()
+        ));
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let auth_path = dir.join("auth.json");
+        let pending_path = dir.join("t3-carry.pending");
+        let now = now_ms();
+
+        let mk_file = |ids: &[&str], carried: u64| AuthFile {
+            version: 1,
+            pairing_links: Vec::new(),
+            sessions: ids
+                .iter()
+                .map(|id| StoredSession {
+                    id: (*id).to_owned(),
+                    token_hash: hex(&t3_session_key(id)),
+                    subject: "owner".into(),
+                    scopes: vec!["orchestration:read".into()],
+                    method: "pairing".into(),
+                    client: ClientInfo::default(),
+                    issued_at_ms: now,
+                    expires_at_ms: now + SESSION_TTL_MS,
+                    last_connected_at_ms: None,
+                    runtime_mode_ceiling: None,
+                    peer_link: false,
+                    t3_signed: true,
+                })
+                .collect(),
+            spent_t3_pairing: Vec::new(),
+            t3_carried_at_ms: Some(carried),
+        };
+
+        fs::write(&pending_path, "auth.json\n").expect("write pending");
+        fs::write(
+            &auth_path,
+            serde_json::to_vec(&mk_file(&["s-a"], now)).unwrap(),
+        )
+        .expect("write gen A");
+
+        // Hold auth.lock while updating auth.json to gen B; a concurrent AuthStore::open must
+        // block on auth.lock until gen B is in place and never observe stale gen A.
+        let lock = lock_file(&auth_path).expect("acquire auth.lock");
+        let auth_path_bg = auth_path.clone();
+        let opener = std::thread::spawn(move || AuthStore::open(auth_path_bg));
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(
+            !opener.is_finished(),
+            "ensure_imported must wait on auth.lock before reading auth.json"
+        );
+        fs::write(
+            &auth_path,
+            serde_json::to_vec(&mk_file(&["s-b"], now + 1_000)).unwrap(),
+        )
+        .expect("write gen B under lock");
+        fs::remove_file(&pending_path).expect("clear pending under lock");
+        drop(lock);
+
+        let store = opener
+            .join()
+            .expect("opener thread")
+            .expect("open succeeded");
+        let ids: Vec<String> = store
+            .client_sessions(None)
+            .into_iter()
+            .map(|s| s.session_id)
+            .collect();
+        assert_eq!(ids, vec!["s-b".to_owned()]);
+
+        drop(store);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn saturated_ws_ticket_ring_evicts_own_oldest_or_declines_without_evicting_others() {
+        let dir = std::env::temp_dir().join(format!(
+            "conn-auth-ticket-saturation-{}-{}",
+            std::process::id(),
+            conn_support::uuid_v4()
+        ));
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let store = AuthStore::open(dir.join("auth.json")).expect("open store");
+
+        let sessions_needed = MAX_TRACKED_TICKET_KEYS / MAX_TRACKED_TICKETS_PER_SESSION;
+        assert_eq!(
+            sessions_needed * MAX_TRACKED_TICKETS_PER_SESSION,
+            MAX_TRACKED_TICKET_KEYS
+        );
+
+        let mut tokens = Vec::with_capacity(sessions_needed);
+        let mut first_tickets = Vec::with_capacity(sessions_needed);
+        for i in 0..sessions_needed {
+            let issued = store
+                .issue_session(SessionRequest {
+                    scopes: vec!["orchestration:read".into()],
+                    label: Some(format!("client-{i}")),
+                    subject: None,
+                    ttl_ms: SESSION_TTL_MS,
+                })
+                .expect("issue session");
+            let mut oldest = None;
+            for _ in 0..MAX_TRACKED_TICKETS_PER_SESSION {
+                let (ticket, _) = store
+                    .issue_ticket(&issued.token, Some("rpc"))
+                    .expect("issue ticket ok")
+                    .expect("ticket");
+                if oldest.is_none() {
+                    oldest = Some(ticket);
+                }
+            }
+            tokens.push(issued.token);
+            first_tickets.push(oldest.expect("at least one ticket"));
+        }
+        assert_eq!(store.tracked_ticket_count(), MAX_TRACKED_TICKET_KEYS);
+
+        // A new session with 0 tickets in the saturated ring MUST be declined cleanly instead of
+        // evicting another client's live unexpired ticket.
+        let newcomer = store
+            .issue_session(SessionRequest {
+                scopes: vec!["orchestration:read".into()],
+                label: Some("newcomer".into()),
+                subject: None,
+                ttl_ms: SESSION_TTL_MS,
+            })
+            .expect("issue newcomer");
+        assert_eq!(
+            store.issue_ticket(&newcomer.token, Some("rpc")),
+            Err(AuthError::TicketCapacityReached(MAX_TRACKED_TICKET_KEYS)),
+            "newcomer must be declined cleanly when all 1,024 slots hold other clients' live tickets"
+        );
+        assert!(
+            store
+                .authenticate_ticket(&first_tickets[0], "rpc")
+                .expect("auth ok")
+                .is_some(),
+            "oldest live ticket of session 0 must NOT be evicted by newcomer"
+        );
+
+        // An existing session (session 1) that already holds live tickets in the saturated ring
+        // succeeds by evicting its OWN oldest ticket while leaving session 0's oldest ticket intact.
+        let (fresh_for_s1, _) = store
+            .issue_ticket(&tokens[1], Some("rpc"))
+            .expect("existing session reissue ok")
+            .expect("fresh ticket");
+        assert!(
+            store
+                .authenticate_ticket(&fresh_for_s1, "rpc")
+                .expect("fresh auth")
+                .is_some(),
+            "fresh ticket for session 1 must work"
+        );
+        assert!(
+            store
+                .authenticate_ticket(&first_tickets[1], "rpc")
+                .expect("s1 oldest auth")
+                .is_none(),
+            "session 1's own oldest ticket should have been evicted"
+        );
+        assert!(
+            store
+                .authenticate_ticket(&first_tickets[0], "rpc")
+                .expect("s0 oldest auth")
+                .is_some(),
+            "session 0's oldest live ticket must STILL remain valid"
+        );
+        assert_eq!(store.tracked_ticket_count(), MAX_TRACKED_TICKET_KEYS);
+
+        drop(store);
         let _ = fs::remove_dir_all(&dir);
     }
 }

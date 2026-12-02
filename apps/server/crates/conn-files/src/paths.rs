@@ -143,6 +143,7 @@ pub const SECRETS_DIR: &str = "secrets";
 pub const TERMINALS_DIR: &str = "terminals";
 pub const AUTH_FILE: &str = "auth.json";
 pub const LARAVEL_APP_KEY_FILE: &str = "laravel-app.key";
+pub const LARAVEL_APP_KEY_TMP_PREFIX: &str = "laravel-app.key.tmp-";
 
 impl InternalPaths {
     pub fn new(state_dir: &Path) -> Self {
@@ -164,9 +165,12 @@ impl InternalPaths {
             || path == self.auth_file
             || path == self.laravel_app_key_file
             || (path.parent() == Some(self.state_dir.as_path())
-                && path
-                    .file_name()
-                    .is_some_and(|n| n.to_string_lossy().contains(".sqlite")))
+                && path.file_name().is_some_and(|n| {
+                    let name = n.to_string_lossy();
+                    name.contains(".sqlite")
+                        || name.starts_with(LARAVEL_APP_KEY_TMP_PREFIX)
+                        || (name.starts_with("laravel-app.key.") && name.ends_with(".tmp"))
+                }))
             || is_within(path, Path::new("/dev/fd"))
     }
 
@@ -272,6 +276,9 @@ mod tests {
             s.join("engine.sqlite-wal"),
             s.join("server-owner.sqlite"),
             s.join("auth.json"),
+            s.join("laravel-app.key"),
+            s.join("laravel-app.key.tmp-1234-5678"),
+            s.join("laravel-app.key.legacy-uuid.tmp"),
             s.join("terminals/t.log"),
             PathBuf::from("/dev/fd/3"),
         ] {
