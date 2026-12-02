@@ -80,8 +80,13 @@ const STALLED_RETRY: Duration = Duration::from_secs(5);
 pub const RUN_OUTCOME_WAIT: Duration = Duration::from_secs(24 * 60 * 60);
 /// Legacy JSON file name (also written by `t3_carry` before `ScheduledTasks::start`).
 const FILE_NAME: &str = "scheduled-tasks.json";
-/// Marker key in `legacy_imports` preventing re-import after user deletions.
+/// Legacy #596 marker key in `legacy_imports` preventing re-import after user deletions.
+/// Retained for #596 upgrade compatibility; NOT sufficient on its own to unlink the legacy file
+/// because #596 wrote it even when entries were skipped.
 const LEGACY_IMPORT_SOURCE: &str = "scheduled_tasks";
+/// Verified completion marker in `legacy_imports` written only when every entry in
+/// `scheduled-tasks.json` decoded and imported cleanly; required before retiring the file.
+const LEGACY_IMPORT_SOURCE_V2: &str = "scheduled_tasks_v2";
 
 /// `ScheduledTaskError`, the contract's failure for every scheduled task method.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -390,7 +395,7 @@ fn load_legacy_json(path: &Path) -> Result<LegacyJsonLoaded, String> {
                         }
                     }
                 }
-                Some(Value::Null) | None => {}
+                None => {}
                 Some(_) => {
                     return Err(format!(
                         "scheduled tasks: {} `webhooks` field is not a JSON object; leaving file in place and legacy import incomplete",
@@ -416,7 +421,7 @@ fn load_legacy_json(path: &Path) -> Result<LegacyJsonLoaded, String> {
             ));
         }
     };
-    let mut tasks = Vec::with_capacity(rows.len().min(MAX_TASKS));
+    let mut tasks = Vec::with_capacity(rows.len());
     for row in rows {
         match from_json::<ScheduledTask>(row) {
             Ok(task) if malformed_webhooks.contains(&task.id) => {
@@ -425,11 +430,7 @@ fn load_legacy_json(path: &Path) -> Result<LegacyJsonLoaded, String> {
                     task.id
                 );
             }
-            Ok(task) if tasks.len() < MAX_TASKS => tasks.push(task),
-            Ok(task) => {
-                eprintln!("scheduled tasks: over {MAX_TASKS}; dropped {}", task.id);
-                rejected_count += 1;
-            }
+            Ok(task) => tasks.push(task),
             Err(error) => {
                 eprintln!("scheduled tasks: skipped an undecodable task: {error}");
                 rejected_count += 1;
@@ -673,20 +674,35 @@ fn decode_record(
 }
 
 async fn import_legacy_json(app: &AppHandle, state_dir: &Path, now_ms: i64) -> Result<(), String> {
-    let already_recorded = app
-        .scope(async || -> laravel::Result<bool> {
-            let source = LEGACY_IMPORT_SOURCE;
-            let rows =
-                laravel::db::query!("SELECT source FROM legacy_imports WHERE source = {source}")
-                    .select()
-                    .await?;
-            Ok(!rows.is_empty())
+    let (has_v2, has_v1) = app
+        .scope(async || -> laravel::Result<(bool, bool)> {
+            let v2 = LEGACY_IMPORT_SOURCE_V2;
+            let v1 = LEGACY_IMPORT_SOURCE;
+            let has_v2 = !laravel::db::query!(
+                "SELECT source FROM legacy_imports WHERE source = {v2} LIMIT 1"
+            )
+            .select()
+            .await?
+            .is_empty();
+            let has_v1 = !laravel::db::query!(
+                "SELECT source FROM legacy_imports WHERE source = {v1} LIMIT 1"
+            )
+            .select()
+            .await?
+            .is_empty();
+            Ok((has_v2, has_v1))
         })
         .await
         .map_err(|e| format!("{e:#}"))?;
     let legacy_path = state_dir.join(FILE_NAME);
-    if already_recorded {
+    if has_v2 {
         retire_legacy_json_after_checkpoint(app, legacy_path).await;
+        return Ok(());
+    }
+    if has_v1 {
+        // Legacy #596 marker without verified v2 completion: never re-import (so intentional
+        // deletions cannot resurrect) and never unlink the source file (so skipped tasks from
+        // #596 are never destroyed).
         return Ok(());
     }
 
@@ -694,35 +710,87 @@ async fn import_legacy_json(app: &AppHandle, state_dir: &Path, now_ms: i64) -> R
     let legacy = tokio::task::spawn_blocking(move || load_legacy_json(&read_path))
         .await
         .map_err(|e| e.to_string())??;
-    let complete = legacy.rejected_count == 0;
 
-    app.scope(async || {
-        laravel::db::transaction(async |tx| {
-            // Acquire SQLite's RESERVED write lock before any decision-making reads.
-            laravel::db::query!(
-                tx,
-                "DELETE FROM legacy_imports WHERE source = '__scheduled_tasks_write_lock__'"
-            )
-            .delete()
-            .await?;
-            for task in &legacy.tasks {
-                let id = task.id.clone();
-                let task_marker = format!("{LEGACY_IMPORT_SOURCE}:task:{id}");
-                let exists = !laravel::db::query!(
+    let (can_retire, deferred_due_to_capacity) = app
+        .scope(async || {
+            laravel::db::transaction(async |tx| {
+                // Acquire SQLite's RESERVED write lock before any decision-making reads.
+                laravel::db::query!(
                     tx,
-                    "SELECT 1 FROM scheduled_tasks WHERE task_id = {id} LIMIT 1"
+                    "DELETE FROM legacy_imports WHERE source = '__scheduled_tasks_write_lock__'"
+                )
+                .delete()
+                .await?;
+                let v2 = LEGACY_IMPORT_SOURCE_V2;
+                let v1 = LEGACY_IMPORT_SOURCE;
+                let already_v2 = !laravel::db::query!(
+                    tx,
+                    "SELECT source FROM legacy_imports WHERE source = {v2} LIMIT 1"
                 )
                 .select()
                 .await?
                 .is_empty();
-                let previously_imported = !laravel::db::query!(
+                if already_v2 {
+                    return Ok((true, 0usize));
+                }
+                let already_v1 = !laravel::db::query!(
                     tx,
-                    "SELECT 1 FROM legacy_imports WHERE source = {task_marker} LIMIT 1"
+                    "SELECT source FROM legacy_imports WHERE source = {v1} LIMIT 1"
                 )
                 .select()
                 .await?
                 .is_empty();
-                if !exists && !previously_imported {
+                if already_v1 {
+                    return Ok((false, 0usize));
+                }
+
+                let count_rows =
+                    laravel::db::query!(tx, "SELECT COUNT(*) AS count FROM scheduled_tasks")
+                        .select()
+                        .await?;
+                let mut current_count = count_rows
+                    .first()
+                    .and_then(|row| row.try_get::<i64>("count").ok())
+                    .and_then(|n| usize::try_from(n).ok())
+                    .unwrap_or(usize::MAX);
+                let mut deferred_due_to_capacity = 0usize;
+
+                for task in &legacy.tasks {
+                    let id = task.id.clone();
+                    let task_marker = format!("{LEGACY_IMPORT_SOURCE}:task:{id}");
+                    let exists = !laravel::db::query!(
+                        tx,
+                        "SELECT 1 FROM scheduled_tasks WHERE task_id = {id} LIMIT 1"
+                    )
+                    .select()
+                    .await?
+                    .is_empty();
+                    let previously_imported = !laravel::db::query!(
+                        tx,
+                        "SELECT 1 FROM legacy_imports WHERE source = {task_marker} LIMIT 1"
+                    )
+                    .select()
+                    .await?
+                    .is_empty();
+                    if exists {
+                        if !previously_imported {
+                            laravel::db::query!(
+                                tx,
+                                "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms) VALUES ({task_marker}, {now_ms})"
+                            )
+                            .insert()
+                            .await?;
+                        }
+                        continue;
+                    }
+                    if previously_imported {
+                        continue;
+                    }
+                    if current_count >= MAX_TASKS {
+                        eprintln!("scheduled tasks: over {MAX_TASKS}; deferred {}", task.id);
+                        deferred_due_to_capacity += 1;
+                        continue;
+                    }
                     upsert_task_in_tx(tx, task, legacy.credentials.get(&task.id)).await?;
                     laravel::db::query!(
                         tx,
@@ -730,30 +798,38 @@ async fn import_legacy_json(app: &AppHandle, state_dir: &Path, now_ms: i64) -> R
                     )
                     .insert()
                     .await?;
+                    current_count += 1;
                 }
-            }
-            if complete {
-                let source = LEGACY_IMPORT_SOURCE;
-                laravel::db::query!(
-                    tx,
-                    "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms) VALUES ({source}, {now_ms})"
-                )
-                .insert()
-                .await?;
-            }
-            Ok(())
+                let complete = legacy.rejected_count == 0 && deferred_due_to_capacity == 0;
+                if complete {
+                    laravel::db::query!(
+                        tx,
+                        "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms) VALUES ({v1}, {now_ms})"
+                    )
+                    .insert()
+                    .await?;
+                    laravel::db::query!(
+                        tx,
+                        "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms) VALUES ({v2}, {now_ms})"
+                    )
+                    .insert()
+                    .await?;
+                }
+                Ok((complete, deferred_due_to_capacity))
+            })
+            .await
         })
         .await
-    })
-    .await
-    .map_err(|e| format!("{e:#}"))?;
+        .map_err(|e| format!("{e:#}"))?;
 
-    if !complete {
-        eprintln!(
-            "scheduled tasks: {} legacy entries failed validation; leaving {} in place and legacy import incomplete",
-            legacy.rejected_count,
-            legacy_path.display()
-        );
+    if !can_retire {
+        let skipped = legacy.rejected_count + deferred_due_to_capacity;
+        if skipped > 0 {
+            eprintln!(
+                "scheduled tasks: {skipped} legacy entries failed validation or exceeded capacity; leaving {} in place and legacy import incomplete",
+                legacy_path.display()
+            );
+        }
         return Ok(());
     }
 
@@ -971,17 +1047,21 @@ impl ScheduledTasks {
             handle.abort();
             let _ = handle.await;
         }
-        // Block new webhook admissions and wait for any in-flight admission between the entry
-        // check and `JoinSet::spawn` to finish registering (or exit) before draining dispatches.
-        if let Ok(mut gate) =
-            tokio::time::timeout_at(deadline, self.inner.hooks.admission_gate.write()).await
+        // Block new webhook admissions and wait cleanly for every in-flight admission holding a
+        // read guard (short local SQLite ops + any replay-key cleanup) to finish before draining
+        // dispatches or letting the caller shut down `app.sqlite`.
         {
+            let mut gate = self.inner.hooks.admission_gate.write().await;
             *gate = true;
         }
+        let drain_deadline = tokio::time::Instant::now() + STOP_DRAIN_TIMEOUT;
         {
             let mut dispatches = self.inner.hooks.dispatch_tasks.lock().await;
             let drain = async { while dispatches.join_next().await.is_some() {} };
-            if tokio::time::timeout_at(deadline, drain).await.is_err() {
+            if tokio::time::timeout_at(drain_deadline, drain)
+                .await
+                .is_err()
+            {
                 dispatches.abort_all();
                 while dispatches.join_next().await.is_some() {}
             }
@@ -1003,7 +1083,7 @@ impl ScheduledTasks {
                 break;
             }
             for mut handle in pending {
-                if tokio::time::timeout_at(deadline, &mut handle)
+                if tokio::time::timeout_at(drain_deadline, &mut handle)
                     .await
                     .is_err()
                 {

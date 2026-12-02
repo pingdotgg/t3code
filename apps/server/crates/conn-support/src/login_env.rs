@@ -22,6 +22,9 @@ use std::{
 /// `LOGIN_SHELL_ENV_NAMES`. `__MISE_DIFF` must travel with the shell's `PATH`, or `mise x` can
 /// rebuild `PATH` behind a same-named wrapper that then re-runs itself forever.
 pub const NAMES: [&str; 3] = ["PATH", "__MISE_DIFF", "JAVA_HOME"];
+/// Embedded server encryption keys that must never leak into any spawned child process.
+pub const SCRUBBED_SERVER_ENV: [&str; 2] =
+    ["CONN_LARAVEL_APP_KEY", "CONN_LARAVEL_APP_PREVIOUS_KEYS"];
 /// `LOGIN_SHELL_TIMEOUT`.
 pub const TIMEOUT: Duration = Duration::from_secs(5);
 /// How long one refresh serves (`Effect.cachedWithTTL(Duration.seconds(10))` in discovery).
@@ -78,20 +81,18 @@ fn overlay_onto(
                 value.to_string_lossy().into_owned(),
             )
         })
+        .filter(|(name, _)| !SCRUBBED_SERVER_ENV.contains(&name.as_str()))
         .collect();
     for (name, value) in overlay {
+        if SCRUBBED_SERVER_ENV.contains(&name) {
+            continue;
+        }
         let value = value.to_string_lossy().into_owned();
         match env.iter_mut().find(|(n, _)| n == name) {
             Some(entry) => entry.1 = value,
             None => env.push((name.to_owned(), value)),
         }
     }
-    env.retain(|(name, _)| {
-        !matches!(
-            name.as_str(),
-            "CONN_LARAVEL_APP_KEY" | "CONN_LARAVEL_APP_PREVIOUS_KEYS"
-        )
-    });
     env
 }
 
@@ -359,6 +360,14 @@ mod tests {
         let base = vec![
             (OsString::from("PATH"), OsString::from("/usr/bin")),
             (OsString::from("ODD"), OsString::from_vec(vec![b'a', 0xff])),
+            (
+                OsString::from("CONN_LARAVEL_APP_KEY"),
+                OsString::from("base64:secret"),
+            ),
+            (
+                OsString::from("CONN_LARAVEL_APP_PREVIOUS_KEYS"),
+                OsString::from("base64:old"),
+            ),
         ];
         let env = overlay_onto(
             base.into_iter(),

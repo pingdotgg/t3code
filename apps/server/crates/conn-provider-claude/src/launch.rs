@@ -617,6 +617,10 @@ pub fn query_options(
         "pathToClaudeCodeExecutable".into(),
         json!(config.binary.to_string_lossy()),
     );
+    let mut env = env;
+    for key in conn_support::login_env::SCRUBBED_SERVER_ENV {
+        env.remove(key);
+    }
     options.insert("env".into(), Value::Object(env));
     let mut append = config.append_system_prompt.clone().unwrap_or_default();
     if input.t3_mcp {
@@ -724,6 +728,9 @@ pub fn query_env(
         env.insert("MCP_CONNECTION_NONBLOCKING".into(), json!("0"));
     }
     env.insert(AGENT_THREAD_ENV.into(), json!(thread_id));
+    for key in conn_support::login_env::SCRUBBED_SERVER_ENV {
+        env.remove(key);
+    }
     env
 }
 
@@ -1026,6 +1033,59 @@ mod tests {
         let fresh = query_env(&config, "thread-1", false, host, Some("custom".into()));
         assert!(fresh.get("MCP_CONNECTION_NONBLOCKING").is_none());
         assert_eq!(fresh["CLAUDE_CODE_ENTRYPOINT"], "custom");
+    }
+
+    #[test]
+    fn env_and_query_options_scrub_laravel_keys_even_after_instance_env_merge() {
+        let entry = json!({
+            "driver": "claudeAgent",
+            "environment": [
+                {"name": "CONN_LARAVEL_APP_KEY", "value": "base64:from-instance"},
+                {"name": "CONN_LARAVEL_APP_PREVIOUS_KEYS", "value": "base64:old-from-instance"},
+                {"name": "KEEP_ME", "value": "ok"}
+            ]
+        });
+        let config = ClaudeConfig::default().with_instance(Some(&entry));
+        let host = [
+            ("PATH".to_string(), "/bin".to_string()),
+            (
+                "CONN_LARAVEL_APP_KEY".to_string(),
+                "base64:from-host".to_string(),
+            ),
+            (
+                "CONN_LARAVEL_APP_PREVIOUS_KEYS".to_string(),
+                "base64:old-from-host".to_string(),
+            ),
+        ];
+        let env = query_env(&config, "thread-1", false, host, None);
+        assert!(
+            !env.contains_key("CONN_LARAVEL_APP_KEY"),
+            "query_env must strip CONN_LARAVEL_APP_KEY"
+        );
+        assert!(
+            !env.contains_key("CONN_LARAVEL_APP_PREVIOUS_KEYS"),
+            "query_env must strip CONN_LARAVEL_APP_PREVIOUS_KEYS"
+        );
+        assert_eq!(env["KEEP_ME"], "ok");
+
+        // Also verify query_options scrubs options.env directly even if passed an unscrubbed map.
+        let mut raw_env = env;
+        raw_env.insert("CONN_LARAVEL_APP_KEY".into(), json!("base64:direct"));
+        raw_env.insert(
+            "CONN_LARAVEL_APP_PREVIOUS_KEYS".into(),
+            json!("base64:direct-old"),
+        );
+        let options = query_options(&config, &input(false), raw_env, &Default::default());
+        let sdk_env = options["env"].as_object().expect("options.env object");
+        assert!(
+            !sdk_env.contains_key("CONN_LARAVEL_APP_KEY"),
+            "options.env must never contain CONN_LARAVEL_APP_KEY"
+        );
+        assert!(
+            !sdk_env.contains_key("CONN_LARAVEL_APP_PREVIOUS_KEYS"),
+            "options.env must never contain CONN_LARAVEL_APP_PREVIOUS_KEYS"
+        );
+        assert_eq!(sdk_env["KEEP_ME"], "ok");
     }
 
     #[test]

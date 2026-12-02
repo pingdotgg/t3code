@@ -226,3 +226,38 @@ fn mixed_leading_and_trailing_state_dir_issues_credential_only_in_winning_direct
         "losing state dir A must have zero sessions"
     );
 }
+
+#[test]
+fn missing_state_dir_value_before_separator_exits_2_without_initializing_later_dir() {
+    let other_dir = TempDir::new("post-separator-other");
+    let other_str = other_dir.0.to_str().expect("utf8 path");
+
+    let out = Command::new(bin())
+        .args([
+            "auth",
+            "session",
+            "list",
+            "--state-dir",
+            "--",
+            "--state-dir",
+            other_str,
+        ])
+        .output()
+        .expect("run conn-server with dangling --state-dir before --");
+
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "missing value for --state-dir before -- must exit 2, got {:?}: stderr={}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !other_dir.0.join("app.sqlite").exists(),
+        "directory after `--` must NEVER have app.sqlite initialized"
+    );
+    assert!(
+        !other_dir.0.join("laravel-app.key").exists(),
+        "directory after `--` must NEVER have laravel-app.key initialized"
+    );
+}

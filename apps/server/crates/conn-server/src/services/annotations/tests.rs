@@ -1609,3 +1609,278 @@ async fn partial_legacy_annotation_import_does_not_mark_complete_and_retries_aft
     );
     app.shutdown().await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn post_commit_failure_in_create_never_deletes_committed_screenshot() {
+    let dir = Dir::new("post-commit-failure-keeps-shot");
+    let (app, store) = open(&dir.0).await;
+
+    let png = format!(
+        "data:image/png;base64,{}",
+        conn_support::base64::encode(b"committed-png-bytes")
+    );
+    store
+        .inner
+        .fail_after_create_commit
+        .store(true, std::sync::atomic::Ordering::Release);
+
+    let capture: AnnotationCapture = from_json(json!({
+        "id": "committed-shot",
+        "comment": "must survive post-commit error",
+        "screenshot": png,
+    }))
+    .expect("capture");
+    let err = store
+        .create(PROJECT, capture)
+        .await
+        .expect_err("simulated post-commit failure");
+    assert!(matches!(err, AnnotationError::Store { .. }));
+
+    // The committed row and its screenshot file MUST BOTH remain intact!
+    let shot_path = store
+        .screenshot_path(PROJECT, "committed-shot".to_owned())
+        .await
+        .expect("screenshot_path")
+        .expect("committed screenshot must NOT be deleted on post-commit error");
+    assert_eq!(
+        std::fs::read(&shot_path).expect("read committed screenshot"),
+        b"committed-png-bytes"
+    );
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn recovery_sweep_preserves_colliding_project_screenshots_and_runs_with_import_marker() {
+    let dir = Dir::new("colliding-projects-sweep");
+    let app = AppHandle::boot_with_options(&dir.0, None, None)
+        .await
+        .expect("boot app");
+    let projects = Arc::new(FixedProjects(vec!["proj:one".into(), "proj_one".into()]));
+    let store1 = Annotations::new(
+        app.clone(),
+        &dir.0,
+        Arc::new(TestClock::new(1_700_000_000_000)),
+        projects.clone(),
+    );
+
+    let png_a = format!(
+        "data:image/png;base64,{}",
+        conn_support::base64::encode(b"project-colon-one")
+    );
+    let png_b = format!(
+        "data:image/png;base64,{}",
+        conn_support::base64::encode(b"project-underscore-one")
+    );
+
+    let cap_a: AnnotationCapture = from_json(json!({
+        "id": "note-a",
+        "comment": "from proj:one",
+        "screenshot": png_a,
+    }))
+    .expect("cap_a");
+    let cap_b: AnnotationCapture = from_json(json!({
+        "id": "note-b",
+        "comment": "from proj_one",
+        "screenshot": png_b,
+    }))
+    .expect("cap_b");
+
+    store1.create("proj:one", cap_a).await.expect("create a");
+    store1.create("proj_one", cap_b).await.expect("create b");
+
+    let path_a = store1
+        .screenshot_path("proj:one", "note-a".to_owned())
+        .await
+        .expect("path_a")
+        .expect("path_a exists");
+    let path_b = store1
+        .screenshot_path("proj_one", "note-b".to_owned())
+        .await
+        .expect("path_b")
+        .expect("path_b exists");
+    // Confirm both projects share the same sanitized screenshots root.
+    assert_eq!(
+        path_a.parent().and_then(std::path::Path::parent),
+        path_b.parent().and_then(std::path::Path::parent),
+        "proj:one and proj_one collide on sanitized directory"
+    );
+
+    // Plant a crash-orphan nonce dir in the shared screenshots folder while legacy_imports
+    // markers are ALREADY recorded for both projects.
+    let screenshots_root = path_a
+        .parent()
+        .and_then(std::path::Path::parent)
+        .expect("screenshots root");
+    let orphan_dir = screenshots_root.join("orphan-nonce-999");
+    std::fs::create_dir_all(&orphan_dir).expect("create orphan dir");
+    std::fs::write(orphan_dir.join("ghost.png"), b"orphan").expect("write orphan file");
+
+    // Simulate restart with a fresh Annotations instance: legacy_imports markers already exist,
+    // yet startup sweep MUST run, remove the orphan, and keep BOTH projects' live screenshots!
+    let store2 = Annotations::new(
+        app.clone(),
+        &dir.0,
+        Arc::new(TestClock::new(1_700_000_001_000)),
+        projects,
+    );
+    store2.list("proj:one").await.expect("list proj:one");
+
+    assert!(
+        !orphan_dir.exists(),
+        "orphan nonce directory MUST be cleaned up even when legacy_imports marker already exists"
+    );
+    assert_eq!(
+        std::fs::read(&path_a).expect("read proj:one screenshot"),
+        b"project-colon-one",
+        "proj:one live screenshot must survive sweep"
+    );
+    assert_eq!(
+        std::fs::read(&path_b).expect("read proj_one screenshot"),
+        b"project-underscore-one",
+        "colliding proj_one live screenshot must NOT be deleted when sweeping proj:one"
+    );
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn partial_legacy_annotation_import_does_not_resurrect_after_tombstone_pruning() {
+    let dir = Dir::new("partial-legacy-pruned-tombstone");
+    let folder = dir.0.join("annotations").join("proj_prune");
+    std::fs::create_dir_all(&folder).expect("dir");
+    std::fs::write(
+        folder.join("good-note.json"),
+        json!({
+            "id": "good-note",
+            "projectId": "proj:prune",
+            "number": 1,
+            "revision": 1,
+            "status": "todo",
+            "comment": "Valid note",
+            "hasScreenshot": false,
+            "createdAt": "2026-01-01T00:00:00Z"
+        })
+        .to_string(),
+    )
+    .expect("write good");
+    std::fs::write(folder.join("bad-note.json"), "{ invalid").expect("write bad");
+
+    let app = AppHandle::boot_with_options(&dir.0, None, None)
+        .await
+        .expect("boot app");
+    let projects = Arc::new(FixedProjects(vec!["proj:prune".into()]));
+    let store1 = Annotations::new(
+        app.clone(),
+        &dir.0,
+        Arc::new(TestClock::new(1_700_000_000_000)),
+        projects.clone(),
+    );
+
+    let first = store1.list("proj:prune").await.expect("first list");
+    assert_eq!(first["annotations"].as_array().map(Vec::len), Some(1));
+
+    // Delete `good-note` while partial import is still incomplete (bad-note.json still corrupt).
+    store1
+        .remove("proj:prune", Some(vec!["good-note".into()]), None)
+        .await
+        .expect("remove good-note");
+
+    // Simulate >10,000 newer deletions pruning `good-note`'s tombstone row.
+    app.scope(async || {
+        laravel::db::query!("DELETE FROM annotation_tombstones")
+            .delete()
+            .await
+    })
+    .await
+    .expect("clear tombstones");
+
+    // Reopen store and re-list: per-record marker in `legacy_imports` must prevent resurrection.
+    let store2 = Annotations::new(
+        app.clone(),
+        &dir.0,
+        Arc::new(TestClock::new(1_700_000_001_000)),
+        projects,
+    );
+    let after = store2.list("proj:prune").await.expect("list after prune");
+    assert_eq!(
+        after["annotations"].as_array().map(Vec::len),
+        Some(0),
+        "deleted partially-imported annotation must NOT resurrect after tombstone pruning"
+    );
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn screenshot_replacement_waits_for_durable_checkpoint_before_unlinking_old_file() {
+    let dir = Dir::new("screenshot-replace-durable-checkpoint");
+    let (app, store1) = open(&dir.0).await;
+
+    let png_v1 = format!(
+        "data:image/png;base64,{}",
+        conn_support::base64::encode(b"version-1-bytes")
+    );
+    let png_v2 = format!(
+        "data:image/png;base64,{}",
+        conn_support::base64::encode(b"version-2-bytes")
+    );
+    let cap1: AnnotationCapture = from_json(json!({
+        "id": "replace-1",
+        "comment": "v1",
+        "screenshot": png_v1,
+    }))
+    .expect("cap1");
+    store1.create(PROJECT, cap1).await.expect("create v1");
+    let path_v1 = store1
+        .screenshot_path(PROJECT, "replace-1".to_owned())
+        .await
+        .expect("path v1")
+        .expect("v1 exists");
+
+    // Hold a WAL read snapshot so PRAGMA wal_checkpoint(PASSIVE) cannot flush the replacement commit.
+    let reader = rusqlite::Connection::open(app.db_path()).expect("open reader");
+    reader
+        .execute_batch("BEGIN TRANSACTION; SELECT COUNT(*) FROM annotations;")
+        .expect("hold wal reader");
+
+    let cap2: AnnotationCapture = from_json(json!({
+        "id": "replace-1",
+        "comment": "v2",
+        "screenshot": png_v2,
+    }))
+    .expect("cap2");
+    store1.create(PROJECT, cap2).await.expect("replace with v2");
+    let path_v2 = store1
+        .screenshot_path(PROJECT, "replace-1".to_owned())
+        .await
+        .expect("path v2")
+        .expect("v2 exists");
+    assert_ne!(path_v1, path_v2);
+    assert_eq!(
+        std::fs::read(&path_v2).expect("read v2"),
+        b"version-2-bytes"
+    );
+    assert!(
+        path_v1.exists(),
+        "superseded screenshot MUST be retained when WAL checkpoint is busy"
+    );
+
+    // Release WAL reader and restart store: startup orphan sweep now checkpoints and cleans up v1.
+    reader.execute_batch("COMMIT;").expect("release reader");
+    drop(reader);
+
+    let store2 = Annotations::new(
+        app.clone(),
+        &dir.0,
+        Arc::new(TestClock::new(1_700_000_002_000)),
+        Arc::new(FixedProjects(vec![PROJECT.into()])),
+    );
+    store2.list(PROJECT).await.expect("list after restart");
+    assert!(
+        !path_v1.exists(),
+        "superseded screenshot must be cleaned up by startup sweep once WAL checkpoints cleanly"
+    );
+    assert_eq!(
+        std::fs::read(&path_v2).expect("read v2 after sweep"),
+        b"version-2-bytes"
+    );
+    app.shutdown().await;
+}

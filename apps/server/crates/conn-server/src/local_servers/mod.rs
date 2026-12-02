@@ -133,6 +133,9 @@ async fn run(program: &str, args: &[String], max: usize) -> Result<(i32, String)
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true)
         .envs(conn_support::login_env::vars());
+    for key in conn_support::login_env::SCRUBBED_SERVER_ENV {
+        command.env_remove(key);
+    }
     conn_support::spawn_guard::check(command.as_std());
     let child = command.spawn().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {

@@ -27,6 +27,7 @@ mod record;
 pub const MAX_PER_PROJECT: usize = 1_000;
 const SCREENSHOT_EXTENSIONS: [&str; 3] = ["jpg", "png", "webp"];
 const SCREENSHOTS_SUBDIR: &str = "screenshots";
+const SCREENSHOT_LOCK_FILE: &str = "annotations.screenshots.lock";
 /// The largest screenshot, decoded (8 MiB).
 pub const MAX_SCREENSHOT_BYTES: usize = 8 * 1024 * 1024;
 /// The most removed ids kept per project; the oldest go first.
@@ -222,6 +223,8 @@ fn write_versioned_screenshot(
     let nonce = conn_support::uuid_v4();
     let rel = format!("{SCREENSHOTS_SUBDIR}/{nonce}/{id}.{extension}");
     let screenshots_root = dir.join(SCREENSHOTS_SUBDIR);
+    let created_project_dir = !dir.try_exists()?;
+    let created_screenshots_root = !screenshots_root.try_exists()?;
     let version_dir = screenshots_root.join(&nonce);
     std::fs::create_dir_all(&version_dir)?;
     let target = version_dir.join(format!("{id}.{extension}"));
@@ -242,6 +245,12 @@ fn write_versioned_screenshot(
         {
             std::fs::File::open(&version_dir)?.sync_all()?;
             std::fs::File::open(&screenshots_root)?.sync_all()?;
+            if created_screenshots_root {
+                std::fs::File::open(dir)?.sync_all()?;
+            }
+            if created_project_dir && let Some(annotations_root) = dir.parent() {
+                std::fs::File::open(annotations_root)?.sync_all()?;
+            }
         }
         Ok(())
     })();
@@ -253,6 +262,38 @@ fn write_versioned_screenshot(
     }
 
     Ok((rel, target))
+}
+
+/// Exclusive advisory `flock` guard serializing screenshot publication and orphan sweeps across
+/// processes.
+struct ScreenshotFileLockGuard(
+    #[expect(
+        dead_code,
+        reason = "holds the OS file descriptor open for the duration of the flock"
+    )]
+    std::fs::File,
+);
+
+fn acquire_screenshot_file_lock(lock_path: &Path) -> io::Result<ScreenshotFileLockGuard> {
+    if let Some(parent) = lock_path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let file = options.open(lock_path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        rustix::fs::flock(&file, rustix::fs::FlockOperation::LockExclusive)
+            .map_err(io::Error::from)?;
+    }
+    Ok(ScreenshotFileLockGuard(file))
 }
 
 fn resolve_versioned_screenshot(dir: &Path, rel: &str) -> Option<PathBuf> {
@@ -487,14 +528,24 @@ pub struct Annotations {
 struct Inner {
     app: AppHandle,
     root: PathBuf,
+    screenshot_lock_path: PathBuf,
     clock: Arc<dyn Clock>,
     projects: Arc<dyn ProjectLookup>,
     /// Per-project mutex serializing writes and one-shot legacy imports.
     locks: StdMutex<HashMap<String, Arc<Mutex<()>>>>,
+    /// Process-wide mutex serializing versioned screenshot publication against orphan sweeps
+    /// (complemented by cross-process advisory flock on `screenshot_lock_path`).
+    screenshot_lock: Mutex<()>,
     /// Projects whose one-shot legacy import check already ran in this process.
     imported: StdMutex<HashSet<String>>,
+    /// Sanitized project directories whose startup orphan screenshot sweep already ran in this
+    /// store instance (tracked independently of `legacy_imports`).
+    swept_dirs: StdMutex<HashSet<PathBuf>>,
     /// Broadcast channel for live annotation change notifications.
     changes: broadcast::Sender<AnnotationChanged>,
+    /// Test-only: simulate an error occurring right after `create` commits in SQLite.
+    #[cfg(test)]
+    fail_after_create_commit: std::sync::atomic::AtomicBool,
 }
 
 impl Annotations {
@@ -509,11 +560,16 @@ impl Annotations {
             inner: Arc::new(Inner {
                 app,
                 root: state_dir.join("annotations"),
+                screenshot_lock_path: state_dir.join(SCREENSHOT_LOCK_FILE),
                 clock,
                 projects,
                 locks: StdMutex::new(HashMap::new()),
+                screenshot_lock: Mutex::new(()),
                 imported: StdMutex::new(HashSet::new()),
+                swept_dirs: StdMutex::new(HashSet::new()),
                 changes,
+                #[cfg(test)]
+                fail_after_create_commit: std::sync::atomic::AtomicBool::new(false),
             }),
         }
     }
@@ -583,13 +639,102 @@ impl Annotations {
         imported.insert(project_id.to_owned());
     }
 
-    /// Runs one-shot legacy import for `project_id` while the caller holds `project_lock`.
+    fn is_dir_swept(&self, dir: &Path) -> bool {
+        let swept = match self.inner.swept_dirs.lock() {
+            Ok(swept) => swept,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        swept.contains(dir)
+    }
+
+    fn mark_dir_swept(&self, dir: &Path) {
+        let mut swept = match self.inner.swept_dirs.lock() {
+            Ok(swept) => swept,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        swept.insert(dir.to_path_buf());
+    }
+
+    /// Runs a one-shot per-store-instance orphan screenshot sweep for `dir`, completely
+    /// independent of `legacy_imports`, serialized against concurrent screenshot publication via
+    /// both `screenshot_lock` and cross-process advisory `flock`, and querying ALL live
+    /// `screenshot_file` references across ALL projects so colliding sanitized directories
+    /// (e.g. `proj:one` and `proj_one`) can never delete each other's live screenshots.
+    async fn ensure_screenshots_swept(&self, dir: &Path) {
+        if self.is_dir_swept(dir) {
+            return;
+        }
+        let _shot_guard = self.inner.screenshot_lock.lock().await;
+        if self.is_dir_swept(dir) {
+            return;
+        }
+
+        let screenshots_root = dir.join(SCREENSHOTS_SUBDIR);
+        let has_screenshots_dir =
+            tokio::task::spawn_blocking(move || screenshots_root.try_exists().unwrap_or(false))
+                .await
+                .unwrap_or(false);
+        if !has_screenshots_dir {
+            self.mark_dir_swept(dir);
+            return;
+        }
+
+        let lock_path = self.inner.screenshot_lock_path.clone();
+        let Ok(Ok(_file_lock)) =
+            tokio::task::spawn_blocking(move || acquire_screenshot_file_lock(&lock_path)).await
+        else {
+            return;
+        };
+
+        // Ensure WAL is durably flushed before removing any unreferenced screenshot directories so
+        // an uncheckpointed replacement commit cannot have its previous file removed prematurely.
+        match self.inner.app.durable_checkpoint().await {
+            Ok(true) => {}
+            Ok(false) | Err(_) => return,
+        }
+
+        let live_files = match self
+            .inner
+            .app
+            .scope(async || -> laravel::Result<HashSet<String>> {
+                let shot_rows = laravel::db::query!(
+                    "SELECT screenshot_file FROM annotations WHERE screenshot_file IS NOT NULL"
+                )
+                .select()
+                .await?;
+                Ok(shot_rows
+                    .into_iter()
+                    .filter_map(|row| {
+                        row.try_get::<Option<String>>("screenshot_file")
+                            .ok()
+                            .flatten()
+                    })
+                    .collect())
+            })
+            .await
+        {
+            Ok(files) => files,
+            Err(_) => return,
+        };
+
+        let dir_for_cleanup = dir.to_path_buf();
+        let _ = tokio::task::spawn_blocking(move || {
+            cleanup_orphaned_screenshots(&dir_for_cleanup, &live_files);
+        })
+        .await;
+
+        self.mark_dir_swept(dir);
+    }
+
+    /// Runs one-shot legacy import for `project_id` and startup orphan screenshot recovery for
+    /// `dir` while the caller holds `project_lock`.
     async fn ensure_imported_locked(
         &self,
         project_id: &str,
         dir: &Path,
     ) -> Result<(), AnnotationError> {
         if self.is_imported_cached(project_id) {
+            self.ensure_screenshots_swept(dir).await;
             return Ok(());
         }
         let source = format!("annotations:{project_id}");
@@ -609,6 +754,7 @@ impl Annotations {
 
         if already_recorded {
             self.mark_imported_cached(project_id);
+            self.ensure_screenshots_swept(dir).await;
             return Ok(());
         }
 
@@ -623,11 +769,10 @@ impl Annotations {
         let source = format!("annotations:{project_id}");
         let complete = legacy.as_ref().is_none_or(|data| data.rejected_count == 0);
 
-        let live_screenshots = self
-            .inner
+        self.inner
             .app
-            .scope(async || -> Result<HashSet<String>, AnnotationError> {
-                let live_files = laravel::db::transaction(async |tx| {
+            .scope(async || -> Result<(), AnnotationError> {
+                laravel::db::transaction(async |tx| {
                     acquire_write_lock_tx(tx, &project).await?;
                     let already = !laravel::db::query!(
                         tx,
@@ -639,9 +784,16 @@ impl Annotations {
                     if !already {
                         if let Some(data) = legacy {
                             for id in data.deleted {
+                                let item_marker = format!("annotations:item:{project}:{id}");
                                 laravel::db::query!(
                                     tx,
                                     "INSERT OR IGNORE INTO annotation_tombstones (project_id, annotation_id) VALUES ({project}, {id})"
+                                )
+                                .insert()
+                                .await?;
+                                laravel::db::query!(
+                                    tx,
+                                    "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms) VALUES ({item_marker}, {now_ms})"
                                 )
                                 .insert()
                                 .await?;
@@ -653,6 +805,8 @@ impl Annotations {
                                     .and_then(Value::as_str)
                                     .unwrap_or_default()
                                     .to_owned();
+                                let item_marker =
+                                    format!("annotations:item:{project}:{annotation_id}");
                                 let already_exists = !laravel::db::query!(
                                     tx,
                                     "SELECT 1 FROM annotations WHERE project_id = {project} AND annotation_id = {annotation_id} LIMIT 1"
@@ -667,7 +821,25 @@ impl Annotations {
                                 .select()
                                 .await?
                                 .is_empty();
+                                let previously_imported = !laravel::db::query!(
+                                    tx,
+                                    "SELECT 1 FROM legacy_imports WHERE source = {item_marker} LIMIT 1"
+                                )
+                                .select()
+                                .await?
+                                .is_empty();
                                 if already_exists || tombstoned {
+                                    if !previously_imported {
+                                        laravel::db::query!(
+                                            tx,
+                                            "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms) VALUES ({item_marker}, {now_ms})"
+                                        )
+                                        .insert()
+                                        .await?;
+                                    }
+                                    continue;
+                                }
+                                if previously_imported {
                                     continue;
                                 }
                                 let number = rec
@@ -733,6 +905,12 @@ impl Annotations {
                                 )
                                 .insert()
                                 .await?;
+                                laravel::db::query!(
+                                    tx,
+                                    "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms) VALUES ({item_marker}, {now_ms})"
+                                )
+                                .insert()
+                                .await?;
                             }
                             let last_number = data.last_number;
                             let revision = data.revision;
@@ -756,30 +934,15 @@ impl Annotations {
                             .await?;
                         }
                     }
-                    let shot_rows = laravel::db::query!(
-                        tx,
-                        "SELECT screenshot_file FROM annotations \
-                         WHERE project_id = {project} AND screenshot_file IS NOT NULL"
-                    )
-                    .select()
-                    .await?;
-                    let live_files = shot_rows
-                        .into_iter()
-                        .filter_map(|row| row.try_get::<Option<String>>("screenshot_file").ok().flatten())
-                        .collect::<HashSet<String>>();
-                    Ok(live_files)
+                    Ok(())
                 })
                 .await
                 .map_err(|_| AnnotationError::store("Could not read the annotations."))?;
-                Ok(live_files)
+                Ok(())
             })
             .await?;
 
-        let dir_for_cleanup = dir.to_path_buf();
-        let _ = tokio::task::spawn_blocking(move || {
-            cleanup_orphaned_screenshots(&dir_for_cleanup, &live_screenshots);
-        })
-        .await;
+        self.ensure_screenshots_swept(dir).await;
 
         if complete {
             self.mark_imported_cached(project_id);
@@ -943,6 +1106,21 @@ impl Annotations {
             })
             .await?;
 
+        // Serialize screenshot publication against startup orphan recovery sweeps across both
+        // tasks and processes so no sweep can observe a staged nonce directory before commit.
+        let _shot_locks = if image.is_some() {
+            let mem_guard = self.inner.screenshot_lock.lock().await;
+            let lock_path = self.inner.screenshot_lock_path.clone();
+            let file_guard =
+                tokio::task::spawn_blocking(move || acquire_screenshot_file_lock(&lock_path))
+                    .await
+                    .map_err(|_| AnnotationError::store("Could not save the screenshot."))?
+                    .map_err(AnnotationError::store_io("Could not save the screenshot."))?;
+            Some((mem_guard, file_guard))
+        } else {
+            None
+        };
+
         // Publish and fsync an immutable versioned screenshot file BEFORE committing its
         // reference in SQLite so publication failure aborts cleanly without mutating the DB or
         // overwriting an existing screenshot.
@@ -963,148 +1141,177 @@ impl Annotations {
         };
         let new_screenshot_rel = published_image.as_ref().map(|(rel, _)| rel.clone());
 
+        struct CreateCommit {
+            next_revision: i64,
+            old_screenshot_file: Option<String>,
+            had_legacy_screenshot: bool,
+        }
+
+        let committed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let committed_in_scope = Arc::clone(&committed);
         let tx_result = self
             .inner
             .app
-            .scope(
-                async || -> Result<(i64, Option<String>), AnnotationError> {
-                    let mut domain_error: Option<AnnotationError> = None;
-                    let tx_outcome = laravel::db::transaction(async |tx| {
-                        // Acquire SQLite's RESERVED write lock BEFORE any decision-making reads.
-                        acquire_write_lock_tx(tx, &project).await?;
-                        let tombstoned = !laravel::db::query!(
-                            tx,
-                            "SELECT 1 FROM annotation_tombstones \
-                             WHERE project_id = {project} AND annotation_id = {id} LIMIT 1"
-                        )
-                        .select()
-                        .await?
-                        .is_empty();
-                        if tombstoned {
-                            domain_error = Some(AnnotationError::Removed { id: id.clone() });
-                            return Err(laravel::Error::msg("annotation_removed"));
-                        }
-
-                        let existing_row = laravel::db::query!(
-                            tx,
-                            "SELECT id, number, has_screenshot, screenshot_file FROM annotations \
-                             WHERE project_id = {project} AND annotation_id = {id} LIMIT 1"
-                        )
-                        .select()
-                        .await?
-                        .into_iter()
-                        .next();
-
-                        let existing = match existing_row {
-                            Some(row) => Some((
-                                row.try_get::<i64>("id")?,
-                                row.try_get::<i64>("number")?,
-                                row.try_get::<bool>("has_screenshot")?,
-                                row.try_get::<Option<String>>("screenshot_file")?,
-                            )),
-                            None => None,
-                        };
-
-                        if existing.is_none() {
-                            let rows = laravel::db::query!(
-                                tx,
-                                "SELECT COUNT(*) AS count FROM annotations WHERE project_id = {project}"
-                            )
-                            .select()
-                            .await?;
-                            let count = rows
-                                .first()
-                                .and_then(|row| row.try_get::<i64>("count").ok())
-                                .unwrap_or(0);
-                            if usize::try_from(count).unwrap_or(usize::MAX) >= MAX_PER_PROJECT {
-                                domain_error = Some(AnnotationError::invalid(
-                                    "This project has 1000 annotations. Remove some first.",
-                                ));
-                                return Err(laravel::Error::msg("annotation_capacity"));
-                            }
-                        }
-
-                        let (last_number, revision) = load_sequence_tx(tx, &project).await?;
-                        let next_revision = revision + 1;
-                        let has_screenshot = new_screenshot_rel.is_some()
-                            || existing.as_ref().is_some_and(|(_, _, has, _)| *has);
-                        let next_screenshot_file = new_screenshot_rel.clone().or_else(|| {
-                            existing
-                                .as_ref()
-                                .and_then(|(_, _, _, existing_file)| existing_file.clone())
-                        });
-                        let old_screenshot_file = if new_screenshot_rel.is_some() {
-                            existing
-                                .as_ref()
-                                .and_then(|(_, _, _, existing_file)| existing_file.clone())
-                        } else {
-                            None
-                        };
-                        let updated_at = Timestamp::now();
-                        if let Some((row_id, existing_number, _, _)) = existing {
-                            laravel::db::query!(
-                                tx,
-                                "UPDATE annotations \
-                                 SET comment = {comment}, \
-                                     has_screenshot = {has_screenshot}, \
-                                     screenshot_file = {next_screenshot_file}, \
-                                     payload_json = {payload_json}, \
-                                     revision = {next_revision}, \
-                                     updated_at = {updated_at} \
-                                 WHERE id = {row_id}"
-                            )
-                            .update()
-                            .await?;
-                            save_sequence_tx(
-                                tx,
-                                &project,
-                                last_number.max(existing_number),
-                                next_revision,
-                            )
-                            .await?;
-                        } else {
-                            let number = last_number + 1;
-                            let created_at = updated_at;
-                            let status = "todo".to_owned();
-                            let summary: Option<String> = None;
-                            let question = false;
-                            let claimed_at_iso: Option<String> = None;
-                            let completed_at_iso: Option<String> = None;
-                            laravel::db::query!(
-                                tx,
-                                "INSERT INTO annotations ( \
-                                    project_id, annotation_id, number, revision, status, comment, \
-                                    summary, question, has_screenshot, screenshot_file, created_at_iso, \
-                                    claimed_at_iso, completed_at_iso, payload_json, \
-                                    created_at, updated_at \
-                                 ) VALUES ( \
-                                    {project}, {id}, {number}, {next_revision}, {status}, {comment}, \
-                                    {summary}, {question}, {has_screenshot}, {next_screenshot_file}, {now_iso}, \
-                                    {claimed_at_iso}, {completed_at_iso}, {payload_json}, \
-                                    {created_at}, {updated_at} \
-                                 )"
-                            )
-                            .insert()
-                            .await?;
-                            save_sequence_tx(tx, &project, number, next_revision).await?;
-                        }
-                        Ok((next_revision, old_screenshot_file))
-                    })
-                    .await;
-
-                    if let Some(err) = domain_error {
-                        return Err(err);
+            .scope(async || -> Result<CreateCommit, AnnotationError> {
+                let mut domain_error: Option<AnnotationError> = None;
+                let tx_outcome = laravel::db::transaction(async |tx| {
+                    // Acquire SQLite's RESERVED write lock BEFORE any decision-making reads.
+                    acquire_write_lock_tx(tx, &project).await?;
+                    let tombstoned = !laravel::db::query!(
+                        tx,
+                        "SELECT 1 FROM annotation_tombstones \
+                         WHERE project_id = {project} AND annotation_id = {id} LIMIT 1"
+                    )
+                    .select()
+                    .await?
+                    .is_empty();
+                    if tombstoned {
+                        domain_error = Some(AnnotationError::Removed { id: id.clone() });
+                        return Err(laravel::Error::msg("annotation_removed"));
                     }
-                    tx_outcome
-                        .map_err(|_| AnnotationError::store("Could not save the annotation."))
-                },
-            )
+
+                    let existing_row = laravel::db::query!(
+                        tx,
+                        "SELECT id, number, has_screenshot, screenshot_file FROM annotations \
+                         WHERE project_id = {project} AND annotation_id = {id} LIMIT 1"
+                    )
+                    .select()
+                    .await?
+                    .into_iter()
+                    .next();
+
+                    let existing = match existing_row {
+                        Some(row) => Some((
+                            row.try_get::<i64>("id")?,
+                            row.try_get::<i64>("number")?,
+                            row.try_get::<bool>("has_screenshot")?,
+                            row.try_get::<Option<String>>("screenshot_file")?,
+                        )),
+                        None => None,
+                    };
+
+                    if existing.is_none() {
+                        let rows = laravel::db::query!(
+                            tx,
+                            "SELECT COUNT(*) AS count FROM annotations WHERE project_id = {project}"
+                        )
+                        .select()
+                        .await?;
+                        let count = rows
+                            .first()
+                            .and_then(|row| row.try_get::<i64>("count").ok())
+                            .unwrap_or(0);
+                        if usize::try_from(count).unwrap_or(usize::MAX) >= MAX_PER_PROJECT {
+                            domain_error = Some(AnnotationError::invalid(
+                                "This project has 1000 annotations. Remove some first.",
+                            ));
+                            return Err(laravel::Error::msg("annotation_capacity"));
+                        }
+                    }
+
+                    let (last_number, revision) = load_sequence_tx(tx, &project).await?;
+                    let next_revision = revision + 1;
+                    let has_screenshot = new_screenshot_rel.is_some()
+                        || existing.as_ref().is_some_and(|(_, _, has, _)| *has);
+                    let next_screenshot_file = new_screenshot_rel.clone().or_else(|| {
+                        existing
+                            .as_ref()
+                            .and_then(|(_, _, _, existing_file)| existing_file.clone())
+                    });
+                    let old_screenshot_file = if new_screenshot_rel.is_some() {
+                        existing
+                            .as_ref()
+                            .and_then(|(_, _, _, existing_file)| existing_file.clone())
+                    } else {
+                        None
+                    };
+                    let had_legacy_screenshot = new_screenshot_rel.is_some()
+                        && existing
+                            .as_ref()
+                            .is_some_and(|(_, _, has, existing_file)| {
+                                *has && existing_file.is_none()
+                            });
+                    let updated_at = Timestamp::now();
+                    if let Some((row_id, existing_number, _, _)) = existing {
+                        laravel::db::query!(
+                            tx,
+                            "UPDATE annotations \
+                             SET comment = {comment}, \
+                                 has_screenshot = {has_screenshot}, \
+                                 screenshot_file = {next_screenshot_file}, \
+                                 payload_json = {payload_json}, \
+                                 revision = {next_revision}, \
+                                 updated_at = {updated_at} \
+                             WHERE id = {row_id}"
+                        )
+                        .update()
+                        .await?;
+                        save_sequence_tx(
+                            tx,
+                            &project,
+                            last_number.max(existing_number),
+                            next_revision,
+                        )
+                        .await?;
+                    } else {
+                        let number = last_number + 1;
+                        let created_at = updated_at;
+                        let status = "todo".to_owned();
+                        let summary: Option<String> = None;
+                        let question = false;
+                        let claimed_at_iso: Option<String> = None;
+                        let completed_at_iso: Option<String> = None;
+                        laravel::db::query!(
+                            tx,
+                            "INSERT INTO annotations ( \
+                                project_id, annotation_id, number, revision, status, comment, \
+                                summary, question, has_screenshot, screenshot_file, created_at_iso, \
+                                claimed_at_iso, completed_at_iso, payload_json, \
+                                created_at, updated_at \
+                             ) VALUES ( \
+                                {project}, {id}, {number}, {next_revision}, {status}, {comment}, \
+                                {summary}, {question}, {has_screenshot}, {next_screenshot_file}, {now_iso}, \
+                                {claimed_at_iso}, {completed_at_iso}, {payload_json}, \
+                                {created_at}, {updated_at} \
+                             )"
+                        )
+                        .insert()
+                        .await?;
+                        save_sequence_tx(tx, &project, number, next_revision).await?;
+                    }
+                    Ok(CreateCommit {
+                        next_revision,
+                        old_screenshot_file,
+                        had_legacy_screenshot,
+                    })
+                })
+                .await;
+
+                if let Some(err) = domain_error {
+                    return Err(err);
+                }
+                let commit = tx_outcome
+                    .map_err(|_| AnnotationError::store("Could not save the annotation."))?;
+                committed_in_scope.store(true, std::sync::atomic::Ordering::Release);
+                #[cfg(test)]
+                if self
+                    .inner
+                    .fail_after_create_commit
+                    .swap(false, std::sync::atomic::Ordering::AcqRel)
+                {
+                    return Err(AnnotationError::store("Could not save the annotation."));
+                }
+                Ok(commit)
+            })
             .await;
 
-        let (next_revision, old_screenshot_file) = match tx_result {
+        let commit = match tx_result {
             Ok(result) => result,
             Err(error) => {
-                if let Some((rel, _)) = published_image {
+                // Only roll back the staged screenshot when the SQLite transaction did NOT commit.
+                if !committed.load(std::sync::atomic::Ordering::Acquire)
+                    && let Some((rel, _)) = published_image
+                {
                     let dir_owned = dir.clone();
                     let _ = tokio::task::spawn_blocking(move || {
                         remove_versioned_screenshot(&dir_owned, &rel);
@@ -1114,23 +1321,46 @@ impl Annotations {
                 return Err(error);
             }
         };
+        drop(_shot_locks);
 
         if let Some((new_rel, _)) = published_image {
-            let dir_owned = dir.clone();
-            let id_owned = id.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                if let Some(old_rel) = old_screenshot_file
-                    && old_rel != new_rel
-                {
-                    remove_versioned_screenshot(&dir_owned, &old_rel);
+            let has_old_versioned = commit
+                .old_screenshot_file
+                .as_deref()
+                .is_some_and(|old_rel| old_rel != new_rel);
+            let should_retire_old = has_old_versioned || commit.had_legacy_screenshot;
+            if should_retire_old {
+                match self.inner.app.durable_checkpoint().await {
+                    Ok(true) => {
+                        let dir_owned = dir.clone();
+                        let id_owned = id.clone();
+                        let old_screenshot_file = commit.old_screenshot_file;
+                        let _ = tokio::task::spawn_blocking(move || {
+                            if let Some(old_rel) = old_screenshot_file
+                                && old_rel != new_rel
+                            {
+                                remove_versioned_screenshot(&dir_owned, &old_rel);
+                            }
+                            // Retire any pre-versioned legacy `<dir>/<id>.<ext>` file after durable checkpoint.
+                            remove_screenshots(&dir_owned, &id_owned, None);
+                        })
+                        .await;
+                    }
+                    Ok(false) => {
+                        eprintln!(
+                            "annotations: WAL checkpoint busy; leaving superseded screenshot for startup orphan sweep"
+                        );
+                    }
+                    Err(error) => {
+                        eprintln!(
+                            "annotations: WAL checkpoint failed ({error}); leaving superseded screenshot for startup orphan sweep"
+                        );
+                    }
                 }
-                // Retire any pre-versioned legacy `<dir>/<id>.<ext>` file after commit.
-                remove_screenshots(&dir_owned, &id_owned, None);
-            })
-            .await;
+            }
         }
 
-        self.notify(project_id, next_revision);
+        self.notify(project_id, commit.next_revision);
         // A reload failure cannot roll back the committed row or its screenshot.
         let saved = self
             .inner

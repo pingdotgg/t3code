@@ -37,6 +37,13 @@ pub const APP_KEY_ENV: &str = "CONN_LARAVEL_APP_KEY";
 /// Conn-specific environment variable for previous embedded Laravel encryption keys.
 pub const APP_PREVIOUS_KEYS_ENV: &str = "CONN_LARAVEL_APP_PREVIOUS_KEYS";
 
+/// Legacy unprefixed environment variable ignored since PR #597 (inspected only for upgrade
+/// diagnostics; never trusted as an encryption key so unrelated Laravel shells cannot hijack Conn).
+pub const LEGACY_APP_KEY_ENV: &str = "APP_KEY";
+
+/// Legacy unprefixed previous-keys environment variable ignored since PR #597.
+pub const LEGACY_APP_PREVIOUS_KEYS_ENV: &str = "APP_PREVIOUS_KEYS";
+
 /// Dedicated SQLite database for `laravel-rust` models and tables.
 pub const APP_DB_FILE: &str = "app.sqlite";
 
@@ -54,9 +61,13 @@ pub enum LaravelAppError {
     #[error("invalid Laravel encryption key: {0}")]
     InvalidKey(String),
     #[error(
-        "refusing to generate a new {key_path} because {db_path} already contains encrypted records; restore the original laravel-app.key or set {APP_KEY_ENV}"
+        "refusing to generate a new {key_path} because {db_path} already contains encrypted records; restore the original laravel-app.key or set {APP_KEY_ENV}{legacy_hint}"
     )]
-    MissingKeyForEncryptedDb { key_path: String, db_path: String },
+    MissingKeyForEncryptedDb {
+        key_path: String,
+        db_path: String,
+        legacy_hint: String,
+    },
     #[error("background task failed while preparing Laravel state: {0}")]
     Join(String),
     #[error("cannot configure Laravel application: {0}")]
@@ -146,11 +157,12 @@ impl AppHandle {
     /// environment), forwarding `CONN_LARAVEL_APP_PREVIOUS_KEYS` when present, opening
     /// `<state-dir>/app.sqlite`, and running pending migrations programmatically.
     pub async fn boot(state_dir: &Path) -> Result<Self, LaravelAppError> {
-        Self::boot_with_keys(
+        Self::boot_with_keys_and_legacy_hint(
             state_dir,
             std::env::var(APP_KEY_ENV).ok(),
             std::env::var(APP_PREVIOUS_KEYS_ENV).ok(),
             None,
+            has_nonempty_env(LEGACY_APP_KEY_ENV),
         )
         .await
     }
@@ -163,7 +175,14 @@ impl AppHandle {
         app_key_override: Option<String>,
         configure_routing: Option<RouteConfigurator>,
     ) -> Result<Self, LaravelAppError> {
-        Self::boot_with_keys(state_dir, app_key_override, None, configure_routing).await
+        Self::boot_with_keys_and_legacy_hint(
+            state_dir,
+            app_key_override,
+            None,
+            configure_routing,
+            false,
+        )
+        .await
     }
 
     /// Boots the embedded Laravel application with explicit `APP_KEY` and `APP_PREVIOUS_KEYS`
@@ -174,10 +193,30 @@ impl AppHandle {
         app_previous_keys_override: Option<String>,
         configure_routing: Option<RouteConfigurator>,
     ) -> Result<Self, LaravelAppError> {
+        Self::boot_with_keys_and_legacy_hint(
+            state_dir,
+            app_key_override,
+            app_previous_keys_override,
+            configure_routing,
+            false,
+        )
+        .await
+    }
+
+    async fn boot_with_keys_and_legacy_hint(
+        state_dir: &Path,
+        app_key_override: Option<String>,
+        app_previous_keys_override: Option<String>,
+        configure_routing: Option<RouteConfigurator>,
+        legacy_app_key_set: bool,
+    ) -> Result<Self, LaravelAppError> {
         let state_dir_owned = state_dir.to_path_buf();
         let (app_key, key_path, db_path) = tokio::task::spawn_blocking(move || {
-            let (app_key, key_path) =
-                load_or_create_app_key(&state_dir_owned, app_key_override.as_deref())?;
+            let (app_key, key_path) = load_or_create_app_key_with_legacy_hint(
+                &state_dir_owned,
+                app_key_override.as_deref(),
+                legacy_app_key_set,
+            )?;
             let db_path = state_dir_owned.join(APP_DB_FILE);
             ensure_private_sqlite_file(&db_path)?;
             Ok::<_, LaravelAppError>((app_key, key_path, db_path))
@@ -353,9 +392,7 @@ impl AppHandle {
         if checkpointed {
             let db_path = self.db_path.clone();
             tokio::task::spawn_blocking(move || {
-                if db_path.try_exists()? {
-                    fs::File::open(&db_path)?.sync_all()?;
-                }
+                fs::File::open(&db_path)?.sync_all()?;
                 Ok::<(), io::Error>(())
             })
             .await
@@ -650,10 +687,48 @@ fn db_has_encrypted_rows(db_path: &Path) -> io::Result<bool> {
     Ok(false)
 }
 
-/// Resolves `APP_KEY` from an explicit env override or loads/generates `<state-dir>/laravel-app.key`.
+fn has_nonempty_env(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|v| !v.to_string_lossy().trim().is_empty())
+}
+
+fn sync_key_and_parent(key_path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        fs::File::open(key_path)?.sync_all()?;
+        if let Some(parent) = key_path.parent() {
+            fs::File::open(parent)?.sync_all()?;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = key_path;
+    Ok(())
+}
+
+fn warn_legacy_app_key_once(key_path: &Path) {
+    static WARNED_LEGACY_APP_KEY: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
+    if !WARNED_LEGACY_APP_KEY.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        eprintln!(
+            "conn-server: detected legacy {LEGACY_APP_KEY_ENV} in environment while {APP_KEY_ENV} is unset; ignoring {LEGACY_APP_KEY_ENV} and using {}. If you intended to override Conn's Laravel encryption key, rename {LEGACY_APP_KEY_ENV} to {APP_KEY_ENV} (and {LEGACY_APP_PREVIOUS_KEYS_ENV} to {APP_PREVIOUS_KEYS_ENV}).",
+            key_path.display()
+        );
+    }
+}
+
+/// Resolves `APP_KEY` from an explicit env override or loads/generates `<state-dir>/laravel-app.key`
+/// under `acquire_migration_lock` so no boot can accept an unsynced newly-created key file.
+#[cfg(test)]
 fn load_or_create_app_key(
     state_dir: &Path,
     env_override: Option<&str>,
+) -> Result<(String, PathBuf), LaravelAppError> {
+    load_or_create_app_key_with_legacy_hint(state_dir, env_override, false)
+}
+
+fn load_or_create_app_key_with_legacy_hint(
+    state_dir: &Path,
+    env_override: Option<&str>,
+    legacy_app_key_set: bool,
 ) -> Result<(String, PathBuf), LaravelAppError> {
     fs::create_dir_all(state_dir)?;
     let key_path = state_dir.join(APP_KEY_FILE);
@@ -661,28 +736,34 @@ fn load_or_create_app_key(
         let validated = validate_aes256_app_key(override_key)?;
         return Ok((validated, key_path));
     }
-    if key_path.try_exists()? {
-        let existing = fs::read_to_string(&key_path)?;
-        let trimmed = existing.trim();
-        if !trimmed.is_empty() {
-            let validated = validate_aes256_app_key(trimmed)?;
-            return Ok((validated, key_path));
-        }
-    }
+    // Always hold `acquire_migration_lock` across key check-or-publish and sync the key + parent
+    // directory on open so a retry after a failed directory sync can never accept an unsynced key.
     let _lock = acquire_migration_lock(state_dir)?;
     if key_path.try_exists()? {
         let existing = fs::read_to_string(&key_path)?;
         let trimmed = existing.trim();
         if !trimmed.is_empty() {
             let validated = validate_aes256_app_key(trimmed)?;
+            sync_key_and_parent(&key_path)?;
+            if legacy_app_key_set {
+                warn_legacy_app_key_once(&key_path);
+            }
             return Ok((validated, key_path));
         }
     }
     let db_path = state_dir.join(APP_DB_FILE);
     if db_has_encrypted_rows(&db_path)? {
+        let legacy_hint = if legacy_app_key_set {
+            format!(
+                " (detected legacy {LEGACY_APP_KEY_ENV} in environment; {LEGACY_APP_KEY_ENV} is ignored since PR #597 — rename it to {APP_KEY_ENV} and rename {LEGACY_APP_PREVIOUS_KEYS_ENV} to {APP_PREVIOUS_KEYS_ENV})"
+            )
+        } else {
+            String::new()
+        };
         return Err(LaravelAppError::MissingKeyForEncryptedDb {
             key_path: key_path.display().to_string(),
             db_path: db_path.display().to_string(),
+            legacy_hint,
         });
     }
     let generated = Encrypter::generate_key(Cipher::Aes256Cbc);
@@ -693,12 +774,28 @@ fn load_or_create_app_key(
 
 /// Atomically creates `<state-dir>/laravel-app.key` (`0600`) without clobbering a key written by
 /// a concurrent process. Writes to a private `laravel-app.key.tmp-<uuid>` file, `sync_all()`s it,
-/// publishes via exclusive `hard_link`, removes the temp file, and propagates parent directory
-/// `sync_all()` errors. On `AlreadyExists`, reads and validates the winning key without ever
-/// overwriting it.
+/// publishes via exclusive `hard_link`, removes the temp file, and syncs the parent directory
+/// (removing the freshly linked key if parent directory sync fails while holding the migration
+/// lock). On `AlreadyExists`, syncs, reads, and validates the winning key without overwriting it.
 fn write_new_private_key(
     key_path: &Path,
     generated: &str,
+) -> Result<(String, PathBuf), LaravelAppError> {
+    write_new_private_key_with_dir_sync(key_path, generated, |parent| {
+        #[cfg(unix)]
+        {
+            fs::File::open(parent)?.sync_all()?;
+        }
+        #[cfg(not(unix))]
+        let _ = parent;
+        Ok(())
+    })
+}
+
+fn write_new_private_key_with_dir_sync(
+    key_path: &Path,
+    generated: &str,
+    sync_parent: impl FnOnce(&Path) -> io::Result<()>,
 ) -> Result<(String, PathBuf), LaravelAppError> {
     use std::io::Write as _;
 
@@ -725,15 +822,16 @@ fn write_new_private_key(
 
     match link_result {
         Ok(()) => {
-            #[cfg(unix)]
-            {
-                fs::File::open(parent)?.sync_all()?;
+            if let Err(error) = sync_parent(parent) {
+                let _ = fs::remove_file(key_path);
+                return Err(LaravelAppError::Io(error));
             }
             Ok((generated.to_owned(), key_path.to_path_buf()))
         }
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
             let existing = fs::read_to_string(key_path)?;
             let validated = validate_aes256_app_key(&existing)?;
+            sync_key_and_parent(key_path)?;
             Ok((validated, key_path.to_path_buf()))
         }
         Err(error) => Err(LaravelAppError::Io(error)),
@@ -791,7 +889,11 @@ fn app_migrations() -> laravel::db::Migrations {
 /// Must be called outside any Tokio runtime before invoking [`Application::run`].
 pub fn build_cli_application(state_dir: &Path) -> Result<Application, LaravelAppError> {
     let app_key_override = std::env::var(APP_KEY_ENV).ok();
-    let (app_key, _key_path) = load_or_create_app_key(state_dir, app_key_override.as_deref())?;
+    let (app_key, _key_path) = load_or_create_app_key_with_legacy_hint(
+        state_dir,
+        app_key_override.as_deref(),
+        has_nonempty_env(LEGACY_APP_KEY_ENV),
+    )?;
     let db_path = state_dir.join(APP_DB_FILE);
     ensure_private_sqlite_file(&db_path)?;
 
@@ -1349,5 +1451,150 @@ mod tests {
             "boot recovery must sweep legacy abandoned laravel-app.key.*.tmp files"
         );
         app.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn migration_000007_preserves_max_expires_at_when_deduplicating_replay_keys() {
+        let dir = TempDir::new("mig-000007-max-expiry");
+        let app = AppHandle::boot_with_options(&dir.0, None, None)
+            .await
+            .expect("initial boot");
+        let db_path = app.db_path().to_path_buf();
+        app.shutdown().await;
+
+        // Rewind migration 000007 and seed duplicate `(task_id, replay_key, delivery_id)` rows
+        // where the older row has a LONGER expiry (`200`) than the newer row (`50`).
+        {
+            let conn = rusqlite::Connection::open(&db_path).expect("open sqlite");
+            conn.execute_batch(
+                "DROP INDEX IF EXISTS scheduled_task_webhook_replay_keys_unique;
+                 ALTER TABLE annotations DROP COLUMN screenshot_file;
+                 DELETE FROM migrations WHERE migration LIKE '%000007%';
+                 INSERT INTO scheduled_task_webhook_replay_keys
+                     (task_id, replay_key, delivery_id, expires_at)
+                 VALUES
+                     ('task-1', 'key-1', 'del-1', 200),
+                     ('task-1', 'key-1', 'del-1', 50),
+                     ('task-2', 'key-2', 'del-2', 75);",
+            )
+            .expect("seed pre-000007 duplicate replay keys");
+        }
+
+        // Rebooting runs migration 000007: MAX(expires_at) = 200 must survive!
+        let migrated = AppHandle::boot_with_options(&dir.0, None, None)
+            .await
+            .expect("reboot with migration 000007");
+        let expiries: Vec<(String, i64)> = migrated
+            .scope(async || -> laravel::Result<Vec<(String, i64)>> {
+                let rows = laravel::db::query!(
+                    "SELECT task_id, expires_at FROM scheduled_task_webhook_replay_keys ORDER BY task_id ASC"
+                )
+                .select()
+                .await?;
+                rows.into_iter()
+                    .map(|row| Ok((row.try_get("task_id")?, row.try_get("expires_at")?)))
+                    .collect()
+            })
+            .await
+            .expect("query migrated replay keys");
+        assert_eq!(
+            expiries,
+            vec![("task-1".to_owned(), 200), ("task-2".to_owned(), 75)],
+            "migration 000007 must preserve MAX(expires_at) = 200 rather than shortening to 50"
+        );
+        migrated.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn durable_checkpoint_errors_when_db_file_is_missing_on_disk() {
+        let dir = TempDir::new("durable-checkpoint-missing-db");
+        let app = AppHandle::boot_with_options(&dir.0, None, None)
+            .await
+            .expect("boot app");
+        fs::remove_file(app.db_path()).expect("unlink app.sqlite");
+
+        let err = app.durable_checkpoint().await.expect_err(
+            "durable_checkpoint MUST NOT silently return Ok(true) when db_path is missing",
+        );
+        assert!(
+            matches!(err, LaravelAppError::Io(_)),
+            "expected Io error when app.sqlite is missing on disk, got: {err}"
+        );
+        app.shutdown().await;
+    }
+
+    #[test]
+    fn failed_parent_dir_sync_unlinks_new_key_so_retry_publishes_durably() {
+        let dir = TempDir::new("key-dir-sync-fail");
+        let key_path = dir.0.join(APP_KEY_FILE);
+        let generated = Encrypter::generate_key(Cipher::Aes256Cbc);
+
+        let err = write_new_private_key_with_dir_sync(&key_path, &generated, |_| {
+            Err(io::Error::other("simulated parent dir sync failure"))
+        })
+        .expect_err("failed parent dir sync must fail key publication");
+        assert!(matches!(err, LaravelAppError::Io(_)));
+        assert!(
+            !key_path.exists(),
+            "freshly linked key must be removed when parent dir sync fails"
+        );
+
+        // Retry now succeeds cleanly and persists the key durably.
+        let (created, path) = load_or_create_app_key(&dir.0, None).expect("retry succeeds");
+        assert_eq!(path, key_path);
+        assert!(key_path.exists());
+        let (reloaded, _) = load_or_create_app_key(&dir.0, None).expect("reload succeeds");
+        assert_eq!(reloaded, created);
+    }
+
+    #[tokio::test]
+    async fn legacy_app_key_env_adds_upgrade_hint_and_never_hijacks_persisted_key() {
+        let dir = TempDir::new("legacy-app-key-hint");
+        let app = AppHandle::boot_with_options(&dir.0, None, None)
+            .await
+            .expect("initial boot");
+        let persisted_key = fs::read_to_string(dir.0.join(APP_KEY_FILE))
+            .expect("read persisted key")
+            .trim()
+            .to_owned();
+
+        // 1. With `laravel-app.key` present and legacy `APP_KEY` set (but `CONN_LARAVEL_APP_KEY`
+        //    unset), boot still uses the persisted key file rather than letting `APP_KEY` hijack it.
+        let (loaded_key, _) =
+            load_or_create_app_key_with_legacy_hint(&dir.0, None, true).expect("load existing key");
+        assert_eq!(
+            loaded_key, persisted_key,
+            "legacy APP_KEY must be ignored when laravel-app.key exists"
+        );
+
+        // 2. Insert an encrypted row, delete `laravel-app.key`, and verify the error message
+        //    includes an explicit upgrade hint referencing `APP_KEY` -> `CONN_LARAVEL_APP_KEY`.
+        app.scope(async || {
+            laravel::db::query!(
+                "INSERT INTO test_logins (login_id, label, url, username, password, created_by, created_at_iso)
+                 VALUES ('hint-1', 'demo', 'https://example.test', 'u', 'enc', 'test', '2026-01-01T00:00:00Z')"
+            )
+            .statement()
+            .await
+            .expect("insert encrypted row");
+        })
+        .await;
+        app.shutdown().await;
+
+        fs::remove_file(dir.0.join(APP_KEY_FILE)).expect("remove key file");
+        let err = AppHandle::boot_with_keys_and_legacy_hint(&dir.0, None, None, None, true)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, LaravelAppError::MissingKeyForEncryptedDb { .. }),
+            "expected MissingKeyForEncryptedDb, got: {err}"
+        );
+        let msg = err.to_string();
+        assert!(
+            msg.contains("APP_KEY")
+                && msg.contains("CONN_LARAVEL_APP_KEY")
+                && msg.contains("CONN_LARAVEL_APP_PREVIOUS_KEYS"),
+            "error must include explicit PR #597 env-var rename hint, got: {msg}"
+        );
     }
 }

@@ -808,3 +808,177 @@ async fn busy_wal_reader_retains_legacy_test_logins_file_until_checkpoint_succee
     );
     app.shutdown().await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn upgrading_from_596_test_logins_marker_retains_legacy_file_untouched() {
+    let dir = TempDir::new("upgrade-596-marker-retain");
+    let legacy_payload = json!({
+        "version": 1,
+        "logins": [{
+            "id": "skipped-in-596",
+            "label": "Skipped",
+            "url": "https://example.test",
+            "username": "u",
+            "password": "p",
+            "otpSecret": null,
+            "createdAt": "2026-11-16T00:00:00.000Z",
+            "createdBy": "user"
+        }]
+    });
+    let legacy_file = dir.0.join("secrets").join("test-logins.bin");
+    conn_support::secret_store::write(
+        &dir.0.join("secrets"),
+        "test-logins",
+        legacy_payload.to_string().as_bytes(),
+    )
+    .expect("write legacy file");
+
+    let app = AppHandle::boot_with_options(&dir.0, None, None)
+        .await
+        .expect("boot app");
+    // Simulate #596 unversioned marker without `test_logins_v2`.
+    app.scope(async || {
+        laravel::db::query!(
+            "INSERT INTO legacy_imports (source, imported_at_ms) VALUES ('test_logins', 1)"
+        )
+        .insert()
+        .await
+    })
+    .await
+    .expect("seed #596 test_logins marker");
+
+    let store = TestLogins::new(app.clone(), &dir.0);
+    let listed = store.list().await.expect("list after #596 upgrade");
+    assert!(
+        listed.items.is_empty(),
+        "pre-existing #596 marker must not re-import deleted logins"
+    );
+    assert!(
+        legacy_file.exists(),
+        "pre-existing #596 unversioned marker MUST NOT unlink test-logins.bin on upgrade"
+    );
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn legacy_import_repairs_existing_row_marker_atomically_and_roundtrips_secrets() {
+    let dir = TempDir::new("legacy-atomic-marker-repair");
+    let app = AppHandle::boot_with_options(&dir.0, None, None)
+        .await
+        .expect("boot app");
+
+    // Pre-populate MAX_LOGINS - 1 rows including `existing-in-legacy` WITHOUT any per-login marker.
+    app.scope(async || {
+        laravel::db::transaction(async |tx| {
+            let enc = laravel::crypt::encrypt_string("pre-pw")?;
+            let now = laravel::time::Timestamp::now();
+            laravel::db::query!(
+                tx,
+                "INSERT INTO test_logins (login_id, label, url, username, password, created_by, created_at_iso, created_at, updated_at) \
+                 VALUES ('existing-in-legacy', 'pre', 'https://example.test', 'u0', {enc}, 'user', '2026-01-01T00:00:00Z', {now}, {now})"
+            )
+            .insert()
+            .await?;
+            for i in 0..(MAX_LOGINS - 2) {
+                let id = format!("filler-{i}");
+                laravel::db::query!(
+                    tx,
+                    "INSERT INTO test_logins (login_id, label, url, username, password, created_by, created_at_iso, created_at, updated_at) \
+                     VALUES ({id}, 'filler', 'https://example.test', 'u', {enc}, 'user', '2026-01-01T00:00:00Z', {now}, {now})"
+                )
+                .insert()
+                .await?;
+            }
+            Ok(())
+        })
+        .await
+    })
+    .await
+    .expect("seed existing logins");
+
+    let legacy_payload = json!({
+        "version": 1,
+        "logins": [
+            {
+                "id": "existing-in-legacy",
+                "label": "Pre Existing",
+                "url": "https://example.test",
+                "username": "u0",
+                "password": "pre-pw",
+                "otpSecret": null,
+                "createdAt": "2026-11-16T00:00:00.000Z",
+                "createdBy": "user"
+            },
+            {
+                "id": "legacy-with-otp",
+                "label": "With OTP",
+                "url": "https://example.test",
+                "username": "u1",
+                "password": "secret-password-1",
+                "otpSecret": "JBSWY3DPEHPK3PXP",
+                "createdAt": "2026-11-16T00:00:01.000Z",
+                "createdBy": "agent"
+            },
+            {
+                "id": "legacy-overflow",
+                "label": "Overflow",
+                "url": "https://example.test",
+                "username": "u2",
+                "password": "secret-password-2",
+                "otpSecret": null,
+                "createdAt": "2026-11-16T00:00:02.000Z",
+                "createdBy": "user"
+            }
+        ]
+    });
+    let legacy_file = dir.0.join("secrets").join("test-logins.bin");
+    conn_support::secret_store::write(
+        &dir.0.join("secrets"),
+        "test-logins",
+        legacy_payload.to_string().as_bytes(),
+    )
+    .expect("write legacy file");
+
+    let store = TestLogins::new(app.clone(), &dir.0);
+    let listed = store.list().await.expect("list at capacity");
+    assert_eq!(listed.items.len(), MAX_LOGINS);
+    assert!(
+        legacy_file.exists(),
+        "file must stay while overflow remains"
+    );
+
+    // Verify encrypted password + otp_secret inserted inside transaction roundtrip via reveal().
+    let secrets = store
+        .reveal("legacy-with-otp")
+        .await
+        .expect("reveal otp login");
+    assert_eq!(secrets.password, "secret-password-1");
+    assert_eq!(secrets.otp_secret.as_deref(), Some("JBSWY3DPEHPK3PXP"));
+
+    // Delete `existing-in-legacy`: because its missing per-login marker was repaired atomically
+    // during the first pass, retrying must import `legacy-overflow` WITHOUT resurrecting
+    // `existing-in-legacy`.
+    store
+        .remove("existing-in-legacy")
+        .await
+        .expect("remove existing-in-legacy");
+
+    let after = store.list().await.expect("list after room opens");
+    assert_eq!(after.items.len(), MAX_LOGINS);
+    assert!(
+        after.items.iter().any(|item| item.id == "legacy-overflow"),
+        "overflow login must import once capacity opens"
+    );
+    assert!(
+        !after
+            .items
+            .iter()
+            .any(|item| item.id == "existing-in-legacy"),
+        "deleted already-present login must NOT resurrect after marker repair"
+    );
+    assert!(
+        !legacy_file.exists(),
+        "test-logins.bin must retire once all logins are accounted for"
+    );
+    app.shutdown().await;
+}

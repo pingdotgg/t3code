@@ -103,10 +103,12 @@ pub(crate) async fn process_table() -> io::Result<ProcessTable> {
             break;
         }
     }
-    let output = tokio::process::Command::new(ps)
-        .args(["-eo", "pid=,ppid=,comm="])
-        .kill_on_drop(true)
-        .output();
+    let mut command = tokio::process::Command::new(ps);
+    command.args(["-eo", "pid=,ppid=,comm="]).kill_on_drop(true);
+    for key in conn_support::login_env::SCRUBBED_SERVER_ENV {
+        command.env_remove(key);
+    }
+    let output = command.output();
     let output = tokio::time::timeout(QUERY_TIMEOUT, output)
         .await
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "ps timed out"))??;

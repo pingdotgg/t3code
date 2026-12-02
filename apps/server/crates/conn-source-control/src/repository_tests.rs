@@ -664,3 +664,37 @@ fn splits_stderr_on_every_line_end() {
         ]
     );
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn clone_command_scrubs_laravel_app_keys_after_child_env_merge() {
+    let scratch = Scratch::new("clone-scrub-keys");
+    let stubs = StubDir::new("git-clone-scrub");
+    stubs.executable(
+        "git",
+        &["CONN_LARAVEL_APP_KEY", "CONN_LARAVEL_APP_PREVIOUS_KEYS"],
+        "exit 0",
+    );
+    let mut env = with_stub(&scratch, &stubs);
+    env.push(("CONN_LARAVEL_APP_KEY", OsString::from("base64:leaked-key")));
+    env.push((
+        "CONN_LARAVEL_APP_PREVIOUS_KEYS",
+        OsString::from("base64:leaked-prev"),
+    ));
+    let ctx = ServiceContext {
+        child_env: &env,
+        ..scratch.ctx()
+    };
+    let dest = scratch.path("cloned");
+    run_clone(ctx, "github", &dest, "https://example.invalid/o/r.git")
+        .await
+        .expect("stub clone exits 0");
+    let log = stubs.log("git");
+    assert!(
+        log.contains("env CONN_LARAVEL_APP_KEY=<unset>"),
+        "git clone must scrub CONN_LARAVEL_APP_KEY, log:\n{log}"
+    );
+    assert!(
+        log.contains("env CONN_LARAVEL_APP_PREVIOUS_KEYS=<unset>"),
+        "git clone must scrub CONN_LARAVEL_APP_PREVIOUS_KEYS, log:\n{log}"
+    );
+}

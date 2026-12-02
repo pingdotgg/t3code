@@ -502,6 +502,9 @@ async fn run_clone(
     for (key, value) in ctx.child_env {
         command.env(key, value);
     }
+    for key in conn_support::login_env::SCRUBBED_SERVER_ENV {
+        command.env_remove(key);
+    }
     let failed = |stderr: &CloneStderr| {
         let detail = if stderr.tail.is_empty() {
             "The repository could not be cloned.".to_owned()

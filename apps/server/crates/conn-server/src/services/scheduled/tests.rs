@@ -3397,3 +3397,338 @@ async fn load_from_db_propagates_store_errors_instead_of_treating_them_as_skippe
         "unexpected error: {err}"
     );
 }
+
+#[tokio::test]
+async fn upgrading_from_596_scheduled_tasks_marker_retains_legacy_file_untouched() {
+    let env = Env::new("upgrade-596-marker-retain", "2026-04-01T00:00:00.000Z");
+    let app = env.app().await;
+    let legacy_path = env.dir.join("scheduled-tasks.json");
+    let skipped_task = json!({
+        "id": "scheduled-task:skipped-in-596",
+        "title": "Skipped In 596",
+        "prompt": "Keep me safe on disk",
+        "enabled": true,
+        "schedule": { "type": "interval", "everyMs": 1_800_000 },
+        "projectId": "p1",
+        "workspaceStrategy": { "type": "root" },
+        "modelSelection": { "instanceId": "claudeAgent", "model": "claude-haiku-5-5" },
+        "runtimeMode": "auto",
+        "interactionMode": "default",
+        "runCount": 0,
+        "lastRunStatus": "never",
+        "createdBy": "user",
+        "creationSource": "web",
+        "createdAt": "2026-04-01T00:00:00.000Z",
+        "updatedAt": "2026-04-01T00:00:00.000Z",
+    });
+    std::fs::write(
+        &legacy_path,
+        json!({ "version": 1, "tasks": [skipped_task], "webhooks": {} }).to_string(),
+    )
+    .expect("write legacy scheduled-tasks.json");
+
+    // Simulate #596 having written the unversioned `scheduled_tasks` marker without v2.
+    app.scope(async || {
+        laravel::db::query!(
+            "INSERT INTO legacy_imports (source, imported_at_ms) VALUES ('scheduled_tasks', 1)"
+        )
+        .insert()
+        .await
+    })
+    .await
+    .expect("seed #596 scheduled_tasks marker");
+
+    let svc = env.start(Fake::default(), "UTC", false).await;
+    assert!(
+        tasks(&svc).await.is_empty(),
+        "pre-existing #596 marker must not re-import tasks (preserving user deletions)"
+    );
+    assert!(
+        legacy_path.exists(),
+        "pre-existing #596 unversioned marker MUST NOT delete scheduled-tasks.json on upgrade"
+    );
+    svc.stop().await;
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn legacy_import_rejects_null_webhooks_field() {
+    let env = Env::new("null-webhooks-rejected", "2026-04-01T00:00:00.000Z");
+    std::fs::create_dir_all(&env.dir).expect("create dir");
+    let legacy_path = env.dir.join("scheduled-tasks.json");
+    let hook_task = json!({
+        "id": "scheduled-task:null-hooks",
+        "title": "Hook With Null Webhooks",
+        "prompt": "Hook {{body.msg}}",
+        "enabled": true,
+        "schedule": { "type": "webhook" },
+        "projectId": "p1",
+        "workspaceStrategy": { "type": "root" },
+        "modelSelection": { "instanceId": "claudeAgent", "model": "claude-haiku-5-5" },
+        "runtimeMode": "auto",
+        "interactionMode": "default",
+        "runCount": 0,
+        "lastRunStatus": "never",
+        "createdBy": "user",
+        "creationSource": "web",
+        "createdAt": "2026-04-01T00:00:00.000Z",
+        "updatedAt": "2026-04-01T00:00:00.000Z",
+    });
+    std::fs::write(
+        &legacy_path,
+        json!({
+            "version": 1,
+            "tasks": [hook_task],
+            "webhooks": null
+        })
+        .to_string(),
+    )
+    .expect("write webhooks: null json");
+
+    let svc = env.start(Fake::default(), "UTC", false).await;
+    assert!(
+        tasks(&svc).await.is_empty(),
+        "webhooks: null must reject import rather than dropping webhook credentials"
+    );
+    assert!(
+        legacy_path.exists(),
+        "webhooks: null must retain scheduled-tasks.json"
+    );
+    let any_marker = env
+        .app()
+        .await
+        .scope(async || {
+            let rows = laravel::db::query!(
+                "SELECT source FROM legacy_imports WHERE source IN ('scheduled_tasks', 'scheduled_tasks_v2')"
+            )
+            .select()
+            .await?;
+            Ok::<bool, laravel::Error>(!rows.is_empty())
+        })
+        .await
+        .expect("check markers");
+    assert!(
+        !any_marker,
+        "webhooks: null must NOT record completion markers"
+    );
+    svc.stop().await;
+}
+
+#[tokio::test]
+async fn legacy_import_501_tasks_imports_501st_after_deletion_and_repairs_existing_markers() {
+    let env = Env::new(
+        "capacity-501-and-existing-marker",
+        "2026-04-01T00:00:00.000Z",
+    );
+    let app = env.app().await;
+
+    let make_task = |id: &str| {
+        json!({
+            "id": id,
+            "title": format!("Task {id}"),
+            "prompt": "Run check",
+            "enabled": true,
+            "schedule": { "type": "interval", "everyMs": 1_800_000 },
+            "projectId": "p1",
+            "workspaceStrategy": { "type": "root" },
+            "modelSelection": { "instanceId": "claudeAgent", "model": "claude-haiku-5-5" },
+            "runtimeMode": "auto",
+            "interactionMode": "default",
+            "runCount": 0,
+            "lastRunStatus": "never",
+            "createdBy": "user",
+            "creationSource": "web",
+            "createdAt": "2026-04-01T00:00:00.000Z",
+            "updatedAt": "2026-04-01T00:00:00.000Z",
+        })
+    };
+
+    // Pre-insert `scheduled-task:pre-existing` directly into SQLite WITHOUT a per-task marker.
+    let pre_existing: ScheduledTask =
+        conn_contract::from_json(make_task("scheduled-task:pre-existing")).expect("task");
+    app.scope(async || {
+        laravel::db::transaction(async |tx| super::upsert_task_in_tx(tx, &pre_existing, None).await)
+            .await
+    })
+    .await
+    .expect("seed pre-existing task");
+
+    // Write 501 tasks into scheduled-tasks.json: `pre-existing` plus 500 `bulk-*` tasks.
+    let mut legacy_tasks = Vec::with_capacity(super::MAX_TASKS + 1);
+    legacy_tasks.push(make_task("scheduled-task:pre-existing"));
+    for i in 0..super::MAX_TASKS {
+        legacy_tasks.push(make_task(&format!("scheduled-task:bulk-{i}")));
+    }
+    let legacy_path = env.dir.join("scheduled-tasks.json");
+    std::fs::write(
+        &legacy_path,
+        json!({ "version": 1, "tasks": legacy_tasks, "webhooks": {} }).to_string(),
+    )
+    .expect("write 501 legacy tasks");
+
+    // Boot 1: 499 of the `bulk-*` tasks import (filling DB to MAX_TASKS=500), `bulk-499` is
+    // deferred, and `pre-existing` gets its missing per-task marker repaired!
+    let svc1 = env.start(Fake::default(), "UTC", false).await;
+    let loaded1 = tasks(&svc1).await;
+    assert_eq!(loaded1.len(), super::MAX_TASKS);
+    assert!(
+        loaded1
+            .iter()
+            .any(|t| t.id == "scheduled-task:pre-existing"),
+        "pre-existing task must stay present"
+    );
+    assert!(
+        !loaded1.iter().any(|t| t.id == "scheduled-task:bulk-499"),
+        "501st task must wait until DB capacity opens"
+    );
+    assert!(
+        legacy_path.exists(),
+        "scheduled-tasks.json must be retained while 501st task is deferred"
+    );
+
+    // Delete BOTH the already-present task (`pre-existing`) and one imported task (`bulk-0`).
+    svc1.delete("scheduled-task:pre-existing")
+        .await
+        .expect("delete pre-existing");
+    svc1.delete("scheduled-task:bulk-0")
+        .await
+        .expect("delete bulk-0");
+    svc1.stop().await;
+
+    // Boot 2: neither deleted task resurrects (including `pre-existing`!), `bulk-499` imports,
+    // and scheduled-tasks.json cleanly retires.
+    let svc2 = env.start(Fake::default(), "UTC", false).await;
+    let loaded2 = tasks(&svc2).await;
+    assert_eq!(loaded2.len(), super::MAX_TASKS - 1);
+    assert!(
+        loaded2.iter().any(|t| t.id == "scheduled-task:bulk-499"),
+        "501st task must import once capacity opens after deletion"
+    );
+    assert!(
+        !loaded2
+            .iter()
+            .any(|t| t.id == "scheduled-task:pre-existing"),
+        "deleted already-present task must NOT resurrect during partial import retry"
+    );
+    assert!(
+        !loaded2.iter().any(|t| t.id == "scheduled-task:bulk-0"),
+        "deleted imported task must NOT resurrect"
+    );
+    assert!(
+        !legacy_path.exists(),
+        "scheduled-tasks.json must retire once all 501 tasks are accounted for"
+    );
+    svc2.stop().await;
+    app.shutdown().await;
+}
+
+#[tokio::test]
+async fn stop_waits_for_canceled_admission_to_release_replay_key_before_returning() {
+    let env = Env::new("stop-releases-replay-key", "2026-04-01T00:00:00.000Z");
+    let fake = Fake {
+        launch: Box::new(|_| Box::pin(async { Err("Server is shutting down.".into()) })),
+        outcome: Box::new(|_, _| Box::pin(std::future::pending())),
+        ..Fake::default()
+    };
+    let service = env.start(fake, "UTC", false).await;
+    let hook = service
+        .upsert(
+            conn_contract::from_json(json!({
+                "title": "Cancel Cleanup Hook",
+                "prompt": "Hook {{body.id}}",
+                "enabled": true,
+                "schedule": {
+                    "type": "webhook",
+                    "dedupe": { "replayKey": "{{body.id}}" }
+                },
+                "projectId": "p1",
+                "workspaceStrategy": { "type": "root" },
+                "modelSelection": { "instanceId": "claudeAgent", "model": "claude-haiku-5-5" },
+                "runtimeMode": "auto",
+                "interactionMode": "default",
+            }))
+            .expect("hook input"),
+        )
+        .await
+        .expect("upsert hook");
+    let token = hook
+        .webhook
+        .as_ref()
+        .expect("webhook endpoint")
+        .path
+        .rsplit('/')
+        .next()
+        .expect("token")
+        .to_owned();
+
+    // Pause admission AFTER claiming the replay key and logging "accepted", BEFORE spawn.
+    let (reached_tx, reached_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+    *service.inner.hooks.admission_pause.lock().unwrap() = Some(WriteGate {
+        reached: reached_tx,
+        release: release_rx,
+    });
+
+    let trigger_svc = service.clone();
+    let hook_id = hook.id.clone();
+    let trigger_tok = token.clone();
+    let admission_task = tokio::spawn(async move {
+        trigger_svc
+            .trigger_webhook(super::webhook::Delivery {
+                hook_id,
+                token: trigger_tok,
+                method: "POST".into(),
+                query: String::new(),
+                headers: vec![("content-type".into(), "application/json".into())],
+                body: br#"{"id":"ev-cancel-1"}"#.to_vec(),
+            })
+            .await
+    });
+
+    reached_rx.await.expect("admission reached pre-spawn gate");
+
+    let app = env.app().await;
+    let now = service.now();
+    let expected_replay_key = conn_support::hex::hex(&conn_support::hmac::sha256(b"ev-cancel-1"));
+    assert!(
+        super::webhook::store::has_replay_key(&app, &hook.id, &expected_replay_key, now)
+            .await
+            .expect("check replay key before stop"),
+        "replay key should be held while admission is paused"
+    );
+
+    // Begin stop() while admission owns the replay key: stop() must wait for the admission and
+    // its failed/canceled dispatch cleanup before returning.
+    let stop_svc = service.clone();
+    let stop_task = tokio::spawn(async move {
+        stop_svc.stop().await;
+    });
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    assert!(
+        !stop_task.is_finished(),
+        "stop() must NOT return while admission still owns replay key"
+    );
+
+    release_tx.send(()).expect("release admission");
+    let _ = admission_task.await.expect("admission join");
+    tokio::time::timeout(Duration::from_secs(2), stop_task)
+        .await
+        .expect("stop finishes cleanly")
+        .expect("stop join");
+
+    // Immediately after stop() returns (before app.shutdown()), the replay key MUST already be
+    // released and the delivery marked `dispatch_failed`.
+    assert!(
+        !super::webhook::store::has_replay_key(&app, &hook.id, &expected_replay_key, now)
+            .await
+            .expect("check replay key after stop"),
+        "canceled admission MUST finish releasing its replay key before stop() returns"
+    );
+    let deliveries = super::webhook::store::list(&app, &hook.id)
+        .await
+        .expect("list deliveries");
+    assert_eq!(deliveries.len(), 1);
+    assert_eq!(deliveries[0].outcome, "dispatch_failed");
+
+    app.shutdown().await;
+}

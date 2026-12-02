@@ -375,4 +375,30 @@ mod tests {
             "the CLI was already reaped when its group was signalled: {seen:?}"
         );
     }
+
+    #[tokio::test]
+    async fn scrubs_laravel_app_keys_after_restoring_supplied_environment() {
+        let mut env = path_env();
+        env.push(("CONN_LARAVEL_APP_KEY".into(), "base64:leaked-key".into()));
+        env.push((
+            "CONN_LARAVEL_APP_PREVIOUS_KEYS".into(),
+            "base64:leaked-prev".into(),
+        ));
+        env.push(("KEEP_PROBE_VAR".into(), "kept".into()));
+        let out = spawn_and_collect(
+            "sh",
+            &[
+                "-c",
+                "printf '%s|%s|%s' \"${CONN_LARAVEL_APP_KEY-unset}\" \"${CONN_LARAVEL_APP_PREVIOUS_KEYS-unset}\" \"${KEEP_PROBE_VAR-unset}\"",
+            ],
+            &env,
+            None,
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(out.code, 0);
+        assert_eq!(out.stdout, "unset|unset|kept");
+    }
 }

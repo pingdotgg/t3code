@@ -1261,13 +1261,16 @@ pub(crate) fn managed_mcp_config() -> bool {
 
 /// `supportsEnvChdir`: `/usr/bin/env -C / -- /bin/sh -c :` succeeds.
 fn env_supports_chdir() -> bool {
-    std::process::Command::new("/usr/bin/env")
+    let mut command = std::process::Command::new("/usr/bin/env");
+    command
         .args(["-C", "/", "--", "/bin/sh", "-c", ":"])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
+        .stderr(std::process::Stdio::null());
+    for key in conn_support::login_env::SCRUBBED_SERVER_ENV {
+        command.env_remove(key);
+    }
+    command.status().is_ok_and(|s| s.success())
 }
 
 #[cfg(test)]

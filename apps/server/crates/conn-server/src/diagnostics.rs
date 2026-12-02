@@ -57,7 +57,12 @@ fn memory() -> Option<(u64, u64)> {
 }
 
 fn run(program: &str, args: &[&str]) -> Option<String> {
-    let output = Command::new(program).args(args).output().ok()?;
+    let mut command = Command::new(program);
+    command.args(args);
+    for key in conn_support::login_env::SCRUBBED_SERVER_ENV {
+        command.env_remove(key);
+    }
+    let output = command.output().ok()?;
     output
         .status
         .success()

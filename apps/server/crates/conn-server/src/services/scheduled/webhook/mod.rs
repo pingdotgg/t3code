@@ -798,11 +798,19 @@ impl ScheduledTasks {
     }
 
     async fn release_replay(&self, delivery_id: &str) {
-        let _ = store::release_replay(&self.inner.app, delivery_id).await;
+        if let Err(error) = store::release_replay(&self.inner.app, delivery_id).await {
+            eprintln!(
+                "scheduled tasks: could not release webhook replay key for {delivery_id}: {error}"
+            );
+        }
     }
 
     async fn mark_delivery_failed(&self, delivery_id: &str, message: &str) {
-        let _ = store::mark_failed(&self.inner.app, delivery_id, message).await;
+        if let Err(error) = store::mark_failed(&self.inner.app, delivery_id, message).await {
+            eprintln!(
+                "scheduled tasks: could not mark webhook delivery {delivery_id} failed: {error}"
+            );
+        }
     }
 
     /// `triggerWebhook`: checks a request in T3's order and starts the run. A wrong token
@@ -1018,6 +1026,7 @@ impl ScheduledTasks {
         .await
         {
             self.release_replay(&delivery_id).await;
+            drop(admission);
             return Err(error);
         }
         #[cfg(test)]
@@ -1046,6 +1055,7 @@ impl ScheduledTasks {
             self.release_replay(&delivery_id).await;
             self.mark_delivery_failed(&delivery_id, "Server is shutting down.")
                 .await;
+            drop(admission);
             return Err(TaskError::new("Server is shutting down.", None));
         }
         while dispatches.try_join_next().is_some() {}

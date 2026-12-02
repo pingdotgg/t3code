@@ -65,8 +65,9 @@ pub fn drops(name: &OsStr) -> bool {
         && !KEPT.contains(&name)
 }
 
-/// Drops the inherited `GIT_*` variables that [`drops`] names. The server never changes its
-/// own environment, so the names are read once, not on every spawn.
+/// Drops the inherited `GIT_*` variables that [`drops`] names and embedded server encryption
+/// keys. The server never changes its own environment, so the `GIT_*` names are read once, not on
+/// every spawn.
 pub fn scrub_inherited_env(command: &mut Command) {
     static DROPPED: OnceLock<Vec<OsString>> = OnceLock::new();
     let dropped = DROPPED.get_or_init(|| {
@@ -78,9 +79,9 @@ pub fn scrub_inherited_env(command: &mut Command) {
     for name in dropped {
         command.env_remove(name);
     }
-    command
-        .env_remove("CONN_LARAVEL_APP_KEY")
-        .env_remove("CONN_LARAVEL_APP_PREVIOUS_KEYS");
+    for key in crate::login_env::SCRUBBED_SERVER_ENV {
+        command.env_remove(key);
+    }
 }
 
 /// Settings for every run: a bare repository opens only when named, the fsmonitor daemon
