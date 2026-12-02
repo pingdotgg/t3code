@@ -338,7 +338,7 @@ function NoteCaptureForm({
         if (result._tag === "Failure") throw squashAtomCommandFailure(result);
         return result.value;
       },
-      updateNote: async (key, nextBody) => {
+      updateNote: async (key, patch) => {
         const result = await updateNote({
           environmentId,
           input: {
@@ -347,7 +347,7 @@ function NoteCaptureForm({
             host: NOTES_TRACKER,
             scope: NOTES_TRACKER,
             key,
-            body: nextBody,
+            ...patch,
           },
         });
         if (result._tag === "Failure") throw squashAtomCommandFailure(result);
@@ -389,10 +389,7 @@ function NoteCaptureForm({
 
   return (
     <Dialog open onOpenChange={(open) => (open ? undefined : requestClose())}>
-      <DialogPopup
-        className="max-w-xl"
-        initialFocus={() => titleContainer.current?.querySelector("input") ?? true}
-      >
+      <DialogPopup initialFocus={() => titleContainer.current?.querySelector("input") ?? true}>
         <DialogTitle className="sr-only">
           <T>New note</T>
         </DialogTitle>
@@ -447,10 +444,10 @@ function NoteCaptureForm({
                 )}
               >
                 <div ref={titleContainer} className="pe-9">
-                  <NoteTitleField value={title} onChange={setTitle} autoFocus />
+                  <NoteTitleField value={title} onChange={setTitle} autoFocus flush />
                 </div>
-                <NoteBodyField value={body} onChange={setBody} onPasteFiles={addFiles} />
-                <div className="flex flex-col gap-2 px-3 empty:hidden">
+                <NoteBodyField value={body} onChange={setBody} onPasteFiles={addFiles} flush />
+                <div className="flex flex-col gap-2 empty:hidden">
                   <NoteImageStrip
                     items={files.map((file) => ({
                       id: file.id,
@@ -498,7 +495,7 @@ function NoteCaptureForm({
                 </div>
               </div>
             </DialogPanel>
-            <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 pt-1 pb-3 sm:px-6">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 px-6 pt-1 pb-6">
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                 <NoteRepositoryPicker
                   variant="chip"

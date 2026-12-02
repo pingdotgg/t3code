@@ -27,6 +27,7 @@ const calls = vi.hoisted(() => ({
   phase: "connected",
   hasThread: true,
   create: vi.fn(),
+  update: vi.fn(),
   list: vi.fn(),
   startUpload: vi.fn(),
   retryUpload: vi.fn(),
@@ -87,6 +88,7 @@ vi.mock(import("~/state/use-atom-command"), async (original) => {
   return {
     useAtomCommand: (command, options) => {
       if (Object.is(command, issueEnvironment.create)) return calls.create as never;
+      if (Object.is(command, issueEnvironment.update)) return calls.update as never;
       if (Object.is(command, issueEnvironment.listPage)) return calls.list as never;
       return useAtomCommand(command, options);
     },
@@ -133,6 +135,7 @@ function setup(phase = "connected") {
   calls.phase = phase;
   calls.hasThread = true;
   calls.create.mockReset().mockResolvedValue(created);
+  calls.update.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   calls.list.mockReset().mockResolvedValue(AsyncResult.success({ entries: [] }));
   calls.startUpload.mockReset();
   calls.retryUpload.mockReset();
@@ -666,6 +669,87 @@ describe("NoteCaptureDialog", () => {
       expect(dialog().query()).toBeNull();
     },
   );
+
+  it("saves the title, label and image changed after a failed try onto the note it created", async () => {
+    setup();
+    calls.create.mockResolvedValueOnce(AsyncResult.fail(new Error("Reply lost.")));
+    calls.startUpload.mockImplementation(acceptUpload);
+    await using _screen = await render(<NoteCaptureDialogHost />);
+    await act(openNoteCapture);
+    await draft();
+    await saveButton().click();
+    await expect
+      .element(dialog().getByRole("alert").getByText("Reply lost.", { exact: true }))
+      .toBeVisible();
+
+    calls.list.mockResolvedValueOnce(
+      AsyncResult.success({
+        entries: [
+          {
+            tracker: "notes",
+            key: "2026-12-01-example",
+            title: input.title,
+            repository: "acme/widgets",
+          },
+        ],
+      }),
+    );
+    await fill(titleField().element(), "Plan the release again");
+    await dialog().getByRole("button", { name: "Labels: No labels" }).click();
+    await page.getByRole("menuitemcheckbox", { name: "planning" }).click();
+    await userEvent.keyboard("{Escape}");
+    await addImage("paste");
+    await retryButton().click();
+
+    await expect.element(dialog()).not.toBeInTheDocument();
+    expect(calls.create).toHaveBeenCalledOnce();
+    expect(calls.update).toHaveBeenCalledExactlyOnceWith({
+      environmentId,
+      input: {
+        projectId,
+        tracker: "notes",
+        host: "notes",
+        scope: "notes",
+        key: "2026-12-01-example",
+        title: "Plan the release again",
+        labels: ["planning"],
+        addAttachmentIds: ["pending-image-1"],
+        addAttachmentNames: ["diagram.png"],
+      },
+    });
+  });
+
+  it("starts the title, body and footer at the same edge, with equal insets, in the primitive's width", async () => {
+    setup();
+    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(1280, 800);
+    await using _viewport = {
+      [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+    };
+    await using _screen = await render(<NoteCaptureDialogHost />);
+    await act(openNoteCapture);
+    await expect.element(titleField()).toBeVisible();
+
+    const contentLeft = (element: Element) =>
+      element.getBoundingClientRect().left + parseFloat(getComputedStyle(element).paddingLeft);
+    const popup = dialog().element().getBoundingClientRect();
+    const title = titleField().element();
+    const chip = dialog()
+      .getByRole("combobox", { name: /^Repository:/ })
+      .element();
+    const save = saveButton().element();
+
+    expect(contentLeft(bodyField().element())).toBeCloseTo(contentLeft(title), 0);
+    expect(chip.getBoundingClientRect().left).toBeCloseTo(contentLeft(title), 0);
+    const border = getComputedStyle(dialog().element());
+    expect(
+      title.getBoundingClientRect().top - popup.top - parseFloat(border.borderTopWidth),
+    ).toBeCloseTo(
+      popup.bottom - save.getBoundingClientRect().bottom - parseFloat(border.borderBottomWidth),
+      0,
+    );
+    expect(popup.width).toBe(512);
+  });
 
   it("can send the first create when the pre-save listing timed out", async () => {
     setup();

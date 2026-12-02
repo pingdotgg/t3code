@@ -16,6 +16,7 @@ import {
   runNoteSave,
   summarizeNoteUploads,
   type ListedNote,
+  type NoteUpdatePatch,
   type NoteUploadSummary,
 } from "./noteCapture.logic";
 
@@ -394,7 +395,7 @@ describe("runNoteSave", () => {
     const createNote = vi.fn(async () => ({ key: "duplicate" }));
     const outcome = await runNoteSave({
       create,
-      attempt: { knownKeys: new Set([existing.key]), sentBody: "" },
+      attempt: { knownKeys: new Set([existing.key]), sent: create },
       listNotes: async () => [mine, existing],
       updateNote: noUpdate,
       createNote,
@@ -407,7 +408,7 @@ describe("runNoteSave", () => {
     const createNote = vi.fn(async () => ({ key: "fresh" }));
     const outcome = await runNoteSave({
       create,
-      attempt: { knownKeys: new Set([existing.key, mine.key]), sentBody: "" },
+      attempt: { knownKeys: new Set([existing.key, mine.key]), sent: create },
       listNotes: async () => [mine, existing],
       updateNote: noUpdate,
       createNote,
@@ -425,7 +426,7 @@ describe("runNoteSave", () => {
       const createNote = vi.fn(async () => ({ key: "fresh" }));
       const outcome = await runNoteSave({
         create,
-        attempt: { knownKeys: new Set([existing.key]), sentBody: "" },
+        attempt: { knownKeys: new Set([existing.key]), sent: create },
         listNotes: async () => [lookalike, existing],
         updateNote: noUpdate,
         createNote,
@@ -448,7 +449,7 @@ describe("runNoteSave", () => {
     const createNote = vi.fn(async () => ({ key: "duplicate" }));
     const outcome = await runNoteSave({
       create: bare,
-      attempt: { knownKeys: new Set(), sentBody: "" },
+      attempt: { knownKeys: new Set(), sent: bare },
       listNotes: async () => [{ key: "n1", title: "Fix login" }],
       updateNote: noUpdate,
       createNote,
@@ -458,7 +459,7 @@ describe("runNoteSave", () => {
   });
 
   it("keeps the earlier baseline when the retry's listing fails", async () => {
-    const attempt = { knownKeys: new Set([existing.key]), sentBody: "" };
+    const attempt = { knownKeys: new Set([existing.key]), sent: create };
     const createNote = vi.fn(async () => ({ key: "x" }));
     const outcome = await runNoteSave({
       create,
@@ -688,29 +689,119 @@ describe("runNoteSave", () => {
     });
     expect(outcome.kind).toBe("failed");
     if (outcome.kind !== "failed") return;
-    expect(outcome.attempt?.sentBody).toBe("first draft");
+    expect(outcome.attempt?.sent).toEqual(withBody);
   });
 
   it("saves the edit onto the note an earlier try created when the body has changed since", async () => {
-    const updateNote = vi.fn(async (_key: string, _body: string) => {});
+    const updateNote = vi.fn(async (_key: string, _patch: NoteUpdatePatch) => {});
     const createNote = vi.fn(async () => ({ key: "duplicate" }));
     const outcome = await runNoteSave({
       create: { ...create, body: "second draft" },
-      attempt: { knownKeys: new Set([existing.key]), sentBody: "first draft" },
+      attempt: { knownKeys: new Set([existing.key]), sent: { ...create, body: "first draft" } },
       listNotes: async () => [mine, existing],
       createNote,
       updateNote,
     });
     expect(outcome).toEqual({ kind: "created", key: mine.key });
-    expect(updateNote).toHaveBeenCalledExactlyOnceWith(mine.key, "second draft");
+    expect(updateNote).toHaveBeenCalledExactlyOnceWith(mine.key, { body: "second draft" });
     expect(createNote).not.toHaveBeenCalled();
   });
 
+  describe("a retry after the draft changed", () => {
+    const first = buildNoteCreateInput({
+      projectId: web,
+      title: "Fix login",
+      body: "first draft",
+      repository: "acme/widgets",
+      labels: ["bug"],
+      attachmentIds: ["a1"],
+      attachmentNames: ["one.png"],
+    });
+    const retry = async (current: typeof first) => {
+      const updateNote = vi.fn(async (_key: string, _patch: NoteUpdatePatch) => {});
+      const createNote = vi.fn(async () => ({ key: "duplicate" }));
+      const outcome = await runNoteSave({
+        create: current,
+        attempt: { knownKeys: new Set([existing.key]), sent: first },
+        listNotes: async () => [mine, existing],
+        createNote,
+        updateNote,
+      });
+      expect(outcome).toEqual({ kind: "created", key: mine.key });
+      expect(createNote).not.toHaveBeenCalled();
+      return updateNote;
+    };
+
+    it("saves an edited title onto the note the first try created", async () => {
+      const updateNote = await retry({ ...first, title: "Fix login for good" });
+      expect(updateNote).toHaveBeenCalledExactlyOnceWith(mine.key, { title: "Fix login for good" });
+    });
+
+    it("saves a changed repository, and clears one that was removed", async () => {
+      const changed = await retry({ ...first, repository: "acme/other" });
+      expect(changed).toHaveBeenCalledExactlyOnceWith(mine.key, { repository: "acme/other" });
+      const { repository: _removed, ...bare } = first;
+      const cleared = await retry(bare);
+      expect(cleared).toHaveBeenCalledExactlyOnceWith(mine.key, { repository: null });
+    });
+
+    it("saves the whole label set when a label was added or removed", async () => {
+      const added = await retry({ ...first, labels: ["bug", "ux"] });
+      expect(added).toHaveBeenCalledExactlyOnceWith(mine.key, { labels: ["bug", "ux"] });
+      const removed = await retry({ ...first, labels: [] });
+      expect(removed).toHaveBeenCalledExactlyOnceWith(mine.key, { labels: [] });
+    });
+
+    it("adds only the images that were not part of the first try, with their names", async () => {
+      const updateNote = await retry({
+        ...first,
+        attachmentIds: ["a1", "a2", "a3"],
+        attachmentNames: ["one.png", "two.png", "three.png"],
+      });
+      expect(updateNote).toHaveBeenCalledExactlyOnceWith(mine.key, {
+        addAttachmentIds: ["a2", "a3"],
+        addAttachmentNames: ["two.png", "three.png"],
+      });
+    });
+
+    it("sends every change in one update, and none when nothing changed", async () => {
+      const updateNote = await retry({
+        ...first,
+        title: "Fix login",
+        body: "second draft",
+        labels: ["bug", "ux"],
+        attachmentIds: ["a1", "a2"],
+        attachmentNames: ["one.png", "two.png"],
+      });
+      expect(updateNote).toHaveBeenCalledExactlyOnceWith(mine.key, {
+        body: "second draft",
+        labels: ["bug", "ux"],
+        addAttachmentIds: ["a2"],
+        addAttachmentNames: ["two.png"],
+      });
+      expect(await retry(first)).not.toHaveBeenCalled();
+    });
+
+    it("still finds the note by the first try's title after the title was edited", async () => {
+      const updateNote = vi.fn(async (_key: string, _patch: NoteUpdatePatch) => {});
+      const createNote = vi.fn(async () => ({ key: "duplicate" }));
+      const outcome = await runNoteSave({
+        create: { ...first, title: "Renamed" },
+        attempt: { knownKeys: new Set([existing.key]), sent: first },
+        listNotes: async () => [{ ...mine, title: "Fix login" }, existing],
+        createNote,
+        updateNote,
+      });
+      expect(outcome).toEqual({ kind: "created", key: mine.key });
+      expect(createNote).not.toHaveBeenCalled();
+    });
+  });
+
   it("leaves the note alone when the body is the one the earlier try sent", async () => {
-    const updateNote = vi.fn(async (_key: string, _body: string) => {});
+    const updateNote = vi.fn(async (_key: string, _patch: NoteUpdatePatch) => {});
     const outcome = await runNoteSave({
       create: { ...create, body: "first draft" },
-      attempt: { knownKeys: new Set([existing.key]), sentBody: "first draft" },
+      attempt: { knownKeys: new Set([existing.key]), sent: { ...create, body: "first draft" } },
       listNotes: async () => [mine, existing],
       createNote: async () => ({ key: "duplicate" }),
       updateNote,
@@ -722,7 +813,10 @@ describe("runNoteSave", () => {
   it("keeps the draft open and still owes the edit when saving it fails", async () => {
     const error = new Error("offline");
     const createNote = vi.fn(async () => ({ key: "duplicate" }));
-    const attempt = { knownKeys: new Set([existing.key]), sentBody: "first draft" };
+    const attempt = {
+      knownKeys: new Set([existing.key]),
+      sent: { ...create, body: "first draft" },
+    };
     const outcome = await runNoteSave({
       create: { ...create, body: "second draft" },
       attempt,

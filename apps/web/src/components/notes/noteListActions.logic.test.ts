@@ -28,6 +28,10 @@ describe("note list write inputs", () => {
     });
   });
 
+  it("addresses the note with any previous state name when restoring it", () => {
+    expect(buildNoteStateCommand(reference, "In progress").input.state).toBe("In progress");
+  });
+
   it("creates a title-only note in the named group's first row's project and environment", () => {
     expect(
       buildAddToTodayCommand(

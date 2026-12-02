@@ -294,8 +294,10 @@ describe("NotesPage list", () => {
     await expect.element(widgets.getByText("Fix the flaky login test")).toBeVisible();
     expect(widgets.getByText("Rename the build job").query()).toBeNull();
     expect(today!.querySelector('[role="group"] h3')?.textContent).toMatch(/acme\/widgets\s*1$/);
-    expect(today!.textContent).toContain("Done · 1");
-    expect(yesterday!.textContent).not.toContain("Done");
+    expect(today!.querySelector("button[aria-expanded]")?.getAttribute("aria-label")).toBe(
+      "Done · 1",
+    );
+    expect(yesterday!.querySelector("button[aria-expanded]")).toBeNull();
   });
 
   it("orders a repository's notes oldest first and draws open apart from in progress", async () => {

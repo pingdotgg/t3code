@@ -130,6 +130,79 @@ describe("createNoteAutosave", () => {
     expect(save.mock.calls[0]![1].aborted).toBe(true);
   });
 
+  it("keeps the reason a save failed, and none once it succeeds", async () => {
+    const { autosave, save } = setup();
+    const error = new Error("disk full");
+    save.mockRejectedValueOnce(error);
+    autosave.edit({ body: "Kept" });
+    await vi.advanceTimersByTimeAsync(800);
+    expect(autosave.getSnapshot().failure).toEqual({ error });
+
+    autosave.flush();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(autosave.getSnapshot().failure).toBeNull();
+  });
+
+  it("reports a failed save to the leaving handler with the patch it held", async () => {
+    const save = vi.fn<(patch: NotePatch, signal: AbortSignal) => Promise<void>>();
+    const onLeaveFailure = vi.fn();
+    const autosave = createNoteAutosave({ initial: saved, save, onLeaveFailure });
+    const error = new Error("offline");
+    save.mockRejectedValueOnce(error);
+    autosave.edit({ body: "Edited", labels: ["docs"] });
+    autosave.leave();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(onLeaveFailure).toHaveBeenCalledExactlyOnceWith(
+      { body: "Edited", labels: ["docs"] },
+      error,
+    );
+  });
+
+  it("reports a deadline as an undefined error, and a save in flight once, with its queued edit", async () => {
+    const save = vi.fn<(patch: NotePatch, signal: AbortSignal) => Promise<void>>();
+    const onLeaveFailure = vi.fn();
+    const autosave = createNoteAutosave({
+      initial: saved,
+      save,
+      onLeaveFailure,
+      deadlineMs: 1_000,
+    });
+    save.mockReturnValue(new Promise(() => {}));
+    autosave.edit({ body: "First" }, { immediate: true });
+    autosave.edit({ title: "Second" });
+    autosave.leave();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(onLeaveFailure).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(onLeaveFailure).toHaveBeenCalledExactlyOnceWith(
+      { body: "First", title: "Second" },
+      undefined,
+    );
+  });
+
+  it("does not report a failure to the leaving handler while the pane stays", async () => {
+    const save = vi.fn<(patch: NotePatch, signal: AbortSignal) => Promise<void>>();
+    const onLeaveFailure = vi.fn();
+    const autosave = createNoteAutosave({ initial: saved, save, onLeaveFailure });
+    save.mockRejectedValueOnce(new Error("offline"));
+    autosave.edit({ body: "Edited" }, { immediate: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(autosave.getSnapshot().status).toBe("failed");
+    expect(onLeaveFailure).not.toHaveBeenCalled();
+  });
+
+  it("does not report a save that succeeds on the way out", async () => {
+    const save = vi.fn<(patch: NotePatch, signal: AbortSignal) => Promise<void>>();
+    const onLeaveFailure = vi.fn();
+    const autosave = createNoteAutosave({ initial: saved, save, onLeaveFailure });
+    save.mockResolvedValue(undefined);
+    autosave.edit({ body: "Edited" });
+    autosave.leave();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(save).toHaveBeenCalledOnce();
+    expect(onLeaveFailure).not.toHaveBeenCalled();
+  });
+
   it("sends an immediate edit at once", async () => {
     const { autosave, save } = setup();
     autosave.edit({ labels: ["release", "docs"] }, { immediate: true });

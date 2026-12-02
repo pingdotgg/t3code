@@ -4,6 +4,7 @@ import {
   type EnvironmentId,
   type IssueCreateInput,
   type IssueListInput,
+  type IssueUpdateInput,
   type ProjectId,
   type RepositoryIdentity,
 } from "@t3tools/contracts";
@@ -204,15 +205,49 @@ export interface ListedNote {
   readonly repository?: string | undefined;
 }
 
-/** The notes visible before a create was sent, and the body that create carried. */
+/** The notes visible before a create was sent, and the create itself. */
 export interface NoteSaveAttempt {
   readonly knownKeys: ReadonlySet<string>;
-  readonly sentBody: string;
-  readonly pendingCreate?: {
-    readonly result: Promise<{ readonly key: string }>;
-    readonly title: string;
-    readonly repository: string;
+  readonly sent: IssueCreateInput;
+  readonly pendingCreate?: { readonly result: Promise<{ readonly key: string }> };
+}
+
+export type NoteUpdatePatch = Partial<
+  Pick<
+    IssueUpdateInput,
+    "title" | "body" | "labels" | "repository" | "addAttachmentIds" | "addAttachmentNames"
+  >
+>;
+
+/** What the user changed after `sent` went out, as an update; null when nothing changed. */
+function noteChangesSince(
+  sent: IssueCreateInput,
+  current: IssueCreateInput,
+): NoteUpdatePatch | null {
+  const sentIds = new Set(sent.attachmentIds ?? []);
+  const currentIds = current.attachmentIds ?? [];
+  const currentNames = current.attachmentNames ?? [];
+  const newIndexes = currentIds.flatMap((id, index) => (sentIds.has(id) ? [] : [index]));
+  const sentRepository = sent.repository ?? "";
+  const currentRepository = current.repository ?? "";
+  const labelsChanged =
+    sent.labels.length !== current.labels.length ||
+    sent.labels.some((label, index) => label !== current.labels[index]);
+  const patch: NoteUpdatePatch = {
+    ...(current.title !== sent.title ? { title: current.title } : {}),
+    ...(current.body !== sent.body ? { body: current.body } : {}),
+    ...(labelsChanged ? { labels: current.labels } : {}),
+    ...(currentRepository !== sentRepository
+      ? { repository: currentRepository === "" ? null : currentRepository }
+      : {}),
+    ...(newIndexes.length > 0
+      ? {
+          addAttachmentIds: newIndexes.map((index) => currentIds[index]!),
+          addAttachmentNames: newIndexes.map((index) => currentNames[index]!),
+        }
+      : {}),
   };
+  return Object.keys(patch).length === 0 ? null : patch;
 }
 
 export type NoteSaveOutcome =
@@ -237,7 +272,7 @@ export async function runNoteSave(input: {
   readonly attempt: NoteSaveAttempt | null;
   readonly listNotes: () => Promise<ReadonlyArray<ListedNote>>;
   readonly createNote: (create: IssueCreateInput) => Promise<{ readonly key: string }>;
-  readonly updateNote: (key: string, body: string) => Promise<void>;
+  readonly updateNote: (key: string, patch: NoteUpdatePatch) => Promise<void>;
   readonly signal?: AbortSignal;
 }): Promise<NoteSaveOutcome> {
   let attempt = input.attempt;
@@ -247,8 +282,8 @@ export async function runNoteSave(input: {
     if (attempt !== null) {
       const known = attempt.knownKeys;
       const pending = attempt.pendingCreate;
-      const title = pending?.title ?? input.create.title;
-      const repository = pending?.repository ?? input.create.repository ?? "";
+      const title = attempt.sent.title;
+      const repository = attempt.sent.repository ?? "";
       const existing = listed.find(
         (note) =>
           !known.has(note.key) &&
@@ -265,32 +300,20 @@ export async function runNoteSave(input: {
         }
       }
       if (key !== undefined) {
-        const body = input.create.body ?? "";
-        if (body !== attempt.sentBody) {
-          await raceSignal(input.updateNote(key, body), input.signal);
-        }
+        const patch = noteChangesSince(attempt.sent, input.create);
+        if (patch !== null) await raceSignal(input.updateNote(key, patch), input.signal);
         return { kind: "created", key };
       }
     }
     input.signal?.throwIfAborted();
-    attempt = {
-      knownKeys: new Set(listed.map((note) => note.key)),
-      sentBody: input.create.body ?? "",
-    };
+    attempt = { knownKeys: new Set(listed.map((note) => note.key)), sent: input.create };
     const result = input.createNote(input.create);
     try {
       const created = await raceSignal(result, input.signal);
       return { kind: "created", key: created.key };
     } catch (error) {
       if (input.signal?.aborted) {
-        attempt = {
-          ...attempt,
-          pendingCreate: {
-            result,
-            title: input.create.title,
-            repository: input.create.repository ?? "",
-          },
-        };
+        attempt = { ...attempt, pendingCreate: { result } };
       }
       throw error;
     }

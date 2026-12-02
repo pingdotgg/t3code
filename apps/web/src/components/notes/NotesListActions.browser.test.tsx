@@ -155,7 +155,10 @@ function setup(canWrite = true) {
         />
       </RegistryContext>
     ),
-    [Symbol.dispose]: () => registry.dispose(),
+    [Symbol.dispose]: () => {
+      toastManager.close();
+      registry.dispose();
+    },
   };
 }
 
@@ -169,6 +172,23 @@ const count = (screen: Screen, value: number, name = "Today") =>
   day(screen, name).getByRole("button", { name: `Done · ${value}`, exact: true });
 const inline = (screen: Screen, name?: string) =>
   repository(screen, name).getByRole("textbox", { name: "Add to today…", exact: true });
+
+const inProgress = { category: "open", name: "In progress" } satisfies IssueState;
+const markedDone = (add: MockInstance<typeof toastManager.add>) =>
+  add.mock.calls.map(([toast]) => toast).filter((toast) => toast.type === "success");
+const pressUndo = (toast: ReturnType<typeof markedDone>[number]) => {
+  const action = toast.actionProps;
+  if (action?.children !== "Undo" || !action.onClick) throw new Error("Missing Undo action");
+  return () => act(() => action.onClick?.({} as Parameters<NonNullable<typeof action.onClick>>[0]));
+};
+const stateCalls = () => calls.setState.mock.calls.map(([input]) => input);
+const primary = (screen: Screen, title: string) =>
+  screen.getByRole("button", { name: title, exact: true });
+const rowOf = (screen: Screen, title: string) =>
+  screen
+    .getByRole("listitem")
+    .filter({ has: page.getByRole("button", { name: title, exact: true }) });
+const focused = () => document.activeElement;
 
 function submit(input: HTMLInputElement, key = "Enter", isComposing = false) {
   return act(() => {
@@ -358,13 +378,201 @@ describe("Notes list state actions", () => {
       else expect(reopen(screen).element()).toBeEnabled();
       await retry();
       await act(() => late.resolve(refused));
-      expect(add).toHaveBeenCalledOnce();
+      expect(add.mock.calls.filter(([toast]) => toast.type === "error")).toHaveLength(1);
       expect(calls.refresh.mock.calls).toEqual([["local"]]);
       expect(calls.setState).toHaveBeenCalledTimes(2);
       if (marking) expect(count(screen, 1).element()).toBeInTheDocument();
       else expect(mark(screen).element()).toBeEnabled();
     },
   );
+});
+
+describe("Marking notes done", () => {
+  it("tells how many notes were marked and undoes it once, back to the previous state", async () => {
+    using notes = setup();
+    using add = vi.spyOn(toastManager, "add").mockReturnValue("marked");
+    using close = vi.spyOn(toastManager, "close");
+    const doing = { ...calibrate, state: inProgress };
+    await using screen = await render(notes.ui([bench, doing]));
+
+    await clickWithFakeTimers(mark(screen));
+    expect(markedDone(add)).toEqual([
+      {
+        type: "success",
+        title: "Marked 1 note done",
+        data: { actionVariant: "outline" },
+        actionProps: { children: "Undo", onClick: expect.any(Function) },
+      },
+    ]);
+    expect(calls.setState).toHaveBeenCalledOnce();
+
+    const undo = pressUndo(markedDone(add)[0]!);
+    await undo();
+    await undo();
+    expect(close).toHaveBeenCalledExactlyOnceWith("marked");
+    expect(calls.setState).toHaveBeenCalledTimes(2);
+    expect(stateCalls()[1]).toEqual({
+      environmentId: "local",
+      input: expect.objectContaining({ key: "shared-key", state: "In progress" }),
+    });
+    expect(calls.refresh.mock.calls).toEqual([["local"], ["local"]]);
+    await expect.element(repository(screen).getByText(doing.title)).toBeVisible();
+    expect(count(screen, 1).query()).toBeNull();
+  });
+
+  it("shows no success toast when the write is refused", async () => {
+    using notes = setup();
+    using add = vi.spyOn(toastManager, "add").mockReturnValue("refused");
+    calls.setState.mockResolvedValueOnce(refused);
+    await using screen = await render(notes.ui([calibrate]));
+
+    await clickWithFakeTimers(mark(screen));
+    expect(markedDone(add)).toEqual([]);
+    expect(add).toHaveBeenCalledOnce();
+  });
+
+  it("offers Undo in the real toast and puts the note back", async () => {
+    using notes = setup();
+    await using screen = await render(
+      <ToastProvider>{notes.ui([bench, calibrate])}</ToastProvider>,
+    );
+
+    await mark(screen).click();
+    await expect.element(page.getByText("Marked 1 note done", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    expect(stateCalls()[1]).toEqual({
+      environmentId: "local",
+      input: expect.objectContaining({ key: "shared-key", state: "Open" }),
+    });
+    await expect.element(repository(screen).getByText(calibrate.title)).toBeVisible();
+    expect(count(screen, 1).query()).toBeNull();
+  });
+
+  it("reports a refused Undo with Retry for the same note", async () => {
+    using notes = setup();
+    using add = vi.spyOn(toastManager, "add").mockReturnValue("undo-refused");
+    await using screen = await render(notes.ui([calibrate]));
+    await clickWithFakeTimers(mark(screen));
+    calls.setState.mockResolvedValueOnce(refused);
+
+    await pressUndo(markedDone(add)[0]!)();
+    expect(add.mock.calls[1]?.[0]).toMatchObject({
+      type: "error",
+      title: "The state could not be changed",
+      description: "disk full",
+    });
+    const retry = add.mock.calls[1]?.[0].actionProps;
+    if (retry?.children !== "Retry" || !retry.onClick) throw new Error("Missing Retry action");
+    await act(() => retry.onClick?.({} as Parameters<NonNullable<typeof retry.onClick>>[0]));
+    expect(stateCalls().map((call) => (call as { input: { state: string } }).input.state)).toEqual([
+      "Done",
+      "Open",
+      "Open",
+    ]);
+  });
+
+  it("gives Undo the same 30 second deadline as the write", async () => {
+    using notes = setup();
+    using add = vi.spyOn(toastManager, "add").mockReturnValue("undo-deadline");
+    await using screen = await render(notes.ui([calibrate]));
+    await clickWithFakeTimers(mark(screen));
+    calls.setState.mockReturnValueOnce(new Promise(() => {}));
+    using _timers = fakeTimers();
+
+    await pressUndo(markedDone(add)[0]!)();
+    await act(() => vi.advanceTimersByTimeAsync(29_999));
+    expect(add).toHaveBeenCalledOnce();
+    expect(calls.setState.mock.calls[1]?.[1]?.signal.aborted).toBe(false);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(add.mock.calls[1]?.[0]).toMatchObject({
+      type: "error",
+      title: "The state could not be changed",
+      description: "The server did not answer.",
+    });
+    expect(calls.setState.mock.calls[1]?.[1]?.signal.aborted).toBe(true);
+  });
+});
+
+describe("Notes list keyboard focus", () => {
+  const first = note("first", "First note");
+  const second = note("second", "Second note");
+  const third = note("third", "Third note");
+
+  it("moves from a marked row to the next one, the previous one when it was last, then the Done toggle", async () => {
+    using notes = setup();
+    await using screen = await render(notes.ui([first, second, third]));
+
+    await mark(screen, second.title).click();
+    expect(focused()).toBe(primary(screen, third.title).element());
+    await mark(screen, third.title).click();
+    expect(focused()).toBe(primary(screen, first.title).element());
+    await mark(screen, first.title).click();
+    expect(focused()).toBe(count(screen, 3).element());
+  });
+
+  it("moves from a reopened row to the next done row, then to the reopened note itself", async () => {
+    using notes = setup();
+    const done1 = { ...first, state: done };
+    const done2 = { ...second, state: done };
+    await using screen = await render(notes.ui([done1, done2]));
+    await count(screen, 2).click();
+
+    await rowOf(screen, done1.title).getByRole("button", { name: "Reopen", exact: true }).click();
+    expect(focused()).toBe(primary(screen, done2.title).element());
+    await rowOf(screen, done2.title).getByRole("button", { name: "Reopen", exact: true }).click();
+    expect(focused()).toBe(primary(screen, done2.title).element());
+    expect(count(screen, 1).query()).toBeNull();
+  });
+});
+
+describe("Notes list row affordances", () => {
+  it("names the circle with a tooltip and swaps its glyph for the done one on hover and focus", async () => {
+    using notes = setup();
+    await using screen = await render(notes.ui([bench, calibrate]));
+    const circle = mark(screen).element() as HTMLElement;
+    const glyph = circle.querySelector('[role="img"]') as SVGElement;
+    const check = circle.querySelector("svg.lucide-circle-check") as SVGElement;
+    expect(getComputedStyle(glyph).display).not.toBe("none");
+    expect(getComputedStyle(check).display).toBe("none");
+
+    await userEvent.hover(mark(screen));
+    await expect.element(page.getByText("Mark done", { exact: true })).toBeVisible();
+    expect(getComputedStyle(glyph).display).toBe("none");
+    expect(getComputedStyle(check).display).not.toBe("none");
+
+    await userEvent.hover(screen.getByRole("searchbox", { name: "Search notes", exact: true }));
+    expect(getComputedStyle(check).display).toBe("none");
+    circle.focus();
+    expect(getComputedStyle(check).display).not.toBe("none");
+    expect(getComputedStyle(glyph).display).toBe("none");
+  });
+
+  it("keeps the circle plain while the note cannot be changed", async () => {
+    using notes = setup(false);
+    await using screen = await render(notes.ui([bench]));
+    const circle = mark(screen, bench.title).element();
+    expect(circle.querySelector("svg.lucide-circle-check")).toBeNull();
+    expect(getComputedStyle(circle.querySelector('[role="img"]')!).display).not.toBe("none");
+  });
+
+  it("renders the Done toggle as a full-width 12px row with the count and chevron on the right", async () => {
+    using notes = setup();
+    await using screen = await render(notes.ui([bench, mailing]));
+    const toggle = count(screen, 1).element() as HTMLElement;
+    const row = toggle.parentElement!;
+    const label = [...toggle.querySelectorAll("span")].find((span) => span.textContent === "Done")!;
+    const total = [...toggle.querySelectorAll("span")].find((span) => span.textContent === "1")!;
+    const chevron = toggle.querySelector("svg")!.getBoundingClientRect();
+
+    const padding = parseFloat(getComputedStyle(row).paddingInline);
+    expect(toggle.getBoundingClientRect().width).toBe(
+      row.getBoundingClientRect().width - 2 * padding,
+    );
+    expect(getComputedStyle(toggle).fontSize).toBe("12px");
+    expect(label.getBoundingClientRect().right).toBeLessThan(total.getBoundingClientRect().left);
+    expect(total.getBoundingClientRect().right).toBeLessThanOrEqual(chevron.left);
+    expect(toggle.getBoundingClientRect().right - chevron.right).toBeLessThan(16);
+  });
 });
 
 describe("Add to today", () => {

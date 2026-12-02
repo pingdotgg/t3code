@@ -4,7 +4,7 @@ import {
   ArrowRightIcon,
   ChartNoAxesColumnIcon,
   LayoutDashboardIcon,
-  NotebookPenIcon,
+  NotebookTextIcon,
   SettingsIcon,
   SlackIcon,
 } from "lucide-react";
@@ -424,7 +424,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
                 onClick={handleIssuesClick}
               />
               <SidebarUtilityItem
-                icon={<NotebookPenIcon />}
+                icon={<NotebookTextIcon />}
                 label={gt("Notes", { $context: "sidebar link to the notes page" })}
                 onClick={handleNotesClick}
               />

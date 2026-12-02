@@ -434,6 +434,14 @@ describe("sidebar Notes entry", () => {
     expect(names.indexOf("Issues")).toBeGreaterThanOrEqual(0);
   });
 
+  it("uses the notebook glyph without a pen, which is reserved for writing a new note", async () => {
+    await using screen = await showFooter(true);
+
+    const entry = screen.getByRole("button", { name: "Notes", exact: true }).element();
+    expect(entry.querySelector("svg.lucide-notebook-text")).not.toBeNull();
+    expect(entry.querySelector("svg.lucide-notebook-pen")).toBeNull();
+  });
+
   it("is not shown while no environment supports issues", async () => {
     await using screen = await showFooter(false);
 

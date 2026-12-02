@@ -337,6 +337,131 @@ describe("NoteEditorPane autosave", () => {
     expect(updateInputs()).toEqual([{ ...reference, body: "Saved on the way out" }]);
     await screen[Symbol.asyncDispose]();
   });
+
+  describe("an edit sent on the way out that fails", () => {
+    async function leaveWith(failure: () => Promise<unknown>) {
+      using add = vi.spyOn(toastManager, "add").mockReturnValue("toast");
+      using pane = setup(AsyncResult.success(detail()));
+      using _timers = fakeTimers();
+      const screen = await pane.render();
+      calls.update.mockImplementationOnce(failure);
+
+      await typeInto(bodyField().element(), "Edited offline");
+      await screen.unmount();
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      await screen[Symbol.asyncDispose]();
+      return add.mock.calls.map(([toast]) => toast);
+    }
+
+    it("offers a toast with Retry that sends the held edit again", async () => {
+      using add = vi.spyOn(toastManager, "add").mockReturnValue("toast");
+      using pane = setup(AsyncResult.success(detail()));
+      using _timers = fakeTimers();
+      const screen = await pane.render();
+      calls.update.mockResolvedValueOnce(refused);
+
+      await typeInto(bodyField().element(), "Edited offline");
+      await screen.unmount();
+      await act(() => vi.advanceTimersByTimeAsync(0));
+
+      expect(add).toHaveBeenCalledOnce();
+      const toast = add.mock.calls[0]![0];
+      expect(toast).toMatchObject({
+        type: "error",
+        title: "A change to a note was not saved",
+        description: "disk full",
+        actionProps: { children: "Retry" },
+      });
+      expect(calls.update).toHaveBeenCalledOnce();
+
+      await act(async () => toast.actionProps!.onClick!({} as never));
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      expect(updateInputs()).toEqual([
+        { ...reference, body: "Edited offline" },
+        { ...reference, body: "Edited offline" },
+      ]);
+      expect(calls.refreshLists).toHaveBeenCalledWith(environmentId);
+      expect(add).toHaveBeenCalledOnce();
+      await screen[Symbol.asyncDispose]();
+    });
+
+    it("offers Retry again when the retry fails too", async () => {
+      using add = vi.spyOn(toastManager, "add").mockReturnValue("toast");
+      using pane = setup(AsyncResult.success(detail()));
+      using _timers = fakeTimers();
+      const screen = await pane.render();
+      calls.update.mockResolvedValueOnce(refused).mockResolvedValueOnce(refused);
+
+      await typeInto(titleField().element(), "Renamed offline");
+      await screen.unmount();
+      await act(() => vi.advanceTimersByTimeAsync(0));
+      await act(async () => add.mock.calls[0]![0].actionProps!.onClick!({} as never));
+      await act(() => vi.advanceTimersByTimeAsync(0));
+
+      expect(add).toHaveBeenCalledTimes(2);
+      expect(updateInputs()).toEqual([
+        { ...reference, title: "Renamed offline" },
+        { ...reference, title: "Renamed offline" },
+      ]);
+      await screen[Symbol.asyncDispose]();
+    });
+
+    it("says the server did not answer when the save outlives the deadline", async () => {
+      const toasts = await leaveWith(() => new Promise(() => {}));
+      expect(toasts).toHaveLength(1);
+      expect(toasts[0]).toMatchObject({
+        type: "error",
+        description: "The server did not answer.",
+        actionProps: { children: "Retry" },
+      });
+    });
+
+    it("stays quiet when the save on the way out succeeds", async () => {
+      const toasts = await leaveWith(async () => ok);
+      expect(toasts).toEqual([]);
+    });
+  });
+
+  it("reads Not saved with an alert icon and the reason in a tooltip", async () => {
+    using pane = setup(AsyncResult.success(detail()));
+    using _timers = fakeTimers();
+    await using _screen = await pane.render();
+    calls.update.mockResolvedValueOnce(
+      AsyncResult.fail(new Error("Couldn't write to the notes folder")),
+    );
+
+    await typeInto(bodyField().element(), "Kept");
+    await act(() => vi.advanceTimersByTimeAsync(800));
+
+    const status = saveStatus().element();
+    expect(status.textContent).toBe("Not saved");
+    const icon = status.querySelector("svg")!;
+    expect(icon).toHaveAttribute("aria-hidden", "true");
+    expect(getComputedStyle(icon).width).toBe("12px");
+    expect(status.firstElementChild).toBe(icon);
+    await act(() => saveStatus().hover());
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    await expect
+      .element(page.getByText("Couldn't write to the notes folder", { exact: true }))
+      .toBeVisible();
+    expect(page.getByRole("button", { name: "Retry", exact: true }).query()).not.toBeNull();
+  });
+
+  it("falls back to a general reason when the failure names none", async () => {
+    using pane = setup(AsyncResult.success(detail()));
+    using _timers = fakeTimers();
+    await using _screen = await pane.render();
+    calls.update.mockResolvedValueOnce(AsyncResult.fail(new Error("")));
+
+    await typeInto(bodyField().element(), "Kept");
+    await act(() => vi.advanceTimersByTimeAsync(800));
+    await act(() => saveStatus().hover());
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+
+    await expect
+      .element(page.getByText("The last change was not saved", { exact: true }))
+      .toBeVisible();
+  });
 });
 
 describe("NoteEditorPane metadata", () => {

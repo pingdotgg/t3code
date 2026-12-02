@@ -42,6 +42,8 @@ type NoteAutosaveStatus = "saved" | "saving" | "failed";
 interface NoteAutosaveSnapshot {
   readonly draft: NoteFields;
   readonly status: NoteAutosaveStatus;
+  /** Why the last save failed; its `error` is undefined when it outlived the deadline. */
+  readonly failure: { readonly error: unknown } | null;
   readonly titleInvalid: boolean;
 }
 
@@ -50,8 +52,10 @@ interface NoteAutosave {
   readonly getSnapshot: () => NoteAutosaveSnapshot;
   /** Title and body wait for a pause in typing; `immediate` sends at once. */
   readonly edit: (fields: Partial<NoteFields>, options?: { readonly immediate?: boolean }) => void;
-  /** Sends whatever is waiting now: a blur, a retry, or leaving the note. */
+  /** Sends whatever is waiting now: a blur or a retry. */
   readonly flush: () => void;
+  /** Like `flush` for a pane going away: a failure from here on is reported, since nothing else shows it. */
+  readonly leave: () => void;
   /** Takes a newer read of the note, but only while nothing is unsaved. */
   readonly adopt: (server: NoteFields) => void;
 }
@@ -63,6 +67,8 @@ interface NoteAutosave {
 export function createNoteAutosave(options: {
   readonly initial: NoteFields;
   readonly save: (patch: NotePatch, signal: AbortSignal) => Promise<void>;
+  /** `error` is undefined when the save outlived the deadline. */
+  readonly onLeaveFailure?: (patch: NotePatch, error: unknown) => void;
   readonly delayMs?: number;
   readonly deadlineMs?: number;
 }): NoteAutosave {
@@ -77,11 +83,14 @@ export function createNoteAutosave(options: {
   let inFlight = false;
   let queued = false;
   let failed = false;
+  let failedWith: unknown;
+  let leaving = false;
   const listeners = new Set<() => void>();
 
   const computeSnapshot = (): NoteAutosaveSnapshot => ({
     draft,
     status: inFlight || timer !== null ? "saving" : failed ? "failed" : "saved",
+    failure: failed ? { error: failedWith } : null,
     titleInvalid: draft.title.trim().length === 0,
   });
   let snapshot = computeSnapshot();
@@ -105,11 +114,17 @@ export function createNoteAutosave(options: {
     if (settled.status === "timed-out") controller.abort();
     inFlight = false;
     if (settled.status === "ok") saved = { ...saved, ...patch };
-    else failed = true;
+    else {
+      failed = true;
+      failedWith = settled.status === "failed" ? settled.error : undefined;
+    }
     if (queued) {
       queued = false;
       void run();
       return;
+    }
+    if (settled.status !== "ok" && leaving) {
+      options.onLeaveFailure?.(patch, failedWith);
     }
     emit();
   };
@@ -134,6 +149,7 @@ export function createNoteAutosave(options: {
     },
     getSnapshot: () => snapshot,
     edit: (fields, editOptions) => {
+      leaving = false;
       draft = { ...draft, ...fields };
       if (editOptions?.immediate) {
         flush();
@@ -144,6 +160,10 @@ export function createNoteAutosave(options: {
       emit();
     },
     flush,
+    leave: () => {
+      leaving = true;
+      flush();
+    },
     adopt: (server) => {
       const next = { ...server, repository: normalizedRepository(server.repository) };
       if (inFlight || timer !== null || failed || notePatch(saved, draft) !== null) return;

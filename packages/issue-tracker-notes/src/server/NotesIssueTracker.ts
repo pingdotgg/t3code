@@ -774,7 +774,7 @@ export const make = Effect.fn("NotesIssueTracker.make")(function* (
     attachmentPath: Effect.fn("NotesIssueTracker.attachmentPath")(function* ({ key, name }) {
       const operation = "attachmentPath";
       yield* requireKey(operation, key);
-      if (name.includes("..") || cleanAttachmentName(name) !== name || isStrayFileName(name)) {
+      if (cleanAttachmentName(name) !== name || isStrayFileName(name)) {
         return yield* fail(
           operation,
           "failed",

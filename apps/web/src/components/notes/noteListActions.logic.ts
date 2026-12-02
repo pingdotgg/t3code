@@ -14,7 +14,7 @@ export type NoteListActionState = typeof NOTE_DONE_STATE | typeof NOTE_OPEN_STAT
 
 export function buildNoteStateCommand(
   note: NoteCaptureTarget & Omit<IssueSetStateInput, "state">,
-  state: NoteListActionState,
+  state: IssueSetStateInput["state"],
 ): { environmentId: NoteCaptureTarget["environmentId"]; input: IssueSetStateInput } {
   const { environmentId, projectId, tracker, host, scope, key } = note;
   return { environmentId, input: { projectId, tracker, host, scope, key, state } };

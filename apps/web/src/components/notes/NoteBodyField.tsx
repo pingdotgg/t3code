@@ -12,6 +12,7 @@ export function NoteBodyField(props: {
   readonly onChange: (value: string) => void;
   readonly onPasteFiles: (files: ReadonlyArray<File>) => void;
   readonly onSubmit?: () => void;
+  readonly flush?: boolean;
 }) {
   const gt = useGT();
   const [dragActive, setDragActive] = useState(false);
@@ -47,7 +48,8 @@ export function NoteBodyField(props: {
       onDragLeave={drop.onDragLeave}
       onDrop={drop.onDrop}
       className={cn(
-        "field-sizing-content min-h-32 w-full resize-none rounded-md bg-transparent px-3 py-1.5 text-sm leading-relaxed text-foreground outline-none wrap-anywhere placeholder:text-placeholder",
+        "field-sizing-content min-h-32 w-full resize-none rounded-md bg-transparent py-1.5 text-sm leading-relaxed text-foreground outline-none wrap-anywhere placeholder:text-placeholder",
+        props.flush ? "px-0" : "px-3",
         dragActive && "ring-2 ring-ring ring-inset",
       )}
     />

@@ -1060,12 +1060,18 @@ describe("NotesIssueTracker", () => {
       expect(yield* api.attachmentPath({ ...target, key, name })).toBe(NodePath.join(folder, name));
 
       NodeFS.mkdirSync(NodePath.join(folder, "directory.png"));
-      NodeFS.writeFileSync(NodePath.join(folder, "diagram..png"), "image bytes");
+      NodeFS.writeFileSync(NodePath.join(folder, "scan..v2.png"), "image bytes");
       NodeFS.writeFileSync(NodePath.join(folder, ".DS_Store"), "system metadata");
       NodeFS.writeFileSync(NodePath.join(notes, "attachments", name), "another file");
+      expect(yield* api.attachmentPath({ ...target, key, name: "scan..v2.png" })).toBe(
+        NodePath.join(folder, "scan..v2.png"),
+      );
       for (const rejected of [
-        "diagram..png",
         `../${name}`,
+        "..",
+        ".",
+        "a/b",
+        "a\\b",
         "directory.png",
         ".DS_Store",
         "missing.png",

@@ -19,7 +19,7 @@ import {
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { FileQuestionIcon } from "lucide-react";
+import { CircleAlertIcon, FileQuestionIcon } from "lucide-react";
 import { useContext, useEffect, useState, useSyncExternalStore } from "react";
 
 import {
@@ -55,6 +55,7 @@ import {
 } from "~/components/ui/select";
 import { Skeleton } from "~/components/ui/skeleton";
 import { toastManager } from "~/components/ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { addComposerDraftNoteContexts, type ComposerFileAttachment } from "~/composerDraftStore";
 import { useHandleNewThread } from "~/hooks/useHandleNewThread";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -77,7 +78,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 
-import { createNoteAutosave, type NoteFields } from "./noteAutosave.logic";
+import { createNoteAutosave, type NoteFields, type NotePatch } from "./noteAutosave.logic";
 import { useNoteAttachmentUrls } from "./noteAttachmentAsset";
 import { NoteBodyField } from "./NoteBodyField";
 import { NoteImageStrip, type NoteImageItem } from "./NoteImageStrip";
@@ -269,9 +270,33 @@ function NoteEditor({
     return read._tag === "Success" ? read.timestamp : detailUpdatedAt;
   };
 
+  const reportLeftEdit = (patch: NotePatch, failure: string) =>
+    toastManager.add({
+      type: "error",
+      title: m(msg("A change to a note was not saved")),
+      description: failure,
+      actionProps: {
+        children: m(msg("Retry")),
+        onClick: () =>
+          void settleCommand((signal) =>
+            update({ environmentId, input: { ...reference, ...patch } }, { signal }),
+          ).then((retryFailure) => {
+            if (retryFailure === null) refreshIssueLists(environmentId);
+            else reportLeftEdit(patch, retryFailure);
+          }),
+      },
+    });
+
   const [autosave] = useState(() =>
     createNoteAutosave({
       initial: noteFields(detail),
+      onLeaveFailure: (patch, error) =>
+        reportLeftEdit(
+          patch,
+          error === undefined
+            ? m(msg("The server did not answer."))
+            : readableFailure(error, m(msg("The tracker refused it."))),
+        ),
       save: async (patch, signal) => {
         const result = await update(
           { environmentId, input: { ...reference, ...patch } },
@@ -286,7 +311,7 @@ function NoteEditor({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the autosave store lives outside React; it takes a newer read of the note only while nothing is unsaved
   useEffect(() => autosave.adopt(noteFields(detail)), [autosave, detail]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- leaving the note (another selection, another page) must not drop an edit still waiting on its timer
-  useEffect(() => () => autosave.flush(), [autosave]);
+  useEffect(() => () => autosave.leave(), [autosave]);
 
   const [stateChange, setStateChange] = useState<Settling | null>(null);
   const [uploads, setUploads] = useState<ReadonlyArray<LocalUpload>>([]);
@@ -663,12 +688,31 @@ function NoteEditor({
                     <span aria-hidden>·</span>
                   </>
                 )}
-                <span
-                  role="status"
-                  className={cn(snapshot.status === "failed" && "text-destructive-foreground")}
-                >
-                  {statusLabel}
-                </span>
+                {snapshot.failure === null ? (
+                  <span role="status">{statusLabel}</span>
+                ) : (
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <span
+                          role="status"
+                          className="inline-flex items-center gap-1 text-destructive-foreground"
+                        />
+                      }
+                    >
+                      <CircleAlertIcon aria-hidden className="size-3" />
+                      {statusLabel}
+                    </TooltipTrigger>
+                    <TooltipPopup side="bottom">
+                      {snapshot.failure.error === undefined
+                        ? gt("The server did not answer.")
+                        : readableFailure(
+                            snapshot.failure.error,
+                            gt("The last change was not saved"),
+                          )}
+                    </TooltipPopup>
+                  </Tooltip>
+                )}
                 {snapshot.status === "failed" ? (
                   <Button size="xs" variant="outline" onClick={autosave.flush}>
                     <T>Retry</T>
