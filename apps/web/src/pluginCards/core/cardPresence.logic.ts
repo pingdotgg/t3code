@@ -52,6 +52,8 @@ export function cardPresence(card: PluginCard, cards: ReadonlyArray<PluginCard>)
       return hasPlanFooter(card) ? "needs-you" : "background";
     case "gitty.conflict":
       return card.data.resolutions.length > 0 ? "needs-you" : "background";
+    case "jarvis.proposal":
+      return "needs-you";
     case "dispatch.runProgress":
       return card.data.outcome !== "running" &&
         card.data.outcome !== "passed" &&
@@ -227,5 +229,7 @@ export function cardSummary(
     }
     case "gitty.conflict":
       return { label: `${resolve(msg("Merge conflict"))} · ${card.data.file}`, outcome: null };
+    case "jarvis.proposal":
+      return { label: card.data.card.title, outcome: null };
   }
 }
