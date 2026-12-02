@@ -87,11 +87,7 @@ export function SidebarThreadHeader({
           <Menu>
             <MenuTrigger
               render={
-                <Button
-                  size="icon-micro"
-                  variant="ghost-muted"
-                  aria-label={gt`Recent searches`}
-                />
+                <Button size="icon-micro" variant="ghost-muted" aria-label={gt`Recent searches`} />
               }
             >
               <HistoryIcon className="size-3" />
