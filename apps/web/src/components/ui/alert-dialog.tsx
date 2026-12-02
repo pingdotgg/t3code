@@ -1,3 +1,4 @@
+import { useSideChatShortcutOwner } from "~/shortcuts/sideChatScope";
 import { AlertDialog as AlertDialogPrimitive } from "@base-ui/react/alert-dialog";
 import { useRender } from "@base-ui/react/use-render";
 
@@ -57,6 +58,7 @@ function AlertDialogPopup({
   bottomStickOnMobile?: boolean;
   portalContainer?: AlertDialogPrimitive.Portal.Props["container"];
 }) {
+  const shortcutOwner = useSideChatShortcutOwner();
   const { popupRef, initialFocus } = useDialogActionInitialFocus();
   const popup = useRender({
     ref: popupRef,
@@ -69,6 +71,7 @@ function AlertDialogPopup({
           className,
         )}
         data-slot="alert-dialog-popup"
+        data-side-chat-shortcut-owner={shortcutOwner}
         initialFocus={initialFocus}
         render={renderRetainedPopup}
         {...props}

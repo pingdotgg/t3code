@@ -38,7 +38,8 @@ import {
   removeInlineContextReference,
 } from "~/lib/composerContextReferences";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
-import { isContextMenuOpen } from "../../contextMenuFallback";
+import { hasOpenShortcutLayer } from "../../shortcuts/shortcutLayers";
+import { sideChatShortcutOwner, useSideChatShortcutOwner } from "../../shortcuts/sideChatScope";
 import { pendingDraftWork } from "./pendingDraftWork";
 import { countPreparingComposerImages } from "./preparingComposerImages";
 import {
@@ -74,15 +75,10 @@ import {
   useRef,
   useState,
 } from "react";
-import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
+import { HiddenThreadContext } from "./backgroundThread";
 import { isInsideRestingComposerControlScope } from "./composerEventScope";
 import { isEditableFocused } from "../../lib/editableFocus";
-import { isSideChatShortcutTarget } from "./useChatShortcuts";
 import { useStableCallback } from "../../hooks/useStableCallback";
-
-const OPEN_MODAL_DIALOG_SELECTOR =
-  ':is([data-slot="dialog-popup"], [data-slot="alert-dialog-popup"], [data-slot="command-dialog-popup"], [data-slot="sidebar"][data-mobile="true"]):is([data-open],[data-ending-style])';
-const OPEN_SHEET_SELECTOR = '[data-slot="sheet-popup"]:is([data-open],[data-ending-style])';
 
 export interface QueuedMessageStashMove {
   readonly unstash: () => void;
@@ -868,7 +864,7 @@ export function useComposerStash(input: {
     if (stashMenuClosesOn.prompt !== prompt || composerMenuOpen) setIsStashMenuOpen(false);
   }
 
-  const embedded = use(BackgroundThreadContext);
+  const shortcutOwner = useSideChatShortcutOwner();
   // Read at event time, so the scope registers once per mounted composer instead of
   // re-registering (and reshuffling capture-scope priority) whenever a guard flips.
   const handleStashShortcut = useStableCallback((event: KeyboardEvent) => {
@@ -878,8 +874,13 @@ export function useComposerStash(input: {
     event.stopPropagation();
     if (event.repeat) return;
     if (isCommandPaletteOpen() || isRevertingCheckpoint()) return;
-    if (isContextMenuOpen() || document.querySelector(OPEN_MODAL_DIALOG_SELECTOR) !== null) return;
-    if (!embedded && document.querySelector(OPEN_SHEET_SELECTOR) !== null) return;
+    if (
+      hasOpenShortcutLayer({
+        allowRightPanel: shortcutOwner !== undefined,
+        composerTarget: event.target,
+      })
+    )
+      return;
     if (
       event.target instanceof Element &&
       isEditableFocused(event.target) &&
@@ -915,11 +916,10 @@ export function useComposerStash(input: {
       {
         capture: true,
         context: readShortcutContext,
-        // A side chat's composer takes the keys pressed in its pane or its popups; the main one takes the rest.
-        when: (event) => isSideChatShortcutTarget(event.target) === embedded,
+        when: (event) => sideChatShortcutOwner(event.target) === shortcutOwner,
       },
     );
-  }, [embedded, hiddenThread, handleStashShortcut, readShortcutContext]);
+  }, [shortcutOwner, hiddenThread, handleStashShortcut, readShortcutContext]);
 
   return {
     stashQueue,

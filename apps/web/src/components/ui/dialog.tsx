@@ -1,3 +1,4 @@
+import { useSideChatShortcutOwner } from "~/shortcuts/sideChatScope";
 import { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { useRender } from "@base-ui/react/use-render";
 import { useGT } from "gt-react";
@@ -124,6 +125,7 @@ function DialogPopup({
   mediaControlsPlacement?: "inside" | "outside";
 }) {
   const gt = useGT();
+  const shortcutOwner = useSideChatShortcutOwner();
   const { popupRef, initialFocus } = useDialogActionInitialFocus();
   const popup = useRender({
     ref: popupRef,
@@ -137,6 +139,7 @@ function DialogPopup({
           className,
         )}
         data-slot="dialog-popup"
+        data-side-chat-shortcut-owner={shortcutOwner}
         initialFocus={initialFocus}
         render={renderRetainedPopup}
         {...props}

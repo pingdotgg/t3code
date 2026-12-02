@@ -1,3 +1,4 @@
+import { SideChatShortcutScope } from "~/shortcuts/sideChatScope";
 import { type EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
@@ -80,8 +81,7 @@ function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: Scoped
       {snapshotLoaded ? gt`This thread is no longer there.` : gt`Loading the thread…`}
     </p>
   ) : (
-    // The attribute is how the embedded chat knows the keyboard is meant for it.
-    <div data-side-chat-pane className="flex min-h-0 flex-1 flex-col">
+    <SideChatShortcutScope className="flex min-h-0 flex-1 flex-col">
       <BackgroundThreadContext value>
         <ComposerHandleContext value={null}>
           <ChatView
@@ -92,6 +92,6 @@ function ConnectedWorkflowThreadPane({ threadRef }: { readonly threadRef: Scoped
           />
         </ComposerHandleContext>
       </BackgroundThreadContext>
-    </div>
+    </SideChatShortcutScope>
   );
 }

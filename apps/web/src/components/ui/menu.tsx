@@ -1,3 +1,4 @@
+import { useSideChatShortcutOwner } from "~/shortcuts/sideChatScope";
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
 import { CheckIcon, ChevronRightIcon, SearchIcon } from "lucide-react";
 import type * as React from "react";
@@ -48,6 +49,7 @@ function MenuPopup({
   keepMounted?: boolean;
   width?: "default" | "content";
 }) {
+  const shortcutOwner = useSideChatShortcutOwner();
   return (
     <MenuPrimitive.Portal keepMounted={keepMounted}>
       {/* A kept-mounted portal stays mounted while closed, so it cannot tell when it is open. */}
@@ -74,6 +76,7 @@ function MenuPopup({
             className,
           )}
           data-slot="menu-popup"
+          data-side-chat-shortcut-owner={shortcutOwner}
           {...props}
         >
           <div className="max-h-(--available-height) w-full overflow-y-auto p-1">{children}</div>

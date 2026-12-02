@@ -4,9 +4,8 @@ import {
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
-import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import {
@@ -29,9 +28,9 @@ import {
   countPreparingComposerImages,
   removePreparingComposerImages,
 } from "./preparingComposerImages";
-import { BackgroundThreadContext } from "./backgroundThread";
+import { SideChatShortcutScope } from "../../shortcuts/sideChatScope";
 import { ComposerCodeBlockLanguagePicker } from "./ComposerCodeBlockLanguagePicker";
-import { useChatShortcuts } from "./useChatShortcuts";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ToastProvider, toastManager } from "../ui/toast";
 import { type QueuedMessageStashMove, useComposerStash } from "./useComposerStash";
 import { fileContextReference } from "../../lib/composerContextRecords";
@@ -197,14 +196,12 @@ it("stashes a side chat's prompt when Mod+S is pressed inside its pane", async (
   } satisfies StashInput;
   // SideThreadPane renders an on-screen side chat this way (inside RightPanelSheet on narrow layouts).
   await using screen = await render(
-    <BackgroundThreadContext value>
-      <div role="dialog" data-slot="sheet-popup" data-open="">
-        <div data-side-chat-pane="stash-side-thread">
-          <textarea aria-label="Side chat composer" data-testid="composer-editor" />
-          <Harness input={input} />
-        </div>
-      </div>
-    </BackgroundThreadContext>,
+    <div role="dialog" data-slot="sheet-popup" data-right-panel-sheet="" data-open="">
+      <SideChatShortcutScope>
+        <textarea aria-label="Side chat composer" data-testid="composer-editor" />
+        <Harness input={input} />
+      </SideChatShortcutScope>
+    </div>,
   );
 
   const composer = screen.container.querySelector("textarea")!;
@@ -224,50 +221,27 @@ it("stashes a side chat's prompt when Mod+S is pressed inside its pane", async (
   });
 });
 
-// The side chat's shortcut hook, which records the pane whose composer opened a portalled popup.
-function SideChatPane(props: { input: StashInput }) {
-  const [composerElement, setComposerElement] = useState<HTMLElement | null>(null);
-  useChatShortcuts({
-    enabled: true,
-    embedded: true,
-    composerElement,
-    keybindings: [],
-    scriptKeybindings: [],
-    getShortcutContext: () => ({
-      terminalFocus: false,
-      terminalOpen: false,
-      previewFocus: false,
-      previewOpen: false,
-      isWeb: true,
-      isDesktop: false,
-      modelPickerOpen: false,
-    }),
-    threadFindActive: false,
-    composerRef: { current: null },
-    branchToolbarRef: { current: null },
-    closeThreadFind: () => {},
-    commands: {},
-    fallback: () => undefined,
-  });
+function SideChatPane({ input }: { input: StashInput }) {
   return (
-    <BackgroundThreadContext value>
-      <div data-side-chat-pane="stash-side-thread">
-        <div ref={setComposerElement}>
-          <textarea aria-label="Side chat composer" data-testid="composer-editor" />
-          <ComposerCodeBlockLanguagePicker
-            language="text"
-            theme="light"
-            disabled={false}
-            onChange={() => {}}
-          />
-        </div>
-        <Harness input={props.input} />
-      </div>
-    </BackgroundThreadContext>
+    <SideChatShortcutScope>
+      <ComposerCodeBlockLanguagePicker
+        language="text"
+        theme="light"
+        disabled={false}
+        onChange={() => {}}
+      />
+      <Menu>
+        <MenuTrigger>Side chat actions</MenuTrigger>
+        <MenuPopup>
+          <MenuItem>Copy message</MenuItem>
+        </MenuPopup>
+      </Menu>
+      <Harness input={input} />
+    </SideChatShortcutScope>
   );
 }
 
-it("stashes the side chat's prompt, not the main one, from a popup its composer opened", async () => {
+it("stashes from the side chat's composer popup and preserves both drafts in its actions menu", async () => {
   const mainTarget = DraftId.make("stash-main-chat");
   const sideTarget = DraftId.make("stash-side-chat-popup");
   using _drafts = {
@@ -291,18 +265,24 @@ it("stashes the side chat's prompt, not the main one, from a popup its composer 
     </>,
   );
 
+  const modKey = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+  await screen.getByRole("button", { name: "Side chat actions" }).click();
+  const item = page.getByRole("menuitem", { name: "Copy message" });
+  await expect.element(item).toBeVisible();
+  await userEvent.keyboard(`{${modKey}>}s{/${modKey}}`);
+  expect(mainPrompt.current).toBe("Main draft");
+  expect(sidePrompt.current).toBe("Side chat snippet");
+  await expect.element(item).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(item).not.toBeInTheDocument();
+
   await screen.getByRole("combobox", { name: /^Code language:/ }).click();
   const search = page.getByPlaceholder("Search languages").element() as HTMLElement;
   search.focus();
   await expect.element(search).toHaveFocus();
-  const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
-  const event = new KeyboardEvent("keydown", { key: "s", ...mod, bubbles: true, cancelable: true });
-  await act(() => {
-    search.dispatchEvent(event);
-  });
+  await userEvent.keyboard(`{${modKey}>}s{/${modKey}}`);
 
   await vi.waitFor(() => {
-    expect(event.defaultPrevented).toBe(true);
     expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([
       "Side chat snippet",
     ]);

@@ -1,3 +1,4 @@
+import { SideChatShortcutScope } from "~/shortcuts/sideChatScope";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
@@ -152,8 +153,8 @@ export default function SideThreadPane(props: {
         : formatSubagentDisplayTitle(thread.title);
 
   return (
-    <div
-      data-side-chat-pane={threadId}
+    <SideChatShortcutScope
+      threadId={threadId}
       data-testid="side-thread-pane"
       className="flex h-full min-h-0 flex-col"
     >
@@ -217,6 +218,6 @@ export default function SideThreadPane(props: {
           </ComposerHandleContext>
         </BackgroundThreadContext>
       )}
-    </div>
+    </SideChatShortcutScope>
   );
 }

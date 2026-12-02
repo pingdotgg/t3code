@@ -22,6 +22,7 @@ export function RightPanelSheet(props: {
       }}
     >
       <SheetPopup
+        data-right-panel-sheet=""
         transitionDurationMs={props.animationDurationMs}
         side="right"
         showCloseButton={false}

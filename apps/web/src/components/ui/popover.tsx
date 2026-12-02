@@ -1,3 +1,4 @@
+import { useSideChatShortcutOwner } from "~/shortcuts/sideChatScope";
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 
 import { cn } from "~/lib/utils";
@@ -67,6 +68,7 @@ function PopoverPopup({
   width?: keyof typeof popoverPopupWidthClassName;
   touchBackdrop?: boolean;
 }) {
+  const shortcutOwner = useSideChatShortcutOwner();
   // Viewport rekeys on close; persistent single-trigger forms need stable containers for drafts and submit
   // guards.
   const Viewport = keepMounted ? "div" : PopoverPrimitive.Viewport;
@@ -121,6 +123,7 @@ function PopoverPopup({
             className,
           )}
           data-slot="popover-popup"
+          data-side-chat-shortcut-owner={shortcutOwner}
           {...props}
         >
           <Viewport

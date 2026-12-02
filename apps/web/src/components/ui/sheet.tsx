@@ -1,3 +1,4 @@
+import { useSideChatShortcutOwner } from "~/shortcuts/sideChatScope";
 import { Dialog as SheetPrimitive } from "@base-ui/react/dialog";
 import { useGT } from "gt-react";
 import { XIcon } from "lucide-react";
@@ -73,6 +74,7 @@ function SheetPopup({
   variant?: "default" | "inset";
 }) {
   const gt = useGT();
+  const shortcutOwner = useSideChatShortcutOwner();
   const transitionStyle =
     transitionDurationMs === undefined
       ? undefined
@@ -108,6 +110,7 @@ function SheetPopup({
             className,
           )}
           data-slot="sheet-popup"
+          data-side-chat-shortcut-owner={shortcutOwner}
           render={keepMounted ? undefined : renderRetainedPopup}
           style={{ ...transitionStyle, ...style }}
           {...props}

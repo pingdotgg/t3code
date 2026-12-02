@@ -1,3 +1,4 @@
+import { useSideChatShortcutOwner } from "~/shortcuts/sideChatScope";
 import { type ReactNode, useDeferredValue, useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { observeResize } from "~/lib/observeResize";
@@ -33,6 +34,7 @@ export function ComposerCommandMenuLayer(props: {
   /** Keeps the 96px floor past the window top: the stash then loses its header, not its entries. */
   canOverflowTop?: boolean;
 }) {
+  const shortcutOwner = useSideChatShortcutOwner();
   const { anchor, canOverflowTop = false } = props;
   const [position, setPosition] = useState<ComposerCommandMenuPosition | null>(null);
 
@@ -97,6 +99,7 @@ export function ComposerCommandMenuLayer(props: {
     <div
       className="pointer-events-auto fixed z-50 flex flex-col"
       data-composer-drawer-layer="true"
+      data-side-chat-shortcut-owner={shortcutOwner}
       style={{
         bottom: position.bottom,
         left: position.left,
