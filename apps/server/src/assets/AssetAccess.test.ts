@@ -1811,10 +1811,11 @@ describe("AssetAccess", () => {
         yield* fs.makeDirectory(path.join(folder, "directory.png"));
         yield* fs.makeDirectory(path.join(folder, "nested"));
         yield* fs.writeFile(path.join(folder, "nested", "image.png"), imageBytes);
-        yield* fs.writeFile(path.join(folder, "note..image.png"), imageBytes);
         yield* fs.writeFile(path.join(folder, ".DS_Store"), imageBytes);
         for (const name of [
-          "note..image.png",
+          "..",
+          ".",
+          "../image.png",
           "nested/image.png",
           "nested\\image.png",
           "directory.png",
@@ -1824,6 +1825,15 @@ describe("AssetAccess", () => {
           const error = yield* mint(name).pipe(Effect.flip);
           expect(error, name).toMatchObject({ _tag: "AssetAttachmentNotFoundError" });
         }
+      }).pipe(Effect.provide(layerTest)),
+    );
+
+    it.effect("serves a name that merely contains two consecutive dots", () =>
+      Effect.gen(function* () {
+        const { fs, path, folder, mint } = yield* noteImage();
+        yield* fs.writeFile(path.join(folder, "note..image.png"), imageBytes);
+        const { relativeUrl } = yield* mint("note..image.png");
+        expect(relativeUrl).toMatch(/\/note\.\.image\.png$/);
       }).pipe(Effect.provide(layerTest)),
     );
 
