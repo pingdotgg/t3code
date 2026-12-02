@@ -183,7 +183,7 @@ export default function BinaryViewer(props: {
       const result = event.data;
       if (workerRun > 0 && !openedRef.current) {
         if (result.type === "password" && passwordRef.current !== null && !result.incorrect) {
-          worker.postMessage({ type: "unlock", password: passwordRef.current });
+          worker.postMessage({ type: "unlock", password: passwordRef.current }, []);
           return;
         }
         openedRef.current = result.type === "archive";
@@ -217,7 +217,6 @@ export default function BinaryViewer(props: {
         const table = result.tables[0];
         if (table) {
           setSelectedTable(table.name);
-          // oxlint-disable-next-line react/exhaustive-effect-dependencies -- One worker owns this keyed file and its message stream.
           send({ type: "rows", table: table.name, page: 0 });
         }
       }
@@ -238,6 +237,7 @@ export default function BinaryViewer(props: {
       workerRef.current = null;
       if (timerRef.current) clearTimeout(timerRef.current);
     };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- One worker owns this keyed file and its message stream.
   }, [props.src, props.kind, props.name, workerRun]);
   const numberFormat = new Intl.NumberFormat(locale);
   const table = database?.tables.find((item) => item.name === selectedTable);
