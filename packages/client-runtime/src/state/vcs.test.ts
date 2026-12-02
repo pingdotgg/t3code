@@ -229,10 +229,15 @@ describe("status subscriptions", () => {
         followStream: (_environmentId, stream) =>
           Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
       } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+      const registryLayer = Layer.succeed(
+        EnvironmentRegistry.EnvironmentRegistry,
+        environmentRegistry,
+      );
       const atoms = createVcsEnvironmentAtoms(
         Atom.runtime(
-          Layer.merge(
-            Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+          Layer.mergeAll(
+            registryLayer,
+            VcsStatuses.layer.pipe(Layer.provide(registryLayer)),
             Layer.succeed(Persistence.EnvironmentCacheStore, cacheWithRefs(Option.none())),
           ),
         ),

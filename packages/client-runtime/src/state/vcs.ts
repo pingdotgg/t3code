@@ -3,6 +3,7 @@ import {
   type VcsListRefsInput,
   type VcsListRefsResult,
   type VcsRefreshStatusResult,
+  type VcsStatusResult,
   type VcsStatusSubscriptionInput,
   WS_METHODS,
 } from "@t3tools/contracts";
