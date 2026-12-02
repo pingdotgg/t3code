@@ -51,6 +51,7 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
+  ORCHESTRATION_V2_PROVIDER_PROCESS_START_FAILURE_CODE,
 } from "@t3tools/contracts";
 import { mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import { assert, describe, it } from "@effect/vitest";
@@ -18353,6 +18354,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           makeProviderFailure({ cause: started.cause, class: "transport_error" }).message,
           "could not find this conversation",
         );
+        assert.isNull(makeProviderFailure({ cause: started.cause, class: "provider_error" }).code);
       }
       // A failed resume is what sends the next turn to a fresh native session.
       const resumed = yield* harness.runtime
@@ -18390,6 +18392,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         assert.include(
           Cause.pretty(started.cause),
           "Claude provider query ended before the turn could start.",
+        );
+        assert.strictEqual(
+          makeProviderFailure({ cause: started.cause, class: "provider_error" }).code,
+          ORCHESTRATION_V2_PROVIDER_PROCESS_START_FAILURE_CODE,
         );
       }
       const followUp = yield* harness.runtime

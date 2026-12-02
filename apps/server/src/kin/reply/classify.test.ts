@@ -1,10 +1,26 @@
 import {
+  ProviderDriverKind,
+  ProviderSessionId,
+  ProviderThreadId,
   RunId,
+  ThreadId,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
+import {
+  ProviderAdapterOpenSessionError,
+  ProviderAdapterProtocolError,
+  ProviderAdapterTurnStartError,
+} from "@t3tools/provider-core/server/ProviderAdapter";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
+import { AcpProcessExitedError, AcpSpawnError } from "effect-acp/errors";
+import { CodexAppServerProcessExitedError } from "effect-codex-app-server/errors";
 import { expect, it } from "vite-plus/test";
 
+import {
+  CLAUDE_PROVIDER,
+  CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
+} from "../../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
 import { KinConnectionsToolkit } from "../connections/mcp.ts";
 import { KinDocumentToolkit } from "../gendocs/mcp.ts";
 import { KinLeadToolkit } from "../lead/mcp/tools.ts";
@@ -137,4 +153,60 @@ it("counts only a sign-in failure that ended the run, not a retry it recovered f
     >;
   expect(setupFailureIn(projection("failed"), runId)).toBe("signin");
   expect(setupFailureIn(projection("completed"), runId)).toBeNull();
+});
+
+const startFailure = (driver: ProviderDriverKind, cause: unknown) =>
+  new ProviderAdapterTurnStartError({
+    driver,
+    threadId: ThreadId.make("thread"),
+    providerThreadId: ProviderThreadId.make("provider-thread"),
+    runId: RunId.make("run"),
+    cause,
+  });
+
+const openFailure = (driver: string, cause: unknown) =>
+  new ProviderAdapterOpenSessionError({
+    driver: ProviderDriverKind.make(driver),
+    providerSessionId: ProviderSessionId.make("provider-session"),
+    cause,
+  });
+
+const claudeQueryExited = () =>
+  startFailure(
+    CLAUDE_PROVIDER,
+    new ProviderAdapterProtocolError({
+      driver: CLAUDE_PROVIDER,
+      detail: CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
+      reason: "process_start_failed",
+    }),
+  );
+
+it("recognizes a Claude query that exits before the turn attaches", () => {
+  const classify = (cause: unknown) =>
+    setupFailure(makeProviderFailure({ cause, class: "provider_error" }));
+  expect(
+    classify(startFailure(CLAUDE_PROVIDER, new Error("Unrelated provider turn error."))),
+  ).toBeNull();
+  expect(
+    setupFailure(
+      makeProviderFailure({
+        code: "process_exited_nonzero",
+        class: "transport_error",
+        message: "Claude Code process exited with code 1.",
+      }),
+    ),
+  ).toBeNull();
+  expect(classify(claudeQueryExited())).toBe("program");
+});
+
+it.each([
+  ["Claude pre-attach query exit", claudeQueryExited()],
+  ["Codex session exit", openFailure("codex", new CodexAppServerProcessExitedError({ code: 1 }))],
+  ["ACP session exit", openFailure("acpRegistry", new AcpProcessExitedError({ code: 1 }))],
+  [
+    "ACP spawn failure",
+    openFailure("acpRegistry", new AcpSpawnError({ cause: new Error("ENOENT") })),
+  ],
+] as const)("keeps the program notice for %s", (_name, cause) => {
+  expect(setupFailure(makeProviderFailure({ cause, class: "provider_error" }))).toBe("program");
 });
