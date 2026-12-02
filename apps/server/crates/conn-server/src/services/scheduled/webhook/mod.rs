@@ -130,6 +130,8 @@ pub(super) struct State {
     /// Set when legacy webhook SQLite import failed on boot; fails webhook dispatch closed
     /// rather than admitting duplicate deliveries.
     pub(super) replay_import_failed: bool,
+    /// Tracked in-flight webhook dispatch tasks drained on `ScheduledTasks::stop()`.
+    pub(super) dispatch_tasks: tokio::sync::Mutex<tokio::task::JoinSet<()>>,
     next_reservation: std::sync::atomic::AtomicU64,
 }
 
@@ -798,6 +800,9 @@ impl ScheduledTasks {
     /// `triggerWebhook`: checks a request in T3's order and starts the run. A wrong token
     /// and an unknown hook look the same, and neither is logged.
     pub async fn trigger_webhook(&self, delivery: Delivery) -> Result<TriggerResult, TaskError> {
+        if self.is_stopped() {
+            return Err(TaskError::new("Server is shutting down.", None));
+        }
         if self.hooks().replay_import_failed {
             return Err(TaskError::new(
                 "Webhook dispatch is unavailable because legacy replay-key import failed.",
@@ -1005,7 +1010,9 @@ impl ScheduledTasks {
         // The run owns its queue place until it ends.
         let service = self.clone();
         let (run_delivery, prompt) = (delivery_id.clone(), rendered.prompt);
-        tokio::spawn(async move {
+        let mut dispatches = self.hooks().dispatch_tasks.lock().await;
+        while dispatches.try_join_next().is_some() {}
+        dispatches.spawn(async move {
             let _place = place;
             let permit = service.hooks().permit(&task.id);
             let Ok(_permit) = permit.acquire_owned().await else {
@@ -1015,6 +1022,7 @@ impl ScheduledTasks {
                 .run_webhook_delivery(task, &run_delivery, prompt)
                 .await;
         });
+        drop(dispatches);
         Ok(TriggerResult::Accepted {
             delivery_id,
             outcome: "accepted",

@@ -137,6 +137,26 @@ impl Formatter for JsFormatter<'_> {
         writer.write_all(js_number(value).as_bytes())
     }
 
+    fn write_number_str<W: ?Sized + io::Write>(
+        &mut self,
+        writer: &mut W,
+        value: &str,
+    ) -> io::Result<()> {
+        // When `serde_json/arbitrary_precision` is unified across the workspace, `Value::Number`
+        // serializes through `write_number_str` instead of `write_f64`. Preserve exact integer
+        // literals as `write_i64`/`write_u64` do, and format float/exponent tokens with
+        // `js_number` so `"1.0"` renders as `"1"` and `"1e21"` as `"1e+21"`.
+        if value.parse::<i64>().is_ok() || value.parse::<u64>().is_ok() {
+            return self.0.write_number_str(writer, value);
+        }
+        if let Ok(number) = value.parse::<f64>()
+            && number.is_finite()
+        {
+            return writer.write_all(js_number(number).as_bytes());
+        }
+        self.0.write_number_str(writer, value)
+    }
+
     fn begin_array<W: ?Sized + io::Write>(&mut self, writer: &mut W) -> io::Result<()> {
         self.0.begin_array(writer)
     }

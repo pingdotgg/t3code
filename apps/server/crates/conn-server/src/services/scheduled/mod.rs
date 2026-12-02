@@ -374,14 +374,10 @@ fn load_legacy_json(path: &Path) -> Result<Loaded, String> {
             }
         }
         _ => {
-            let aside = path.with_extension("json.unreadable");
-            eprintln!(
-                "scheduled tasks: {} does not parse; moved to {}",
-                path.display(),
-                aside.display()
-            );
-            let _ = std::fs::rename(path, aside);
-            return Ok(Default::default());
+            return Err(format!(
+                "scheduled tasks: {} does not parse as a JSON object; leaving file in place and legacy import incomplete",
+                path.display()
+            ));
         }
     };
     let mut tasks = Vec::with_capacity(rows.len().min(MAX_TASKS));
@@ -612,13 +608,23 @@ async fn import_legacy_json(app: &AppHandle, state_dir: &Path, now_ms: i64) -> R
         })
         .await
         .map_err(|e| format!("{e:#}"))?;
+    let legacy_path = state_dir.join(FILE_NAME);
     if already_recorded {
+        let _ = tokio::task::spawn_blocking(move || match std::fs::remove_file(&legacy_path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => eprintln!(
+                "scheduled tasks: could not remove retired {}: {error}",
+                legacy_path.display()
+            ),
+        })
+        .await;
         return Ok(());
     }
 
-    let legacy_path = state_dir.join(FILE_NAME);
+    let read_path = legacy_path.clone();
     let (legacy_tasks, legacy_credentials) =
-        tokio::task::spawn_blocking(move || load_legacy_json(&legacy_path))
+        tokio::task::spawn_blocking(move || load_legacy_json(&read_path))
             .await
             .map_err(|e| e.to_string())??;
 
@@ -649,17 +655,57 @@ async fn import_legacy_json(app: &AppHandle, state_dir: &Path, now_ms: i64) -> R
         .await
     })
     .await
-    .map_err(|e| format!("{e:#}"))
+    .map_err(|e| format!("{e:#}"))?;
+
+    let _ = tokio::task::spawn_blocking(move || match std::fs::remove_file(&legacy_path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => eprintln!(
+            "scheduled tasks: could not remove retired {}: {error}",
+            legacy_path.display()
+        ),
+    })
+    .await;
+    Ok(())
 }
 
 async fn load_from_db(app: &AppHandle) -> Result<Loaded, String> {
-    let records = app
-        .scope(async || ScheduledTaskRecord::query().get().await)
-        .await
-        .map_err(|error| format!("scheduled tasks: cannot load from app.sqlite: {error:#}"))?;
-    let mut tasks = Vec::with_capacity(records.len().min(MAX_TASKS));
+    let task_ids: Vec<String> = app
+        .scope(async || -> Result<Vec<String>, String> {
+            let rows =
+                laravel::db::query!("SELECT task_id FROM scheduled_tasks ORDER BY rowid ASC")
+                    .select()
+                    .await
+                    .map_err(|error| {
+                        format!("scheduled tasks: cannot load from app.sqlite: {error:#}")
+                    })?;
+            Ok(rows
+                .into_iter()
+                .filter_map(|row| row.try_get::<String>("task_id").ok())
+                .collect())
+        })
+        .await?;
+    let mut tasks = Vec::with_capacity(task_ids.len().min(MAX_TASKS));
     let mut credentials = HashMap::new();
-    for record in records {
+    for task_id in task_ids {
+        let record = match app
+            .scope(async || {
+                ScheduledTaskRecord::query()
+                    .filter(ScheduledTaskRecord::task_id.eq(task_id.clone()))
+                    .first()
+                    .await
+            })
+            .await
+        {
+            Ok(Some(record)) => record,
+            Ok(None) => continue,
+            Err(error) => {
+                eprintln!(
+                    "scheduled tasks: skipped undecryptable/unreadable task {task_id}: {error:#}"
+                );
+                continue;
+            }
+        };
         match decode_record(record) {
             Ok((task, creds)) if tasks.len() < MAX_TASKS => {
                 if let Some(creds) = creds {
@@ -726,12 +772,28 @@ impl ScheduledTasks {
         Ok(service)
     }
 
-    /// Cancels the timer and outcome waits, then drains completion writes already under way
-    /// before `engine` and `laravel_app` shut down.
+    /// Cancels the timer and outcome waits, rejects new webhook admissions, and drains in-flight
+    /// webhook dispatches and completion writes within a bounded deadline before `engine` and
+    /// `laravel_app` shut down.
     pub async fn stop(&self) {
+        const STOP_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
         self.inner.stopped.send_replace(true);
-        if let Some(handle) = self.inner.timer_handle.lock().await.take() {
+        let deadline = tokio::time::Instant::now() + STOP_DRAIN_TIMEOUT;
+        if let Some(mut handle) = self.inner.timer_handle.lock().await.take()
+            && tokio::time::timeout_at(deadline, &mut handle)
+                .await
+                .is_err()
+        {
+            handle.abort();
             let _ = handle.await;
+        }
+        {
+            let mut dispatches = self.inner.hooks.dispatch_tasks.lock().await;
+            let drain = async { while dispatches.join_next().await.is_some() {} };
+            if tokio::time::timeout_at(deadline, drain).await.is_err() {
+                dispatches.abort_all();
+                while dispatches.join_next().await.is_some() {}
+            }
         }
         loop {
             let pending: Vec<tokio::task::JoinHandle<()>> = {
@@ -745,10 +807,20 @@ impl ScheduledTasks {
             if pending.is_empty() {
                 break;
             }
-            for handle in pending {
-                let _ = handle.await;
+            for mut handle in pending {
+                if tokio::time::timeout_at(deadline, &mut handle)
+                    .await
+                    .is_err()
+                {
+                    handle.abort();
+                    let _ = handle.await;
+                }
             }
         }
+    }
+
+    pub(super) fn is_stopped(&self) -> bool {
+        *self.inner.stopped.borrow()
     }
 
     fn now(&self) -> i64 {
@@ -1689,6 +1761,9 @@ impl ScheduledTasks {
     /// recorded success. A one-time task whose turn completed at or after its `runAt` is spent
     /// and removed; its thread stays.
     fn follow_outcome(&self, task_id: &str, started_iso: &str, thread_id: &str, message_id: &str) {
+        if self.is_stopped() {
+            return;
+        }
         let service = self.clone();
         let (task_id, started_iso) = (task_id.to_owned(), started_iso.to_owned());
         let (thread_id, message_id) = (thread_id.to_owned(), message_id.to_owned());

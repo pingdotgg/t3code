@@ -215,6 +215,7 @@ export const RUN_SET = [
 export const RUN_DROPPED = [
   // Laravel encryption keys belong to the real server, never a test application.
   "APP_KEY", "APP_PREVIOUS_KEYS",
+  "CONN_LARAVEL_APP_KEY", "CONN_LARAVEL_APP_PREVIOUS_KEYS",
   // Proxy test helpers set these only in their own child process.
   "CONN_PROXY_ENV_CHILD", "CONN_PROXY_TEST_TARGET",
   "CONN_SERVER_BROWSER_PATH", "T3CODE_SERVER_BROWSER_SANDBOX", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_BIN", "CAFE_TOKEN", "T3_ACP_MCP_ENDPOINT",

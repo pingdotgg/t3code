@@ -210,6 +210,22 @@ fn screenshot_file(dir: &Path, id: &str, extension: &str) -> PathBuf {
     dir.join(format!("{id}.{extension}"))
 }
 
+async fn acquire_write_lock_tx(
+    tx: &mut laravel::db::AnyTransaction<'_>,
+    project_id: &str,
+) -> laravel::Result<()> {
+    let project = project_id.to_owned();
+    laravel::db::query!(
+        tx,
+        "INSERT INTO annotation_project_sequences (project_id, last_number, revision) \
+         VALUES ({project}, 0, 0) \
+         ON CONFLICT(project_id) DO UPDATE SET revision = annotation_project_sequences.revision"
+    )
+    .statement()
+    .await?;
+    Ok(())
+}
+
 fn remove_screenshots(dir: &Path, id: &str, keep: Option<&str>) {
     for extension in SCREENSHOT_EXTENSIONS {
         if Some(extension) != keep {
@@ -289,6 +305,7 @@ struct LegacyProjectData {
     revision: i64,
     deleted: Vec<String>,
     records: Vec<Map<String, Value>>,
+    rejected_count: usize,
 }
 
 fn load_legacy_project(dir: &Path) -> io::Result<Option<LegacyProjectData>> {
@@ -314,6 +331,7 @@ fn load_legacy_project(dir: &Path) -> io::Result<Option<LegacyProjectData>> {
         .and_then(|v| i64::try_from(v).ok())
         .unwrap_or(0);
     let mut records = Vec::new();
+    let mut rejected_count = 0usize;
     for entry in std::fs::read_dir(dir)? {
         let name = entry?.file_name().to_string_lossy().into_owned();
         let Some(id) = name.strip_suffix(".json") else {
@@ -326,15 +344,19 @@ fn load_legacy_project(dir: &Path) -> io::Result<Option<LegacyProjectData>> {
         let parsed = parse_disk_json(&text);
         let Some(Value::Object(raw)) = parsed else {
             eprintln!("annotations: skipped an unreadable legacy annotation file {name}");
+            rejected_count += 1;
             continue;
         };
         if raw.get("id").and_then(Value::as_str).unwrap_or_default() != id {
+            eprintln!("annotations: skipped legacy annotation file {name} with mismatched id");
+            rejected_count += 1;
             continue;
         }
         let decoded = match record::decode(raw) {
             Ok(decoded) => decoded,
             Err(error) => {
                 eprintln!("annotations: skipped an invalid legacy annotation file {name}: {error}");
+                rejected_count += 1;
                 continue;
             }
         };
@@ -360,6 +382,7 @@ fn load_legacy_project(dir: &Path) -> io::Result<Option<LegacyProjectData>> {
         revision,
         deleted: deleted_order,
         records,
+        rejected_count,
     }))
 }
 
@@ -507,6 +530,8 @@ impl Annotations {
         let now_ms = self.inner.clock.now_ms();
         let project = project_id.to_owned();
         let source = format!("annotations:{project_id}");
+        let complete = legacy.as_ref().is_none_or(|data| data.rejected_count == 0);
+
         self.inner
             .app
             .scope(async || -> Result<(), AnnotationError> {
@@ -613,17 +638,21 @@ impl Annotations {
                     .await
                     .map_err(|_| AnnotationError::store("Could not read the annotations."))?;
                 }
-                laravel::db::query!(
-                    "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms) VALUES ({source}, {now_ms})"
-                )
-                .insert()
-                .await
-                .map_err(|_| AnnotationError::store("Could not read the annotations."))?;
+                if complete {
+                    laravel::db::query!(
+                        "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms) VALUES ({source}, {now_ms})"
+                    )
+                    .insert()
+                    .await
+                    .map_err(|_| AnnotationError::store("Could not read the annotations."))?;
+                }
                 Ok(())
             })
             .await?;
 
-        self.mark_imported_cached(project_id);
+        if complete {
+            self.mark_imported_cached(project_id);
+        }
         Ok(())
     }
 
@@ -782,30 +811,32 @@ impl Annotations {
             })
             .await?;
 
-        let has_new_image = image.is_some();
-        if let Some(image) = image {
+        let staged_image: Option<(PathBuf, &'static str)> = if let Some(image) = image {
             let dir_owned = dir.clone();
             let id_owned = id.clone();
-            tokio::task::spawn_blocking(move || {
+            let nonce = conn_support::uuid_v4();
+            let extension = image.extension;
+            let staged_path = tokio::task::spawn_blocking(move || {
                 std::fs::create_dir_all(&dir_owned)?;
-                conn_support::fs::write_atomic(
-                    &screenshot_file(&dir_owned, &id_owned, image.extension),
-                    &image.bytes,
-                    0o644,
-                )?;
-                remove_screenshots(&dir_owned, &id_owned, Some(image.extension));
-                Ok::<(), io::Error>(())
+                let staged = dir_owned.join(format!("{id_owned}.staged-{nonce}.{extension}"));
+                conn_support::fs::write_atomic(&staged, &image.bytes, 0o644)?;
+                Ok::<PathBuf, io::Error>(staged)
             })
             .await
             .map_err(|_| AnnotationError::store("Could not save the screenshot."))?
             .map_err(AnnotationError::store_io("Could not save the screenshot."))?;
-        }
+            Some((staged_path, extension))
+        } else {
+            None
+        };
+        let has_new_image = staged_image.is_some();
 
-        let (saved, next_revision) = self
+        let tx_result = self
             .inner
             .app
             .scope(async || -> Result<(Annotation, i64), AnnotationError> {
                 let next_revision = laravel::db::transaction(async |tx| {
+                    acquire_write_lock_tx(tx, &project).await?;
                     let (last_number, revision) = load_sequence_tx(tx, &project).await?;
                     let next_revision = revision + 1;
                     let has_screenshot =
@@ -873,7 +904,34 @@ impl Annotations {
                     .ok_or_else(|| AnnotationError::store("Could not save the annotation."))?;
                 Ok((saved, next_revision))
             })
-            .await?;
+            .await;
+
+        let (saved, next_revision) = match tx_result {
+            Ok(result) => result,
+            Err(error) => {
+                if let Some((staged_path, _)) = staged_image {
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let _ = std::fs::remove_file(staged_path);
+                    })
+                    .await;
+                }
+                return Err(error);
+            }
+        };
+
+        if let Some((staged_path, extension)) = staged_image {
+            let dir_owned = dir.clone();
+            let id_owned = id.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                let target = screenshot_file(&dir_owned, &id_owned, extension);
+                if std::fs::rename(&staged_path, &target).is_ok() {
+                    remove_screenshots(&dir_owned, &id_owned, Some(extension));
+                } else {
+                    let _ = std::fs::remove_file(&staged_path);
+                }
+            })
+            .await;
+        }
 
         self.notify(project_id, next_revision);
         Ok(row_to_json(&saved))

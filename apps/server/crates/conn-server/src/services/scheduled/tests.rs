@@ -2390,12 +2390,16 @@ async fn legacy_json_imports_once_encrypts_secrets_and_never_resurrects_deletes(
         "imported secret must be encrypted at rest"
     );
 
-    // Deleting the task and restarting must NOT resurrect it even though the legacy file stays.
+    // Deleting the task and restarting must NOT resurrect it, and the plaintext legacy file
+    // must already have been retired after verified import.
+    assert!(
+        !env.dir.join("scheduled-tasks.json").exists(),
+        "plaintext scheduled-tasks.json must be retired after verified import"
+    );
     service
         .delete("scheduled-task:carried-hook")
         .await
         .expect("delete");
-    assert!(env.dir.join("scheduled-tasks.json").exists());
     let restarted = env.start(Fake::default(), "UTC", false).await;
     assert!(
         tasks(&restarted).await.is_empty(),
@@ -2502,12 +2506,12 @@ async fn key_rotation_with_app_previous_keys_loads_signed_webhook_and_timer() {
     service_v1.stop().await;
     app_v1.shutdown().await;
 
-    // 2. Restarting with key_v2 WITHOUT APP_PREVIOUS_KEYS must surface the decryption failure
-    //    rather than silently booting an empty scheduler.
+    // 2. Restarting with key_v2 WITHOUT APP_PREVIOUS_KEYS must skip the undecryptable webhook
+    //    row (per-row decryption resilience) while still booting the healthy timer task.
     let app_bad = AppHandle::boot_with_keys(&dir, Some(key_v2.clone()), None, None)
         .await
         .expect("boot bad");
-    let bad_err = ScheduledTasks::start(Config {
+    let service_bad = ScheduledTasks::start(Config {
         app: app_bad.clone(),
         state_dir: dir.clone(),
         clock: Arc::new(clock.clone()),
@@ -2517,11 +2521,15 @@ async fn key_rotation_with_app_previous_keys_loads_signed_webhook_and_timer() {
         start_timer: false,
     })
     .await
-    .expect_err("missing APP_PREVIOUS_KEYS must fail startup load");
-    assert!(
-        bad_err.contains("cannot load from app.sqlite"),
-        "unexpected error: {bad_err}"
+    .expect("per-row decryption resilience must allow startup with healthy rows");
+    let bad_tasks = tasks(&service_bad).await;
+    assert_eq!(
+        bad_tasks.len(),
+        1,
+        "healthy timer task must still load when webhook row cannot be decrypted"
     );
+    assert_eq!(bad_tasks[0].id, "scheduled-task:rot-timer");
+    service_bad.stop().await;
     app_bad.shutdown().await;
 
     // 3. Restarting with key_v2 + APP_PREVIOUS_KEYS=key_v1 loads and runs both cleanly.
@@ -2744,4 +2752,264 @@ async fn stop_drains_inflight_follower_completion_write_before_shutdown() {
     restarted.stop().await;
     reopened.shutdown().await;
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn stop_returns_promptly_when_outcome_follower_waits_indefinitely_and_drains_inflight_webhook()
+{
+    let env = Env::new("stop-prompt-and-drain-webhook", "2026-04-01T00:00:00.000Z");
+    let (launch_entered_tx, launch_entered_rx) = tokio::sync::oneshot::channel::<()>();
+    let (launch_release_tx, launch_release_rx) = tokio::sync::oneshot::channel::<()>();
+    let launch_entered = Arc::new(std::sync::Mutex::new(Some(launch_entered_tx)));
+    let launch_release = Arc::new(std::sync::Mutex::new(Some(launch_release_rx)));
+    let fake = Fake {
+        launch: Box::new(move |req| {
+            let is_hook = req.title.contains("Hook");
+            let entered = if is_hook {
+                launch_entered.lock().unwrap().take()
+            } else {
+                None
+            };
+            let release = if is_hook {
+                launch_release.lock().unwrap().take()
+            } else {
+                None
+            };
+            Box::pin(async move {
+                if let Some(tx) = entered {
+                    let _ = tx.send(());
+                }
+                if let Some(rx) = release {
+                    let _ = rx.await;
+                }
+                Ok(if is_hook {
+                    "t-hook".into()
+                } else {
+                    "t-manual".into()
+                })
+            })
+        }),
+        outcome: Box::new(|_, _| Box::pin(std::future::pending())),
+        ..Fake::default()
+    };
+    let service = env.start(fake, "UTC", false).await;
+
+    // 1. Start a manual turn whose outcome follower waits forever (simulating a live turn).
+    let manual = service
+        .upsert(
+            conn_contract::from_json(json!({
+                "title": "Active Turn",
+                "prompt": "Run",
+                "enabled": true,
+                "schedule": { "type": "interval", "everyMs": 3_600_000 },
+                "projectId": "p1",
+                "workspaceStrategy": { "type": "root" },
+                "modelSelection": { "instanceId": "claudeAgent", "model": "claude-haiku-5-5" },
+                "runtimeMode": "auto",
+                "interactionMode": "default",
+            }))
+            .expect("manual input"),
+        )
+        .await
+        .expect("upsert manual");
+    service.run_now(&manual.id).await.expect("run_now");
+
+    // 2. Also start a webhook delivery that is actively in flight.
+    let hook = service
+        .upsert(
+            conn_contract::from_json(json!({
+                "title": "Inflight Hook",
+                "prompt": "Hook {{body.msg}}",
+                "enabled": true,
+                "schedule": { "type": "webhook" },
+                "projectId": "p1",
+                "workspaceStrategy": { "type": "root" },
+                "modelSelection": { "instanceId": "claudeAgent", "model": "claude-haiku-5-5" },
+                "runtimeMode": "auto",
+                "interactionMode": "default",
+            }))
+            .expect("hook input"),
+        )
+        .await
+        .expect("upsert hook");
+    let token = hook
+        .webhook
+        .as_ref()
+        .expect("webhook endpoint")
+        .path
+        .rsplit('/')
+        .next()
+        .expect("token")
+        .to_owned();
+    let res = service
+        .trigger_webhook(super::webhook::Delivery {
+            hook_id: hook.id.clone(),
+            token: token.clone(),
+            method: "POST".into(),
+            query: String::new(),
+            headers: Vec::new(),
+            body: br#"{"msg":"hi"}"#.to_vec(),
+        })
+        .await
+        .expect("trigger webhook");
+    assert!(matches!(
+        res,
+        super::webhook::TriggerResult::Accepted {
+            outcome: "accepted",
+            ..
+        }
+    ));
+    launch_entered_rx
+        .await
+        .expect("webhook dispatch entered launch");
+
+    // 3. Call stop() while both the forever-waiting follower and the webhook dispatch are active.
+    let started = std::time::Instant::now();
+    let stop_service = service.clone();
+    let stop_handle = tokio::spawn(async move {
+        stop_service.stop().await;
+    });
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    // New webhook admission must be rejected cleanly while shutting down.
+    let rejected = service
+        .trigger_webhook(super::webhook::Delivery {
+            hook_id: hook.id.clone(),
+            token,
+            method: "POST".into(),
+            query: String::new(),
+            headers: Vec::new(),
+            body: br#"{"msg":"late"}"#.to_vec(),
+        })
+        .await;
+    assert!(rejected.is_err(), "webhooks must be rejected once stopping");
+    assert!(
+        !stop_handle.is_finished(),
+        "stop() must drain in-flight webhook dispatch before returning"
+    );
+    let _ = launch_release_tx.send(());
+    stop_handle.await.expect("stop completes");
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "stop() must cancel live outcome followers promptly instead of hanging"
+    );
+}
+
+#[tokio::test]
+async fn corrupt_webhook_secret_row_is_skipped_without_crashing_startup() {
+    let env = Env::new("corrupt-webhook-secret", "2026-04-01T00:00:00.000Z");
+    let service = env.start(Fake::default(), "UTC", false).await;
+    let healthy = service
+        .upsert(
+            conn_contract::from_json(json!({
+                "title": "Healthy Timer",
+                "prompt": "Run",
+                "enabled": true,
+                "schedule": { "type": "interval", "everyMs": 900_000 },
+                "projectId": "p1",
+                "workspaceStrategy": { "type": "root" },
+                "modelSelection": { "instanceId": "claudeAgent", "model": "claude-haiku-5-5" },
+                "runtimeMode": "auto",
+                "interactionMode": "default",
+            }))
+            .expect("healthy input"),
+        )
+        .await
+        .expect("upsert healthy");
+    let bad = service
+        .upsert(
+            conn_contract::from_json(json!({
+                "title": "Corrupt Hook",
+                "prompt": "Hook",
+                "enabled": true,
+                "schedule": {
+                    "type": "webhook",
+                    "signature": {
+                        "scheme": "hmac-sha256",
+                        "header": "x-sig",
+                        "encoding": "hex",
+                        "prefix": "sha256=",
+                        "secret": "good-secret"
+                    }
+                },
+                "projectId": "p1",
+                "workspaceStrategy": { "type": "root" },
+                "modelSelection": { "instanceId": "claudeAgent", "model": "claude-haiku-5-5" },
+                "runtimeMode": "auto",
+                "interactionMode": "default",
+            }))
+            .expect("bad input"),
+        )
+        .await
+        .expect("upsert bad");
+    service.stop().await;
+
+    // Corrupt the ciphertext directly in SQLite.
+    let bad_id = bad.id.clone();
+    env.app()
+        .await
+        .scope(async || {
+            laravel::db::query!(
+                "UPDATE scheduled_tasks SET webhook_secret = 'not-valid-ciphertext' WHERE task_id = {bad_id}"
+            )
+            .update()
+            .await
+        })
+        .await
+        .expect("corrupt ciphertext");
+
+    let restarted = env.start(Fake::default(), "UTC", false).await;
+    let loaded = tasks(&restarted).await;
+    assert_eq!(loaded.len(), 1, "only the healthy task should load");
+    assert_eq!(loaded[0].id, healthy.id);
+    restarted.stop().await;
+}
+
+#[tokio::test]
+async fn corrupt_legacy_scheduled_tasks_json_stays_in_place_and_imports_after_repair() {
+    let env = Env::new("corrupt-legacy-json", "2026-04-01T00:00:00.000Z");
+    std::fs::create_dir_all(&env.dir).expect("create dir");
+    let legacy_path = env.dir.join("scheduled-tasks.json");
+    std::fs::write(&legacy_path, "{ not valid json").expect("write corrupt legacy json");
+
+    let first = env.start(Fake::default(), "UTC", false).await;
+    assert!(tasks(&first).await.is_empty());
+    assert!(
+        legacy_path.exists(),
+        "corrupt scheduled-tasks.json must stay in place for repair"
+    );
+    first.stop().await;
+
+    // Repair the file and restart: legacy import must run now and retire the plaintext file.
+    let valid_json = json!({
+        "version": 1,
+        "tasks": [{
+            "id": "scheduled-task:repaired",
+            "title": "Repaired",
+            "prompt": "Run repaired",
+            "enabled": true,
+            "schedule": { "type": "interval", "everyMs": 1_800_000 },
+            "projectId": "p1",
+            "workspaceStrategy": { "type": "root" },
+            "modelSelection": { "instanceId": "claudeAgent", "model": "claude-haiku-5-5" },
+            "runtimeMode": "auto",
+            "interactionMode": "default",
+            "runCount": 0,
+            "lastRunStatus": "never",
+            "createdBy": "user",
+            "creationSource": "web",
+            "createdAt": "2026-04-01T00:00:00.000Z",
+            "updatedAt": "2026-04-01T00:00:00.000Z",
+        }]
+    });
+    std::fs::write(&legacy_path, valid_json.to_string()).expect("write repaired legacy json");
+
+    let second = env.start(Fake::default(), "UTC", false).await;
+    let loaded = tasks(&second).await;
+    assert_eq!(loaded.len(), 1, "repaired task must import on restart");
+    assert_eq!(loaded[0].id, "scheduled-task:repaired");
+    assert!(
+        !legacy_path.exists(),
+        "plaintext scheduled-tasks.json must be retired after successful import"
+    );
+    second.stop().await;
 }

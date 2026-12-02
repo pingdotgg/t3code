@@ -53,7 +53,7 @@ pub enum LinkLocal {
 }
 
 /// One outbound HTTP request.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct HttpRequest {
     pub method: Method,
     pub url: String,
@@ -64,6 +64,35 @@ pub struct HttpRequest {
     pub link_local: LinkLocal,
     /// When true, bypasses `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` via `reqwest::ClientBuilder::no_proxy`.
     pub no_proxy: bool,
+}
+
+impl std::fmt::Debug for HttpRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HttpRequest")
+            .field("method", &self.method)
+            .field("url", &redacted_url(&self.url))
+            .field("headers_count", &self.headers.len())
+            .field("body_len", &self.body.as_ref().map(Vec::len))
+            .field("timeout", &self.timeout)
+            .field("max_response_bytes", &self.max_response_bytes)
+            .field("link_local", &self.link_local)
+            .field("no_proxy", &self.no_proxy)
+            .finish()
+    }
+}
+
+/// Formats `raw_url` as `scheme://host[:port]/path`, stripping userinfo, query, and fragment so
+/// credentials or tokens embedded in URLs never leak into debug output.
+fn redacted_url(raw_url: &str) -> String {
+    let Ok(parsed) = url::Url::parse(raw_url) else {
+        return "<invalid-url>".to_owned();
+    };
+    let scheme = parsed.scheme();
+    let host = parsed.host_str().unwrap_or("<no-host>");
+    match parsed.port() {
+        Some(port) => format!("{scheme}://{host}:{port}{}", parsed.path()),
+        None => format!("{scheme}://{host}{}", parsed.path()),
+    }
 }
 
 impl HttpRequest {
@@ -123,13 +152,24 @@ impl HttpRequest {
 }
 
 /// One outbound HTTP response, bounded to the caller's byte cap.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct HttpResponse {
     pub status: u16,
     /// Lowercase header names, in the order the server sent them.
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
     pub truncated: bool,
+}
+
+impl std::fmt::Debug for HttpResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("HttpResponse")
+            .field("status", &self.status)
+            .field("headers_count", &self.headers.len())
+            .field("body_len", &self.body.len())
+            .field("truncated", &self.truncated)
+            .finish()
+    }
 }
 
 impl HttpResponse {
@@ -904,5 +944,62 @@ mod tests {
             "sealed loopback request must ignore HTTP_PROXY/ALL_PROXY"
         );
         std::fs::remove_dir_all(&dir).expect("cleanup temp dir");
+    }
+
+    #[test]
+    fn debug_redacts_headers_bodies_and_url_secrets() {
+        let req = HttpRequest::new(
+            Method::POST,
+            "https://alice:url-pass-secret@api.example.test:8443/v1/tokens?token=query-secret#frag-secret",
+        )
+        .header("authorization", "Bearer plain-auth-secret")
+        .secret_header("x-api-key", "Key ", Secret::new("wrapped-key-secret"))
+        .body(b"request-body-secret".to_vec());
+
+        let req_debug = format!("{req:?}");
+        assert!(req_debug.contains("POST"), "{req_debug}");
+        assert!(
+            req_debug.contains("https://api.example.test:8443/v1/tokens"),
+            "{req_debug}"
+        );
+        assert!(req_debug.contains("headers_count: 2"), "{req_debug}");
+        assert!(req_debug.contains("body_len: Some(19)"), "{req_debug}");
+        for forbidden in [
+            "alice",
+            "url-pass-secret",
+            "query-secret",
+            "frag-secret",
+            "plain-auth-secret",
+            "wrapped-key-secret",
+            "request-body-secret",
+        ] {
+            assert!(
+                !req_debug.contains(forbidden),
+                "HttpRequest Debug leaked {forbidden:?}: {req_debug}"
+            );
+        }
+
+        let resp = HttpResponse {
+            status: 201,
+            headers: vec![
+                ("set-cookie".to_owned(), "session=cookie-secret".to_owned()),
+                (
+                    "authorization".to_owned(),
+                    "Bearer resp-auth-secret".to_owned(),
+                ),
+            ],
+            body: b"response-body-secret".to_vec(),
+            truncated: false,
+        };
+        let resp_debug = format!("{resp:?}");
+        assert!(resp_debug.contains("status: 201"), "{resp_debug}");
+        assert!(resp_debug.contains("headers_count: 2"), "{resp_debug}");
+        assert!(resp_debug.contains("body_len: 20"), "{resp_debug}");
+        for forbidden in ["cookie-secret", "resp-auth-secret", "response-body-secret"] {
+            assert!(
+                !resp_debug.contains(forbidden),
+                "HttpResponse Debug leaked {forbidden:?}: {resp_debug}"
+            );
+        }
     }
 }

@@ -108,3 +108,60 @@ fn subcommand_help_works_on_readonly_state_dir_and_version_exits_0() {
         "auth --version should print conn-server version, got: {stdout}"
     );
 }
+
+#[test]
+fn leading_and_trailing_state_dir_token_only_outputs_exact_65_bytes() {
+    let dir = TempDir::new("token-only");
+    let dir_str = dir.0.to_str().expect("utf8 path");
+
+    for args in [
+        vec![
+            "--state-dir",
+            dir_str,
+            "auth",
+            "session",
+            "issue",
+            "--label",
+            "Check",
+            "--token-only",
+        ],
+        vec![
+            "auth",
+            "session",
+            "issue",
+            "--label",
+            "Check",
+            "--token-only",
+            "--state-dir",
+            dir_str,
+        ],
+    ] {
+        let out = Command::new(bin())
+            .args(&args)
+            .output()
+            .expect("run auth session issue --token-only");
+        assert!(
+            out.status.success(),
+            "args {args:?} failed (exit {:?}): stderr={}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            out.stdout.len(),
+            65,
+            "expected exactly 65 bytes (<64-char-token>\\n) for {args:?}, got {} bytes: {:?}",
+            out.stdout.len(),
+            String::from_utf8_lossy(&out.stdout)
+        );
+        assert!(
+            out.stdout.ends_with(b"\n"),
+            "expected trailing newline for {args:?}"
+        );
+        let token = &out.stdout[..64];
+        assert!(
+            token.iter().all(|b| b.is_ascii_hexdigit()),
+            "expected 64 hex chars for {args:?}, got {:?}",
+            String::from_utf8_lossy(token)
+        );
+    }
+}

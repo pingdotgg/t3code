@@ -65,8 +65,17 @@ pub trait ThreadSender: Send + Sync {
 pub type Registered = Arc<dyn Fn() -> bool + Send + Sync>;
 
 /// The registered check for a server whose sessions live in `auth`.
+///
+/// On a transient [`crate::auth::AuthError`], returns `true` so outbox rows are retained rather
+/// than discarded; only a confirmed `Ok(false)` drops rows as unregistered.
 pub fn registered_by(auth: Arc<crate::auth::AuthStore>) -> Registered {
-    Arc::new(move || auth.has_session_labeled(REGISTRATION_LABEL))
+    Arc::new(move || match auth.has_session_labeled(REGISTRATION_LABEL) {
+        Ok(registered) => registered,
+        Err(error) => {
+            eprintln!("conn-server: thread push: could not check Orbit registration: {error}");
+            true
+        }
+    })
 }
 
 /// The Gateway through `laravel::http::client::Client` (trusting OS/Orbit CAs natively).
@@ -183,9 +192,12 @@ pub async fn drain_once(
         true
     } else {
         let check = registered.clone();
-        tokio::task::spawn_blocking(move || check())
-            .await
-            .unwrap_or(false)
+        match tokio::task::spawn_blocking(move || check()).await {
+            Ok(registered) => registered,
+            Err(error) => {
+                return Err(format!("Orbit registration check task failed: {error}"));
+            }
+        }
     };
     if !rows.is_empty() && !is_registered {
         for row in &rows {
@@ -293,3 +305,96 @@ pub fn spawn(
 #[cfg(test)]
 #[path = "thread_push_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+    use conn_engine::{Engine, EngineConfig, ManualClock, ProjectConfig};
+
+    struct NeverCalledSender;
+
+    impl ThreadSender for NeverCalledSender {
+        fn record(&self, _thread: NewThread) -> BoxFuture<'static, Result<(), SendError>> {
+            panic!("sender must not be called when registration check fails with JoinError")
+        }
+    }
+
+    #[tokio::test]
+    async fn join_error_in_registration_check_retains_outbox_batch() {
+        let dir = std::env::temp_dir().join(format!(
+            "conn-thread-push-join-err-{}",
+            conn_support::uuid_v4()
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let clock = Arc::new(ManualClock::at(1_795_000_000_000));
+        let mut config = EngineConfig::new(dir.join("engine.sqlite"));
+        config.projects = vec![ProjectConfig {
+            title: "Project".into(),
+            workspace_root: "/tmp/conn-thread-push-join-err".into(),
+        }];
+        config.clock = clock;
+        config.thread_push = true;
+        let engine = SqliteEngine::open(config).expect("engine");
+        let snapshot = engine.shell_snapshot().await.expect("snapshot");
+        let project_id = snapshot["projects"][0]["id"]
+            .as_str()
+            .expect("project id")
+            .to_owned();
+        engine
+            .dispatch(
+                conn_contract::from_json(serde_json::json!({
+                    "type": "thread.create",
+                    "commandId": "cmd-create",
+                    "threadId": "t-1",
+                    "projectId": project_id,
+                    "title": "Keep me",
+                    "modelSelection": { "provider": "codex", "model": "gpt-5.4" },
+                    "runtimeMode": "full-access",
+                    "interactionMode": "default",
+                    "createdBy": "user",
+                    "creationSource": "web",
+                    "createdAt": "2026-11-18T10:00:00.000Z"
+                }))
+                .unwrap(),
+            )
+            .await
+            .expect("create thread");
+        let signal = engine.thread_push_signal().expect("signal");
+        engine
+            .dispatch(
+                conn_contract::from_json(serde_json::json!({
+                    "type": "message.dispatch",
+                    "commandId": "cmd-send",
+                    "threadId": "t-1",
+                    "messageId": "msg-1",
+                    "text": "hello",
+                    "attachments": [],
+                    "dispatchMode": { "type": "start_immediately" },
+                    "createdBy": "user",
+                    "creationSource": "web"
+                }))
+                .unwrap(),
+            )
+            .await
+            .expect("dispatch message");
+        tokio::time::timeout(Duration::from_secs(5), signal.notified())
+            .await
+            .expect("first run writes thread push outbox row");
+
+        let panicking: Registered = Arc::new(|| panic!("simulated blocking pool failure"));
+        let err = drain_once(&engine, &NeverCalledSender, &panicking, "env-1")
+            .await
+            .expect_err("JoinError must surface as Err instead of discarding");
+        assert!(err.contains("Orbit registration check task failed"));
+
+        // Outbox row must still be present and due.
+        let remaining = engine
+            .thread_push_due(engine.now_millis(), 10)
+            .await
+            .expect("read outbox");
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].thread_id, "t-1");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

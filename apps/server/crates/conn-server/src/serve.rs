@@ -558,8 +558,16 @@ pub async fn serve_with_instances(
     if !is_desktop && managed_server.is_none() {
         // One code, valid 24 hours, spent by the first device that pairs. A managed target
         // shows none: its native ingress is the restricted fixture path.
-        match auth.issue_pairing_code(None, auth::STARTUP_PAIRING_CODE_TTL_MS) {
-            Ok(pairing) => println!("pairingUrl: {}/pair#token={}", runtime.origin, pairing.code),
+        let auth_for_pairing = auth.clone();
+        match tokio::task::spawn_blocking(move || {
+            auth_for_pairing.issue_pairing_code(None, auth::STARTUP_PAIRING_CODE_TTL_MS)
+        })
+        .await
+        {
+            Ok(Ok(pairing)) => {
+                println!("pairingUrl: {}/pair#token={}", runtime.origin, pairing.code)
+            }
+            Ok(Err(error)) => eprintln!("conn-server: could not issue a pairing code: {error}"),
             Err(error) => eprintln!("conn-server: could not issue a pairing code: {error}"),
         }
     }

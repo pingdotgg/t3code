@@ -142,7 +142,7 @@ Orbit's container and instance flows on the fake provider and stubs. CI runs the
 | --- | --- | --- |
 | An RPC method in an existing area | that area's file in `crates/conn-server/src/methods/` | the method table checks the tag, the kind and the scope against the contract at start; add a test that decodes its answer as the contract type |
 | A new area | a new file there, and one line in `methods/mod.rs` | |
-| A feature service (state that methods, `/mcp` tools or the engine host share) | one field in `conn_mcp::Features` and one line in `feature_services` in `crates/conn-server/src/serve.rs` | `Deps`, the engine host and `/mcp` hold the same struct; nothing to copy |
+| A feature service (state that methods, `/mcp` tools or the engine host share) | one field in `Deps` (`crates/conn-server/src/methods/mod.rs`) wired in `crates/conn-server/src/serve.rs`, with application models and tables in `<state-dir>/app.sqlite` owned by `laravel-rust` (`crates/conn-server/src/laravel_app.rs`) alongside `engine.sqlite` | `Deps`, the engine host and `/mcp` share the same handle |
 | A part that must stop | one line in `stop_in_order` in `crates/conn-server/src/serve.rs` | say why it sits where it does |
 | An engine command or event | `crates/conn-engine` (`commands/`, `runner.rs`, `store/`) | prove it with an engine test |
 | An `/mcp` tool | `crates/conn-mcp/src/tools/` and its row in the hand-owned catalog | a `conn-mcp` test |
@@ -151,7 +151,7 @@ Orbit's container and instance flows on the fake provider and stubs. CI runs the
 | A capability or `ServerConfig` flag | `capabilities` / `config_flags` in `crates/conn-server/src/environment.rs`; a capability also has its row in `crates/conn-server/tools/capabilities.json` | advertise only what the server serves. The `capabilities` check fails when a registered method's capability is off without a reason, or one is on with nothing registered; it does not read the `ServerConfig` flags |
 | A source control rule the engine needs too | `crates/conn-source-control-core`: text in, text out | the engine depends on no feature crate |
 | A part that follows upstream files | a pathspec in `tools/upkeep/followed-files.txt` | the audit's report (`tools/bump-report.mjs`) then prints that part's upstream commits |
-| A helper two crates need (time, hex, base64, HMAC, atomic file write, ids) | `crates/conn-support`: std only (plus `sha2`, `uuid`, `getrandom`), no async, no state | a test there |
+| A helper two crates need (time, hex, base64, HMAC, atomic file write, ids) | `crates/conn-support`: small shared helpers (`base64`, `sha2`, `uuid`, `getrandom`, etc.), no async, no state | a test there |
 | A dependency | the workspace `Cargo.toml` | state why and what it costs; `cargo deny` must pass |
 
 ## Skills

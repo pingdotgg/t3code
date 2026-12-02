@@ -122,13 +122,23 @@ impl TestLogins {
             .await
             .map_err(|_| TestLoginError::Store)?;
 
+        let legacy_path = self.inner.legacy_dir.join("test-logins.bin");
         if already_recorded {
+            let _ = tokio::task::spawn_blocking(move || match std::fs::remove_file(&legacy_path) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => eprintln!(
+                    "test logins: could not remove retired {}: {error}",
+                    legacy_path.display()
+                ),
+            })
+            .await;
             self.inner.imported.store(true, Ordering::Release);
             return Ok(());
         }
 
-        let legacy_path = self.inner.legacy_dir.join("test-logins.bin");
-        let legacy_logins = tokio::task::spawn_blocking(move || read_legacy(&legacy_path))
+        let read_path = legacy_path.clone();
+        let legacy_logins = tokio::task::spawn_blocking(move || read_legacy(&read_path))
             .await
             .map_err(|_| TestLoginError::Store)??;
 
@@ -176,21 +186,61 @@ impl TestLogins {
             })
             .await?;
 
+        let _ = tokio::task::spawn_blocking(move || match std::fs::remove_file(&legacy_path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => eprintln!(
+                "test logins: could not remove retired {}: {error}",
+                legacy_path.display()
+            ),
+        })
+        .await;
+
         self.inner.imported.store(true, Ordering::Release);
         Ok(())
     }
 
     pub async fn list(&self) -> Result<TestLoginList, TestLoginError> {
         self.ensure_imported().await?;
-        let rows = self
+        let login_ids: Vec<String> = self
             .inner
             .app
-            .scope(async || TestLogin::query().order_by(TestLogin::id.asc()).get().await)
-            .await
-            .map_err(|_| TestLoginError::Store)?;
-        Ok(TestLoginList {
-            items: rows.iter().map(row_to_summary).collect(),
-        })
+            .scope(async || -> Result<Vec<String>, TestLoginError> {
+                let rows = laravel::db::query!("SELECT login_id FROM test_logins ORDER BY id ASC")
+                    .select()
+                    .await
+                    .map_err(|_| TestLoginError::Store)?;
+                Ok(rows
+                    .into_iter()
+                    .filter_map(|row| row.try_get::<String>("login_id").ok())
+                    .collect())
+            })
+            .await?;
+        let mut items = Vec::with_capacity(login_ids.len());
+        for login_id in login_ids {
+            let row = match self
+                .inner
+                .app
+                .scope(async || {
+                    TestLogin::query()
+                        .filter(TestLogin::login_id.eq(login_id.clone()))
+                        .first()
+                        .await
+                })
+                .await
+            {
+                Ok(Some(row)) => row,
+                Ok(None) => continue,
+                Err(error) => {
+                    eprintln!(
+                        "test logins: skipped undecryptable/unreadable login {login_id}: {error:#}"
+                    );
+                    continue;
+                }
+            };
+            items.push(row_to_summary(&row));
+        }
+        Ok(TestLoginList { items })
     }
 
     pub async fn save(

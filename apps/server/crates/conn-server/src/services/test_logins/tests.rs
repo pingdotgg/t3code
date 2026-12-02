@@ -206,8 +206,8 @@ async fn one_shot_legacy_import_preserves_legacy_file_and_never_resurrects_delet
     );
     assert!(listed.items[0].has_otp, "legacy otp preserved");
     assert!(
-        secrets_dir.join("test-logins.bin").exists(),
-        "legacy file must remain on disk for safe downgrade"
+        !secrets_dir.join("test-logins.bin").exists(),
+        "plaintext legacy test-logins.bin must be retired after verified import"
     );
 
     let secrets = store.reveal("legacy-1").await.expect("reveal imported");
@@ -428,12 +428,11 @@ async fn refuses_full_or_oversized_stores_without_changing_them() {
             .await
             .is_err()
     );
-    assert_eq!(
-        conn_support::secret_store::read(&dir.0.join("secrets"), "test-logins")
-            .unwrap()
-            .unwrap(),
-        full.as_bytes()
+    assert!(
+        !dir.0.join("secrets/test-logins.bin").exists(),
+        "plaintext legacy test-logins.bin must be retired after verified import"
     );
+    assert_eq!(store.list().await.unwrap().items.len(), MAX_LOGINS);
     app.shutdown().await;
 
     let oversized_dir = TempDir::new("oversized");
@@ -537,4 +536,73 @@ fn fill_rules_match_t3s_functions() {
         };
         assert_eq!(actual, case["expected"], "{case}");
     }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn corrupt_ciphertext_row_is_skipped_in_list_while_healthy_rows_succeed() {
+    let (_dir, app, store) = boot_store("corrupt-row").await;
+    let healthy = store
+        .save(input(), TestLoginSummaryCreatedBy::User)
+        .await
+        .expect("save healthy");
+    let corrupt = store
+        .save(input(), TestLoginSummaryCreatedBy::User)
+        .await
+        .expect("save corrupt");
+
+    let corrupt_id = corrupt.id.clone();
+    app.scope(async || {
+        laravel::db::query!(
+            "UPDATE test_logins SET password = 'not-valid-ciphertext' WHERE login_id = {corrupt_id}"
+        )
+        .update()
+        .await
+    })
+    .await
+    .expect("corrupt password ciphertext");
+
+    let listed = store
+        .list()
+        .await
+        .expect("list must succeed by skipping the undecryptable row");
+    assert_eq!(listed.items.len(), 1);
+    assert_eq!(listed.items[0].id, healthy.id);
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn lingering_legacy_test_logins_file_is_removed_on_restart_when_marker_exists() {
+    let dir = TempDir::new("lingering-legacy");
+    let secrets_dir = dir.0.join("secrets");
+    let legacy_file = secrets_dir.join("test-logins.bin");
+    let app = AppHandle::boot_with_options(&dir.0, None, None)
+        .await
+        .expect("boot app");
+    let store = TestLogins::new(app.clone(), &dir.0);
+    // First list records the legacy_imports marker.
+    assert!(store.list().await.expect("list").items.is_empty());
+    app.shutdown().await;
+
+    // Simulate a crash that left test-logins.bin behind after legacy_imports was recorded.
+    conn_support::secret_store::write(&secrets_dir, "test-logins", br#"{"version":1,"logins":[]}"#)
+        .expect("write lingering file");
+    assert!(legacy_file.exists());
+
+    let rebooted = AppHandle::boot_with_options(&dir.0, None, None)
+        .await
+        .expect("reboot");
+    let reopened = TestLogins::new(rebooted.clone(), &dir.0);
+    assert!(
+        reopened
+            .list()
+            .await
+            .expect("list after reboot")
+            .items
+            .is_empty()
+    );
+    assert!(
+        !legacy_file.exists(),
+        "lingering plaintext test-logins.bin must be removed when marker is already recorded"
+    );
+    rebooted.shutdown().await;
 }

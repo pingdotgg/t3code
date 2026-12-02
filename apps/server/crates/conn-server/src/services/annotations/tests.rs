@@ -1138,3 +1138,138 @@ async fn legacy_import_retries_after_transient_unreadable_file() {
 
     app.shutdown().await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn failed_annotation_screenshot_update_never_clobbers_existing_screenshot() {
+    let dir = Dir::new("failed-screenshot-update");
+    let (app, store) = open(&dir.0).await;
+
+    let original_png = format!(
+        "data:image/png;base64,{}",
+        conn_support::base64::encode(b"original-png-bytes")
+    );
+    let replacement_png = format!(
+        "data:image/png;base64,{}",
+        conn_support::base64::encode(b"replacement-png-bytes")
+    );
+    let cap1: AnnotationCapture = from_json(json!({
+        "id": "shot-1",
+        "comment": "first",
+        "screenshot": original_png,
+    }))
+    .expect("cap1");
+    store.create(PROJECT, cap1).await.expect("create shot-1");
+    let shot_path = store
+        .screenshot_path(PROJECT, "shot-1".to_string())
+        .await
+        .expect("screenshot_path")
+        .expect("exists");
+    assert_eq!(
+        std::fs::read(&shot_path).expect("read"),
+        b"original-png-bytes"
+    );
+
+    // Inject a trigger that aborts the UPDATE inside the transaction.
+    app.scope(async || {
+        laravel::db::query!(
+            "CREATE TRIGGER abort_annotation_update BEFORE UPDATE ON annotations \
+             BEGIN SELECT RAISE(ABORT, 'simulated failure'); END"
+        )
+        .statement()
+        .await
+    })
+    .await
+    .expect("create trigger");
+
+    let cap2: AnnotationCapture = from_json(json!({
+        "id": "shot-1",
+        "comment": "second",
+        "screenshot": replacement_png,
+    }))
+    .expect("cap2");
+    assert!(
+        store.create(PROJECT, cap2).await.is_err(),
+        "update must fail when transaction aborts"
+    );
+
+    // Original screenshot must be completely intact and no staged file left behind.
+    assert_eq!(
+        std::fs::read(&shot_path).expect("read original"),
+        b"original-png-bytes",
+        "failed DB transaction must never clobber existing screenshot on disk"
+    );
+    let staged_files: Vec<_> = std::fs::read_dir(shot_path.parent().unwrap())
+        .expect("read_dir")
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_name().to_string_lossy().contains(".staged-"))
+        .collect();
+    assert!(
+        staged_files.is_empty(),
+        "staged screenshot must be cleaned up on rollback"
+    );
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn partial_legacy_annotation_import_does_not_mark_complete_and_retries_after_repair() {
+    let dir = Dir::new("partial-legacy-retry");
+    let folder = dir.0.join("annotations").join("proj_partial");
+    std::fs::create_dir_all(&folder).expect("dir");
+    std::fs::write(
+        folder.join("good-note.json"),
+        json!({
+            "id": "good-note",
+            "projectId": "proj:partial",
+            "number": 1,
+            "revision": 1,
+            "status": "todo",
+            "comment": "Valid note",
+            "hasScreenshot": false,
+            "createdAt": "2026-01-01T00:00:00Z"
+        })
+        .to_string(),
+    )
+    .expect("write good");
+    let bad_path = folder.join("bad-note.json");
+    std::fs::write(&bad_path, "{ not valid json").expect("write bad");
+
+    let app = AppHandle::boot_with_options(&dir.0, None, None)
+        .await
+        .expect("boot app");
+    let store = Annotations::new(
+        app.clone(),
+        &dir.0,
+        Arc::new(TestClock::new(1_700_000_000_000)),
+        Arc::new(FixedProjects(vec!["proj:partial".into()])),
+    );
+
+    let first = store.list("proj:partial").await.expect("first list");
+    assert_eq!(first["annotations"].as_array().map(Vec::len), Some(1));
+    assert_eq!(first["annotations"][0]["id"], "good-note");
+
+    // Repair the corrupt legacy file; because legacy_imports was NOT marked complete, the next
+    // list/restart imports the repaired row idempotently.
+    std::fs::write(
+        &bad_path,
+        json!({
+            "id": "bad-note",
+            "projectId": "proj:partial",
+            "number": 2,
+            "revision": 2,
+            "status": "todo",
+            "comment": "Repaired note",
+            "hasScreenshot": false,
+            "createdAt": "2026-01-01T00:01:00Z"
+        })
+        .to_string(),
+    )
+    .expect("repair bad");
+
+    let second = store.list("proj:partial").await.expect("second list");
+    assert_eq!(
+        second["annotations"].as_array().map(Vec::len),
+        Some(2),
+        "repaired legacy annotation must be imported on retry"
+    );
+    app.shutdown().await;
+}

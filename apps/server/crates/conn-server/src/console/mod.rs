@@ -19,20 +19,23 @@ pub mod commands;
 pub struct GlobalStateDirArgs {
     /// Explicit server state directory.
     #[arg(long = "state-dir", global = true)]
-    pub state_dir: Option<PathBuf>,
+    pub state_dir: Vec<PathBuf>,
     /// Base directory (state lives at `<base-dir>/userdata`).
     #[arg(long = "base-dir", global = true)]
-    pub base_dir: Option<PathBuf>,
+    pub base_dir: Vec<PathBuf>,
     /// Alias for `--base-dir`.
     #[arg(long = "home-dir", global = true)]
-    pub home_dir: Option<PathBuf>,
+    pub home_dir: Vec<PathBuf>,
 }
 
 impl GlobalStateDirArgs {
     pub fn resolve(&self) -> Result<PathBuf, String> {
         home::resolve_state_dir(
-            self.state_dir.clone(),
-            self.base_dir.clone().or_else(|| self.home_dir.clone()),
+            self.state_dir.last().cloned(),
+            self.base_dir
+                .last()
+                .cloned()
+                .or_else(|| self.home_dir.last().cloned()),
         )
     }
 }

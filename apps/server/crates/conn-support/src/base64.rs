@@ -13,7 +13,7 @@ const STANDARD_DECODE: GeneralPurpose = GeneralPurpose::new(
     &alphabet::STANDARD,
     GeneralPurposeConfig::new()
         .with_decode_allow_trailing_bits(true)
-        .with_decode_padding_mode(DecodePaddingMode::RequireCanonical),
+        .with_decode_padding_mode(DecodePaddingMode::RequireNone),
 );
 
 const URL_SAFE_DECODE: GeneralPurpose = GeneralPurpose::new(
@@ -35,12 +35,13 @@ pub fn url_encode(bytes: &[u8]) -> String {
 }
 
 /// Standard base64 with padding; `None` when the length is not a multiple of 4 or a character
-/// is outside the alphabet. Allows nonzero trailing bits for legacy wire parity.
+/// is outside the alphabet. Allows nonzero trailing bits and excess trailing `=` padding when the
+/// total length is a multiple of 4, matching legacy wire parity.
 pub fn decode(text: &str) -> Option<Vec<u8>> {
     if !text.len().is_multiple_of(4) {
         return None;
     }
-    STANDARD_DECODE.decode(text).ok()
+    STANDARD_DECODE.decode(text.trim_end_matches('=')).ok()
 }
 
 /// Base64url, with or without trailing `=` padding (including partial or excess trailing `=`);
@@ -111,6 +112,11 @@ mod tests {
         );
         assert_eq!(decode("Zg="), None, "length not multiple of 4");
         assert_eq!(decode("Zg==="), None, "excess padding breaks multiple of 4");
+        assert_eq!(
+            decode("Zm9v===="),
+            Some(b"foo".to_vec()),
+            "over-padded input with multiple-of-4 length matches legacy parity"
+        );
         assert_eq!(decode("Z==="), None, "impossible data length");
         assert_eq!(decode("Zg=a"), None, "interior padding is invalid");
     }
