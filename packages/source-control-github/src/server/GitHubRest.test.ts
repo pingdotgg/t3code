@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import { ChildProcessSpawner } from "effect/process";
@@ -217,12 +218,51 @@ describe("GitHub Actions reads", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect.each([false, true])("distinguishes EOF from overflow (overflow: %s)", (overflow) => {
+    const maxBytes = 16 * 1024 * 1024;
+    const prefix = new Uint8Array(maxBytes);
+    prefix.fill(0x61);
+    const ending = new TextEncoder().encode("\nLast retained line\n");
+    prefix.set(ending, maxBytes - ending.length);
+    let pulls = 0;
+    let cancelled = false;
+    const { layer } = harness(
+      () =>
+        new Response(
+          new ReadableStream<Uint8Array>(
+            {
+              pull: (controller) => {
+                pulls++;
+                if (pulls === 1) controller.enqueue(prefix);
+                else if (!overflow) controller.close();
+                else if (pulls === 2) controller.enqueue(new Uint8Array([0x62]));
+                else controller.error(new Error("The over-limit response was still being read"));
+              },
+              cancel: () => {
+                cancelled = true;
+              },
+            },
+            { highWaterMark: 0 },
+          ),
+        ),
+    );
+    return Effect.gen(function* () {
+      const actions = yield* GitHubActions.make;
+      const result = yield* actions.readJobLog({ ...target, jobId: 49 });
+      expect(result.excerpt).toBe(overflow ? "download-limit" : "tail");
+      expect(result.text.endsWith("\nLast retained line")).toBe(true);
+      expect(pulls).toBe(2);
+      expect(cancelled).toBe(overflow);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("reports an unavailable job log separately from an empty log", () => {
     const { layer } = harness(() => json({ message: "Not Found" }, { status: 404 }));
     return Effect.gen(function* () {
       const actions = yield* GitHubActions.make;
       const error = yield* Effect.flip(actions.readJobLog({ ...target, jobId: 49 }));
       expect(error).toMatchObject({ _tag: "GitHubActionsReadError", reason: "log-unavailable" });
+      expect(error.cause).toBeInstanceOf(GitHubRequestPolicy.GitHubApiNotFoundError);
     }).pipe(Effect.provide(layer));
   });
 
@@ -232,6 +272,17 @@ describe("GitHub Actions reads", () => {
       const actions = yield* GitHubActions.make;
       const error = yield* Effect.flip(actions.listRuns(target));
       expect(error).toMatchObject({ _tag: "GitHubActionsReadError", reason: "access" });
+      expect(error.cause).toBeInstanceOf(GitHubRequestPolicy.GitHubApiNotFoundError);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("keeps the schema error when GitHub returns a malformed runs page", () => {
+    const { layer } = harness(() => json({ workflow_runs: "unexpected" }));
+    return Effect.gen(function* () {
+      const actions = yield* GitHubActions.make;
+      const error = yield* Effect.flip(actions.listRuns(target));
+      expect(error.reason).toBe("request");
+      expect(Schema.isSchemaError(error.cause)).toBe(true);
     }).pipe(Effect.provide(layer));
   });
 });

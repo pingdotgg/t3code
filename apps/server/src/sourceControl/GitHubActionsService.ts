@@ -46,7 +46,7 @@ const make = Effect.gen(function* () {
     if (api === undefined) return yield* new GitHubActionsReadError({ reason: "unsupported" });
     const project = yield* projects
       .getShell(projectId)
-      .pipe(Effect.mapError(() => new GitHubActionsReadError({ reason: "request" })));
+      .pipe(Effect.mapError((cause) => new GitHubActionsReadError({ reason: "request", cause })));
     if (Option.isNone(project)) return yield* new GitHubActionsReadError({ reason: "unsupported" });
     const identity =
       project.value.repositoryIdentity ?? (yield* identities.resolve(project.value.workspaceRoot));

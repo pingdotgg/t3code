@@ -1,8 +1,9 @@
 import type { GitHubActionsJobLog } from "@t3tools/contracts";
 import { msg, T, useGT } from "gt-react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import { type ComposerThreadTarget, useComposerDraftStore } from "../../composerDraftStore";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { m } from "../../i18n/messages";
 import { serializeCodeBlockToMarkdown } from "../../markdown-clipboard";
 import { Button } from "../ui/button";
@@ -21,11 +22,9 @@ export function GitHubActionsLogExcerpt(props: {
   const selectionTooLong = selectionLength > MAX_SELECTION_CHARS;
   const hasOutput = props.log.text.length > 0;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Native textarea events report selection changes even when the log is read-only.
-  useEffect(() => {
-    if (!hasOutput) return;
-    const field = output.current;
+  const attachOutput = useStableCallback((field: HTMLTextAreaElement | null) => {
     if (field === null) return;
+    output.current = field;
     const updateSelection = () => {
       const { selectionStart, selectionEnd, value } = field;
       const length = selectionEnd - selectionStart;
@@ -40,8 +39,9 @@ export function GitHubActionsLogExcerpt(props: {
     return () => {
       field.removeEventListener("select", updateSelection);
       field.removeEventListener("selectionchange", updateSelection);
+      output.current = null;
     };
-  }, [hasOutput]);
+  });
 
   const addSelection = () => {
     const field = output.current;
@@ -102,7 +102,7 @@ export function GitHubActionsLogExcerpt(props: {
         </p>
       )}
       <textarea
-        ref={output}
+        ref={attachOutput}
         aria-label={gt`Job output`}
         readOnly
         spellCheck={false}

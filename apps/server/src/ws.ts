@@ -58,6 +58,7 @@ import {
   type OrchestrationV2Command,
   type GitActionProgressEvent,
   type GitManagerServiceError,
+  GitHubActionsReadError,
   type MessageId,
   type AcpRegistryDeleteSessionInput,
   type AcpRegistryDisableProviderInput,
@@ -2090,10 +2091,17 @@ export const layerWsRpc = (
         return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
       });
 
+      // Provider and decoding failures can carry response details, so only expose the reason.
+      const githubActionsRpcError = ({ reason }: GitHubActionsReadError) =>
+        new GitHubActionsReadError({ reason });
+
       const handlers = ServerWsRpcGroup.of({
-        [WS_METHODS.githubActionsListRuns]: (input) => githubActions.listRuns(input),
-        [WS_METHODS.githubActionsListJobs]: (input) => githubActions.listJobs(input),
-        [WS_METHODS.githubActionsReadJobLog]: (input) => githubActions.readJobLog(input),
+        [WS_METHODS.githubActionsListRuns]: (input) =>
+          githubActions.listRuns(input).pipe(Effect.mapError(githubActionsRpcError)),
+        [WS_METHODS.githubActionsListJobs]: (input) =>
+          githubActions.listJobs(input).pipe(Effect.mapError(githubActionsRpcError)),
+        [WS_METHODS.githubActionsReadJobLog]: (input) =>
+          githubActions.readJobLog(input).pipe(Effect.mapError(githubActionsRpcError)),
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
         [WS_METHODS.issuesComments]: (input) => issues.comments(input),

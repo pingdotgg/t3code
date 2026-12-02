@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientRequest, type HttpClientResponse } from "effect/http";
 
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
@@ -39,6 +40,8 @@ export interface GitHubRestInput {
   /** Revalidate cached answers; 304 returns successfully without spending quota. */
   readonly ifNoneMatch?: string;
   readonly maxResponseBytes?: number;
+  /** Stop a successful download after the first chunk that exceeds the byte cap. */
+  readonly stopOnTruncation?: boolean;
   /** Use the status and headers for a success, but still read error bodies. */
   readonly discardSuccessBody?: boolean;
   /** Defaults to 30 seconds; a whole pull request's patch may need longer. */
@@ -128,6 +131,7 @@ export const make = Effect.gen(function* () {
     readonly allowReserve: boolean;
     readonly acceptNotModified: boolean;
     readonly discardSuccessBody: boolean;
+    readonly stopOnTruncation: boolean;
   }) {
     const host = normalizeHost(input.host);
     // Query strings can expose SHAs or branches in traces.
@@ -147,7 +151,8 @@ export const make = Effect.gen(function* () {
       },
       (headers) =>
         Effect.gen(function* () {
-          const client = input.discardSuccessBody ? scopedClient : httpClient;
+          const client =
+            input.discardSuccessBody || input.stopOnTruncation ? scopedClient : httpClient;
           const response: HttpClientResponse.HttpClientResponse = yield* client
             .execute(input.request.pipe(HttpClientRequest.setHeaders(headers)))
             .pipe(
@@ -155,12 +160,23 @@ export const make = Effect.gen(function* () {
               Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
             );
           const { status, headers: responseHeaders } = response;
+          const success = status >= 200 && status < 300;
           const emptyBody = { text: "", truncated: false, invalidUtf8: false };
+          let responseBytes = 0;
+          const stream =
+            input.stopOnTruncation && success
+              ? response.stream.pipe(
+                  Stream.takeUntil((chunk) => {
+                    responseBytes += chunk.byteLength;
+                    return responseBytes > input.maxResponseBytes;
+                  }),
+                )
+              : response.stream;
           const collected =
-            input.discardSuccessBody && status >= 200 && status < 300
+            input.discardSuccessBody && success
               ? emptyBody
               : yield* collectUint8StreamText({
-                  stream: response.stream,
+                  stream,
                   maxBytes: input.maxResponseBytes,
                 }).pipe(
                   Effect.catchIf(
@@ -214,6 +230,7 @@ export const make = Effect.gen(function* () {
           allowReserve: input.allowReserve ?? interactive,
           acceptNotModified: input.ifNoneMatch !== undefined,
           discardSuccessBody: input.discardSuccessBody === true,
+          stopOnTruncation: input.stopOnTruncation === true,
         }),
       ),
     );

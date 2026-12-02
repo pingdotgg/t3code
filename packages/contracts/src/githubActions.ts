@@ -94,5 +94,6 @@ export class GitHubActionsReadError extends Schema.TaggedError<GitHubActionsRead
       "request",
       "log-unavailable",
     ]),
+    cause: Schema.optionalKey(Schema.Defect()),
   },
 ) {}

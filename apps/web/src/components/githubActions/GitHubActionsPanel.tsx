@@ -157,6 +157,7 @@ function RunRow(props: {
 }) {
   const gt = useGT();
   const id = useId();
+  const messages = useMessages();
   const { run } = props;
   const commit = run.commit.slice(0, 7);
   const shaOrPullRequest =
@@ -189,7 +190,7 @@ function RunRow(props: {
               {run.branch ? <span className="truncate">{run.branch}</span> : null}
               <span className="max-w-28 truncate">{shaOrPullRequest}</span>
               <time className="shrink-0" dateTime={run.createdAt}>
-                {formatRelativeTimeLabel(run.createdAt, props.nowMs)}
+                {formatRelativeTimeLabel(run.createdAt, props.nowMs, messages)}
               </time>
               {run.attempt > 1 ? (
                 <span className="shrink-0">{gt`Attempt ${{ n: run.attempt }}`}</span>

@@ -58,17 +58,20 @@ function readError(error: GitHubApiError): GitHubActionsReadError {
     case "GitHubCliMissingError":
     case "GitHubNotSignedInError":
     case "GitHubApiAuthenticationError":
-      return new GitHubActionsReadError({ reason: "sign-in" });
+      return new GitHubActionsReadError({ reason: "sign-in", cause: error });
     case "GitHubApiNotFoundError":
     case "GitHubHostDisabledError":
-      return new GitHubActionsReadError({ reason: "access" });
+      return new GitHubActionsReadError({ reason: "access", cause: error });
     case "GitHubApiResponseError":
-      return new GitHubActionsReadError({ reason: error.status === 403 ? "access" : "request" });
+      return new GitHubActionsReadError({
+        reason: error.status === 403 ? "access" : "request",
+        cause: error,
+      });
     case "GitHubApiRateLimitError":
     case "SourceControlRateLimitPausedError":
-      return new GitHubActionsReadError({ reason: "rate-limited" });
+      return new GitHubActionsReadError({ reason: "rate-limited", cause: error });
     default:
-      return new GitHubActionsReadError({ reason: "request" });
+      return new GitHubActionsReadError({ reason: "request", cause: error });
   }
 }
 
@@ -118,7 +121,7 @@ export const make = Effect.gen(function* () {
     listRuns: Effect.fn("GitHubActions.listRuns")(function* (input) {
       const page = yield* readPage({ ...input, endpoint: "runs" });
       const response = yield* decodeRuns(page.body).pipe(
-        Effect.mapError(() => new GitHubActionsReadError({ reason: "request" })),
+        Effect.mapError((cause) => new GitHubActionsReadError({ reason: "request", cause })),
       );
       return {
         repository: input.repository,
@@ -144,7 +147,7 @@ export const make = Effect.gen(function* () {
         endpoint: `runs/${input.runId}/attempts/${input.attempt}/jobs`,
       });
       const response = yield* decodeJobs(page.body).pipe(
-        Effect.mapError(() => new GitHubActionsReadError({ reason: "request" })),
+        Effect.mapError((cause) => new GitHubActionsReadError({ reason: "request", cause })),
       );
       return {
         nextPage: page.nextPage,
@@ -167,6 +170,7 @@ export const make = Effect.gen(function* () {
           path,
           operation: "readGitHubActionsJobLog",
           maxResponseBytes: JOB_LOG_MAX_DOWNLOAD_BYTES,
+          stopOnTruncation: true,
           timeout: "60 seconds",
           allowReserve: false,
         })
@@ -174,7 +178,7 @@ export const make = Effect.gen(function* () {
           Effect.mapError((error) =>
             error._tag === "GitHubApiNotFoundError" ||
             (error._tag === "GitHubApiResponseError" && error.status === 410)
-              ? new GitHubActionsReadError({ reason: "log-unavailable" })
+              ? new GitHubActionsReadError({ reason: "log-unavailable", cause: error })
               : readError(error),
           ),
         );
