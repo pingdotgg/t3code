@@ -440,7 +440,9 @@ export async function buildIncomingShareDraft(input: {
       continue;
     }
 
-    const name = resolved?.originalName ?? fallbackName(uri, index, mimeType);
+    const name =
+      resolved?.originalName ??
+      (payload.originalName?.trim() ? payload.originalName : fallbackName(uri, index, mimeType));
     let persistedImageUri: string | undefined;
     let retainedImageUri: string | undefined;
     try {
