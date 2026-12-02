@@ -91,7 +91,8 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>, latin1 = false): ArchiveEntr
   // EF BB BF at the start of a TAR field is part of the name, not a stream BOM.
   const utf8 = new TextDecoder("utf-8", { ignoreBOM: true, fatal: true });
   // Older tars store names in a local 8-bit set (usually Latin-1). Falling back per name would
-  // let a Latin-1 and a UTF-8 name decode to one path, so one such name rereads every name.
+  // let a Latin-1 and a UTF-8 name decode to one path, so one such name rereads every name,
+  // PAX paths included: distinct bytes then always stay distinct paths.
   let notUtf8 = false;
   const decode = (raw: Uint8Array) => {
     const end = raw.indexOf(0);
@@ -186,11 +187,13 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>, latin1 = false): ArchiveEntr
           content[end - 1] !== 10
         )
           throw new PreviewError({ code: "tar-metadata-damaged" });
-        const record = new TextDecoder().decode(content.subarray(separator + 1, end - 1));
-        const equals = record.indexOf("=");
+        const record = content.subarray(separator + 1, end - 1);
+        const equals = record.indexOf(61);
         if (equals < 1) throw new PreviewError({ code: "tar-metadata-damaged" });
-        const key = record.slice(0, equals);
-        const value = record.slice(equals + 1);
+        const key = new TextDecoder().decode(record.subarray(0, equals));
+        const raw = record.subarray(equals + 1);
+        const value =
+          key === "path" || key === "linkpath" ? decode(raw) : new TextDecoder().decode(raw);
         if (["path", "linkpath", "size", "mtime"].includes(key)) {
           if (type === "x") localPax[key] = value;
           else if (value || key === "linkpath") globalPax[key] = value;

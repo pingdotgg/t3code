@@ -535,37 +535,56 @@ it("opens TAR members whose header uses a signed-byte checksum", async () => {
 
 it("reads a legacy Latin-1 TAR's names as Latin-1 without merging members", async () => {
   // GNU tar stores a name's bytes as they are: "café.txt" from a Latin-1 system has the single
-  // byte 0xE9, while C3 A9 in the same archive is "Ã©", not a second "café.txt".
+  // byte 0xE9, while C3 A9 in the same archive (in a header or a PAX path) is "Ã©".
   const encode = (value: string) => new TextEncoder().encode(value);
   const latin1 = (value: string) => Uint8Array.from(value, (char) => char.charCodeAt(0));
-  const entries = [
-    { path: "café.txt", contents: "ONE" },
-    { path: "cafÃ©.txt", contents: "TWO" },
-  ];
-  const bytes = new Uint8Array(entries.length * 1024 + 1024);
-  entries.forEach((entry, index) => {
-    const offset = index * 1024;
-    const contents = encode(entry.contents);
-    bytes.set(latin1(entry.path), offset);
-    bytes.set(encode(contents.length.toString(8).padStart(11, "0") + "\0"), offset + 124);
-    bytes.set(encode("00000000000\0"), offset + 136);
-    bytes.fill(32, offset + 148, offset + 156);
-    bytes.set(encode("0"), offset + 156);
-    const sum = bytes.subarray(offset, offset + 512).reduce((acc, byte) => acc + byte, 0);
-    bytes.set(encode(sum.toString(8).padStart(6, "0") + "\0 "), offset + 148);
-    bytes.set(contents, offset + 512);
-  });
+  const tar = (members: { name: Uint8Array; type?: string; contents: Uint8Array }[]) => {
+    const blocks = members.map(({ name, type = "0", contents }) => {
+      const block = new Uint8Array(512 + Math.ceil(contents.length / 512) * 512);
+      block.set(name);
+      block.set(encode(contents.length.toString(8).padStart(11, "0") + "\0"), 124);
+      block.set(encode("00000000000\0"), 136);
+      block.fill(32, 148, 156);
+      block.set(encode(type), 156);
+      const sum = block.subarray(0, 512).reduce((acc, byte) => acc + byte, 0);
+      block.set(encode(sum.toString(8).padStart(6, "0") + "\0 "), 148);
+      block.set(contents, 512);
+      return block;
+    });
+    const bytes = new Uint8Array(blocks.reduce((total, block) => total + block.length, 1024));
+    blocks.reduce((offset, block) => (bytes.set(block, offset), offset + block.length), 0);
+    return bytes;
+  };
+  const headers = tar([
+    { name: latin1("café.txt"), contents: encode("ONE") },
+    { name: latin1("cafÃ©.txt"), contents: encode("TWO") },
+  ]);
+  const pax = tar([
+    { name: latin1("café.txt"), contents: encode("ONE") },
+    { name: encode("pax"), type: "x", contents: encode("18 path=café.txt\n") },
+    { name: encode("placeholder"), contents: encode("TWO") },
+  ]);
 
   try {
     const request = await startWorker();
-    const result = await request({
-      type: "open",
-      kind: "archive",
-      name: "old.tar",
-      bytes: bytes.buffer,
-    });
-    if (result.type !== "archive") throw new Error(`Expected archive, got ${result.type}`);
-    expect(result.entries.map(({ path }) => path)).toEqual(["café.txt", "cafÃ©.txt"]);
+    for (const bytes of [headers, pax]) {
+      const result = await request({
+        type: "open",
+        kind: "archive",
+        name: "old.tar",
+        bytes: bytes.buffer,
+      });
+      if (result.type !== "archive") throw new Error(`Expected archive, got ${result.type}`);
+      expect(result.entries.map(({ path }) => path)).toEqual(["café.txt", "cafÃ©.txt"]);
+      const contents = await Promise.all(
+        result.entries.map(async ({ path }) => {
+          const entry = await request({ type: "entry", path });
+          if (entry.type !== "entry") throw new Error(`Expected entry, got ${entry.type}`);
+          return new TextDecoder().decode(entry.bytes);
+        }),
+      );
+      expect(contents).toEqual(["ONE", "TWO"]);
+    }
   } finally {
     vi.unstubAllGlobals();
   }
