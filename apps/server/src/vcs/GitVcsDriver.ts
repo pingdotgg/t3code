@@ -261,6 +261,8 @@ export interface GitResolveCommitResult {
 export interface GitRefreshCheckedOutBranchInput {
   cwd: string;
   targetCommit: string;
+  /** Branch the caller expects checked out; another branch switched in meanwhile is left alone. */
+  branch?: string | undefined;
   /** Pre-fetch upstream commit; resetting away is safe only if HEAD stayed here. */
   resetWhenHeadCommit?: string | null | undefined;
 }
