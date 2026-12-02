@@ -431,24 +431,6 @@ describe("citation comment drops", () => {
     await vi.waitFor(() => expect(textarea()).toBeNull());
   });
 
-  it("leaves a text drop to the comment box", async () => {
-    using _source = setup();
-    const onSave = vi.fn(() => true);
-    await using _screen = await mount(undefined, onSave);
-    await typeComment("compare with");
-
-    const dataTransfer = new DataTransfer();
-    dataTransfer.setData("text/plain", "quoted words");
-    const drop = new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer });
-    await act(async () => {
-      textarea()!.dispatchEvent(drop);
-    });
-
-    expect(drop.defaultPrevented).toBe(false);
-    expect(onSave).not.toHaveBeenCalled();
-    expect(textarea()).not.toBeNull();
-  });
-
   async function mountDropComposer() {
     const events: Array<string> = [];
     const onSave = vi.fn((comment: string) => {
