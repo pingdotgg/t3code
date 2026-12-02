@@ -69,14 +69,15 @@ function writeUnconfirmedFork(
   } catch {}
 }
 
+const hasStarted = (shell: NonNullable<ReturnType<typeof readThreadShell>>) =>
+  shell.latestRun !== null || shell.latestUserMessageAt !== null;
+
 /** A stored fork whose side chat already got a run (say, from a duplicated tab) is not reused. */
 function readReusableFork(threadRef: ScopedThreadRef) {
   const stored = readUnconfirmedFork(threadRef);
   if (stored === null) return null;
   const shell = readThreadShell(scopeThreadRef(threadRef.environmentId, stored.targetThreadId));
-  if (shell === null || (shell.latestRun === null && shell.latestUserMessageAt === null)) {
-    return stored;
-  }
+  if (shell === null || !hasStarted(shell)) return stored;
   writeUnconfirmedFork(threadRef, null);
   return null;
 }
@@ -168,6 +169,8 @@ export function useSideChat(input: {
       discard();
       return false;
     }
+    // A reused side chat not yet loaded at the retry may turn out to have its own run.
+    if (reused !== null && hasStarted(sideChat)) return start(threadRef, message, false);
     if (runtimeMode !== sideChat.runtimeMode) {
       const mode = await setThreadRuntimeMode({
         environmentId: threadRef.environmentId,
