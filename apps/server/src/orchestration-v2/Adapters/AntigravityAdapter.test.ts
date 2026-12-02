@@ -1174,6 +1174,14 @@ describe("AntigravityAdapter client file system", () => {
 
       yield* fileSystem.writeFileString(insidePath, "\uFEFFfirst\né中🙂\nlast");
       assert.equal((yield* read(insidePath, { line: 2, limit: 1 })).content, "é中🙂");
+
+      yield* fileSystem.writeFileString(insidePath, "one\r\ntwo\r\nthree");
+      assert.equal((yield* read(insidePath)).content, "one\r\ntwo\r\nthree");
+      assert.equal((yield* read(insidePath, { line: 2, limit: 1 })).content, "two");
+      assert.equal((yield* read(insidePath, { line: 1, limit: 2 })).content, "one\r\ntwo");
+
+      yield* fileSystem.writeFileString(insidePath, "one\r\ntwo\r");
+      assert.equal((yield* read(insidePath, { line: 2, limit: 1 })).content, "two\r");
       yield* fileSystem.writeFileString(insidePath, "inside");
 
       for (const [name, bytes] of [
