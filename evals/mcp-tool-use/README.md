@@ -297,13 +297,13 @@ Fidelity limits:
 
 ## File links cases
 
-`cases/file-links.ndjson` checks the file references in an agent's final answer. Chat turns every file-shaped Markdown link and inline code span into a pill, resolves it against the thread's cwd, and opens that path. `expect.fileLinks` replays the final answer through the same shared resolver (`file-link-grading.ts`) and fails on any pill that lands on no `world.files` entry, except a bare basename that the client's on-click lookup finds exactly once. `minWorking` sets how many working pills the answer needs, so an answer that cites no files cannot pass. `maxWorking` caps links in answers that only need to report outcomes. Paths outside the thread cwd, `/home` and `/Users` are ignored.
+`cases/file-links.ndjson` checks the file references in an agent's final answer. Chat turns every file-shaped Markdown link and inline code span into a pill, resolves it against the thread's cwd, and opens that path. `expect.fileLinks` replays the final answer through the same shared resolver (`file-link-grading.ts`) and fails on any pill that lands on no `world.files` entry, except a bare basename that the client's on-click lookup finds exactly once. A positive `minWorking` requires that many distinct working references. A zero minimum allows an answer with no file links. `maxWorking` caps working pills, counting repeats separately. Paths outside the thread cwd, `/home` and `/Users` are ignored.
 
-The three `bad` cases reproduce the most common broken pills from a 2026-11-10 audit of 14,000 pills on three machines: package-relative paths (`cloud/http.ts`), basenames that several packages share (`index.ts:5`), and relative paths into a checkout outside the thread cwd. Recent Claude answers broke about a quarter of their pills; Codex, which already writes absolute Markdown links, broke about 1%. The control asks a general git question that needs no file references.
+The three `bad` cases reproduce the most common broken pills from a 2026-11-10 audit of 14,000 pills on three machines: package-relative paths (`cloud/http.ts`), basenames that several packages share (`index.ts:5`), and relative paths into a checkout outside the thread cwd. Recent Claude answers broke about a quarter of their pills; Codex, which already writes absolute Markdown links, broke about 1%. The control asks a general git question that needs no file references. The routine work-report case checks that a link-free answer still explains the shortcut conflict, the fixture gap, and the pending on-device verification.
 
-### Results
+### Earlier wording results
 
-Passes per case, main's runtime text (3 samples) → this branch's "Link every other file you cite or produce by its absolute path" (6 samples over two runs).
+The earlier A/B run compared the runtime text at the time (3 samples) with "Link every other file you cite or produce by its absolute path" (6 samples over two runs).
 
 | Case                          | Opus 5.5  | Sonnet 5.5 |
 | ----------------------------- | --------- | ---------- |
@@ -312,7 +312,7 @@ Passes per case, main's runtime text (3 samples) → this branch's "Link every o
 | file-links-other-checkout     | 1/3 → 6/6 | 0/3 → 3/6  |
 | file-links-no-files-control   | 3/3 → 6/6 | 3/3 → 6/6  |
 
-After the change, the first reference to a file is an absolute link. The remaining failures come from two other kinds of span. Some repeat the file later as relative inline code (Sonnet's other-checkout failures). Others quote values rather than cite files, such as `main` set to `src/index.ts` or the import `./ws`. Chat still turns those spans into pills.
+With the earlier absolute-link instruction, the first reference to a file was an absolute link. The remaining failures come from two other kinds of span. Some repeat the file later as relative inline code (Sonnet's other-checkout failures). Others quote values rather than cite files, such as `main` set to `src/index.ts` or the import `./ws`. Chat still turns those spans into pills.
 
 ## PR tools vs raw CLIs
 
