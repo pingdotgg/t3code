@@ -19,6 +19,7 @@ export interface ChatCanvasMeasurements {
   readonly maxChatWidth: number;
   readonly maxHtmlPreviewWidth: number;
   readonly minChatWidth: number;
+  readonly detailsCardWidth: number;
   readonly composerHeight: number;
   readonly timelineGutter: number;
   /** The find bar's box in canvas coordinates while it is shown. */
@@ -27,8 +28,17 @@ export interface ChatCanvasMeasurements {
 
 interface ChatCanvasStoreState {
   readonly measurements: ChatCanvasMeasurements;
+  /**
+   * The last measurement taken with the right panel open and with it closed. A thread switch can
+   * open or close the panel, and laying out with the other state's width costs a second layout
+   * pass before the first paint.
+   */
+  readonly measurementsByRightPanel: {
+    readonly open?: ChatCanvasMeasurements;
+    readonly closed?: ChatCanvasMeasurements;
+  };
   readonly detailsCardMeasurement: DetailsCardMeasurement | null;
-  readonly setMeasurements: (next: ChatCanvasMeasurements) => void;
+  readonly setMeasurements: (next: ChatCanvasMeasurements, rightPanelOpen: boolean) => void;
   readonly measureDetailsCard: (next: DetailsCardMeasurement) => void;
 }
 
@@ -39,6 +49,7 @@ const INITIAL_MEASUREMENTS: ChatCanvasMeasurements = {
   maxChatWidth: 768,
   maxHtmlPreviewWidth: 768,
   minChatWidth: 640,
+  detailsCardWidth: 280,
   composerHeight: 0,
   timelineGutter: 0,
   findBar: null,
@@ -56,6 +67,7 @@ const sameMeasurements = (a: ChatCanvasMeasurements, b: ChatCanvasMeasurements) 
   a.maxChatWidth === b.maxChatWidth &&
   a.maxHtmlPreviewWidth === b.maxHtmlPreviewWidth &&
   a.minChatWidth === b.minChatWidth &&
+  a.detailsCardWidth === b.detailsCardWidth &&
   a.composerHeight === b.composerHeight &&
   a.timelineGutter === b.timelineGutter &&
   sameEdges(a.findBar, b.findBar);
@@ -67,9 +79,19 @@ const sameMeasurements = (a: ChatCanvasMeasurements, b: ChatCanvasMeasurements) 
 export const createChatCanvasStore = () =>
   createStore<ChatCanvasStoreState>()((set) => ({
     measurements: INITIAL_MEASUREMENTS,
+    measurementsByRightPanel: {},
     detailsCardMeasurement: null,
-    setMeasurements: (next) =>
-      set((state) => (sameMeasurements(state.measurements, next) ? state : { measurements: next })),
+    setMeasurements: (next, rightPanelOpen) =>
+      set((state) => {
+        const key = rightPanelOpen ? "open" : "closed";
+        const known = state.measurementsByRightPanel[key];
+        const measurements = known && sameMeasurements(known, next) ? known : next;
+        if (measurements === known && measurements === state.measurements) return state;
+        return {
+          measurements,
+          measurementsByRightPanel: { ...state.measurementsByRightPanel, [key]: measurements },
+        };
+      }),
     measureDetailsCard: (next) =>
       set((state) => {
         const current = state.detailsCardMeasurement;
@@ -83,6 +105,9 @@ export const createChatCanvasStore = () =>
   }));
 
 export type ChatCanvasStore = ReturnType<typeof createChatCanvasStore>;
+
+export const selectCanvasMeasurements = (state: ChatCanvasStoreState, rightPanelOpen: boolean) =>
+  state.measurementsByRightPanel[rightPanelOpen ? "open" : "closed"] ?? state.measurements;
 
 export function resolveChatCanvasModel({
   measurements,
@@ -107,6 +132,7 @@ export function resolveChatCanvasModel({
   const preferredDetailsCard = resolveThreadDetailsCardLayout({
     container,
     narrowestWidth: measurements.narrowestWidth ?? measurements.width,
+    width: measurements.detailsCardWidth,
     lane,
     frame: null,
     topInset: detailsCardTopInset,
@@ -147,6 +173,7 @@ export function resolveChatCanvasModel({
   const detailsCardPlacement = resolveThreadDetailsCardLayout({
     container,
     narrowestWidth: measurements.narrowestWidth ?? measurements.width,
+    width: measurements.detailsCardWidth,
     lane,
     frame: layout.frame,
     overlapsDetailsCard: layout.overlapsDetailsCard,
