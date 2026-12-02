@@ -357,7 +357,7 @@ export const make = Effect.gen(function* () {
     });
     const scope = yield* SourceControlRateLimit.CredentialScope;
     // A refusal pauses only the quota it spent, so an exhausted GraphQL quota leaves REST usable.
-    // One without a quota header is a secondary limit, which GitHub applies across quotas: the host.
+    // A Retry-After marks a secondary limit, which GitHub applies across quotas: the host.
     const hostKey = { provider: SourceControlProviderKind.make("github"), host };
     const key = { ...hostKey, resource: input.resource };
     const recordSuccess = (leases: { readonly host: number; readonly resource: number }) =>
@@ -382,7 +382,11 @@ export const make = Effect.gen(function* () {
           return answer.value;
         case "RateLimited": {
           const retryAt = retryAtFrom(answer.headers, yield* Clock.currentTimeMillis);
-          const resource = answer.headers["x-ratelimit-resource"]?.trim() || undefined;
+          // Retry-After marks a secondary limit, which GitHub applies across quotas, so it pauses the host.
+          const resource =
+            answer.headers["retry-after"] === undefined
+              ? answer.headers["x-ratelimit-resource"]?.trim() || undefined
+              : undefined;
           yield* limits.recordRateLimit(
             resource === undefined
               ? { ...hostKey, lease: leases.host, retryAt }
