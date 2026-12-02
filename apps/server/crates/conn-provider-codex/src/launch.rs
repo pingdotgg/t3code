@@ -236,7 +236,10 @@ pub fn launch_spec(
         program: expand_home(&config.binary),
         args,
         cwd: None,
-        env_remove: Vec::new(),
+        env_remove: vec![
+            "CONN_LARAVEL_APP_KEY".to_owned(),
+            "CONN_LARAVEL_APP_PREVIOUS_KEYS".to_owned(),
+        ],
         env_set,
     }
 }
@@ -757,9 +760,10 @@ mod tests {
                 ("OPENAI_BASE_URL".into(), "http://router".into()),
             ]
         );
-        assert!(
-            spec.env_remove.is_empty(),
-            "the host environment passes through"
+        assert_eq!(
+            spec.env_remove,
+            ["CONN_LARAVEL_APP_KEY", "CONN_LARAVEL_APP_PREVIOUS_KEYS"],
+            "only Conn's embedded Laravel encryption keys are stripped from the host environment"
         );
         let from_env = launch_spec(&config, Some("--disable bar"), true);
         assert_eq!(

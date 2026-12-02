@@ -359,6 +359,9 @@ async fn run(
     for (key, value) in env {
         command.env(key, value);
     }
+    command
+        .env_remove("CONN_LARAVEL_APP_KEY")
+        .env_remove("CONN_LARAVEL_APP_PREVIOUS_KEYS");
     conn_support::spawn_guard::check(command.as_std());
     let mut child = command.spawn()?;
     let pid = child.id().unwrap_or(0);

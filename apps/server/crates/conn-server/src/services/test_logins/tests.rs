@@ -567,7 +567,23 @@ async fn corrupt_ciphertext_row_is_skipped_in_list_while_healthy_rows_succeed() 
         .expect("list must succeed by skipping the undecryptable row");
     assert_eq!(listed.items.len(), 1);
     assert_eq!(listed.items[0].id, healthy.id);
+
+    // Corrupt row must still be removable directly by SQL without decrypting it first!
+    store
+        .remove(&corrupt.id)
+        .await
+        .expect("corrupt ciphertext row must be removable so it never stays stuck against the cap");
+    assert!(
+        matches!(store.remove(&corrupt.id).await, Err(TestLoginError::NotFound(_))),
+        "second remove of deleted corrupt row must return NotFound"
+    );
+
+    // Store/DB errors (e.g. closed pool) must propagate Err rather than returning an empty list.
     app.shutdown().await;
+    assert!(
+        matches!(store.list().await, Err(TestLoginError::Store)),
+        "DB/pool error during list() must propagate TestLoginError::Store"
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]

@@ -3382,3 +3382,18 @@ async fn stop_waits_for_webhook_admission_between_stopped_check_and_joinset_spaw
     );
     env.app().await.shutdown().await;
 }
+
+#[tokio::test]
+async fn load_from_db_propagates_store_errors_instead_of_treating_them_as_skipped_rows() {
+    let env = Env::new("load-from-db-store-err", "2026-04-01T00:00:00.000Z");
+    let app = env.app().await;
+    app.shutdown().await;
+
+    let err = super::load_from_db(&app)
+        .await
+        .expect_err("closed DB pool must propagate Err rather than returning empty list");
+    assert!(
+        err.contains("cannot load from app.sqlite"),
+        "unexpected error: {err}"
+    );
+}

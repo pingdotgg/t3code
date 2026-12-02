@@ -28,6 +28,9 @@ use laravel::{
 /// Persistent `APP_KEY` file in the server state directory (`0600`).
 pub const APP_KEY_FILE: &str = "laravel-app.key";
 
+/// Prefix for temporary key files staged before atomic publication.
+pub const APP_KEY_TMP_PREFIX: &str = "laravel-app.key.tmp-";
+
 /// Conn-specific environment variable for overriding the embedded Laravel `APP_KEY`.
 pub const APP_KEY_ENV: &str = "CONN_LARAVEL_APP_KEY";
 
@@ -215,12 +218,17 @@ impl AppHandle {
         app.boot()
             .await
             .map_err(|error| LaravelAppError::Boot(format!("{error:#}")))?;
+        app.encrypter()
+            .map_err(|error| LaravelAppError::InvalidKey(error.to_string()))?;
 
         let state_dir_for_lock = state_dir.to_path_buf();
-        let _migrate_lock =
-            tokio::task::spawn_blocking(move || acquire_migration_lock(&state_dir_for_lock))
-                .await
-                .map_err(|error| LaravelAppError::Join(error.to_string()))??;
+        let _migrate_lock = tokio::task::spawn_blocking(move || {
+            let lock = acquire_migration_lock(&state_dir_for_lock)?;
+            sweep_abandoned_key_tmp_files(&state_dir_for_lock);
+            Ok::<_, io::Error>(lock)
+        })
+        .await
+        .map_err(|error| LaravelAppError::Join(error.to_string()))??;
         let migrate = app.command("migrate --force").await;
         drop(_migrate_lock);
         if migrate.exit_code() != 0 {
@@ -532,7 +540,8 @@ pub(crate) fn acquire_migration_lock(state_dir: &Path) -> io::Result<MigrationLo
     Ok(MigrationLockGuard(file))
 }
 
-/// Validates that `raw` is a 32-byte AES-256 Laravel key (`base64:<44 chars>` or 32 raw bytes).
+/// Validates that `raw` is a 32-byte AES-256 Laravel key using Laravel's own strict
+/// [`Encrypter::new`] parser (canonical standard base64 with zero trailing bits, or 32 raw bytes).
 pub(crate) fn validate_aes256_app_key(raw: &str) -> Result<String, LaravelAppError> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -540,19 +549,9 @@ pub(crate) fn validate_aes256_app_key(raw: &str) -> Result<String, LaravelAppErr
             "key must not be empty".to_owned(),
         ));
     }
-    let decoded_len = if let Some(b64) = trimmed.strip_prefix("base64:") {
-        let bytes = decode_standard_base64(b64).ok_or_else(|| {
-            LaravelAppError::InvalidKey("base64: key is not valid base64".to_owned())
-        })?;
-        bytes.len()
-    } else {
-        trimmed.len()
-    };
-    if decoded_len != 32 {
-        return Err(LaravelAppError::InvalidKey(format!(
-            "expected a 32-byte AES-256 key, got {decoded_len} bytes"
-        )));
-    }
+    Encrypter::new(trimmed, Cipher::Aes256Cbc).map_err(|error| {
+        LaravelAppError::InvalidKey(format!("{error} (expected a 32-byte AES-256 key)"))
+    })?;
     Ok(trimmed.to_owned())
 }
 
@@ -575,45 +574,19 @@ fn validate_previous_keys(raw: Option<&str>) -> Result<Option<String>, LaravelAp
     }
 }
 
-fn decode_standard_base64(input: &str) -> Option<Vec<u8>> {
-    let bytes = input.as_bytes();
-    if bytes.is_empty() || !bytes.len().is_multiple_of(4) {
-        return None;
-    }
-    let mut out = Vec::with_capacity((bytes.len() / 4) * 3);
-    for (idx, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
-        let is_last = (idx + 1) * 4 == bytes.len();
-        let a = b64_val(chunk[0])?;
-        let b = b64_val(chunk[1])?;
-        let c_pad = chunk[2] == b'=';
-        let d_pad = chunk[3] == b'=';
-        if (c_pad || d_pad) && !is_last {
-            return None;
+/// Sweeps any abandoned `laravel-app.key.tmp-*` (or legacy `laravel-app.key.*.tmp`) files left
+/// behind in `state_dir` by a crashed process. Must be called while holding `acquire_migration_lock`.
+fn sweep_abandoned_key_tmp_files(state_dir: &Path) {
+    let Ok(entries) = fs::read_dir(state_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let is_tmp = name.starts_with(APP_KEY_TMP_PREFIX)
+            || (name.starts_with("laravel-app.key.") && name.ends_with(".tmp"));
+        if is_tmp {
+            let _ = fs::remove_file(entry.path());
         }
-        if c_pad && !d_pad {
-            return None;
-        }
-        out.push((a << 2) | (b >> 4));
-        if !c_pad {
-            let c = b64_val(chunk[2])?;
-            out.push((b << 4) | (c >> 2));
-            if !d_pad {
-                let d = b64_val(chunk[3])?;
-                out.push((c << 6) | d);
-            }
-        }
-    }
-    Some(out)
-}
-
-const fn b64_val(byte: u8) -> Option<u8> {
-    match byte {
-        b'A'..=b'Z' => Some(byte - b'A'),
-        b'a'..=b'z' => Some(byte - b'a' + 26),
-        b'0'..=b'9' => Some(byte - b'0' + 52),
-        b'+' => Some(62),
-        b'/' => Some(63),
-        _ => None,
     }
 }
 
@@ -696,6 +669,15 @@ fn load_or_create_app_key(
             return Ok((validated, key_path));
         }
     }
+    let _lock = acquire_migration_lock(state_dir)?;
+    if key_path.try_exists()? {
+        let existing = fs::read_to_string(&key_path)?;
+        let trimmed = existing.trim();
+        if !trimmed.is_empty() {
+            let validated = validate_aes256_app_key(trimmed)?;
+            return Ok((validated, key_path));
+        }
+    }
     let db_path = state_dir.join(APP_DB_FILE);
     if db_has_encrypted_rows(&db_path)? {
         return Err(LaravelAppError::MissingKeyForEncryptedDb {
@@ -704,13 +686,16 @@ fn load_or_create_app_key(
         });
     }
     let generated = Encrypter::generate_key(Cipher::Aes256Cbc);
-    write_new_private_key(&key_path, &generated)
+    let created = write_new_private_key(&key_path, &generated)?;
+    sweep_abandoned_key_tmp_files(state_dir);
+    Ok(created)
 }
 
 /// Atomically creates `<state-dir>/laravel-app.key` (`0600`) without clobbering a key written by
-/// a concurrent process. Writes to a private temp file, `sync_all()`s it, publishes via exclusive
-/// `hard_link`, removes the temp file, and fsyncs the parent directory. On `AlreadyExists`, reads
-/// and validates the winning key without ever overwriting it.
+/// a concurrent process. Writes to a private `laravel-app.key.tmp-<uuid>` file, `sync_all()`s it,
+/// publishes via exclusive `hard_link`, removes the temp file, and propagates parent directory
+/// `sync_all()` errors. On `AlreadyExists`, reads and validates the winning key without ever
+/// overwriting it.
 fn write_new_private_key(
     key_path: &Path,
     generated: &str,
@@ -720,7 +705,7 @@ fn write_new_private_key(
     let parent = key_path
         .parent()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "key_path has no parent"))?;
-    let tmp_path = parent.join(format!("{APP_KEY_FILE}.{}.tmp", conn_support::uuid_v4()));
+    let tmp_path = parent.join(format!("{APP_KEY_TMP_PREFIX}{}", conn_support::uuid_v4()));
 
     let link_result = (|| -> io::Result<()> {
         let mut options = fs::OpenOptions::new();
@@ -741,8 +726,8 @@ fn write_new_private_key(
     match link_result {
         Ok(()) => {
             #[cfg(unix)]
-            if let Ok(dir) = fs::File::open(parent) {
-                let _ = dir.sync_all();
+            {
+                fs::File::open(parent)?.sync_all()?;
             }
             Ok((generated.to_owned(), key_path.to_path_buf()))
         }
@@ -890,6 +875,8 @@ fn build_cli_app_with_connection(
             crate::console::register(commands);
         })
         .try_create()?;
+    app.encrypter()
+        .map_err(|error| LaravelAppError::InvalidKey(error.to_string()))?;
 
     Ok(app)
 }
@@ -1313,5 +1300,54 @@ mod tests {
         for handle in handles {
             handle.shutdown().await;
         }
+    }
+
+    #[tokio::test]
+    async fn boot_rejects_non_canonical_base64_padding_key_and_sweeps_abandoned_tmp_files() {
+        let dir = TempDir::new("non-canonical-key");
+        // 32 zero bytes in canonical standard base64 ends with `A=`; changing the last data char
+        // to `B` sets a non-zero trailing padding bit which Laravel's `Encrypter::new` rejects.
+        let non_canonical = "base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB=".to_owned();
+
+        assert!(
+            matches!(
+                validate_aes256_app_key(&non_canonical),
+                Err(LaravelAppError::InvalidKey(_))
+            ),
+            "non-canonical base64 padding must be rejected by validate_aes256_app_key"
+        );
+        let active_err = AppHandle::boot_with_options(&dir.0, Some(non_canonical.clone()), None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(active_err, LaravelAppError::InvalidKey(_)),
+            "boot must reject non-canonical active key, got: {active_err}"
+        );
+        let prev_err = AppHandle::boot_with_keys(&dir.0, None, Some(non_canonical), None)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(prev_err, LaravelAppError::InvalidKey(_)),
+            "boot must reject non-canonical CONN_LARAVEL_APP_PREVIOUS_KEYS entry, got: {prev_err}"
+        );
+
+        // Abandoned temp key files must be swept during boot recovery.
+        let abandoned_new = dir.0.join(format!("{APP_KEY_TMP_PREFIX}deadbeef"));
+        let abandoned_old = dir.0.join("laravel-app.key.old-uuid.tmp");
+        fs::write(&abandoned_new, b"stale").expect("write abandoned tmp");
+        fs::write(&abandoned_old, b"stale-old").expect("write legacy abandoned tmp");
+
+        let app = AppHandle::boot_with_options(&dir.0, None, None)
+            .await
+            .expect("normal boot succeeds");
+        assert!(
+            !abandoned_new.exists(),
+            "boot recovery must sweep abandoned laravel-app.key.tmp-* files"
+        );
+        assert!(
+            !abandoned_old.exists(),
+            "boot recovery must sweep legacy abandoned laravel-app.key.*.tmp files"
+        );
+        app.shutdown().await;
     }
 }

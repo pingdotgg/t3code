@@ -248,6 +248,8 @@ pub fn read_login_shell(
         .arg("-ilc")
         .arg(command)
         .envs(extra_env.iter().map(|(k, v)| (*k, v)))
+        .env_remove("CONN_LARAVEL_APP_KEY")
+        .env_remove("CONN_LARAVEL_APP_PREVIOUS_KEYS")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

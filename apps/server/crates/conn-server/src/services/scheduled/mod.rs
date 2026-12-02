@@ -28,7 +28,6 @@ use tokio::sync::{Mutex, Notify, mpsc, watch};
 
 use crate::{
     laravel_app::AppHandle,
-    models::ScheduledTaskRecord,
     services::{clock::Clock, secrets::SecretRequests},
 };
 
@@ -574,8 +573,34 @@ async fn upsert_task_in_tx(
     Ok(())
 }
 
+struct RawScheduledTaskRow {
+    task_id: String,
+    title: String,
+    prompt: String,
+    enabled: bool,
+    schedule_json: String,
+    project_id: String,
+    thread_id: Option<String>,
+    thread_mode: Option<String>,
+    workspace_strategy_json: String,
+    model_selection_json: String,
+    runtime_mode: String,
+    interaction_mode: String,
+    created_by: String,
+    creation_source: String,
+    created_at_iso: String,
+    updated_at_iso: String,
+    next_run_at: Option<String>,
+    last_run_at: Option<String>,
+    last_run_status: String,
+    last_run_error: Option<String>,
+    run_count: i64,
+    webhook_token: Option<String>,
+    webhook_secret: Option<String>,
+}
+
 fn decode_record(
-    record: ScheduledTaskRecord,
+    record: RawScheduledTaskRow,
 ) -> Result<(ScheduledTask, Option<webhook::Credentials>), String> {
     let parse_json = |text: &str, field: &str| -> Result<Value, String> {
         serde_json::from_str(text).map_err(|e| format!("bad {field}: {e}"))
@@ -610,9 +635,7 @@ fn decode_record(
     let credentials = if matches!(schedule, ScheduledTaskSchedule::Webhook(_)) {
         record.webhook_token.map(|token| webhook::Credentials {
             token,
-            secret: record
-                .webhook_secret
-                .map(laravel::crypt::Encrypted::into_inner),
+            secret: record.webhook_secret,
         })
     } else {
         None
@@ -777,54 +800,108 @@ async fn retire_legacy_json_after_checkpoint(app: &AppHandle, legacy_path: PathB
 }
 
 async fn load_from_db(app: &AppHandle) -> Result<Loaded, String> {
-    let task_ids: Vec<String> = app
-        .scope(async || -> Result<Vec<String>, String> {
-            let rows =
-                laravel::db::query!("SELECT task_id FROM scheduled_tasks ORDER BY rowid ASC")
-                    .select()
-                    .await
-                    .map_err(|error| {
-                        format!("scheduled tasks: cannot load from app.sqlite: {error:#}")
-                    })?;
-            Ok(rows
-                .into_iter()
-                .filter_map(|row| row.try_get::<String>("task_id").ok())
-                .collect())
-        })
-        .await?;
-    let mut tasks = Vec::with_capacity(task_ids.len().min(MAX_TASKS));
-    let mut credentials = HashMap::new();
-    for task_id in task_ids {
-        let record = match app
-            .scope(async || {
-                ScheduledTaskRecord::query()
-                    .filter(ScheduledTaskRecord::task_id.eq(task_id.clone()))
-                    .first()
-                    .await
-            })
-            .await
-        {
-            Ok(Some(record)) => record,
-            Ok(None) => continue,
-            Err(error) => {
-                eprintln!(
-                    "scheduled tasks: skipped undecryptable/unreadable task {task_id}: {error:#}"
-                );
-                continue;
-            }
-        };
-        match decode_record(record) {
-            Ok((task, creds)) if tasks.len() < MAX_TASKS => {
-                if let Some(creds) = creds {
-                    credentials.insert(task.id.clone(), creds);
+    app.scope(async || -> Result<Loaded, String> {
+        let rows = laravel::db::query!(
+            "SELECT task_id, title, prompt, enabled, schedule_json, project_id, thread_id,
+                    thread_mode, workspace_strategy_json, model_selection_json, runtime_mode,
+                    interaction_mode, created_by, creation_source, created_at, updated_at,
+                    next_run_at, last_run_at, last_run_status, last_run_error, run_count,
+                    webhook_token, webhook_secret
+             FROM scheduled_tasks ORDER BY rowid ASC"
+        )
+        .select()
+        .await
+        .map_err(|error| format!("scheduled tasks: cannot load from app.sqlite: {error:#}"))?;
+
+        let mut tasks = Vec::with_capacity(rows.len().min(MAX_TASKS));
+        let mut credentials = HashMap::new();
+        for row in rows {
+            let task_id = match row.try_get::<String>("task_id") {
+                Ok(id) => id,
+                Err(error) => {
+                    eprintln!("scheduled tasks: skipped unreadable task row: {error:#}");
+                    continue;
                 }
-                tasks.push(task);
+            };
+            let webhook_secret_cipher = match row.try_get::<Option<String>>("webhook_secret") {
+                Ok(value) => value,
+                Err(error) => {
+                    eprintln!(
+                        "scheduled tasks: skipped unreadable task {task_id} (webhook_secret): {error:#}"
+                    );
+                    continue;
+                }
+            };
+            let webhook_secret = match webhook_secret_cipher {
+                Some(cipher) => match laravel::crypt::decrypt_string(&cipher) {
+                    Ok(plain) => Some(plain),
+                    Err(error)
+                        if error
+                            .chain()
+                            .any(|cause| cause.is::<laravel::crypt::DecryptError>()) =>
+                    {
+                        eprintln!(
+                            "scheduled tasks: skipped undecryptable task {task_id}: {error:#}"
+                        );
+                        continue;
+                    }
+                    Err(error) => {
+                        return Err(format!(
+                            "scheduled tasks: cannot decrypt task {task_id}: {error:#}"
+                        ));
+                    }
+                },
+                None => None,
+            };
+            let raw = match (|| -> laravel::Result<RawScheduledTaskRow> {
+                Ok(RawScheduledTaskRow {
+                    task_id: task_id.clone(),
+                    title: row.try_get("title")?,
+                    prompt: row.try_get("prompt")?,
+                    enabled: row.try_get("enabled")?,
+                    schedule_json: row.try_get("schedule_json")?,
+                    project_id: row.try_get("project_id")?,
+                    thread_id: row.try_get("thread_id")?,
+                    thread_mode: row.try_get("thread_mode")?,
+                    workspace_strategy_json: row.try_get("workspace_strategy_json")?,
+                    model_selection_json: row.try_get("model_selection_json")?,
+                    runtime_mode: row.try_get("runtime_mode")?,
+                    interaction_mode: row.try_get("interaction_mode")?,
+                    created_by: row.try_get("created_by")?,
+                    creation_source: row.try_get("creation_source")?,
+                    created_at_iso: row.try_get("created_at")?,
+                    updated_at_iso: row.try_get("updated_at")?,
+                    next_run_at: row.try_get("next_run_at")?,
+                    last_run_at: row.try_get("last_run_at")?,
+                    last_run_status: row.try_get("last_run_status")?,
+                    last_run_error: row.try_get("last_run_error")?,
+                    run_count: row.try_get("run_count")?,
+                    webhook_token: row.try_get("webhook_token")?,
+                    webhook_secret,
+                })
+            })() {
+                Ok(raw) => raw,
+                Err(error) => {
+                    eprintln!("scheduled tasks: skipped unreadable task {task_id}: {error:#}");
+                    continue;
+                }
+            };
+            match decode_record(raw) {
+                Ok((task, creds)) if tasks.len() < MAX_TASKS => {
+                    if let Some(creds) = creds {
+                        credentials.insert(task.id.clone(), creds);
+                    }
+                    tasks.push(task);
+                }
+                Ok((task, _)) => eprintln!("scheduled tasks: over {MAX_TASKS}; dropped {}", task.id),
+                Err(error) => {
+                    eprintln!("scheduled tasks: skipped undecodable task {task_id}: {error}")
+                }
             }
-            Ok((task, _)) => eprintln!("scheduled tasks: over {MAX_TASKS}; dropped {}", task.id),
-            Err(error) => eprintln!("scheduled tasks: skipped an undecodable task: {error}"),
         }
-    }
-    Ok((tasks, credentials))
+        Ok((tasks, credentials))
+    })
+    .await
 }
 
 impl ScheduledTasks {

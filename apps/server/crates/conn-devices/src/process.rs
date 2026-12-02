@@ -81,6 +81,9 @@ impl Run {
             command.current_dir(cwd);
         }
         command
+            .env_remove("CONN_LARAVEL_APP_KEY")
+            .env_remove("CONN_LARAVEL_APP_PREVIOUS_KEYS");
+        command
     }
 
     /// Runs to the end, or kills the process at the deadline.

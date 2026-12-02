@@ -214,44 +214,100 @@ impl TestLogins {
 
     pub async fn list(&self) -> Result<TestLoginList, TestLoginError> {
         self.ensure_imported().await?;
-        let login_ids: Vec<String> = self
+        let items = self
             .inner
             .app
-            .scope(async || -> Result<Vec<String>, TestLoginError> {
-                let rows = laravel::db::query!("SELECT login_id FROM test_logins ORDER BY id ASC")
-                    .select()
-                    .await
-                    .map_err(|_| TestLoginError::Store)?;
-                Ok(rows
-                    .into_iter()
-                    .filter_map(|row| row.try_get::<String>("login_id").ok())
-                    .collect())
+            .scope(async || -> Result<Vec<TestLoginSummary>, TestLoginError> {
+                let rows = laravel::db::query!(
+                    "SELECT login_id, label, url, username, password, otp_secret, created_by, created_at_iso \
+                     FROM test_logins ORDER BY id ASC"
+                )
+                .select()
+                .await
+                .map_err(|_| TestLoginError::Store)?;
+
+                let mut items = Vec::with_capacity(rows.len());
+                for row in rows {
+                    let login_id = match row.try_get::<String>("login_id") {
+                        Ok(id) => id,
+                        Err(error) => {
+                            eprintln!("test logins: skipped unreadable login row: {error:#}");
+                            continue;
+                        }
+                    };
+                    let password_cipher = match row.try_get::<String>("password") {
+                        Ok(cipher) => cipher,
+                        Err(error) => {
+                            eprintln!(
+                                "test logins: skipped unreadable login {login_id} (password): {error:#}"
+                            );
+                            continue;
+                        }
+                    };
+                    match laravel::crypt::decrypt_string(&password_cipher) {
+                        Ok(_) => {}
+                        Err(error)
+                            if error
+                                .chain()
+                                .any(|cause| cause.is::<laravel::crypt::DecryptError>()) =>
+                        {
+                            eprintln!(
+                                "test logins: skipped undecryptable login {login_id}: {error:#}"
+                            );
+                            continue;
+                        }
+                        Err(_) => return Err(TestLoginError::Store),
+                    }
+                    let otp_cipher = match row.try_get::<Option<String>>("otp_secret") {
+                        Ok(cipher) => cipher,
+                        Err(error) => {
+                            eprintln!(
+                                "test logins: skipped unreadable login {login_id} (otp_secret): {error:#}"
+                            );
+                            continue;
+                        }
+                    };
+                    let has_otp = match otp_cipher {
+                        Some(cipher) => match laravel::crypt::decrypt_string(&cipher) {
+                            Ok(_) => true,
+                            Err(error)
+                                if error
+                                    .chain()
+                                    .any(|cause| cause.is::<laravel::crypt::DecryptError>()) =>
+                            {
+                                eprintln!(
+                                    "test logins: skipped undecryptable login {login_id} (otp_secret): {error:#}"
+                                );
+                                continue;
+                            }
+                            Err(_) => return Err(TestLoginError::Store),
+                        },
+                        None => false,
+                    };
+                    let summary = match (|| -> laravel::Result<TestLoginSummary> {
+                        Ok(TestLoginSummary {
+                            id: login_id.clone(),
+                            label: row.try_get("label")?,
+                            url: row.try_get("url")?,
+                            username: row.try_get("username")?,
+                            has_otp,
+                            created_at: row.try_get("created_at_iso")?,
+                            created_by: parse_created_by(&row.try_get::<String>("created_by")?),
+                        })
+                    })() {
+                        Ok(summary) => summary,
+                        Err(error) => {
+                            eprintln!(
+                                "test logins: skipped unreadable login {login_id}: {error:#}"
+                            );
+                            continue;
+                        }
+                    };
+                    items.push(summary);
+                }
+                Ok(items)
             })
             .await?;
-        let mut items = Vec::with_capacity(login_ids.len());
-        for login_id in login_ids {
-            let row = match self
-                .inner
-                .app
-                .scope(async || {
-                    TestLogin::query()
-                        .filter(TestLogin::login_id.eq(login_id.clone()))
-                        .first()
-                        .await
-                })
-                .await
-            {
-                Ok(Some(row)) => row,
-                Ok(None) => continue,
-                Err(error) => {
-                    eprintln!(
-                        "test logins: skipped undecryptable/unreadable login {login_id}: {error:#}"
-                    );
-                    continue;
-                }
-            };
-            items.push(row_to_summary(&row));
-        }
         Ok(TestLoginList { items })
     }
 
@@ -344,13 +400,13 @@ impl TestLogins {
         self.inner
             .app
             .scope(async || -> Result<(), TestLoginError> {
-                let login = TestLogin::query()
-                    .filter(TestLogin::login_id.eq(id.clone()))
-                    .first()
+                let deleted = laravel::db::query!("DELETE FROM test_logins WHERE login_id = {id}")
+                    .delete()
                     .await
-                    .map_err(|_| TestLoginError::Store)?
-                    .ok_or(TestLoginError::NotFound(id))?;
-                login.delete().await.map_err(|_| TestLoginError::Store)?;
+                    .map_err(|_| TestLoginError::Store)?;
+                if deleted == 0 {
+                    return Err(TestLoginError::NotFound(id));
+                }
                 Ok(())
             })
             .await

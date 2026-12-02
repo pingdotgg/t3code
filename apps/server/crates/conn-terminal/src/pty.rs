@@ -32,8 +32,10 @@ const DROPPED_ENV: &[&str] = &[
     "ZELLIJ",
     "ZELLIJ_SESSION_NAME",
     "ZELLIJ_PANE_ID",
+    "CONN_LARAVEL_APP_KEY",
+    "CONN_LARAVEL_APP_PREVIOUS_KEYS",
 ];
-const DROPPED_ENV_PREFIXES: &[&str] = &["T3CODE_", "VITE_", "CONN_SERVER_"];
+const DROPPED_ENV_PREFIXES: &[&str] = &["T3CODE_", "VITE_", "CONN_SERVER_", "CONN_LARAVEL_"];
 
 /// One read from the PTY. Larger output arrives as several events.
 pub(crate) const READ_BYTES: usize = 8 * 1024;
@@ -56,17 +58,32 @@ pub(crate) fn shell_env(
     runtime: &BTreeMap<String, String>,
     version: &str,
 ) -> Vec<(OsString, OsString)> {
-    let mut env: BTreeMap<OsString, OsString> = std::env::vars_os()
-        .filter(|(key, _)| {
-            let key = key.to_string_lossy();
-            let upper = key.to_ascii_uppercase();
-            !DROPPED_ENV.contains(&key.as_ref())
-                && !DROPPED_ENV_PREFIXES.iter().any(|p| upper.starts_with(p))
-        })
+    shell_env_from(std::env::vars_os(), runtime, version)
+}
+
+fn is_dropped_env_key(key: &std::ffi::OsStr) -> bool {
+    let key = key.to_string_lossy();
+    let upper = key.to_ascii_uppercase();
+    DROPPED_ENV.contains(&key.as_ref())
+        || DROPPED_ENV.contains(&upper.as_str())
+        || DROPPED_ENV_PREFIXES.iter().any(|p| upper.starts_with(p))
+}
+
+fn shell_env_from(
+    inherited: impl IntoIterator<Item = (OsString, OsString)>,
+    runtime: &BTreeMap<String, String>,
+    version: &str,
+) -> Vec<(OsString, OsString)> {
+    let mut env: BTreeMap<OsString, OsString> = inherited
+        .into_iter()
+        .filter(|(key, _)| !is_dropped_env_key(key))
         .collect();
     // The login shell's PATH, as T3's `process.env` carries it (`conn_support::login_env`).
     for (key, value) in conn_support::login_env::vars() {
-        env.insert(key.into(), value);
+        let key_os = OsString::from(key);
+        if !is_dropped_env_key(&key_os) {
+            env.insert(key_os, value);
+        }
     }
     let had_colorterm = env.contains_key(&OsString::from("COLORTERM"));
     env.insert("TERM".into(), "xterm-256color".into());
@@ -440,6 +457,28 @@ mod tests {
         assert_eq!(env["TERM_PROGRAM_VERSION"], "1.2.3");
         assert!(env["fish_features"].contains("no-query-term"));
         assert!(!env.keys().any(|k| k.starts_with("T3CODE_") || k == "TMUX"));
+    }
+
+    #[test]
+    fn shell_env_strips_conn_laravel_encryption_keys() {
+        let inherited = vec![
+            (
+                OsString::from("CONN_LARAVEL_APP_KEY"),
+                OsString::from("base64:secret-active-key"),
+            ),
+            (
+                OsString::from("CONN_LARAVEL_APP_PREVIOUS_KEYS"),
+                OsString::from("base64:secret-prev-key"),
+            ),
+            (OsString::from("KEEP_VAR"), OsString::from("visible")),
+        ];
+        let env: BTreeMap<_, _> = shell_env_from(inherited, &BTreeMap::new(), "1.2.3")
+            .into_iter()
+            .map(|(k, v)| (k.into_string().unwrap(), v.into_string().unwrap()))
+            .collect();
+        assert!(!env.contains_key("CONN_LARAVEL_APP_KEY"));
+        assert!(!env.contains_key("CONN_LARAVEL_APP_PREVIOUS_KEYS"));
+        assert_eq!(env.get("KEEP_VAR").map(String::as_str), Some("visible"));
     }
 
     #[test]
