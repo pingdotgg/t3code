@@ -63,16 +63,17 @@ export function startHostPressureAutoMove(): void {
     for (const stamp of stamps) local.add(stamp);
     writeMoved([...new Set([...readMoved(), ...stamps])]);
   };
-  // Open tabs each run this, so the check and the mark happen under one lock across them.
-  const claim = (stamps: ReadonlyArray<string>, move: () => void) => {
-    const attempt = () => {
+  // Open tabs each run this, so every read-and-write of the stored stamps runs under one lock.
+  const locked = (task: () => void) => {
+    if (typeof navigator.locks === "undefined") task();
+    else void navigator.locks.request("t3code:host-pressure-auto-move", task);
+  };
+  const claim = (stamps: ReadonlyArray<string>, move: () => void) =>
+    locked(() => {
       if (handled(stamps)) return;
       markHandled(stamps);
       move();
-    };
-    if (typeof navigator.locks === "undefined") attempt();
-    else void navigator.locks.request("t3code:host-pressure-auto-move", attempt);
-  };
+    });
   const check = () => {
     const settings = getClientSettings();
     const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
@@ -87,7 +88,7 @@ export function startHostPressureAutoMove(): void {
       // A kind joining a handled overload joins its stamps, so it stays handled after the first
       // kind recovers.
       if (handled(stamps)) {
-        if (!stamps.every((stamp) => local.has(stamp))) markHandled(stamps);
+        if (!stamps.every((stamp) => local.has(stamp))) locked(() => markHandled(stamps));
         continue;
       }
       if (
@@ -159,7 +160,7 @@ async function moveThread(
     { refresh: true, reportFailure: false },
   );
   if (listed._tag !== "Success") {
-    if (isAtomCommandInterrupted(listed)) return;
+    if (isAtomCommandInterrupted(listed) || !context.current()) return;
     const error = squashAtomCommandFailure(listed);
     toastManager.add({
       type: "error",
@@ -197,7 +198,7 @@ async function moveThread(
   // A machine that is itself short of room, or reports no load, is never a target.
   const chosen = chooseLoadBalancedEnvironment(candidates, Date.now());
   const target = movable.find((option) => option.environmentId === chosen);
-  if (target === undefined) return noRoom(context);
+  if (target === undefined) return context.current() ? noRoom(context) : undefined;
   // The target can become overloaded itself while the machines are asked.
   const targetPressure = appAtomRegistry
     .get(environmentPresentations.serverConfigsAtom)
