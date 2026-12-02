@@ -66,6 +66,7 @@ interface Options {
 /** What the test supplies before the layer is built; the last commit's events land in `committed`. */
 interface State extends TaskFoldersTestState {
   readonly committed: Array<OrchestrationV2DomainEvent>;
+  readonly providerRollbacks: Array<unknown>;
 }
 
 const layerFor = (state: State, options: Options) => {
@@ -119,7 +120,7 @@ const layerFor = (state: State, options: Options) => {
       ),
     ),
   );
-  const { committed } = state;
+  const { committed, providerRollbacks } = state;
   const layerEventSink = Layer.effect(
     EventSink.EventSinkV2,
     Effect.gen(function* () {
@@ -182,7 +183,10 @@ const layerFor = (state: State, options: Options) => {
             open: () =>
               Effect.succeed({
                 rollbackThread: (input: { readonly providerThread: unknown }) =>
-                  Effect.succeed({ providerThread: input.providerThread }),
+                  Effect.sync(() => {
+                    providerRollbacks.push(input);
+                    return { providerThread: input.providerThread };
+                  }),
               } as never),
           }),
           Layer.mock(RuntimePolicy.RuntimePolicyV2)({ resolve: () => Effect.succeed({} as never) }),
@@ -488,12 +492,20 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
 const withThread = <A, E>(
   options: Options,
   test: (
-    thread: Effect.Success<ReturnType<typeof taskFolderThread>>,
+    thread: Effect.Success<ReturnType<typeof taskFolderThread>> & {
+      readonly providerRollbacks: ReadonlyArray<unknown>;
+    },
   ) => Effect.Effect<A, E, Layer.Success<ReturnType<typeof layerFor>>>,
 ) => {
-  const state: State = { workspaceRoot: "/unset", trackedFolders: [], thread: null, committed: [] };
+  const state: State = {
+    workspaceRoot: "/unset",
+    trackedFolders: [],
+    thread: null,
+    committed: [],
+    providerRollbacks: [],
+  };
   return taskFolderThread(state, options).pipe(
-    Effect.flatMap(test),
+    Effect.flatMap((thread) => test({ ...thread, providerRollbacks: state.providerRollbacks })),
     Effect.provide(layerFor(state, options)),
     Effect.scoped,
   );
@@ -662,6 +674,8 @@ it.live("refuses a project folder whose own snapshot is missing, before any fold
       const untouched = Effect.gen(function* () {
         assert.equal(yield* read(path.join(folders.api, "a.txt")), "2");
         assert.deepEqual((yield* thread.recorded).runs, ["completed", "completed"]);
+        // The provider conversation is not rewound when the files cannot be.
+        assert.deepEqual(thread.providerRollbacks, []);
       });
 
       // Recorded as present, but the snapshot itself is gone.
