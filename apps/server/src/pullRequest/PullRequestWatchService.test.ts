@@ -116,7 +116,10 @@ interface HarnessOptions {
   readonly readState?: PullRequestSummary["state"];
   readonly readChecksState?: PullRequestSummary["checksState"];
   /** Holds only the first project lookup, so a later call can finish first. */
-  readonly holdProject?: Deferred.Deferred<void>;
+  readonly holdProject?: {
+    readonly reached: Deferred.Deferred<void>;
+    readonly release: Deferred.Deferred<void>;
+  };
   readonly holdRead?: Deferred.Deferred<void>;
 }
 
@@ -140,7 +143,9 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
       addressedProject: () =>
         (options.holdProject === undefined || projectLookups++ > 0
           ? Effect.void
-          : Deferred.await(options.holdProject)
+          : Deferred.succeed(options.holdProject.reached, undefined).pipe(
+              Effect.andThen(Deferred.await(options.holdProject.release)),
+            )
         ).pipe(Effect.as(project ?? undefined)),
       summary: (input) =>
         (options.holdRead === undefined ? Effect.void : Deferred.await(options.holdRead)).pipe(
@@ -312,12 +317,15 @@ describe("PullRequestWatchService", () => {
   it.effect("registers a start only when no later stop has run", () =>
     Effect.gen(function* () {
       const target = { url: "https://github.com/t3tools/t3code/pull/9" };
-      const holdProject = yield* Deferred.make<void>();
+      const holdProject = {
+        reached: yield* Deferred.make<void>(),
+        release: yield* Deferred.make<void>(),
+      };
       const stopped = yield* makeHarness({ holdProject });
       const starting = yield* stopped.setWatching(true, target).pipe(Effect.forkChild);
-      yield* Effect.yieldNow;
+      yield* Deferred.await(holdProject.reached);
       yield* stopped.setWatching(false, target);
-      yield* Deferred.succeed(holdProject, undefined);
+      yield* Deferred.succeed(holdProject.release, undefined);
       expect(yield* Fiber.join(starting)).toMatchObject({ watching: false });
       expect(yield* Ref.get(stopped.commands)).toMatchObject([{ watching: false }]);
 
