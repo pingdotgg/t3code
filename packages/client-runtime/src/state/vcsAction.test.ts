@@ -283,8 +283,18 @@ describe("vcsActionState", () => {
         },
       ];
 
+      let drainedAfterTerminal = false;
       const actual = yield* consumeVcsActionProgress(
-        Stream.concat(Stream.fromIterable(events), Stream.fail("connection lost")),
+        Stream.fromIterable(events).pipe(
+          Stream.concat(
+            Stream.fromEffect(
+              Effect.sync(() => {
+                drainedAfterTerminal = true;
+              }),
+            ).pipe(Stream.drain),
+          ),
+          Stream.concat(Stream.fail("connection lost")),
+        ),
         {
           target,
           transportActionId,
@@ -298,6 +308,7 @@ describe("vcsActionState", () => {
       );
 
       expect(actual).toEqual(result);
+      expect(drainedAfterTerminal).toBe(true);
       expect(observed.map((event) => event.actionId)).toEqual([actionId, actionId]);
       expect(observed.map((event) => event.kind)).toEqual(["phase_started", "action_finished"]);
     }),
@@ -341,6 +352,37 @@ describe("vcsActionState", () => {
       expect(error).not.toHaveProperty("detail");
       expect(error.message).toBe("Source control action 'commit_push' failed during push.");
       expect(error.message).not.toContain(remoteMessage);
+    }),
+  );
+
+  it.effect("keeps the server's error when it follows a failed action", () =>
+    Effect.gen(function* () {
+      const target = { environmentId, cwd };
+      const transportActionId = createVcsActionTransportId(target, actionId);
+      const error = yield* consumeVcsActionProgress(
+        Stream.concat(
+          Stream.fromIterable<GitActionProgressEvent>([
+            {
+              actionId: transportActionId,
+              action,
+              cwd,
+              kind: "action_failed",
+              phase: "push",
+              message: "main is no longer checked out",
+            },
+          ]),
+          Stream.fail("main is no longer checked out"),
+        ),
+        {
+          target,
+          transportActionId,
+          actionId,
+          action,
+          onProgress: () => Effect.void,
+        },
+      ).pipe(Effect.flip);
+
+      expect(error).toBe("main is no longer checked out");
     }),
   );
 
