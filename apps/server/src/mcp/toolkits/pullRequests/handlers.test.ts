@@ -1299,6 +1299,34 @@ describe("source control tools", () => {
     }),
   );
 
+  it.effect("says when a PR opened past a parent branch the remote lacks", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        thread: makeThread([]),
+        git: {
+          createPullRequest: (input) =>
+            Effect.succeed({
+              status: "created" as const,
+              url: "https://github.com/t3tools/t3code/pull/43",
+              number: 43,
+              baseBranch: "main",
+              headBranch: "feature/child",
+              title: input.title,
+              unpublishedParent: "feature/parent",
+            }),
+        },
+      });
+      const result = yield* harness.call("pull_request_create", {
+        title: "Child",
+        body: "Stacked on parent.",
+      });
+      expect(result).toMatchObject({
+        number: 43,
+        next: "Parent feature/parent is not on the remote, so this PR opened against main.",
+      });
+    }),
+  );
+
   it.effect("links the PR it opened and says when its labels were not added", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({

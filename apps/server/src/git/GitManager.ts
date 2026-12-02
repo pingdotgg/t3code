@@ -190,6 +190,8 @@ export interface GitCreatePullRequestResult {
   readonly labelsAdded?: boolean;
   /** Why an open pull request asked for as a draft was not made one. */
   readonly notDrafted?: string;
+  /** The inferred parent base the remote lacked, so the PR opened against `baseBranch`. */
+  readonly unpublishedParent?: string;
 }
 
 export class GitManager extends Context.Service<
@@ -2732,7 +2734,7 @@ export const make = Effect.gen(function* () {
       if (yield* onRemote(candidate)) {
         return candidate === resolved.baseBranch
           ? resolved
-          : { baseBranch: candidate, baseRef: candidate };
+          : { baseBranch: candidate, baseRef: candidate, unpublishedParent: resolved.baseBranch };
       }
       const parent: string | null = yield* gitCore
         .readBranchBase(cwd, candidate)
@@ -2755,7 +2757,9 @@ export const make = Effect.gen(function* () {
         .resolveDefaultBranchName(cwd, remoteName)
         .pipe(Effect.orElseSucceed(() => null))) ??
       resolved.baseBranch;
-    return { baseBranch: fallback, baseRef: fallback };
+    return fallback === resolved.baseBranch
+      ? resolved
+      : { baseBranch: fallback, baseRef: fallback, unpublishedParent: resolved.baseBranch };
   });
 
   const resolveBaseRangeRef = Effect.fn("resolveBaseRangeRef")(function* (
@@ -3064,6 +3068,10 @@ export const make = Effect.gen(function* () {
       requestedBase === undefined && !headContext.isCrossRepository && headContext.remoteName
         ? yield* publishedPrBase(cwd, headContext.remoteName, inferred)
         : inferred;
+    const fellBack =
+      "unpublishedParent" in resolved && resolved.unpublishedParent !== undefined
+        ? { unpublishedParent: resolved.unpublishedParent }
+        : {};
     const baseBranch = requestedBase ?? resolved.baseBranch;
     const generated = yield* content({
       provider,
@@ -3127,6 +3135,7 @@ export const make = Effect.gen(function* () {
         baseBranch,
         headBranch: headContext.headBranch,
         title: generated.title,
+        ...fellBack,
       };
     }
 
@@ -3137,6 +3146,7 @@ export const make = Effect.gen(function* () {
       baseBranch: created.baseRefName,
       headBranch: created.headRefName,
       title: created.title,
+      ...fellBack,
     };
   });
 

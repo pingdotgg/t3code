@@ -6055,26 +6055,30 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           const { manager, providerCalls } = yield* makeManager({
             providerScenario: { prListSequence: [[], []] },
           });
-          yield* manager.createPullRequest({
+          const result = yield* manager.createPullRequest({
             cwd: repoDir,
             projectId: ProjectId.make("project-1"),
             title: "Feature",
             body: "Body",
           });
-          return created(providerCalls);
+          return { calls: created(providerCalls), unpublishedParent: result.unpublishedParent };
         });
 
         // A thread's parent branch that was never pushed: the host has no such base.
         yield* commitOn("feature/parent", "main", "main");
         yield* commitOn("feature/child", "feature/parent", "feature/parent");
-        expect(yield* open()).toEqual([{ baseRefName: "main", headSelector: "feature/child" }]);
+        expect(yield* open()).toEqual({
+          calls: [{ baseRefName: "main", headSelector: "feature/child" }],
+          unpublishedParent: "feature/parent",
+        });
 
         // Once the parent is on the host, its child stacks on it.
         yield* runGit(repoDir, ["push", "origin", "feature/parent"]);
         yield* commitOn("feature/child-2", "feature/parent", "feature/parent");
-        expect(yield* open()).toEqual([
-          { baseRefName: "feature/parent", headSelector: "feature/child-2" },
-        ]);
+        expect(yield* open()).toEqual({
+          calls: [{ baseRefName: "feature/parent", headSelector: "feature/child-2" }],
+          unpublishedParent: undefined,
+        });
       }),
   );
 
