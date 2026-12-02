@@ -200,15 +200,16 @@ describe("renderWebhookPrompt", () => {
     const request: WebhookRequest = {
       ...githubPullRequest,
       query:
-        "%74oken%ZZ=super-secret&api_%6bey%2=another-secret&x-t3-relay-a%0Ab%ZZ=relay-secret&%4Auth=blue&source=github",
+        "%74oken%ZZ=super-secret&api_%6bey%2=another-secret&x-t3-relay-a%0Ab%ZZ=relay-secret&%78-t3-relay-c%0Ad%ZZ=encoded-relay-secret&%4Auth=blue&source=github",
     };
     const rendered = renderWebhookPrompt("{{request}}\n---\n{{query}}", request, "id", true).prompt;
     assert.notInclude(rendered, "super-secret");
     assert.notInclude(rendered, "another-secret");
     assert.notInclude(rendered, "relay-secret");
+    assert.notInclude(rendered, "encoded-relay-secret");
     assert.include(
       rendered,
-      "?%74oken%ZZ=[redacted]&api_%6bey%2=[redacted]&x-t3-relay-a%0Ab%ZZ=[redacted]&%4Auth=blue&source=github\n",
+      "?%74oken%ZZ=[redacted]&api_%6bey%2=[redacted]&x-t3-relay-a%0Ab%ZZ=[redacted]&%78-t3-relay-c%0Ad%ZZ=[redacted]&%4Auth=blue&source=github\n",
     );
     assert.include(
       rendered,
@@ -217,6 +218,7 @@ describe("renderWebhookPrompt", () => {
           "token%ZZ": "[redacted]",
           "api_key%2": "[redacted]",
           "x-t3-relay-a\nb%ZZ": "[redacted]",
+          "x-t3-relay-c\nd%ZZ": "[redacted]",
           Juth: "blue",
           source: "github",
         },
