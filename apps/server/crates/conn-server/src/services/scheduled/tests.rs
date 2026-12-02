@@ -1387,6 +1387,7 @@ async fn the_destination_thread_is_checked_only_when_it_changes() {
 }
 
 /// Holds a store write until the test releases it.
+#[derive(Debug)]
 pub(super) struct WriteGate {
     reached: oneshot::Sender<()>,
     release: oneshot::Receiver<()>,
@@ -3251,4 +3252,133 @@ async fn wrong_type_tasks_field_and_malformed_webhook_credentials_retain_legacy_
         "scheduled-tasks.json must retire once webhook credentials are repaired"
     );
     svc2_repaired.stop().await;
+}
+
+#[tokio::test]
+async fn stop_waits_for_webhook_admission_between_stopped_check_and_joinset_spawn() {
+    let env = Env::new("webhook-admission-race", "2026-04-01T00:00:00.000Z");
+    let launched = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let launched_clone = Arc::clone(&launched);
+    let fake = Fake {
+        launch: Box::new(move |_| {
+            launched_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Box::pin(async { Ok("t-admitted".into()) })
+        }),
+        outcome: Box::new(|_, _| Box::pin(std::future::pending())),
+        ..Fake::default()
+    };
+    let service = env.start(fake, "UTC", false).await;
+    let hook = service
+        .upsert(
+            conn_contract::from_json(json!({
+                "title": "Admission Race Hook",
+                "prompt": "Hook {{body.id}}",
+                "enabled": true,
+                "schedule": {
+                    "type": "webhook",
+                    "dedupe": { "replayKey": "{{body.id}}" }
+                },
+                "projectId": "p1",
+                "workspaceStrategy": { "type": "root" },
+                "modelSelection": { "instanceId": "claudeAgent", "model": "claude-haiku-5-5" },
+                "runtimeMode": "auto",
+                "interactionMode": "default",
+            }))
+            .expect("hook input"),
+        )
+        .await
+        .expect("upsert hook");
+    let token = hook
+        .webhook
+        .as_ref()
+        .expect("webhook endpoint")
+        .path
+        .rsplit('/')
+        .next()
+        .expect("token")
+        .to_owned();
+
+    // Pause admission right after replay-claim + "accepted" log and BEFORE JoinSet::spawn.
+    let (reached_tx, reached_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+    *service.inner.hooks.admission_pause.lock().unwrap() = Some(WriteGate {
+        reached: reached_tx,
+        release: release_rx,
+    });
+
+    let trigger_svc = service.clone();
+    let hook_id = hook.id.clone();
+    let trigger_tok = token.clone();
+    let admission_task = tokio::spawn(async move {
+        trigger_svc
+            .trigger_webhook(super::webhook::Delivery {
+                hook_id,
+                token: trigger_tok,
+                method: "POST".into(),
+                query: String::new(),
+                headers: Vec::new(),
+                body: br#"{"id":"ev-1"}"#.to_vec(),
+            })
+            .await
+    });
+
+    reached_rx
+        .await
+        .expect("webhook admission reached pre-spawn gate");
+
+    // Start stop() while the admission is paused between is_stopped() and JoinSet::spawn().
+    let stop_svc = service.clone();
+    let stop_task = tokio::spawn(async move {
+        stop_svc.stop().await;
+    });
+    tokio::time::sleep(Duration::from_millis(40)).await;
+    assert!(
+        !stop_task.is_finished(),
+        "stop() MUST NOT finish draining JoinSet while an admission is between is_stopped and spawn"
+    );
+
+    // A second webhook arriving after stop() starts must be rejected once stop() takes the gate.
+    let late_svc = service.clone();
+    let late_hook_id = hook.id.clone();
+    let late_task = tokio::spawn(async move {
+        late_svc
+            .trigger_webhook(super::webhook::Delivery {
+                hook_id: late_hook_id,
+                token,
+                method: "POST".into(),
+                query: String::new(),
+                headers: Vec::new(),
+                body: br#"{"id":"ev-2"}"#.to_vec(),
+            })
+            .await
+    });
+
+    // Release the paused admission: it spawns into JoinSet, then stop() drains it completely!
+    release_tx.send(()).expect("release admission");
+    let admitted = admission_task
+        .await
+        .expect("admission join")
+        .expect("first admission succeeds");
+    assert!(matches!(
+        admitted,
+        super::webhook::TriggerResult::Accepted {
+            outcome: "accepted",
+            ..
+        }
+    ));
+    tokio::time::timeout(Duration::from_secs(2), stop_task)
+        .await
+        .expect("stop completes promptly after admission spawns")
+        .expect("stop join");
+    let late_res = late_task.await.expect("late join");
+    assert!(
+        late_res.is_err(),
+        "webhook arriving after stop() began must be rejected, got {late_res:?}"
+    );
+    assert_eq!(
+        launched.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "stop() must have drained the admitted dispatch task before returning"
+    );
+    env.app().await.shutdown().await;
 }

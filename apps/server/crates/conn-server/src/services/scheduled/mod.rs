@@ -663,15 +663,7 @@ async fn import_legacy_json(app: &AppHandle, state_dir: &Path, now_ms: i64) -> R
         .map_err(|e| format!("{e:#}"))?;
     let legacy_path = state_dir.join(FILE_NAME);
     if already_recorded {
-        let _ = tokio::task::spawn_blocking(move || match std::fs::remove_file(&legacy_path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => eprintln!(
-                "scheduled tasks: could not remove retired {}: {error}",
-                legacy_path.display()
-            ),
-        })
-        .await;
+        retire_legacy_json_after_checkpoint(app, legacy_path).await;
         return Ok(());
     }
 
@@ -683,6 +675,13 @@ async fn import_legacy_json(app: &AppHandle, state_dir: &Path, now_ms: i64) -> R
 
     app.scope(async || {
         laravel::db::transaction(async |tx| {
+            // Acquire SQLite's RESERVED write lock before any decision-making reads.
+            laravel::db::query!(
+                tx,
+                "DELETE FROM legacy_imports WHERE source = '__scheduled_tasks_write_lock__'"
+            )
+            .delete()
+            .await?;
             for task in &legacy.tasks {
                 let id = task.id.clone();
                 let task_marker = format!("{LEGACY_IMPORT_SOURCE}:task:{id}");
@@ -735,6 +734,37 @@ async fn import_legacy_json(app: &AppHandle, state_dir: &Path, now_ms: i64) -> R
         return Ok(());
     }
 
+    retire_legacy_json_after_checkpoint(app, legacy_path).await;
+    Ok(())
+}
+
+async fn retire_legacy_json_after_checkpoint(app: &AppHandle, legacy_path: PathBuf) {
+    let exists = tokio::task::spawn_blocking({
+        let check = legacy_path.clone();
+        move || check.try_exists().unwrap_or(false)
+    })
+    .await
+    .unwrap_or(false);
+    if !exists {
+        return;
+    }
+    match app.durable_checkpoint().await {
+        Ok(true) => {}
+        Ok(false) => {
+            eprintln!(
+                "scheduled tasks: WAL checkpoint busy; retaining {} for retry on next boot",
+                legacy_path.display()
+            );
+            return;
+        }
+        Err(error) => {
+            eprintln!(
+                "scheduled tasks: WAL checkpoint failed ({error}); retaining {} for retry on next boot",
+                legacy_path.display()
+            );
+            return;
+        }
+    }
     let _ = tokio::task::spawn_blocking(move || match std::fs::remove_file(&legacy_path) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -744,7 +774,6 @@ async fn import_legacy_json(app: &AppHandle, state_dir: &Path, now_ms: i64) -> R
         ),
     })
     .await;
-    Ok(())
 }
 
 async fn load_from_db(app: &AppHandle) -> Result<Loaded, String> {
@@ -865,6 +894,13 @@ impl ScheduledTasks {
             handle.abort();
             let _ = handle.await;
         }
+        // Block new webhook admissions and wait for any in-flight admission between the entry
+        // check and `JoinSet::spawn` to finish registering (or exit) before draining dispatches.
+        if let Ok(mut gate) =
+            tokio::time::timeout_at(deadline, self.inner.hooks.admission_gate.write()).await
+        {
+            *gate = true;
+        }
         {
             let mut dispatches = self.inner.hooks.dispatch_tasks.lock().await;
             let drain = async { while dispatches.join_next().await.is_some() {} };
@@ -872,6 +908,10 @@ impl ScheduledTasks {
                 dispatches.abort_all();
                 while dispatches.join_next().await.is_some() {}
             }
+            self.inner
+                .hooks
+                .dispatch_closed
+                .store(true, std::sync::atomic::Ordering::Release);
         }
         loop {
             let pending: Vec<tokio::task::JoinHandle<()>> = {

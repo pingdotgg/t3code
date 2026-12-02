@@ -2275,6 +2275,29 @@ fn retire_legacy_auth_file(state_dir: &Path) {
     }
 }
 
+fn retire_legacy_auth_file_after_checkpoint(state_dir: &Path, app: &AppHandle) {
+    let auth_path = state_dir.join("auth.json");
+    if !auth_path.try_exists().unwrap_or(false) {
+        return;
+    }
+    let app_cp = app.clone();
+    match run_async(async move { app_cp.durable_checkpoint().await }) {
+        Ok(true) => retire_legacy_auth_file(state_dir),
+        Ok(false) => {
+            eprintln!(
+                "conn-server: auth: WAL checkpoint busy; retaining {} for retry on next boot",
+                auth_path.display()
+            );
+        }
+        Err(error) => {
+            eprintln!(
+                "conn-server: auth: WAL checkpoint failed ({error}); retaining {} for retry on next boot",
+                auth_path.display()
+            );
+        }
+    }
+}
+
 fn ms_to_i64(ms: u64) -> i64 {
     i64::try_from(ms).unwrap_or(i64::MAX)
 }
@@ -2326,7 +2349,7 @@ fn ensure_imported(state_dir: &Path, app: &AppHandle) -> io::Result<()> {
             if !t3_carry_pending_lists_auth(state_dir).unwrap_or(true)
                 && !t3_cutover_unstarted(state_dir).unwrap_or(true)
             {
-                retire_legacy_auth_file(state_dir);
+                retire_legacy_auth_file_after_checkpoint(state_dir, app);
             }
         }
         return Ok(());
@@ -2544,7 +2567,7 @@ fn ensure_imported(state_dir: &Path, app: &AppHandle) -> io::Result<()> {
     .map_err(|error| io::Error::other(format!("cannot import legacy auth.json: {error}")))?;
 
     if mark_imported {
-        retire_legacy_auth_file(state_dir);
+        retire_legacy_auth_file_after_checkpoint(state_dir, app);
     }
     Ok(())
 }

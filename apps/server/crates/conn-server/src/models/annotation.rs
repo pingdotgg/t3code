@@ -13,6 +13,7 @@ pub struct Annotation {
     pub summary: Option<String>,
     pub question: bool,
     pub has_screenshot: bool,
+    pub screenshot_file: Option<String>,
     pub created_at_iso: String,
     pub claimed_at_iso: Option<String>,
     pub completed_at_iso: Option<String>,

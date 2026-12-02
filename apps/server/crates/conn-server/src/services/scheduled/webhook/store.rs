@@ -503,24 +503,15 @@ pub async fn import_legacy_sqlite(app: &AppHandle, state_dir: &Path, now_ms: i64
                         let replay_key = key.replay_key;
                         let delivery_id = key.delivery_id;
                         let expires_at = key.expires_at;
-                        let exists = !laravel::db::query!(
+                        laravel::db::query!(
                             tx,
-                            "SELECT 1 FROM scheduled_task_webhook_replay_keys
-                             WHERE task_id = {task_id} AND replay_key = {replay_key} AND delivery_id = {delivery_id}
-                             LIMIT 1"
+                            "INSERT INTO scheduled_task_webhook_replay_keys (task_id, replay_key, delivery_id, expires_at)
+                             VALUES ({task_id}, {replay_key}, {delivery_id}, {expires_at})
+                             ON CONFLICT(task_id, replay_key, delivery_id) DO UPDATE SET
+                               expires_at = MAX(expires_at, excluded.expires_at)"
                         )
-                        .select()
-                        .await?
-                        .is_empty();
-                        if !exists {
-                            laravel::db::query!(
-                                tx,
-                                "INSERT INTO scheduled_task_webhook_replay_keys (task_id, replay_key, delivery_id, expires_at)
-                                 VALUES ({task_id}, {replay_key}, {delivery_id}, {expires_at})"
-                            )
-                            .insert()
-                            .await?;
-                        }
+                        .insert()
+                        .await?;
                     }
                     Ok(())
                 })

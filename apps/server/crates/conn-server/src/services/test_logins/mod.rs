@@ -124,15 +124,7 @@ impl TestLogins {
 
         let legacy_path = self.inner.legacy_dir.join("test-logins.bin");
         if already_recorded {
-            let _ = tokio::task::spawn_blocking(move || match std::fs::remove_file(&legacy_path) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => eprintln!(
-                    "test logins: could not remove retired {}: {error}",
-                    legacy_path.display()
-                ),
-            })
-            .await;
+            retire_legacy_file_after_checkpoint(&self.inner.app, legacy_path).await;
             self.inner.imported.store(true, Ordering::Release);
             return Ok(());
         }
@@ -143,22 +135,35 @@ impl TestLogins {
             .map_err(|_| TestLoginError::Store)??;
 
         let now_ms = conn_support::time::now_ms() as i64;
-        self.inner
+        let unimported_due_to_capacity = self
+            .inner
             .app
-            .scope(async || -> Result<(), TestLoginError> {
+            .scope(async || -> Result<bool, TestLoginError> {
+                let mut capacity_reached = false;
                 if let Some(logins) = legacy_logins {
                     for login in logins {
                         let login_id = login.id.clone();
-                        let exists = TestLogin::query()
-                            .filter(TestLogin::login_id.eq(login_id))
-                            .first()
-                            .await
-                            .map_err(|_| TestLoginError::Store)?;
-                        if exists.is_some() {
+                        let login_marker = format!("{LEGACY_IMPORT_SOURCE}:login:{login_id}");
+                        let exists = !laravel::db::query!(
+                            "SELECT 1 FROM test_logins WHERE login_id = {login_id} LIMIT 1"
+                        )
+                        .select()
+                        .await
+                        .map_err(|_| TestLoginError::Store)?
+                        .is_empty();
+                        let previously_imported = !laravel::db::query!(
+                            "SELECT 1 FROM legacy_imports WHERE source = {login_marker} LIMIT 1"
+                        )
+                        .select()
+                        .await
+                        .map_err(|_| TestLoginError::Store)?
+                        .is_empty();
+                        if exists || previously_imported {
                             continue;
                         }
                         let current_count = count_logins().await?;
                         if current_count >= MAX_LOGINS {
+                            capacity_reached = true;
                             break;
                         }
                         create!(TestLogin {
@@ -173,29 +178,36 @@ impl TestLogins {
                         })
                         .await
                         .map_err(|_| TestLoginError::Store)?;
+                        laravel::db::query!(
+                            "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms) VALUES ({login_marker}, {now_ms})"
+                        )
+                        .insert()
+                        .await
+                        .map_err(|_| TestLoginError::Store)?;
                     }
                 }
-                let source = LEGACY_IMPORT_SOURCE;
-                laravel::db::query!(
-                    "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms) VALUES ({source}, {now_ms})"
-                )
-                .insert()
-                .await
-                .map_err(|_| TestLoginError::Store)?;
-                Ok(())
+                if !capacity_reached {
+                    let source = LEGACY_IMPORT_SOURCE;
+                    laravel::db::query!(
+                        "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms) VALUES ({source}, {now_ms})"
+                    )
+                    .insert()
+                    .await
+                    .map_err(|_| TestLoginError::Store)?;
+                }
+                Ok(capacity_reached)
             })
             .await?;
 
-        let _ = tokio::task::spawn_blocking(move || match std::fs::remove_file(&legacy_path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => eprintln!(
-                "test logins: could not remove retired {}: {error}",
+        if unimported_due_to_capacity {
+            eprintln!(
+                "test logins: store reached {MAX_LOGINS} entries with unimported legacy logins remaining; retaining {} and keeping legacy import incomplete",
                 legacy_path.display()
-            ),
-        })
-        .await;
+            );
+            return Ok(());
+        }
 
+        retire_legacy_file_after_checkpoint(&self.inner.app, legacy_path).await;
         self.inner.imported.store(true, Ordering::Release);
         Ok(())
     }
@@ -395,6 +407,44 @@ impl TestLoginsPort for TestLogins {
     fn totp_code(&self, otp_secret: &str, now_ms: u64) -> Option<String> {
         totp::parse_totp_setup(otp_secret).map(|setup| totp::totp_code(&setup, now_ms))
     }
+}
+
+async fn retire_legacy_file_after_checkpoint(app: &AppHandle, legacy_path: PathBuf) {
+    let exists = tokio::task::spawn_blocking({
+        let check = legacy_path.clone();
+        move || check.try_exists().unwrap_or(false)
+    })
+    .await
+    .unwrap_or(false);
+    if !exists {
+        return;
+    }
+    match app.durable_checkpoint().await {
+        Ok(true) => {}
+        Ok(false) => {
+            eprintln!(
+                "test logins: WAL checkpoint busy; retaining {} for retry on next boot",
+                legacy_path.display()
+            );
+            return;
+        }
+        Err(error) => {
+            eprintln!(
+                "test logins: WAL checkpoint failed ({error}); retaining {} for retry on next boot",
+                legacy_path.display()
+            );
+            return;
+        }
+    }
+    let _ = tokio::task::spawn_blocking(move || match std::fs::remove_file(&legacy_path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => eprintln!(
+            "test logins: could not remove retired {}: {error}",
+            legacy_path.display()
+        ),
+    })
+    .await;
 }
 
 async fn count_logins() -> Result<usize, TestLoginError> {

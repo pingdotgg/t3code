@@ -606,3 +606,178 @@ async fn lingering_legacy_test_logins_file_is_removed_on_restart_when_marker_exi
     );
     rebooted.shutdown().await;
 }
+
+#[tokio::test(flavor = "current_thread")]
+async fn legacy_import_hitting_capacity_withholds_marker_and_retains_file_until_room_opens() {
+    let dir = TempDir::new("legacy-capacity-retain");
+    let app = AppHandle::boot_with_options(&dir.0, None, None)
+        .await
+        .expect("boot app");
+
+    // Pre-populate MAX_LOGINS - 1 rows directly in app.sqlite WITHOUT recording legacy_imports.
+    app.scope(async || {
+        laravel::db::transaction(async |tx| {
+            let enc = laravel::crypt::encrypt_string("pw")?;
+            let now = laravel::time::Timestamp::now();
+            for i in 0..(MAX_LOGINS - 1) {
+                let id = format!("existing-{i}");
+                laravel::db::query!(
+                    tx,
+                    "INSERT INTO test_logins (login_id, label, url, username, password, created_by, created_at_iso, created_at, updated_at) \
+                     VALUES ({id}, 'pre', 'https://example.test', 'u', {enc}, 'user', '2026-01-01T00:00:00Z', {now}, {now})"
+                )
+                .insert()
+                .await?;
+            }
+            Ok(())
+        })
+        .await
+    })
+    .await
+    .expect("seed existing logins");
+
+    // Place 2 legacy logins in test-logins.bin: only 1 fits before MAX_LOGINS is hit!
+    let legacy_payload = json!({
+        "version": 1,
+        "logins": [
+            {
+                "id": "legacy-fit",
+                "label": "Fits",
+                "url": "https://example.test",
+                "username": "u1",
+                "password": "p1",
+                "otpSecret": null,
+                "createdAt": "2026-11-16T00:00:00.000Z",
+                "createdBy": "user"
+            },
+            {
+                "id": "legacy-overflow",
+                "label": "Overflow",
+                "url": "https://example.test",
+                "username": "u2",
+                "password": "p2",
+                "otpSecret": null,
+                "createdAt": "2026-11-16T00:00:01.000Z",
+                "createdBy": "user"
+            }
+        ]
+    });
+    let legacy_file = dir.0.join("secrets").join("test-logins.bin");
+    conn_support::secret_store::write(
+        &dir.0.join("secrets"),
+        "test-logins",
+        legacy_payload.to_string().as_bytes(),
+    )
+    .expect("write legacy file");
+
+    let store = TestLogins::new(app.clone(), &dir.0);
+    let listed = store.list().await.expect("list at capacity");
+    assert_eq!(listed.items.len(), MAX_LOGINS);
+    assert!(
+        listed.items.iter().any(|item| item.id == "legacy-fit"),
+        "first legacy login that fit should be imported"
+    );
+    assert!(
+        !listed.items.iter().any(|item| item.id == "legacy-overflow"),
+        "overflow legacy login must wait for capacity"
+    );
+    assert!(
+        legacy_file.exists(),
+        "test-logins.bin MUST NOT be unlinked when legacy logins remain unimported"
+    );
+    let marker_exists = app
+        .scope(async || {
+            let rows = laravel::db::query!(
+                "SELECT source FROM legacy_imports WHERE source = 'test_logins'"
+            )
+            .select()
+            .await?;
+            Ok::<bool, laravel::Error>(!rows.is_empty())
+        })
+        .await
+        .expect("check legacy_imports");
+    assert!(
+        !marker_exists,
+        "legacy_imports('test_logins') MUST NOT be marked when capacity stopped import"
+    );
+
+    // Free one slot by deleting an existing login (and also delete `legacy-fit` to verify
+    // it is NOT resurrected when `legacy-overflow` imports!).
+    store.remove("existing-0").await.expect("remove existing-0");
+    store.remove("legacy-fit").await.expect("remove legacy-fit");
+
+    let after_room = store.list().await.expect("list after freeing capacity");
+    assert_eq!(after_room.items.len(), MAX_LOGINS - 1);
+    assert!(
+        after_room
+            .items
+            .iter()
+            .any(|item| item.id == "legacy-overflow"),
+        "remaining legacy login must import once room opens"
+    );
+    assert!(
+        !after_room.items.iter().any(|item| item.id == "legacy-fit"),
+        "deleted legacy login must not resurrect on retry"
+    );
+    assert!(
+        !legacy_file.exists(),
+        "test-logins.bin must retire once all legacy logins have imported"
+    );
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn busy_wal_reader_retains_legacy_test_logins_file_until_checkpoint_succeeds() {
+    let dir = TempDir::new("wal-checkpoint-busy");
+    let legacy_payload = json!({
+        "version": 1,
+        "logins": [{
+            "id": "legacy-wal",
+            "label": "WAL",
+            "url": "https://example.test",
+            "username": "u",
+            "password": "p",
+            "otpSecret": null,
+            "createdAt": "2026-11-16T00:00:00.000Z",
+            "createdBy": "user"
+        }]
+    });
+    let legacy_file = dir.0.join("secrets").join("test-logins.bin");
+    conn_support::secret_store::write(
+        &dir.0.join("secrets"),
+        "test-logins",
+        legacy_payload.to_string().as_bytes(),
+    )
+    .expect("write legacy file");
+
+    let app = AppHandle::boot_with_options(&dir.0, None, None)
+        .await
+        .expect("boot app");
+
+    // Open an independent read transaction on app.sqlite BEFORE the import writes frames to WAL,
+    // holding the WAL read mark so PRAGMA wal_checkpoint(PASSIVE) cannot checkpoint new frames.
+    let reader = rusqlite::Connection::open(app.db_path()).expect("open reader");
+    reader
+        .execute_batch("BEGIN TRANSACTION; SELECT COUNT(*) FROM test_logins;")
+        .expect("hold wal read snapshot");
+
+    let store = TestLogins::new(app.clone(), &dir.0);
+    let listed = store.list().await.expect("list while reader active");
+    assert_eq!(listed.items.len(), 1);
+    assert_eq!(listed.items[0].id, "legacy-wal");
+    assert!(
+        legacy_file.exists(),
+        "legacy file MUST be retained when WAL checkpoint cannot flush new frames past active reader"
+    );
+
+    // Release the reader and reopen: durable checkpoint now succeeds and retires the legacy file.
+    reader.execute_batch("COMMIT;").expect("release reader");
+    drop(reader);
+    let reopened = TestLogins::new(app.clone(), &dir.0);
+    assert_eq!(reopened.list().await.expect("list after release").items.len(), 1);
+    assert!(
+        !legacy_file.exists(),
+        "legacy file must retire once WAL checkpoint completes cleanly"
+    );
+    app.shutdown().await;
+}

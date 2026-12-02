@@ -370,13 +370,28 @@ impl SecretRequests {
                 })
                 .await?;
 
-            // Remove the legacy .bin file only after SQLite commit succeeded.
-            let store_name_remove = store_name.clone();
-            self.disk(move |dir, _| {
-                secret_store::remove(dir, &store_name_remove)
-                    .map_err(|_| SecretError("store_failed"))
-            })
-            .await?;
+            // Remove the legacy .bin file only after SQLite commit AND a verified WAL durability
+            // checkpoint succeed; otherwise leave it for retry on a later sweep or boot.
+            match self.0.app.durable_checkpoint().await {
+                Ok(true) => {
+                    let store_name_remove = store_name.clone();
+                    self.disk(move |dir, _| {
+                        secret_store::remove(dir, &store_name_remove)
+                            .map_err(|_| SecretError("store_failed"))
+                    })
+                    .await?;
+                }
+                Ok(false) => {
+                    eprintln!(
+                        "secret requests: WAL checkpoint busy; retaining legacy {store_name} for retry"
+                    );
+                }
+                Err(error) => {
+                    eprintln!(
+                        "secret requests: WAL checkpoint failed ({error}); retaining legacy {store_name} for retry"
+                    );
+                }
+            }
         }
 
         Ok(())

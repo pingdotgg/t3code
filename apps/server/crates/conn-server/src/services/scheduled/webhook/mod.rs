@@ -132,6 +132,14 @@ pub(super) struct State {
     pub(super) replay_import_failed: bool,
     /// Tracked in-flight webhook dispatch tasks drained on `ScheduledTasks::stop()`.
     pub(super) dispatch_tasks: tokio::sync::Mutex<tokio::task::JoinSet<()>>,
+    /// Read-locked across `trigger_webhook` admission through `dispatch_tasks.spawn(...)`;
+    /// write-locked by `ScheduledTasks::stop()` so shutdown cannot finish draining while an
+    /// admission is between the stopped check and `JoinSet::spawn`.
+    pub(super) admission_gate: tokio::sync::RwLock<bool>,
+    /// Set under `dispatch_tasks.lock()` once `stop()` has drained `dispatch_tasks`.
+    pub(super) dispatch_closed: std::sync::atomic::AtomicBool,
+    #[cfg(test)]
+    pub(super) admission_pause: StdMutex<Option<super::tests::WriteGate>>,
     next_reservation: std::sync::atomic::AtomicU64,
 }
 
@@ -800,7 +808,8 @@ impl ScheduledTasks {
     /// `triggerWebhook`: checks a request in T3's order and starts the run. A wrong token
     /// and an unknown hook look the same, and neither is logged.
     pub async fn trigger_webhook(&self, delivery: Delivery) -> Result<TriggerResult, TaskError> {
-        if self.is_stopped() {
+        let admission = self.hooks().admission_gate.read().await;
+        if *admission || self.is_stopped() {
             return Err(TaskError::new("Server is shutting down.", None));
         }
         if self.hooks().replay_import_failed {
@@ -973,6 +982,10 @@ impl ScheduledTasks {
             service: self.clone(),
             key: queue_key,
         };
+        if self.is_stopped() {
+            drop(place);
+            return Err(TaskError::new("Server is shutting down.", None));
+        }
         // Checked and claimed in one transaction, so two requests with one key run once.
         if !replay_key.is_empty() {
             let claimed = store::claim_replay_key(
@@ -1007,10 +1020,34 @@ impl ScheduledTasks {
             self.release_replay(&delivery_id).await;
             return Err(error);
         }
+        #[cfg(test)]
+        {
+            let gate = self
+                .hooks()
+                .admission_pause
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take();
+            if let Some(gate) = gate {
+                gate.hold().await;
+            }
+        }
         // The run owns its queue place until it ends.
         let service = self.clone();
         let (run_delivery, prompt) = (delivery_id.clone(), rendered.prompt);
         let mut dispatches = self.hooks().dispatch_tasks.lock().await;
+        if self
+            .hooks()
+            .dispatch_closed
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            drop(dispatches);
+            drop(place);
+            self.release_replay(&delivery_id).await;
+            self.mark_delivery_failed(&delivery_id, "Server is shutting down.")
+                .await;
+            return Err(TaskError::new("Server is shutting down.", None));
+        }
         while dispatches.try_join_next().is_some() {}
         dispatches.spawn(async move {
             let _place = place;
@@ -1023,6 +1060,7 @@ impl ScheduledTasks {
                 .await;
         });
         drop(dispatches);
+        drop(admission);
         Ok(TriggerResult::Accepted {
             delivery_id,
             outcome: "accepted",

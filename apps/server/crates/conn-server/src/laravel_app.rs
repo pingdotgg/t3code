@@ -319,6 +319,43 @@ impl AppHandle {
         &self.key_path
     }
 
+    /// Runs a non-blocking SQLite WAL checkpoint (`PRAGMA wal_checkpoint(PASSIVE)`) and verifies
+    /// that all WAL frames were flushed into `<state-dir>/app.sqlite` (`busy == 0 && log >= 0 &&
+    /// checkpointed == log`), followed by `sync_all()` on the database file.
+    ///
+    /// Returns `Ok(true)` only when the durability boundary is verified (safe to unlink a retired
+    /// legacy source file), or `Ok(false)` when an active reader prevented a full checkpoint
+    /// (caller must retain the legacy file for retry on a later boot).
+    pub async fn durable_checkpoint(&self) -> Result<bool, LaravelAppError> {
+        let checkpointed = self
+            .scope(async || -> laravel::Result<bool> {
+                let rows = laravel::db::query!("PRAGMA wal_checkpoint(PASSIVE)")
+                    .select()
+                    .await?;
+                let Some(row) = rows.first() else {
+                    return Ok(false);
+                };
+                let busy: i64 = row.try_get("busy")?;
+                let log: i64 = row.try_get("log")?;
+                let checkpointed: i64 = row.try_get("checkpointed")?;
+                Ok(busy == 0 && log >= 0 && checkpointed == log)
+            })
+            .await
+            .map_err(|error| LaravelAppError::Boot(format!("wal checkpoint failed: {error:#}")))?;
+        if checkpointed {
+            let db_path = self.db_path.clone();
+            tokio::task::spawn_blocking(move || {
+                if db_path.try_exists()? {
+                    fs::File::open(&db_path)?.sync_all()?;
+                }
+                Ok::<(), io::Error>(())
+            })
+            .await
+            .map_err(|error| LaravelAppError::Join(error.to_string()))??;
+        }
+        Ok(checkpointed)
+    }
+
     /// Gracefully closes the `app.sqlite` database pool during server shutdown.
     pub async fn shutdown(&self) {
         #[cfg(test)]
@@ -1022,6 +1059,7 @@ mod tests {
             "2026_12_01_000004_create_secret_requests_table",
             "2026_12_01_000005_create_scheduled_tasks_tables",
             "2026_12_01_000006_create_auth_tables",
+            "2026_12_02_000007_harden_annotations_and_webhook_replay_keys",
         ] {
             assert!(
                 ran.iter().any(|name| name == expected),

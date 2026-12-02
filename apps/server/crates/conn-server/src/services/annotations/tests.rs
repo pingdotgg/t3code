@@ -1192,22 +1192,306 @@ async fn failed_annotation_screenshot_update_never_clobbers_existing_screenshot(
         "update must fail when transaction aborts"
     );
 
-    // Original screenshot must be completely intact and no staged file left behind.
+    // Original screenshot must be completely intact and no orphaned version directory left behind.
     assert_eq!(
         std::fs::read(&shot_path).expect("read original"),
         b"original-png-bytes",
         "failed DB transaction must never clobber existing screenshot on disk"
     );
-    let staged_files: Vec<_> = std::fs::read_dir(shot_path.parent().unwrap())
-        .expect("read_dir")
+    let screenshots_root = shot_path
+        .parent()
+        .and_then(std::path::Path::parent)
+        .expect("screenshots root");
+    let version_dirs: Vec<_> = std::fs::read_dir(screenshots_root)
+        .expect("read_dir screenshots")
         .filter_map(|e| e.ok())
-        .filter(|e| e.file_name().to_string_lossy().contains(".staged-"))
         .collect();
-    assert!(
-        staged_files.is_empty(),
-        "staged screenshot must be cleaned up on rollback"
+    assert_eq!(
+        version_dirs.len(),
+        1,
+        "only the committed original screenshot version directory may remain after rollback"
     );
     app.shutdown().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn partial_legacy_annotation_import_never_resurrects_deleted_annotation() {
+    let dir = Dir::new("partial-legacy-delete");
+    let folder = dir.0.join("annotations").join("proj_partial-del");
+    std::fs::create_dir_all(&folder).expect("dir");
+    std::fs::write(
+        folder.join("good-note.json"),
+        json!({
+            "id": "good-note",
+            "projectId": "proj:partial-del",
+            "number": 1,
+            "revision": 1,
+            "status": "todo",
+            "comment": "Valid note",
+            "hasScreenshot": false,
+            "createdAt": "2026-01-01T00:00:00Z"
+        })
+        .to_string(),
+    )
+    .expect("write good");
+    let bad_path = folder.join("bad-note.json");
+    std::fs::write(&bad_path, "{ not valid json").expect("write bad");
+
+    let app = AppHandle::boot_with_options(&dir.0, None, None)
+        .await
+        .expect("boot app");
+    let store = Annotations::new(
+        app.clone(),
+        &dir.0,
+        Arc::new(TestClock::new(1_700_000_000_000)),
+        Arc::new(FixedProjects(vec!["proj:partial-del".into()])),
+    );
+
+    // 1. Initial list performs partial legacy import of `good-note`.
+    let first = store.list("proj:partial-del").await.expect("first list");
+    assert_eq!(first["annotations"].as_array().map(Vec::len), Some(1));
+    assert_eq!(first["annotations"][0]["id"], "good-note");
+
+    // 2. Delete `good-note` while `bad-note.json` is still corrupt (legacy_imports unset).
+    let removed = store
+        .remove("proj:partial-del", Some(vec!["good-note".into()]), None)
+        .await
+        .expect("remove good-note");
+    assert_eq!(removed, vec!["good-note"]);
+
+    // 3. Listing again re-runs partial legacy import; tombstone MUST block resurrection!
+    let after_delete = store
+        .list("proj:partial-del")
+        .await
+        .expect("list after delete");
+    assert_eq!(
+        after_delete["annotations"].as_array().map(Vec::len),
+        Some(0),
+        "deleted annotation must NOT be resurrected during partial legacy import retry"
+    );
+
+    // 4. Repair `bad-note.json`; list imports ONLY `bad-note`, never resurrecting `good-note`.
+    std::fs::write(
+        &bad_path,
+        json!({
+            "id": "bad-note",
+            "projectId": "proj:partial-del",
+            "number": 2,
+            "revision": 2,
+            "status": "todo",
+            "comment": "Repaired sibling",
+            "hasScreenshot": false,
+            "createdAt": "2026-01-01T00:01:00Z"
+        })
+        .to_string(),
+    )
+    .expect("repair bad-note");
+
+    let after_repair = store
+        .list("proj:partial-del")
+        .await
+        .expect("list after repair");
+    let items = after_repair["annotations"].as_array().expect("array");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["id"], "bad-note");
+
+    app.shutdown().await;
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "current_thread")]
+async fn screenshot_publication_failure_aborts_before_db_commit_and_preserves_existing() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = Dir::new("screenshot-publish-fail");
+    let (app, store) = open(&dir.0).await;
+    let project_dir = dir.0.join("annotations").join(super::folder_name(PROJECT));
+    let screenshots_dir = project_dir.join("screenshots");
+    std::fs::create_dir_all(&project_dir).expect("create project dir");
+    // Block directory creation by placing a regular file where `screenshots/` must live.
+    std::fs::write(&screenshots_dir, b"blocker").expect("write blocker");
+
+    let original_png = format!(
+        "data:image/png;base64,{}",
+        conn_support::base64::encode(b"original-png-bytes")
+    );
+    let replacement_png = format!(
+        "data:image/png;base64,{}",
+        conn_support::base64::encode(b"replacement-png-bytes")
+    );
+
+    let failed_create = store
+        .create(
+            PROJECT,
+            from_json(json!({
+                "id": "shot-pub",
+                "comment": "first",
+                "screenshot": original_png,
+            }))
+            .expect("cap1"),
+        )
+        .await;
+    assert!(
+        failed_create.is_err(),
+        "create must fail when screenshot publication fails"
+    );
+    let listed = store.list(PROJECT).await.expect("list after failed create");
+    assert_eq!(
+        listed["annotations"].as_array().map(Vec::len),
+        Some(0),
+        "DB must NOT commit has_screenshot=1 when screenshot publication failed"
+    );
+
+    // Unblock screenshots dir and create the annotation successfully.
+    std::fs::remove_file(&screenshots_dir).expect("remove blocker");
+    store
+        .create(
+            PROJECT,
+            from_json(json!({
+                "id": "shot-pub",
+                "comment": "first",
+                "screenshot": original_png,
+            }))
+            .expect("cap1 retry"),
+        )
+        .await
+        .expect("create succeeds");
+    let original_path = store
+        .screenshot_path(PROJECT, "shot-pub".into())
+        .await
+        .expect("path ok")
+        .expect("path exists");
+    assert_eq!(
+        std::fs::read(&original_path).expect("read original"),
+        b"original-png-bytes"
+    );
+
+    // Make `screenshots/` read-only so publishing the replacement fails before DB commit.
+    std::fs::set_permissions(&screenshots_dir, std::fs::Permissions::from_mode(0o555))
+        .expect("chmod 0555");
+    let failed_update = store
+        .create(
+            PROJECT,
+            from_json(json!({
+                "id": "shot-pub",
+                "comment": "second",
+                "screenshot": replacement_png,
+            }))
+            .expect("cap2"),
+        )
+        .await;
+    std::fs::set_permissions(&screenshots_dir, std::fs::Permissions::from_mode(0o755))
+        .expect("restore 0755");
+    assert!(
+        failed_update.is_err(),
+        "update must fail when replacement screenshot publication fails"
+    );
+    let current_path = store
+        .screenshot_path(PROJECT, "shot-pub".into())
+        .await
+        .expect("path ok")
+        .expect("original path still referenced");
+    assert_eq!(current_path, original_path);
+    assert_eq!(
+        std::fs::read(&current_path).expect("read original intact"),
+        b"original-png-bytes"
+    );
+
+    // Retrying now publishes a new immutable version and retires the old version after commit.
+    store
+        .create(
+            PROJECT,
+            from_json(json!({
+                "id": "shot-pub",
+                "comment": "second",
+                "screenshot": replacement_png,
+            }))
+            .expect("cap2 retry"),
+        )
+        .await
+        .expect("update succeeds");
+    let new_path = store
+        .screenshot_path(PROJECT, "shot-pub".into())
+        .await
+        .expect("new path ok")
+        .expect("new path exists");
+    assert_ne!(new_path, original_path);
+    assert!(!original_path.exists(), "old screenshot version retired");
+    assert_eq!(
+        std::fs::read(&new_path).expect("read replacement"),
+        b"replacement-png-bytes"
+    );
+
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_annotation_writes_across_two_pools_avoid_busy_snapshot() {
+    let dir = Dir::new("wal-contention");
+    let app1 = AppHandle::boot_with_options(&dir.0, None, None)
+        .await
+        .expect("boot app1");
+    let app2 = AppHandle::boot_with_options(&dir.0, None, None)
+        .await
+        .expect("boot app2");
+    let store1 = Annotations::new(
+        app1.clone(),
+        &dir.0,
+        Arc::new(TestClock::new(1_700_000_000_000)),
+        Arc::new(FixedProjects(vec!["p-a".into(), "p-b".into()])),
+    );
+    let store2 = Annotations::new(
+        app2.clone(),
+        &dir.0,
+        Arc::new(TestClock::new(1_700_000_000_000)),
+        Arc::new(FixedProjects(vec!["p-a".into(), "p-b".into()])),
+    );
+
+    for i in 0..8 {
+        store1
+            .create("p-a", rich_capture(&format!("a-{i}"), "note", None))
+            .await
+            .expect("seed a");
+        store2
+            .create("p-b", rich_capture(&format!("b-{i}"), "note", None))
+            .await
+            .expect("seed b");
+    }
+
+    let s1 = store1.clone();
+    let s2 = store2.clone();
+    let t1 = tokio::spawn(async move {
+        for _ in 0..8 {
+            if let Some(claimed) = s1.claim("p-a", None).await.expect("claim a") {
+                let id = claimed["id"].as_str().unwrap().to_owned();
+                s1.release("p-a", id.clone(), Some("retry".into()), false)
+                    .await
+                    .expect("release a");
+                s1.claim("p-a", Some(id.clone()))
+                    .await
+                    .expect("reclaim a")
+                    .expect("some");
+                s1.complete("p-a", id, Some("done".into()))
+                    .await
+                    .expect("complete a");
+            }
+        }
+    });
+    let t2 = tokio::spawn(async move {
+        for _ in 0..8 {
+            if let Some(claimed) = s2.claim("p-b", None).await.expect("claim b") {
+                let id = claimed["id"].as_str().unwrap().to_owned();
+                s2.complete("p-b", id, Some("done".into()))
+                    .await
+                    .expect("complete b");
+            }
+        }
+    });
+
+    t1.await.expect("t1");
+    t2.await.expect("t2");
+    app1.shutdown().await;
+    app2.shutdown().await;
 }
 
 #[tokio::test(flavor = "current_thread")]
