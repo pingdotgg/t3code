@@ -389,17 +389,15 @@ it.layer(layerTest)("CodexDriver", (it) => {
       const launches: Array<
         Parameters<CodexAdapterV2.CodexAppServerClientFactoryShape["open"]>[0]
       > = [];
+      const host: NodeJS.ProcessEnv = {
+        PATH: "/usr/bin",
+        T3CODE_CODEX_LAUNCH_ARGS: "-c model_auto_compact_token_limit=250000",
+      };
       const instance = yield* CodexDriver.create({
         instanceId: ProviderInstanceId.make("codex-shadow"),
         displayName: "Codex test",
         enabled: false,
-        environment: [
-          {
-            name: "T3CODE_CODEX_LAUNCH_ARGS",
-            value: "-c model_auto_compact_token_limit=250000",
-            sensitive: false,
-          },
-        ],
+        environment: [],
         config: {
           ...CodexDriver.defaultConfig(),
           homePath: sharedHome,
@@ -416,7 +414,10 @@ it.layer(layerTest)("CodexDriver", (it) => {
               ),
           }),
         ),
+        Effect.provideService(HostProcess.Environment, host),
       );
+      // A login-shell refresh after the instance exists must still reach its launches.
+      host.PATH = "/usr/bin:/opt/new-tools/bin";
 
       yield* instance.orchestrationAdapter
         .openSession({
@@ -434,6 +435,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
       expect(launches).toHaveLength(1);
       const { settings, environment } = launches[0]!;
       expect(settings.homePath).toBe(shadowHome);
+      expect({ ...environment }).toEqual({ PATH: "/usr/bin:/opt/new-tools/bin" });
       const bundledSource = NodePath.join(
         shadowHome,
         ".tmp",
