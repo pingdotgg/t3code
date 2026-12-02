@@ -14484,6 +14484,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     autoDisabled,
                   }),
                   mcpOverrides,
+                  turnInput.runtimePolicy.workspace,
                 ),
             ) &&
             (yield* liveProcessRunsBackgroundWork(existing))

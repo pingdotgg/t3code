@@ -8681,6 +8681,13 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             freshQueueOnReopen: true,
           });
           const now = yield* DateTime.now;
+          const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+            ...CLAUDE_TEST_RUNTIME_POLICY,
+            workspace: {
+              folders: [{ name: "api", path: "/repos/api", isGitRepository: true }],
+              extraRoots: ["/repos/api"],
+            },
+          });
           const turn = (
             ordinal: number,
             origin: Pick<
@@ -8696,6 +8703,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               text: `Request ${ordinal}`,
               attachments: [],
               providerTurnOrdinal: ordinal,
+              runtimePolicy,
               ...origin,
             });
           yield* harness.runtime.startTurn(
