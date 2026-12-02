@@ -205,7 +205,7 @@ export type PullRequestReviewThreadSnippetLine = typeof PullRequestReviewThreadS
 
 export const PullRequestReviewThread = Schema.Struct({
   id: TrimmedNonEmptyString,
-  path: TrimmedNonEmptyString,
+  path: Schema.NonEmptyString,
   line: Schema.NullOr(PositiveInt),
   side: PullRequestDiffSide,
   isResolved: Schema.Boolean,

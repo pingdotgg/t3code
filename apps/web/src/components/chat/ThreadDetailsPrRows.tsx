@@ -1,6 +1,7 @@
 import { ThreadDetailsMoreButton } from "./ThreadDetailsControl";
 import type {
   EnvironmentId,
+  ProjectId,
   ScopedThreadRef,
   ThreadPullRequestLink,
   VcsStatusResult,
@@ -28,7 +29,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 
 import { useOpenPrLink } from "../../lib/openPullRequestLink";
 import {
-  linkedPullRequestSnapshotStatus,
+  useLinkedPullRequestStatus,
   prStatusIndicator,
   useThreadDisplayedPullRequest,
 } from "../ThreadStatusIndicators";
@@ -37,6 +38,7 @@ import { ThreadDetailsPrRow } from "./ThreadDetailsPrRow";
 
 function ThreadDetailsPrLinkRow({
   environmentId,
+  projectId,
   link,
   onOpen,
   onActed,
@@ -44,6 +46,7 @@ function ThreadDetailsPrLinkRow({
   composerTarget,
 }: {
   environmentId: EnvironmentId;
+  projectId: ProjectId | null;
   link: ThreadPullRequestLink;
   onOpen: (event: ReactMouseEvent<HTMLElement>) => void;
   onActed?: (() => void) | undefined;
@@ -60,7 +63,7 @@ function ThreadDetailsPrLinkRow({
           projects.filter((candidate) => candidate.environmentId === environmentId),
           parsed,
         ) ?? null);
-  const linked = linkedPullRequestSnapshotStatus(link);
+  const linked = useLinkedPullRequestStatus(environmentId, projectId, link);
   const pr = linked?.pr ?? null;
   return (
     <ThreadDetailsPrRow
@@ -70,7 +73,7 @@ function ThreadDetailsPrLinkRow({
       reference={link}
       status={prStatusIndicator(pr, linked?.sourceControlProvider, m)}
       project={project}
-      label={`#${link.number}${link.snapshot === null ? "" : `: ${link.snapshot.title}`}`}
+      label={`#${link.number}${pr?.title ? `: ${pr.title}` : ""}`}
       onOpen={onOpen}
       onStopWatching={onStopWatching}
       composerTarget={composerTarget}
@@ -81,12 +84,14 @@ function ThreadDetailsPrLinkRow({
 
 function ThreadDetailsPrRows({
   threadRef,
+  projectId,
   links,
   currentLink,
   onOpenLink,
   ...row
 }: ComponentProps<typeof ThreadDetailsPrRow> & {
   threadRef: ScopedThreadRef;
+  projectId: ProjectId | null;
   links: ReadonlyArray<ThreadPullRequestLink>;
   currentLink: ThreadPullRequestLink | null;
   onOpenLink: (event: ReactMouseEvent<HTMLElement>, url: string) => void;
@@ -113,7 +118,7 @@ function ThreadDetailsPrRows({
   const restCount = visibleLinks.length - 1;
   const currentKey = threadPullRequestKeyOf(currentLink);
   const rest = expanded
-    ? pullRequestListLines(resolveThreadPullRequestChains(visibleLinks))
+    ? pullRequestListLines(resolveThreadPullRequestChains(links))
         .map((line) => line.link)
         .filter((link) => threadPullRequestKeyOf(link) !== currentKey)
     : [];
@@ -127,6 +132,7 @@ function ThreadDetailsPrRows({
             <ThreadDetailsPrLinkRow
               key={threadPullRequestKeyOf(link)}
               environmentId={row.environmentId}
+              projectId={projectId}
               link={link}
               onOpen={(event) => onOpenLink(event, link.url)}
               onActed={row.onActed}
@@ -187,6 +193,7 @@ export function ThreadDetailsThreadPrRows({
   return (
     <ThreadDetailsPrRows
       threadRef={threadRef}
+      projectId={thread?.projectId ?? null}
       links={thread?.pullRequests ?? []}
       currentLink={currentLink}
       onOpenLink={openPrLink}
