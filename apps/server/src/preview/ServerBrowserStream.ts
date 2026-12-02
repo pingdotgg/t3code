@@ -35,6 +35,8 @@ const DEFAULT_QUALITY = 70;
 const MAX_IN_FLIGHT_FRAMES = 6;
 const PIPELINE_SOCKET_BUFFER_BYTES = 256 * 1024;
 const QUEUING_DELAY_MS = 50;
+const CONTROL_DELAY_BUDGET_MS = 100;
+const RATE_WINDOW_MS = 2_000;
 const MAX_SOCKET_BUFFER_BYTES = 8 * 1024 * 1024;
 const textDecoder = new TextDecoder();
 
@@ -132,22 +134,33 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
         return HttpServerResponse.empty();
       }
       const viewer = attached.viewer;
-      // `write` returns once the frame is queued, so flow control follows the
-      // viewer's `ack` messages. A pipelined viewer (`window > 1`) keeps a
-      // bounded sliding window in flight while congestion stays low, and falls
-      // back to one frame on slow links so replies never queue behind stale images.
+      // Flow control follows the viewer's `ack`s: one frame may always be on the wire, and a
+      // pipelined viewer adds frames only while their bytes drain within CONTROL_DELAY_BUDGET_MS
+      // at the measured delivery rate, so replies never wait long behind stale images.
       interface InFlightFrame {
         ack: Effect.Effect<void> | null;
+        readonly bytes: number;
         readonly sentAt: number;
         readonly queued: boolean;
+        readonly deliveredAtSend: number;
+        readonly deliveredTimeAtSend: number;
       }
       const inFlight: Array<InFlightFrame> = [];
       let pending: Frame | null = null;
-      let targetWindow = maxWindow > 1 ? Math.min(2, maxWindow) : 1;
+      let delivered = 0;
+      let deliveredAt = yield* Clock.currentTimeMillis;
       let baselineRttMs = Number.POSITIVE_INFINITY;
-      let cleanAcks = 0;
-      const effectiveWindow = () =>
-        transport.writableLength > PIPELINE_SOCKET_BUFFER_BYTES ? 1 : targetWindow;
+      // Delivery-rate samples (bytes/ms) never exceed what the link carried, so the recent maximum is a safe estimate.
+      let rateSamples: Array<{ readonly at: number; readonly rate: number }> = [];
+      const canSend = (bytes: number) => {
+        if (inFlight.length === 0) return true;
+        if (inFlight.length >= maxWindow) return false;
+        if (transport.writableLength > PIPELINE_SOCKET_BUFFER_BYTES) return false;
+        let extra = bytes;
+        for (let index = 1; index < inFlight.length; index += 1) extra += inFlight[index]!.bytes;
+        const rate = rateSamples.reduce((max, sample) => Math.max(max, sample.rate), 0);
+        return extra <= rate * CONTROL_DELAY_BUDGET_MS;
+      };
       const disconnectSlowViewer = Effect.sync(() => transport.destroy()).pipe(
         Effect.andThen(Effect.interrupt),
       );
@@ -162,9 +175,20 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
       // Untraced: runs per frame inside the stream's request span.
       const sendFrame = Effect.fnUntraced(function* (frame: Frame) {
         const sentAt = yield* Clock.currentTimeMillis;
+        const bytes = frame.data.byteLength;
         const queued = inFlight.length > 0;
-        const ackOnWrite = inFlight.length + 1 < effectiveWindow();
-        inFlight.push({ ack: ackOnWrite ? null : frame.ack, sentAt, queued });
+        const entry: InFlightFrame = {
+          ack: frame.ack,
+          bytes,
+          sentAt,
+          queued,
+          deliveredAtSend: delivered,
+          deliveredTimeAtSend: deliveredAt,
+        };
+        inFlight.push(entry);
+        // Let Chromium paint the next frame now when one of this size could follow it.
+        const ackOnWrite = canSend(bytes);
+        if (ackOnWrite) entry.ack = null;
         yield* write(frame.data);
         if (ackOnWrite) yield* Effect.forkScoped(frame.ack);
       });
@@ -172,7 +196,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
         Effect.flatMap((output) => {
           switch (output._tag) {
             case "frame": {
-              if (inFlight.length < effectiveWindow()) return sendFrame(output);
+              if (canSend(output.data.byteLength)) return sendFrame(output);
               const superseded = pending;
               pending = output;
               // Never sent, but Chromium still waits for its ack.
@@ -212,34 +236,32 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
             : Effect.void;
         const finished = inFlight.shift();
         if (finished && maxWindow > 1) {
-          const rttMs = Math.max(0, (yield* Clock.currentTimeMillis) - finished.sentAt);
+          const now = yield* Clock.currentTimeMillis;
+          delivered += finished.bytes;
+          deliveredAt = now;
+          const rttMs = Math.max(0, now - finished.sentAt);
+          // BBR-style sample: bytes delivered since this frame left, over the longer of its send and ack intervals.
+          const intervalMs = Math.max(1, rttMs, now - finished.deliveredTimeAtSend);
+          const sample = { at: now, rate: (delivered - finished.deliveredAtSend) / intervalMs };
           // Frames sent onto an empty wire refresh the unqueued RTT baseline without resetting into a standing queue.
           if (!finished.queued || rttMs < baselineRttMs) baselineRttMs = rttMs;
           const congested =
             transport.writableLength > PIPELINE_SOCKET_BUFFER_BYTES ||
             rttMs - baselineRttMs > QUEUING_DELAY_MS;
-          if (congested) {
-            targetWindow = Math.max(1, targetWindow - 1);
-            cleanAcks = 0;
-          } else if (pending !== null || inFlight.length >= targetWindow - 1) {
-            cleanAcks += 1;
-            if (cleanAcks >= targetWindow) {
-              targetWindow = Math.min(maxWindow, targetWindow + 1);
-              cleanAcks = 0;
-            }
-          }
+          rateSamples = congested
+            ? [sample]
+            : [...rateSamples.filter((old) => now - old.at < RATE_WINDOW_MS), sample];
         }
-        const window = effectiveWindow();
         const acks: Array<Effect.Effect<void>> = [];
         if (finished?.ack) acks.push(finished.ack);
-        if (inFlight.length < window) {
+        if (finished && canSend(finished.bytes)) {
           for (const entry of inFlight) {
             if (entry.ack === null) continue;
             acks.push(entry.ack);
             entry.ack = null;
           }
         }
-        const next = inFlight.length < window ? pending : null;
+        const next = pending !== null && canSend(pending.data.byteLength) ? pending : null;
         if (next !== null) pending = null;
         // Forked: Chromium acks are paced and must not hold up input.
         yield* Effect.forEach(acks, (ack) => Effect.forkScoped(ack), { discard: true });
