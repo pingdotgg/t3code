@@ -4382,7 +4382,9 @@ it.effect(
   "gives a worktree child the repositories of its parent's task folder, or refuses none",
   () =>
     Effect.gen(function* () {
-      const plans: Array<ReadonlyArray<{ readonly path: string }> | undefined> = [];
+      const plans: Array<
+        [ReadonlyArray<{ readonly path: string }> | undefined, string | undefined]
+      > = [];
       const planOf = (repositories: ReadonlyArray<string>) => ({
         projectId,
         projectRoot: project.workspaceRoot,
@@ -4412,7 +4414,7 @@ it.effect(
             ),
           plan: (input) =>
             Effect.sync(() => {
-              plans.push(input.repositories);
+              plans.push([input.repositories, input.baseBranch]);
               return planOf((input.repositories ?? []).map((repository) => repository.path));
             }),
         }),
@@ -4423,15 +4425,19 @@ it.effect(
           yield* launches.childWorktreeRepositories({
             projectId,
             parentWorktreePath: "/task/repo",
+            baseRef: "feature",
           }),
           [{ path: "/repo/r1" }],
         );
         // Nine repositories are more than the default takes, so a parent outside a task folder gets an error.
         const refused = yield* launches
-          .childWorktreeRepositories({ projectId, parentWorktreePath: null })
+          .childWorktreeRepositories({ projectId, parentWorktreePath: null, baseRef: "HEAD" })
           .pipe(Effect.flip);
         assert.include(refused.detail, "9 repositories");
-        assert.deepEqual(plans, [[{ path: "/repo/r1" }], undefined]);
+        assert.deepEqual(plans, [
+          [[{ path: "/repo/r1" }], "feature"],
+          [undefined, "HEAD"],
+        ]);
       }).pipe(Effect.provide(harness.layer));
     }),
 );

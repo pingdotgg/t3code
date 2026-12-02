@@ -271,6 +271,8 @@ export class ThreadLaunchService extends Context.Service<
     readonly childWorktreeRepositories: (input: {
       readonly projectId: ProjectId;
       readonly parentWorktreePath: string | null;
+      /** The branch the child starts from. */
+      readonly baseRef: string;
     }) => Effect.Effect<ReadonlyArray<{ readonly path: string }> | undefined, TaskFolderError>;
     /**
      * A person's worktree request runs in the folder when the project is a plain folder with no
@@ -1911,7 +1913,11 @@ const make = Effect.gen(function* () {
         path: repository.repositoryPath,
       }));
       yield* TaskFolders.requireSomeRepository(
-        yield* taskFolders.plan({ projectId: input.projectId, repositories }),
+        yield* taskFolders.plan({
+          projectId: input.projectId,
+          repositories,
+          baseBranch: input.baseRef,
+        }),
       );
       return repositories;
     });

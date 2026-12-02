@@ -626,7 +626,7 @@ const make = Effect.gen(function* () {
   /** The branch name a base asks for, if it names one. */
   const wantedBranch = (baseBranch: string | undefined) => {
     // Clients send `HEAD` when no base was chosen; as a name it would match `origin/HEAD`.
-    const wanted = baseBranch?.replace(/^refs\/heads\//, "").replace(/^origin\//, "");
+    const wanted = baseBranch?.replace(/^(?:refs\/heads\/|refs\/remotes\/origin\/|origin\/)/, "");
     return wanted === undefined || wanted === "" || wanted === "HEAD" ? undefined : wanted;
   };
 
@@ -663,27 +663,31 @@ const make = Effect.gen(function* () {
       tracked.map((folder) => folder.path),
     );
     const reachable = tracked.filter((folder) => !unreachable.includes(folder.path));
-    // A repository with nothing to branch from, neither `HEAD` nor the base, is left out.
-    const wanted = wantedBranch(input.baseBranch);
-    const withCommits = (folders: ReadonlyArray<ProjectTrackedFolder>) =>
-      Effect.filter(
+    // Whether `HEAD` has a commit, as clients see it, and whether the worktree has a start at all:
+    // an unborn `HEAD` still starts from the base or default branch when the repository has one.
+    const startability = (folders: ReadonlyArray<ProjectTrackedFolder>) =>
+      Effect.forEach(
         folders,
         (folder) =>
           Effect.gen(function* () {
-            if (yield* git.hasCommit({ cwd: folder.path, refName: "HEAD" })) return true;
-            if (wanted === undefined) return false;
-            return (
-              (yield* git.hasCommit({ cwd: folder.path, refName: `refs/heads/${wanted}` })) ||
-              (yield* git.hasCommit({ cwd: folder.path, refName: `refs/remotes/origin/${wanted}` }))
-            );
-          }).pipe(Effect.orElseSucceed(() => true)),
+            const born = yield* git.hasCommit({ cwd: folder.path, refName: "HEAD" });
+            const startable = born || (yield* localStart(folder.path, input.baseBranch)) !== "HEAD";
+            return { folder, born, startable };
+          }).pipe(Effect.orElseSucceed(() => ({ folder, born: true, startable: true }))),
         { concurrency: REPOSITORY_CONCURRENCY },
+      );
+    const withCommits = (folders: ReadonlyArray<ProjectTrackedFolder>) =>
+      startability(folders).pipe(
+        Effect.map((all) => all.filter((entry) => entry.startable).map((entry) => entry.folder)),
       );
     let repositories: ReadonlyArray<ProjectTrackedFolder>;
     if (input.repositories === undefined) {
       // Counted after the unborn ones go, as the clients' checklist counts them.
-      const eligible = yield* withCommits(reachable);
-      repositories = eligible.length <= TASK_FOLDER_DEFAULT_REPOSITORIES_MAX ? eligible : [];
+      const all = yield* startability(reachable);
+      repositories =
+        all.filter((entry) => entry.born).length <= TASK_FOLDER_DEFAULT_REPOSITORIES_MAX
+          ? all.filter((entry) => entry.startable).map((entry) => entry.folder)
+          : [];
     } else {
       const selected = new Map<string, ProjectTrackedFolder>();
       for (const requested of input.repositories) {
@@ -758,6 +762,21 @@ const make = Effect.gen(function* () {
     startFromOrigin: boolean,
     baseBranch?: string,
   ) {
+    const baseRef = yield* localStart(cwd, baseBranch);
+    const remoteBase =
+      startFromOrigin && baseRef !== "HEAD"
+        ? yield* git.fetchWorktreeBaseCommit({ cwd, refName: baseRef })
+        : null;
+    return remoteBase === null
+      ? { refName: baseRef, baseRefName: baseRef }
+      : { refName: remoteBase.commitSha, baseRefName: `refs/remotes/${remoteBase.remoteRefName}` };
+  });
+
+  /** The local ref a repository's branch starts from, or `HEAD` when it has no such branch. */
+  const localStart = Effect.fn("TaskFolders.localStart")(function* (
+    cwd: string,
+    baseBranch: string | undefined,
+  ) {
     const wanted = wantedBranch(baseBranch);
     const defaultBranch =
       wanted !== undefined &&
@@ -773,13 +792,7 @@ const make = Effect.gen(function* () {
       else if (yield* git.hasCommit({ cwd, refName: `refs/remotes/origin/${defaultBranch}` }))
         baseRef = `origin/${defaultBranch}`;
     }
-    const remoteBase =
-      startFromOrigin && baseRef !== "HEAD"
-        ? yield* git.fetchWorktreeBaseCommit({ cwd, refName: baseRef })
-        : null;
-    return remoteBase === null
-      ? { refName: baseRef, baseRefName: baseRef }
-      : { refName: remoteBase.commitSha, baseRefName: `refs/remotes/${remoteBase.remoteRefName}` };
+    return baseRef;
   });
 
   /**
