@@ -401,6 +401,8 @@ function parsedLinkSource(markdown: string) {
 
   const skippedRanges = scanCode ? new Array<{ start: number; end: number }>() : undefined;
   const pending: Nodes[] = [root];
+  // Only inline tags hide backticks from the scanner; an HTML block spans the lines after it.
+  const blockHtml = new WeakSet<Nodes>();
   while (pending.length > 0) {
     const node = pending.pop()!;
     const start = node.position?.start.offset;
@@ -408,7 +410,7 @@ function parsedLinkSource(markdown: string) {
     if (
       node.type === "code" ||
       node.type === "inlineCode" ||
-      (scanHtml && node.type === "html") ||
+      (scanHtml && node.type === "html" && !blockHtml.has(node)) ||
       node.type === "definition" ||
       node.type === "linkReference" ||
       node.type === "imageReference"
@@ -434,8 +436,15 @@ function parsedLinkSource(markdown: string) {
       }
     }
     if ("children" in node) {
+      const flow =
+        node.type === "root" ||
+        node.type === "blockquote" ||
+        node.type === "listItem" ||
+        node.type === "footnoteDefinition";
       for (let index = node.children.length - 1; index >= 0; index--) {
-        pending.push(node.children[index]!);
+        const child = node.children[index]!;
+        if (flow && child.type === "html") blockHtml.add(child);
+        pending.push(child);
       }
     }
   }
