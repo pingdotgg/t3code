@@ -4294,18 +4294,23 @@ Trust lets Codey load this worktree's project settings, extensions, skills, prom
             const promptText = planCommand?.[1] === "execute" ? "/plan execute" : userText;
             const nativeReview = !continuation && auto && /^\/review(?:\s|$)/.test(userText);
             if (nativeReview) {
+              const commitRequested = /^\/review[ \t]+--commit(?:[\s=]|$)/.test(userText);
               const review = /^\/review(?:[ \t]+(\S+))?$/.exec(userText);
-              if (review === null || turnInput.message.attachments.length > 0)
+              const validReview = commitRequested
+                ? /^\/review[ \t]+--commit[ \t]+[0-9a-fA-F]{40}$/.test(userText)
+                : review !== null;
+              if (!validReview || turnInput.message.attachments.length > 0)
                 return yield* new CodeyReviewRejection({ reason: "usage" });
               if (lane !== "native")
                 return yield* new CodeyReviewRejection({ reason: "native-required" });
               const liveState = yield* request({ type: "get_state" }, 2_000);
-              const hasBase = review[1] !== undefined;
-              const version = hasBase ? "codeyBaseReviewVersion" : "codeyCurrentReviewVersion";
+              const [version, reason] = commitRequested
+                ? (["codeyCommitReviewVersion", "commit-unsupported"] as const)
+                : review?.[1] !== undefined
+                  ? (["codeyBaseReviewVersion", "base-unsupported"] as const)
+                  : (["codeyCurrentReviewVersion", "current-unsupported"] as const);
               if (recordNumber(liveState, version) !== 1) {
-                return yield* new CodeyReviewRejection({
-                  reason: hasBase ? "base-unsupported" : "current-unsupported",
-                });
+                return yield* new CodeyReviewRejection({ reason });
               }
             }
             if (

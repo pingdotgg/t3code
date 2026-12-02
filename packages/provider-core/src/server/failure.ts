@@ -42,17 +42,21 @@ const CodeyReviewRejectionReason = Schema.Literals([
   "usage",
   "native-required",
   "base-unsupported",
+  "commit-unsupported",
   "current-unsupported",
 ]);
 
 const isCodeyReviewRejectionReason = Schema.is(CodeyReviewRejectionReason);
 
 const codeyReviewRejectionMessages: Record<typeof CodeyReviewRejectionReason.Type, string> = {
-  usage: "Use /review [local-branch] with a local branch name and no attachments.",
+  usage:
+    "Use /review [local-branch] or /review --commit <full 40-character SHA>, without attachments.",
   "native-required":
     "Review in Codey Auto requires the native macOS sandbox. Start a native Auto session or use Supervised.",
   "base-unsupported":
     "This Codey version cannot review a local base branch in Auto. Update Codey to use /review <local-branch>.",
+  "commit-unsupported":
+    "This Codey version cannot review a single commit in Auto. Update Codey to use /review --commit <full SHA>.",
   "current-unsupported":
     "This Codey version cannot review current changes in Auto. Update Codey or use Supervised.",
 };

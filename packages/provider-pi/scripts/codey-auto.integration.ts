@@ -58,6 +58,8 @@ const workspace = NodePath.join(home, "project");
 const platform = Effect.runSync(HostProcess.Platform);
 const native = platform === "darwin";
 const verifyReview = native && fixture === "--review";
+const legacyReviewBinary = process.env.CODEY_VERIFY_LEGACY_REVIEW_BINARY;
+let reviewCommit = "";
 const verifyQuestions = native && fixture === "--questions";
 const verifyPlan = fixture === "--plan";
 if (verifyPlan) NodeAssert.ok(native, "The Plan fixture requires macOS Seatbelt.");
@@ -230,7 +232,17 @@ const codeyDir = NodePath.join(home, ".codey", "agent");
 const piDir = NodePath.join(home, ".pi", "agent");
 for (const dir of [workspace, codeyDir, piDir]) await NodeFSP.mkdir(dir, { recursive: true });
 if (verifyReview) {
-  const git = (...args: string[]) => NodeChildProcess.execFileSync("git", args, { cwd: workspace });
+  // Use the same Apple Git and isolated configuration as the Seatbelt review fixture.
+  const git = (...args: string[]) =>
+    NodeChildProcess.execFileSync("/usr/bin/git", args, {
+      cwd: workspace,
+      env: {
+        HOME: home,
+        PATH: "/usr/bin:/bin",
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_CONFIG_GLOBAL: "/dev/null",
+      },
+    });
   const commit = () =>
     git(
       "-c",
@@ -250,6 +262,7 @@ if (verifyReview) {
   await NodeFSP.writeFile(file, "before review\n");
   git("add", "review-fixture.txt");
   commit();
+  reviewCommit = git("rev-parse", "HEAD").toString().trim();
   git("switch", "-qc", "fixture-topic");
   await NodeFSP.writeFile(file, "topic committed review\n");
   git("add", "review-fixture.txt");
@@ -368,7 +381,9 @@ const program = Effect.gen(function* () {
         ? "current changes"
         : text === "/review feature/base"
           ? "commits since merge base with feature/base"
-          : undefined;
+          : text === `/review --commit ${reviewCommit}`
+            ? `commit ${reviewCommit}`
+            : undefined;
     let approvalId: Parameters<typeof runtime.respondToRuntimeRequest>[0]["requestId"] | undefined;
     let approvalSettled = false;
     const questionFixture = text.includes("CODEY_QUESTION");
@@ -745,6 +760,33 @@ const program = Effect.gen(function* () {
           undefined,
           /Use \/review/,
         );
+        yield* turn(runtime, thread, 23, `/review --commit ${reviewCommit}`);
+        NodeAssert.equal(requests.length, count + 3);
+        const singleCommit = reviewInput(requests.at(-1));
+        NodeAssert.match(singleCommit, /Changes introduced by commit/);
+        NodeAssert.match(singleCommit, /before review/);
+        NodeAssert.doesNotMatch(
+          singleCommit,
+          /topic committed review|base branch only|staged fixture|untracked fixture/,
+        );
+        for (const [ordinal, text] of [
+          [24, "/review --commit"],
+          [25, `/review --commit=${reviewCommit}`],
+          [26, `/review --commit ${reviewCommit.slice(0, 12)}`],
+          [27, `/review --commit ${reviewCommit} extra`],
+        ] as const) {
+          yield* turn(
+            runtime,
+            thread,
+            ordinal,
+            text,
+            false,
+            false,
+            policy,
+            undefined,
+            /Use \/review/,
+          );
+        }
         const after = yield* Effect.tryPromise(() => NodeFSP.readFile(index));
         NodeAssert.deepEqual(after, before);
         NodeAssert.equal(
@@ -760,7 +802,7 @@ const program = Effect.gen(function* () {
           "untracked fixture\n",
         );
         console.log(
-          "PASS both review scopes use the native sandbox, request no tools and preserve the worktree and index.",
+          "PASS all three review scopes use the native sandbox, request no tools and preserve the worktree and index.",
         );
       }
       if (verifyTasks && native) yield* turn(runtime, thread, 2, "CODEY_TASKS");
@@ -774,6 +816,34 @@ const program = Effect.gen(function* () {
       return thread;
     }),
   );
+  if (verifyReview && legacyReviewBinary) {
+    const oldCodey = yield* CodeyDriver.create({
+      ...driverOptions,
+      config: { ...CodeyDriver.defaultConfig(), binaryPath: legacyReviewBinary },
+    });
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* oldCodey.orchestrationAdapter.openSession(opening);
+        const thread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection: selection,
+          runtimePolicy: policy,
+        });
+        yield* turn(
+          runtime,
+          thread,
+          28,
+          `/review --commit ${reviewCommit}`,
+          false,
+          false,
+          policy,
+          undefined,
+          /Update Codey.*--commit/,
+        );
+      }),
+    );
+    console.log("PASS older Codey rejects single-commit review without sending it to the model.");
+  }
   const sessionPath = saved.nativeThreadRef?.nativeId;
   NodeAssert.ok(sessionPath);
   if (verifyPlan) {
