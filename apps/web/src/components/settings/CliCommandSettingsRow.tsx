@@ -17,9 +17,9 @@ import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 
 const FAILURE_TITLES = {
-  install: msg("Could not install {command}", { command: T3_LEARN_COMMAND }),
-  uninstall: msg("Could not remove {command}", { command: T3_LEARN_COMMAND }),
-  addToPath: msg("Could not add {command} to PATH", { command: T3_LEARN_COMMAND }),
+  install: msg`Could not install ${{ command: T3_LEARN_COMMAND }}`,
+  uninstall: msg`Could not remove ${{ command: T3_LEARN_COMMAND }}`,
+  addToPath: msg`Could not add ${{ command: T3_LEARN_COMMAND }} to PATH`,
 } as const;
 
 /** The desktop `ominax` command's state, and its actions with a toast on failure. */
@@ -64,42 +64,26 @@ export function CliCommandSettingsRow() {
   const installed = state.installedPath !== null;
   const description = state.shadowedBy
     ? resolve(
-        msg(
-          "Another {command} at {path} runs first in a new terminal. Remove it to use this one.",
-          { command: T3_LEARN_COMMAND, path: state.shadowedBy },
-        ),
+        msg`Another ${{ command: T3_LEARN_COMMAND }} at ${{ path: state.shadowedBy }} runs first in a new terminal. Remove it to use this one.`,
       )
     : !installed
       ? resolve(
-          msg("Run {app}'s CLI as `{command}` from any terminal.", {
-            app: APP_BASE_NAME,
-            command: T3_LEARN_COMMAND,
-          }),
+          msg`Run ${{ app: APP_BASE_NAME }}'s CLI as \`${{ command: T3_LEARN_COMMAND }}\` from any terminal.`,
         )
       : state.onPath
         ? resolve(
-            msg("Installed at {path}. Open a new terminal to use it.", {
-              path: state.installedPath,
-            }),
+            msg`Installed at ${{ path: state.installedPath }}. Open a new terminal to use it.`,
           )
         : state.pathSetup?.added
           ? resolve(
-              msg(
-                "Installed at {path} and added to PATH in {file}. Open a new terminal to use it.",
-                { path: state.installedPath, file: state.pathSetup.file },
-              ),
+              msg`Installed at ${{ path: state.installedPath }} and added to PATH in ${{ file: state.pathSetup.file }}. Open a new terminal to use it.`,
             )
           : state.pathSetup
             ? resolve(
-                msg("Installed at {path}, which is not on your PATH yet.", {
-                  path: state.installedPath,
-                }),
+                msg`Installed at ${{ path: state.installedPath }}, which is not on your PATH yet.`,
               )
             : resolve(
-                msg(
-                  "Installed at {path}, which is not on your PATH yet. Add its folder to your PATH to run `{command}`.",
-                  { path: state.installedPath, command: T3_LEARN_COMMAND },
-                ),
+                msg`Installed at ${{ path: state.installedPath }}, which is not on your PATH yet. Add its folder to your PATH to run \`${{ command: T3_LEARN_COMMAND }}\`.`,
               );
 
   return (
@@ -120,8 +104,8 @@ export function CliCommandSettingsRow() {
             onClick={() => run(installed ? "uninstall" : "install")}
           >
             {installed
-              ? resolve(msg("Remove", { $context: "verb, uninstalls the t3 command" }))
-              : resolve(msg("Install", { $context: "verb, installs the t3 command" }))}
+              ? resolve(msg({ context: "verb, uninstalls the t3 command" })`Remove`)
+              : resolve(msg({ context: "verb, installs the t3 command" })`Install`)}
           </Button>
         </div>
       }

@@ -20,6 +20,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
+import { useMessages } from "gt-react";
 
 import { useClientSettings } from "~/hooks/useSettings";
 import { useTheme } from "~/hooks/useTheme";
@@ -99,6 +100,7 @@ export function SideChatTimeline(props: {
   const sideChatKey = scopedThreadKey(props.sideChatRef);
   const lessonKey = scopedThreadKey(props.lessonRef);
   const { resolvedTheme } = useTheme();
+  const messages = useMessages();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const citationHistory = useCitedHistory(props.citationRequest);
 
@@ -206,7 +208,11 @@ export function SideChatTimeline(props: {
           listRef={props.listRef}
           runs={projection?.runs ?? []}
           latestRun={activityRun}
-          providerStartingLabel={activityRun?.providerStartingLabelMsg ?? null}
+          providerStartingLabel={
+            activityRun?.providerStartingLabelMsg
+              ? messages(activityRun.providerStartingLabelMsg)
+              : null
+          }
           providerStarting={
             activityRun?.providerStartingLabelMsg ? (activityRun.providerStarting ?? null) : null
           }

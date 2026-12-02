@@ -131,7 +131,7 @@ import {
   startQueuedRunEditSave,
   useQueuedRunEdit,
 } from "./queued-run-edit";
-import { msg, useLocale, useMessages } from "gt-react-native";
+import { msg, useLocale, useMessages, plural, part } from "gt-react-native";
 import { m } from "../i18n/messages";
 import { setPendingConnectionError } from "./use-remote-environment-registry";
 import { clearThreadComposerError, setThreadComposerError } from "./thread-composer-error";
@@ -187,10 +187,13 @@ export function appendReviewCommentToDraft(input: {
     if (rejectedCount > 0) {
       setPendingConnectionError(
         m(
-          msg(
-            "{count, plural, one {{count} comment attachment was not added. Messages can contain at most {max} attachments.} other {{count} comment attachments were not added. Messages can contain at most {max} attachments.}}",
-            { count: rejectedCount, max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS },
-          ),
+          msg`${plural(
+            { count: rejectedCount },
+            {
+              one: part`${{ count: rejectedCount }} comment attachment was not added. Messages can contain at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments.`,
+              other: part`${{ count: rejectedCount }} comment attachments were not added. Messages can contain at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments.`,
+            },
+          )}`,
         ),
       );
     }
@@ -225,6 +228,7 @@ export function useThreadDraftForThread(input: {
 }
 
 export function useThreadComposerState(input: {
+  readonly workspaceMissing?: boolean;
   /** Forks the thread into a side chat that gets `message`; resolves false when it did not start. */
   readonly startSideChat: (
     source: ScopedThreadRef,
@@ -520,9 +524,7 @@ export function useThreadComposerState(input: {
       Dialog.alert(
         m(msg("Too many attachments")),
         m(
-          msg("Remove attachments until there are at most {max}.", {
-            max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-          }),
+          msg`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
         ),
       );
       return;
@@ -532,10 +534,7 @@ export function useThreadComposerState(input: {
       Dialog.alert(
         m(msg("Queued message not updated")),
         m(
-          msg("A queued message can't move to a side chat. Remove {side} or {btw} to save it.", {
-            side: "/side",
-            btw: "/btw",
-          }),
+          msg`A queued message can't move to a side chat. Remove ${{ side: "/side" }} or ${{ btw: "/btw" }} to save it.`,
         ),
       );
       return;
@@ -642,6 +641,7 @@ export function useThreadComposerState(input: {
       await saveQueuedRunEdit();
       return null;
     }
+    if (input.workspaceMissing) return null;
 
     // Until a side chat start settles, its draft may be only partly back in the composer.
     if (startingSideChatRef.current) return null;
@@ -682,9 +682,7 @@ export function useThreadComposerState(input: {
       Dialog.alert(
         m(msg("Too many attachments")),
         m(
-          msg("Remove attachments until there are at most {max}.", {
-            max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-          }),
+          msg`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
         ),
       );
       return null;
@@ -708,7 +706,7 @@ export function useThreadComposerState(input: {
       ) {
         Dialog.alert(
           m(msg("Ask a side question")),
-          m(msg("Type the question after {command}, then send it.", { command: "/side" })),
+          m(msg`Type the question after ${{ command: "/side" }}, then send it.`),
         );
       } else if (modelUnavailable) {
         alertModelUnavailable();
@@ -804,7 +802,7 @@ export function useThreadComposerState(input: {
         return null;
       if (thread.activeProviderThreadId === null) {
         Dialog.alert(
-          m(msg("Start a {provider} thread first", { provider: "Codex" })),
+          m(msg`Start a ${{ provider: "Codex" }} thread first`),
           m(msg("Send a message before you submit feedback.")),
         );
         return null;
@@ -955,9 +953,7 @@ export function useThreadComposerState(input: {
     }
     if (!supportsSideChats(serverConfig.environment)) {
       return resolve(
-        msg("Update this environment's {product} server to use side chats.", {
-          product: "T3 Code",
-        }),
+        msg`Update this environment's ${{ product: "T3 Code" }} server to use side chats.`,
       );
     }
     if (selectedThreadCreation !== null) {
@@ -977,6 +973,7 @@ export function useThreadComposerState(input: {
   /** Queues a standalone text command such as `/goal clear` and leaves the composer draft alone. */
   const onSendCommand = async (text: string) => {
     if (
+      input.workspaceMissing ||
       !selectedThreadShell ||
       selectedThreadCreation !== null ||
       (selectedEnvironmentRuntime?.connectionState === "connected" &&

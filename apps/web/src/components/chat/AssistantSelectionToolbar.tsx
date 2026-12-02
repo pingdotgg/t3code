@@ -304,7 +304,7 @@ export function AssistantSelectionToolbar({
     <div
       ref={toolbarRef}
       role="toolbar"
-      aria-label={gt("Selection actions")}
+      aria-label={gt`Selection actions`}
       className={`${sheet ? "absolute" : "fixed"} z-50 flex max-w-[calc(100vw-1rem)] items-center gap-1`}
       style={{ left: selection.position.x, top: selection.position.y }}
       onPointerDown={(event) => event.preventDefault()}
@@ -334,15 +334,15 @@ export function AssistantSelectionToolbar({
         disabled={citeTooLong}
         tabIndex={rovingAction === "cite" ? 0 : -1}
         aria-label={
-          citeTooLong ? gt("Selection is too long to cite") : gt("Cite selection in composer")
+          citeTooLong ? gt`Selection is too long to cite` : gt`Cite selection in composer`
         }
         onFocus={() => setFocusedAction("cite")}
         onClick={cite}
       >
         <QuoteIcon aria-hidden="true" className="size-3.5" />
         {citeTooLong
-          ? gt("Shorten selection")
-          : gt("Cite", { $context: "verb, button that quotes the selected text" })}
+          ? gt`Shorten selection`
+          : gt({ context: "verb, button that quotes the selected text" })`Cite`}
       </Button>
       {offersAskHere ? (
         <AskInSideChatButton
@@ -360,14 +360,12 @@ export function AssistantSelectionToolbar({
           variant="glass"
           disabled={askTooLong}
           tabIndex={rovingAction === "lesson" ? 0 : -1}
-          aria-label={
-            askTooLong ? gt("Shorten selection to create a lesson") : gt("Create a lesson")
-          }
+          aria-label={askTooLong ? gt`Shorten selection to create a lesson` : gt`Create a lesson`}
           onFocus={() => setFocusedAction("lesson")}
           onClick={createLesson}
         >
           <BookOpenIcon className="size-3.5" />
-          {askTooLong ? gt("Shorten selection") : gt("Create a lesson")}
+          {askTooLong ? gt`Shorten selection` : gt`Create a lesson`}
         </Button>
       ) : null}
     </div>,
@@ -405,9 +403,7 @@ export function AskInSideChatButton({
             tabIndex={tabIndex}
             aria-disabled={blockedReason !== null || undefined}
             aria-description={blockedReason ?? undefined}
-            aria-label={
-              tooLong ? gt("Shorten selection to ask in side chat") : gt("Ask in side chat")
-            }
+            aria-label={tooLong ? gt`Shorten selection to ask in side chat` : gt`Ask in side chat`}
             onFocus={onFocus}
             onClick={() => {
               if (blockedReason === null) onClick();
@@ -416,7 +412,7 @@ export function AskInSideChatButton({
         }
       >
         <MessageCircleQuestionIcon aria-hidden="true" className="size-3.5" />
-        {tooLong ? gt("Shorten selection") : gt("Ask in side chat")}
+        {tooLong ? gt`Shorten selection` : gt`Ask in side chat`}
       </TooltipTrigger>
       {blockedReason ? <TooltipPopup side="top">{blockedReason}</TooltipPopup> : null}
     </Tooltip>

@@ -92,7 +92,7 @@ export function WizardSteps({
         currentLabelOnly && "flex",
       )}
       role="list"
-      aria-label={label ?? gt("Setup progress")}
+      aria-label={label ?? gt`Setup progress`}
     >
       {steps.map((step, index) => (
         <li
@@ -113,12 +113,8 @@ export function WizardSteps({
             aria-current={index === currentStep ? "step" : undefined}
             aria-label={
               index < currentStep && summaries?.[index]
-                ? gt("{step}, step {number}, {summary}", {
-                    step,
-                    number: index + 1,
-                    summary: summaries[index],
-                  })
-                : gt("{step}, step {number}", { step, number: index + 1 })
+                ? gt`${{ step }}, step ${{ number: index + 1 }}, ${{ summary: summaries[index] }}`
+                : gt`${{ step }}, step ${{ number: index + 1 }}`
             }
             onClick={onStepChange ? () => onStepChange(index) : undefined}
           >

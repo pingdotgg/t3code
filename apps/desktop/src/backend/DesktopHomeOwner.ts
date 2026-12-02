@@ -96,24 +96,14 @@ export const readLiveHomeOwner = Effect.fn("DesktopHomeOwner.readLiveHomeOwner")
   );
 });
 
-const appNames = {
-  app: T3_LEARN_PRODUCT_NAME,
-  command: T3_LEARN_COMMAND,
-  homeEnv: T3_LEARN_HOME_ENV,
-};
-
 export const homeOwnedMessage = (owner: Option.Option<HomeOwner>): string =>
   Option.match(owner, {
     onNone: () =>
       m(
-        msg(
-          "Another {app} server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `{command} update`. If the older launcher cannot update, run `{command} service uninstall` and optionally reinstall with `{command} service install` from a current CLI. Pass `--base-dir` with the service's T3 home to each command. Then reopen {app}. You can also set a separate {homeEnv} and pair with the running server. If `{command}` is missing or outdated, start {app} with a separate {homeEnv}, install it from Settings → About, then pass `--base-dir` with this T3 home.",
-        ),
-        appNames,
+        msg`Another ${{ app: T3_LEARN_PRODUCT_NAME }} server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try \`${{ command: T3_LEARN_COMMAND }} update\`. If the older launcher cannot update, run \`${{ command: T3_LEARN_COMMAND }} service uninstall\` and optionally reinstall with \`${{ command: T3_LEARN_COMMAND }} service install\` from a current CLI. Pass \`--base-dir\` with the service's T3 home to each command. Then reopen ${{ app: T3_LEARN_PRODUCT_NAME }}. You can also set a separate ${{ homeEnv: T3_LEARN_HOME_ENV }} and pair with the running server. If \`${{ command: T3_LEARN_COMMAND }}\` is missing or outdated, start ${{ app: T3_LEARN_PRODUCT_NAME }} with a separate ${{ homeEnv: T3_LEARN_HOME_ENV }}, install it from Settings → About, then pass \`--base-dir\` with this T3 home.`,
       ),
     onSome: (owner) => {
       const variables = {
-        ...appNames,
         pid: String(owner.pid),
         port: String(owner.port),
         version: owner.serverVersion ?? "",
@@ -121,30 +111,18 @@ export const homeOwnedMessage = (owner: Option.Option<HomeOwner>): string =>
       if (owner.serviceManaged) {
         return owner.serverVersion
           ? m(
-              msg(
-                "The {app} background service is using this T3 home (PID {pid}, port {port}, version {version}). Stop it with `{command} service uninstall`, passing `--base-dir` with this T3 home, and reopen {app}. You can also set a separate {homeEnv} and pair with the running server.",
-              ),
-              variables,
+              msg`The ${{ app: T3_LEARN_PRODUCT_NAME }} background service is using this T3 home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}, version ${{ version: variables.version }}). Stop it with \`${{ command: T3_LEARN_COMMAND }} service uninstall\`, passing \`--base-dir\` with this T3 home, and reopen ${{ app: T3_LEARN_PRODUCT_NAME }}. You can also set a separate ${{ homeEnv: T3_LEARN_HOME_ENV }} and pair with the running server.`,
             )
           : m(
-              msg(
-                "The {app} background service is using this T3 home (PID {pid}, port {port}). Stop it with `{command} service uninstall`, passing `--base-dir` with this T3 home, and reopen {app}. You can also set a separate {homeEnv} and pair with the running server.",
-              ),
-              variables,
+              msg`The ${{ app: T3_LEARN_PRODUCT_NAME }} background service is using this T3 home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}). Stop it with \`${{ command: T3_LEARN_COMMAND }} service uninstall\`, passing \`--base-dir\` with this T3 home, and reopen ${{ app: T3_LEARN_PRODUCT_NAME }}. You can also set a separate ${{ homeEnv: T3_LEARN_HOME_ENV }} and pair with the running server.`,
             );
       }
       return owner.serverVersion
         ? m(
-            msg(
-              "Another {app} server (for example `{command} serve`, or one started over SSH) is using this T3 home (PID {pid}, port {port}, version {version}). If an {app} app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen {app}. You can also set a separate {homeEnv} and pair with the running server.",
-            ),
-            variables,
+            msg`Another ${{ app: T3_LEARN_PRODUCT_NAME }} server (for example \`${{ command: T3_LEARN_COMMAND }} serve\`, or one started over SSH) is using this T3 home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}, version ${{ version: variables.version }}). If an ${{ app: T3_LEARN_PRODUCT_NAME }} app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen ${{ app: T3_LEARN_PRODUCT_NAME }}. You can also set a separate ${{ homeEnv: T3_LEARN_HOME_ENV }} and pair with the running server.`,
           )
         : m(
-            msg(
-              "Another {app} server (for example `{command} serve`, or one started over SSH) is using this T3 home (PID {pid}, port {port}). If an {app} app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen {app}. You can also set a separate {homeEnv} and pair with the running server.",
-            ),
-            variables,
+            msg`Another ${{ app: T3_LEARN_PRODUCT_NAME }} server (for example \`${{ command: T3_LEARN_COMMAND }} serve\`, or one started over SSH) is using this T3 home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}). If an ${{ app: T3_LEARN_PRODUCT_NAME }} app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen ${{ app: T3_LEARN_PRODUCT_NAME }}. You can also set a separate ${{ homeEnv: T3_LEARN_HOME_ENV }} and pair with the running server.`,
           );
     },
   });

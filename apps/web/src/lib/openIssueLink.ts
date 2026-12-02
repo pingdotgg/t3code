@@ -25,7 +25,8 @@ export function useOpenIssueLink(
   event: Pick<
     MouseEvent<HTMLElement>,
     "preventDefault" | "stopPropagation" | "metaKey" | "ctrlKey"
-  >,
+  > &
+    Partial<Pick<MouseEvent<HTMLElement>, "shiftKey" | "altKey">>,
   targetUrl: string,
   targetEnvironmentId?: EnvironmentId,
   trackers?: IssueTrackerConnectionList,
@@ -34,7 +35,8 @@ export function useOpenIssueLink(
   const serverConfigs = useServerConfigs();
   const navigate = useNavigate();
   return (event, targetUrl, targetEnvironmentId, trackers) => {
-    if (event.metaKey || event.ctrlKey) return false;
+    // Shift and Alt keep their browser meaning (new window, download), as on commit links.
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
     const resolvedPanelRef = panelRef ?? threadRef;
     // A list page's panel ref is a placeholder, not an environment; the link names its own.
     const environmentId = threadRef?.environmentId ?? targetEnvironmentId;
