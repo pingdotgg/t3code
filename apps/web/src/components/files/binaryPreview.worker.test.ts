@@ -532,3 +532,25 @@ it("opens TAR members whose header uses a signed-byte checksum", async () => {
     vi.unstubAllGlobals();
   }
 });
+
+it("shows no date for a ZIP member whose stored date was never set", async () => {
+  // Written by Go's archive/zip with no Modified time, which leaves the DOS date and time at 0.
+  const goZip =
+    "UEsDBBQACAAIAAAAAAAAAAAAAAAAAAAAAAAFAAAAYS50eHQAAgD9/2hpAwBQSwcIrCqT2AkAAAACAAAAUEsBAhQAFAAIAAgAAAAAAKwqk9gJAAAAAgAAAAUAAAAAAAAAAAAAAAAAAAAAAGEudHh0UEsFBgAAAAABAAEAMwAAADwAAAAAAA==";
+  try {
+    const request = await startWorker();
+    expect(
+      await request({
+        type: "open",
+        kind: "archive",
+        name: "go.zip",
+        bytes: Uint8Array.from(atob(goZip), (char) => char.charCodeAt(0)).buffer,
+      }),
+    ).toEqual({
+      type: "archive",
+      entries: [{ path: "a.txt", size: 2, directory: false, modified: null }],
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
