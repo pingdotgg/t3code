@@ -106,6 +106,7 @@ describe("composer note previews", () => {
     ]);
 
     expect(composerNotePreview(ref, detail, urls)).toEqual({
+      key: "release-checklist",
       title: "Tighten the release checklist",
       state: { category: "closed", name: "Done", closeReason: "completed" },
       repository: "acme/widgets",
@@ -144,6 +145,7 @@ describe("composer note previews", () => {
         new Map(),
       ),
     ).toEqual({
+      key: "release-checklist",
       title: "Tighten the release checklist",
       state: { category: "open", name: "Open" },
       repository: null,
@@ -156,6 +158,7 @@ describe("composer note previews", () => {
 
   it.each([undefined, null])("falls back to the chip when detail is %s", (missing) => {
     expect(composerNotePreview(ref, missing, new Map([["zebra.png", "/unrelated"]]))).toEqual({
+      key: "release-checklist",
       title: "Review the checklist",
       state: null,
       repository: null,

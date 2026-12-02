@@ -71,6 +71,7 @@ it("uses the snapshot title, mapped state, repository, body and message send tim
   const { note } = noteSnapshotRecords(ref, snapshot);
 
   expect(preview(note, [note], [diagramImage])).toEqual({
+    key: "release-checklist-for-the-next-widget-version",
     title: "Confirm the release checklist",
     state: { category: "closed", name: "Done", closeReason: "completed" },
     repository: "acme/widgets",
@@ -94,6 +95,7 @@ it.each([
   });
 
   expect(preview(note, [note])).toEqual({
+    key: "release-checklist-for-the-next-widget-version",
     title: "Confirm the release checklist",
     state: { category: "open", name: "In progress" },
     repository: null,
