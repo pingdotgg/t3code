@@ -35,7 +35,7 @@ export function NoProjectMachineSettings() {
   const items: ReadonlyArray<{ value: Choice; label: string }> = [
     {
       value: AUTOMATIC,
-      label: gt("Automatic", { $context: "machine for chats without a project" }),
+      label: gt({ context: "machine for chats without a project" })`Automatic`,
     },
     ...offering.map((environment) => ({
       value: environment.environmentId,
@@ -45,13 +45,13 @@ export function NoProjectMachineSettings() {
         : environment.label,
     })),
     ...(preferred !== null && !offering.some((entry) => entry.environmentId === preferred)
-      ? [{ value: preferred, label: gt("Unavailable machine") }]
+      ? [{ value: preferred, label: gt`Unavailable machine` }]
       : []),
   ];
 
   const { id, title } = searchableSetting("no-project-machine");
   return (
-    <SettingsSection title={gt("Chats without a project")}>
+    <SettingsSection title={gt`Chats without a project`}>
       <SettingsRow
         id={id}
         title={title}
@@ -65,7 +65,7 @@ export function NoProjectMachineSettings() {
         resetAction={
           preferred !== null ? (
             <SettingResetButton
-              ariaLabel={gt("Reset machine for chats without a project to default")}
+              ariaLabel={gt`Reset machine for chats without a project to default`}
               onClick={() => void updateClientSettings({ noProjectEnvironmentId: null })}
             />
           ) : null

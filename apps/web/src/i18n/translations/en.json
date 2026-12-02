@@ -17104,6 +17104,11 @@
       "c": "More info"
     }
   ],
+  "58aff4fd939f25df": "Automatic",
+  "74f17ae01b3c5212": "Unavailable machine",
+  "bbd70bf402dc7caf": "Chats without a project",
+  "94fe439751b577f9": "Reset machine for chats without a project to default",
+  "70b48075cff16ebd": "New chats without a project start on this machine while it is available. Automatic prefers this device's own machine. This applies only to this device.",
   "b98758fde5f1896b": "System alerts when a thread finishes, fails, or needs input or approval. Applies to this device while T3 Code is open.",
   "8f3543ce0f2efc8f": "Notifications need a supported browser over HTTPS, or the desktop app. Sound only is still available.",
   "ef17f1556922239b": "Notifications are unavailable in this browser. Sound only is still available.",
@@ -20305,6 +20310,8 @@
   "11d55d2e33a6a8b3": "long lines code blocks diffs file previews",
   "c545435b9a68df44": "combine matching repositories environments sidebar",
   "097214df6550b5b2": "sort projects sidebar manual created recent",
+  "c453b18405e3abb0": "Machine for chats without a project",
+  "949aa289cea1eccd": "no project scratch chat default machine environment remote linked host",
   "f1057208d1899124": "snooze presets times later tonight tomorrow next week remind",
   "79cc709a153be9b7": "usage quota rate limit reset wake recover continue",
   "97159b8f9c3349a4": "usage quota rate limit reset recover continue",
@@ -21917,12 +21924,5 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide",
-  "183d486d5fba770f": "Automatic",
-  "4aef635c4f6c5f5a": "Unavailable machine",
-  "53863725ac6f4a89": "Chats without a project",
-  "0d7a85d261160537": "Reset machine for chats without a project to default",
-  "70b48075cff16ebd": "New chats without a project start on this machine while it is available. Automatic prefers this device's own machine. This applies only to this device.",
-  "59d1f371fc0bb63d": "Machine for chats without a project",
-  "8e4ee93526837a10": "no project scratch chat default machine environment remote linked host"
+  "f105ebba00bd4f07": "Could not start a review guide"
 }

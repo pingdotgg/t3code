@@ -17347,6 +17347,11 @@
       "c": "Mais informações"
     }
   ],
+  "58aff4fd939f25df": "Automático",
+  "74f17ae01b3c5212": "Máquina indisponível",
+  "bbd70bf402dc7caf": "Chats sem projeto",
+  "94fe439751b577f9": "Redefinir a máquina para chats sem projeto",
+  "70b48075cff16ebd": "Novos chats sem projeto começam nesta máquina enquanto ela estiver disponível. Automático prefere a máquina do próprio dispositivo. Vale apenas para este dispositivo.",
   "b98758fde5f1896b": "Alertas do sistema quando uma thread termina, falha ou precisa de uma resposta ou aprovação. Vale para este dispositivo enquanto o T3 Code está aberto.",
   "8f3543ce0f2efc8f": "As notificações exigem um navegador compatível via HTTPS ou o app desktop. A opção só som continua disponível.",
   "ef17f1556922239b": "As notificações não estão disponíveis neste navegador. A opção só som continua disponível.",
@@ -20587,6 +20592,8 @@
   "11d55d2e33a6a8b3": "linhas longas blocos de código diffs pré-visualizações de arquivos",
   "c545435b9a68df44": "combinar repositórios correspondentes ambientes barra lateral",
   "097214df6550b5b2": "ordenar projetos barra lateral manual criação recentes",
+  "c453b18405e3abb0": "Máquina para chats sem projeto",
+  "949aa289cea1eccd": "sem projeto chat padrão máquina ambiente remoto vinculado host no project default machine",
   "f1057208d1899124": "adiar predefinições horários mais tarde hoje à noite amanhã próxima semana lembrar",
   "79cc709a153be9b7": "uso cota limite de taxa redefinir despertar recuperar continuar",
   "97159b8f9c3349a4": "uso cota limite de taxa redefinir recuperar continuar",
@@ -22221,12 +22228,5 @@
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
-  "183d486d5fba770f": "Automático",
-  "4aef635c4f6c5f5a": "Máquina indisponível",
-  "53863725ac6f4a89": "Chats sem projeto",
-  "0d7a85d261160537": "Redefinir a máquina para chats sem projeto",
-  "70b48075cff16ebd": "Novos chats sem projeto começam nesta máquina enquanto ela estiver disponível. Automático prefere a máquina do próprio dispositivo. Vale apenas para este dispositivo.",
-  "59d1f371fc0bb63d": "Máquina para chats sem projeto",
-  "8e4ee93526837a10": "sem projeto chat padrão máquina ambiente remoto vinculado host no project default machine"
+  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
 }
