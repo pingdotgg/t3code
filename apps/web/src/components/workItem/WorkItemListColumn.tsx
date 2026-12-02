@@ -10,7 +10,7 @@ import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 
 const FIND_BLOCKER_SELECTOR =
-  '[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open], [data-keybinding-capture]';
+  '[role="dialog"], [role="alertdialog"], [role="menu"], [aria-modal="true"], dialog[open], [data-keybinding-capture]';
 
 /**
  * A list page's column, shared by Pull requests and Issues: the notch tab with the page's name,

@@ -205,7 +205,7 @@ export type PullRequestReviewThreadSnippetLine = typeof PullRequestReviewThreadS
 
 export const PullRequestReviewThread = Schema.Struct({
   id: TrimmedNonEmptyString,
-  path: TrimmedNonEmptyString,
+  path: Schema.NonEmptyString,
   line: Schema.NullOr(PositiveInt),
   side: PullRequestDiffSide,
   isResolved: Schema.Boolean,
@@ -791,12 +791,12 @@ export const PullRequestDiffInput = Schema.Struct({
   cursor: Schema.optional(TrimmedNonEmptyString),
   commit: Schema.optional(TrimmedNonEmptyString),
   /** Reads one file the paged diff withheld as too large; ignores `cursor`. */
-  path: Schema.optional(TrimmedNonEmptyString),
+  path: Schema.optional(Schema.NonEmptyString),
 });
 export type PullRequestDiffInput = typeof PullRequestDiffInput.Type;
 
 export const PullRequestOmittedFileStat = Schema.Struct({
-  path: TrimmedNonEmptyString,
+  path: Schema.NonEmptyString,
   additions: Schema.Number,
   deletions: Schema.Number,
 });

@@ -7,6 +7,7 @@ import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { SourceControlAccountSettings } from "./SourceControlAccountSettings";
+import { DiscoveryItemRow } from "./SourceControlSettings";
 
 it("announces the account only while its name is revealed", async () => {
   const definition = sourceControlClients.find("github");
@@ -40,4 +41,23 @@ it("announces the account only while its name is revealed", async () => {
 
   await expect.element(toggle).toHaveAccessibleName(label);
   await expect.element(toggle).not.toHaveTextContent(account);
+});
+
+it("names the Git availability switch in the UI language", async () => {
+  await using screen = await render(
+    <DiscoveryItemRow
+      item={{
+        kind: "git",
+        implemented: true,
+        label: "Git",
+        status: "available",
+        version: Option.some("2.47.0"),
+        installHint: "Install Git",
+        detail: Option.none(),
+      }}
+    />,
+    { locale: "de" },
+  );
+  // The redesign reports a tool's availability in the row's description, not a disabled switch.
+  await expect.element(screen.getByText("Verfügbar", { exact: true })).toBeVisible();
 });

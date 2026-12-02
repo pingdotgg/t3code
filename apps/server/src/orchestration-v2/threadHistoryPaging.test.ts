@@ -67,6 +67,25 @@ function makeRow(
   };
 }
 
+it("reads before a rolled-back history anchor even after new rows occupy its old position", () => {
+  const beforeRollback = Array.from({ length: 974 }, (_, index) => makeRow(index));
+  const initial = selectRecentTimelineWindow({ items: beforeRollback, snapshotSequence: 1 });
+  expect(initial.items[0]?.item.ordinal).toBe(900);
+  const afterRollback = [
+    ...beforeRollback.slice(0, 299),
+    ...Array.from({ length: 900 }, (_, index) => makeRow(1200 + index)),
+  ].map((row, position) => ({ ...row, position }));
+
+  const older = selectHistoryPageFromCursor({
+    items: afterRollback,
+    cursor: initial.nextCursor!,
+    snapshotSequence: 2,
+  });
+  expect(older.items.map((row) => row.item.ordinal)).toEqual(
+    Array.from({ length: 75 }, (_, index) => 225 + index),
+  );
+});
+
 function makeTurnStart(
   index: number,
   createdBy: "user" | "agent",
@@ -185,6 +204,15 @@ describe("threadHistoryPaging", () => {
       return { ...row, item: { ...row.item, runId: RUN, runStatus: "completed" } };
     });
     expect(deferWorkHistoryRows(work.slice(0, 150))).toHaveLength(150);
+    // A jump to an entry folds the smaller groups on its way too.
+    const folded = deferWorkHistoryRows(work.slice(0, 2), 1);
+    expect(folded.map((row) => row.item.deferredWork?.itemCount)).toEqual([2]);
+    const target = work[1]!;
+    expect(deferWorkHistoryRows(work.slice(0, 2), 1, target.sourceItemId)).toEqual([
+      ...folded,
+      target,
+    ]);
+    expect(deferWorkHistoryRows(work.slice(0, 1), 1)[0]!.item.deferredWork).toBeUndefined();
     const deferredWork = deferWorkHistoryRows(work)[0]!.item.deferredWork!;
     expect(deferredWork.itemCount).toBe(151);
     expect(decodeThreadHistoryCursor(deferredWork.cursor).p).toBe(151);
@@ -612,6 +640,30 @@ describe("threadHistoryPaging", () => {
       work.slice(0, 75).map((row) => row.sourceItemId),
     );
     expect(deferred.nextCursor).toBeNull();
+  });
+
+  it("reaches a jump target far back in one page that stops at its turn", () => {
+    // 200 user turns of 10 rows; the cursor sits at the newest row.
+    const items = Array.from({ length: 2000 }, (_, index) =>
+      index % 10 === 0 ? makeTurnStart(index, "user") : makeRow(index),
+    );
+    const newest = items.at(-1)!;
+    const cursor = encodeThreadHistoryCursor({
+      snapshotSequence: 1,
+      sourceThreadId: THREAD,
+      sourceItemId: newest.sourceItemId,
+      position: newest.position,
+    });
+    const target = items[505]!;
+    const page = selectHistoryPageFromCursor({
+      items,
+      cursor,
+      snapshotSequence: 1,
+      throughEntryId: target.item.id,
+    });
+    expect(page.items[0]!.sourceItemId).toBe(items[500]!.sourceItemId);
+    expect(page.items).toHaveLength(1499);
+    expect(page.hasMoreHistory).toBe(true);
   });
 
   it("keeps cursor resolution stable when newer items append", () => {

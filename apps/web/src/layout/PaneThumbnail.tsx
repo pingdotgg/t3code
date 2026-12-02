@@ -409,7 +409,7 @@ function ThumbnailPickerRows({
       {model.pinnedEntries.length > 0 ? (
         <>
           <DraftProjectGroupLabel>
-            {gt("Pinned", { $context: "project picker group" })}
+            {gt({ context: "project picker group" })`Pinned`}
           </DraftProjectGroupLabel>
           {model.pinnedEntries.map(projectRow)}
         </>
@@ -417,7 +417,7 @@ function ThumbnailPickerRows({
       {recentEntries.length > 0 ? (
         <>
           <DraftProjectGroupLabel>
-            {gt("Recent", { $context: "project picker group" })}
+            {gt({ context: "project picker group" })`Recent`}
           </DraftProjectGroupLabel>
           {recentEntries.map(projectRow)}
         </>
@@ -425,7 +425,7 @@ function ThumbnailPickerRows({
       {hiddenProjectCount > 0 ? (
         <DraftProjectRow
           icon={<ThumbnailIcon name="folders" className={iconClass} />}
-          label={gt("All projects…")}
+          label={gt`All projects…`}
           detail={String(model.menuEntries.length)}
           onSelect={noop}
         />
@@ -438,10 +438,10 @@ function ThumbnailPickerRows({
           selected={scratchSelected}
           disabled={model.scratchWorkspaceRoot === null}
           icon={<ThumbnailIcon name="message-square-dashed" className={iconClass} />}
-          label={gt("No project")}
+          label={gt`No project`}
           detail={
             model.scratchWorkspaceRoot !== null
-              ? gt("Its own folder, no git")
+              ? gt`Its own folder, no git`
               : (model.scratchOffReason ?? "")
           }
           shortcut={model.scratchWorkspaceRoot !== null ? model.noProjectShortcut : null}
@@ -450,8 +450,8 @@ function ThumbnailPickerRows({
       ) : null}
       <DraftProjectRow
         icon={<ThumbnailIcon name="folder-plus" className={iconClass} />}
-        label={gt("Add project…")}
-        detail={gt("Open a folder or clone a repository")}
+        label={gt`Add project…`}
+        detail={gt`Open a folder or clone a repository`}
         onSelect={noop}
       />
     </>

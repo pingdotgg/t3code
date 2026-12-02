@@ -254,6 +254,28 @@ it.live("keeps a Git project and its sibling repository side by side", () =>
   ),
 );
 
+it.effect.each([
+  { projectIsRepository: false, laysOutFolder: false, refused: true },
+  { projectIsRepository: true, laysOutFolder: false, refused: false },
+  { projectIsRepository: false, laysOutFolder: true, refused: false },
+])(
+  "refuses a plan with none of nine repositories only when nothing else makes a checkout (repository: $projectIsRepository, layout: $laysOutFolder)",
+  ({ projectIsRepository, laysOutFolder, refused }) =>
+    Effect.gen(function* () {
+      const result = yield* TaskFolders.requireSomeRepository({
+        projectId,
+        projectRoot: "/work/shop",
+        projectIsRepository,
+        anchor: "/work/shop",
+        repositories: [],
+        trackedRepositories: Array.from({ length: 9 }, (_, index) => `/work/shop/r${index}`),
+        laysOutFolder,
+      }).pipe(Effect.exit);
+      // A repository's task folder holds the project's own worktree; a layout makes its own.
+      assert.equal(Exit.isFailure(result), refused);
+    }),
+);
+
 it.effect("finds no common folder for two Windows drives instead of climbing forever", () =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
@@ -485,6 +507,13 @@ it.live("adopts the checkouts a project's own layout command makes, and runs its
       state.workspaceRoot = shop;
       state.trackedFolders = tracked(api, web);
       yield* approveLayoutCommands;
+      // Choosing no repository still leaves the layout its checkouts to make.
+      const unchosen = yield* (yield* TaskFolders.TaskFolders).plan({
+        projectId,
+        repositories: [],
+      });
+      assert.isTrue(unchosen?.laysOutFolder);
+      yield* TaskFolders.requireSomeRepository(unchosen);
 
       const { taskFolder } = yield* create("feature", undefined, "main");
 
@@ -1060,7 +1089,10 @@ it.live("adds a repository to an existing task folder on the thread's branch", (
           recreate: () => Effect.die("an existing checkout is never recreated"),
         })
         .pipe(Effect.flip);
-      assert.include(refused.detail, "is not a worktree of");
+      assert.equal(
+        refused.message,
+        "The web folder holds a separate checkout instead of the thread's worktree. Move it away and try again.",
+      );
     }),
   ),
 );
@@ -1292,7 +1324,7 @@ it.live("resumes once an excluded dependency's worktree is replaced by a clone",
 
       // Tracked by hand, the clone is still not the thread's worktree.
       state.trackedFolders = tracked(dependency);
-      assert.include((yield* Effect.flip(restore)).detail, "is not a worktree of");
+      assert.equal((yield* Effect.flip(restore))._tag, "TaskFolderCheckoutBlockedError");
 
       state.trackedFolders = [];
       yield* restore;

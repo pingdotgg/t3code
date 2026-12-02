@@ -62,7 +62,7 @@ const TRACKER_ICONS: Partial<Record<string, TrackerIcon>> = {
 export function IssueTrackerSettings({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
-  const title = gt("Issue trackers");
+  const title = gt`Issue trackers`;
   const query = useEnvironmentQuery(
     issueTrackerEnvironment.connections({ environmentId, input: {} }),
   );
@@ -86,7 +86,7 @@ export function IssueTrackerSettings({ environmentId }: { readonly environmentId
     return (
       <SettingsSection id={searchableSetting("issue-trackers").id} title={title}>
         <SettingsRow
-          title={gt("Could not load issue trackers")}
+          title={gt`Could not load issue trackers`}
           description={query.error}
           control={
             <Button size="xs" variant="secondary" onClick={query.refresh}>
@@ -211,7 +211,7 @@ function TrackerRow({
   const submit = async (token: string | null) => {
     const missing = fields.find((field) => !drafts[field.key]?.trim());
     if (token !== null && missing !== undefined) {
-      setFailure(gt("Enter the {field} first.", { field: missing.label.toLowerCase() }));
+      setFailure(gt`Enter the ${{ field: missing.label.toLowerCase() }} first.`);
       return false;
     }
     setBusy(true);
@@ -234,7 +234,7 @@ function TrackerRow({
     setBusy(false);
     if (result._tag === "Success") return true;
     const error = squashAtomCommandFailure(result);
-    setFailure(issueTrackerConnectFailure(error) ?? gt("The request failed."));
+    setFailure(issueTrackerConnectFailure(error) ?? gt`The request failed.`);
     return false;
   };
 
@@ -260,16 +260,14 @@ function TrackerRow({
                     <span
                       role="alert"
                       tabIndex={0}
-                      aria-label={gt("Credential rejected")}
+                      aria-label={gt`Credential rejected`}
                       className="inline-flex size-5 shrink-0 items-center justify-center rounded-badge text-warning-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     />
                   }
                 >
                   <TriangleAlertIcon aria-hidden className="size-3.5" />
                 </TooltipTrigger>
-                <TooltipPopup side="top">
-                  {tracker.detail ?? gt("Credential rejected")}
-                </TooltipPopup>
+                <TooltipPopup side="top">{tracker.detail ?? gt`Credential rejected`}</TooltipPopup>
               </Tooltip>
             ) : null}
           </span>
@@ -281,7 +279,7 @@ function TrackerRow({
             variant="ghost-muted"
             onClick={() => setIsExpanded((open) => !open)}
             aria-expanded={isExpanded}
-            aria-label={gt("Toggle {tracker} details", { tracker: tracker.displayName })}
+            aria-label={gt`Toggle ${{ tracker: tracker.displayName }} details`}
           >
             <ChevronDownIcon
               className={cn("size-3.5 transition-transform", isExpanded && "rotate-180")}
@@ -349,16 +347,14 @@ function TrackerRow({
                               size="icon-sm"
                               variant="ghost-destructive"
                               onClick={() => void submit(null)}
-                              aria-label={gt("Disconnect {tracker}", {
-                                tracker: tracker.displayName,
-                              })}
+                              aria-label={gt`Disconnect ${{ tracker: tracker.displayName }}`}
                             >
                               <XIcon className="size-3.5" />
                             </Button>
                           }
                         />
                         <TooltipPopup side="top">
-                          {gt("Disconnect {tracker}", { tracker: tracker.displayName })}
+                          {gt`Disconnect ${{ tracker: tracker.displayName }}`}
                         </TooltipPopup>
                       </Tooltip>
                     ) : null}
@@ -430,10 +426,7 @@ function ProjectBindings({
   return (
     <>
       <p className="py-2.5 text-pretty text-meta text-muted-foreground">
-        {gt(
-          "Pick one or more {tracker} {scope}s for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.",
-          { tracker: tracker.displayName, scope: tracker.scopeNoun },
-        )}
+        {gt`Pick one or more ${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }}s for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.`}
       </p>
       {projects.map((project) => {
         // A project bound to another tracker or account keeps that binding; this picker shows it unbound.
@@ -452,18 +445,14 @@ function ProjectBindings({
                 onValueChange={(next) => void change(project.id, next)}
               >
                 <SelectTrigger
-                  aria-label={gt("{tracker} {scope} for {project}", {
-                    tracker: tracker.displayName,
-                    scope: tracker.scopeNoun,
-                    project: project.title,
-                  })}
+                  aria-label={gt`${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} for ${{ project: project.title }}`}
                   className="w-full @min-[32rem]/settings-row:w-64"
                   size="sm"
                   variant="well"
                 >
                   <SelectValue>
                     {value.length === 0
-                      ? gt("Not bound")
+                      ? gt`Not bound`
                       : value
                           .map(
                             (key) => tracker.scopes.find((scope) => scope.key === key)?.name ?? key,
@@ -560,7 +549,7 @@ function AddAccountRow({
   const submit = async (token: string) => {
     const missing = fields.find((field) => !values[field.key]?.trim());
     if (missing !== undefined) {
-      setFailure(gt("Enter the {field} first.", { field: missing.label.toLowerCase() }));
+      setFailure(gt`Enter the ${{ field: missing.label.toLowerCase() }} first.`);
       return;
     }
     setBusy(true);
@@ -586,7 +575,7 @@ function AddAccountRow({
       return;
     }
     const error = squashAtomCommandFailure(result);
-    setFailure(issueTrackerConnectFailure(error) ?? gt("The request failed."));
+    setFailure(issueTrackerConnectFailure(error) ?? gt`The request failed.`);
   };
 
   return (
@@ -604,7 +593,7 @@ function AddAccountRow({
           title={<label htmlFor={inputId}>{tracker.credential.label}</label>}
           description={
             <>
-              {gt("For the new {tracker} account.", { tracker: tracker.displayName })}
+              {gt`For the new ${{ tracker: tracker.displayName }} account.`}
               {tracker.credential.helpUrl ? (
                 <>
                   {" "}
@@ -644,7 +633,7 @@ function AddAccountRow({
                       size="icon-sm"
                       variant="ghost"
                       onClick={onClose}
-                      aria-label={gt("Cancel")}
+                      aria-label={gt`Cancel`}
                     >
                       <XIcon className="size-3.5" />
                     </Button>

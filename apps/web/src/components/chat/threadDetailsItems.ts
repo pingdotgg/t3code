@@ -1,6 +1,6 @@
 import type { ClientSettings } from "@t3tools/contracts";
 import { arrayMove } from "@dnd-kit/sortable";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
 // Ids are stored in client settings, so never rename one.
 export const THREAD_DETAILS_ITEMS = [
@@ -11,18 +11,18 @@ export const THREAD_DETAILS_ITEMS = [
   { id: "gitActions", label: msg("Git actions"), defaultVisible: true },
   {
     id: "changes",
-    label: msg("Changes", { $context: "thread details item: version control changes" }),
+    label: msg({ context: "thread details item: version control changes" })`Changes`,
     defaultVisible: true,
   },
   {
     id: "servers",
-    label: msg("Servers", { $context: "thread details item: running dev servers" }),
+    label: msg({ context: "thread details item: running dev servers" })`Servers`,
     defaultVisible: true,
   },
   { id: "automations", label: msg("Automations"), defaultVisible: true },
   {
     id: "lineage",
-    label: msg("Lineage", { $context: "thread details item: parent and child agents" }),
+    label: msg({ context: "thread details item: parent and child agents" })`Lineage`,
     defaultVisible: true,
   },
   { id: "sideChats", label: msg("Side chats"), defaultVisible: true },
@@ -31,7 +31,7 @@ export const THREAD_DETAILS_ITEMS = [
   { id: "context", label: msg("Context window"), defaultVisible: true },
   {
     id: "machineLoad",
-    label: msg("Machine load", { $context: "thread details item: CPU, memory and disk use" }),
+    label: msg({ context: "thread details item: CPU, memory and disk use" })`Machine load`,
     defaultVisible: false,
   },
 ] as const;
@@ -85,12 +85,12 @@ export const THREAD_DETAILS_BLOCKS = [
   {
     id: "machineLoad",
     group: null,
-    label: msg("Machine load", { $context: "thread details item: CPU, memory and disk use" }),
+    label: msg({ context: "thread details item: CPU, memory and disk use" })`Machine load`,
   },
   {
     id: "servers",
     group: null,
-    label: msg("Servers", { $context: "thread details item: running dev servers" }),
+    label: msg({ context: "thread details item: running dev servers" })`Servers`,
   },
   { id: "automations", group: null, label: msg("Automations") },
   { id: "relationships", group: null, label: msg("Lineage and side chats") },
@@ -142,13 +142,13 @@ const LEGACY_CARD_TITLES = [
   {
     block: "servers",
     english: "Servers",
-    title: msg("Servers", { $context: "thread details section: running dev servers" }),
+    title: msg({ context: "thread details section: running dev servers" })`Servers`,
   },
   { block: "automations", english: "Automations", title: msg("Automations") },
   {
     block: "relationships",
     english: "Lineage",
-    title: msg("Lineage", { $context: "thread details section: parent and child agents" }),
+    title: msg({ context: "thread details section: parent and child agents" })`Lineage`,
   },
   { block: "relationships", english: "Side chats", title: msg("Side chats") },
 ] as const;
@@ -159,7 +159,7 @@ const LEGACY_CARD_TITLES = [
  */
 export function legacyThreadDetailsOrder(
   saved: unknown,
-  translate: (message: string) => string,
+  translate: (message: string | Msg) => string,
 ): ClientSettings["threadDetailsOrder"] | null {
   if (!Array.isArray(saved)) return null;
   const named = [

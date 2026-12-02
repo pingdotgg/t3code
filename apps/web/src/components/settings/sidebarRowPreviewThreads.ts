@@ -42,6 +42,7 @@ interface PreviewSpec {
   readonly remote: boolean;
   /** Running subagents; a thread waiting on them reads as Waiting, as in the sidebar. */
   readonly subagents: number;
+  readonly terminals?: number;
   readonly pinned?: boolean;
 }
 
@@ -51,19 +52,20 @@ export interface PreviewThread {
   readonly project: EnvironmentProject;
   readonly wokeAt: string | null;
   readonly remote: boolean;
+  readonly terminalIds: ReadonlyArray<string>;
 }
 
 const TITLES = [
   msg("Add dynamic workflows to mobile"),
   msg("Quick question about the sidebar"),
-  msg("Fix the flaky deploy check", { $context: "sample thread title" }),
-  msg("Rename the settings sections", { $context: "sample thread title" }),
-  msg("Speed up the build cache", { $context: "sample thread title" }),
-  msg("Review the onboarding copy", { $context: "sample thread title" }),
-  msg("Upgrade the editor to the new API", { $context: "sample thread title" }),
-  msg("Find out why the sidebar jumps when the window is resized in split view", {
-    $context: "sample thread title, deliberately long",
-  }),
+  msg({ context: "sample thread title" })`Fix the flaky deploy check`,
+  msg({ context: "sample thread title" })`Rename the settings sections`,
+  msg({ context: "sample thread title" })`Speed up the build cache`,
+  msg({ context: "sample thread title" })`Review the onboarding copy`,
+  msg({ context: "sample thread title" })`Upgrade the editor to the new API`,
+  msg({
+    context: "sample thread title, deliberately long",
+  })`Find out why the sidebar jumps when the window is resized in split view`,
 ] as const;
 
 const BRANCHES = [
@@ -73,6 +75,20 @@ const BRANCHES = [
   "perf/build-cache",
   "fix/sidebar-jumps-when-the-window-is-resized-in-split-view",
 ] as const;
+
+/** The card the editor arranges: it has something for every item, so each one can be grabbed. */
+const STAGE: PreviewSpec = {
+  title: 1,
+  status: "input",
+  project: 0,
+  branch: BRANCHES[0],
+  pullRequest: { number: 18642, state: "open", draft: false },
+  issues: 2,
+  minutesAgo: 4,
+  remote: false,
+  subagents: 2,
+  terminals: 1,
+};
 
 /** A fixed set covering every status, so the first look at the preview shows each one. */
 const EXAMPLES: ReadonlyArray<PreviewSpec> = [
@@ -86,6 +102,7 @@ const EXAMPLES: ReadonlyArray<PreviewSpec> = [
     minutesAgo: 4,
     remote: false,
     subagents: 0,
+    terminals: 1,
     pinned: true,
   },
   {
@@ -206,6 +223,7 @@ function randomSpecs(random: () => number): ReadonlyArray<PreviewSpec> {
       minutesAgo: running ? 1 + Math.floor(random() * 45) : Math.floor(2 + random() * 4000),
       remote: random() < 0.4,
       subagents: status === "waiting" ? 1 + Math.floor(random() * 3) : 0,
+      terminals: running && random() < 0.4 ? 1 : 0,
       pinned: random() < 0.15,
     };
   });
@@ -348,18 +366,33 @@ function previewThread(
     wokeAt: spec.status === "woke" ? iso(now, 2) : null,
     pinned: spec.pinned === true,
     remote: spec.remote,
+    terminalIds: Array.from(
+      { length: spec.terminals ?? 0 },
+      (_, terminal) => `preview-${terminal}`,
+    ),
   };
 }
 
-/** Sample threads for the layout editor: the fixed examples, or a random mix when given a seed. */
-export function previewThreads(input: {
+interface PreviewInput {
   readonly environmentId: EnvironmentId;
   readonly providerInstanceId: ProviderInstanceId;
   readonly resolve: MessageResolver;
   readonly now: number;
-  readonly random: (() => number) | null;
-}): ReadonlyArray<PreviewThread> {
+}
+
+/** Sample threads for the layout editor: the fixed examples, or a random mix when given a seed. */
+export function previewThreads(
+  input: PreviewInput & { readonly random: (() => number) | null },
+): ReadonlyArray<PreviewThread> {
   const context = { ...input, projects: previewProjects(input.environmentId) };
   const specs = input.random === null ? EXAMPLES : randomSpecs(input.random);
   return specs.map((spec, index) => previewThread(spec, index, context));
+}
+
+/** The thread whose card the layout editor arranges. */
+export function stageThread(input: PreviewInput): PreviewThread {
+  return previewThread(STAGE, EXAMPLES.length, {
+    ...input,
+    projects: previewProjects(input.environmentId),
+  });
 }

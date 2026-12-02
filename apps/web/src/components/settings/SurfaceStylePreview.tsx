@@ -1,15 +1,15 @@
 import { SURFACE_STYLES, type SurfaceStyle } from "@t3tools/contracts";
-import { msg, useGT, useMessages } from "gt-react";
+import { msg, useGT, useMessages, type Msg } from "gt-react";
 
 import { Button, ContentButton } from "../ui/button";
 
-const SURFACE_STYLE_LABELS: Record<SurfaceStyle, string> = {
-  "gradient-rim": msg("Standard", { $context: "surface style" }),
-  flat: msg("Flat", { $context: "surface style" }),
-  "soft-gradient": msg("Soft", { $context: "surface style" }),
-  "aqua-gloss-full": msg("Gloss", { $context: "surface style" }),
-  "aqua-blue": msg("Accent gloss", { $context: "surface style" }),
-  "gradient-rim-everywhere": msg("Outline", { $context: "surface style" }),
+const SURFACE_STYLE_LABELS: Record<SurfaceStyle, string | Msg> = {
+  "gradient-rim": msg({ context: "surface style" })`Standard`,
+  flat: msg({ context: "surface style" })`Flat`,
+  "soft-gradient": msg({ context: "surface style" })`Soft`,
+  "aqua-gloss-full": msg({ context: "surface style" })`Gloss`,
+  "aqua-blue": msg({ context: "surface style" })`Accent gloss`,
+  "gradient-rim-everywhere": msg({ context: "surface style" })`Outline`,
 };
 
 /**
@@ -29,7 +29,7 @@ export function SurfaceStylePicker({
   const m = useMessages();
   return (
     <div
-      aria-label={gt("Style", { $context: "surface style picker" })}
+      aria-label={gt({ context: "surface style picker" })`Style`}
       className="grid w-full grid-cols-2 gap-3 sm:grid-cols-3"
       role="group"
     >
@@ -52,10 +52,10 @@ export function SurfaceStylePicker({
                 inert
               >
                 <Button render={<span />} size="sm">
-                  {gt("Approve", { $context: "sample button in a style preview" })}
+                  {gt({ context: "sample button in a style preview" })`Approve`}
                 </Button>
                 <Button render={<span />} size="sm" variant="secondary">
-                  {gt("Button", { $context: "sample button in a style preview" })}
+                  {gt({ context: "sample button in a style preview" })`Button`}
                 </Button>
               </span>
               {/* px-3 like the theme cards above, so names in a column share one line. */}
@@ -65,7 +65,7 @@ export function SurfaceStylePicker({
                 </span>
                 {style === defaultValue ? (
                   <span className="shrink-0 text-meta text-dim-foreground">
-                    {gt("Default", { $context: "marks the default choice" })}
+                    {gt({ context: "marks the default choice" })`Default`}
                   </span>
                 ) : null}
               </span>
