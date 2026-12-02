@@ -293,6 +293,71 @@ layer("OrchestrationEventStore", (it) => {
     }),
   );
 
+  it.effect("never anchors a subagent prompt to another thread's row", () =>
+    Effect.gen(function* () {
+      const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const prompt = "Audit the repository. ".repeat(200);
+      const subagent = (threadId: ThreadId, eventId: string) =>
+        ({
+          id: EventId.make(eventId),
+          type: "subagent.updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            id: NodeId.make("node:subagent-shared"),
+            threadId,
+            runId: null,
+            parentNodeId: NodeId.make("node:subagent-shared-parent"),
+            origin: "provider_native",
+            createdBy: "agent",
+            driver: ProviderDriverKind.make("claudeAgent"),
+            providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+            providerThreadId: null,
+            childThreadId: null,
+            nativeTaskRef: null,
+            prompt,
+            progress: "Reading files",
+            title: "Audit",
+            model: null,
+            status: "running",
+            result: null,
+            startedAt: now,
+            completedAt: null,
+            updatedAt: now,
+          },
+        }) satisfies OrchestrationV2DomainEvent;
+      const threadA = ThreadId.make("thread:subagent-shared-a");
+      const threadB = ThreadId.make("thread:subagent-shared-b");
+
+      // The rolled-back sequence is reused by thread B while thread A still holds it as a hint.
+      yield* sql
+        .withTransaction(
+          store
+            .appendAgentEvents({ events: [subagent(threadA, "event:shared-a-rolled-back")] })
+            .pipe(Effect.andThen(Effect.fail("rollback"))),
+        )
+        .pipe(Effect.flip);
+      yield* store.appendAgentEvents({ events: [subagent(threadB, "event:shared-b")] });
+      yield* store.appendAgentEvents({ events: [subagent(threadA, "event:shared-a")] });
+
+      const stored = yield* sql<{
+        readonly stream_id: string;
+        readonly prompt: string | null;
+        readonly prompt_sequence: number | null;
+      }>`
+        SELECT stream_id, json_extract(payload_json, '$.prompt') AS prompt,
+          json_extract(payload_json, '$.promptSequence') AS prompt_sequence
+        FROM orchestration_events WHERE stream_id IN (${threadA}, ${threadB}) ORDER BY sequence
+      `;
+      assert.deepEqual(stored, [
+        { stream_id: threadB, prompt, prompt_sequence: null },
+        { stream_id: threadA, prompt, prompt_sequence: null },
+      ]);
+    }),
+  );
+
   it.effect("orders project and V2 agent events in the retained application event source", () =>
     Effect.gen(function* () {
       const eventStore = yield* OrchestrationEventStore.OrchestrationEventStore;
