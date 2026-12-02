@@ -1648,3 +1648,75 @@ it("picking /clear while editing a queued message does not arm a fresh session",
     .element(page.getByText("Your next message starts a fresh session"))
     .not.toBeInTheDocument();
 });
+
+it("highlights the top match when a second @ mention search resolves after kept results", async () => {
+  const draftId = DraftId.make("draft-mention-second-query");
+  using _environment = installFakeEnvironment([]);
+  useComposerDraftStore
+    .getState()
+    .setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+      threadId: ThreadId.make("thread-mention-second-query"),
+      // Its own checkout, so searchEntries does not reuse cached results from an earlier run.
+      worktreePath: "/workspace/mention-second-query",
+    });
+  let releaseSecondSearch = () => {};
+  const secondSearchGate = new Promise<void>((resolve) => {
+    releaseSecondSearch = resolve;
+  });
+  const requestedQueries: string[] = [];
+  using _searchEntries = answerRpc(
+    WS_METHODS.projectsSearchEntries,
+    ({ query }: { query: string }) => {
+      requestedQueries.push(query);
+      if (query === "caf") {
+        return Effect.promise(() => secondSearchGate).pipe(
+          Effect.as({
+            entries: [
+              { path: "docs/café-résumé.txt", kind: "file" as const },
+              { path: "docs/my notes file.md", kind: "file" as const },
+            ],
+            truncated: false,
+          }),
+        );
+      }
+      return Effect.succeed({
+        entries: [
+          { path: "docs/my notes file.md", kind: "file" as const },
+          { path: "lib/index.ts", kind: "file" as const },
+        ],
+        truncated: false,
+      });
+    },
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(createMemoryHistory({ initialEntries: [`/draft/${draftId}`] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(page.getByText("render", { exact: true }).first()).toBeVisible();
+  await userEvent.click(editor);
+  await insertText("@notes");
+  await expect
+    .element(page.getByRole("option", { name: /my notes file\.md/ }))
+    .toHaveAttribute("aria-selected", "true");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(editor).toHaveTextContent("my notes file.md");
+
+  await insertText("@caf");
+  await vi.waitFor(() => expect(requestedQueries).toContain("caf"));
+  await expect.element(page.getByRole("option", { name: /my notes file\.md/ })).toBeVisible();
+  releaseSecondSearch();
+
+  await expect
+    .element(page.getByRole("option", { name: /café-résumé\.txt/ }))
+    .toHaveAttribute("aria-selected", "true");
+  await userEvent.keyboard("{Enter}");
+  await expect.element(editor).toHaveTextContent("my notes file.md café-résumé.txt");
+});
