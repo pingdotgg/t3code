@@ -46,7 +46,7 @@ export function useFileProjectScripts(project: EnvironmentProject | null | undef
     if (!command) return undefined;
     const saved = byCommand.get(command);
     return {
-      title: saved ? gt("Remove project script") : gt("Add to project scripts"),
+      title: saved ? gt`Remove project script` : gt`Add to project scripts`,
       onPress: async () => {
         const script = projectScriptForFile(path);
         if (!script) return;
@@ -59,7 +59,7 @@ export function useFileProjectScripts(project: EnvironmentProject | null | undef
           },
         });
         if (result._tag === "Success")
-          Alert.alert(saved ? gt("Removed project script") : gt("Added to project scripts"));
+          Alert.alert(saved ? gt`Removed project script` : gt`Added to project scripts`);
       },
     };
   };
