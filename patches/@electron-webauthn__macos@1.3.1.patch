@@ -46,7 +46,7 @@ index b86cce0..00a62ea 100644
      authorizationController$didCompleteWithAuthorization$: (_, authorization) => {
 @@ -560,9 +568,9 @@ function getCredentialInternal(rpid, challenge, nativeWindowHandle, origin, time
 -      const prf = credential.prf();
-+      const prf = enabledExtensions.includes("prf") ? credential.prf() : null;
++      const prf = isPlatform && enabledExtensions.includes("prf") ? credential.prf() : null;
        const prfFirst = prf?.first ? prf.first() : null;
        const prfSecond = prf?.second ? prf.second() : null;
        let largeBlobBuffer = null;
