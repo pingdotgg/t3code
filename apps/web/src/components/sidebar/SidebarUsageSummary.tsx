@@ -74,7 +74,7 @@ export function SidebarUsageSummary() {
 
   return (
     <div className="w-64 max-w-[calc(100vw-2rem)] space-y-3 py-1">
-      <div className="font-medium">{gt("Usage limits")}</div>
+      <div className="font-medium">{gt`Usage limits`}</div>
       {notice || totalRows === 0 ? (
         <p className="text-muted-foreground">
           {notice ? (
@@ -92,7 +92,7 @@ export function SidebarUsageSummary() {
               <div className="flex items-center justify-between gap-3">
                 <span className="truncate text-muted-foreground">{window.label}</span>
                 <span className="shrink-0 font-medium tabular-nums">
-                  {gt("{remaining}% left", { remaining: window.remaining })}
+                  {gt`${{ remaining: window.remaining }}% left`}
                 </span>
               </div>
               <div aria-hidden className="h-[3px] rounded-full bg-muted-foreground/30">
@@ -110,7 +110,7 @@ export function SidebarUsageSummary() {
       ))}
       {hiddenCount > 0 ? (
         <div className="rounded-md border border-dashed border-foreground/30 px-2 py-1 text-muted-foreground">
-          {gt("and {count} more", { count: hiddenCount })}
+          {gt`and ${{ count: hiddenCount }} more`}
         </div>
       ) : null}
     </div>

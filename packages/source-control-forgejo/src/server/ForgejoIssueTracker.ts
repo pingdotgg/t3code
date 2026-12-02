@@ -1,9 +1,12 @@
 /**
  * Forgejo's issue tracker over `ForgejoCli.api`, which resolves the server and login from the
  * checkout's remote. Forgejo pages by number and announces a next page in a `Link` header the
- * CLI surfaces on stderr, so every cursor here is the next page number.
+ * CLI surfaces on stderr, so a listing's cursor is the next page number. Comments are not paged by
+ * the server; their cursor names the oldest comment already shown.
  */
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import {
@@ -82,9 +85,39 @@ function parseNumber(key: string): number | null {
   return /^[1-9]\d*$/.test(key) ? Number(key) : null;
 }
 
-function parsePage(cursor: string | undefined): number | null {
-  if (cursor === undefined) return 1;
-  return /^[1-9]\d{0,6}$/.test(cursor) ? Number(cursor) : null;
+/**
+ * A comments cursor is `<epoch ms>.<id>` of the oldest comment a page showed; the next page is the
+ * comments strictly before it in the server's order (creation time, then id), deleted or not.
+ */
+interface CommentKey {
+  readonly at: number;
+  readonly id: number;
+}
+
+function parseCommentsCursor(cursor: string): CommentKey | null {
+  const match = /^(0|-?[1-9]\d{0,15})\.([1-9]\d{0,15})$/.exec(cursor);
+  if (match === null) return null;
+  const key = { at: Number(match[1]), id: Number(match[2]) };
+  return Number.isSafeInteger(key.at) && Number.isSafeInteger(key.id) ? key : null;
+}
+
+const commentKey = (comment: typeof ForgejoComment.Type): CommentKey => ({
+  at: Option.match(DateTime.make(comment.created_at), {
+    onNone: () => 0,
+    onSome: DateTime.toEpochMillis,
+  }),
+  id: comment.id,
+});
+
+const isBefore = (a: CommentKey, b: CommentKey) => a.at < b.at || (a.at === b.at && a.id < b.id);
+
+/** An issue-list cursor is `page:rows-before-it`; a bare page is from before rows were counted. */
+function parseIssuesCursor(cursor: string | undefined) {
+  if (cursor === undefined) return { page: 1, seen: 0 };
+  const match = /^([1-9]\d{0,6})(?::(\d{1,9}))?$/.exec(cursor);
+  if (match === null) return null;
+  const page = Number(match[1]);
+  return { page, seen: match[2] === undefined ? (page - 1) * PAGE_SIZE : Number(match[2]) };
 }
 
 function reasonFor(error: ForgejoCli.ForgejoCliError): IssueTrackerError["reason"] {
@@ -335,19 +368,35 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
       return [...ids.values()];
     });
 
-    /** `/comments` takes no page and answers with every comment, so the pages are cut here. */
+    /** `/comments` takes no page and answers with every comment, oldest first, so pages are cut here. */
     const commentsPage = (
       target: Target,
       operation: string,
       path: string,
-      page: number,
+      before: CommentKey | undefined,
       viewer: string,
     ) =>
       readArray(target, operation, `${path}/comments`, ForgejoComment).pipe(
         Effect.flatMap((rows) => {
-          const end = page * PAGE_SIZE;
+          const boundary =
+            before === undefined ? -1 : rows.findIndex((row) => row.id === before.id);
+          // The server's order is stored seconds, then id. `created_at` carries a minute-precision
+          // offset that can misorder historical rows, so it is compared only once the boundary
+          // comment has been deleted.
+          const earlier =
+            before === undefined
+              ? rows
+              : boundary >= 0
+                ? rows.slice(0, boundary)
+                : rows.filter((row) => isBefore(commentKey(row), before));
+          const selected = earlier.slice(-PAGE_SIZE);
+          const oldest = selected[0];
+          const nextCursor =
+            oldest !== undefined && earlier.length > selected.length
+              ? `${commentKey(oldest).at}.${oldest.id}`
+              : null;
           return Effect.forEach(
-            rows.slice(end - PAGE_SIZE, end),
+            selected,
             (comment) =>
               readArray(
                 target,
@@ -361,12 +410,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
                 })),
               ),
             { concurrency: 4 },
-          ).pipe(
-            Effect.map((comments) => ({
-              comments,
-              nextCursor: rows.length > end ? String(page + 1) : null,
-            })),
-          );
+          ).pipe(Effect.map((comments) => ({ comments, nextCursor })));
         }),
       );
 
@@ -436,8 +480,8 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
       getViewer: (input) => getViewer({ ...input, scope: "" }, "getViewer"),
 
       listIssues: Effect.fn("ForgejoIssueTracker.listIssues")(function* (input) {
-        const page = parsePage(input.cursor);
-        if (page === null) {
+        const cursor = parseIssuesCursor(input.cursor);
+        if (cursor === null) {
           return yield* refused("listIssues", "The cursor was not one Forgejo handed out.");
         }
         const params = new URLSearchParams({
@@ -462,8 +506,9 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
           input,
           "listIssues",
           `${repoPath(input.scope)}/issues?${params}`,
-          page,
+          cursor.page,
           ForgejoIssue,
+          { seen: cursor.seen },
         );
         return {
           items: rows
@@ -475,7 +520,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
                 (alsoAssignedTo === null ||
                   issue.assignees.some((actor) => actor.login.toLowerCase() === alsoAssignedTo)),
             ),
-          nextCursor,
+          nextCursor: nextCursor === null ? null : `${nextCursor}:${cursor.seen + rows.length}`,
         };
       }),
 
@@ -495,7 +540,13 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
           ),
           Effect.flatMap(([issue, repository, viewer, timeline, reactions]) =>
             Effect.all([
-              commentsPage(input, "getIssue", issuePath(input.scope, issue.number), 1, viewer),
+              commentsPage(
+                input,
+                "getIssue",
+                issuePath(input.scope, issue.number),
+                undefined,
+                viewer,
+              ),
               linkedPullRequests(input, timeline),
             ]).pipe(
               Effect.map(([conversation, links]) => ({
@@ -515,12 +566,12 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
         ),
 
       getComments: (input) => {
-        const page = parsePage(input.cursor);
-        return page === null
+        const before = parseCommentsCursor(input.cursor);
+        return before === null
           ? Effect.fail(refused("getComments", "The cursor was not one Forgejo handed out."))
           : Effect.all([issueTarget("getComments", input), getViewer(input, "getComments")]).pipe(
               Effect.flatMap(([{ path }, viewer]) =>
-                commentsPage(input, "getComments", path, page, viewer),
+                commentsPage(input, "getComments", path, before, viewer),
               ),
             );
       },

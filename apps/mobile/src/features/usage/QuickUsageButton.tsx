@@ -30,7 +30,7 @@ function QuickUsageSheetContent({ onClose }: { readonly onClose: () => void }) {
   const notices = collectLimitNotices(presentations, m);
   const limits = useRefreshLimits(null, true);
   return (
-    <Sheet title={gt("Usage limits")} onClose={onClose}>
+    <Sheet title={gt`Usage limits`} onClose={onClose}>
       <ScreenScrollView
         contentInsetAdjustmentBehavior="automatic"
         contentContainerClassName="p-4 pb-8"
@@ -40,7 +40,7 @@ function QuickUsageSheetContent({ onClose }: { readonly onClose: () => void }) {
       >
         <View className="items-end pb-2">
           <Button
-            label={gt("Refresh limits")}
+            label={gt`Refresh limits`}
             icon="arrow.clockwise"
             tone="text"
             size="compact"
@@ -72,7 +72,7 @@ function QuickUsageSheetContent({ onClose }: { readonly onClose: () => void }) {
         ) : null}
         {accounts.length === 0 && quotaSources.length === 0 && notices.length === 0 ? (
           <Text className="text-sm text-foreground-muted">
-            {gt("No provider on the selected environments reports subscription limits.")}
+            {gt`No provider on the selected environments reports subscription limits.`}
           </Text>
         ) : null}
         {accounts.map((account, index) => (
@@ -107,7 +107,7 @@ function QuickUsageSheetContent({ onClose }: { readonly onClose: () => void }) {
                     <View className="flex-row justify-between gap-3">
                       <Text className="shrink text-sm text-foreground-muted">{window.label}</Text>
                       <Text className="text-sm text-foreground">
-                        {gt("{remaining}% left", { remaining: remainingPercent(window) })}
+                        {gt`${{ remaining: remainingPercent(window) }}% left`}
                       </Text>
                     </View>
                     <Text className="text-xs text-foreground-muted">
@@ -134,7 +134,7 @@ export function QuickUsageTrigger({ onPress }: { readonly onPress: () => void })
   return (
     <View className="px-3 pb-1">
       <Button
-        label={gt("Usage limits")}
+        label={gt`Usage limits`}
         icon="chart.bar.xaxis"
         tone="text"
         size="compact"
