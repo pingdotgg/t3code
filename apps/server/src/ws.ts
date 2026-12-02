@@ -3464,7 +3464,13 @@ export const layerWsRpc = (
             }),
           ),
         [WS_METHODS.gitRunStackedAction]: (input) =>
-          Stream.callback<GitActionProgressEvent, GitManagerServiceError>((queue) =>
+          Stream.callback<
+            GitActionProgressEvent,
+            GitManagerServiceError,
+            | GitWorkflowService.GitWorkflowService
+            | ProjectService.ProjectService
+            | ThreadManagementService.ThreadManagementService
+          >((queue) =>
             (input.featureBranch
               ? assertCheckoutIdle("GitWorkflowService.runStackedAction", input.cwd)
               : Effect.void
