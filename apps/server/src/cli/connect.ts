@@ -164,6 +164,10 @@ const requireCliAccountMatchesLink = Effect.fn("cloud.cli.require_account_matche
 export const requireExistingCliAccountMatchesLink = Effect.fn(
   "cloud.cli.require_existing_account_matches_link",
 )(function* (baseDir: Option.Option<string>) {
+  // A link made in an app recovers with its relay credential; only a CLI link relinks with the token.
+  if (!(yield* CliState.readCliDesiredCloudLink)) {
+    return;
+  }
   const tokens = yield* CliTokenManager.CloudCliTokenManager;
   const token = yield* tokens.getExisting.pipe(Effect.orElseSucceed(() => Option.none()));
   if (Option.isSome(token)) {
