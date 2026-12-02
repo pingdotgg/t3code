@@ -1,3 +1,4 @@
+import type { ExecutionEnvironmentPlatformOs } from "./environment.ts";
 import * as Schema from "effect/Schema";
 import { PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
@@ -203,18 +204,21 @@ export const buildRemoteOpenUrl = (input: {
   readonly username?: string;
   readonly absolutePath: string;
   readonly isFile?: boolean;
+  readonly platformOs?: ExecutionEnvironmentPlatformOs;
 }): string | undefined => {
   const scheme = remoteSchemeForEditor(input.editor);
   if (scheme === undefined) {
     return undefined;
   }
   const editor = EDITORS.find((candidate) => candidate.id === input.editor);
+  const posix = input.platformOs === "darwin" || input.platformOs === "linux";
+  const targetPath = posix ? input.absolutePath : input.absolutePath.replaceAll("\\", "/");
   if (editor !== undefined && "jetbrainsProductCode" in editor) {
     const params = new URLSearchParams({
       h: input.host,
       launchIde: "true",
       ideHint: editor.jetbrainsProductCode,
-      projectHint: input.absolutePath.replaceAll("\\", "/"),
+      projectHint: targetPath,
     });
     if (input.username !== undefined) {
       params.set("u", input.username);
@@ -222,12 +226,12 @@ export const buildRemoteOpenUrl = (input: {
     return `${scheme}://gateway/ssh/environment?${params.toString()}`;
   }
   // Windows server paths (`C:\...`) appear as `/C:/...` in vscode-remote URIs.
-  const posixPath = input.absolutePath.replaceAll("\\", "/");
-  const rootedPath = posixPath.startsWith("/") ? posixPath : `/${posixPath}`;
+  const rootedPath = targetPath.startsWith("/") ? targetPath : `/${targetPath}`;
   const encodedHost = encodeURIComponent(input.host);
   if (input.editor === "zed") {
     // Zed roots paths on the system drive, so omit the Windows drive prefix.
-    const zedPath = /^[Cc]:[\\/]/.test(input.absolutePath) ? rootedPath.slice(3) : rootedPath;
+    const zedPath =
+      !posix && /^[Cc]:[\\/]/.test(input.absolutePath) ? rootedPath.slice(3) : rootedPath;
     const encodedZedPath = zedPath.split("/").map(encodeURIComponent).join("/");
     // Zed reads this segment as ssh URL userinfo, so the `@` stays literal.
     const zedDestination =

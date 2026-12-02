@@ -354,3 +354,24 @@ describe("buildRemoteOpenUrl", () => {
     }
   });
 });
+
+it("preserves a literal backslash in the POSIX editor path", () => {
+  expect(
+    buildRemoteOpenUrl({
+      editor: "vscode",
+      host: "studio",
+      absolutePath: "/workspace/D:\\report.txt",
+      platformOs: "darwin",
+      isFile: true,
+    }),
+  ).toBe("vscode://vscode-remote/ssh-remote+studio/workspace/D%3A%5Creport.txt:1:1");
+  const jetBrains = buildRemoteOpenUrl({
+    editor: "idea",
+    host: "studio",
+    absolutePath: "/workspace/D:\\report.txt",
+    platformOs: "linux",
+  });
+  expect(new URL(jetBrains ?? "").searchParams.get("projectHint")).toBe(
+    "/workspace/D:\\report.txt",
+  );
+});

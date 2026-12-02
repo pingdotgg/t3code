@@ -7,6 +7,7 @@ import {
   REMOTE_CAPABLE_EDITOR_IDS,
   type EditorId,
   type EnvironmentId,
+  type ExecutionEnvironmentPlatformOs,
   type RemoteOpenTarget,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -25,6 +26,7 @@ export interface RemoteOpenHost {
   readonly kind: "ssh-alias" | RemoteOpenTarget["kind"];
   readonly host: string;
   readonly username?: string;
+  readonly platformOs?: ExecutionEnvironmentPlatformOs;
 }
 
 export type RemoteOpenState =
@@ -71,6 +73,7 @@ export function resolveRemoteOpenState(input: {
   readonly remoteOpenTargets: ReadonlyArray<RemoteOpenTarget> | undefined;
   readonly isDesktopRenderer: boolean;
   readonly hostEnvironmentId: string | null;
+  readonly platformOs?: ExecutionEnvironmentPlatformOs | undefined;
 }): RemoteOpenState {
   const { target } = input;
   if (target === null || target.environmentId === input.hostEnvironmentId) {
@@ -89,6 +92,7 @@ export function resolveRemoteOpenState(input: {
     return LOCAL_EXEC;
   }
 
+  const platform = input.platformOs === undefined ? {} : { platformOs: input.platformOs };
   const sshTarget = firstSshTarget(input.routes);
   if (sshTarget !== null) {
     const { alias } = sshTarget;
@@ -101,13 +105,14 @@ export function resolveRemoteOpenState(input: {
       host: {
         kind: "ssh-alias",
         host,
+        ...platform,
         ...(username === null ? {} : { username }),
       },
     };
   }
   const advertised = input.remoteOpenTargets?.[0];
   if (advertised !== undefined) {
-    return { mode: "remote-links", host: advertised };
+    return { mode: "remote-links", host: { ...advertised, ...platform } };
   }
   return REMOTE_UNAVAILABLE;
 }
@@ -118,7 +123,8 @@ function remoteOpenStatesEqual(previous: RemoteOpenState, next: RemoteOpenState)
   return (
     previous.host.kind === next.host.kind &&
     previous.host.host === next.host.host &&
-    previous.host.username === next.host.username
+    previous.host.username === next.host.username &&
+    previous.host.platformOs === next.host.platformOs
   );
 }
 
@@ -135,6 +141,7 @@ const remoteOpenResolutionAtom = Atom.family((environmentId: EnvironmentId) =>
         target: entry.target,
         routes: connectionRoutes(entry),
         remoteOpenTargets: presentation?.serverConfig?.remoteOpenTargets,
+        platformOs: presentation?.serverConfig?.environment.platform.os,
         isDesktopRenderer: window.desktopBridge !== undefined,
         hostEnvironmentId: get(hostEnvironmentIdAtom),
       }),
