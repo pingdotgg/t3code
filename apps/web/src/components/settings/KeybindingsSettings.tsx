@@ -959,8 +959,6 @@ function WhenClauseControl({
   onChange: (value: KeybindingWhenNode | undefined) => void;
   onValidityChange: (valid: boolean) => void;
 }) {
-  // The popup stays mounted through its exit animation, so a quick reopen would keep an unparsed
-  // draft. Remounting the builder on each open starts it from the last valid value.
   const gt = useGT();
   const [openCount, setOpenCount] = useState(0);
   const handleOpenChange = (open: boolean) => {
