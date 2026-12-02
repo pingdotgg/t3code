@@ -78,7 +78,12 @@ const SCHEME_URL_PATTERN = /(?<![A-Za-z\d+.-])[+-]?[A-Za-z][A-Za-z\d+.-]+:\/\/[^
 // path wholly inside the tail is dropped, so `src/contact@support.vue:12:3` keeps its link.
 const SCP_REMOTE_PATTERN = /(?<![\w.@-])[\w.-]+@[\w.-]+:[^\s"'`<>]+/gu;
 
-function trimClosingDelimiters(rawValue: string, kind: TerminalLinkKind, emphasis: string): string {
+function trimClosingDelimiters(
+  rawValue: string,
+  kind: TerminalLinkKind,
+  emphasis: string,
+  enclosingEmphasis = "",
+): string {
   // A URL or path that is ASCII up to a full-width mark ends there, as the chat renderer ends it.
   const stop = scriptPunctuationAfterAscii(rawValue);
   const value = stop > 0 ? rawValue.slice(0, stop) : rawValue;
@@ -101,9 +106,12 @@ function trimClosingDelimiters(rawValue: string, kind: TerminalLinkKind, emphasi
     ).map(([open, close]) => [close, output.split(close).length - output.split(open).length]),
   );
   // `**(see https://example.com)**` closes its emphasis after the bracket, not before it.
-  const marks = /\*+$/u.exec(output)?.[0] ?? "";
-  const inside = output.slice(0, output.length - marks.length);
-  if (!closesEmphasis && marks.length > 0 && (excess.get(inside.slice(-1)) ?? 0) > 0) {
+  const inside = output.slice(0, output.length - enclosingEmphasis.length);
+  if (
+    enclosingEmphasis.length > 0 &&
+    output.endsWith(enclosingEmphasis) &&
+    (excess.get(inside.slice(-1)) ?? 0) > 0
+  ) {
     return trimClosingDelimiters(inside, kind, "");
   }
   let end = output.length;
@@ -119,6 +127,16 @@ function trimClosingDelimiters(rawValue: string, kind: TerminalLinkKind, emphasi
   return !closesEmphasis && end < output.length && emphasis.length > 0 && peeled.endsWith(emphasis)
     ? trimClosingDelimiters(peeled.slice(0, -emphasis.length), kind, "")
     : peeled;
+}
+
+// The marks that open `**see (https://example.com)**`: the last run of `*` before the URL,
+// followed by text rather than a space.
+function openingEmphasisBefore(line: string, start: number): string {
+  const last = line.lastIndexOf("*", start - 1);
+  if (last < 0 || /\s/u.test(line.charAt(last + 1))) return "";
+  let first = last;
+  while (line.charAt(first - 1) === "*") first -= 1;
+  return line.slice(first, last + 1);
 }
 
 function toPosition(_: string, row: string, column?: string): string {
@@ -148,7 +166,15 @@ function collectMatches(
     let emphasisStart = start;
     while (kind === "url" && line.charAt(emphasisStart - 1) === "*") emphasisStart -= 1;
     const emphasis = line.slice(emphasisStart, start);
-    const trimmed = quotedPath === undefined ? trimClosingDelimiters(raw, kind, emphasis) : raw;
+    const trimmed =
+      quotedPath === undefined
+        ? trimClosingDelimiters(
+            raw,
+            kind,
+            emphasis,
+            kind === "url" && emphasis.length === 0 ? openingEmphasisBefore(line, start) : "",
+          )
+        : raw;
     if (trimmed.length === 0) continue;
     if (kind === "path" && isTerminalUrl(trimmed)) continue;
 
