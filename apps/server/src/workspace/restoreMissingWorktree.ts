@@ -200,7 +200,10 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
     // A task folder can miss one repository's worktree while the thread's own folder is there.
     const taskFolder = yield* taskFolders.find(worktreePath).pipe(Effect.orElseSucceed(() => null));
     if (taskFolder !== null) {
-      return yield* taskFolders
+      let rebuilt = !(yield* fileSystem
+        .exists(worktreePath)
+        .pipe(Effect.orElseSucceed(() => true)));
+      yield* taskFolders
         .restore({
           taskFolder,
           branch,
@@ -211,6 +214,11 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
               worktreePath: checkout.worktreePath,
               branch,
             }).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  rebuilt = true;
+                }),
+              ),
               Effect.andThen(isLeftoverFolder(checkout.worktreePath)),
               Effect.flatMap((leftover) =>
                 leftover ? clearLeftovers(checkout.worktreePath) : Effect.void,
@@ -232,6 +240,13 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
               : new WorktreeRecreateError({ worktreePath, branch, cause }),
           ),
         );
+      if (!rebuilt) return;
+      // Setup prepares the whole folder, so a rebuilt checkout runs it again as creation did.
+      const project = yield* projects.getById(thread.projectId).pipe(
+        Effect.map(Option.getOrUndefined),
+        Effect.orElseSucceed(() => undefined),
+      );
+      return project === undefined ? undefined : { project, worktreePath };
     }
     const exists = yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true));
     const leftover = exists && (yield* isLeftoverFolder(worktreePath));
