@@ -32,7 +32,9 @@ import { useLayoutStore } from "../../layout/layoutStore";
 import { useLayoutPageLocation } from "../../layout/pageNavigation";
 import { requestLayoutSurfacePlacement } from "../../layout/surfaceSync";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { PREVIEW_PANEL_SPLIT_MIN_ROW_WIDTH } from "../../hooks/usePreviewPanelInlineSize";
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { observeResize } from "../../lib/observeResize";
 import { cn } from "../../lib/utils";
 import { canReturnFocusTo, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { readLocalApi } from "../../localApi";
@@ -122,7 +124,13 @@ export function WorkflowsPage() {
   // An open file stays open while its environment is away, so a draft in it is not lost.
   const fileEnvironmentId =
     environmentId ?? (search.file === undefined || turnedOff ? null : asked);
-  const wide = useMediaQuery("md");
+  const [tooNarrowToSplit, setTooNarrowToSplit] = useState(false);
+  const observeSplitRow = useStableCallback((row: HTMLDivElement) =>
+    observeResize(row, () =>
+      setTooNarrowToSplit(row.clientWidth < PREVIEW_PANEL_SPLIT_MIN_ROW_WIDTH),
+    ),
+  );
+  const wide = useMediaQuery("md") && !tooNarrowToSplit;
   const [fileActions, setFileActions] = useState<HTMLElement | null>(null);
   const definitions = useEnvironmentQuery(
     fileEnvironmentId === null || search.file === undefined
@@ -287,12 +295,12 @@ export function WorkflowsPage() {
       className="h-full min-h-0 overflow-hidden overscroll-y-none"
       {...workspaceAreaProps("workflows", 20)}
     >
-      <div className="flex min-h-0 min-w-0 flex-1">
-        {/* Below md there is room for one thing, and an open pane is that thing. */}
+      <div ref={observeSplitRow} className="flex min-h-0 min-w-0 flex-1">
+        {/* A narrow window or pane has room for one thing, and an open pane is that thing. */}
         <div
           className={cn(
             "pane-mobile-chrome min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden",
-            paneOpen ? "hidden md:flex" : "flex",
+            paneOpen && !wide ? "hidden" : "flex",
           )}
         >
           <SettingsPaneHeader transparent trailingEdge={!paneOpen}>

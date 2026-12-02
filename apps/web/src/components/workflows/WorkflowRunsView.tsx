@@ -11,7 +11,10 @@ import { useEffect, useState, type ReactNode } from "react";
 
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { PREVIEW_PANEL_SPLIT_MIN_ROW_WIDTH } from "../../hooks/usePreviewPanelInlineSize";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { isElectron } from "../../env";
+import { observeResize } from "../../lib/observeResize";
 import { isTerminalFocused } from "../../lib/terminalFocus";
 import {
   closeWorkflowRunTab,
@@ -151,9 +154,14 @@ export function WorkflowRunsView({
   const gt = useGT();
   const m = useMessages();
   const [showSkipped, setShowSkipped] = useState(false);
-  const wide = useMediaQuery("md");
-  // Mirrors the list's own breakpoints below: where it shows, the run sits beside it.
-  const listBeside = useMediaQuery(paneOpen ? "xl" : "md");
+  const [tooNarrowToSplit, setTooNarrowToSplit] = useState(false);
+  const observeSplitRow = useStableCallback((row: HTMLDivElement) =>
+    observeResize(row, () =>
+      setTooNarrowToSplit(row.clientWidth < PREVIEW_PANEL_SPLIT_MIN_ROW_WIDTH),
+    ),
+  );
+  const wide = useMediaQuery("md") && !tooNarrowToSplit;
+  const listBeside = useMediaQuery(paneOpen ? "xl" : "md") && !tooNarrowToSplit;
   const panel = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, WORKFLOWS_PANEL_REF),
   );
@@ -360,13 +368,12 @@ export function WorkflowRunsView({
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       {problemAlert}
-      <div className="flex min-h-0 min-w-0 flex-1">
-        {/* Below md there is room for one of the two: the list, or the run picked from it. */}
+      <div ref={observeSplitRow} className="flex min-h-0 min-w-0 flex-1">
+        {/* A narrow window or pane fits one of the two: the list, or the run picked from it. */}
         <div
           className={cn(
             "min-h-0 min-w-0 flex-1 flex-col",
-            selectedRunId === null || !panelOpen ? "flex" : "hidden",
-            paneOpen ? "xl:flex" : "md:flex",
+            selectedRunId === null || !panelOpen || listBeside ? "flex" : "hidden",
           )}
         >
           <div className="space-y-2 p-2 pb-1">

@@ -354,6 +354,29 @@ describe("WorkflowRunsView", () => {
     await expect.element(screen.getByRole("article", { name: "Release 1.2" })).toBeVisible();
   });
 
+  it("shows only the open run in a pane too narrow for the list beside it", async () => {
+    setup({
+      runs: [
+        run({ runId: "busy", title: "Nightly sync" }),
+        run({ runId: "ship", title: "Release 1.2" }),
+      ],
+      questions: [],
+    });
+    await using _desktop = await desktop();
+    const container = document.createElement("div");
+    container.style.width = "460px";
+    container.style.height = "600px";
+    container.style.display = "flex";
+    await using screen = await render(page("ship"), { container });
+
+    const shown = screen.getByRole("article", { name: "Release 1.2" });
+    await expect.element(shown).toBeVisible();
+    await expect
+      .element(screen.getByRole("navigation", { name: "Workflow runs" }))
+      .not.toBeInTheDocument();
+    expect(shown.element().getBoundingClientRect().width).toBe(460);
+  });
+
   it("keeps the run picked before the panel was hidden until it disappears", async () => {
     const fallback = run({ runId: "fallback", title: "Fallback report", status: "completed" });
     const picked = run({
