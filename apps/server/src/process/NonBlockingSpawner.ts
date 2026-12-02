@@ -24,10 +24,14 @@ const directoryTails = new Map<string, Promise<unknown>>();
 const waiting: Array<() => void> = [];
 let running = 0;
 
-const access = async (path: string, mode: number) => {
+const access = async (path: string, mode: number | "dir") => {
   if (running < CHECK_LIMIT) running++;
   else await new Promise<void>((resume) => waiting.push(resume));
   try {
+    if (mode === "dir") {
+      await NodeFSP.readlink(path.endsWith("/") ? `${path}.` : `${path}/.`);
+      return undefined;
+    }
     await NodeFSP.access(path, mode);
     // X_OK passes on a searchable directory, which Linux execve refuses with EACCES.
     if (mode === NodeFS.constants.X_OK && (await NodeFSP.stat(path)).isDirectory()) {
@@ -45,7 +49,7 @@ const access = async (path: string, mode: number) => {
 };
 
 /** The errno error of `access(path, mode)`, or undefined when it passes. */
-const check = (directory: string, path: string, mode: number) => {
+const check = (directory: string, path: string, mode: number | "dir") => {
   const result = (directoryTails.get(directory) ?? Promise.resolve()).then(() =>
     access(path, mode),
   );
@@ -168,6 +172,17 @@ const make = Effect.gen(function* () {
     if (givenCwd !== undefined && cwd !== undefined) {
       const error = yield* check(cwd, givenCwd, NodeFS.constants.F_OK);
       if (error !== undefined) return yield* cwdFailure(givenCwd, error);
+      const directoryError = yield* check(cwd, cwd, "dir");
+      if (directoryError?.code === "ENOTDIR") {
+        return yield* Effect.die(
+          Object.assign(new Error("spawn ENOTDIR"), {
+            errno: -20,
+            code: "ENOTDIR",
+            syscall: "spawn",
+          }),
+        );
+      }
+      if (directoryError?.code === "EACCES") return yield* spawnFailure(command, "EACCES");
     }
     yield* findExecutable(ChildProcess.make(command.command, command.args, options), cwd);
     return ChildProcess.make(trampoline.command, trampoline.args, options);
