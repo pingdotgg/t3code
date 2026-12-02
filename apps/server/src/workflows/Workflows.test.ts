@@ -2579,7 +2579,9 @@ it.effect("pull request polls stop paging through an old burst of updates", () =
         for (let number = 1; number <= 1_000; number++) {
           forge.openPullRequests.push(pullRequestAt(number, old, updated));
         }
-        forge.openPullRequests.push(pullRequestAt(1001, old));
+        forge.openPullRequests.push(
+          pullRequestAt(1001, old, DateTime.formatIso(DateTime.addDuration(now, "2 minutes"))),
+        );
         forge.pullRequestReads.offsets.length = 0;
         yield* TestClock.adjust("1 minute");
         yield* workflows.sweep;
@@ -2592,6 +2594,18 @@ it.effect("pull request polls stop paging through an old burst of updates", () =
         yield* workflows.sweep;
         assert.deepStrictEqual(forge.pullRequestReads.offsets, [0]);
         assert.deepStrictEqual(yield* workflows.list(), []);
+
+        // Opened minutes ago and only now matching the query, as the host lists it once renamed.
+        forge.openPullRequests.push(
+          pullRequestAt(
+            1002,
+            DateTime.formatIso(DateTime.addDuration(now, "5 seconds")),
+            DateTime.formatIso(DateTime.addDuration(now, "5 minutes")),
+          ),
+        );
+        yield* TestClock.adjust("1 minute");
+        yield* workflows.sweep;
+        assert.lengthOf(yield* workflows.list(), 1);
       }).pipe(Effect.ensuring(clock.open)),
       [review],
     );

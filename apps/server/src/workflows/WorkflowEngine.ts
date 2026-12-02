@@ -466,6 +466,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
 
   // Trackers and hosts count requests, and nothing here is in that much of a hurry.
   const lookedAt = new Map<string, number>();
+  // How far back a pull request look pages, apart from the mark of what counts as opened: an
+  // older opening can still start a run when it comes to match the query.
+  const pullRequestsReadSince = new Map<string, number>();
   // Said once per engine: the same item is in every look until newer ones push it out.
   const turnedDown = new Set<string>();
   const millisOf = (at: string) =>
@@ -534,7 +537,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                   query: trigger.query,
                 })
                 .pipe(Effect.map((entries) => ({ entries, complete: true })))
-            : pullRequestsUpdatedSince(trigger, sinceMillis);
+            : pullRequestsUpdatedSince(
+                trigger,
+                Math.max(sinceMillis, pullRequestsReadSince.get(id) ?? sinceMillis),
+              );
         yield* found.pipe(
           Effect.flatMap(
             Effect.fnUntraced(function* ({
@@ -592,16 +598,22 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                     }),
                   );
                 }
-                if (trigger.kind === "issues") {
+                // An incomplete look may have missed an older opening, so it moves nothing.
+                if (complete) {
                   yield* store.triggerSet(id, DateTime.formatIso(DateTime.makeUnsafe(created)));
                 }
               }
-              // Moved by when the look started, not by the newest opening, so the next look pages
-              // back over minutes of updates however long ago a pull request last opened. The
-              // overlap covers one opened while this look was reading or listed a little late.
-              const through = at - Duration.toMillis(LOOK_EVERY);
-              if (trigger.kind === "pullRequests" && complete && through > sinceMillis) {
-                yield* store.triggerSet(id, DateTime.formatIso(DateTime.makeUnsafe(through)));
+              if (trigger.kind === "pullRequests" && complete) {
+                // In the host's time, not ours, since its clock and ours can disagree. The overlap
+                // covers a row the host lists a little after it was updated.
+                const newest = Math.max(
+                  ...entries.map((entry) => millisOf(entry.updatedAt) ?? Number.NEGATIVE_INFINITY),
+                );
+                const readSince = Math.max(
+                  pullRequestsReadSince.get(id) ?? sinceMillis,
+                  newest - Duration.toMillis(LOOK_EVERY),
+                );
+                pullRequestsReadSince.set(id, readSince);
               }
             }),
           ),
