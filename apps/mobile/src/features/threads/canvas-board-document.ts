@@ -177,7 +177,7 @@ export function canvasBoardDocument(input: {
   window.setCanvasPreview = (index, source) => {
     if (!live.includes(index)) return;
     const previous = grants.get(index);
-    if (source && previous?.url === source.url) return;
+    if (source && previous?.url === source.url && previous.revision === source.revision) return;
     clearTimeout(previous?.timer);
     if (source) {
       const grant = { ...source, renewAt: Date.now() + source.remainingMs, renewRequested: false };

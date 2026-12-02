@@ -128,6 +128,7 @@ export function ThreadCanvasPane(props: {
             threadRef={threadRef}
             frames={state.frames}
             revision={JSON.stringify([workspaceMutationId, reload])}
+            reload={reload}
             onOpenFile={(path) =>
               closeSheet ? closeSheet(() => props.onOpenFile(path)) : props.onOpenFile(path)
             }
@@ -245,6 +246,7 @@ function CanvasWebBoard(props: {
   readonly threadRef: ScopedThreadRef;
   readonly frames: ReadonlyArray<CanvasFrame>;
   readonly revision: string;
+  readonly reload: number;
   readonly onOpenFile: (path: string) => void;
   readonly onAddToChat: ((path: string) => void) | undefined;
   readonly onRetry: () => void;
@@ -354,6 +356,7 @@ function CanvasWebBoard(props: {
           index={index}
           webView={webView}
           revision={props.revision}
+          reload={props.reload}
           environmentId={props.threadRef.environmentId}
           resource={frameResource(index)}
         />
@@ -370,6 +373,7 @@ function CanvasFramePreview(props: {
   readonly index: number;
   readonly webView: RefObject<WebView<object> | null>;
   readonly revision: string;
+  readonly reload: number;
   readonly environmentId: EnvironmentId;
   readonly resource: Extract<AssetResource, { readonly _tag: "workspace-file" }>;
 }) {
@@ -381,7 +385,10 @@ function CanvasFramePreview(props: {
   const { index, webView } = props;
   const source =
     asset._tag === "Success"
-      ? { url: asset.url, revision: asset.fileRevision ?? props.revision }
+      ? {
+          url: asset.url,
+          revision: JSON.stringify([asset.fileRevision ?? props.revision, props.reload]),
+        }
       : asset._tag === "Failure"
         ? null
         : undefined;
