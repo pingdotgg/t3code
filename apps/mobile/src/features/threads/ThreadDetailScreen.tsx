@@ -147,11 +147,9 @@ import {
   setFreshSessionPending,
 } from "../../state/use-composer-drafts";
 import { assistantCitationDraftWithinLimit } from "../../lib/composerContext";
-import {
-  serializeAssistantCitation,
-  withAssistantCitationComment,
-} from "@t3tools/shared/assistantCitations";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { AssistantCitationSheet } from "../../components/AssistantCitationSheet";
+import { freshCitationSource, freshCitationStart, type FreshCitation } from "./freshCitation";
 import type { AssistantCitation } from "@t3tools/contracts";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
 import {
@@ -240,17 +238,6 @@ import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import type { OrchestrationV2ProviderSession } from "@t3tools/contracts";
 import { voiceInputBlocksSubmission } from "@t3tools/client-runtime/voice-input";
-
-const freshCitationSource = (fresh: FreshCitation, comment: string) =>
-  serializeAssistantCitation(withAssistantCitationComment(fresh.citation, comment));
-
-/** A citation just inserted by Cite, located by where its chip landed in the draft. */
-interface FreshCitation {
-  readonly draftKey: string;
-  readonly citation: AssistantCitation;
-  readonly source: string;
-  readonly start: number;
-}
 
 export interface ThreadDetailScreenProps {
   readonly draftMode?: {
@@ -1504,11 +1491,11 @@ function ThreadDetailBody(
   // Rewrites the just-cited chip in place, unless the draft changed under it.
   const replaceFreshCitation = (fresh: FreshCitation, next: string) => {
     const { text } = getComposerDraftSnapshot(fresh.draftKey);
-    const end = fresh.start + fresh.source.length;
-    if (text.slice(fresh.start, end) !== fresh.source) return;
-    const updated = text.slice(0, fresh.start) + next + text.slice(end);
+    const start = freshCitationStart(text, fresh);
+    if (start === null) return;
+    const updated = text.slice(0, start) + next + text.slice(start + fresh.source.length);
     // After the space inserted with the chip.
-    const cursor = Math.min(fresh.start + next.length + 1, updated.length);
+    const cursor = Math.min(start + next.length + 1, updated.length);
     setComposerDraftText(fresh.draftKey, updated);
     rememberComposerDraftSelection(fresh.draftKey, updated, { start: cursor, end: cursor });
   };
@@ -2112,11 +2099,12 @@ function ThreadDetailBody(
           }
           canChangeComment={(comment) => {
             const { text } = getComposerDraftSnapshot(freshCitation.draftKey);
-            const end = freshCitation.start + freshCitation.source.length;
+            const start = freshCitationStart(text, freshCitation);
+            if (start === null) return true;
             return assistantCitationDraftWithinLimit(
-              text.slice(0, freshCitation.start) +
+              text.slice(0, start) +
                 freshCitationSource(freshCitation, comment) +
-                text.slice(end),
+                text.slice(start + freshCitation.source.length),
             );
           }}
         />
