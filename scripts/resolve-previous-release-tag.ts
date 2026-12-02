@@ -115,9 +115,7 @@ const comparePrereleaseIdentifiers = (left: string, right: string): number => {
   if (rightNumeric !== undefined) {
     return 1;
   }
-  if (left < right) return -1;
-  if (left > right) return 1;
-  return 0;
+  return String.Order(left, right);
 };
 
 const compareStableVersions = (left: StableVersion, right: StableVersion): number => {
