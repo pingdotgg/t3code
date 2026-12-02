@@ -668,6 +668,48 @@ describe("thread outbox delivered creation recovery", () => {
     }),
   );
 
+  it.effect("recovers only the latest edit after an edit races with the draft merge", () =>
+    Effect.gen(function* () {
+      const message = queuedMessage({
+        messageId: "message-recovery-race-retry",
+        text: "original queued text",
+      });
+      const draftKey = `${message.environmentId}:${message.threadId}`;
+      const originalMergeComposerDraftContent = composerDrafts.mergeComposerDraftContent;
+      const mergeCompleted = Promise.withResolvers<void>();
+      const releaseRecovery = Promise.withResolvers<void>();
+      const mergeSpy = vi
+        .spyOn(composerDrafts, "mergeComposerDraftContent")
+        .mockImplementationOnce(async (key, content) => {
+          const result = await originalMergeComposerDraftContent(key, content);
+          mergeCompleted.resolve();
+          await releaseRecovery.promise;
+          return result;
+        });
+
+      try {
+        yield* Effect.promise(() => harness.manager.enqueue(message));
+        const recovery = yield* Effect.forkChild(
+          handled(recoverEditedCreationAfterDelivery(message)),
+          { startImmediately: true },
+        );
+        yield* Effect.promise(() => mergeCompleted.promise);
+        const newer = { ...message, text: "edited while recovery persisted the draft" };
+        yield* Effect.promise(() => harness.manager.update(newer));
+        releaseRecovery.resolve();
+        expect(yield* Fiber.join(recovery)).toBe(false);
+
+        expect(yield* handled(recoverEditedCreationAfterDelivery(newer))).toBe(true);
+
+        expect(composerDrafts.getComposerDraftSnapshot(draftKey).text).toBe(newer.text);
+        expect(remainingMessages()).toEqual([]);
+      } finally {
+        releaseRecovery.resolve();
+        mergeSpy.mockRestore();
+      }
+    }),
+  );
+
   it.effect("leaves recovery to an editor that opens while the draft persists", () =>
     Effect.gen(function* () {
       const message = queuedMessage({
