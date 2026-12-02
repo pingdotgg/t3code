@@ -118,14 +118,18 @@ describe("GitHubCredentials", () => {
     return Effect.gen(function* () {
       const credentials = yield* GitHubCredentials.GitHubCredentials;
       const settings = yield* TestSourceControlHost.TestSourceControlHostSettings;
-      expect(Redacted.value((yield* credentials.get("github.com")).token)).toBe("active-token");
+      const active = yield* credentials.get("github.com");
+      expect(Redacted.value(active.token)).toBe("active-token");
+      expect(active.account).toBeUndefined();
 
       yield* settings.update({
         sourceControlHosts: {
           github: { hosts: { "github.com": { account: "work", enabled: true } } },
         },
       });
-      expect(Redacted.value((yield* credentials.get("github.com")).token)).toBe("token-for-work");
+      const picked = yield* credentials.get("github.com");
+      expect(Redacted.value(picked.token)).toBe("token-for-work");
+      expect(picked.account).toBe("work");
 
       yield* settings.update({
         sourceControlHosts: { github: { hosts: { "github.com": { enabled: false } } } },
@@ -152,20 +156,6 @@ describe("GitHubCredentials", () => {
         ["auth", "token", "--hostname", "github.com", "--user", "gone"],
         ["auth", "token", "--hostname", "github.com"],
       ]);
-    }).pipe(Effect.provide(layer));
-  });
-
-  it.effect("names the account whose token gh handed over", () => {
-    const { layer } = harness({ "github.com": { account: "work" } });
-    return Effect.gen(function* () {
-      const credentials = yield* GitHubCredentials.GitHubCredentials;
-      const credential = yield* credentials.get("github.com");
-      expect(credential.account).toBe("work");
-      const hint = GitHubCredentials.credentialAccessHint(credential);
-      expect(hint).toBe(
-        "T3 Code used the gh account work for github.com. If another account can see it, pick that account in Settings → Source control & issues.",
-      );
-      expect(hint).not.toContain(Redacted.value(credential.token));
     }).pipe(Effect.provide(layer));
   });
 

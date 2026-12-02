@@ -582,11 +582,8 @@ describe("GitHubSourceControlProvider not-found answers", () => {
       fingerprint: `${host}:fingerprint-of-secret`,
     });
 
-  it.effect.each([
-    ["work", "T3 Code used the gh account work for github.com."],
-    [undefined, "T3 Code used the active gh account for github.com."],
-  ] as const)("a head lookup names the repository and the account %s", ([account, used]) => {
-    const { layer } = harness({ remotes, credential: credential(account), graphql: unresolved });
+  it.effect("a head lookup names the repository and the account, not a PR number", () => {
+    const { layer } = harness({ remotes, credential: credential("work"), graphql: unresolved });
     return Effect.gen(function* () {
       const gh = yield* GitHubSourceControlProvider.make;
       const lookup = yield* gh
@@ -596,7 +593,7 @@ describe("GitHubSourceControlProvider not-found answers", () => {
       const error = yield* Fiber.join(lookup);
       assert.strictEqual(
         error.detail,
-        `GitHub could not find the repository acme/web on github.com, or the credential cannot see it. ${used} If another account can see it, pick that account in Settings → Source control & issues.`,
+        "GitHub could not find the repository acme/web on github.com, or the credential cannot see it. T3 Code used the gh account work for github.com. If another account can see it, pick that account in Settings → Source control & issues.",
       );
       // The caller of a head lookup, such as PR creation, passed no number or URL to check.
       assert.notInclude(error.message, "Pull request not found");

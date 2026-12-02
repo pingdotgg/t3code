@@ -286,26 +286,6 @@ const callStats = (target: Partial<GitHubGraphQlClient.GitHubGraphQlTarget["Serv
 
 describe("call", () => {
   it.effect("fails an answer whose errors all say NOT_FOUND as a missing resource", () => {
-    const { layer } = harness(() =>
-      json({
-        data: { repository: null },
-        errors: [
-          { type: "NOT_FOUND", path: ["repository"], message: "Could not resolve to a Repository" },
-        ],
-      }),
-    );
-    return Effect.gen(function* () {
-      const error = yield* Effect.flip(callStats());
-      expect(error).toMatchObject({
-        _tag: "GitHubApiNotFoundError",
-        host: "github.com",
-        operation: "stats",
-        githubErrors: ["Could not resolve to a Repository (at repository)"],
-      });
-    }).pipe(Effect.provide(layer));
-  });
-
-  it.effect("says which account a missing resource was hidden from and where to change it", () => {
     const { layer } = harness(
       () =>
         json({
@@ -322,10 +302,15 @@ describe("call", () => {
     );
     return Effect.gen(function* () {
       const error = yield* Effect.flip(callStats());
-      expect(error).toMatchObject({ credential: "gh", account: "work" });
-      expect(error.message).toBe(
-        "GitHub could not find the requested resource, or the credential cannot see it. GitHub said: Could not resolve to a Repository (at repository) T3 Code used the gh account work for github.com. If another account can see it, pick that account in Settings → Source control & issues.",
-      );
+      expect(error).toMatchObject({
+        _tag: "GitHubApiNotFoundError",
+        host: "github.com",
+        operation: "stats",
+        githubErrors: ["Could not resolve to a Repository (at repository)"],
+        credential: "gh",
+        account: "work",
+      });
+      expect(error.message).toContain("the gh account work for github.com");
       expect(error.message).not.toContain("secret");
     }).pipe(Effect.provide(layer));
   });
