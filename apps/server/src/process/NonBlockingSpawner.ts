@@ -131,10 +131,21 @@ const findExecutable = Effect.fnUntraced(function* (
     if (failure !== "EACCES") failure = code;
   }
   if (failure === "ENOTDIR") {
-    // Node throws synchronously here, and callers recognize ENOTDIR on the defect itself.
-    return yield* Effect.die(
-      Object.assign(new Error("spawn ENOTDIR"), { errno: -20, code: "ENOTDIR", syscall: "spawn" }),
-    );
+    // Node throws this one synchronously, without the command, and Effect's spawner maps the throw.
+    return yield* PlatformError.systemError({
+      _tag: "BadResource",
+      module: "ChildProcess",
+      method: "spawn",
+      pathOrDescriptor: CommandLine.display([command.command, ...command.args], {
+        format: "posix",
+      }),
+      syscall: "spawn",
+      cause: Object.assign(new Error("spawn ENOTDIR"), {
+        errno: -20,
+        code: "ENOTDIR",
+        syscall: "spawn",
+      }),
+    });
   }
   return yield* spawnFailure(command, failure);
 });
