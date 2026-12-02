@@ -36,6 +36,24 @@ it("fits the image inside a pane with a fractional width", async () => {
   });
 });
 
+it("fits an SVG that has only a viewBox to the pane instead of its 300 x 150 default", async () => {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2000 1000"><rect width="2000" height="1000"/></svg>`;
+  const host = document.createElement("div");
+  host.style.cssText = "display:flex;flex-direction:column;width:600px;height:500px";
+  await using _screen = await render(
+    <PreviewImageContent
+      src={`data:image/svg+xml,${encodeURIComponent(svg)}`}
+      name="diagram.svg"
+    />,
+    { container: host },
+  );
+  const image = host.querySelector("img")!;
+
+  await vi.waitFor(() => expect(image.naturalWidth).toBeGreaterThan(0));
+  // A vector scales without loss, so fitting fills the pane as the expanded viewer does.
+  await vi.waitFor(() => expect(image.getBoundingClientRect().width).toBeGreaterThan(500));
+});
+
 it("keeps a cached image out of view until it is fitted", async () => {
   const src = png(1600, 900);
   const host = document.createElement("div");
