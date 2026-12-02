@@ -93,11 +93,12 @@ Press `ArrowUp` in an empty composer to cycle backward through earlier prompts i
 
 ## Suggested next prompt
 
-Enable **Settings → Labs → Suggest next prompt** (web and desktop) to show a predicted next message in the empty composer after a Claude or Codex turn completes.
+Enable **Settings → Labs → Suggest next prompt** to show a predicted next message in the empty composer after a Claude or Codex turn completes.
 
-- Press `Tab` to accept or `Escape` to dismiss.
+- On web and desktop, press `Tab` to accept or `Escape` to dismiss. On mobile, tap the button that replaces send.
 - Each suggestion uses one cached request against your plan's usage. Claude skips suggestions on the first turn and near usage limits.
 - Codex requires CLI version 0.165+ (update in **Settings → Providers**). Open Claude threads pick up the setting after restarting.
+- The mobile app's **Settings → Labs** has the same switch for each connected machine. Update T3 Code on a machine that isn't listed.
 
 ## Edit an earlier prompt
 
