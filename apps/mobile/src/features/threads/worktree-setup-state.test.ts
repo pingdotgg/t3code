@@ -76,6 +76,47 @@ describe("mobile worktree setup handoff", () => {
     },
   );
 
+  it("keeps a setup failure that settles after a follow-up started", () => {
+    const failedScript: WorktreeSetupSnapshot = {
+      ...running,
+      phase: "done",
+      sequence: 4,
+      endedAt: "2026-09-17T00:02:00.000Z",
+      stages: [
+        {
+          id: "setup-script",
+          status: "failed",
+          startedAt: null,
+          endedAt: null,
+          percent: null,
+          detail: null,
+          tail: [],
+        },
+      ],
+    };
+    const runs = (followUpStartedAt: string) => [
+      { startedAt: DateTime.makeUnsafe(running.startedAt) },
+      { startedAt: DateTime.makeUnsafe(followUpStartedAt) },
+    ];
+    const visible = (followUpStartedAt: string) =>
+      resolveVisibleWorktreeSetup({
+        live: failedScript,
+        recorded: null,
+        runs: runs(followUpStartedAt),
+        followUpSent: true,
+      });
+    expect(visible("2026-09-17T00:01:00.000Z")).toBe(failedScript);
+    expect(visible("2026-09-17T00:03:00.000Z")).toBeNull();
+    expect(
+      resolveVisibleWorktreeSetup({
+        live: { ...failedScript, stages: [] },
+        recorded: null,
+        runs: runs("2026-09-17T00:01:00.000Z"),
+        followUpSent: true,
+      }),
+    ).toBeNull();
+  });
+
   it("does not carry a previous thread's progress across navigation", () => {
     const otherId = ThreadId.make("other-thread");
     expect(resolveWorktreeSetupSnapshot(otherId, running, running)).toBeNull();
