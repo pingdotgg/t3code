@@ -1,6 +1,6 @@
 # Restore drill
 
-Restores the Kin server from a `backup.sh` backup into an empty `~/.t3/userdata`, the same as on a new disk. Run every step in a kin shell on the Kin host (`sudo -iu kin`, then `export XDG_RUNTIME_DIR=/run/user/$(id -u)`). Pick the backup day first:
+Restores the Avalon Flow server from a `backup.sh` backup into an empty `~/.t3/userdata`, the same as on a new disk. Run every step in a kin shell on the Avalon Flow host (`sudo -iu kin`, then `export XDG_RUNTIME_DIR=/run/user/$(id -u)`). Pick the backup day first:
 
 ```bash
 DEST=/mnt/backup/kin   # the backup destination

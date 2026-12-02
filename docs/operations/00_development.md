@@ -45,9 +45,9 @@ With `origin` on the mirror, use `src` instead of `gh`. PRs into `main` still me
 - **Sharing:** `vp run dev --share` exposes the web port over Tailscale and prints a pairing URL. Add `--built` to serve `apps/web/dist` via `vp build --watch` (no HMR, faster over slow links). Never set `VITE_HTTP_URL` or `VITE_WS_URL` in dev—Vite proxies `/api` and `/ws` single-origin.
 - **Startup profiling:** `vp run profile:startup` captures the first 20 s of Node processes under `.t3/startup-profiles/<timestamp>`.
 
-### Kin
+### Avalon Flow
 
-`KIN_ENABLED=true T3CODE_DEV_SEED=0 vp run dev` runs Kin with its agents: the dev server makes its own local memory repo in its state directory when `KIN_MEMORY_REPOSITORIES` is unset. [Running Kin locally](../kin/KT.md#running-kin-locally) has the rest.
+`KIN_ENABLED=true T3CODE_DEV_SEED=0 vp run dev` runs Avalon Flow with its agents: the dev server makes its own local memory repo in its state directory when `KIN_MEMORY_REPOSITORIES` is unset. [Running Avalon Flow locally](../kin/KT.md#running-avalon-flow-locally) has the rest.
 
 ### Replay provider
 

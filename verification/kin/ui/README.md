@@ -1,7 +1,7 @@
-# Kin UI fuzzing with Bombadil
+# Avalon Flow UI fuzzing with Bombadil
 
-[Bombadil](https://github.com/antithesishq/bombadil) taps around Kin's web client at random, as
-each role, and checks properties on every screen it reaches. It runs against a fresh, isolated Kin
+[Bombadil](https://github.com/antithesishq/bombadil) taps around Avalon Flow's web client at random, as
+each role, and checks properties on every screen it reaches. It runs against a fresh, isolated Avalon Flow
 with an invented company; no model is called and nothing leaves the machine.
 
 ## Run
@@ -49,7 +49,7 @@ projects, milestones, tasks held by different people, an overdue invoice of ₹7
 | `privacyContact`                                                                              | A member without the Clients place never sees the contact's email or phone.                                                                                                  |
 | `noCouldntLoad`, `noGoneRecord`, `noSomethingWrong`, `noNotAvailable`                         | No screen reached by tapping what the app offered says it couldn't load, the thing is gone, something went wrong, or it is not available.                                    |
 | `enabledNeverRefused`                                                                         | A tapped control never brings up a refusal ("You can't do that here", "Only the owner … can") that wasn't on screen before it.                                               |
-| `noConnectionBlame`                                                                           | Nothing says to check the connection or that Kin isn't answering: the server is up, so a refusal or an empty result never reads as one.                                      |
+| `noConnectionBlame`                                                                           | Nothing says to check the connection or that Avalon Flow isn't answering: the server is up, so a refusal or an empty result never reads as one.                              |
 | `noBlankScreen`, `spinnersEnd`                                                                | The main area is never blank for more than 6 s; a spinner ends within 10 s.                                                                                                  |
 | `countMatchesList`                                                                            | Tapping something labelled "N open/dates/clients…" shows a new list of N items.                                                                                              |
 | `noDeadControls`                                                                              | A tapped button or link changes the screen, opens a sheet, or shows a message within 3 s.                                                                                    |
@@ -69,6 +69,6 @@ name and leaves out any whose name starts with Create, New agent, Add agent, Rem
 Revoke, Retire, Sign out, Log out, Leave, Confirm, Send, Archive, Void, Pay, Approve, Reset,
 Disconnect, Turn off, Run now, Connect, Sign in, Hand back, Give back, Mark done, Reopen, Drop,
 Share, Unshare, Make private, Only me, Change, Upload, Attach, Download, Copy link, Switch to coding,
-Usage or Pull requests: they are irreversible, reach outside, create agents, or leave Kin. Outside
+Usage or Pull requests: they are irreversible, reach outside, create agents, or leave Avalon Flow. Outside
 `/kin` the walk only presses Back and no property is checked. The company has no agents, so chats
 and money or send cards are not exercised.
