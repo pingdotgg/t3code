@@ -110,7 +110,7 @@ export function SidebarUsageSummary() {
       ))}
       {hiddenCount > 0 ? (
         <div className="rounded-md border border-dashed border-foreground/30 px-2 py-1 text-muted-foreground">
-          {gt`and ${{ count: hiddenCount }} more`}
+          {gt({ context: "additional usage limits or notices" })`and ${{ count: hiddenCount }} more`}
         </div>
       ) : null}
     </div>
