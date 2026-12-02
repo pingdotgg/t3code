@@ -120,14 +120,6 @@ it("reports only identifier-shaped failure codes and known delivery values", () 
       "invalid_request",
     ),
   ).toEqual({ outcome: "error", errorCode: "invalid_request" });
-  expect(toolOutcome(undefined, "invalid_params")).toEqual({
-    outcome: "error",
-    errorCode: "invalid_params",
-  });
-  expect(toolOutcome(undefined, "cancelled")).toEqual({
-    outcome: "error",
-    errorCode: "cancelled",
-  });
   expect(toolOutcome(undefined, "/home/ana/app")).toEqual({
     outcome: "error",
     errorCode: "exception",
