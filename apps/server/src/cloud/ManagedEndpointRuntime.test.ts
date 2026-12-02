@@ -565,14 +565,19 @@ describe("CloudManagedEndpointRuntime", () => {
       const runtime = yield* buildCloudManagedEndpointRuntime(fixture.spawner);
       yield* runtime.applyConfig(tunnelConfig);
       expect(yield* Queue.take(fixture.started)).toBe(0);
+      // A connector that registered and stayed up is replaced at once (e.g. killed on wake).
+      yield* fixture.observe(runtime, 0);
+      yield* TestClock.adjust(Duration.seconds(31));
+      yield* Deferred.succeed(fixture.exits[0]!, ChildProcessSpawner.ExitCode(143));
+      expect(yield* Queue.take(fixture.started)).toBe(1);
 
       yield* TestClock.adjust(Duration.seconds(31));
-      yield* Deferred.succeed(fixture.exits[0]!, ChildProcessSpawner.ExitCode(1));
+      yield* Deferred.succeed(fixture.exits[1]!, ChildProcessSpawner.ExitCode(1));
       yield* TestClock.adjust(Duration.millis(500));
-      expect(fixture.spawned).toHaveLength(1);
+      expect(fixture.spawned).toHaveLength(2);
 
       yield* TestClock.adjust(Duration.millis(600));
-      expect(fixture.spawned).toHaveLength(2);
+      expect(fixture.spawned).toHaveLength(3);
     }),
   );
 
