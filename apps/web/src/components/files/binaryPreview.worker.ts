@@ -87,6 +87,7 @@ async function gunzip(bytes: ArrayBuffer) {
 }
 
 // EF BB BF at the start of a TAR field is part of the name, not a stream BOM.
+const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
 const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 // The web platform's "latin1" is windows-1252: one character per byte, so it can be reversed.
 const latin1 = new TextDecoder("latin1");
@@ -95,12 +96,12 @@ const latin1Bytes = new Map(
 );
 
 // TAR does not record the encoding of names, so a member is identified by its name's bytes, held
-// as their Latin-1 text. This is the name shown for one that is UTF-8, and for one that is not.
-function tarName(name: string) {
+// as their Latin-1 text. This reads such a name as UTF-8 and is null for one that is not UTF-8.
+function tarName(name: string, decoder = strictUtf8) {
   try {
-    return strictUtf8.decode(Uint8Array.from(name, (char) => latin1Bytes.get(char)!));
+    return decoder.decode(Uint8Array.from(name, (char) => latin1Bytes.get(char)!));
   } catch {
-    return name;
+    return null;
   }
 }
 
@@ -163,7 +164,7 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
     if (
       // Three bytes is the most a UTF-8 name takes per character counted here.
       path.length > 3072 ||
-      (path.length > 1024 && tarName(path).length > 1024) ||
+      (path.length > 1024 && (tarName(path) ?? path).length > 1024) ||
       !Number.isSafeInteger(size) ||
       size < 0 ||
       size > BINARY_PREVIEW_MAX_BYTES ||
@@ -240,13 +241,20 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
     (entry, index) => last.get(entry.path) === index && (entry.directory || files.has(entry.path)),
   );
   if (listed.length === 0) throw new PreviewError({ code: "archive-empty" });
-  // Reading each name by itself can give two different names the same text (E9 read as Latin-1,
-  // C3 A9 as UTF-8). Latin-1 for every name cannot, so no member is lost to another's name.
+  // A UTF-8 name is shown as it is and the others as Latin-1. Where that is already another
+  // member's name (E9 next to C3 A9), U+FFFD stands for the bytes instead, repeated until the name
+  // is free, so that no member is lost to another's name.
   const shown = new Map(listed.map(({ path }) => [path, tarName(path)]));
-  if (new Set(shown.values()).size === shown.size) {
-    files = new Map(Array.from(files, ([path, file]) => [shown.get(path)!, file]));
-    for (const entry of listed) entry.path = shown.get(entry.path)!;
+  const taken = new Set(shown.values());
+  for (const [path, name] of shown) {
+    if (name !== null) continue;
+    let legacy = taken.has(path) ? tarName(path, utf8)! : path;
+    while (taken.has(legacy)) legacy += "\uFFFD";
+    taken.add(legacy);
+    shown.set(path, legacy);
   }
+  files = new Map(Array.from(files, ([path, file]) => [shown.get(path)!, file]));
+  for (const entry of listed) entry.path = shown.get(entry.path)!;
   return listed;
 }
 

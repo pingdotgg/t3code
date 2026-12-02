@@ -320,13 +320,27 @@ it.each<{
   listed: Record<string, string>;
 }>([
   {
-    name: "Latin-1 names, next to the same letter in UTF-8",
+    name: "Latin-1 names",
     members: [
       { path: E_ACUTE, contents: "ONE" },
       { path: E_GRAVE, contents: "TWO" },
-      { path: E_ACUTE_UTF8, contents: "THREE" },
     ],
-    listed: { "café.txt": "ONE", "cafè.txt": "TWO", "cafÃ©.txt": "THREE" },
+    listed: { "café.txt": "ONE", "cafè.txt": "TWO" },
+  },
+  {
+    name: "Latin-1 names next to the same letters in UTF-8",
+    members: [
+      { path: E_ACUTE_UTF8, contents: "ONE" },
+      { path: E_ACUTE, contents: "TWO" },
+      { path: E_GRAVE, contents: "THREE" },
+      { path: "caf\xC3\xA8.txt", contents: "FOUR" },
+    ],
+    listed: {
+      "café.txt": "ONE",
+      "caf\uFFFD.txt": "TWO",
+      "caf\uFFFD.txt\uFFFD": "THREE",
+      "cafè.txt": "FOUR",
+    },
   },
   {
     name: "a Latin-1 hard link, long name and long link target",
