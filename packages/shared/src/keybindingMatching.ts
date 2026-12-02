@@ -144,7 +144,7 @@ export function matchesKeybindingShortcut(
   if (
     !isMacPlatform(platform) &&
     event.getModifierState?.("AltGraph") &&
-    !/^[a-z0-9]$/i.test(event.key)
+    ((!event.ctrlKey && !event.altKey) || !/^[a-z0-9]$/i.test(event.key))
   )
     return false;
   if (!matchesKeybindingShortcutModifiers(event, shortcut, platform)) return false;
