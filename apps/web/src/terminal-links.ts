@@ -129,14 +129,17 @@ function trimClosingDelimiters(
     : peeled;
 }
 
-// The marks that open `**see (https://example.com)**`: the last run of `*` before the URL,
-// followed by text rather than a space.
+// The marks that open `**see (https://example.com)**` and are still open at the URL. A run
+// after text closes the open run of the same length, as in `**see**: https://example.com`.
 function openingEmphasisBefore(line: string, start: number): string {
-  const last = line.lastIndexOf("*", start - 1);
-  if (last < 0 || /\s/u.test(line.charAt(last + 1))) return "";
-  let first = last;
-  while (line.charAt(first - 1) === "*") first -= 1;
-  return line.slice(first, last + 1);
+  const open: string[] = [];
+  for (const run of line.slice(0, start).matchAll(/\*+/gu)) {
+    const before = line.charAt(run.index - 1);
+    const after = line.charAt(run.index + run[0].length);
+    if (before !== "" && !/\s/u.test(before) && open.at(-1) === run[0]) open.pop();
+    else if (after !== "" && !/\s/u.test(after)) open.push(run[0]);
+  }
+  return open.at(-1) ?? "";
 }
 
 function toPosition(_: string, row: string, column?: string): string {
