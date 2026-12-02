@@ -3686,7 +3686,8 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                 providerThreadId: turnInput.providerThread.id,
                 providerTurnId: turnInput.providerTurnId,
               });
-              yield* finalizeTurn({ context, status: "interrupted" });
+              // Keep activeTurn set until the native run finishes. Cursor cancel() does not wait for
+              // run.wait().
             },
             (effect, turnInput) =>
               effect.pipe(
