@@ -2935,6 +2935,7 @@ export type OrchestrationCommand =
       readonly host: string;
       readonly repository: string;
       readonly number: number;
+      readonly url?: Wire9;
       readonly snapshot: Wire18;
       readonly stack: Wire21 | null;
     }
@@ -2971,6 +2972,7 @@ export type OrchestrationCommand =
       readonly watching: boolean;
       readonly until?: "checks" | "merged" | undefined;
       readonly checksPending?: Wire7;
+      readonly expectedEndedWatch?: string | null | undefined;
       readonly link?:
         | { readonly url: string; readonly source: Wire17; readonly repositoryWebUrl?: Wire9 }
         | undefined;
