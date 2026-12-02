@@ -9,6 +9,7 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import {
   PullRequestOperationError,
@@ -73,8 +74,8 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const config = yield* ServerConfig.ServerConfig;
   const serviceScope = yield* Effect.scope;
+  const random = yield* SecureRandom.SecureRandom;
   const runs = yield* Ref.make<ReadonlyMap<string, PullRequestReviewGuideRun>>(new Map());
-  let runCounter = 0;
   // Serialize claims and guide writes so a newer claim cannot steal ownership between checking and storing.
   const ownership = yield* Semaphore.make(1);
 
@@ -507,7 +508,8 @@ const make = Effect.gen(function* () {
         else updated.set(runKey, next);
         return updated;
       });
-    const runId = `${runCounter++}`;
+    // Servers sharing this repository's refs (linked worktrees) must not name the same base ref.
+    const runId = yield* random.uuidV4();
     yield* write(input, key, workspaceRoot, locator, detail, currentHeadSha, runId, owns).pipe(
       Effect.andThen(finish(null)),
       Effect.catchCause((cause) =>
