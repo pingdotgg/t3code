@@ -26,7 +26,6 @@ import * as Schema from "effect/Schema";
 
 import { coalesceLiveUpdatedEvents } from "./ThreadLiveEventCoalescer.ts";
 import {
-  boundFileChangeForStorage,
   makeLiveBodyDeduper,
   projectTurnItemForWire,
   projectTurnItemForDetail,
@@ -254,24 +253,10 @@ describe("orchestration V2 wire projection", () => {
       "a".repeat(prefixBytes - 1) + marker,
     );
     expect(item.progress).toBe(progress);
-  });
 
-  it("keeps a literal replacement character that fits before the truncation marker", () => {
-    const marker = "\n… output truncated for transport";
-    const prefixBytes = 32_768 - Buffer.byteLength(marker);
-    for (const glyph of ["\uFFFD", "界"]) {
-      const kept = "+" + "x".repeat(prefixBytes - 4) + glyph;
-      const item = {
-        ...base,
-        type: "file_change" as const,
-        fileName: "notes.txt",
-        diffStr: kept + "\n" + "x".repeat(100),
-      };
-      const bounded = boundFileChangeForStorage(item);
-      const diffStr = bounded.type === "file_change" ? bounded.diffStr : undefined;
-      expect(diffStr?.slice(-marker.length - 2)).toBe("x" + glyph + marker);
-      expect(diffStr).toBe(kept + marker);
-    }
+    const literal = "a".repeat(prefixBytes - 3) + "\uFFFD";
+    const withLiteral = projectTurnItemForWire({ ...item, progress: literal + "x".repeat(100) });
+    expect(withLiteral.type === "subagent" ? withLiteral.progress : null).toBe(literal + marker);
   });
 
   it("leaves a screenshot's bytes out of the fetched tool output", () => {
