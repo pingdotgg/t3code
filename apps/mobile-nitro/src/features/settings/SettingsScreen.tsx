@@ -16,7 +16,12 @@ import {
   type SelectedSplitDetail,
   useSelectedSplitDetail,
 } from "../../navigation/rootNavigation.ts";
-import { selectSplitDetail, type SplitRole, useSplitRole } from "../../navigation/splitView.ts";
+import {
+  selectSplitDetail,
+  type SplitRole,
+  useIsSplitExpanded,
+  useSplitRole,
+} from "../../navigation/splitView.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
 import { environmentCatalog } from "../../state/environments.ts";
@@ -481,8 +486,10 @@ export function SettingsScreen() {
   const insets = useSafeArea("bottom");
   const navigation = useNavigation<Navigation>();
   const splitRole = useSplitRole();
+  const splitExpanded = useIsSplitExpanded();
+  const inSidebar = splitRole === "sidebar" && splitExpanded;
   const selectedSplitDetail = useSelectedSplitDetail("SettingsTab");
-  const selectedRowId = splitRole === "sidebar" ? selectedSettingsRowId(selectedSplitDetail) : null;
+  const selectedRowId = inSidebar ? selectedSettingsRowId(selectedSplitDetail) : null;
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const account = useAtomValue(cloudAccountAtom);
   const accountLoaded = useAtomValue(cloudAccountLoadedAtom);
@@ -514,7 +521,8 @@ export function SettingsScreen() {
   return (
     <View layout={{ flex: 1 }}>
       <NavigationBar
-        title={{ text: m(msg("Settings")) }}
+        itemStyle={inSidebar ? "editor" : "standard"}
+        title={inSidebar ? { text: "T3 Code", brand: true } : { text: m(msg("Settings")) }}
         search={{ placeholder: m(msg("Search settings")), onChange: setQuery }}
         {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
       />
@@ -522,7 +530,7 @@ export function SettingsScreen() {
         gap={28}
         paddingTop={8}
         paddingBottom={Platform.OS === "android" ? insets.bottom + 96 : 24}
-        background={theme.screen}
+        background={inSidebar ? theme.drawer : theme.screen}
       >
         {sections.length === 0 ? (
           <View key="empty" layout={{ paddingLeft: 16, paddingRight: 16 }}>

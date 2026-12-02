@@ -534,6 +534,7 @@ export function ServerSettingsScreen() {
 
   const navBar = (
     <NavigationBar
+      itemStyle="standard"
       title={{ text: m(SERVER_SETTINGS_TITLES[page]) }}
       {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
     />

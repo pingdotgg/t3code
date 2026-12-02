@@ -26,7 +26,7 @@ import { createListDataSource, List, type ListRenderers, Text, View } from "nitr
 
 import { type MessageResolver, m as mNow, useMessages } from "../../i18n/messages.ts";
 import { useSelectedSplitDetail } from "../../navigation/rootNavigation.ts";
-import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
+import { selectSplitDetail, useIsSplitExpanded, useSplitRole } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import {
   commandError,
@@ -498,9 +498,11 @@ export function IssuesScreen() {
   };
 
   const forgeTitle = useForgeListTitle("issues");
+  const splitExpanded = useIsSplitExpanded();
+  const inSidebar = splitRole === "sidebar" && splitExpanded;
   return (
     <LoadMoreContext.Provider value={loadMore}>
-      <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+      <View layout={{ flex: 1 }} style={{ background: inSidebar ? theme.drawer : theme.screen }}>
         <NavigationBar
           title={forgeTitle}
           search={{

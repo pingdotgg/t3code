@@ -92,7 +92,7 @@ import { useTheme } from "../../ui/theme.ts";
 import { isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
 import { HostPressurePill } from "./HostPressurePill.tsx";
 import { openAppLink, useSelectedSplitDetail } from "../../navigation/rootNavigation.ts";
-import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
+import { selectSplitDetail, useIsSplitExpanded, useSplitRole } from "../../navigation/splitView.ts";
 import {
   nextEnvironmentId,
   threadJumpIndex,
@@ -833,6 +833,8 @@ function ChatsContent() {
   const openEnvironments = () =>
     openAppLink({ kind: "settings", screen: { name: "Environments" } });
   const emptyState = deriveHomeEmptyState(workspaceState, projects.length, m);
+  const splitExpanded = useIsSplitExpanded();
+  const inSidebar = splitRole === "sidebar" && splitExpanded;
 
   useHardwareKeyboardCommand(THREAD_JUMP_KEYBINDING_COMMANDS, (command) => {
     let index = threadJumpIndex(command);
@@ -862,7 +864,7 @@ function ChatsContent() {
   });
 
   return (
-    <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+    <View layout={{ flex: 1 }} style={{ background: inSidebar ? theme.drawer : theme.screen }}>
       <NavigationBar
         title={{
           text: "T3 Code",

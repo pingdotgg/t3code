@@ -1,5 +1,7 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { msg } from "gt-i18n";
+import type { ComponentType } from "react";
+import { Platform } from "nitro-ui-core";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { createSheetSplitNavigator } from "../../navigation/createSheetSplitNavigator.tsx";
@@ -7,6 +9,7 @@ import { detailScreens } from "../../navigation/detailScreens.tsx";
 import { routePresentation } from "../../navigation/routePresentations.ts";
 import { SplitEmptyDetail } from "../../navigation/SplitEmptyDetail.tsx";
 import type { DetailRoutes, SettingsRoutes, UsageRoutes } from "../../routes.ts";
+import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { HomeScreen } from "../home/HomeScreen.tsx";
 import { IssuesScreen } from "../issues/IssuesScreen.tsx";
 import { PullRequestsScreen } from "../pull-requests/PullRequestsScreen.tsx";
@@ -44,6 +47,44 @@ const SettingsStack = createSheetSplitNavigator<
   SettingsRoutes & DetailRoutes & Pick<UsageRoutes, "UsageAccount">
 >();
 
+/** Matches apps/mobile's pageRoute({ itemStyle: "standard" }) on iOS Settings pages without their own NavigationBar. */
+function standardSettings<P extends object>(Component: ComponentType<P>): ComponentType<P> {
+  return function StandardSettingsScreen(props: P) {
+    return (
+      <>
+        {Platform.OS === "ios" ? <NavigationBar itemStyle="standard" /> : null}
+        <Component {...props} />
+      </>
+    );
+  };
+}
+
+const StandardEnvironmentScreen = standardSettings(EnvironmentScreen);
+const StandardNotificationsScreen = standardSettings(NotificationsScreen);
+const StandardGeneralScreen = standardSettings(GeneralScreen);
+const StandardLanguageScreen = standardSettings(LanguageScreen);
+const StandardAppearanceScreen = standardSettings(AppearanceScreen);
+const StandardThreadRowsScreen = standardSettings(ThreadRowsScreen);
+const StandardNavigationTabsScreen = standardSettings(NavigationTabsScreen);
+const StandardChatScreen = standardSettings(ChatScreen);
+const StandardKeyboardScreen = standardSettings(KeyboardScreen);
+const StandardVoiceScreen = standardSettings(VoiceScreen);
+const StandardVoiceModelsScreen = standardSettings(VoiceModelsScreen);
+const StandardCloudVoiceScreen = standardSettings(CloudVoiceScreen);
+const StandardProvidersScreen = standardSettings(ProvidersScreen);
+const StandardSourceControlProviderScreen = standardSettings(SourceControlProviderScreen);
+const StandardIssueTrackerScreen = standardSettings(IssueTrackerScreen);
+const StandardScheduledTasksScreen = standardSettings(ScheduledTasksScreen);
+const StandardScheduledTaskScreen = standardSettings(ScheduledTaskScreen);
+const StandardProjectsScreen = standardSettings(ProjectsScreen);
+const StandardProjectScreen = standardSettings(ProjectScreen);
+const StandardAboutScreen = standardSettings(AboutScreen);
+const StandardClientStorageScreen = standardSettings(ClientStorageScreen);
+const StandardDiagnosticsScreen = standardSettings(DiagnosticsScreen);
+const StandardLicenseDetailScreen = standardSettings(LicenseDetailScreen);
+const StandardLabsScreen = standardSettings(LabsScreen);
+const StandardUsageAccountScreen = standardSettings(UsageAccountScreen);
+
 export function SettingsTab() {
   const m = useMessages();
   return (
@@ -66,7 +107,7 @@ export function SettingsTab() {
       />
       <SettingsStack.Screen
         name="Environment"
-        component={EnvironmentScreen}
+        component={StandardEnvironmentScreen}
         options={{ title: m(msg("Environment")) }}
       />
       <SettingsStack.Screen
@@ -77,70 +118,70 @@ export function SettingsTab() {
       />
       <SettingsStack.Screen
         name="Notifications"
-        component={NotificationsScreen}
+        component={StandardNotificationsScreen}
         getId={() => "Notifications"}
         options={{ title: m(msg("Notifications")) }}
       />
       <SettingsStack.Screen
         name="General"
-        component={GeneralScreen}
+        component={StandardGeneralScreen}
         getId={() => "General"}
         options={{ title: m(msg("General")) }}
       />
       <SettingsStack.Screen
         name="Language"
-        component={LanguageScreen}
+        component={StandardLanguageScreen}
         options={{ title: m(msg("Language")) }}
       />
       <SettingsStack.Screen
         name="Appearance"
-        component={AppearanceScreen}
+        component={StandardAppearanceScreen}
         getId={() => "Appearance"}
         options={{ title: m(msg("Appearance")) }}
       />
       <SettingsStack.Screen
         name="ThreadRows"
-        component={ThreadRowsScreen}
+        component={StandardThreadRowsScreen}
         getId={() => "ThreadRows"}
         options={{ title: m(msg("Thread rows")) }}
       />
       <SettingsStack.Screen
         name="NavigationTabs"
-        component={NavigationTabsScreen}
+        component={StandardNavigationTabsScreen}
         getId={() => "NavigationTabs"}
         options={{ title: m(msg("Navigation tabs")) }}
       />
       <SettingsStack.Screen
         name="Chat"
-        component={ChatScreen}
+        component={StandardChatScreen}
         getId={() => "Chat"}
         options={{ title: m(msg("Chat")) }}
       />
       <SettingsStack.Screen
         name="Keyboard"
-        component={KeyboardScreen}
+        component={StandardKeyboardScreen}
         getId={() => "Keyboard"}
         options={{ title: m(msg("Keyboard")) }}
       />
       <SettingsStack.Screen
         name="Voice"
-        component={VoiceScreen}
+        component={StandardVoiceScreen}
         getId={() => "Voice"}
         options={{ title: m(msg("Voice")) }}
       />
       <SettingsStack.Screen
         name="VoiceModels"
-        component={VoiceModelsScreen}
+        component={StandardVoiceModelsScreen}
         options={{ title: m(msg("Transcription models")) }}
       />
       <SettingsStack.Screen
         name="CloudVoice"
-        component={CloudVoiceScreen}
+        component={StandardCloudVoiceScreen}
         options={{ title: m(msg("Cloud providers")) }}
       />
       <SettingsStack.Screen
         name="Providers"
-        component={ProvidersScreen}
+        component={StandardProvidersScreen}
         getId={() => "Providers"}
         options={{ title: m(msg("Providers")) }}
       />
@@ -152,7 +193,7 @@ export function SettingsTab() {
       />
       <SettingsStack.Screen
         name="SourceControlProvider"
-        component={SourceControlProviderScreen}
+        component={StandardSourceControlProviderScreen}
         options={({ route }) => ({
           title:
             sourceControlClients.find(route.params.kind)?.label ??
@@ -161,18 +202,18 @@ export function SettingsTab() {
       />
       <SettingsStack.Screen
         name="IssueTracker"
-        component={IssueTrackerScreen}
+        component={StandardIssueTrackerScreen}
         options={{ title: m(msg("Issue tracker")) }}
       />
       <SettingsStack.Screen
         name="ScheduledTasks"
-        component={ScheduledTasksScreen}
+        component={StandardScheduledTasksScreen}
         getId={() => "ScheduledTasks"}
         options={{ title: m(msg("Scheduled tasks")) }}
       />
       <SettingsStack.Screen
         name="ScheduledTask"
-        component={ScheduledTaskScreen}
+        component={StandardScheduledTaskScreen}
         options={({ route }) => ({
           title:
             route.params.taskId === null ? m(msg("New scheduled task")) : m(msg("Scheduled task")),
@@ -190,29 +231,29 @@ export function SettingsTab() {
       />
       <SettingsStack.Screen
         name="Projects"
-        component={ProjectsScreen}
+        component={StandardProjectsScreen}
         getId={() => "Projects"}
         options={{ title: m(msg("Projects")) }}
       />
       <SettingsStack.Screen
         name="Project"
-        component={ProjectScreen}
+        component={StandardProjectScreen}
         options={{ title: m(msg("Project")) }}
       />
       <SettingsStack.Screen
         name="About"
-        component={AboutScreen}
+        component={StandardAboutScreen}
         getId={() => "About"}
         options={{ title: m(msg("About")) }}
       />
       <SettingsStack.Screen
         name="ClientStorage"
-        component={ClientStorageScreen}
+        component={StandardClientStorageScreen}
         options={{ title: m(msg("Client Storage")) }}
       />
       <SettingsStack.Screen
         name="Diagnostics"
-        component={DiagnosticsScreen}
+        component={StandardDiagnosticsScreen}
         options={{ title: m(msg("Diagnostics")) }}
       />
       <SettingsStack.Screen
@@ -222,7 +263,7 @@ export function SettingsTab() {
       />
       <SettingsStack.Screen
         name="LicenseDetail"
-        component={LicenseDetailScreen}
+        component={StandardLicenseDetailScreen}
         options={{ title: m(msg("License notice")) }}
       />
       <SettingsStack.Screen
@@ -237,7 +278,7 @@ export function SettingsTab() {
       />
       <SettingsStack.Screen
         name="Labs"
-        component={LabsScreen}
+        component={StandardLabsScreen}
         getId={() => "Labs"}
         options={{ title: m(msg("Labs")) }}
       />
@@ -273,7 +314,7 @@ export function SettingsTab() {
       />
       <SettingsStack.Screen
         name="UsageAccount"
-        component={UsageAccountScreen}
+        component={StandardUsageAccountScreen}
         options={{ title: m(msg({ context: "screen title" })`Account`) }}
       />
       {detailScreens(m)}

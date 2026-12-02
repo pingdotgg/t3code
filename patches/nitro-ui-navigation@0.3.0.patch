@@ -50,17 +50,130 @@ index 4f57d30cf4068244b6e737486e198e021a1b5325..5b74ecab78876aceefb0cac93c4a74fe
          UIErrorHandler.report(error)
        }
 diff --git a/Sources/NitroUINavigation/HybridNavigationSplit.swift b/Sources/NitroUINavigation/HybridNavigationSplit.swift
-index c226d16550bdb66acfe23c318cd2719a58445beb..7b8983c4fdcc358828c0370aa689a63389f80e44 100644
 --- a/Sources/NitroUINavigation/HybridNavigationSplit.swift
 +++ b/Sources/NitroUINavigation/HybridNavigationSplit.swift
-@@ -120,6 +120,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+@@ -57,6 +57,10 @@
+   private var updatesInspectorSoon = false
+   // UIKit tells of no change for a split's first layout as it appears, and the window can have another width than the split last had.
+   private var checksCollapsedOnLayout = true
++  // apps/mobile's leading detail sidebar toggle: placed in the detail root's left bar instead of UIKit's sidebar button.
++  private weak var sidebarToggleHost: UIViewController?
++  private var sidebarToggleItem: UIBarButtonItem?
++  private var lastReportedPrimaryWidth: CGFloat = -1
+ 
+   private(set) var isCollapsed: Bool
+ 
+@@ -79,7 +83,10 @@
+   }
+ 
+   var showsSidebarToggle = true {
+-    didSet { splitController.displayModeButtonVisibility = showsSidebarToggle ? .automatic : .never }
++    didSet {
++      splitController.displayModeButtonVisibility = .never
++      syncSidebarToggle()
++    }
+   }
+ 
+   var preferredSidebarWidth: Double? {
+@@ -120,6 +127,8 @@
      isCollapsed = splitController.traitCollection.horizontalSizeClass == .compact
      try super.init()
      splitController.delegate = delegate
 +    splitController.primaryBackgroundStyle = .none
++    splitController.displayModeButtonVisibility = .never
      splitController.setViewController(primary.navigation, for: .primary)
      splitController.setViewController(secondary.navigation, for: .secondary)
      splitController.setViewController(compact.navigation, for: .compact)
+@@ -374,6 +383,7 @@
+     if animated, !isCollapsed, !details.isEmpty, detail.last !== shownDetail, splitController.displayMode == .oneOverSecondary {
+       splitController.hide(.primary)
+     }
++    syncSidebarToggle()
+   }
+ 
+   private func setControllers(_ controllers: [UIViewController], in column: SplitColumn, animated: Bool) {
+@@ -461,10 +471,68 @@
+     if checksCollapsedOnLayout, isInWindow {
+       checksCollapsedOnLayout = false
+       setCollapsed(splitController.isCollapsed)
++    }
++    syncSidebarToggle()
++    let width = splitController.primaryColumnWidth
++    if width.isFinite, abs(width - lastReportedPrimaryWidth) >= 0.5 {
++      lastReportedPrimaryWidth = width
++      NotificationCenter.default.post(
++        name: Notification.Name("T3SplitDisplayModeChanged"), object: splitController)
+     }
+     reportDisplayModeSoon()
+   }
+ 
++  /// Installs or updates apps/mobile's leading sidebar toggle in the detail column's root bar,
++  /// reusing one UIBarButtonItem so display-mode changes never fade/rebuild the button.
++  private func syncSidebarToggle() {
++    guard showsSidebarToggle, !isCollapsed,
++      let root = secondary.navigation.viewControllers.first, root !== secondary.standIn
++    else {
++      if let host = sidebarToggleHost, let item = sidebarToggleItem {
++        host.navigationItem.leftBarButtonItems = host.navigationItem.leftBarButtonItems?.filter {
++          $0 !== item
++        }
++      }
++      sidebarToggleHost = nil
++      return
++    }
++    if sidebarToggleHost !== root {
++      if let prev = sidebarToggleHost, let item = sidebarToggleItem {
++        prev.navigationItem.leftBarButtonItems = prev.navigationItem.leftBarButtonItems?.filter {
++          $0 !== item
++        }
++      }
++      sidebarToggleHost = root
++    }
++    let item = sidebarToggleItem ?? {
++      let button = UIBarButtonItem(
++        image: UIImage(systemName: "arrow.up.left.and.arrow.down.right"),
++        primaryAction: UIAction { [weak self] _ in
++          guard let self else { return }
++          if self.splitController.displayMode == .secondaryOnly {
++            self.splitController.show(.primary)
++          } else {
++            self.splitController.hide(.primary)
++          }
++        })
++      if #available(iOS 26.0, *) { button.sharesBackground = false }
++      sidebarToggleItem = button
++      return button
++    }()
++    let mode = splitController.displayMode
++    let maximizes = mode == .oneBesideSecondary
++    let symbolName = maximizes ? "arrow.up.left.and.arrow.down.right" : "sidebar.left"
++    item.image = UIImage(systemName: symbolName)
++    item.accessibilityLabel =
++      maximizes ? "Maximize content" : (mode == .secondaryOnly ? "Show sidebar" : "Hide sidebar")
++    root.navigationItem.leftItemsSupplementBackButton = true
++    let current = root.navigationItem.leftBarButtonItems ?? []
++    if current.first !== item {
++      let rest = current.filter { $0 !== item }
++      root.navigationItem.leftBarButtonItems = [item] + rest
++    }
++  }
++
+   // A layout can be one of several in a row, and React must not change the split in the middle of one.
+   private func reportDisplayModeSoon() {
+     if reportsDisplayModeSoon { return }
+@@ -477,9 +545,12 @@
+   }
+ 
+   private func reportDisplayMode() {
++    syncSidebarToggle()
+     // The mode UIKit has while collapsed isn't an arrangement of the sidebar and detail.
+     guard !isCollapsed, let mode = SplitDisplayMode(splitController.displayMode), mode != displayMode else { return }
+     displayMode = mode
++    NotificationCenter.default.post(
++      name: Notification.Name("T3SplitDisplayModeChanged"), object: splitController)
+     let currentListeners = Array(displayModeListeners.values)
+     for listener in currentListeners {
+       do {
 diff --git a/Sources/NitroUINavigation/HybridNavigationStack.swift b/Sources/NitroUINavigation/HybridNavigationStack.swift
 index 51580e66246f5ea95e3b413670181c6a99f0ae7e..607eb8bfeac6b46120e2e62bd90e41483aeccec3 100644
 --- a/Sources/NitroUINavigation/HybridNavigationStack.swift

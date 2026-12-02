@@ -165,9 +165,22 @@ private final class ModalScreenController: UIViewController, UIAdaptivePresentat
       root.navigationItem.leftBarButtonItem == nil
     else { return }
     closeButtonRoot = root
-    root.navigationItem.leftBarButtonItem = UIBarButtonItem(
-      systemItem: .close,
-      primaryAction: UIAction { [weak self] _ in self?.onDismiss?.callAndForget(()) })
+    if #available(iOS 26.0, *) {
+      let close = UIBarButtonItem(
+        image: UIImage(systemName: "xmark"),
+        primaryAction: UIAction { [weak self] _ in self?.onDismiss?.callAndForget(()) })
+      close.accessibilityLabel = "Close"
+      close.sharesBackground = false
+      root.navigationItem.leftBarButtonItem = close
+      // apps/mobile's form sheets default to standard centered titles unless they host search.
+      if root.navigationItem.searchController == nil {
+        root.navigationItem.style = .navigator
+      }
+    } else {
+      root.navigationItem.leftBarButtonItem = UIBarButtonItem(
+        systemItem: .close,
+        primaryAction: UIAction { [weak self] _ in self?.onDismiss?.callAndForget(()) })
+    }
   }
 
   private weak var closeButtonRoot: UIViewController?

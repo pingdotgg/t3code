@@ -321,6 +321,7 @@ export function UsageScreen() {
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
+        itemStyle="standard"
         title={{ text: m(msg({ context: "screen title" })`Usage`) }}
         {...(Platform.OS === "android" && environments.length > 0
           ? { filters: environmentFilter }

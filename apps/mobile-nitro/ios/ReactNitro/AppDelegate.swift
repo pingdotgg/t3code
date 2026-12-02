@@ -23,10 +23,23 @@ final class AppDelegate: NitroUIAppDelegate {
     nitroUIRegisterAppModules()
     registerDevLoader()
     T3AppEvents.shared.install()
-    // apps/mobile's header title: 18 pt heavy (glass-header-options.ts).
-    UINavigationBar.appearance().titleTextAttributes = [
+    // apps/mobile's GLASS_HEADER_OPTIONS: transparent bar with no hairline shadow and 18 pt heavy title.
+    let barAppearance = UINavigationBarAppearance()
+    if #available(iOS 26.0, *) {
+      barAppearance.configureWithTransparentBackground()
+    } else {
+      barAppearance.configureWithDefaultBackground()
+    }
+    barAppearance.shadowColor = .clear
+    barAppearance.titleTextAttributes = [
       .font: UIFont.systemFont(ofSize: 18, weight: .heavy)
     ]
+    let navigationBar = UINavigationBar.appearance()
+    navigationBar.titleTextAttributes = barAppearance.titleTextAttributes
+    navigationBar.standardAppearance = barAppearance
+    navigationBar.scrollEdgeAppearance = barAppearance
+    navigationBar.compactAppearance = barAppearance
+    navigationBar.compactScrollEdgeAppearance = barAppearance
     Self.markStartupPhase("Native runtime starting")
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
   }

@@ -54,6 +54,8 @@ import { LiquidGlassView } from "nitro-ui-glass";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
+import { useIsSplitExpanded } from "../../navigation/splitView.ts";
+
 import { openModelPicker, useModelSummary, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import { isModelSelectionUnavailable } from "../modelPicker/modelOptions.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
@@ -141,14 +143,11 @@ import { resolveComposerSendPresentation } from "./sendPresentation.ts";
 import { useMessages } from "../../i18n/messages.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
-// apps/mobile's composer: a 44 pt row in a pill, plain icons, and only send in a circle.
-const MIN_HEIGHT = 48;
-const BUTTON = 40;
-const SEND = 32;
+// apps/mobile's composer: a 44 pt row in a pill (52 pt / r26 on phone, 62 pt / r31 on iPad split).
+const BUTTON = 44;
 // About six lines before the draft scrolls inside the composer.
 const MAX_INPUT_HEIGHT = 140;
-const ROW_PADDING = 4;
-// The Nitro TextInput's system 17 pt; the inset centres one line on the 40 pt buttons.
+// The Nitro TextInput's system 17 pt; the inset centres one line on the 44 pt buttons.
 const FONT_SIZE = 17;
 const LINE_HEIGHT = 22;
 const TEXT_INSET = (BUTTON - LINE_HEIGHT) / 2;
@@ -183,6 +182,7 @@ function RoundButton(props: {
   readonly icon: string;
   readonly onPress: () => void;
   readonly filled: boolean;
+  readonly large?: boolean;
   readonly enabled?: boolean;
   readonly tone?: "danger";
   /** A native menu over the button, opened by a long press. */
@@ -191,33 +191,50 @@ function RoundButton(props: {
   const theme = useTheme();
   const enabled = props.enabled ?? true;
   const danger = props.tone === "danger";
+  const sendSize = props.large ? 42 : 32;
+  const sendIconSize = props.large ? 19 : 15;
+  const iconSize = props.large ? 20 : 18;
   return (
     <Pressable
       onPress={() => {
         if (enabled) props.onPress();
       }}
-      layout={{ width: BUTTON, height: BUTTON, justifyContent: "center", alignItems: "center" }}
+      layout={{
+        width: props.filled && props.large ? 52 : BUTTON,
+        height: BUTTON,
+        justifyContent: "center",
+        alignItems: "center",
+      }}
     >
       {props.filled ? (
         <View
-          layout={{ width: SEND, height: SEND, justifyContent: "center", alignItems: "center" }}
+          layout={{
+            width: sendSize,
+            height: sendSize,
+            justifyContent: "center",
+            alignItems: "center",
+          }}
           style={{
             background: !enabled
               ? theme.composerSendDisabled
               : danger
                 ? theme.dangerBackground
                 : theme.primary,
-            cornerRadius: SEND / 2,
+            cornerRadius: sendSize / 2,
           }}
         >
           <Icon
             name={props.icon}
-            size={15}
+            size={sendIconSize}
             color={!enabled ? theme.tertiary : danger ? theme.danger : theme.primaryForeground}
           />
         </View>
       ) : (
-        <Icon name={props.icon} size={18} color={enabled ? theme.foreground : theme.tertiary} />
+        <Icon
+          name={props.icon}
+          size={iconSize}
+          color={enabled ? theme.foreground : theme.tertiary}
+        />
       )}
       {props.menu}
     </Pressable>
@@ -227,6 +244,7 @@ function RoundButton(props: {
 /** Send, with apps/mobile's long-press menu of follow-up modes while a turn runs. */
 function SendButton(props: {
   readonly presentation: ComposerSendPresentation;
+  readonly large?: boolean;
   readonly enabled: boolean;
   readonly onSend: (followUp?: ActiveTurnComposerAction) => void;
 }) {
@@ -240,6 +258,7 @@ function SendButton(props: {
       icon={presentation.icon}
       onPress={() => props.onSend()}
       filled
+      large={props.large}
       enabled={props.enabled}
       menu={
         props.enabled && presentation.alternate !== null ? (
@@ -420,6 +439,17 @@ export function Composer(props: {
   const theme = useTheme();
   const m = useMessages();
   const sides = useSafeArea("left", "right");
+  const splitExpanded = useIsSplitExpanded();
+  const usesLargeControls = Platform.OS === "ios" && splitExpanded;
+  const minHeight = usesLargeControls ? 62 : 52;
+  const rowPadding = usesLargeControls ? 9 : 4;
+  const pillRadius = minHeight / 2;
+  const composerBottom =
+    Platform.OS === "ios"
+      ? usesLargeControls
+        ? Math.max(props.bottomInset, 12) + 2
+        : Math.max(props.bottomInset, 12)
+      : props.bottomInset + 8;
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const editor = useRef<ComposerEditorHandle | null>(null);
   const composerKey = draftKeyOf(props.threadRef);
@@ -1017,15 +1047,29 @@ export function Composer(props: {
         icon="mic"
         onPress={dictation.start}
         filled={false}
+        large={usesLargeControls}
         enabled={dictation.isAvailable}
       />
       {showStop ? (
-        <RoundButton icon="stop.fill" onPress={() => props.run?.onStop()} filled tone="danger" />
+        <RoundButton
+          icon="stop.fill"
+          onPress={() => props.run?.onStop()}
+          filled
+          large={usesLargeControls}
+          tone="danger"
+        />
       ) : showResume ? (
-        <RoundButton icon="play" onPress={() => void resume()} filled enabled={!resuming} />
+        <RoundButton
+          icon="play"
+          onPress={() => void resume()}
+          filled
+          large={usesLargeControls}
+          enabled={!resuming}
+        />
       ) : (
         <SendButton
           presentation={presentation}
+          large={usesLargeControls}
           enabled={canSend}
           onSend={(followUp) => void send(followUp)}
         />
@@ -1047,7 +1091,7 @@ export function Composer(props: {
         position: "absolute",
         left: sides.left + 12,
         right: sides.right + 12,
-        bottom: props.bottomInset + 8,
+        bottom: composerBottom,
         gap: 6,
       }}
     >
@@ -1139,7 +1183,7 @@ export function Composer(props: {
       {/* apps/mobile's surface: untinted glass on iOS; elevated card surface + border on Android. */}
       <View
         style={{
-          cornerRadius: MIN_HEIGHT / 2,
+          cornerRadius: pillRadius,
           ...(Platform.OS === "android"
             ? {
                 background: theme.composerSurface,
@@ -1153,7 +1197,7 @@ export function Composer(props: {
               }),
         }}
       >
-        <View style={{ cornerRadius: MIN_HEIGHT / 2 }} layout={{ overflow: "hidden" }}>
+        <View style={{ cornerRadius: pillRadius }} layout={{ overflow: "hidden" }}>
           {/* Glass behind the row, 1 pt past the clip, which trims UIKit's edge highlight the
               way apps/mobile's clipped GlassSurface does. */}
           {Platform.OS === "android" ? null : (
@@ -1183,11 +1227,11 @@ export function Composer(props: {
           ) : null}
           <View
             layout={{
-              minHeight: MIN_HEIGHT,
-              paddingLeft: capturing ? 16 : ROW_PADDING,
-              paddingRight: ROW_PADDING,
-              paddingTop: ROW_PADDING,
-              paddingBottom: ROW_PADDING,
+              minHeight,
+              paddingLeft: capturing ? 16 : rowPadding,
+              paddingRight: rowPadding,
+              paddingTop: rowPadding,
+              paddingBottom: rowPadding,
             }}
           >
             <View layout={{ flexDirection: "row", alignItems: "flex-end", gap: 2 }}>
@@ -1294,8 +1338,8 @@ export function Composer(props: {
                     layout={{
                       flex: 1,
                       height: editorHeight,
-                      marginLeft: expanded ? EXPANDED_TEXT_INSET - ROW_PADDING : 0,
-                      marginRight: expanded ? EXPANDED_TEXT_INSET - ROW_PADDING : 0,
+                      marginLeft: expanded ? EXPANDED_TEXT_INSET - rowPadding : 0,
+                      marginRight: expanded ? EXPANDED_TEXT_INSET - rowPadding : 0,
                     }}
                   />
                 </>

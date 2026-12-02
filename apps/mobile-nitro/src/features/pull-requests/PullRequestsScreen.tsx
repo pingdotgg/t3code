@@ -36,7 +36,7 @@ import {
 
 import { useMessages } from "../../i18n/messages.ts";
 import { useSelectedSplitDetail } from "../../navigation/rootNavigation.ts";
-import { useSplitRole } from "../../navigation/splitView.ts";
+import { useIsSplitExpanded, useSplitRole } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { forgeEnvironmentsAtom } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -454,10 +454,12 @@ export function PullRequestsScreen() {
   );
 
   const forgeTitle = useForgeListTitle("pulls");
+  const splitExpanded = useIsSplitExpanded();
+  const inSidebar = splitRole === "sidebar" && splitExpanded;
   return (
     <FiltersBarContext.Provider value={filtersNode}>
       <LoadMoreContext.Provider value={loadMoreContext}>
-        <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
+        <View layout={{ flex: 1 }} style={{ background: inSidebar ? theme.drawer : theme.screen }}>
           <NavigationBar
             title={forgeTitle}
             search={{

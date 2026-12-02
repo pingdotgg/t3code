@@ -153,6 +153,7 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
     composerSurface: v["--color-composer-surface"],
     composerBorder: v["--color-composer-border"],
     screen: v["--color-screen"],
+    drawer: v["--color-drawer"],
     screenClear: themeColorWithAlpha(v["--color-screen"], 0),
     sheet: v["--color-sheet"],
     card: v["--color-card"],

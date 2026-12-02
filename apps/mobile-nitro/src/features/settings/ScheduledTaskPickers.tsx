@@ -191,6 +191,7 @@ export function ScheduledTaskBranchScreen() {
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
+        itemStyle="standard"
         title={{ text: m(msg("Base branch")) }}
         search={{ placeholder: m(msg("Find a branch")), onChange: setQuery, debounceMs: 150 }}
       />
@@ -334,6 +335,7 @@ export function ScheduledTaskThreadScreen() {
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
+        itemStyle="standard"
         title={{ text: m(msg("Destination")) }}
         search={{
           placeholder: m(msg("Search threads, including older ones")),

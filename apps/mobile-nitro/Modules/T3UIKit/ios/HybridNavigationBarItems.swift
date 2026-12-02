@@ -123,7 +123,6 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   var statusColor: UIColor? { didSet { if statusColor != oldValue { dirty = true } } }
   var statusIconColor: UIColor? { didSet { if statusIconColor != oldValue { dirty = true } } }
   var onStatusTitlePressed: (any Callback<(), Void>)?
-  private var statusButton: UIBarButtonItem?
   private var searchController: UISearchController?
   private var filterButton: UIBarButtonItem?
   private var actionButtons: [UIBarButtonItem] = []
@@ -131,6 +130,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   private var appliedHasMenu = false
 
   private var composeButton: UIBarButtonItem?
+  private var splitDetailComposeButton: UIBarButtonItem?
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -138,6 +138,14 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     isUserInteractionEnabled = false
     NotificationCenter.default.addObserver(
       self, selector: #selector(railComposeChanged), name: RailCompose.changed, object: nil)
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(railComposeChanged), name: SplitDetailCompose.changed, object: nil)
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(railComposeChanged), name: ComposeTab.splitLayoutChanged, object: nil)
+  }
+
+  deinit {
+    NotificationCenter.default.removeObserver(self)
   }
 
   @objc private func railComposeChanged() {
@@ -175,12 +183,16 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   private func removeItems() {
     guard let item = configuredItem else { return }
     let mine: [UIBarButtonItem] =
-      actionButtons + [filterButton, composeButton, statusButton].compactMap { $0 }
+      actionButtons
+      + [filterButton, composeButton, splitDetailComposeButton].compactMap { $0 }
     item.rightBarButtonItems = item.rightBarButtonItems?.filter { button in
       !mine.contains { $0 === button }
     }
     item.leftBarButtonItems = item.leftBarButtonItems?.filter { button in
       !mine.contains { $0 === button }
+    }
+    if item.titleView is BrandTitleView || item.titleView is StatusTitleView {
+      item.titleView = nil
     }
     if let searchController, item.searchController === searchController {
       item.searchController = nil
@@ -193,7 +205,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     appliedHasMenu = false
     filterButton = nil
     composeButton = nil
-    statusButton = nil
+    splitDetailComposeButton = nil
     configuredItem = nil
     dirty = true
   }
@@ -232,14 +244,24 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
 
   private var materialAppearance: UINavigationBarAppearance?
 
-  /// UIKit minimizes the bar against the controller's content scroll view, so the screen's main
-  /// list is registered first; Nitro's screens never set one.
+  private var baseMinimization: String {
+    minimization.hasSuffix(":standard") ? String(minimization.dropLast(":standard".count)) : minimization
+  }
+
+  private var prefersStandardItemStyle: Bool {
+    minimization.hasSuffix(":standard")
+  }
+
+  /// UIKit minimizes the bar and shapes iOS 26 scroll-edge blur against the controller's content
+  /// scroll view, so the screen's main list is registered here; Nitro's screens never set one.
   private func applyMinimization(_ item: UINavigationItem, controller: UIViewController) {
+    if #available(iOS 26.0, *) {
+      registerContentScrollView()
+    }
     #if canImport(UIKit, _version: 9127.0.85)
     guard #available(iOS 27.0, *) else { return }
-    registerContentScrollView()
     var configuration = item.navigationBarMinimization
-    switch minimization {
+    switch baseMinimization {
     case "never": configuration.minimizationBehavior = .never
     case "scrollUp": configuration.minimizationBehavior = .onScrollUp
     default: configuration.minimizationBehavior = .automatic
@@ -255,10 +277,12 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   private func registerContentScrollView() {
     guard window != nil, let controller = hostViewController() else { return }
     if let existing = controller.contentScrollView(for: .top), existing.isDescendant(of: controller.view) {
+      applyScrollEdgeEffects(to: existing)
       return
     }
     if let scrollView = Self.firstVerticalScrollView(in: controller.view) {
       controller.setContentScrollView(scrollView, for: .top)
+      applyScrollEdgeEffects(to: scrollView)
       return
     }
     guard registerAttempts < 20 else { return }
@@ -282,6 +306,42 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     return nil
   }
 
+  /// Matches apps/mobile's nativeHeaderScrollEdgeEffects: automatic top edge blur and hidden bottom
+  /// edge effect. Never copies a static ancestor color onto scrollView.backgroundColor so live
+  /// Light/Dark and custom theme switches recolor immediately without stale backgrounds.
+  private func applyScrollEdgeEffects(to scrollView: UIScrollView) {
+    if #available(iOS 26.0, *) {
+      scrollView.topEdgeEffect.style = .automatic
+      scrollView.bottomEdgeEffect.isHidden = true
+      scrollView.leftEdgeEffect.isHidden = true
+      scrollView.rightEdgeEffect.isHidden = true
+    }
+  }
+
+  private enum SplitColumnKind {
+    case primary, secondary, compact, inspector
+  }
+
+  private func splitColumn(for controller: UIViewController) -> (
+    split: UISplitViewController, column: SplitColumnKind
+  )? {
+    guard let nav = controller.navigationController,
+      let split = nav.splitViewController
+    else { return nil }
+    if #available(iOS 26.0, *), split.viewController(for: .inspector) === nav {
+      return (split, .inspector)
+    }
+    if split.viewController(for: .secondary) === nav { return (split, .secondary) }
+    if split.viewController(for: .primary) === nav { return (split, .primary) }
+    if split.viewController(for: .compact) === nav { return (split, .compact) }
+    return nil
+  }
+
+  private static func isStandaloneAction(_ id: String) -> Bool {
+    id == "inspector-close" || id == "maximize" || id == "host-pressure" || id == "devices"
+      || id == "browser" || id.hasPrefix("__sep__:")
+  }
+
   private func apply() {
     guard window != nil, let controller = hostViewController() else {
       dirty = true
@@ -292,6 +352,20 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     let itemChanged = configuredItem !== item
     configuredItem = item
 
+    if #available(iOS 26.0, *) {
+      let desiredStyle: UINavigationItem.ItemStyle = prefersStandardItemStyle ? .navigator : .editor
+      if item.style != desiredStyle {
+        item.style = desiredStyle
+        if let tv = item.titleView {
+          item.titleView = nil
+          item.titleView = tv
+        }
+      }
+    }
+
+    let columnInfo = splitColumn(for: controller)
+    let inInspector = columnInfo?.column == .inspector
+
     if let searchPlaceholder {
       let search = searchController ?? makeSearchController()
       search.searchBar.placeholder = searchPlaceholder
@@ -299,7 +373,9 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
       item.hidesSearchBarWhenScrolling = false
       if #available(iOS 26.0, *) {
         item.searchBarPlacementAllowsToolbarIntegration = true
-        item.preferredSearchBarPlacement = .integratedButton
+        // Matches apps/mobile's FilesBrowserHeader: inspector search uses automatic placement
+        // so the top-right inspector-close button stays cleanly separated at the trailing edge.
+        item.preferredSearchBarPlacement = inInspector ? .automatic : .integratedButton
       }
     } else if item.searchController === searchController {
       item.searchController = nil
@@ -310,26 +386,44 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     applyMinimization(item, controller: controller)
 
     // Action buttons sit right of the filter button, in their given order.
-    let hasMenu = !menuItems.isEmpty
+    // Inline menu buttons are encoded via action id "__menu__:<menuId>" paired with menuItems
+    // prefixed "__menu__:<menuId>:". Unprefixed menuItems render a trailing ellipsis menu.
+    let unprefixedMenuItems = menuItems.filter { !$0.id.hasPrefix("__menu__:") }
+    let hasOverflowMenu = !unprefixedMenuItems.isEmpty
     let actionKey = actions.map { "\($0.id)|\($0.title)|\($0.systemImage)" }.joined(separator: "\u{1F}")
     let buttonsChanged =
-      appliedActionKey != actionKey || appliedHasMenu != hasMenu || itemChanged
+      appliedActionKey != actionKey || appliedHasMenu != hasOverflowMenu || itemChanged
     if buttonsChanged {
       appliedActionKey = actionKey
-      appliedHasMenu = hasMenu
+      appliedHasMenu = hasOverflowMenu
       let others = (item.rightBarButtonItems ?? []).filter { button in
         !actionButtons.contains { $0 === button }
       }
       actionButtons = actions.map { action in
-        let button = UIBarButtonItem(
-          image: UIImage(systemName: action.systemImage),
-          primaryAction: UIAction(title: action.title) { [weak self] _ in
-            self?.onActionSelected?.callAndForget(action.id)
-          })
+        let button: UIBarButtonItem
+        if action.id.hasPrefix("__menu__:") {
+          let menuKey = action.id
+          let menuTitle = action.title
+          let deferred = UIMenu(children: [
+            UIDeferredMenuElement.uncached { [weak self] completion in
+              completion(self?.encodedMenuElements(for: menuKey, title: menuTitle) ?? [])
+            }
+          ])
+          button = UIBarButtonItem(image: UIImage(systemName: action.systemImage), menu: deferred)
+        } else {
+          button = UIBarButtonItem(
+            image: UIImage(systemName: action.systemImage),
+            primaryAction: UIAction(title: action.title) { [weak self] _ in
+              self?.onActionSelected?.callAndForget(action.id)
+            })
+        }
         button.accessibilityLabel = action.title
+        if #available(iOS 26.0, *), Self.isStandaloneAction(action.id) {
+          button.sharesBackground = false
+        }
         return button
       }
-      if hasMenu {
+      if hasOverflowMenu {
         let deferred = UIMenu(children: [
           UIDeferredMenuElement.uncached { [weak self] completion in
             completion(self?.moreMenuElements() ?? [])
@@ -340,7 +434,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
         actionButtons.append(button)
       }
       item.rightBarButtonItems = actionButtons.reversed() + others
-    } else if hasMenu, let menuButton = actionButtons.last {
+    } else if hasOverflowMenu, let menuButton = actionButtons.last {
       let nextLabel = menuTitle ?? "More"
       if menuButton.accessibilityLabel != nextLabel {
         menuButton.accessibilityLabel = nextLabel
@@ -366,36 +460,73 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
         item.rightBarButtonItems = (item.rightBarButtonItems ?? []) + [button]
       }
     }
-    applyCompose(item, controller: controller)
+    applyCompose(item, controller: controller, columnInfo: columnInfo)
   }
 
-  /// apps/mobile's folded Duo: compose sits in the Chats list's bar, on its own glass.
-  private func applyCompose(_ item: UINavigationItem, controller: UIViewController) {
-    let without = (item.rightBarButtonItems ?? []).filter { $0 !== composeButton }
-    guard railCompose, let action = RailCompose.action else {
-      if composeButton != nil { item.rightBarButtonItems = without }
+  /// Duo rail: compose sits in the Chats list's right bar.
+  /// iPad Split View: compose sits in the detail column's leading bar beside the sidebar toggle
+  /// (matching apps/mobile's ThreadHeader + AppBar).
+  private func applyCompose(
+    _ item: UINavigationItem, controller: UIViewController,
+    columnInfo: (split: UISplitViewController, column: SplitColumnKind)?
+  ) {
+    let withoutRight = (item.rightBarButtonItems ?? []).filter { $0 !== composeButton }
+    if railCompose, let action = RailCompose.action {
+      let button =
+        composeButton
+        ?? UIBarButtonItem(
+          image: UIImage(systemName: action.systemImage),
+          primaryAction: UIAction(title: action.title) { _ in RailCompose.action?.run() })
+      button.accessibilityLabel = action.title
+      if #available(iOS 26.0, *) { button.sharesBackground = false }
+      composeButton = button
+      item.rightBarButtonItems = [button] + withoutRight
+    } else {
+      if composeButton != nil { item.rightBarButtonItems = withoutRight }
       composeButton = nil
-      return
     }
-    let button =
-      composeButton
-      ?? UIBarButtonItem(
-        image: UIImage(systemName: action.systemImage),
-        primaryAction: UIAction(title: action.title) { _ in RailCompose.action?.run() })
-    button.accessibilityLabel = action.title
-    if #available(iOS 26.0, *) { button.sharesBackground = false }
-    composeButton = button
-    // The first right item is the outermost, so compose leads the rail.
-    item.rightBarButtonItems = [button] + without
+
+    let wantsSplitDetailCompose =
+      railCompose
+      && RailCompose.action == nil
+      && SplitDetailCompose.action != nil
+      && columnInfo?.column == .secondary
+      && columnInfo?.split.isCollapsed == false
+      && controller.navigationController?.viewControllers.first === controller
+    let withoutLeft = (item.leftBarButtonItems ?? []).filter { $0 !== splitDetailComposeButton }
+    if wantsSplitDetailCompose, let action = SplitDetailCompose.action {
+      let button =
+        splitDetailComposeButton
+        ?? UIBarButtonItem(
+          image: UIImage(systemName: action.systemImage),
+          primaryAction: UIAction(title: action.title) { _ in SplitDetailCompose.action?.run() })
+      button.accessibilityLabel = action.title
+      if #available(iOS 26.0, *) { button.sharesBackground = false }
+      splitDetailComposeButton = button
+      item.leftItemsSupplementBackButton = true
+      // Place after the sidebar toggle item (if present) so the order is [Sidebar Toggle] [Compose].
+      if item.leftBarButtonItems?.contains(button) != true {
+        item.leftBarButtonItems = withoutLeft + [button]
+      }
+    } else {
+      if splitDetailComposeButton != nil { item.leftBarButtonItems = withoutLeft }
+      splitDetailComposeButton = nil
+    }
   }
 
   /// UIKit's own title, leading in the editor style like apps/mobile's headers, with the pushed
-  /// screen's subtitle (iOS 26) and UIKit's title menu. The brand title is apps/mobile's
-  /// CompactBrandTitle: the T3 wordmark, "Code" and the stage badge.
+  /// screen's subtitle (iOS 26) and UIKit's title menu. Both the brand wordmark (CompactBrandTitle)
+  /// and offline/connecting status (WorkspaceConnectionTitle) occupy `item.titleView` so iOS 26
+  /// never overflows a custom leftBarButtonItem into a trailing "More" button.
   private func applyTitle(_ item: UINavigationItem) {
     item.largeTitleDisplayMode = .never
-    applyStatus(item)
-    if statusTitle != nil { return }
+    if let statusTitle {
+      applyStatus(item, title: statusTitle)
+      return
+    }
+    if item.titleView is StatusTitleView {
+      item.titleView = nil
+    }
     guard let leadingTitle else {
       item.titleMenuProvider = nil
       if item.titleView is BrandTitleView { item.titleView = nil }
@@ -404,7 +535,9 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     item.title = leadingTitle
     if #available(iOS 26.0, *) { item.subtitle = leadingSubtitle }
     if leadingTitleBrand {
-      if !(item.titleView is BrandTitleView) { item.titleView = BrandTitleView(accessibilityTitle: leadingTitle) }
+      if !(item.titleView is BrandTitleView) {
+        item.titleView = BrandTitleView(accessibilityTitle: leadingTitle)
+      }
     } else if item.titleView is BrandTitleView {
       item.titleView = nil
     }
@@ -422,80 +555,32 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
       }
   }
 
-  private var hidesTitle = false
-  private var hiddenTitle: String?
-
-  /// apps/mobile's WorkspaceConnectionTitle. It is a leftBarButtonItem with a custom view, because
-  /// on iOS 26 the inline title can't hold a spinner and bar items are the slot that stays
-  /// leading-aligned; `hidesSharedBackground` drops the glass capsule so it reads as a title.
-  private func applyStatus(_ item: UINavigationItem) {
-    guard let statusTitle else {
-      guard let statusButton else { return }
-      item.leftBarButtonItems = item.leftBarButtonItems?.filter { $0 !== statusButton }
-      self.statusButton = nil
-      if hidesTitle {
-        item.title = hiddenTitle
-        hidesTitle = false
-        hiddenTitle = nil
-      }
-      return
-    }
-    if !hidesTitle {
-      hiddenTitle = item.title
-      hidesTitle = true
-    }
+  /// apps/mobile's WorkspaceConnectionTitle: rendered in `item.titleView` alongside the same
+  /// AutoLayout + scroll-edge guide as BrandTitleView so it stays leading-aligned in `.editor` style.
+  private func applyStatus(_ item: UINavigationItem, title: String) {
     item.title = ""
-    if item.titleView is BrandTitleView { item.titleView = nil }
     if #available(iOS 26.0, *) {
       item.subtitle = nil
       item.attributedTitle = nil
     }
-    item.largeTitleDisplayMode = .never
     item.titleMenuProvider = nil
 
-    let appearing = statusButton == nil
-    let barButton = statusButton ?? makeStatusButton()
-    statusButton = barButton
-    guard let button = barButton.customView as? UIButton else { return }
+    let appearing = !(item.titleView is StatusTitleView)
+    let statusView = (item.titleView as? StatusTitleView) ?? StatusTitleView()
     let labelColor = statusColor ?? .secondaryLabel
     let iconColor = statusIconColor ?? labelColor
-    var configuration = UIButton.Configuration.plain()
-    configuration.contentInsets = .zero
-    configuration.imagePadding = 8
-    configuration.image = UIImage(
-      systemName: "wifi.slash", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15))
-    configuration.showsActivityIndicator = statusProgress
-    configuration.imageColorTransformer = UIConfigurationColorTransformer { _ in iconColor }
-    configuration.activityIndicatorColorTransformer = UIConfigurationColorTransformer { _ in iconColor }
-    var title = AttributedString(statusTitle)
-    title.uiKit.font = UIFont.systemFont(ofSize: 16, weight: .bold)
-    title.uiKit.foregroundColor = labelColor
-    configuration.attributedTitle = title
-    configuration.titleLineBreakMode = .byTruncatingTail
-    button.configuration = configuration
-    button.accessibilityLabel = statusTitle
-
-    if item.leftBarButtonItems?.contains(barButton) != true {
-      item.leftItemsSupplementBackButton = true
-      item.leftBarButtonItems = [barButton] + (item.leftBarButtonItems ?? [])
-    }
+    statusView.configure(
+      title: title,
+      progress: statusProgress,
+      labelColor: labelColor,
+      iconColor: iconColor,
+      onPress: { [weak self] in self?.onStatusTitlePressed?.callAndForget(()) }
+    )
     if appearing {
-      button.alpha = 0
-      UIView.animate(withDuration: 0.25) { button.alpha = 1 }
+      statusView.alpha = 0
+      item.titleView = statusView
+      UIView.animate(withDuration: 0.25) { statusView.alpha = 1 }
     }
-  }
-
-  private func makeStatusButton() -> UIBarButtonItem {
-    let button = UIButton(configuration: .plain())
-    button.accessibilityHint = "Opens environment settings"
-    button.titleLabel?.numberOfLines = 1
-    button.widthAnchor.constraint(lessThanOrEqualToConstant: 260).isActive = true
-    button.addAction(
-      UIAction { [weak self] _ in self?.onStatusTitlePressed?.callAndForget(()) },
-      for: .primaryActionTriggered)
-    let item = UIBarButtonItem(customView: button)
-    if #available(iOS 26.0, *) { item.hidesSharedBackground = true }
-    return item
   }
 
   private func makeSearchController() -> UISearchController {
@@ -508,18 +593,36 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     return search
   }
 
+  private func menuAction(for entry: NavigationMenuItem, emittedId: String) -> UIAction {
+    var attributes: UIMenuElement.Attributes = []
+    if entry.destructive { attributes.insert(.destructive) }
+    if entry.disabled { attributes.insert(.disabled) }
+    return UIAction(
+      title: entry.title, subtitle: entry.subtitle,
+      image: UIImage(systemName: entry.systemImage), attributes: attributes,
+      state: entry.on ? .on : .off
+    ) { [weak self] _ in
+      self?.onActionSelected?.callAndForget(emittedId)
+    }
+  }
+
+  private func encodedMenuElements(for menuKey: String, title: String) -> [UIMenuElement] {
+    let prefix = "\(menuKey):"
+    let matched = menuItems.filter { $0.id.hasPrefix(prefix) }
+    let actions: [UIMenuElement] = matched.map { entry in
+      let rawId = String(entry.id.dropFirst(prefix.count))
+      return menuAction(for: entry, emittedId: rawId)
+    }
+    if !title.isEmpty {
+      return [UIMenu(title: title, options: .displayInline, children: actions)]
+    }
+    return actions
+  }
+
   private func moreMenuElements() -> [UIMenuElement] {
-    let actions: [UIMenuElement] = menuItems.map { entry in
-      var attributes: UIMenuElement.Attributes = []
-      if entry.destructive { attributes.insert(.destructive) }
-      if entry.disabled { attributes.insert(.disabled) }
-      return UIAction(
-        title: entry.title, subtitle: entry.subtitle,
-        image: UIImage(systemName: entry.systemImage), attributes: attributes,
-        state: entry.on ? .on : .off
-      ) { [weak self] _ in
-        self?.onActionSelected?.callAndForget(entry.id)
-      }
+    let unprefixed = menuItems.filter { !$0.id.hasPrefix("__menu__:") }
+    let actions: [UIMenuElement] = unprefixed.map { entry in
+      menuAction(for: entry, emittedId: entry.id)
     }
     if let title = menuTitle, !title.isEmpty {
       return [UIMenu(title: title, options: .displayInline, children: actions)]
@@ -547,16 +650,39 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
 }
 
 /// apps/mobile's CompactBrandTitle: the T3 wordmark (15 pt tall), "Code" in 21 pt medium, and the
-/// build's stage badge.
-private final class BrandTitleView: UIStackView {
+/// build's stage badge, wrapped for iOS 26 UINavigationItem.titleView AutoLayout + scroll-edge fade.
+private final class BrandTitleView: UIView {
+  private let stack = UIStackView()
+
   init(accessibilityTitle: String) {
     super.init(frame: .zero)
-    axis = .horizontal
-    alignment = .center
-    spacing = 6
+    translatesAutoresizingMaskIntoConstraints = false
     isAccessibilityElement = true
     accessibilityLabel = accessibilityTitle
     accessibilityTraits = .header
+
+    // Matches apps/mobile's RNSStackHeaderContentFactory: an empty native UILabel lets UIKit's
+    // iOS 26 scroll-edge fade recognize a custom title view's geometry.
+    if #available(iOS 26.0, *) {
+      let scrollEdgeGuide = UILabel()
+      scrollEdgeGuide.isAccessibilityElement = false
+      scrollEdgeGuide.accessibilityElementsHidden = true
+      scrollEdgeGuide.isUserInteractionEnabled = false
+      scrollEdgeGuide.translatesAutoresizingMaskIntoConstraints = false
+      addSubview(scrollEdgeGuide)
+      NSLayoutConstraint.activate([
+        scrollEdgeGuide.leadingAnchor.constraint(equalTo: leadingAnchor),
+        scrollEdgeGuide.trailingAnchor.constraint(equalTo: trailingAnchor),
+        scrollEdgeGuide.topAnchor.constraint(equalTo: topAnchor),
+        scrollEdgeGuide.bottomAnchor.constraint(equalTo: bottomAnchor),
+      ])
+    }
+
+    stack.axis = .horizontal
+    stack.alignment = .center
+    stack.spacing = 6
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(stack)
 
     let mark = UIImageView(image: UIImage(named: "T3Wordmark"))
     mark.tintColor = .label
@@ -575,6 +701,8 @@ private final class BrandTitleView: UIStackView {
         .foregroundColor: UIColor.secondaryLabel,
         .kern: -0.5,
       ])
+    suffix.setContentHuggingPriority(.required, for: .horizontal)
+    suffix.setContentCompressionResistancePriority(.required, for: .horizontal)
 
     let badge = UILabel()
     badge.attributedText = NSAttributedString(
@@ -584,9 +712,13 @@ private final class BrandTitleView: UIStackView {
         .foregroundColor: UIColor.secondaryLabel,
         .kern: 0.9,
       ])
+    badge.setContentHuggingPriority(.required, for: .horizontal)
+    badge.setContentCompressionResistancePriority(.required, for: .horizontal)
     let pill = UIView()
     pill.backgroundColor = .tertiarySystemFill
     pill.layer.cornerCurve = .continuous
+    pill.layer.cornerRadius = 8
+    pill.translatesAutoresizingMaskIntoConstraints = false
     badge.translatesAutoresizingMaskIntoConstraints = false
     pill.addSubview(badge)
     NSLayoutConstraint.activate([
@@ -595,14 +727,29 @@ private final class BrandTitleView: UIStackView {
       badge.topAnchor.constraint(equalTo: pill.topAnchor, constant: 2),
       badge.bottomAnchor.constraint(equalTo: pill.bottomAnchor, constant: -2),
     ])
-    pill.layer.cornerRadius = 8
 
-    addArrangedSubview(mark)
-    addArrangedSubview(suffix)
-    addArrangedSubview(pill)
+    stack.addArrangedSubview(mark)
+    stack.addArrangedSubview(suffix)
+    stack.addArrangedSubview(pill)
+
+    NSLayoutConstraint.activate([
+      stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+      stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+      stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+      stack.topAnchor.constraint(greaterThanOrEqualTo: topAnchor),
+      stack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor),
+      heightAnchor.constraint(greaterThanOrEqualToConstant: 32),
+    ])
+    setContentHuggingPriority(.required, for: .horizontal)
+    setContentCompressionResistancePriority(.required, for: .horizontal)
   }
 
-  required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+  override var intrinsicContentSize: CGSize {
+    let fitted = stack.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+    return CGSize(width: ceil(fitted.width), height: max(32, ceil(fitted.height)))
+  }
+
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
   /// apps/mobile's resolveMobileStageLabel: "Dev" for development builds.
   private static var stageLabel: String {
@@ -612,4 +759,111 @@ private final class BrandTitleView: UIStackView {
     return "Beta"
     #endif
   }
+}
+
+/// apps/mobile's WorkspaceConnectionTitle: offline symbol or activity spinner + bold muted label,
+/// tappable to open environment settings, hosted in `UINavigationItem.titleView`.
+private final class StatusTitleView: UIView {
+  private let stack = UIStackView()
+  private let iconView = UIImageView()
+  private let spinner = UIActivityIndicatorView(style: .medium)
+  private let label = UILabel()
+  private var onPress: (() -> Void)?
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    translatesAutoresizingMaskIntoConstraints = false
+    isAccessibilityElement = true
+    accessibilityHint = "Opens environment settings"
+    accessibilityTraits = .button
+
+    if #available(iOS 26.0, *) {
+      let scrollEdgeGuide = UILabel()
+      scrollEdgeGuide.isAccessibilityElement = false
+      scrollEdgeGuide.accessibilityElementsHidden = true
+      scrollEdgeGuide.isUserInteractionEnabled = false
+      scrollEdgeGuide.translatesAutoresizingMaskIntoConstraints = false
+      addSubview(scrollEdgeGuide)
+      NSLayoutConstraint.activate([
+        scrollEdgeGuide.leadingAnchor.constraint(equalTo: leadingAnchor),
+        scrollEdgeGuide.trailingAnchor.constraint(equalTo: trailingAnchor),
+        scrollEdgeGuide.topAnchor.constraint(equalTo: topAnchor),
+        scrollEdgeGuide.bottomAnchor.constraint(equalTo: bottomAnchor),
+      ])
+    }
+
+    stack.axis = .horizontal
+    stack.alignment = .center
+    stack.spacing = 8
+    stack.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(stack)
+
+    let symbolConfig = UIImage.SymbolConfiguration(pointSize: 15, weight: .regular)
+    iconView.image = UIImage(systemName: "wifi.slash", withConfiguration: symbolConfig)
+    iconView.contentMode = .scaleAspectFit
+    iconView.setContentHuggingPriority(.required, for: .horizontal)
+    iconView.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+    spinner.hidesWhenStopped = true
+    spinner.transform = CGAffineTransform(scaleX: 0.85, y: 0.85)
+    spinner.setContentHuggingPriority(.required, for: .horizontal)
+    spinner.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+    label.font = UIFont.systemFont(ofSize: 16, weight: .bold)
+    label.numberOfLines = 1
+    label.lineBreakMode = .byTruncatingTail
+    label.setContentHuggingPriority(.required, for: .horizontal)
+    label.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+
+    stack.addArrangedSubview(iconView)
+    stack.addArrangedSubview(spinner)
+    stack.addArrangedSubview(label)
+
+    NSLayoutConstraint.activate([
+      stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+      stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+      stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+      stack.topAnchor.constraint(greaterThanOrEqualTo: topAnchor),
+      stack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor),
+      heightAnchor.constraint(greaterThanOrEqualToConstant: 32),
+      widthAnchor.constraint(lessThanOrEqualToConstant: 240),
+    ])
+    setContentHuggingPriority(.required, for: .horizontal)
+    setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+
+    let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap))
+    addGestureRecognizer(tap)
+  }
+
+  func configure(
+    title: String, progress: Bool, labelColor: UIColor, iconColor: UIColor,
+    onPress: @escaping () -> Void
+  ) {
+    self.onPress = onPress
+    accessibilityLabel = title
+    label.text = title
+    label.textColor = labelColor
+    iconView.tintColor = iconColor
+    spinner.color = iconColor
+    iconView.isHidden = progress
+    if progress {
+      spinner.isHidden = false
+      spinner.startAnimating()
+    } else {
+      spinner.stopAnimating()
+      spinner.isHidden = true
+    }
+    invalidateIntrinsicContentSize()
+  }
+
+  @objc private func handleTap() {
+    onPress?()
+  }
+
+  override var intrinsicContentSize: CGSize {
+    let fitted = stack.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+    return CGSize(width: min(240, ceil(fitted.width)), height: max(32, ceil(fitted.height)))
+  }
+
+  required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 }

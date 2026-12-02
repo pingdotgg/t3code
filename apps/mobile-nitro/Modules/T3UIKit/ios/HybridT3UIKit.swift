@@ -669,110 +669,121 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
 }
 
 
-/// apps/mobile's phone tab bar: a glass capsule of icon tabs with a separate glass compose
-/// circle beside it. It stands in for nitro-ui-navigation's UITabBar, which is hidden;
-/// selection goes through the tab bar controller and its delegate, so JS sees it as usual.
+/// apps/mobile's WorkspaceTabBar: a real UITabBar that reports the laid-out bounds of its tab
+/// buttons so the floating compose button aligns to UIKit's actual Liquid Glass row.
 @MainActor
-final class ComposeTab: UIView {
+private final class WorkspaceTabBar: UITabBar {
+  var onContentLayout: ((CGRect) -> Void)?
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    let identified = tabButtons(in: self) { $0.accessibilityIdentifier?.hasPrefix("workspace-tab-") == true }
+    let candidates = identified.isEmpty ? tabButtons(in: self) { _ in true } : identified
+    // Pressing a tab adds a magnified copy of the row for the glass lens, without identifiers.
+    let buttons = candidates.filter {
+      let size = convert($0.bounds, from: $0).size
+      return abs(size.width - $0.bounds.width) < 1 && abs(size.height - $0.bounds.height) < 1
+    }
+    let row = buttons.reduce(CGRect.null) { $0.union(convert($1.bounds, from: $1)) }
+    if !row.isNull { onContentLayout?(row) }
+  }
+
+  override func safeAreaInsetsDidChange() {
+    super.safeAreaInsetsDidChange()
+    invalidateIntrinsicContentSize()
+  }
+
+  private func tabButtons(in view: UIView, matching match: (UIView) -> Bool) -> [UIView] {
+    view.subviews.filter { !$0.isHidden }.flatMap { subview in
+      if subview is UIControl, match(subview) { return [subview] }
+      return tabButtons(in: subview, matching: match)
+    }
+  }
+}
+
+/// apps/mobile's T3SidebarTabBarView / WorkspaceTabDock: a real native UITabBar (genuine iOS 26
+/// Liquid Glass chrome, lensing, and sizing) with a separate .glass() compose circle beside it
+/// on compact phone Chats, and full-sidebar width without compose on iPad Split View.
+@MainActor
+final class ComposeTab: UIView, UITabBarDelegate {
+  static let splitLayoutChanged = Notification.Name("T3SplitDisplayModeChanged")
+
   private static var current: ComposeTab?
-  private static let height: CGFloat = 62
+  private static let hostHeight: CGFloat = 128
 
   private weak var controller: UITabBarController?
   private var leadingConstraint: NSLayoutConstraint?
   private var trailingConstraint: NSLayoutConstraint?
   private var widthConstraint: NSLayoutConstraint?
   private var bottomConstraint: NSLayoutConstraint?
+  private lazy var tabBarTrailing = tabBar.trailingAnchor.constraint(equalTo: trailingAnchor)
   private var appliedSidebarWidth: CGFloat?
+  private var appliedShowsCompose: Bool?
+  private var lastTabRowFrameInBar: CGRect = .null
   private let onPress: any Callback<(), Void>
   private let title: String
   private let systemImage: String
-  private let capsule = UIVisualEffectView()
-  private let selection = UIView()
-  private let stack = UIStackView()
-  private var buttons: [UIButton] = []
+  private var selectedSystemImages: [String]
+  private let tabBar = WorkspaceTabBar()
+  private let composeButton = UIButton(type: .system)
+  private var tabItems: [UITabBarItem] = []
   private var observation: NSKeyValueObservation?
-  /// Tab icons that load asynchronously (bundled images) arrive after the buttons are built.
+  /// Tab icons that load asynchronously (bundled images) arrive after the items are built.
   private var imageObservations: [NSKeyValueObservation] = []
 
-  private init(controller: UITabBarController, title: String, systemImage: String,
-               onPress: any Callback<(), Void>) {
+  private init(
+    controller: UITabBarController, title: String, systemImage: String,
+    selectedSystemImages: [String], onPress: any Callback<(), Void>
+  ) {
     self.controller = controller
     self.onPress = onPress
     self.title = title
     self.systemImage = systemImage
+    self.selectedSystemImages = selectedSystemImages
     super.init(frame: .zero)
     translatesAutoresizingMaskIntoConstraints = false
 
-    if #available(iOS 26.0, *) { capsule.effect = UIGlassEffect() }
-    else { capsule.effect = UIBlurEffect(style: .systemChromeMaterial) }
-    if #available(iOS 26.0, *) { capsule.cornerConfiguration = .capsule() }
-    else { capsule.layer.cornerRadius = Self.height / 2; capsule.clipsToBounds = true }
-    capsule.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(capsule)
-
-    selection.backgroundColor = .tertiarySystemFill
-    selection.layer.cornerCurve = .continuous
-    capsule.contentView.addSubview(selection)
-
-    stack.axis = .horizontal
-    stack.distribution = .fillEqually
-    stack.translatesAutoresizingMaskIntoConstraints = false
-    capsule.contentView.addSubview(stack)
-
-    let compose = UIVisualEffectView()
-    if #available(iOS 26.0, *) {
-      let glass = UIGlassEffect()
-      glass.isInteractive = true
-      compose.effect = glass
-    } else {
-      compose.effect = UIBlurEffect(style: .systemChromeMaterial)
+    tabBar.itemPositioning = .fill
+    // iPad's regular bar uses a compressed inline row even with fill positioning.
+    // This floating sidebar control needs the same full-size items as a phone bar.
+    if #available(iOS 17.0, *) {
+      tabBar.traitOverrides.horizontalSizeClass = .compact
     }
-    if #available(iOS 26.0, *) { compose.cornerConfiguration = .capsule() }
-    else { compose.layer.cornerRadius = Self.height / 2; compose.clipsToBounds = true }
-    compose.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(compose)
-    let composeButton = UIButton(type: .system)
-    composeButton.setImage(
-      UIImage(systemName: systemImage,
-              withConfiguration: UIImage.SymbolConfiguration(pointSize: 21, weight: .medium)),
-      for: .normal)
-    composeButton.tintColor = .label
-    composeButton.accessibilityLabel = title
-    composeButton.translatesAutoresizingMaskIntoConstraints = false
-    composeButton.addAction(UIAction { [weak self] _ in
-      self?.onPress.callAndForget(())
-    }, for: .primaryActionTriggered)
-    compose.contentView.addSubview(composeButton)
-
-    let height = Self.height
+    tabBar.tintColor = Self.primaryTintColor
+    tabBar.delegate = self
+    tabBar.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(tabBar)
     NSLayoutConstraint.activate([
-      heightAnchor.constraint(equalToConstant: height),
-      compose.trailingAnchor.constraint(equalTo: trailingAnchor),
-      compose.topAnchor.constraint(equalTo: topAnchor),
-      compose.widthAnchor.constraint(equalToConstant: height),
-      compose.heightAnchor.constraint(equalToConstant: height),
-      composeButton.leadingAnchor.constraint(equalTo: compose.contentView.leadingAnchor),
-      composeButton.trailingAnchor.constraint(equalTo: compose.contentView.trailingAnchor),
-      composeButton.topAnchor.constraint(equalTo: compose.contentView.topAnchor),
-      composeButton.bottomAnchor.constraint(equalTo: compose.contentView.bottomAnchor),
-      capsule.trailingAnchor.constraint(equalTo: compose.leadingAnchor, constant: -12),
-      capsule.leadingAnchor.constraint(equalTo: leadingAnchor),
-      capsule.topAnchor.constraint(equalTo: topAnchor),
-      capsule.heightAnchor.constraint(equalToConstant: height),
-      stack.leadingAnchor.constraint(equalTo: capsule.contentView.leadingAnchor, constant: 4),
-      stack.trailingAnchor.constraint(equalTo: capsule.contentView.trailingAnchor, constant: -4),
-      stack.topAnchor.constraint(equalTo: capsule.contentView.topAnchor, constant: 4),
-      stack.bottomAnchor.constraint(equalTo: capsule.contentView.bottomAnchor, constant: -4),
+      heightAnchor.constraint(equalToConstant: Self.hostHeight),
+      tabBar.leadingAnchor.constraint(equalTo: leadingAnchor),
+      tabBarTrailing,
+      tabBar.bottomAnchor.constraint(equalTo: bottomAnchor),
     ])
-    rebuildButtons()
+    tabBar.onContentLayout = { [weak self] frame in
+      guard let self else { return }
+      self.lastTabRowFrameInBar = frame
+      self.layoutCompose(alongside: frame)
+      self.syncTabRootInsets()
+    }
+
+    composeButton.accessibilityLabel = title
+    composeButton.addAction(
+      UIAction { [weak self] _ in self?.onPress.callAndForget(()) }, for: .touchUpInside)
+    composeButton.isHidden = true
+    addSubview(composeButton)
+    configureCompose()
+
+    rebuildItems()
     observation = controller.observe(\.selectedViewController) { [weak self] _, _ in
       MainActor.assumeIsolated {
-        self?.updateSelection(animated: true)
+        self?.updateSelection()
         self?.applyPlacement()
         // Lazy tabs mount their navigation stack/split on the next tick after selection.
         DispatchQueue.main.async { self?.applyPlacement() }
       }
     }
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(handleSplitLayoutChanged), name: Self.splitLayoutChanged, object: nil)
     if #available(iOS 17.0, *) {
       registerForTraitChanges([UITraitHorizontalSizeClass.self]) {
         (bar: ComposeTab, _: UITraitCollection) in bar.applyPlacement()
@@ -793,19 +804,59 @@ final class ComposeTab: UIView {
     #endif
   }
 
+  deinit {
+    NotificationCenter.default.removeObserver(self)
+  }
+
+  @objc private func handleSplitLayoutChanged() {
+    applyPlacement()
+  }
+
+  /// T3 Code's primary accent (#1b4ed8 light / #346bf1 dark), matching apps/mobile's tab bar tint.
+  private static let primaryTintColor = UIColor { traits in
+    traits.userInterfaceStyle == .dark
+      ? UIColor(red: 0x34 / 255.0, green: 0x6b / 255.0, blue: 0xf1 / 255.0, alpha: 1)
+      : UIColor(red: 0x1b / 255.0, green: 0x4e / 255.0, blue: 0xd8 / 255.0, alpha: 1)
+  }
+
+  private func configureCompose() {
+    var configuration: UIButton.Configuration
+    if #available(iOS 26.0, *) {
+      configuration = .glass()
+    } else {
+      configuration = .gray()
+    }
+    configuration.cornerStyle = .capsule
+    configuration.baseForegroundColor = .label
+    configuration.image = Self.tabIcon(UIImage(systemName: systemImage))
+    composeButton.configuration = configuration
+  }
+
+  private func layoutCompose(alongside frame: CGRect) {
+    guard !composeButton.isHidden, frame.height > 0 else { return }
+    let row = convert(frame, from: tabBar)
+    let size = row.height + 8
+    composeButton.frame = CGRect(x: row.maxX + 16, y: row.midY - size / 2, width: size, height: size)
+  }
+
+  override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+    guard isUserInteractionEnabled, !isHidden, alpha > 0.01 else { return nil }
+    if !composeButton.isHidden,
+      let target = composeButton.hitTest(convert(point, to: composeButton), with: event)
+    {
+      return target
+    }
+    return tabBar.hitTest(convert(point, to: tabBar), with: event)
+  }
+
   /// The iPhone Duo's system rail holds the tab bar, like apps/mobile's: the floating capsule steps
   /// aside, and compose moves into the bar of a screen that asks for it (UIKit lifts it into the rail).
-  /// Whether this device has a hinge (the iPhone Duo), which always holds its tabs in the rail.
-  /// The vertical bar edge alone can't decide it: hiding the tab bar leaves no bar on that edge,
-  /// so a launch that read "no rail" kept the tabs hidden until the next fold.
   private static var hasHinge = false
 
   private var usesRail: Bool {
     if Self.hasHinge { return true }
     #if canImport(UIKit, _version: 9127.0.85)
     if #available(iOS 27.1, *) {
-      // The tab bar controller's traits settle before this overlay's, which can still be the
-      // window's launch traits when placement first runs.
       switch (controller?.traitCollection ?? traitCollection).verticalBarEdge {
       case .leading, .trailing: return true
       default: return false
@@ -833,7 +884,10 @@ final class ComposeTab: UIView {
 
   override func didMoveToWindow() {
     super.didMoveToWindow()
-    if window != nil { applyPlacement() }
+    if window != nil {
+      updateSelection()
+      applyPlacement()
+    }
   }
 
   override func safeAreaInsetsDidChange() {
@@ -846,17 +900,17 @@ final class ComposeTab: UIView {
     controller.view.window?.safeAreaInsets.bottom ?? controller.view.safeAreaInsets.bottom
   }
 
-  /// Distance from the screen's bottom edge to the floating capsule's bottom edge.
-  private func barBottomOffset(windowBottom: CGFloat) -> CGFloat {
-    windowBottom > 0 ? max(12, windowBottom - 13) : 12
-  }
-
   /// Extra bottom safe area needed above the window's bottom safe area so tab-root scroll views
-  /// clear the floating capsule's top edge without double-counting the home indicator.
+  /// clear the floating UITabBar's top edge cleanly without double-counting the home indicator.
   private func extraTabRootBottomInset(for controller: UITabBarController) -> CGFloat {
     let windowBottom = windowBottomInset(for: controller)
-    let barTop = barBottomOffset(windowBottom: windowBottom) + Self.height
-    return max(0, barTop - windowBottom)
+    if !lastTabRowFrameInBar.isNull, tabBar.window != nil {
+      let rowInController = tabBar.convert(lastTabRowFrameInBar, to: controller.view)
+      let barTopFromBottom = controller.view.bounds.maxY - (rowInController.minY - 8)
+      return max(0, barTopFromBottom - windowBottom + 8)
+    }
+    // Fallback before first UITabBar layout pass: matches apps/mobile's workspaceDockBottomClearance.
+    return 64 + 8
   }
 
   /// Applies the floating bar's clearance ONLY to each tab's root list screen, never to pushed
@@ -906,7 +960,7 @@ final class ComposeTab: UIView {
     return nil
   }
 
-  /// Sidebar width when this floating tab bar should anchor inside a split view's sidebar column
+  /// Sidebar width when this floating tab bar anchors inside a split view's sidebar column
   /// (iPad / regular width), or `nil` on compact phones where it spans the full width.
   private func expandedSidebarWidth(for controller: UITabBarController) -> CGFloat? {
     guard controller.traitCollection.horizontalSizeClass == .regular,
@@ -929,9 +983,16 @@ final class ComposeTab: UIView {
       }
       return max(280, min(maxReasonable, measured))
     }
-    // Keep the floating dock anchored at bottom-left on regular widths even before a lazy tab's
-    // split view finishes its first layout pass or on full-width tabs like Usage.
+    // Keep the floating dock anchored at bottom-left on regular widths even on full-width tabs like Usage.
     return min(maxReasonable, 336)
+  }
+
+  /// Matches apps/mobile's useWorkspaceCompose: compose appears beside the compact phone tab bar
+  /// only when the Chats tab is selected (identified by its filled bubble selected symbol).
+  private func isChatsTabSelected(in controller: UITabBarController) -> Bool {
+    let index = controller.selectedIndex
+    return selectedSystemImages.indices.contains(index)
+      && selectedSystemImages[index] == "text.bubble.fill"
   }
 
   fileprivate func applyPlacement(animated: Bool = false) {
@@ -939,8 +1000,6 @@ final class ComposeTab: UIView {
     let rail = usesRail
     appliedRail = rail
     let hidden = rail || Self.pushed
-    // On iOS 18+, setTabBarHidden removes UIKit's native tab-bar safe-area reservation from child
-    // view controllers; tabBar.isHidden alone leaves that inset active and double-insets screens.
     if #available(iOS 18.0, *) {
       if controller.isTabBarHidden != !rail {
         controller.setTabBarHidden(!rail, animated: false)
@@ -951,34 +1010,51 @@ final class ComposeTab: UIView {
     if controller.additionalSafeAreaInsets.bottom != 0 {
       controller.additionalSafeAreaInsets.bottom = 0
     }
+
+    let sidebarWidth = rail ? nil : expandedSidebarWidth(for: controller)
+    let isCompact = sidebarWidth == nil
+    let showsCompose = isCompact && isChatsTabSelected(in: controller)
+    appliedSidebarWidth = sidebarWidth
+    appliedShowsCompose = showsCompose
+
+    composeButton.isHidden = !showsCompose
+    tabBarTrailing.constant = showsCompose ? -64 : 0
+
     if let leadingConstraint, let trailingConstraint, let widthConstraint {
-      let sidebarWidth = rail ? nil : expandedSidebarWidth(for: controller)
-      appliedSidebarWidth = sidebarWidth
       if let sidebarWidth {
-        let targetWidth = max(248, sidebarWidth - 32)
         if trailingConstraint.isActive { trailingConstraint.isActive = false }
-        if leadingConstraint.constant != 16 { leadingConstraint.constant = 16 }
-        if widthConstraint.constant != targetWidth { widthConstraint.constant = targetWidth }
+        if leadingConstraint.constant != 0 { leadingConstraint.constant = 0 }
+        if widthConstraint.constant != sidebarWidth { widthConstraint.constant = sidebarWidth }
         if !widthConstraint.isActive { widthConstraint.isActive = true }
       } else {
         if widthConstraint.isActive { widthConstraint.isActive = false }
-        if leadingConstraint.constant != 28 { leadingConstraint.constant = 28 }
+        if leadingConstraint.constant != 8 { leadingConstraint.constant = 8 }
+        // Reserve compose's 64 pt slot when hidden so the floating UITabBar holds still across tabs.
+        let trailingOffset: CGFloat = -(12 + (showsCompose ? 0 : 64))
+        if trailingConstraint.constant != trailingOffset { trailingConstraint.constant = trailingOffset }
         if !trailingConstraint.isActive { trailingConstraint.isActive = true }
       }
     }
-    let windowBottom = windowBottomInset(for: controller)
-    let bottomOffset = barBottomOffset(windowBottom: windowBottom)
-    if bottomConstraint?.constant != -bottomOffset {
-      bottomConstraint?.constant = -bottomOffset
+    tabBar.setNeedsLayout()
+    if !lastTabRowFrameInBar.isNull {
+      layoutCompose(alongside: lastTabRowFrameInBar)
     }
+
     syncTabRootInsets()
     isUserInteractionEnabled = !hidden
     let apply = { self.alpha = hidden ? 0 : 1 }
     if animated { UIView.animate(withDuration: 0.2, animations: apply) } else { apply() }
-    let next: RailCompose.Action? = rail ? (title, systemImage, { [onPress] in onPress.callAndForget(()) }) : nil
-    if (RailCompose.action == nil) != (next == nil) {
-      RailCompose.action = next
+
+    let action: RailCompose.Action = (title, systemImage, { [onPress] in onPress.callAndForget(()) })
+    let nextRail: RailCompose.Action? = rail ? action : nil
+    if (RailCompose.action == nil) != (nextRail == nil) {
+      RailCompose.action = nextRail
       NotificationCenter.default.post(name: RailCompose.changed, object: nil)
+    }
+    let nextDetailCompose: RailCompose.Action? = !rail ? action : nil
+    if (SplitDetailCompose.action == nil) != (nextDetailCompose == nil) {
+      SplitDetailCompose.action = nextDetailCompose
+      NotificationCenter.default.post(name: SplitDetailCompose.changed, object: nil)
     }
   }
 
@@ -1001,24 +1077,21 @@ final class ComposeTab: UIView {
       }
       return
     }
-    // apps/mobile pins its tabs open; with the screens' lists registered for header minimization,
-    // iOS would otherwise collapse the Duo's rail into a side handle on scroll.
     if #available(iOS 26.0, *) { controller.tabBarMinimizeBehavior = .never }
-    // The Duo rail's system tab bar reads selectedImage; the capsule swaps it in updateSelection.
     for (index, child) in children.enumerated() {
       let name = index < selectedSystemImages.count ? selectedSystemImages[index] : ""
       child.tabBarItem.selectedImage = name.isEmpty ? nil : UIImage(systemName: name)
     }
-    // A language switch installs again with the translated title, which rebuilds the button;
-    // tab customization calls install again with the new order, so refresh buttons in place.
     if let existing = current, existing.controller === controller, existing.title == title {
-      existing.rebuildButtons()
+      existing.selectedSystemImages = selectedSystemImages
+      existing.rebuildItems()
       existing.applyPlacement()
       return
     }
     current?.removeFromSuperview()
     let bar = ComposeTab(
-      controller: controller, title: title, systemImage: systemImage, onPress: onPress)
+      controller: controller, title: title, systemImage: systemImage,
+      selectedSystemImages: selectedSystemImages, onPress: onPress)
     current = bar
     controller.view.addSubview(bar)
     #if canImport(UIKit, _version: 9127.0.85)
@@ -1028,14 +1101,10 @@ final class ComposeTab: UIView {
       }
     }
     #endif
-    let initialOffset = bar.barBottomOffset(windowBottom: bar.windowBottomInset(for: controller))
-    let leading = bar.leadingAnchor.constraint(
-      equalTo: controller.view.safeAreaLayoutGuide.leadingAnchor, constant: 28)
-    let trailing = bar.trailingAnchor.constraint(
-      equalTo: controller.view.safeAreaLayoutGuide.trailingAnchor, constant: -16)
-    let width = bar.widthAnchor.constraint(equalToConstant: 288)
-    let bottom = bar.bottomAnchor.constraint(
-      equalTo: controller.view.bottomAnchor, constant: -initialOffset)
+    let leading = bar.leadingAnchor.constraint(equalTo: controller.view.leadingAnchor, constant: 8)
+    let trailing = bar.trailingAnchor.constraint(equalTo: controller.view.trailingAnchor, constant: -12)
+    let width = bar.widthAnchor.constraint(equalToConstant: 336)
+    let bottom = bar.bottomAnchor.constraint(equalTo: controller.view.bottomAnchor)
     bar.leadingConstraint = leading
     bar.trailingConstraint = trailing
     bar.widthConstraint = width
@@ -1044,96 +1113,88 @@ final class ComposeTab: UIView {
     bar.applyPlacement()
   }
 
-  private func rebuildButtons() {
-    buttons.forEach { $0.removeFromSuperview() }
-    imageObservations = (controller?.viewControllers ?? []).map { child in
+  private func rebuildItems() {
+    let children = controller?.viewControllers ?? []
+    imageObservations = children.map { child in
       child.tabBarItem.observe(\.image) { [weak self] _, _ in
-        DispatchQueue.main.async { self?.rebuildButtons() }
+        DispatchQueue.main.async { self?.rebuildItems() }
       }
     }
-    buttons = (controller?.viewControllers ?? []).enumerated().map { index, child in
-      let button = UIButton(type: .system)
-      button.setImage(Self.tabIcon(child.tabBarItem.image), for: .normal)
-      button.accessibilityLabel = child.tabBarItem.title
-      button.addAction(UIAction { [weak self] _ in self?.select(index) }, for: .primaryActionTriggered)
-      stack.addArrangedSubview(button)
-      return button
+    tabItems = children.enumerated().map { index, child in
+      let item = UITabBarItem(title: nil, image: Self.tabIcon(child.tabBarItem.image), tag: index)
+      item.accessibilityLabel = child.tabBarItem.title
+      item.accessibilityIdentifier = "workspace-tab-\(index)"
+      if let selectedImage = child.tabBarItem.selectedImage {
+        item.selectedImage = Self.tabIcon(selectedImage)
+      }
+      return item
     }
-    updateSelection(animated: false)
+    tabBar.items = tabItems
+    updateSelection()
   }
 
   private static var renderedTabIcons: [ObjectIdentifier: UIImage] = [:]
 
-  /// SF Symbols at the bar's weight; bundled images (apps/mobile's pull-request glyph) as 24 pt
-  /// templates, the size apps/mobile's tab bar draws them.
+  /// Give symbols and bitmap assets the exact same 28x28 image box (24x24 content), matching
+  /// apps/mobile's T3SidebarTabBarView.tabIcon.
   private static func tabIcon(_ image: UIImage?) -> UIImage? {
-    guard let image else { return nil }
-    if image.isSymbolImage {
-      return image.applyingSymbolConfiguration(
-        UIImage.SymbolConfiguration(pointSize: 19, weight: .medium))
-    }
+    guard let image, image.size.width > 0, image.size.height > 0 else { return nil }
     let key = ObjectIdentifier(image)
     if let cached = renderedTabIcons[key] { return cached }
-    let size = CGSize(width: 24, height: 24)
-    let rendered = UIGraphicsImageRenderer(size: size).image { _ in
-      image.draw(in: CGRect(origin: .zero, size: size))
+    let canvas = CGSize(width: 28, height: 28)
+    let scale = min(24 / image.size.width, 24 / image.size.height)
+    let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+    let rendered = UIGraphicsImageRenderer(size: canvas).image { _ in
+      image.draw(in: CGRect(
+        x: (canvas.width - size.width) / 2,
+        y: (canvas.height - size.height) / 2,
+        width: size.width,
+        height: size.height))
     }.withRenderingMode(.alwaysTemplate)
     renderedTabIcons[key] = rendered
     return rendered
   }
 
-  private func select(_ index: Int) {
-    guard let controller, let children = controller.viewControllers,
-      children.indices.contains(index)
-    else { return }
-    let child = children[index]
-    if controller.delegate?.tabBarController?(controller, shouldSelect: child) == false { return }
-    controller.selectedIndex = index
-    controller.delegate?.tabBarController?(controller, didSelect: child)
-    updateSelection(animated: true)
-  }
-
-  private func updateSelection(animated: Bool) {
+  private func updateSelection() {
     guard let controller, !usesRail else { return }
     let selected = controller.selectedIndex
-    let children = controller.viewControllers ?? []
-    for (index, button) in buttons.enumerated() {
-      if children.indices.contains(index) {
-        let item = children[index].tabBarItem
-        let image = index == selected ? (item?.selectedImage ?? item?.image) : item?.image
-        button.setImage(Self.tabIcon(image), for: .normal)
-      }
-      button.tintColor = index == selected ? .tintColor : .label
-      button.accessibilityTraits = index == selected ? [.button, .selected] : .button
+    guard tabItems.indices.contains(selected) else { return }
+    let item = tabItems[selected]
+    if tabBar.selectedItem !== item {
+      tabBar.selectedItem = item
     }
-    layoutIfNeeded()
-    guard buttons.indices.contains(selected) else { return }
-    let frame = buttons[selected].convert(buttons[selected].bounds, to: capsule.contentView)
-    let apply = {
-      self.selection.frame = frame
-      self.selection.layer.cornerRadius = frame.height / 2
+  }
+
+  func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
+    guard let controller, let children = controller.viewControllers,
+      children.indices.contains(item.tag)
+    else { return }
+    let child = children[item.tag]
+    if controller.delegate?.tabBarController?(controller, shouldSelect: child) == false {
+      updateSelection()
+      return
     }
-    if animated { UIView.animate(withDuration: 0.25, animations: apply) } else { apply() }
+    controller.selectedIndex = item.tag
+    controller.delegate?.tabBarController?(controller, didSelect: child)
+    applyPlacement()
   }
 
   override func layoutSubviews() {
     super.layoutSubviews()
     let rail = usesRail
-    // A launch-time read of the rail, split sidebar width, or window safe area can be stale; layout catches all three.
-    let expectedOffset = controller.map { -barBottomOffset(windowBottom: windowBottomInset(for: $0)) }
     let expectedSidebar = rail ? nil : controller.flatMap { expandedSidebarWidth(for: $0) }
+    let expectedCompose = !rail && expectedSidebar == nil && (controller.map { isChatsTabSelected(in: $0) } ?? false)
     if appliedRail != rail
       || appliedSidebarWidth != expectedSidebar
-      || (!rail && expectedOffset != nil && bottomConstraint?.constant != expectedOffset)
+      || appliedShowsCompose != expectedCompose
     {
       applyPlacement()
     } else if !rail {
       syncTabRootInsets()
     }
-    // On iPhone Duo, the system rail owns the tabs while this floating capsule stays hidden.
     guard !rail else { return }
-    if buttons.count != (controller?.viewControllers?.count ?? 0) { rebuildButtons() }
-    updateSelection(animated: false)
+    if tabItems.count != (controller?.viewControllers?.count ?? 0) { rebuildItems() }
+    updateSelection()
   }
 
   private static func findTabBarController() -> UITabBarController? {
@@ -1160,4 +1221,11 @@ enum RailCompose {
   typealias Action = (title: String, systemImage: String, run: () -> Void)
   static let changed = Notification.Name("T3RailComposeChanged")
   static var action: Action?
+}
+
+/// Compose for the detail column's leading navigation bar on iPad Split View (matching apps/mobile's ThreadHeader).
+@MainActor
+enum SplitDetailCompose {
+  static let changed = Notification.Name("T3SplitDetailComposeChanged")
+  static var action: RailCompose.Action?
 }

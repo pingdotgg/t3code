@@ -132,6 +132,7 @@ export function AddEnvironmentScreen() {
   return (
     <View layout={{ flex: 1 }}>
       <NavigationBar
+        itemStyle="standard"
         actions={{
           items: [
             {

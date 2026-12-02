@@ -226,6 +226,7 @@ export function LicensesScreen() {
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
+        itemStyle="standard"
         title={{ text: m(msg("Open source licenses")) }}
         search={{
           placeholder: m(msg("Search packages")),
@@ -378,6 +379,7 @@ export function LegalScreen() {
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
+        itemStyle="standard"
         actions={{
           items: [
             {

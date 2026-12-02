@@ -1159,6 +1159,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         <KeyboardInset anchorsToEnd layout={{ flex: 1 }} style={{ background: theme.screen }}>
           <NavigationBar
             minimization="automatic"
+            railCompose={inspectorPreview === undefined}
             title={{
               text: shell?.title ?? params.title,
               // A running git action shows here, like apps/mobile's progress toast.
@@ -1171,10 +1172,24 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             {...(inspectorPreview !== undefined
               ? {}
               : {
-                  menu: {
-                    title: gitMenu.title,
-                    items: [...gitMenu.items, ...terminalMenuItems, ...threadMenuItems],
-                  },
+                  menus: [
+                    {
+                      id: "git",
+                      title: gitMenu.title,
+                      icon: "point.topleft.down.curvedto.point.bottomright.up",
+                      items: [...gitMenu.items, ...threadMenuItems],
+                    },
+                    ...(terminalMenuItems.length === 0
+                      ? []
+                      : [
+                          {
+                            id: "terminal",
+                            title: m(msg("Terminal")),
+                            icon: "terminal",
+                            items: terminalMenuItems,
+                          },
+                        ]),
+                  ],
                 })}
             {...(headerActions.length === 0
               ? {}

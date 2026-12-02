@@ -268,6 +268,7 @@ export function ArchiveScreen() {
   return (
     <View layout={{ flex: 1 }}>
       <NavigationBar
+        itemStyle="standard"
         search={{ placeholder: m(msg("Search archived threads")), onChange: setQuery }}
         filters={menu}
       />

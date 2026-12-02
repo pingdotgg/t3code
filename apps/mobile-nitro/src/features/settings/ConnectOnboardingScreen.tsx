@@ -45,6 +45,7 @@ export function ConnectOnboardingScreen() {
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
+        itemStyle="standard"
         {...(account === null
           ? {}
           : {

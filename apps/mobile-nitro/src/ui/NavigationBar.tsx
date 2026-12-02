@@ -6,6 +6,7 @@ import {
 } from "app-t3uikit";
 import { msg } from "gt-i18n";
 import { useEffect, useRef } from "react";
+import { Platform } from "nitro-ui-core";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
 
 import { useMessages } from "../i18n/messages.ts";
@@ -91,7 +92,7 @@ const NativeNavigationBar = registerView("NavigationBarItems", () => new Navigat
 
 export type { NavigationAction, NavigationFilter };
 
-/** One row of the bar's "more" menu; `onPress` runs when it is chosen. */
+/** One row of the bar's menu; `onPress` runs when it is chosen. */
 export type MenuItem = {
   readonly id: string;
   readonly title: string;
@@ -101,6 +102,14 @@ export type MenuItem = {
   readonly disabled?: boolean;
   readonly selected?: boolean;
   readonly onPress: () => void;
+};
+
+/** A named icon button in the header that opens a native menu (matching apps/mobile's AppBarMenu). */
+export type HeaderMenu = {
+  readonly id: string;
+  readonly title: string;
+  readonly icon: string;
+  readonly items: ReadonlyArray<MenuItem>;
 };
 
 /**
@@ -147,7 +156,12 @@ export function NavigationBar(props: {
   };
   /** An ellipsis button after `actions` with a native menu, like apps/mobile's AppBar menus. */
   readonly menu?: { readonly title: string; readonly items: ReadonlyArray<MenuItem> };
-  /** Takes the tab bar's compose button while the iPhone Duo's rail holds the tabs. */
+  /**
+   * Dedicated icon menu buttons placed right of `actions` (e.g. Thread's Git and Terminal menus),
+   * sharing one iOS 26 Liquid Glass pill like apps/mobile's AppBar.
+   */
+  readonly menus?: ReadonlyArray<HeaderMenu>;
+  /** Takes the tab bar's compose button while the iPhone Duo's rail holds the tabs, or iPad detail bar. */
   readonly railCompose?: boolean;
   /** UIKit's material bar background in every scroll state, for flipped lists. */
   readonly materialBackground?: boolean;
@@ -156,10 +170,12 @@ export function NavigationBar(props: {
    * thread minimizes; on lists the shrinking safe area fought the bar and stuttered every frame.
    */
   readonly minimization?: "automatic" | "scrollUp" | "never";
+  /** iOS 26 navigation item style: "editor" (leading title, default) or "standard" (centered, Settings/Usage). */
+  readonly itemStyle?: "editor" | "standard";
   /** Omit the automatic Close button when rendered inside the native Inspector column. */
   readonly hideInspectorClose?: boolean;
 }) {
-  const { search, filters, actions, title, menu } = props;
+  const { search, filters, actions, title, menu, menus } = props;
   const inspectorPane = useInspectorPane();
   const m = useMessages();
   const theme = useTheme();
@@ -175,22 +191,55 @@ export function NavigationBar(props: {
   if (inspectorPane !== null && !inspectorPane.active) {
     return null;
   }
+  const visibleMenus = (menus ?? []).filter((entry) => entry.items.length > 0);
+  const encodeInlineMenus = Platform.OS === "ios" && visibleMenus.length > 0;
+  const inlineMenuActions: NavigationAction[] = encodeInlineMenus
+    ? visibleMenus.map((entry) => ({
+        id: `__menu__:${entry.id}`,
+        title: entry.title,
+        systemImage: entry.icon,
+      }))
+    : [];
   const hasInspectorClose =
     inspectorPane !== null &&
     !props.hideInspectorClose &&
     actions?.items.some((item) => item.id === "inspector-close") !== true;
   const effectiveActions: NavigationAction[] = [
     ...(actions === undefined ? [] : actions.items),
+    ...inlineMenuActions,
     ...(hasInspectorClose
       ? [{ id: "inspector-close", title: m(msg("Close")), systemImage: "xmark" }]
       : []),
   ];
+  const allMenuLookup: ReadonlyArray<MenuItem> = [
+    ...(menu === undefined ? [] : menu.items),
+    ...visibleMenus.flatMap((entry) => entry.items),
+  ];
+  const toNativeMenuItem = (item: MenuItem, id = item.id): NavigationMenuItem => ({
+    id,
+    title: item.title,
+    systemImage: item.icon,
+    ...(item.subtitle === undefined ? {} : { subtitle: item.subtitle }),
+    destructive: item.destructive === true,
+    disabled: item.disabled === true,
+    on: item.selected === true,
+  });
+  const effectiveMenuItems: NavigationMenuItem[] = [
+    ...(menu === undefined ? [] : menu.items.map((item) => toNativeMenuItem(item))),
+    ...(encodeInlineMenus
+      ? visibleMenus.flatMap((entry) =>
+          entry.items.map((item) => toNativeMenuItem(item, `__menu__:${entry.id}:${item.id}`)),
+        )
+      : visibleMenus.flatMap((entry) => entry.items.map((item) => toNativeMenuItem(item)))),
+  ];
+  const effectiveMenuTitle =
+    menu?.title ?? (encodeInlineMenus ? undefined : visibleMenus[0]?.title);
   const onAction = (id: string) => {
     if (id === "inspector-close" && inspectorPane !== null) {
       inspectorPane.close();
       return;
     }
-    const item = menu?.items.find((entry) => entry.id === id);
+    const item = allMenuLookup.find((entry) => entry.id === id);
     if (item !== undefined) item.onPress();
     else actions?.onSelect(id);
   };
@@ -202,33 +251,26 @@ export function NavigationBar(props: {
           if (search.debounceMs === undefined) return search.onChange(text);
           timer.current = setTimeout(() => search.onChange(text), search.debounceMs);
         };
+  const baseMinimization = props.minimization ?? "never";
+  const nativeMinimization =
+    Platform.OS === "ios" && props.itemStyle === "standard"
+      ? `${baseMinimization}:standard`
+      : baseMinimization;
   return (
     <NativeNavigationBar
       layout={{ position: "absolute", width: 0, height: 0 }}
       {...(search === undefined ? {} : { searchPlaceholder: search.placeholder })}
       filters={filters === undefined ? [] : [...filters.items]}
       actions={effectiveActions}
-      menuItems={
-        menu === undefined
-          ? []
-          : menu.items.map((item) => ({
-              id: item.id,
-              title: item.title,
-              systemImage: item.icon,
-              ...(item.subtitle === undefined ? {} : { subtitle: item.subtitle }),
-              destructive: item.destructive === true,
-              disabled: item.disabled === true,
-              on: item.selected === true,
-            }))
-      }
-      {...(menu === undefined ? {} : { menuTitle: menu.title })}
+      menuItems={effectiveMenuItems}
+      {...(effectiveMenuTitle === undefined ? {} : { menuTitle: effectiveMenuTitle })}
       {...(title === undefined ? {} : { leadingTitle: title.text })}
       {...(title?.subtitle === undefined ? {} : { leadingSubtitle: title.subtitle })}
       leadingTitleBrand={title?.brand ?? false}
       titleMenu={title?.menu === undefined ? [] : [...title.menu.items]}
       railCompose={props.railCompose ?? false}
       materialBackground={props.materialBackground ?? false}
-      minimization={props.minimization ?? "never"}
+      minimization={nativeMinimization}
       statusTitle={
         title?.status === undefined || title.status.label === "" ? undefined : title.status.label
       }
@@ -240,7 +282,7 @@ export function NavigationBar(props: {
         view.setOnSearchTextChanged(onSearch);
         view.setOnFilterSelected(filters?.onSelect);
         view.setOnActionSelected(
-          effectiveActions.length === 0 && menu === undefined ? undefined : onAction,
+          effectiveActions.length === 0 && effectiveMenuItems.length === 0 ? undefined : onAction,
         );
         view.setOnTitleMenuSelected(title?.menu?.onSelect);
         view.setOnStatusTitlePressed(title?.status?.onPress);
