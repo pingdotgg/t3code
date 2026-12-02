@@ -266,12 +266,15 @@ describe("review comment context parsing", () => {
     expect(restoreDiffReviewCommentRange(duplicated, line)).toEqual(at(4));
     const edited = parse(
       "edited",
-      "@@ -1,3 +1,3 @@",
+      "@@ -1,3 +1,5 @@",
       " First line",
       "-Old text",
       "+Other",
       " Last line",
+      "+Unrelated",
+      "+Revised text",
     );
+    // The quoted line is gone; a copy elsewhere with none of its neighbours is not it.
     expect(restoreDiffReviewCommentRange(edited, line)).toBeNull();
     // Both copies lost their neighbours: the one at the stored line stays.
     const tied = parse("tied", "@@ -1,2 +1,4 @@", " Top", "+Revised text", "+Revised text", " End");

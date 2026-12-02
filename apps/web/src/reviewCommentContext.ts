@@ -302,7 +302,7 @@ function findDiffReviewOccurrences(
 /**
  * The occurrence of `needle` whose neighbours best match the ones recorded with the comment, or
  * -1 when copies tie. The copy at `preferredIndex` wins with every recorded neighbour intact, or
- * when it ties.
+ * when it ties. Any other copy needs a matching neighbour when some were recorded.
  */
 function locateDiffReviewRows(
   formatted: ReadonlyArray<string>,
@@ -310,7 +310,6 @@ function locateDiffReviewRows(
   before: ReadonlyArray<string>,
   after: ReadonlyArray<string>,
   preferredIndex: number,
-  minimumScore = 0,
 ): number {
   let best = -1;
   let bestScore = -1;
@@ -329,9 +328,7 @@ function locateDiffReviewRows(
       afterScore += 1;
     }
     const score = beforeScore + afterScore;
-    if (index === preferredIndex && score === before.length + after.length) {
-      return score >= minimumScore ? index : -1;
-    }
+    if (index === preferredIndex && score === before.length + after.length) return index;
     if (score > bestScore) {
       best = index;
       bestScore = score;
@@ -341,7 +338,31 @@ function locateDiffReviewRows(
       if (!tied) best = index;
     }
   }
-  return tied || bestScore < minimumScore ? -1 : best;
+  if (tied) return -1;
+  const unsupported = bestScore === 0 && before.length + after.length > 0;
+  return unsupported && best !== preferredIndex ? -1 : best;
+}
+
+/** Whether rows `startIndex..endIndex` are `excerpt` with one run of rows inserted inside it. */
+function isDiffReviewExcerptSplit(
+  formatted: ReadonlyArray<string>,
+  excerpt: ReadonlyArray<string>,
+  startIndex: number,
+  endIndex: number,
+): boolean {
+  if (startIndex < 0 || endIndex - startIndex + 1 <= excerpt.length) return false;
+  let prefix = 0;
+  while (prefix < excerpt.length && formatted[startIndex + prefix] === excerpt[prefix]) {
+    prefix += 1;
+  }
+  let suffix = 0;
+  while (
+    suffix < excerpt.length &&
+    formatted[endIndex - suffix] === excerpt[excerpt.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  return prefix + suffix >= excerpt.length;
 }
 
 /**
@@ -382,24 +403,15 @@ function locateDiffReviewCommentRange(
   const { rows, formatted } = getDiffReviewRows(fileDiff);
   let startIndex = locateDiffReviewRows(formatted, excerpt, before, after, preferredStart);
   let endIndex = startIndex < 0 ? -1 : startIndex + excerpt.length - 1;
-  if (startIndex < 0 && excerpt.length > 1) {
-    // Lines inserted inside the range: each end can still be found by its own neighbours.
-    startIndex = locateDiffReviewRows(
-      formatted,
-      excerpt.slice(0, 1),
-      before,
-      excerpt.slice(1, 1 + DIFF_REVIEW_SURROUNDING_LINES),
-      preferredStart,
-      1,
-    );
-    endIndex = locateDiffReviewRows(
-      formatted,
-      excerpt.slice(-1),
-      excerpt.slice(-1 - DIFF_REVIEW_SURROUNDING_LINES, -1),
-      after,
-      preferredEnd,
-      1,
-    );
+  if (
+    startIndex < 0 &&
+    excerpt.length > 1 &&
+    findDiffReviewOccurrences(formatted, excerpt).length === 0
+  ) {
+    // Lines inserted inside the range: each end is found by its outer neighbours.
+    startIndex = locateDiffReviewRows(formatted, excerpt.slice(0, 1), before, [], preferredStart);
+    endIndex = locateDiffReviewRows(formatted, excerpt.slice(-1), [], after, preferredEnd);
+    if (!isDiffReviewExcerptSplit(formatted, excerpt, startIndex, endIndex)) startIndex = -1;
   }
   if (startIndex < 0 || endIndex < startIndex) return null;
   if (range && startIndex === preferredStart && endIndex === preferredEnd) return range;
