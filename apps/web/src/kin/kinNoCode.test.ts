@@ -153,27 +153,27 @@ describe("the Kin web app's settings", () => {
     `);
     expect(shown.filter((item) => item.id.startsWith("keybinding-")).map((item) => item.id))
       .toMatchInlineSnapshot(`
-      [
-        "keybinding-appearance.cycle",
-        "keybinding-commandPalette.toggle",
-        "keybinding-workspace.focusNext",
-        "keybinding-workspace.focusPrevious",
-        "keybinding-kin.switchList",
-        "keybinding-navigation.back",
-        "keybinding-navigation.forward",
-        "keybinding-sidebar.toggle",
-        "keybinding-themeEditor.toggle",
-        "keybinding-theme.select",
-        "keybinding-usage.cost",
-        "keybinding-usage.limits",
-        "keybinding-usage.open",
-        "keybinding-usage.period.month",
-        "keybinding-usage.period.week",
-        "keybinding-usage.period.quarter",
-        "keybinding-usage.period.day",
-        "keybinding-usage.tokens",
-      ]
-    `);
+        [
+          "keybinding-appearance.cycle",
+          "keybinding-commandPalette.toggle",
+          "keybinding-workspace.focusNext",
+          "keybinding-workspace.focusPrevious",
+          "keybinding-kin.switchList",
+          "keybinding-navigation.back",
+          "keybinding-navigation.forward",
+          "keybinding-sidebar.toggle",
+          "keybinding-themeEditor.toggle",
+          "keybinding-theme.select",
+          "keybinding-usage.cost",
+          "keybinding-usage.limits",
+          "keybinding-usage.period.month",
+          "keybinding-usage.period.week",
+          "keybinding-usage.period.quarter",
+          "keybinding-usage.period.day",
+          "keybinding-usage.open",
+          "keybinding-usage.tokens",
+        ]
+      `);
     for (const id of KIN_CODING_SETTING_ROWS) expect(kinSettingHidden(id, true)).toBe(true);
     expect(kinKeyShown("composer.previousWorktree", true)).toBe(false);
     expect(kinKeyShown("commandPalette.toggle", true)).toBe(true);
