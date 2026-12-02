@@ -647,6 +647,28 @@ describe("DesktopShellEnvironment", () => {
     }),
   );
 
+  it.effect("prefers the login shell's SSH agent over macOS's launchd default socket", () =>
+    Effect.gen(function* () {
+      const env: NodeJS.ProcessEnv = {
+        SHELL: "/bin/zsh",
+        PATH: "/usr/bin",
+        SSH_AUTH_SOCK: "/private/tmp/com.apple.launchd.AbCdEf1234/Listeners",
+      };
+
+      yield* runShellEnvironment({
+        env,
+        platform: "darwin",
+        handler: () =>
+          envOutput({
+            PATH: "/opt/homebrew/bin:/usr/bin",
+            SSH_AUTH_SOCK: "/Users/test/.bitwarden-ssh-agent.sock",
+          }),
+      });
+
+      assert.equal(env.SSH_AUTH_SOCK, "/Users/test/.bitwarden-ssh-agent.sock");
+    }),
+  );
+
   it.effect("keeps login-shell PATH entries that contain the capture end marker", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { SHELL: "/bin/zsh", PATH: "/usr/bin" };
