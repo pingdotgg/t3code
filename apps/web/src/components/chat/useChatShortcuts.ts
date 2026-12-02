@@ -137,18 +137,12 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       context: shortcutContext,
     });
     if (!command || (inSideChatPane && !SIDE_CHAT_PANE_COMMANDS.has(command))) return;
-    if (
-      command === "thread.stop" &&
-      event.key === "Escape" &&
-      document.querySelector("[data-expanded-image-preview][data-open]") !== null
-    ) {
-      return;
-    }
     if (isRightPanelShortcutBlockedByContextMenu(command)) return;
     const isBlockedByOpenLayer =
       command === "rightPanel.close" ||
       command === "rightPanel.toggle" ||
-      command === "terminal.toggle";
+      command === "terminal.toggle" ||
+      (command === "thread.stop" && event.key === "Escape");
     if (isBlockedByOpenLayer && document.querySelector(OPEN_LAYER) !== null) return;
     const run =
       input.commands[command] ??

@@ -242,7 +242,6 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
     >
       <DialogPopup
         {...composerFloatingLayerProps}
-        data-expanded-image-preview=""
         variant="media"
         mediaControlsPlacement="inside"
         showCloseButton={false}
