@@ -294,17 +294,17 @@ const make = Effect.gen(function* () {
     );
     if (Option.isNone(first)) return;
     const snapshot = first.value;
-    const pages: Array<{ cursor: string; page: OrchestrationV2ThreadHistoryPage }> = [];
+    // Saved as each part arrives, so a copy the deadline cuts short keeps what was read.
+    yield* copies.save(input, { label: link.value.label, snapshot });
     let cursor = snapshot.hasMoreHistory === true ? (snapshot.historyCursor ?? null) : null;
-    while (cursor !== null && pages.length < CAPTURE_MAX_PAGES) {
+    for (let pages = 0; cursor !== null && pages < CAPTURE_MAX_PAGES; pages++) {
       // A copy cut short by a page that failed still opens; only its oldest turns are missing.
       const page = yield* livePage({ ...input, cursor }).pipe(Effect.option);
       if (Option.isNone(page)) break;
-      pages.push({ cursor, page: page.value });
+      yield* copies.savePage(input, cursor, page.value);
       const next = page.value.hasMoreHistory ? page.value.nextCursor : null;
       cursor = next === cursor ? null : next;
     }
-    yield* copies.save(input, { label: link.value.label, snapshot, pages });
   });
 
   const enabledOr =

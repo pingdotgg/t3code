@@ -45,20 +45,10 @@ export const make = Effect.gen(function* () {
 
   const save = Effect.fn("PeerThreadCopies.save")(function* (
     input: PeerLinkThreadInput,
-    copy: {
-      readonly label: string;
-      readonly snapshot: SavedSnapshot;
-      readonly pages: ReadonlyArray<{
-        readonly cursor: string;
-        readonly page: OrchestrationV2ThreadHistoryPage;
-      }>;
-    },
+    copy: { readonly label: string; readonly snapshot: SavedSnapshot },
   ) {
     const now = yield* DateTime.now;
     const snapshot = yield* encodeSnapshot(copy.snapshot);
-    const pages = yield* Effect.forEach(copy.pages, ({ cursor, page }) =>
-      encodePage(page).pipe(Effect.map((json) => ({ cursor, json }))),
-    );
     yield* sql.withTransaction(
       Effect.gen(function* () {
         yield* sql`
@@ -76,16 +66,6 @@ export const make = Effect.gen(function* () {
             saved_at = excluded.saved_at,
             snapshot_json = excluded.snapshot_json
         `;
-        yield* Effect.forEach(
-          pages,
-          ({ cursor, json }) => sql`
-            INSERT INTO peer_thread_copy_pages (environment_id, thread_id, cursor, page_json)
-            VALUES (${input.environmentId}, ${input.threadId}, ${cursor}, ${json})
-            ON CONFLICT (environment_id, thread_id, cursor) DO UPDATE SET
-              page_json = excluded.page_json
-          `,
-          { discard: true },
-        );
         const expired = DateTime.formatIso(DateTime.subtractDuration(now, KEPT_FOR));
         yield* sql`
           DELETE FROM peer_thread_copy_pages
@@ -96,6 +76,20 @@ export const make = Effect.gen(function* () {
         yield* sql`DELETE FROM peer_thread_copies WHERE saved_at < ${expired}`;
       }),
     );
+  });
+
+  const savePage = Effect.fn("PeerThreadCopies.savePage")(function* (
+    input: PeerLinkThreadInput,
+    cursor: string,
+    page: OrchestrationV2ThreadHistoryPage,
+  ) {
+    const json = yield* encodePage(page);
+    yield* sql`
+      INSERT INTO peer_thread_copy_pages (environment_id, thread_id, cursor, page_json)
+      VALUES (${input.environmentId}, ${input.threadId}, ${cursor}, ${json})
+      ON CONFLICT (environment_id, thread_id, cursor) DO UPDATE SET
+        page_json = excluded.page_json
+    `;
   });
 
   const snapshot = Effect.fn("PeerThreadCopies.snapshot")(function* (input: PeerLinkThreadInput) {
@@ -157,7 +151,9 @@ export const make = Effect.gen(function* () {
   );
 
   return {
+    /** Replaces the thread's copy with this snapshot; its pages are saved after, one by one. */
     save: (...args: Parameters<typeof save>) => quiet(save(...args), undefined),
+    savePage: (...args: Parameters<typeof savePage>) => quiet(savePage(...args), undefined),
     snapshot: (input: PeerLinkThreadInput) => quiet(snapshot(input), Option.none<SavedSnapshot>()),
     page: (input: PeerLinkThreadInput, cursor: string) =>
       quiet(page(input, cursor), Option.none<OrchestrationV2ThreadHistoryPage>()),

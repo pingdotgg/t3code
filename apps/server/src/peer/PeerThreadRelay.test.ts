@@ -457,3 +457,81 @@ it.effect(
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
+
+it.effect("keeps the snapshot and the pages read so far when paging outlasts the capture", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const asked = yield* Queue.unbounded<number>();
+      const frame = encodeStreamItem({
+        kind: "snapshot",
+        snapshotSequence: 7,
+        projection: boxProjection,
+        historyCursor: "cursor-1",
+        hasMoreHistory: true,
+      });
+      const b = yield* servePeer(
+        box,
+        Layer.empty,
+        Layer.mergeAll(
+          HttpRouter.add(
+            "GET",
+            PEER_LINK_THREAD_STREAM_ROUTE,
+            Effect.succeed(
+              HttpServerResponse.stream(
+                Stream.make(`data: ${frame}\n\n`).pipe(
+                  Stream.concat(Stream.never),
+                  Stream.encodeText,
+                ),
+                { contentType: "text/event-stream" },
+              ),
+            ),
+          ),
+          // A long thread on a healthy box: every page answers in two seconds, without end.
+          HttpRouter.add(
+            "GET",
+            PEER_LINK_THREAD_HISTORY_ROUTE,
+            Effect.gen(function* () {
+              const request = yield* HttpServerRequest.HttpServerRequest;
+              const page = Number(
+                new URL(request.url, "http://box").searchParams.get("cursor")?.slice(7),
+              );
+              yield* Queue.offer(asked, page);
+              yield* Effect.sleep("2 seconds");
+              return HttpServerResponse.jsonUnsafe(
+                encodeHistoryPage({
+                  snapshotSequence: 7,
+                  items: [],
+                  hasMoreHistory: true,
+                  nextCursor: `cursor-${page + 1}`,
+                }),
+              );
+            }),
+          ),
+        ),
+      );
+      const a = yield* makeLaptop;
+      yield* linkTo(a.links, b);
+
+      const capture = yield* a.relay.capture(input).pipe(Effect.forkScoped);
+      // Fifteen pages take the whole thirty seconds a capture may hold up its run.
+      for (let page = 1; page <= 15; page++) {
+        expect(yield* Queue.take(asked)).toBe(page);
+        yield* TestClock.adjust(Duration.seconds(2));
+      }
+      yield* Fiber.join(capture);
+
+      // The box is deleted and unlinked: what was read before the deadline still opens.
+      yield* a.links.unlink(box.environmentId);
+      expect(Option.getOrThrow(yield* a.relay.saved(input))).toMatchObject({
+        snapshotSequence: 7,
+        historyCursor: "cursor-1",
+      });
+      expect(yield* a.relay.historyPage({ ...input, cursor: "cursor-1" })).toMatchObject({
+        nextCursor: "cursor-2",
+      });
+      expect(yield* a.relay.historyPage({ ...input, cursor: "cursor-14" })).toMatchObject({
+        nextCursor: "cursor-15",
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
