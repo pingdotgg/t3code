@@ -13826,15 +13826,24 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
             providerSessions.find(({ id }) => id === providerSessionId),
           ),
         );
-      const assertBlocked = Effect.fn(function* (threadId: ThreadId) {
+      const assertBlocked = Effect.fn(function* (threadId: ThreadId, reason = /Finish or stop/) {
         const result = yield* workspace.moveWorkspace({ threadId, target }).pipe(Effect.result);
         assert.equal((yield* root).workspaceRoot, missing);
-        assert.equal((yield* session)?.status, "ready");
         const error = Option.getOrThrow(Result.getFailure(result));
-        assert.match(error.message, /Finish or stop/);
+        assert.match(error.message, reason);
       });
       yield* assertBlocked(failed);
       yield* assertBlocked(idle);
+      assert.equal((yield* session)?.status, "ready");
+
+      if (status === "interrupted") {
+        yield* orchestrator.dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make(`${prefix}-archive`),
+          threadId: idle,
+        });
+        yield* assertBlocked(failed, /saving a checkpoint/);
+      }
       assert.deepEqual(
         yield* outbox.cancelUnsettled({
           threadId: idle,

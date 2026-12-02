@@ -262,10 +262,10 @@ const make = Effect.gen(function* () {
             reason: "This thread does not use the project directory.",
           });
         }
-        // Every thread in the project folder detaches its sessions after the repair, so none may be busy.
+        // A capture can still read the project's tracked folders after its thread is archived.
         const rooted = yield* threads.getShellSnapshot({ projectId }).pipe(
-          Effect.map((snapshot) =>
-            snapshot.threads.filter(
+          Effect.map(({ threads, archivedThreads }) =>
+            [...threads, ...archivedThreads].filter(
               (candidate) =>
                 candidate.worktreePath === null &&
                 candidate.lineage.relationshipToParent !== "subagent",
@@ -275,15 +275,21 @@ const make = Effect.gen(function* () {
         );
         for (const candidate of rooted) {
           if (candidate.id === threadId) continue;
-          const candidateBusy = yield* threads
-            .getThreadRecords(candidate.id, ["runs", "runtimeRequests"], { turnItemTypes: [] })
-            .pipe(
-              Effect.flatMap(orchestrator.hasWorkspaceMoveBlocker),
-              Effect.mapError(fail(`Could not read "${candidate.title}".`)),
-            );
+          const candidateBusy = yield* (
+            candidate.archivedAt === null
+              ? threads
+                  .getThreadRecords(candidate.id, ["runs", "runtimeRequests"], {
+                    turnItemTypes: [],
+                  })
+                  .pipe(Effect.flatMap(orchestrator.hasWorkspaceMoveBlocker))
+              : orchestrator.hasUnsettledCheckpointCapture(candidate.id)
+          ).pipe(Effect.mapError(fail(`Could not read "${candidate.title}".`)));
           if (candidateBusy) {
             return yield* new ThreadWorkspaceError({
-              reason: `"${candidate.title}" is still working in this project. Finish or stop it first.`,
+              reason:
+                candidate.archivedAt === null
+                  ? `"${candidate.title}" is still working in this project. Finish or stop it first.`
+                  : `"${candidate.title}" is still saving a checkpoint. Try again after it finishes.`,
             });
           }
         }
@@ -296,6 +302,7 @@ const make = Effect.gen(function* () {
           })
           .pipe(Effect.mapError(workspaceFailure("Could not change the project folder.")));
         for (const candidate of rooted) {
+          if (candidate.archivedAt !== null) continue;
           yield* threads
             .dispatch({
               type: "thread.workspace.move",
