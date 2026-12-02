@@ -3996,17 +3996,21 @@ export const make = Effect.gen(function* () {
     (input) =>
       Effect.gen(function* () {
         const ref = yield* canonicalRef(input);
+        // A failed write may still have changed part of the change request on the host.
         yield* readCache.invalidate(refScope(ref)).pipe(
           Effect.andThen(method(input)),
-          Effect.ensuring(readCache.invalidate(refScope(ref))),
-          Effect.tap(() =>
-            Effect.sync(() => {
-              bumpRefEpoch(ref);
-              listingsEpoch = ++epochCounter;
-            }),
+          Effect.ensuring(
+            readCache.invalidate(refScope(ref)).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  bumpRefEpoch(ref);
+                  return (listingsEpoch = ++epochCounter);
+                }),
+              ),
+              Effect.flatMap((epoch) => SubscriptionRef.set(pullRequestRefreshes, epoch)),
+            ),
           ),
         );
-        yield* SubscriptionRef.set(pullRequestRefreshes, listingsEpoch);
       });
   const selectChecks = Effect.fn("PullRequestService.selectChecks")(function* (
     project: SupportedProject,
