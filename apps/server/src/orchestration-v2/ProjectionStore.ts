@@ -3913,8 +3913,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sql.literal(ids === undefined ? column : `+${column}`);
 
     /**
-     * The ids of the runs whose records a dispatch or queue-start command reads. Bounded by
-     * indexed seeks even on threads that never emit compaction items (e.g. Antigravity).
+     * The runs whose records a dispatch or queued start reads. Index seeks only, so it stays
+     * bounded on long threads whether or not they were ever compacted.
      */
     const recentCommandRunIds = Effect.fn("ProjectionStore.recentCommandRunIds")(function* (
       threadId: ThreadId,
@@ -3967,9 +3967,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     });
 
     /**
-     * What a command reads of a compacted thread's prompts and errors: the failed errors of every
-     * run, and the prompts of the recent runs, of fresh-context runs, and of the newest runs back
-     * to the one `modelSwitchSince` measures from. That one can be older than the compaction.
+     * What a command reads of prompts and errors: the failed errors of every run, and the prompts
+     * of the recent runs, of fresh-context runs, and of the newest runs back to the one
+     * `modelSwitchSince` measures from. That one can be older than the recent runs.
      */
     const commandTurnItems = Effect.fn("ProjectionStore.commandTurnItems")(function* (
       threadId: ThreadId,
@@ -4066,7 +4066,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         };
         const boundedTurnItemRows: ReadonlyArray<WindowPayloadRow> =
           (fields !== undefined && !fields.includes("turnItems")) ||
-          // A compacted thread reads its items once its runs are known.
+          // A command read loads its items once its runs are known.
           promptRuns !== null ||
           (window === undefined &&
             matchesNothing(

@@ -953,7 +953,7 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
   }).pipe(Effect.provide(layerTest)),
 );
 
-// One thread holds every way a run can still matter after a compaction. A run is requested at
+// One thread holds every way a run can still matter to a command. A run is requested at
 // its ordinal in minutes and ends 30 seconds later, unless the table says otherwise.
 it.effect("command reads narrow records and prompts without compaction", () =>
   Effect.gen(function* () {
@@ -1224,8 +1224,8 @@ it.effect("command reads narrow records and prompts without compaction", () =>
         },
       },
     });
-    // Even with zero compactions (e.g. Antigravity), only live, queued, latest, latest-executed
-    // and named runs are read for attempts, nodes, provider turns, messages and prompts.
+    // With no compaction, only live, queued, latest, latest-executed and named runs are read for
+    // attempts, nodes, provider turns, messages and prompts.
     const trace = traceSqlStatements();
     assert.deepEqual(yield* read().pipe(Effect.withTracer(trace.tracer)), expected([2, 15]));
     const recentPlan = yield* queryPlan(
