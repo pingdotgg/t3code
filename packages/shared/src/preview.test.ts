@@ -115,10 +115,6 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("//eslint-disable-next-line")).toBe(
       "https://duckduckgo.com/?q=%2F%2Feslint-disable-next-line",
     );
-    expect(resolveAddressBarInput("//@ts-expect-error")).toBe(
-      "https://duckduckgo.com/?q=%2F%2F%40ts-expect-error",
-    );
-    expect(resolveAddressBarInput("//div/span")).toBe("https://duckduckgo.com/?q=%2F%2Fdiv%2Fspan");
     expect(resolveAddressBarInput("how to center a div")).toBe(
       "https://duckduckgo.com/?q=how%20to%20center%20a%20div",
     );

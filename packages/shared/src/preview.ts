@@ -168,7 +168,7 @@ export function resolveAddressBarInput(
     }
   } else {
     // Reject explicit schemes before URL normalization can misread mailto as bare-host credentials.
-    const protocol = protocolRelative ? undefined : previewUrlProtocol(trimmed);
+    const protocol = previewUrlProtocol(trimmed);
     if (
       protocol !== undefined &&
       (KNOWN_NON_WEB_SCHEMES.has(protocol) || !BARE_HOST_PORT_PATTERN.test(trimmed))
