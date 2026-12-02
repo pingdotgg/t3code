@@ -4203,15 +4203,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       "--no-ext-diff",
       "--no-textconv",
     ];
-    if (
-      options?.expectedBranch !== undefined &&
-      (yield* readCurrentBranch("GitVcsDriver.commit.branch", cwd)) !== options.expectedBranch
-    ) {
-      return yield* new GitCommandError({
-        ...gitCommandContext({ operation: "GitVcsDriver.commit", cwd, args: ["commit"] }),
-        detail: `${options.expectedBranch} is no longer checked out at ${cwd}. Nothing was committed.`,
-      });
-    }
+    const requireExpectedBranch = Effect.fnUntraced(function* () {
+      if (
+        options?.expectedBranch !== undefined &&
+        (yield* readCurrentBranch("GitVcsDriver.commit.branch", cwd)) !== options.expectedBranch
+      ) {
+        return yield* new GitCommandError({
+          ...gitCommandContext({ operation: "GitVcsDriver.commit", cwd, args: ["commit"] }),
+          detail: `${options.expectedBranch} is no longer checked out at ${cwd}. Nothing was committed.`,
+        });
+      }
+    });
+    yield* requireExpectedBranch();
     if (options?.stage?.unverified) {
       const indexMatchesHead =
         (yield* executeGit("GitVcsDriver.commit.indexChanges", cwd, [...diffCached, "--quiet"], {
@@ -4281,6 +4284,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         });
       }
     }
+    // Staging can take a while, and another client may switch the checkout meanwhile.
+    yield* requireExpectedBranch();
     const args = ["commit", "-m", subject];
     const trimmedBody = body.trim();
     if (trimmedBody.length > 0) {
