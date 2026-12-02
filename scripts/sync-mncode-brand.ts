@@ -22,6 +22,7 @@ interface GtConfig {
 
 const SOURCE_ROOTS = [
   "apps/desktop/src",
+  "apps/server/src",
   "apps/web/src",
   "apps/mobile/src",
   "packages/client-runtime/src",
@@ -34,8 +35,6 @@ const EXTRA_FILES = [
   "apps/desktop/resources/dmg/dmg-background-latest.svg",
   "apps/desktop/resources/dmg/dmg-background-nightly.svg",
   "apps/desktop/resources/linux/com.t3tools.t3code.metainfo.xml",
-  "apps/server/src/background/KeepAwake.ts",
-  "apps/server/src/serverRuntimeStartup.ts",
 ] as const;
 
 const SKIP_DIRS = new Set(["translations", "node_modules", "dist", "dist-electron"]);

@@ -1239,7 +1239,7 @@ export class EdgeTunnelUplink {
       this.sendTcpErrorAndClose(
         channelId,
         "port_refused",
-        `Port ${port} is this T3 Code server's own port.`,
+        `Port ${port} is this mncode server's own port.`,
       );
       return;
     }

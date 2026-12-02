@@ -257,7 +257,7 @@ export const make = Effect.gen(function* () {
   const relayClientLedger = yield* RelayClientLedger.RelayClientLedger;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const httpClient = HttpClient.withScope(yield* HttpClient.HttpClient);
-  // Without T3 Connect no connector ever runs, whoever asks for one.
+  // Without OpenConnect no connector ever runs, whoever asks for one.
   const connectAllowed = ManagedLimits.allowsConnect(yield* ManagedPolicy.ManagedPolicy);
   const httpServerOpt = yield* Effect.serviceOption(HttpServer.HttpServer);
   const serverEnvOpt = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironment);
