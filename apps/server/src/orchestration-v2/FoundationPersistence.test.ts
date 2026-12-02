@@ -1621,6 +1621,20 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
         ["command:foundation-compact:pending"],
       );
 
+      // A later pass still reaches a kept legacy receipt once its thread is imported.
+      yield* sql`
+        INSERT INTO orchestration_command_receipts (
+          command_id, aggregate_kind, aggregate_id, accepted_at, result_sequence, status, command_type
+        )
+        VALUES ('command:foundation-compact:ordinary', 'thread', ${threadId}, ${nowIso}, 1, 'accepted', 'thread.turn.start')
+      `;
+      yield* sql`
+        UPDATE orchestration_v2_legacy_imports SET transcript_imported_at = ${nowIso}
+        WHERE thread_id = ${pendingV1ThreadId}
+      `;
+      const afterImport = yield* maintenance.pruneEventStore();
+      assert.equal(afterImport.deletedReceiptCount, 1);
+
       assert.deepEqual(yield* projections.getThreadProjection(threadId), beforeCompaction);
     }),
   );
