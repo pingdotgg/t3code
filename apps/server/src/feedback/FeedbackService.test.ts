@@ -508,6 +508,25 @@ it.effect("scrubs the caller's private values and sends only the event contract"
   }),
 );
 
+it.effect("files a report about anything but a T3 tool or command under general", () =>
+  Effect.gen(function* () {
+    const { events, layer } = yield* harness;
+    yield* Effect.gen(function* () {
+      const feedback = yield* Feedback.FeedbackService;
+      // What agents have named: a bundled CLI, another server's tool, nothing.
+      for (const subject of ["agent-device", "mcp__other__t3_thread_read", ""]) {
+        const report = yield* feedback.submit({ ...input, subject }, fromThread);
+        expect(report).toMatchObject({ subject: "general" });
+      }
+      expect((yield* listFeedbackReports).map((report) => report.subject)).toEqual(
+        Array.from({ length: 3 }, () => "general"),
+      );
+      // The agent's own word for the subject never leaves the machine.
+      expect(yield* Ref.get(events)).toMatchObject([["agent.feedback", { subject: "general" }]]);
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 it.effect("names the failed call a report follows, and sends each problem once a day", () =>
   Effect.gen(function* () {
     const { runId, events, cards, layer } = yield* harness;
@@ -566,12 +585,6 @@ it.effect(
         const limited = Effect.flip(feedback.submit(input, fromThread)).pipe(
           Effect.map((error) => error._tag),
         );
-        for (const subject of ["", "acme payments roadmap", "mcp__other__t3_thread_read"]) {
-          const error = yield* Effect.flip(feedback.submit({ ...input, subject }, fromThread));
-          expect(error.message).toBe(
-            "Set subject to the exact T3 tool name, the t3 command, or `general`.",
-          );
-        }
         const refused = (report: Partial<typeof input>, caller: Feedback.FeedbackCaller) =>
           Effect.flip(feedback.submit({ ...input, ...report }, caller)).pipe(
             Effect.map((error) => error.message),
