@@ -1,4 +1,4 @@
-import { Command, Component, UiSchema } from "@effect/ui";
+import { Command, Component, Subscription, UiSchema } from "@effect/ui";
 import { Html } from "@effect/ui/html";
 import {
   GUEST_RENDER_ROUTE,
@@ -18,6 +18,7 @@ import { buildNewThreadLink, PROMPT_LINK_MAX_PROMPT_LENGTH } from "@t3tools/shar
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import { msg } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
@@ -98,6 +99,8 @@ export const TimelineRowProps = Schema.Struct({
   timestampFormat: TimestampFormat,
   /** The thread's checkout, which relative file paths in its markdown resolve against. */
   cwd: Schema.String,
+  /** Set while a citation jumps to this row; each new one opens a collapsed plan. */
+  citationNonce: Schema.optional(Schema.Number),
 });
 type TimelineRowProps = typeof TimelineRowProps.Type;
 
@@ -1041,15 +1044,16 @@ function renderPlan(
                 }),
             ),
       ),
-      h.div
-        .class("relative mt-4", collapsed ? "max-h-104 overflow-hidden" : "")
-        .children(
-          markdown(h, body, props, { findText: true }),
-          collapsed &&
-            h.div.class(
-              "pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-card to-transparent",
-            ),
-        ),
+      h.div.class("relative mt-4", collapsed ? "max-h-104 overflow-hidden" : "").children(
+        // Only an expanded plan can be cited, as apps/web's.
+        collapsed
+          ? markdown(h, body, props, { findText: true })
+          : citationSource(h, row.id, markdown(h, body, props, { findText: true })),
+        collapsed &&
+          h.div.class(
+            "pointer-events-none absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-card to-transparent",
+          ),
+      ),
       (canCollapse || actionable) &&
         h.div.class("mt-4 flex items-center justify-center gap-2").children(
           canCollapse &&
@@ -1636,6 +1640,14 @@ export const TimelineRow = Html.component({
       PressedStatusAction: ($, { action }) =>
         $.emit(TimelineRowEvents.RequestedStatusAction({ action })),
     },
+    subscriptions: ({ props }) => [
+      props.row._tag === "ProposedPlan" &&
+        props.citationNonce !== undefined &&
+        Subscription.make(
+          `citation-${props.citationNonce}`,
+          Stream.make(TimelineRowMessage.ToggledItem({ disclosure: "plan", open: true })),
+        ),
+    ],
     view: (h, model) =>
       renderRow(h, messagesFor(h.reads.i18n?.locale), h.props, model, h.reads.i18n?.locale) ??
       h.div,

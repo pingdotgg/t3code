@@ -46,6 +46,8 @@ export const ThreadTimelineProps = Schema.Struct({
     Schema.Array(Schema.Struct({ seamItemId: Schema.String, rowId: Schema.NullOr(Schema.String) })),
   ),
   scrollRequest: ScrollRequest,
+  /** The row a citation jumped to, which opens it once per nonce. */
+  citation: Schema.optional(Schema.Struct({ rowId: Schema.String, nonce: Schema.Number })),
   /** The 12/24-hour setting; the locale's when unset. */
   timestampFormat: Schema.optional(TimestampFormat),
   /** The thread's checkout, for file links in its markdown. */
@@ -214,6 +216,7 @@ function row(h: H, value: ThreadRow, props: ThreadTimelineProps, hits: ReadonlyS
       guestShareId: props.guestShareId,
       timestampFormat: props.timestampFormat ?? "locale",
       cwd: props.cwd ?? "",
+      ...(props.citation?.rowId === value.id ? { citationNonce: props.citation.nonce } : {}),
     },
     onEmit: (event) => ThreadTimelineMessage.EmittedRow({ event }),
   });

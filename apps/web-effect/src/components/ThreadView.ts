@@ -1593,6 +1593,10 @@ const ThreadViewBase = Html.component({
       const find = findView(model);
       const findActive = find.active;
       const findMatch = find.match;
+      const citedRowId =
+        model.citationReveal?.state === "revealed" && snapshot !== null
+          ? rowOfEntry(snapshot.rows, model.citationReveal.messageId)
+          : null;
       const findSearching = findActive && find.total === 0 && findAwaitsServer(model);
       const detailsOpen = model.detailsCardOpen && !h.props.diffPanelOpen;
       // The thread's own checkout: a worktree thread's git state is its worktree's, not the project's.
@@ -1857,6 +1861,14 @@ const ThreadViewBase = Html.component({
                                   earlierError: snapshot.meta.earlierError,
                                   historyGaps: snapshot.meta.historyGaps,
                                   scrollRequest: model.scrollRequest,
+                                  ...(citedRowId === null || model.citationReveal === null
+                                    ? {}
+                                    : {
+                                        citation: {
+                                          rowId: citedRowId,
+                                          nonce: model.citationReveal.nonce,
+                                        },
+                                      }),
                                   timestampFormat: model.timestampFormat,
                                   cwd: workspaceCwd,
                                   scrollContainer: "[data-thread-timeline]",
