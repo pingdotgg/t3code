@@ -43,7 +43,7 @@ export function useWorktreeSetup(input: {
   readonly activityRun: Thread["latestRun"] | null;
   readonly localPreparing: boolean;
   readonly sendQueuesBehindSetup: boolean;
-  readonly followUpSent: boolean;
+  readonly userMessages: ReadonlyArray<{ readonly id: string; readonly createdAt: string }>;
 }) {
   const {
     routeThreadRef,
@@ -55,7 +55,7 @@ export function useWorktreeSetup(input: {
     activityRun,
     localPreparing,
     sendQueuesBehindSetup,
-    followUpSent,
+    userMessages,
   } = input;
   const cancelWorktreeSetup = useAtomCommand(vcsEnvironment.cancelWorktreeSetup, {
     reportFailure: false,
@@ -118,7 +118,7 @@ export function useWorktreeSetup(input: {
       live: liveSnapshot,
       recorded: null,
       runs,
-      followUpSent,
+      userMessages,
     });
   // After agent handoff, sends queue behind setup without awaiting its scripts.
   const blocksSend =

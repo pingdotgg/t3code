@@ -11,6 +11,7 @@ import { msg, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { m } from "../../i18n/messages";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { toServerClock } from "@t3tools/client-runtime/clock";
+import { resolveWorktreeSetupAnchorIndex } from "./worktree-setup-state";
 import { blankCodexQuestionFences } from "@t3tools/shared/codexQuestionBlocks";
 import { formatWholeSecondsDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { Sheet } from "../../components/ui/Sheet";
@@ -4385,8 +4386,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   }
   const setupAnchorIndex =
     props.worktreeSetup || props.preparingWorktree
-      ? presentedFeed.findIndex(
-          (entry) => entry.type === "message" && entry.message.role === "user",
+      ? resolveWorktreeSetupAnchorIndex(
+          presentedFeed,
+          props.worktreeSetup && worktreeSetupHandedOff(props.worktreeSetup)
+            ? props.worktreeSetup.snapshot
+            : null,
         )
       : -1;
   // As on web, setup still running after the agent took the turn rides on the live Working row.

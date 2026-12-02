@@ -32,6 +32,7 @@ import {
   type ReactNode,
 } from "react";
 import { msg, useGT, useMessages } from "gt-react-native";
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
@@ -1032,17 +1033,32 @@ function ThreadRouteContent(
     hasWorktree: selectedThread?.worktreePath != null,
     retryablePreparation,
     runs: selectedThreadDetail?.runs ?? [],
-    followUpSent:
-      (selectedThreadDetail?.messages.filter((message) => message.role === "user").length ?? 0) +
-        (selectedThreadCreation !== null &&
-        !selectedThreadDetail?.messages.some(
-          (message) => message.id === selectedThreadCreation.message.messageId,
-        )
-          ? 1
-          : 0) +
-        composer.selectedThreadPendingAcknowledgedMessages.length +
-        composer.selectedThreadQueueCount >
-      1,
+    userMessages: [
+      ...(selectedThreadDetail?.messages ?? []).flatMap((message) =>
+        message.role === "user"
+          ? [{ id: message.id, createdAt: DateTime.formatIso(message.createdAt) }]
+          : [],
+      ),
+      ...(selectedThreadCreation !== null &&
+      !selectedThreadDetail?.messages.some(
+        (message) => message.id === selectedThreadCreation.message.messageId,
+      )
+        ? [
+            {
+              id: selectedThreadCreation.message.messageId,
+              createdAt: selectedThreadCreation.message.createdAt,
+            },
+          ]
+        : []),
+      ...composer.selectedThreadPendingAcknowledgedMessages.map((message) => ({
+        id: message.messageId,
+        createdAt: message.createdAt,
+      })),
+      ...composer.selectedThreadQueuedMessages.map((message) => ({
+        id: message.messageId,
+        createdAt: message.createdAt,
+      })),
+    ],
   });
   const awaitingBootstrapTurn =
     worktreeSetup !== null
