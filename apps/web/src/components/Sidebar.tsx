@@ -1370,7 +1370,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     departingThreadKey,
     folderGroups: boringSidebarEnabled
       ? scopedProjectGroups.length === 0
-        ? // An archived project keeps a folder for its active threads, below the rest.
+        ? // An archived project keeps a folder for its active threads, below the rest,
+          // so folders only reorder among others with the same archive state.
           [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
         : scopedProjectGroups
       : null,
@@ -1401,7 +1402,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const api = readLocalApi();
       if (!api) return;
       // Keyboard users reach these through the context menu key, so folder order does not need a pointer.
-      const folderGroups = projectFolders?.map((folder) => folder.group) ?? [];
+      const folderGroups =
+        projectFolders
+          ?.map((folder) => folder.group)
+          .filter((candidate) => candidate.archived === group.archived) ?? [];
       const folderIndex = folderGroups.indexOf(group);
       const folderAbove = folderIndex > 0 ? folderGroups[folderIndex - 1] : undefined;
       const folderBelow = folderIndex >= 0 ? folderGroups[folderIndex + 1] : undefined;
@@ -2251,7 +2255,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     );
   })();
   const dndCollisionDetection: CollisionDetection = (args) => {
-    if (!projectFolderById.has(String(args.active.id))) return threadCollisionDetection(args);
+    const source = projectFolderById.get(String(args.active.id));
+    if (source === undefined) return threadCollisionDetection(args);
     // A sortable target keeps the dragged folder translated even in a gap.
     const stayOnSource = [{ id: args.active.id }];
     if (!args.pointerCoordinates || !pointerInsideSidebarViewport(args.pointerCoordinates)) {
@@ -2259,8 +2264,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
     const collisions = pointerWithin({
       ...args,
-      droppableContainers: args.droppableContainers.filter(({ id }) =>
-        projectFolderById.has(String(id)),
+      droppableContainers: args.droppableContainers.filter(
+        ({ id }) => projectFolderById.get(String(id))?.archived === source.archived,
       ),
     });
     return collisions.length === 0 ? stayOnSource : collisions;
@@ -2279,7 +2284,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       for (const folder of folders ?? []) {
         const candidate = projectFolderById.get(folder.dataset.sidebarFolderGroup!);
         if (
-          candidate &&
+          candidate?.archived === source.archived &&
           rectContainsPoint(getClientRect(folder, { ignoreTransform: true }), point)
         ) {
           target = candidate;
