@@ -126,11 +126,14 @@ export function stripSlashPrefixedWindowsDrive(path: string): string {
   return SLASH_PREFIXED_WINDOWS_DRIVE_PATTERN.test(path) ? path.slice(1) : path;
 }
 
+export function isPosixAbsolutePath(path: string): boolean {
+  return (
+    path.startsWith("/") && !isNetworkPath(path) && !SLASH_PREFIXED_WINDOWS_DRIVE_PATTERN.test(path)
+  );
+}
+
 export function fileBasename(path: string): string {
-  const isPosix =
-    path.startsWith("/") &&
-    !isNetworkPath(path) &&
-    !SLASH_PREFIXED_WINDOWS_DRIVE_PATTERN.test(path);
+  const isPosix = isPosixAbsolutePath(path);
   const trimmed = path.replace(isPosix ? /\/+$/ : /[/\\]+$/, "");
   if (trimmed.length === 0) return path;
   const separatorIndex = isPosix

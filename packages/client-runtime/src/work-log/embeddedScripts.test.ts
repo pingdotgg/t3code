@@ -213,6 +213,13 @@ describe("embeddedScripts", () => {
         ["ruby", "puts 2", "puts 2"],
       ],
     ],
+    [
+      `osascript -l JavaScript -e 'const app = Application("Finder")' -e 'app.activate()'`,
+      [
+        ["javascript", 'const app = Application("Finder")', 'const app = Application("Finder")'],
+        ["javascript", "app.activate()", "app.activate()"],
+      ],
+    ],
   ])("finds repeated inline scripts in %s", (command, expected) => {
     expect(scriptsOf(command)).toEqual(expected);
   });
