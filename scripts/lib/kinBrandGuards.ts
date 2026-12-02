@@ -4,11 +4,11 @@
 // fails the run, so an upstream rename can't silently drop a guard.
 import { Lang, parse, type Edit, type NapiConfig, type SgNode } from "@ast-grep/napi";
 
-const NO_RELEASES = "Kin doesn't publish releases yet; run Kin from source.";
+const NO_RELEASES = "Avalon Flow doesn't publish releases yet; run Avalon Flow from source.";
 const NO_TRIAGE =
-  "Kin has no triage yet: this flow files issues into T3 Code's repository. Report Kin problems to Kin's maintainers.";
+  "Avalon Flow has no triage yet: this flow files issues into T3 Code's repository. Report Avalon Flow problems to Avalon Flow's maintainers.";
 const NO_MOBILE_DEV_CLIENT =
-  "Kin has no prebuilt mobile dev client yet; this installs T3 Code's. Build Kin's with Expo prebuild (apps/mobile).";
+  "Avalon Flow has no prebuilt mobile dev client yet; this installs T3 Code's. Build Avalon Flow's with Expo prebuild (apps/mobile).";
 
 export type Guard = {
   readonly file: string;
@@ -100,8 +100,8 @@ export const GUARDS: ReadonlyArray<Guard> = [
   {
     file: "apps/desktop/src/app/DesktopEnvironment.ts",
     reason:
-      "Kin's desktop app has no release stage, so its window, menu and About panel say Kin, " +
-      'never "Kin (Beta)".',
+      "The desktop app has no release stage, so its window, menu and About panel say Avalon Flow, " +
+      'never "Avalon Flow (Beta)".',
     pattern: {
       context: "({ displayName: `${APP_BASE_NAME} (${stageLabel})` })",
       selector: "pair",
@@ -111,8 +111,8 @@ export const GUARDS: ReadonlyArray<Guard> = [
   {
     file: "apps/desktop/src/app/DesktopAppIdentity.ts",
     reason:
-      "The app's name labels its macOS menu (About, Hide and Quit Kin), so it is Kin, never " +
-      '"Kin Beta".',
+      "The app name labels its macOS menu, which says About, Hide and Quit Avalon Flow, not " +
+      '"Avalon Flow Beta".',
     pattern:
       "electronApp.setName(`${environment.branding.baseName} ${environment.branding.stageLabel}`)",
     replace: "electronApp.setName(environment.branding.baseName)",

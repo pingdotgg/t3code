@@ -363,7 +363,7 @@ describe("applyGuards", () => {
       output,
       update.replace(
         /\}\);$/,
-        `}, (effect) => Effect.andThen(Effect.fail(new CliUpdateError({ reason: "Kin doesn't publish releases yet; run Kin from source." })), effect));`,
+        `}, (effect) => Effect.andThen(Effect.fail(new CliUpdateError({ reason: "Avalon Flow doesn't publish releases yet; run Avalon Flow from source." })), effect));`,
       ),
     );
   });
@@ -390,15 +390,14 @@ describe("applyGuards", () => {
 
   it("replaces a pattern found once and refuses a second match", () => {
     const file = "apps/server/src/telemetry/AnalyticsService.ts";
-    const config =
-      'Config.Boolean("T3CODE_TELEMETRY_ENABLED").pipe(\n    Config.withDefault(true),\n  )';
-    const once = applyGuards(file, `const a = { enabled: ${config} };`);
+    const config = "const enabledByDefault = !isCiEnvironment(hostEnvironment);";
+    const once = applyGuards(file, config);
     assert.deepStrictEqual(once.problems, []);
     assert.strictEqual(
       once.output,
-      'const a = { enabled: Config.Boolean("T3CODE_TELEMETRY_ENABLED").pipe(Config.withDefault(false)) };',
+      "const enabledByDefault = !isCiEnvironment(hostEnvironment) && false;",
     );
-    const twice = applyGuards(file, `const a = ${config};\nconst b = ${config};`);
+    const twice = applyGuards(file, `${config}\n${config}`);
     assert.strictEqual(twice.problems.length, 1);
     assert.strictEqual(twice.applied, 0);
 

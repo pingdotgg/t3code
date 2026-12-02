@@ -1,4 +1,4 @@
-# Kin's build-time branding. scripts/kin-brand.ts reads this; see KIN.md "Branding at build time".
+# Avalon Flow's build-time branding. scripts/kin-brand.ts reads this; see KIN.md "Branding at build time".
 #
 # text: rewrites string literals, template text, regex literals, JSX text, HTML text and attributes,
 #   and JSON string values in the listed files. Code that only looks like text is never touched:
@@ -22,6 +22,8 @@
 # apps/mobile/app.config.ts also gets a structural edit; see scripts/lib/kinBrandMobileConfig.ts.
 # A few functions get a guard statement put first; see scripts/lib/kinBrandGuards.ts.
 # Assets: every file under assets/ next to this file replaces the same path in the copy.
+# addAssets: asset files the checkout has no path for; they are copied in and scanned like its own.
+#   An entry whose path the checkout gains fails the run, so upstream's new file gets reviewed.
 # sourceAssets: the upstream sha256 of each file an asset replaces, required for source files (.ts,
 #   .tsx) and optional for others. The run fails when upstream's file changes, so the copied asset
 #   gets reviewed against the change.
@@ -76,16 +78,17 @@ text:
     to: connect to servers
   - files: [apps/mobile/app.config.ts]
     from: T3 Code
-    to: Kin
-  # Release Android icon colours: the adaptive background behind Kin's foreground, and the
-  # notification tint. Must match the night and ember in branding/source/kin-icon.svg.
+    to: Avalon Flow
+  # Release Android icon colours: the adaptive background behind the foreground, and the
+  # notification tint. Must match the ground and star in
+  # branding/source/avalon-flow-icon-espresso.svg.
   - files: [apps/mobile/app.config.ts]
     from: "#000000"
-    to: "#182543"
+    to: "#2A1810"
     exact: true
   - files: [apps/mobile/app.config.ts]
     from: "#FFFFFF"
-    to: "#FFB238"
+    to: "#FF8A2A"
     exact: true
   # The dev client opens the scheme it is started with, so it must match the branded app.
   # Longer schemes first: the last rule only sees the plain one.
@@ -130,16 +133,33 @@ text:
     from: t3code
     to: kin
     exact: true
-  # The wordmark itself is an asset (assets/apps/mobile/src/components/T3Wordmark.tsx).
+  # Mobile brand marks, workspace titles and labels, and settings for this app.
   - files:
       - apps/mobile/src/components/BrandMark.tsx
       - apps/mobile/src/components/CompactBrandTitle.tsx
+      - apps/mobile/src/features/browser/LocalPreviewRouteScreen.tsx
+      - apps/mobile/src/features/connection/ConnectDeviceApprovalCoordinator.tsx
       - apps/mobile/src/features/home/HomeRouteScreen.tsx
+      - apps/mobile/src/features/home/HostPressurePill.tsx
+      - apps/mobile/src/features/issues/IssuesScreen.tsx
+      - apps/mobile/src/features/layout/workspace/ListSearchToolbar.android.tsx
+      - apps/mobile/src/features/layout/workspace/WorkspaceRootScreen.tsx
+      - apps/mobile/src/features/settings/OutdatedServerUpdateSection.tsx
+      - apps/mobile/src/features/settings/SettingsEnvironmentDetailRouteScreen.tsx
+      - apps/mobile/src/features/settings/SettingsNotificationsRouteScreen.tsx
+      - apps/mobile/src/features/settings/SettingsScheduledTasksRouteScreen.tsx
+      - apps/mobile/src/features/settings/SettingsVoiceRouteScreen.tsx
+      - apps/mobile/src/features/settings/ThreadSettingsSections.tsx
+      - apps/mobile/src/features/settings/VoiceModelSection.tsx
+      - apps/mobile/src/features/threads/McpAppWebView.tsx
+      - apps/mobile/src/features/threads/ThreadNavigationSidebar.tsx
+      - apps/mobile/src/features/usage/UsageAccessCard.tsx
+      - apps/mobile/src/state/use-thread-composer-state.ts
     from: T3 Code
-    to: Kin
+    to: Avalon Flow
   - files: [apps/mobile/src/components/CompactBrandTitle.tsx]
     from: Code
-    to: ""
+    to: Avalon Flow
     exact: true
   # The folder name in the terminal preview of the appearance settings.
   - files: [apps/mobile/src/features/settings/appearance/components/AppearancePreviews.tsx]
@@ -150,7 +170,7 @@ text:
   # Crash reports go to the relay the build was made with (T3CODE_RELAY_URL), not to T3.
   - files: [apps/mobile/src/features/diagnostics/SettingsDiagnosticsRouteScreen.tsx]
     from: to the T3 Code team.
-    to: to the relay server this build of Kin uses.
+    to: to the relay server this build of Avalon Flow uses.
 
   # Shared: pairing, sign-in and prompt links on the app's own schemes.
   - files: [packages/shared/src/remote.ts]
@@ -261,14 +281,15 @@ text:
     from: "https://ingest.t3.codes"
     to: ""
     exact: true
-  # Commits Kin makes (stack rebases, checkpoints) carry Kin's name, not T3 Code's.
+  # Commits Avalon Flow makes (stack rebases, checkpoints) carry its name, not T3 Code's.
   - files:
       [
         packages/source-control-github/src/server/githubStackRebase.ts,
         apps/server/src/vcs/GitVcsDriver.ts,
+        apps/server/src/peer/handoff/HandoffGit.ts,
       ]
     from: T3 Code
-    to: Kin
+    to: Avalon Flow
     exact: true
   - files: [packages/source-control-github/src/server/githubStackRebase.ts]
     from: noreply@t3.codes
@@ -295,7 +316,7 @@ text:
   # The README it writes into new project folders.
   - files: [apps/server/src/project/ManagedProjectFolders.ts]
     from: "Created in [T3 Code](https://t3.codes)."
-    to: Created in Kin.
+    to: Created in Avalon Flow.
     exact: true
   # The device hub it installs on SSH device hosts.
   - files: [apps/server/src/device/SshDeviceHost.ts]
@@ -305,12 +326,136 @@ text:
     from: "'.t3', 'device'"
     to: "'.kin', 'device'"
 
+  # Server status, local diagnostics and client-visible errors.
+  - files: [apps/server/src/cli/connect.ts]
+    from: A T3 Code server
+    to: An Avalon Flow server
+  - files: [apps/server/src/peer/handoff/HandoffGit.ts]
+    from: T3 Code handoff
+    to: Avalon Flow handoff
+  - files: [apps/server/src/cli/service.ts]
+    from: T3 Code service
+    to: Avalon Flow service
+    exact: true
+  - files: [apps/server/src/cli/service.ts, apps/server/src/cli/uninstall.ts]
+    from: A T3 Code service definition was found
+    to: An Avalon Flow service definition was found
+  - files: [apps/server/src/cli/service.ts]
+    from: "Protected T3 Code's OOM score"
+    to: "Protected Avalon Flow's OOM score"
+  - files: [apps/server/src/cli/uninstall.ts]
+    from: "The T3 Code service serves"
+    to: "The Avalon Flow service serves"
+  - files: [apps/server/src/cli/thread.ts]
+    from: "Update T3 Code, then retry."
+    to: "Update Avalon Flow, then retry."
+  - files: [apps/server/src/cli/thread.ts]
+    from: "This T3 Code server has no "
+    to: "This Avalon Flow server has no "
+  - files: [apps/server/src/cli/thread.ts]
+    from: "No running T3 Code server uses "
+    to: "No running Avalon Flow server uses "
+  - files: [apps/server/src/cli/thread.ts]
+    from: "Start T3 Code, then retry."
+    to: "Start Avalon Flow, then retry."
+  - files: [apps/server/src/cli/thread.ts]
+    from: "Could not reach the T3 Code server at "
+    to: "Could not reach the Avalon Flow server at "
+  - files: [apps/server/src/cli/thread.ts]
+    from: No T3 Code project matches
+    to: No Avalon Flow project matches
+  - files: [apps/server/src/cli/thread.ts]
+    from: Open it in T3 Code to respond.
+    to: Open it in Avalon Flow to respond.
+  - files: [apps/server/src/cli/up.ts]
+    from: " to use T3 Code here."
+    to: " to use Avalon Flow here."
+  - files: [apps/server/src/cli/up.ts]
+    from: T3 Code still runs here
+    to: Avalon Flow still runs here
+  - files: [apps/server/src/cloud/ConnectReachability.ts]
+    from: Restart T3 Code. If it stays down
+    to: Restart Avalon Flow. If it stays down
+  - files: [apps/server/src/cloud/ConnectReachability.ts]
+    from: Restart T3 Code so the tunnel
+    to: Restart Avalon Flow so the tunnel
+  - files: [apps/server/src/cloud/ConnectReachability.ts]
+    from: "and then restart T3 Code."
+    to: "and then restart Avalon Flow."
+  - files: [apps/server/src/cloud/relayResponse.ts]
+    from: "update T3 Code, then restart it."
+    to: "update Avalon Flow, then restart it."
+  - files: [apps/server/src/cloud/relayResponse.ts]
+    from: "restart T3 Code on this machine."
+    to: "restart Avalon Flow on this machine."
+  - files: [apps/server/src/peer/PeerThreadRelay.ts]
+    from: "a T3 Code version"
+    to: "an Avalon Flow version"
+  - files: [apps/server/src/orchestration-v2/pullRequestWatch.ts]
+    from: ", so T3 Code stopped watching it."
+    to: ", so Avalon Flow stopped watching it."
+  - files: [apps/server/src/peer/PeerLinks.ts]
+    from: as a T3 Code environment
+    to: as an Avalon Flow environment
+  - files: [apps/server/src/persistence/DatabaseMaintenance.ts]
+    from: Stop T3 Code server process
+    to: Stop Avalon Flow server process
+  - files: [apps/server/src/persistence/DatabaseMaintenance.ts]
+    from: No existing T3 Code database
+    to: No existing Avalon Flow database
+  - files: [apps/server/src/persistence/Sqlite.ts]
+    from: "Another T3 Code process"
+    to: "Another Avalon Flow process"
+  - files: [apps/server/src/persistence/Sqlite.ts]
+    from: The T3 Code database at
+    to: The Avalon Flow database at
+  - files: [apps/server/src/persistence/Sqlite.ts]
+    from: "T3 Code cannot start. To recover, quit T3 Code"
+    to: "Avalon Flow cannot start. To recover, quit Avalon Flow"
+  - files: [apps/server/src/persistence/Sqlite.ts]
+    from: T3 Code creates a new database
+    to: Avalon Flow creates a new database
+  - files: [apps/server/src/policy/policyTemplates.ts]
+    from: Disabled stops T3 Code from running the worktreeLayout
+    to: Disabled stops Avalon Flow from running the worktreeLayout
+  - files: [apps/server/src/policy/policyTemplates.ts]
+    from: this machine's local servers through T3 Code
+    to: this machine's local servers through Avalon Flow
+  - files: [apps/server/src/project/ManagedProjectFolders.ts]
+    from: Then restart T3 Code.
+    to: Then restart Avalon Flow.
+  - files:
+      - apps/server/src/auth/EnvironmentAuth.ts
+      - apps/server/src/background/KeepAwake.ts
+      - apps/server/src/cli/connect.ts
+      - apps/server/src/cli/runningServer.ts
+      - apps/server/src/cloud/RelayClientLedger.ts
+      - apps/server/src/cloud/bootService.ts
+      - apps/server/src/device/DeviceToolchain.ts
+      - apps/server/src/device/SshDeviceHost.ts
+      - apps/server/src/feedback/FeedbackReport.ts
+      - apps/server/src/httpResponseErrorGuard.ts
+      - apps/server/src/issue/IssueService.ts
+      - apps/server/src/mcpApps/McpSignIn.ts
+      - apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts
+      - apps/server/src/orchestration-v2/ProviderTurnStartService.ts
+      - apps/server/src/orchestration-v2/PullRequestWatchReactor.ts
+      - apps/server/src/peer/PeerClientPairing.ts
+      - apps/server/src/peer/PeerMcpClient.ts
+      - apps/server/src/preview/PreviewTunnel.ts
+      - apps/server/src/preview/ServerBrowser.ts
+      - apps/server/src/preview/ServerBrowserPage.ts
+      - apps/server/src/serviceLauncher.ts
+      - apps/server/src/startupAccess.ts
+    from: T3 Code
+    to: Avalon Flow
+
   # Desktop: product name, app id, URL schemes, data folders.
-  # Named Kin, never "Kin (Beta)": the bundle name comes from productName (see the guard on
+  # Named Avalon Flow, never "Avalon Flow (Beta)": the bundle name comes from productName (see the guard on
   # DesktopEnvironment.ts in scripts/lib/kinBrandGuards.ts for the window and menu name).
   - files: [apps/desktop/package.json]
     from: T3 Code (Beta)
-    to: Kin
+    to: Avalon Flow
     exact: true
   # Kin's desktop app is a window on the team's own Kin host, joined with a link: no bundled
   # server, projects or provider set-up. See apps/desktop/src/kin/KinDesktopOnly.ts.
@@ -320,7 +465,7 @@ text:
     exact: true
   - files: [apps/desktop/src/app/DesktopEnvironment.ts]
     from: T3 Code
-    to: Kin
+    to: Avalon Flow
     exact: true
   - files: [apps/desktop/src/app/DesktopEnvironment.ts, scripts/build-desktop-artifact.ts]
     from: com.t3tools.t3code
@@ -330,7 +475,7 @@ text:
     from: com.t3tools.t3code.dev
     to: com.gldroger.kin.dev
     exact: true
-  # Legacy folder names become ones that never existed, so Kin never adopts T3 Code's data.
+  # Legacy folder names become ones that never existed, so Avalon Flow never adopts T3 Code's data.
   - files: [apps/desktop/src/app/DesktopUserData.ts]
     from: t3code-v2
     to: kin
@@ -345,10 +490,10 @@ text:
     exact: true
   - files: [apps/desktop/src/app/DesktopUserData.ts]
     from: T3 Code
-    to: Kin
+    to: Avalon Flow
   - files: [apps/desktop/src/app/DesktopLegacyLocalStorage.ts]
     from: T3 Code (Alpha)
-    to: Kin (Alpha)
+    to: Avalon Flow (Alpha)
     exact: true
   - files: [apps/desktop/src/app/DesktopLegacyLocalStorage.ts]
     from: t3code
@@ -361,7 +506,7 @@ text:
   # PATH as its own and removes or replaces it.
   - files: [apps/desktop/src/app/DesktopCliShim.ts]
     from: T3 Code
-    to: Kin
+    to: Avalon Flow
   - files: [apps/desktop/src/app/DesktopCliShim.ts]
     from: t3.cmd
     to: kin.cmd
@@ -391,7 +536,7 @@ text:
     to: the kin command
   - files: [apps/web/src/components/settings/CliCommandSettingsRow.tsx]
     from: T3 Code's
-    to: Kin's
+    to: Avalon Flow's
   - files: [apps/web/src/components/settings/CliCommandSettingsRow.tsx]
     from: "`t3"
     to: "`kin"
@@ -410,6 +555,34 @@ text:
     from: t3 command
     to: kin command
     exact: true
+  # Desktop service recovery and update messages.
+  - files: [apps/desktop/src/backend/DesktopHomeOwner.ts]
+    from: "a T3 Code app"
+    to: "an Avalon Flow app"
+  - files:
+      - apps/desktop/src/backend/DesktopHomeOwner.ts
+      - apps/desktop/src/window/DesktopApplicationMenu.ts
+    from: "T3 Code"
+    to: "Avalon Flow"
+  # Desktop permission and preview messages.
+  - files: [apps/desktop/src/app/DesktopStartupRecovery.ts]
+    from: "T3 Code restarts when the download is done."
+    to: "Avalon Flow restarts when the download is done."
+  - files: [apps/desktop/src/app/DesktopStartupRecovery.ts]
+    from: T3 Code could not start
+    to: Avalon Flow could not start
+  - files: [apps/desktop/src/app/DesktopStartupRecovery.ts]
+    from: policy stopped T3 Code from starting
+    to: policy stopped Avalon Flow from starting
+  - files: [apps/desktop/src/app/DesktopStartupRecovery.ts]
+    from: T3 Code tries again in the background
+    to: Avalon Flow tries again in the background
+  - files:
+      - apps/desktop/src/permissions/MacPermissionHelper.ts
+      - apps/desktop/src/preview/BrowserSession.ts
+    from: T3 Code
+    to: Avalon Flow
+
   # Linux: the desktop entry and capture helpers it writes into the user's data folders.
   - files: [apps/desktop/src/app/DesktopEarlyElectronStartup.ts]
     from: com.t3tools.T3Code
@@ -420,30 +593,30 @@ text:
     exact: true
   - files: [apps/desktop/src/snapShot/KdeSnapShot.ts]
     from: T3 Code SnapShots
-    to: Kin SnapShots
+    to: Avalon Flow SnapShots
   - files: [apps/desktop/src/snapShot/KdeSnapShot.ts, apps/desktop/src/snapShot/HyprlandSnapShot.ts]
     from: t3code
     to: kin
     exact: true
   - files: [scripts/build-desktop-artifact.ts]
-    from: T3 Code
-    to: Kin
-  # The .deb maintainer. electron-builder takes a bare name; Kin has no contact address to give.
-  - files: [scripts/build-desktop-artifact.ts]
-    from: "T3 Tools <hello@t3.codes>"
-    to: Kin
-    exact: true
-  - files: [scripts/build-desktop-artifact.ts]
     from: >-
-      Kin is an open-source desktop app for coding agents. Work with your existing agent subscriptions,
+      T3 Code is an open-source desktop app for coding agents. Work with your existing agent subscriptions,
       review code changes, and run commands in your projects. Connect from desktop, web, or mobile to
       continue working remotely.
-    to: "Kin: AI team leads in chat."
-  # Windows' file properties (CompanyName, copyright) and the uninstall entry's publisher; Kin's
+    to: "Avalon Flow: where people and AI work together."
+  - files: [scripts/build-desktop-artifact.ts]
+    from: T3 Code
+    to: Avalon Flow
+  # The .deb maintainer. electron-builder takes a bare name; Avalon Flow has no contact address to give.
+  - files: [scripts/build-desktop-artifact.ts]
+    from: "T3 Tools <hello@t3.codes>"
+    to: Avalon Flow
+    exact: true
+  # Windows' file properties (CompanyName, copyright) and the uninstall entry's publisher; Avalon Flow's
   # name, as the .deb maintainer above.
   - files: [scripts/build-desktop-artifact.ts]
     from: T3 Tools
-    to: Kin
+    to: Avalon Flow
     exact: true
   # The launcher's StartupWMClass, read from the running Linux app's window (WM_CLASS
   # "com.gldroger.kin", "com.gldroger.Kin"), so docks match the window to Kin's launcher.
@@ -458,7 +631,7 @@ text:
     exact: true
   - files: [scripts/build-desktop-artifact.ts]
     from: T3-Code-
-    to: Kin-
+    to: Avalon-Flow-
   - files: [scripts/build-desktop-artifact.ts]
     from: /usr/share/metainfo/com.t3tools.t3code.metainfo.xml
     to: /usr/share/metainfo/com.gldroger.kin.metainfo.xml
@@ -479,12 +652,12 @@ text:
     to: com.gldroger.kin
   - files: [apps/desktop/scripts/electron-launcher.mjs]
     from: T3 Code
-    to: Kin
+    to: Avalon Flow
 
   # Web: app name, page title, install manifest, brand marks.
   - files: [apps/web/src/branding.ts, apps/web/vite.config.ts]
     from: T3 Code
-    to: Kin
+    to: Avalon Flow
     exact: true
   # Kin's web app has no coding threads: T3 Code's coding addresses open Kin's home. See
   # KIN_WEB_ONLY in apps/web/src/kin/kinWebOnly.ts.
@@ -492,7 +665,7 @@ text:
     from: "kin-web:off"
     to: "kin-web:on"
     exact: true
-  # Kin's web build has no release stage, so it is named Kin, never "Kin (Beta)".
+  # The web build has no release stage, so it is named Avalon Flow, never "Avalon Flow (Beta)".
   - files: [apps/web/src/branding.logic.ts]
     from: Beta
     to: Latest
@@ -503,24 +676,28 @@ text:
       - apps/web/src/components/ui/standalone-page.tsx
       - apps/web/src/components/sidebar/SidebarChrome.tsx
     from: T3 Code
-    to: Kin
+    to: Avalon Flow
   # Kin's own Settings pages that name the app: Environments' "Use in another app" dialog, and
   # Maintenance's database notice.
   - files:
       - apps/web/src/components/mcp/UseInAnotherAppDialog.tsx
       - apps/web/src/components/settings/DatabaseStorageNotice.tsx
     from: T3 Code
-    to: Kin
+    to: Avalon Flow
   # The app's Settings pages Kin keeps (General, Maintenance, About, Environments, Sharing &
-  # access, Secrets, Labs) name the app as Kin, and their kept rows speak of agents' work, not
+  # access, Secrets, Labs) name the app as Avalon Flow, and their kept rows speak of agents' work, not
   # threads; rows that only serve coding threads are hidden (KIN_CODING_SETTING_ROWS).
   - files:
       - apps/web/src/components/settings/SettingsPanels.tsx
       - apps/web/src/components/settings/ConnectionsSettings.tsx
       - apps/web/src/components/settings/SecretsSettings.tsx
       - apps/web/src/components/settings/LinkedEnvironmentsSettings.tsx
+      - apps/web/src/components/settings/BrowserImportWizard.tsx
+      - apps/web/src/components/settings/CodexSetupSection.tsx
+      - apps/web/src/components/settings/IntegrationsSettings.tsx
+      - apps/web/src/components/settings/ProviderSettingsForm.tsx
     from: T3 Code
-    to: Kin
+    to: Avalon Flow
   - files:
       - apps/web/src/components/settings/SettingsPanels.tsx
       - apps/web/src/components/settings/settingsSearch.ts
@@ -549,19 +726,57 @@ text:
   - files: [apps/web/src/components/settings/LinkedEnvironmentsSettings.tsx]
     from: wait on threads there
     to: wait on work there
-  # The wordmark itself is an asset (assets/apps/web/src/components/T3Wordmark.tsx).
+  - files: [apps/web/src/components/settings/SavedEnvironmentRows.tsx]
+    from: "restart T3 Code there."
+    to: "restart Avalon Flow there."
+  # Web chat, local pairing and workspace controls.
+  - files: [apps/web/src/components/chat/RightPanelSurfaceContent.tsx]
+    from: "Update this environment's T3 Code server to browse issues."
+    to: "Update this environment's Avalon Flow server to browse issues."
+  - files: [apps/web/src/components/desktopUpdate.logic.ts]
+    from: "and restart T3 Code?"
+    to: "and restart Avalon Flow?"
+  - files: [apps/web/src/components/workflows/WorkflowsPage.tsx]
+    from: a T3 Code
+    to: an Avalon Flow
+  - files: [apps/web/src/components/settings/LabsSettingsPanel.tsx]
+    from: Agents also report T3 Code problems
+    to: Agents also report Avalon Flow problems
+  - files: [apps/web/src/components/settings/LabsSettingsPanel.tsx]
+    from: T3 Code never installs Simlock.
+    to: Avalon Flow never installs Simlock.
+  - files:
+      - apps/web/src/components/chat/ThreadDetailsMachineLoad.tsx
+      - apps/web/src/components/chat/TimelineAssistantRows.tsx
+      - apps/web/src/components/chat/turnDetailAnnouncement.ts
+      - apps/web/src/components/chat/useSystemComposerBanners.tsx
+      - apps/web/src/components/desktop/SshPasswordPromptDialog.tsx
+      - apps/web/src/components/issue/IssuesPage.tsx
+      - apps/web/src/components/promptLinks/linkedPrompt.ts
+      - apps/web/src/components/sidebar/SidebarFolderDrop.tsx
+      - apps/web/src/components/sidebar/SidebarHostPressureWarning.tsx
+      - apps/web/src/components/sidebar/updateEverything.logic.ts
+      - apps/web/src/components/usage/UsageAccessDialog.tsx
+      - apps/web/src/components/usage/UsageAccessReads.tsx
+      - apps/web/src/components/workflows/WorkflowsPage.tsx
+      - apps/web/src/hooks/useOpenLocalWorkspace.ts
+    from: T3 Code
+    to: Avalon Flow
+
+  # The mark is an asset (assets/apps/web/src/components/T3Wordmark.tsx); the name follows it
+  # where upstream writes "Code".
   - files: [apps/web/src/components/sidebar/SidebarChrome.tsx]
     from: T3
-    to: Kin
+    to: Avalon Flow
     exact: true
   - files:
       - apps/web/src/components/sidebar/SidebarChrome.tsx
       - apps/web/src/components/ui/standalone-page.tsx
     from: Code
-    to: ""
+    to: Avalon Flow
     exact: true
 
-  # Startup recovery: Kin publishes no releases, so its recovery links open Kin's source, not
+  # Startup recovery: Avalon Flow publishes no releases, so its recovery links open its source, not
   # T3 Code's releases (the reinstall link's tag path is dropped in kinBrandGuards.ts).
   - files: [apps/desktop/src/app/DesktopStartupRecovery.ts]
     from: https://github.com/pingdotgg/t3code/releases
@@ -569,15 +784,15 @@ text:
     exact: true
   - files: [apps/desktop/src/app/DesktopStartupRecovery.ts]
     from: Get a different version from the releases page.
-    to: Kin doesn't publish releases yet. Build a different version from Kin's source.
+    to: Avalon Flow doesn't publish releases yet. Build a different version from Avalon Flow's source.
     exact: true
   - files: [apps/desktop/src/app/DesktopStartupRecovery.ts]
     from: Open releases
-    to: Open Kin's source
+    to: Open Avalon Flow's source
     exact: true
   - files: [apps/desktop/src/app/DesktopStartupRecovery.ts]
     from: Download it and install it to go back.
-    to: Build it from Kin's source to go back.
+    to: Build it from Avalon Flow's source to go back.
   - files: [apps/desktop/src/app/DesktopStartupRecovery.ts]
     from: "Download "
     to: "Build "
@@ -586,6 +801,46 @@ text:
     from: https://github.com/pingdotgg/t3code/issues/new
     to: https://github.com/GLDRoger/t3code/issues/new
     exact: true
+  # Shared client and provider diagnostics.
+  - files: [packages/client-runtime/src/contractLabels.ts]
+    from: "manages T3 Code updates"
+    to: "manages Avalon Flow updates"
+  - files: [packages/client-runtime/src/contractLabels.ts]
+    from: Give T3 Code Full Disk Access
+    to: Give Avalon Flow Full Disk Access
+  - files: [packages/contracts/src/t3ProjectFile.ts]
+    from: in place of T3 Code's own worktrees and links
+    to: in place of Avalon Flow's own worktrees and links
+  - files: [packages/contracts/src/t3ProjectFile.ts]
+    from: T3 Code removes the checkouts
+    to: Avalon Flow removes the checkouts
+  - files: [packages/contracts/src/t3ProjectFile.ts]
+    from: that T3 Code should leave out of the project
+    to: that Avalon Flow should leave out of the project
+  - files: [packages/provider-cursor/src/server/adapter.ts]
+    from: without T3 Code tools
+    to: without Avalon Flow tools
+  - files:
+      - apps/server/src/provider/AntigravityInstallation.ts
+      - apps/server/src/provider/Drivers/AntigravityDriver.ts
+      - packages/client-runtime/src/connection/errors.ts
+      - packages/contracts/src/device.ts
+      - packages/contracts/src/pullRequest.ts
+      - packages/provider-acp/src/server/mcpOverAcpBridge.ts
+      - packages/provider-core/src/server/compatibility.ts
+      - packages/provider-core/src/server/failure.ts
+      - packages/provider-cursor/src/server/status.ts
+      - packages/provider-cursor/src/server/textGeneration.ts
+      - packages/provider-opencode/src/server/v2/adapter.ts
+      - packages/provider-pi/src/server/status.ts
+      - packages/provider-pi/src/server/textGeneration.ts
+      - packages/shared/src/promptLinksCopy.ts
+      - packages/shared/src/themeCss.ts
+      - packages/source-control-forgejo/src/server/ForgejoCli.ts
+      - packages/source-control-tanstack-source/src/server/TanStackSourcePullRequestProvider.ts
+      - packages/ssh/src/auth.ts
+    from: T3 Code
+    to: Avalon Flow
 
 ignore:
   # Identifiers that cross a process or wire boundary. Renaming them breaks a peer or loses state.
@@ -640,6 +895,15 @@ ignore:
       configured for T3 Code works in Kin.
     files: [apps/server/src/vcs/VcsProjectConfig.ts]
     text: "^\\.t3code$"
+
+  - reason: >-
+      Catalogs are keyed by a hash of the English sentence. A sentence rewritten by a rule
+      no longer matches its catalog entry and shows in English; the entries left behind are
+      never looked up.
+    files:
+      - apps/web/src/i18n/translations/*.json
+      - apps/mobile/src/i18n/translations/*.json
+      - apps/desktop/src/i18n/translations/*.json
 
   # Whole areas Kin doesn't ship or brand.
   - reason: Upstream's marketing site, relay and CI, docs, evals, packaging and vendored references.
@@ -738,6 +1002,11 @@ scopes:
       # The server build copies these over the client's icons (applyDevelopmentIconOverrides).
       - assets/dev/blueprint-web-*
     # apps/web/public/kin-icon.png stays one release for tabs that still link it; then delete it.
+
+# New files in branding/assets that upstream has no path for.
+addAssets:
+  # The iPhone icon's star is its own layer so each colour can follow light and dark mode.
+  - assets/prod/app-icon.icon/Assets/star.svg
 
 sourceAssets:
   apps/web/src/components/T3Wordmark.tsx: ba20ddca13c7436ca7ad1f25fbc1acc67b95b9242573fd6e70611f389deabf4d

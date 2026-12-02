@@ -179,6 +179,43 @@ describe("kin-brand", () => {
       const { root, repo } = yield* makeRepo({ assets: { "app/missing.png": "x" } });
       const message = yield* failure(brand(repo, path.join(root, "kin")));
       assert.include(message, "asset replaces nothing: app/missing.png");
+
+      // Named in addAssets, a new file is copied in and scanned; once the checkout has that path
+      // it must be reviewed.
+      const fs = yield* FileSystem.FileSystem;
+      const added = yield* makeRepo({
+        assets: { "app/layer.svg": "<svg/>", "app/name.ts": "x" },
+        rules: RULES.replace("leaks:", "addAssets: [app/layer.svg, app/name.ts]\nleaks:"),
+      });
+      assert.include(
+        yield* failure(brand(added.repo, path.join(added.root, "kin"))),
+        "addAssets names app/name.ts, but the copy now has that file",
+      );
+      const leaky = yield* makeRepo({
+        assets: { "app/layer.svg": '<svg><a href="https://t3.codes"/></svg>' },
+        rules: RULES.replace("leaks:", "addAssets: [app/layer.svg]\nleaks:"),
+      });
+      assert.include(
+        yield* failure(brand(leaky.repo, path.join(leaky.root, "kin"))),
+        'app/layer.svg:1 [t3-domain] "https://t3.codes"',
+      );
+      const fresh = yield* makeRepo({
+        assets: { "app/layer.svg": "<svg/>" },
+        rules: RULES.replace("leaks:", "addAssets: [app/layer.svg, app/gone.svg]\nleaks:"),
+      });
+      assert.include(
+        yield* failure(brand(fresh.repo, path.join(fresh.root, "kin"))),
+        "addAssets names app/gone.svg, but branding/assets has no such file",
+      );
+      const ok = yield* makeRepo({
+        assets: { "app/layer.svg": "<svg/>" },
+        rules: RULES.replace("leaks:", "addAssets: [app/layer.svg]\nleaks:"),
+      });
+      yield* brand(ok.repo, path.join(ok.root, "kin"));
+      assert.strictEqual(
+        yield* fs.readFileString(path.join(ok.root, "kin", "app/layer.svg")),
+        "<svg/>",
+      );
     }).pipe(Effect.scoped, Effect.provide(TestLayer)),
   );
 
@@ -407,11 +444,11 @@ describe("kin-brand", () => {
           );
         assert.include(
           yield* fs.readFileString(path.join(repo, "apps/web/index.html")),
-          "<title>Kin</title>",
+          "<title>Avalon Flow</title>",
         );
         assert.include(
           yield* fs.readFileString(path.join(repo, "apps/web/public/manifest.webmanifest")),
-          '"short_name": "Kin"',
+          '"short_name": "Avalon Flow"',
         );
         assert.strictEqual(
           yield* fs.readFileString(path.join(repo, outside)),
@@ -432,27 +469,27 @@ describe("kin-brand", () => {
   );
 
   it.live(
-    "fails when the web app's first-paint name isn't Kin, however its files are laid out",
+    "fails when the web app's first-paint name isn't Avalon Flow, however its files are laid out",
     () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
         // Names in a comment or nested in the manifest don't count; a multi-line call does.
         const files = {
           "apps/web/index.html":
-            "<html><head><!-- <title>Kin</title> --><title>T3 Code</title></head></html>\n",
+            "<html><head><!-- <title>Avalon Flow</title> --><title>T3 Code</title></head></html>\n",
           "apps/web/vite.config.ts":
-            'const title = formatAppDisplayName({\n  // baseName: "Kin",\n  baseName: "T3 Code",\n  stageLabel,\n});\n',
+            'const title = formatAppDisplayName({\n  // baseName: "Avalon Flow",\n  baseName: "T3 Code",\n  stageLabel,\n});\n',
           "apps/web/src/branding.logic.ts":
             'export const stage = (input) =>\n  input.development\n    ? "Dev"\n    : "Beta";\n',
           "apps/web/public/manifest.webmanifest":
-            '{ "icons": [{ "name": "Kin" }], "name": "T3 Code", "short_name": "Kin" }\n',
+            '{ "icons": [{ "name": "Avalon Flow" }], "name": "T3 Code", "short_name": "Avalon Flow" }\n',
           // T3 Code's own phone app may be named; the app itself, even unbranded, may not.
           "apps/web/src/components/onboarding/WelcomePage.tsx":
             "export const Welcome = () => (\n  <main>\n    {/* Welcome to T3 Code */}\n    <h1>\n      Welcome to T3 Code\n    </h1>\n    <span>Use T3 Code on your phone</span>\n  </main>\n);\n",
         };
         const unbranded = yield* makeRepo({ files });
         const message = yield* failure(brand(unbranded.repo, path.join(unbranded.root, "kin")));
-        assert.include(message, 'apps/web/index.html: <title> is "T3 Code", not "Kin"');
+        assert.include(message, 'apps/web/index.html: <title> is "T3 Code", not "Avalon Flow"');
         assert.include(message, 'apps/web/vite.config.ts: the title the build stamps is "T3 Code"');
         assert.include(
           message,
@@ -460,7 +497,7 @@ describe("kin-brand", () => {
         );
         assert.include(
           message,
-          'apps/web/public/manifest.webmanifest: name is "T3 Code", not "Kin"',
+          'apps/web/public/manifest.webmanifest: name is "T3 Code", not "Avalon Flow"',
         );
         assert.include(message, "apps/web/src/branding.ts is missing; it holds APP_BASE_NAME");
         assert.notInclude(message, "short_name");
@@ -483,7 +520,7 @@ describe("kin-brand", () => {
           },
           rules: RULES.replace(
             "ignore:",
-            "  - files: [apps/web/index.html, apps/web/vite.config.ts, apps/web/src/branding.ts, apps/web/public/manifest.webmanifest]\n    from: T3 Code\n    to: Kin\n  - files: [apps/web/src/branding.logic.ts]\n    from: Beta\n    to: Latest\n    exact: true\nignore:",
+            "  - files: [apps/web/index.html, apps/web/vite.config.ts, apps/web/src/branding.ts, apps/web/public/manifest.webmanifest]\n    from: T3 Code\n    to: Avalon Flow\n  - files: [apps/web/src/branding.logic.ts]\n    from: Beta\n    to: Latest\n    exact: true\nignore:",
           ),
         });
         yield* brand(branded.repo, path.join(branded.root, "kin"));
