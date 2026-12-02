@@ -221,7 +221,70 @@ function getDiffReviewSelectionPoint(
   return null;
 }
 
+function formatDiffReviewLine(line: DiffReviewLine): string {
+  return `${getDiffChangeMarker(line.change)}${line.content}`;
+}
+
+function diffReviewPointOnSide(
+  line: DiffReviewLine,
+  side: SelectionSide,
+): { lineNumber: number; side: SelectionSide } | null {
+  const lineNumber = side === "deletions" ? line.oldLineNumber : line.newLineNumber;
+  return lineNumber === null ? getDiffReviewSelectionPoint(line) : { lineNumber, side };
+}
+
+/**
+ * Where a comment's lines are in `fileDiff` now. Its stored line numbers go stale when a
+ * refresh shifts the file, so the excerpt it quotes decides, preferring the nearest match.
+ */
 export function restoreDiffReviewCommentRange(
+  fileDiff: FileDiffMetadata,
+  comment: ReviewCommentContext,
+): SelectedLineRange | null {
+  const range = restoreStoredDiffReviewCommentRange(fileDiff, comment);
+  const [header, ...excerpt] = comment.diff.split("\n");
+  if (!header?.startsWith("@@") || excerpt.length === 0) return range;
+
+  const rows = buildDiffReviewLines(fileDiff, !fileDiff.isPartial);
+  const matchesAt = (index: number) =>
+    excerpt.every((line, offset) => {
+      const row = rows[index + offset];
+      return row !== undefined && formatDiffReviewLine(row) === line;
+    });
+  if (range) {
+    const startIndex = findDiffReviewLineIndex(fileDiff, range.start, range.side);
+    const endIndex = findDiffReviewLineIndex(fileDiff, range.end, range.endSide ?? range.side);
+    if (
+      startIndex >= 0 &&
+      endIndex - startIndex + 1 === excerpt.length &&
+      matchesAt(startIndex)
+    ) {
+      return range;
+    }
+  }
+
+  let matchIndex = -1;
+  for (let index = 0; index + excerpt.length <= rows.length; index += 1) {
+    if (
+      matchesAt(index) &&
+      (matchIndex < 0 ||
+        Math.abs(index - comment.startIndex) < Math.abs(matchIndex - comment.startIndex))
+    ) {
+      matchIndex = index;
+    }
+  }
+  if (matchIndex < 0) return null;
+  const startSide = comment.selection?.side ?? "additions";
+  const start = diffReviewPointOnSide(rows[matchIndex]!, startSide);
+  const end = diffReviewPointOnSide(
+    rows[matchIndex + excerpt.length - 1]!,
+    comment.selection?.endSide ?? startSide,
+  );
+  if (!start || !end) return null;
+  return { start: start.lineNumber, side: start.side, end: end.lineNumber, endSide: end.side };
+}
+
+function restoreStoredDiffReviewCommentRange(
   fileDiff: FileDiffMetadata,
   comment: ReviewCommentContext,
 ): SelectedLineRange | null {
