@@ -322,8 +322,8 @@ export function makeAntigravityAcpAdapterFlavor(
     ...(profileDirectory === undefined
       ? {}
       : {
-          watchPromptOutcome: (sessionId, turnStart) =>
-            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
+          watchPromptOutcome: (sessionId, turnStart, watchOptions) =>
+            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart, watchOptions),
           subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds, childSessionIds }) =>
             readAntigravityChildrenAtWork({
               profileDirectory,

@@ -448,4 +448,191 @@ describe("watchAntigravityPromptOutcome", () => {
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect(
+    "recovers a follow-up turn first-call 404 only when prior replies belong to the unchanged model",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profileDirectory = yield* fs.makeTempDirectoryScoped();
+        const conversations = path.join(profileDirectory, "antigravity-acp", "conversations");
+        yield* fs.makeDirectory(conversations, { recursive: true });
+        const input = Buffer.from("Follow up.");
+        const reply = Buffer.from("FIXTURE_OK");
+
+        const makeSession = (sessionId: string) => {
+          let nextIndex = 0;
+          const dbPath = path.join(conversations, `${sessionId}.db`);
+          const appendSteps = (steps: ReadonlyArray<readonly [number, Uint8Array]>) => {
+            const database = new NodeSqlite.DatabaseSync(dbPath);
+            try {
+              database.exec(
+                "CREATE TABLE IF NOT EXISTS steps (idx INTEGER PRIMARY KEY, step_type INTEGER, step_payload BLOB)",
+              );
+              const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?)");
+              for (const [type, payload] of steps) insert.run(nextIndex++, type, payload);
+            } finally {
+              database.close();
+            }
+          };
+          return { sessionId, dbPath, appendSteps };
+        };
+
+        // 1. Same session & unchanged model: Turn 1 answered, Turn 2 hits ESF 404 on first call.
+        const session = makeSession("e6aba774-5472-4277-b6ee-27b2e05570a8");
+        const turn1Check = yield* watchAntigravityPromptOutcome(
+          profileDirectory,
+          session.sessionId,
+        );
+        session.appendSteps([
+          [USER_INPUT, input],
+          [PLANNER_RESPONSE, reply],
+        ]);
+        assert.isUndefined(yield* turn1Check({ stopReason: "end_turn" }));
+
+        for (const error of [STATUS_NOT_FOUND_ERROR, NOT_FOUND_ERROR]) {
+          const followUpCheck = yield* watchAntigravityPromptOutcome(
+            profileDirectory,
+            session.sessionId,
+            undefined,
+            { priorModelEvidence: turn1Check },
+          );
+          session.appendSteps([
+            [USER_INPUT, input],
+            [ERROR_MESSAGE, error],
+          ]);
+          assert.deepEqual(failureOf(yield* followUpCheck({ stopReason: "end_turn" })), {
+            ...reusable({
+              class: "provider_error",
+              message: "Requested entity was not found.",
+              code: "NOT_FOUND",
+              retryable: true,
+            }),
+            resumeWith: "continue",
+          });
+        }
+
+        // Earlier turn's 404 does not leak into the next turn when it succeeds or writes no steps.
+        const cleanFollowUp = yield* watchAntigravityPromptOutcome(
+          profileDirectory,
+          session.sessionId,
+          undefined,
+          { priorModelEvidence: turn1Check },
+        );
+        assert.isUndefined(yield* cleanFollowUp({ stopReason: "end_turn" }));
+        session.appendSteps([
+          [USER_INPUT, input],
+          [PLANNER_RESPONSE, reply],
+        ]);
+        assert.isUndefined(yield* cleanFollowUp({ stopReason: "end_turn" }));
+
+        // A mid-turn steer during a same-model follow-up turn keeps the prior-turn model baseline
+        // even if the follow-up turn itself has not written a PLANNER_RESPONSE yet.
+        const followUpBeforeSteer = yield* watchAntigravityPromptOutcome(
+          profileDirectory,
+          session.sessionId,
+          undefined,
+          { priorModelEvidence: cleanFollowUp },
+        );
+        session.appendSteps([[USER_INPUT, input]]);
+        const followUpSteerCheck = yield* watchAntigravityPromptOutcome(
+          profileDirectory,
+          session.sessionId,
+          followUpBeforeSteer,
+        );
+        session.appendSteps([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, STATUS_NOT_FOUND_ERROR],
+        ]);
+        assert.deepEqual(failureOf(yield* followUpSteerCheck({ stopReason: "end_turn" })), {
+          ...reusable({
+            class: "provider_error",
+            message: "Requested entity was not found.",
+            code: "NOT_FOUND",
+            retryable: true,
+          }),
+          resumeWith: "continue",
+        });
+
+        // 2. Model switch: a new model has no priorModelEvidence, so a first-call 404 fails fast,
+        // and retrying that same switched model still ignores the earlier model's replies.
+        const switchedTurnCheck = yield* watchAntigravityPromptOutcome(
+          profileDirectory,
+          session.sessionId,
+        );
+        session.appendSteps([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, STATUS_NOT_FOUND_ERROR],
+        ]);
+        const switchedFailure = failureOf(yield* switchedTurnCheck({ stopReason: "end_turn" }));
+        assert.equal(switchedFailure?.failure.retryable, false);
+        assert.isUndefined(switchedFailure?.resumeWith);
+
+        const switchedRetryCheck = yield* watchAntigravityPromptOutcome(
+          profileDirectory,
+          session.sessionId,
+          undefined,
+          { priorModelEvidence: switchedTurnCheck },
+        );
+        session.appendSteps([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, STATUS_NOT_FOUND_ERROR],
+        ]);
+        const switchedRetryFailure = failureOf(
+          yield* switchedRetryCheck({ stopReason: "end_turn" }),
+        );
+        assert.equal(switchedRetryFailure?.failure.retryable, false);
+        assert.isUndefined(switchedRetryFailure?.resumeWith);
+
+        // 3. Cross-restart follow-up (`priorModelEvidence: true`): recovers when the session log
+        // already has a PLANNER_RESPONSE, and still fails fast on a log that never answered.
+        const restartFollowUp = yield* watchAntigravityPromptOutcome(
+          profileDirectory,
+          session.sessionId,
+          undefined,
+          { priorModelEvidence: true },
+        );
+        session.appendSteps([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, STATUS_NOT_FOUND_ERROR],
+        ]);
+        assert.deepEqual(failureOf(yield* restartFollowUp({ stopReason: "end_turn" })), {
+          ...reusable({
+            class: "provider_error",
+            message: "Requested entity was not found.",
+            code: "NOT_FOUND",
+            retryable: true,
+          }),
+          resumeWith: "continue",
+        });
+
+        const unansweredSession = makeSession("e6aba774-5472-4277-b6ee-27b2e05570a9");
+        const unansweredTurn1 = yield* watchAntigravityPromptOutcome(
+          profileDirectory,
+          unansweredSession.sessionId,
+        );
+        unansweredSession.appendSteps([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, STATUS_NOT_FOUND_ERROR],
+        ]);
+        assert.equal(
+          failureOf(yield* unansweredTurn1({ stopReason: "end_turn" }))?.failure.retryable,
+          false,
+        );
+        const unansweredTurn2 = yield* watchAntigravityPromptOutcome(
+          profileDirectory,
+          unansweredSession.sessionId,
+          undefined,
+          { priorModelEvidence: true },
+        );
+        unansweredSession.appendSteps([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, STATUS_NOT_FOUND_ERROR],
+        ]);
+        const unansweredFailure = failureOf(yield* unansweredTurn2({ stopReason: "end_turn" }));
+        assert.equal(unansweredFailure?.failure.retryable, false);
+        assert.isUndefined(unansweredFailure?.resumeWith);
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

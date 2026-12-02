@@ -451,6 +451,15 @@ type AcpPromptOutcomeCheck = (
   options?: { readonly retired?: boolean },
 ) => Effect.Effect<AcpPromptOutcomeFailure | "completed" | undefined>;
 
+interface AcpPromptOutcomeWatchOptions {
+  /**
+   * Earlier prompt check from the same session and unchanged model, or `true` when
+   * persisted turn history confirms an earlier turn already completed on this session
+   * with the same model.
+   */
+  readonly priorModelEvidence?: AcpPromptOutcomeCheck | true | undefined;
+}
+
 export interface AcpAdapterV2Flavor {
   readonly buildAttachmentPrompt?: (input: {
     readonly text: string;
@@ -462,14 +471,13 @@ export interface AcpAdapterV2Flavor {
   /** The flavor's runtime refuses a version the policy rates broken when it starts. */
   readonly checksVersionAtHandshake?: boolean;
   /**
-   * Runs before `session/prompt`; the check reports a failure hidden by a clean stop or a
-   * retired (silent) prompt, or `completed` if the agent had finished. A failure restarts the
-   * runtime; a `broken` thread starts a fresh session. A prompt-steer passes its turn's first
-   * check as `turnStart`, so evidence from earlier in the turn still counts.
+   * Runs before `session/prompt` to catch failures hidden by a clean stop or retired prompt.
+   * Prompt-steers pass `turnStart`; unchanged-model follow-ups pass `options.priorModelEvidence`.
    */
   readonly watchPromptOutcome?: (
     sessionId: string,
     turnStart?: AcpPromptOutcomeCheck,
+    options?: AcpPromptOutcomeWatchOptions,
   ) => Effect.Effect<AcpPromptOutcomeCheck>;
   readonly requiresSignIn?: (cause: unknown) => boolean;
   /**
@@ -2616,6 +2624,25 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         });
   const driver = flavor.driver;
   const continuationRequests = options.continuationRequests;
+  // Survives idle openSession releases so follow-up turns on the same session and model
+  // keep their model-reachability baseline, while switching models replaces the entry.
+  const MAX_MODEL_OUTCOME_BASELINES = 512;
+  const modelOutcomeBaselines = new Map<
+    string,
+    { readonly model: string; readonly check: AcpPromptOutcomeCheck }
+  >();
+  const rememberModelOutcomeBaseline = (
+    sessionId: string,
+    model: string,
+    check: AcpPromptOutcomeCheck,
+  ) => {
+    modelOutcomeBaselines.delete(sessionId);
+    modelOutcomeBaselines.set(sessionId, { model, check });
+    if (modelOutcomeBaselines.size > MAX_MODEL_OUTCOME_BASELINES) {
+      const oldest = modelOutcomeBaselines.keys().next().value;
+      if (oldest !== undefined) modelOutcomeBaselines.delete(oldest);
+    }
+  };
 
   const readCapabilities = Effect.gen(function* () {
     if (flavor.supportsNativeGoals === undefined) return flavor.capabilities;
@@ -2924,6 +2951,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* resetPublishedCatalogKey;
         });
         const activeSelection = yield* Ref.make<ModelSelection | null>(null);
+        const activeAppliedModel = yield* Ref.make<string | null>(null);
         const activeInteractionMode = yield* Ref.make<ProviderInteractionMode | null>(null);
         // Mode values configureSession left the agent in; a later difference is the agent's own change.
         const configuredModes = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
@@ -8709,6 +8737,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           // The selection was configured against the provisional setup's
           // options, so the next turn re-applies it against the real ones.
           yield* Ref.set(activeSelection, null);
+          yield* Ref.set(activeAppliedModel, null);
           yield* Ref.set(activeInteractionMode, null);
           // A build snapshot saved before the adoption was seen holds the
           // provisional state; one saved by a deferred openSession
@@ -9471,6 +9500,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* Ref.set(activeSessionId, candidate.sessionId);
             yield* setActiveSessionSetup(candidate);
             yield* Ref.set(activeSelection, null);
+            yield* Ref.set(activeAppliedModel, null);
             yield* Ref.set(activeInteractionMode, null);
             yield* Ref.set(promptInstructionStates, new Map());
             yield* Ref.set(promptRuntimeInstructions, new Map());
@@ -9623,6 +9653,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           unsetOptionDefaults: NonNullable<ModelSelection["options"]> = [],
         ) {
           yield* Ref.set(activeSelection, null);
+          yield* Ref.set(activeAppliedModel, null);
           yield* validateModelSelection(modelSelection);
           const requestedModel = flavor.resolveModelId?.(modelSelection) ?? modelSelection.model;
           // Invalid params is the agent refusing the value, and the runtime
@@ -9693,6 +9724,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             });
           }
           const configOptions = yield* runtime.getConfigOptions;
+          const currentConfigModel = findModelConfigOption(configOptions);
+          const effectiveModel =
+            appliedModel ??
+            (currentConfigModel?.type === "select" ? currentConfigModel.currentValue : undefined) ??
+            startResult.sessionSetupResult.models?.currentModelId ??
+            (requestedModel.length > 0 ? requestedModel : modelSelection.model);
           // A picked mode applies only when the flavor places it within the bound; an unknown mode
           // could be the agent's own skip-approval mode. Modes known to be permission levels are
           // also bounded by the thread's runtime mode, so model options cannot widen it.
@@ -9886,6 +9923,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             }
           }
           yield* validateModelSelection(modelSelection);
+          yield* Ref.set(activeAppliedModel, effectiveModel);
           yield* Ref.set(configuredModes, yield* readModes);
           yield* Ref.set(configuredRuntimeMode, runtimePolicy.runtimeMode);
           yield* publishSessionConfiguration(runtime);
@@ -10736,6 +10774,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* Ref.set(activeSessionSetup, null);
           yield* resetPublishedCatalogKey;
           yield* Ref.set(activeSelection, null);
+          yield* Ref.set(activeAppliedModel, null);
           yield* Ref.set(activeInteractionMode, null);
           // A failed prompt may have been dropped, so the fresh runtime sends T3's notes again.
           yield* Ref.set(promptInstructionStates, new Map());
@@ -11431,10 +11470,28 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               }
               return;
             }
+            const currentModel =
+              (yield* Ref.get(activeAppliedModel)) ??
+              flavor.resolveModelId?.(turnInput.modelSelection) ??
+              turnInput.modelSelection.model;
+            const existingModelBaseline = modelOutcomeBaselines.get(requestedSessionId);
+            const priorModelEvidence: AcpPromptOutcomeWatchOptions["priorModelEvidence"] =
+              existingModelBaseline?.model === currentModel
+                ? existingModelBaseline.check
+                : turnInput.nativeThreadHasCompletedSameModelTurn === true
+                  ? true
+                  : undefined;
             const checkPromptOutcome =
               flavor.watchPromptOutcome === undefined
                 ? undefined
-                : yield* flavor.watchPromptOutcome(requestedSessionId);
+                : yield* flavor.watchPromptOutcome(
+                    requestedSessionId,
+                    undefined,
+                    priorModelEvidence === undefined ? undefined : { priorModelEvidence },
+                  );
+            if (checkPromptOutcome !== undefined) {
+              rememberModelOutcomeBaseline(requestedSessionId, currentModel, checkPromptOutcome);
+            }
             context.turnOutcomeCheck = checkPromptOutcome;
             const promptGeneration = yield* Ref.get(runtimeCallbackGeneration);
             const promptOptions = {
@@ -11541,13 +11598,35 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 });
               }
               const generation = yield* Ref.get(runtimeCallbackGeneration);
+              const steerCurrentModel =
+                (yield* Ref.get(activeAppliedModel)) ??
+                flavor.resolveModelId?.(context.input.modelSelection) ??
+                context.input.modelSelection.model;
+              const steerPriorModelEvidence: AcpPromptOutcomeWatchOptions["priorModelEvidence"] =
+                context.turnOutcomeCheck !== undefined
+                  ? undefined
+                  : modelOutcomeBaselines.get(context.nativeThreadId)?.model === steerCurrentModel
+                    ? modelOutcomeBaselines.get(context.nativeThreadId)?.check
+                    : context.input.nativeThreadHasCompletedSameModelTurn === true
+                      ? true
+                      : undefined;
               const checkPromptOutcome =
                 flavor.watchPromptOutcome === undefined
                   ? undefined
                   : yield* flavor.watchPromptOutcome(
                       context.nativeThreadId,
                       context.turnOutcomeCheck,
+                      steerPriorModelEvidence === undefined
+                        ? undefined
+                        : { priorModelEvidence: steerPriorModelEvidence },
                     );
+              if (checkPromptOutcome !== undefined && context.turnOutcomeCheck === undefined) {
+                rememberModelOutcomeBaseline(
+                  context.nativeThreadId,
+                  steerCurrentModel,
+                  checkPromptOutcome,
+                );
+              }
               const dispatched = yield* Deferred.make<void, never>();
               const steered = yield* runRuntimeCallbackAtGeneration(
                 generation,
@@ -12549,6 +12628,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     yield* Ref.set(loadingSessionId, null);
                     yield* setActiveSessionSetup(activated);
                     yield* Ref.set(activeSelection, null);
+                    yield* Ref.set(activeAppliedModel, null);
                     yield* Ref.set(activeInteractionMode, null);
                   }
                   const state = yield* Ref.get(snapshot);
@@ -12687,6 +12767,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   yield* Ref.set(activeSessionId, forked.sessionId);
                   yield* setActiveSessionSetup(forked);
                   yield* Ref.set(activeSelection, null);
+                  yield* Ref.set(activeAppliedModel, null);
                   yield* Ref.set(activeInteractionMode, null);
                   itemIdentityVersion = 2;
                   const now = yield* DateTime.now;

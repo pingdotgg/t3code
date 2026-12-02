@@ -507,13 +507,16 @@ function makeLocalCommandHarness(input: {
   readonly recoveryReadFailure?: string;
   readonly previousTurn?: {
     readonly runStatus: "failed" | "completed" | "interrupted";
-    readonly turnStatus: "running" | "completed" | "interrupted";
+    readonly turnStatus: "running" | "completed" | "interrupted" | "failed";
     readonly differentThread?: boolean;
     readonly liveSession?: boolean;
     readonly interruptFailure?: boolean;
     readonly interruptCurrentRun?: boolean;
     /** Puts the running turn on an attempt a steering restart superseded. */
     readonly supersededTurn?: boolean;
+    readonly model?: string;
+    readonly nativeThreadId?: string;
+    readonly promptDropped?: true;
   };
   /**
    * A side chat whose context targets this run, an earlier run that failed or was cancelled before
@@ -998,6 +1001,9 @@ function makeLocalCommandHarness(input: {
           rootNodeId: NodeId.make("previous-root"),
           providerInstanceId: newInstanceId,
           providerThreadId: previousProviderThreadId,
+          ...(input.previousTurn.nativeThreadId === undefined
+            ? {}
+            : { nativeThreadId: input.previousTurn.nativeThreadId }),
           providerTurnId: null,
           reason: "initial",
           status: input.previousTurn.supersededTurn === true ? "superseded" : "interrupted",
@@ -1028,6 +1034,14 @@ function makeLocalCommandHarness(input: {
           ...run,
           id: previousRunId,
           ordinal: 1,
+          ...(input.previousTurn.model === undefined
+            ? {}
+            : {
+                modelSelection: {
+                  ...run.modelSelection,
+                  model: input.previousTurn.model,
+                },
+              }),
           status: input.previousTurn.runStatus,
           rootNodeId:
             input.previousTurn.supersededTurn === true
@@ -1076,6 +1090,7 @@ function makeLocalCommandHarness(input: {
           ordinal: 1,
           nativeTurnRef: null,
           status: input.previousTurn.turnStatus,
+          ...(input.previousTurn.promptDropped === true ? { promptDropped: true as const } : {}),
           startedAt: now,
           completedAt: input.previousTurn.turnStatus === "running" ? null : now,
         },
@@ -3686,3 +3701,70 @@ effectIt.effect("rejects citation expansion before opening a provider session", 
     expect(harness.projection().messages[0]?.text).toBe(text);
   }),
 );
+
+for (const scenario of [
+  {
+    name: "marks nativeThreadHasCompletedSameModelTurn when an earlier turn on the same native thread and model completed",
+    previousTurn: {
+      runStatus: "completed" as const,
+      turnStatus: "completed" as const,
+      model: "gpt-5.4",
+      nativeThreadId: "existing-native-conversation",
+    },
+    expected: true,
+  },
+  {
+    name: "clears nativeThreadHasCompletedSameModelTurn when the user switched models",
+    previousTurn: {
+      runStatus: "completed" as const,
+      turnStatus: "completed" as const,
+      model: "gpt-5.3",
+      nativeThreadId: "existing-native-conversation",
+    },
+    expected: false,
+  },
+  {
+    name: "clears nativeThreadHasCompletedSameModelTurn when the prior same-model turn failed",
+    previousTurn: {
+      runStatus: "failed" as const,
+      turnStatus: "failed" as const,
+      model: "gpt-5.4",
+      nativeThreadId: "existing-native-conversation",
+    },
+    expected: false,
+  },
+  {
+    name: "clears nativeThreadHasCompletedSameModelTurn when the prior turn was dropped",
+    previousTurn: {
+      runStatus: "completed" as const,
+      turnStatus: "completed" as const,
+      model: "gpt-5.4",
+      nativeThreadId: "existing-native-conversation",
+      promptDropped: true as const,
+    },
+    expected: false,
+  },
+  {
+    name: "clears nativeThreadHasCompletedSameModelTurn when the prior turn ran on a different native session",
+    previousTurn: {
+      runStatus: "completed" as const,
+      turnStatus: "completed" as const,
+      model: "gpt-5.4",
+      nativeThreadId: "different-native-conversation",
+    },
+    expected: false,
+  },
+]) {
+  effectIt.effect(scenario.name, () =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({
+        text: "Follow up on same thread",
+        previousTurn: scenario.previousTurn,
+      });
+      yield* harness.start;
+      expect(harness.startRootRun).toHaveBeenCalledTimes(1);
+      const call = harness.startRootRun.mock.calls[0]?.[0];
+      expect(call?.nativeThreadHasCompletedSameModelTurn).toBe(scenario.expected);
+    }),
+  );
+}
