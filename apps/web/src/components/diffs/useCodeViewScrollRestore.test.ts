@@ -68,14 +68,19 @@ describe("createCodeViewScrollRestore", () => {
     expect(shrunk.scrolls).toEqual([{ type: "position", position: 1500 }]);
   });
 
-  it("keeps where the user scrolls while the saved position is still loading", () => {
+  it("keeps loading but stays where the user scrolls while the saved position is pending", () => {
     const first = viewer(10_000);
     mount("thread-e", first).onScroll(4000, first.instance);
 
     const loading = viewer(700);
-    const restore = mount("thread-e", loading, false, () => {});
+    let batches = 0;
+    const restore = mount("thread-e", loading, false, () => {
+      batches += 1;
+    });
     restore.onScroll(0, loading.instance);
     restore.onScroll(150, loading.instance);
+    restore.flush();
+    expect(batches).toBe(2);
     loading.instance.scrollHeight = 10_000;
     restore.update("thread-e", true, null);
     restore.flush();
