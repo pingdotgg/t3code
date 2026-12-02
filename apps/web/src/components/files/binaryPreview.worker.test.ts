@@ -496,3 +496,83 @@ it("lists v7 TAR folders, marked only by a trailing slash, as folders", async ()
     vi.unstubAllGlobals();
   }
 });
+
+it("opens TAR members whose header uses a signed-byte checksum", async () => {
+  const encode = (value: string) => new TextEncoder().encode(value);
+  const buildSignedTar = (checksumOffset: number) => {
+    const bytes = new Uint8Array(2048);
+    const contents = encode("hello");
+    bytes.set(encode("café.txt"), 0);
+    bytes.set(encode(contents.length.toString(8).padStart(11, "0") + "\0"), 124);
+    bytes.set(encode("00000000000\0"), 136);
+    bytes.fill(32, 148, 156);
+    bytes.set(encode("0"), 156);
+    const signedSum = bytes
+      .subarray(0, 512)
+      .reduce((acc, byte) => acc + (byte < 128 ? byte : byte - 256), 0);
+    bytes.set(encode((signedSum + checksumOffset).toString(8).padStart(6, "0") + "\0 "), 148);
+    bytes.set(contents, 512);
+    return bytes;
+  };
+
+  try {
+    const request = await startWorker();
+    const valid = buildSignedTar(0);
+    const opened = await request({
+      type: "open",
+      kind: "archive",
+      name: "signed.tar",
+      bytes: valid.buffer,
+    });
+    expect(opened).toEqual({
+      type: "archive",
+      entries: [
+        {
+          path: "café.txt",
+          size: 5,
+          directory: false,
+          modified: "1970-01-01T00:00:00.000Z",
+        },
+      ],
+    });
+    const entry = await request({ type: "entry", path: "café.txt" });
+    if (entry.type !== "entry") throw new Error(`Expected entry, got ${entry.type}`);
+    expect(new TextDecoder().decode(entry.bytes)).toBe("hello");
+
+    const damaged = buildSignedTar(1);
+    expect(
+      await request({
+        type: "open",
+        kind: "archive",
+        name: "damaged.tar",
+        bytes: damaged.buffer,
+      }),
+    ).toMatchObject({ type: "error", code: "tar-header-damaged" });
+
+    // A blank checksum field must stay rejected even if high-bit bytes bring the signed sum to 0.
+    const blankZero = new Uint8Array(1536);
+    blankZero[0] = 0x80;
+    blankZero[1] = 0x80;
+    expect(
+      await request({
+        type: "open",
+        kind: "archive",
+        name: "blank.tar",
+        bytes: blankZero.buffer,
+      }),
+    ).toMatchObject({ type: "error", code: "tar-header-damaged" });
+
+    const nonOctal = buildSignedTar(0);
+    nonOctal.set(encode("888888\0 "), 148);
+    expect(
+      await request({
+        type: "open",
+        kind: "archive",
+        name: "nonoctal.tar",
+        bytes: nonOctal.buffer,
+      }),
+    ).toMatchObject({ type: "error", code: "tar-numeric-format" });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
