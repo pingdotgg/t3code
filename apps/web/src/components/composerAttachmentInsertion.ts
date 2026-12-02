@@ -82,12 +82,31 @@ export function insertComposerContextReferencesInEditor(
   return true;
 }
 
-export function captureComposerAttachmentInsertion(editor: Editor) {
+export function captureComposerAttachmentInsertion(editor: Editor, readDraftKey: () => string) {
   const order = nextInsertionOrder++;
+  const draftKey = readDraftKey();
   let { from, to } = editor.state.selection;
   let lost = false;
+  let doc = editor.state.doc;
+  // Switching threads swaps the draft without a transaction, so positions follow only this
+  // draft's edits and carry across a swap back through its unchanged Markdown.
+  const followDraft = (current: typeof doc) => {
+    if (readDraftKey() !== draftKey) return false;
+    if (current === doc) return true;
+    const before = serializeEditorDoc(doc);
+    const after = serializeEditorDoc(current);
+    const carry = (pos: number) =>
+      flatToPm(after, markdownToFlat(after, flatToMarkdown(before, pmToFlat(before, pos))));
+    lost ||= before.value !== after.value;
+    from = carry(from);
+    to = carry(to);
+    doc = current;
+    return true;
+  };
   const track = ({ transaction, appendedTransactions }: EditorEvents["transaction"]) => {
     for (const tr of [transaction, ...appendedTransactions]) {
+      if (!followDraft(tr.before)) continue;
+      doc = tr.doc;
       // Stay before text typed at the paste point, but after an earlier capture's references.
       const insertion: { order: number; from: number; end: number } | undefined =
         tr.getMeta(INSERTION_ORDER_META);
@@ -116,6 +135,7 @@ export function captureComposerAttachmentInsertion(editor: Editor) {
       options?: { readonly imageHistory?: ComposerImageHistoryAttachment | undefined },
     ): boolean => {
       dispose();
+      if (editor.isDestroyed || !followDraft(editor.state.doc)) return false;
       if (lost) return false;
       return insertComposerContextReferencesInEditor(editor, references, {
         from,

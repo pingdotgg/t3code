@@ -71,16 +71,34 @@ it("Escape cancels the title edit without closing the right panel sheet", async 
       />
     </RightPanelSheet>,
   );
-  await act(() =>
-    (page.getByRole("button", { name: "Edit title" }).element() as HTMLElement).click(),
-  );
+  const editTitleButton = page.getByRole("button", { name: "Edit title" });
+  await act(() => (editTitleButton.element() as HTMLElement).click());
   const input = page.getByRole("textbox", { name: "Pull request title" });
   await expect.element(input).toHaveFocus();
 
   await userEvent.keyboard("{Escape}");
   await expect.element(input).not.toBeInTheDocument();
+  await expect.element(editTitleButton).toHaveFocus();
   expect(onCloseSheet).not.toHaveBeenCalled();
 
+  await userEvent.keyboard("{Enter}");
+  await expect.element(input).toHaveFocus();
+  await userEvent.keyboard("{Tab}");
+  await expect.element(page.getByRole("button", { name: "Cancel" })).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(input).not.toBeInTheDocument();
+  await expect.element(editTitleButton).toHaveFocus();
+  expect(onCloseSheet).not.toHaveBeenCalled();
+
+  await userEvent.keyboard("{Enter}");
+  await expect.element(input).toHaveFocus();
+  await userEvent.keyboard("{Tab}");
+  await expect.element(page.getByRole("button", { name: "Cancel" })).toHaveFocus();
   await userEvent.keyboard("{Escape}");
-  expect(onCloseSheet).toHaveBeenCalledTimes(1);
+  expect(onCloseSheet).not.toHaveBeenCalled();
+  await expect.element(input).not.toBeInTheDocument();
+  await expect.element(editTitleButton).toHaveFocus();
+
+  await userEvent.keyboard("{Escape}");
+  await vi.waitFor(() => expect(onCloseSheet).toHaveBeenCalledTimes(1));
 });
