@@ -11571,6 +11571,18 @@
   "52bae2226f9ab016": "Excluir",
   "b4ed06cfd051c3f4": "Despertar thread",
   "d49a2e7210b8429e": "Arquivar",
+  "922db6175bbaef23": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " conversa fixada"],
+        "other": [["count"], " conversas fixadas"]
+      }
+    ]
+  ],
+  "fba35dcd2aeebbfe": "Recolhe as conversas fixadas.",
+  "6aee314692865189": "Expande as conversas fixadas.",
   "d5b0e09ba936e07b": "Trabalhando",
   "d6b473a058bd2034": [
     [
