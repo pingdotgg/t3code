@@ -422,7 +422,7 @@ effectIt.effect("restores into a leftover worktree folder that cannot itself be 
   );
 });
 
-effectIt.effect("removes a checkout Git left behind when recreating it failed", () => {
+effectIt.effect("hands a checkout left by a failed recreate to the next restore for setup", () => {
   const worktreePath = `${managedWorktreesDir}/project/feature-restore`;
   let checkedOut = false;
   const createWorktree = vi.fn(() => {
@@ -436,10 +436,6 @@ effectIt.effect("removes a checkout Git left behind when recreating it failed", 
       }),
     );
   });
-  const removeWorktree = vi.fn(() => {
-    checkedOut = false;
-    return Effect.void;
-  });
   return Effect.gen(function* () {
     const { restore, takeRecreated } = yield* ThreadWorktreeRestore;
     const threadId = ThreadId.make("thread_failed_hook_restore");
@@ -450,11 +446,18 @@ effectIt.effect("removes a checkout Git left behind when recreating it failed", 
       branch: "feature/restore",
     }).pipe(Effect.flip);
     expect(failed._tag).toBe("WorktreeRecreateError");
-    expect(removeWorktree).toHaveBeenCalledWith({
-      cwd: "/tmp/provider-turn-start-project",
-      path: worktreePath,
-      force: true,
-    });
+    expect(yield* takeRecreated(threadId)).toBeUndefined();
+    const retry = {
+      id: threadId,
+      projectId: ProjectId.make("project_failed_hook_restore"),
+      worktreePath,
+      branch: "feature/restore",
+    };
+    // The kept checkout is reused, never removed or created again.
+    yield* restore(retry);
+    expect(createWorktree).toHaveBeenCalledTimes(1);
+    expect(yield* takeRecreated(threadId)).toMatchObject({ worktreePath });
+    yield* restore(retry);
     expect(yield* takeRecreated(threadId)).toBeUndefined();
   }).pipe(
     Effect.provide(
@@ -470,7 +473,6 @@ effectIt.effect("removes a checkout Git left behind when recreating it failed", 
             Layer.mock(GitWorkflow.GitWorkflowService)({
               pruneWorktrees: () => Effect.void,
               createWorktree,
-              removeWorktree,
               listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
             }),
             Layer.mock(ProjectService.ProjectService)({

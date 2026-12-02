@@ -126,6 +126,9 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
         ),
       );
   const taskFolders = yield* TaskFolders.TaskFolders;
+  // Git keeps a checkout whose post-checkout hook failed, before setup could run in it.
+  // The next restore hands it over as recreated instead of skipping it as present.
+  const checkoutsAwaitingSetup = new Set<string>();
 
   const resolveRecreateBase = Effect.fn("restoreMissingWorktree.resolveRecreateBase")(function* (
     cwd: string,
@@ -154,7 +157,7 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
     return null;
   });
 
-  const createMissingWorktree = Effect.fn("restoreMissingWorktree.create")(function* (input: {
+  const recreateMissingWorktree = Effect.fn("restoreMissingWorktree.recreate")(function* (input: {
     readonly cwd: string;
     readonly worktreePath: string;
     readonly branch: string;
@@ -192,26 +195,6 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
       path: worktreePath,
     });
   });
-
-  // Git keeps a checkout whose post-checkout hook failed. Setup has not run in it, so a retry
-  // that found it present would skip setup; remove it so the retry recreates it.
-  const recreateMissingWorktree = (input: Parameters<typeof createMissingWorktree>[0]) =>
-    createMissingWorktree(input).pipe(
-      Effect.onError(() =>
-        fileSystem.exists(path.join(input.worktreePath, ".git")).pipe(
-          Effect.flatMap((created) =>
-            created
-              ? gitWorkflow.removeWorktree({
-                  cwd: input.cwd,
-                  path: input.worktreePath,
-                  force: true,
-                })
-              : Effect.void,
-          ),
-          Effect.ignore({ log: true }),
-        ),
-      ),
-    );
 
   return Effect.fn("restoreMissingWorktree")(function* (thread: WorktreeThread) {
     const { worktreePath, branch } = thread;
@@ -255,25 +238,40 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
     }
     const exists = yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true));
     const leftover = exists && (yield* isLeftoverFolder(worktreePath));
-    if ((exists && !leftover) || !(yield* isManagedWorktreePath(worktreePath))) return;
+    const setupOwed = exists && checkoutsAwaitingSetup.has(worktreePath);
+    if ((exists && !leftover && !setupOwed) || !(yield* isManagedWorktreePath(worktreePath)))
+      return;
     const project = yield* projects.getById(thread.projectId).pipe(
       Effect.map(Option.getOrUndefined),
       Effect.orElseSucceed(() => undefined),
     );
     if (project === undefined) return;
-    yield* Effect.logWarning("recreating missing worktree", {
-      threadId: thread.id,
-      worktreePath,
-      branch,
-    });
-    yield* (leftover ? clearLeftovers(worktreePath) : Effect.void).pipe(
-      Effect.andThen(recreateMissingWorktree({ cwd: project.workspaceRoot, worktreePath, branch })),
-      Effect.mapError((cause) =>
-        cause._tag === "WorktreeRecreateNoBaseError"
-          ? cause
-          : new WorktreeRecreateError({ worktreePath, branch, cause }),
-      ),
-    );
+    if (!setupOwed) {
+      yield* Effect.logWarning("recreating missing worktree", {
+        threadId: thread.id,
+        worktreePath,
+        branch,
+      });
+      yield* (leftover ? clearLeftovers(worktreePath) : Effect.void).pipe(
+        Effect.andThen(
+          recreateMissingWorktree({ cwd: project.workspaceRoot, worktreePath, branch }),
+        ),
+        Effect.tapError(() =>
+          fileSystem.exists(path.join(worktreePath, ".git")).pipe(
+            Effect.map((checkedOut) => {
+              if (checkedOut) checkoutsAwaitingSetup.add(worktreePath);
+            }),
+            Effect.ignore,
+          ),
+        ),
+        Effect.mapError((cause) =>
+          cause._tag === "WorktreeRecreateNoBaseError"
+            ? cause
+            : new WorktreeRecreateError({ worktreePath, branch, cause }),
+        ),
+      );
+    }
+    checkoutsAwaitingSetup.delete(worktreePath);
     return { project, worktreePath };
   });
 });
