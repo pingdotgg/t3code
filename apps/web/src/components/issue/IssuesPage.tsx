@@ -597,7 +597,11 @@ export function IssuesPage() {
                 key={`${error.environmentId}:${error.projectTitle}`}
                 className="px-3 text-xs text-destructive"
               >
-                {error.projectTitle}: {error.message}
+                {gt("{environment} · {project}: {message}", {
+                  environment: environmentLabels.get(error.environmentId) ?? error.environmentId,
+                  project: error.projectTitle,
+                  message: error.message,
+                })}
               </p>
             ))}
             {group.tracker.configured && group.rows.length === 0 && group.errors.length === 0 ? (
