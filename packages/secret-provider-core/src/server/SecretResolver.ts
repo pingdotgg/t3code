@@ -1,6 +1,6 @@
 // Reads secrets that settings point at through a configured secret provider. Each read, including
-// a failed one, is held for the server's life so rebuilds never re-prompt an unlock; `invalidate`
-// (the Settings refresh) and a `fresh` read are the only ways to read again.
+// a failed one, is held for the server's life so rebuilds never re-prompt an unlock; `invalidate`,
+// a `fresh` read, and removing the provider are the ways to read again.
 import type { SecretReference, ServerSettings } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -68,8 +68,12 @@ export const make = Effect.fn("SecretResolver.make")(function* (options: {
     reference: SecretReference,
   ): ReadablePlan | undefined => {
     const provider = providers[reference.provider];
-    const entry = provider === undefined ? undefined : driversByKind.get(provider.kind);
-    if (provider === undefined || entry === undefined) return undefined;
+    if (provider === undefined) {
+      cache.delete(cacheKey(reference));
+      return undefined;
+    }
+    const entry = driversByKind.get(provider.kind);
+    if (entry === undefined) return undefined;
     const { driver, decodeConfig } = entry;
     if (!driver.definition.isReference(reference.reference)) return undefined;
     const config = decodeConfig(provider.config);
