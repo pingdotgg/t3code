@@ -74,7 +74,11 @@ export const proxyConfig = Effect.fn("proxyConfig")(function* (env?: Record<stri
           })
         : new ProxyConfigError({ problem: `Could not parse ${configPath}.` }),
   });
-  const config = yield* decodeCodexConfig(parsed);
+  const config = yield* decodeCodexConfig(parsed).pipe(
+    Effect.mapError(
+      () => new ProxyConfigError({ problem: `Invalid Codex configuration at ${configPath}.` }),
+    ),
+  );
   const providers = config.model_providers ?? {};
   const override = yield* optionalEnv("T3CODE_EVAL_MODEL_PROVIDER");
   const name =
