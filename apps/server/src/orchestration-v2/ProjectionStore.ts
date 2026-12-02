@@ -9794,20 +9794,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const rowsByThreadId = new Map(
         targetThreadRows.map((row) => [ThreadId.make(row.thread_id), row] as const),
       );
-      const pendingSourceIds = targetThreadRows.flatMap((row) =>
-        row.forked_from_run_source_thread_id === null
-          ? []
-          : [ThreadId.make(row.forked_from_run_source_thread_id)],
-      );
-      while (pendingSourceIds.length > 0) {
-        const sourceId = pendingSourceIds.pop();
-        if (sourceId === undefined || rowsByThreadId.has(sourceId)) continue;
-        const source = (yield* selectShellThreadRows(sourceId, { includeDeleted: true }))[0];
-        if (source === undefined) continue;
-        rowsByThreadId.set(sourceId, source);
-        if (source.forked_from_run_source_thread_id !== null) {
-          pendingSourceIds.push(ThreadId.make(source.forked_from_run_source_thread_id));
-        }
+      const requestedIds = new Set(targetThreadIds);
+      let sourceRows: ReadonlyArray<ShellThreadRow> = targetThreadRows;
+      while (sourceRows.length > 0) {
+        const sourceIds = shellForkSourceIds(sourceRows).filter((id) => !requestedIds.has(id));
+        if (sourceIds.length === 0) break;
+        for (const id of sourceIds) requestedIds.add(id);
+        sourceRows = yield* selectShellThreadRows(undefined, {
+          threadIds: sourceIds,
+          includeDeleted: true,
+        });
+        for (const row of sourceRows) rowsByThreadId.set(ThreadId.make(row.thread_id), row);
       }
       const threadRows = [...rowsByThreadId.values()];
       const threadIds = [...rowsByThreadId.keys()];
