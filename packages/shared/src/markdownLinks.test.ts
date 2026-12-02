@@ -4,6 +4,7 @@ import { serializeComposerFileLink } from "./composerTrigger.ts";
 import {
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
+  resolveMarkdownFileLink,
   resolveMarkdownFileLinkTarget,
 } from "./markdownLinks.ts";
 
@@ -42,6 +43,10 @@ describe("inlineCodeFilePathCandidate", () => {
     ["allocator.cc:217", "allocator.cc:217"],
     ["src/http.ts:42-64", "src/http.ts:42-64"],
     ["http.ts:42-64", "http.ts:42-64"],
+    ["src/a.ts#section", null],
+    ["C#/a.cs#L10", null],
+    ["src/a.ts#L10-L20-extra", null],
+    [String.raw`C:\My Files\a.ts#section`, null],
     ["origin/main", null],
     ["z-ai/glm-5.3", null],
     ["share/man/ls.1", "share/man/ls.1"],
@@ -81,6 +86,11 @@ describe("inlineCodeFilePathCandidate", () => {
       "\\\\server\\share\\Project\\Guide Notes.md:10-20",
     ],
     ["\\\\server\\Shared Docs\\Guide.md", "\\\\server\\Shared Docs\\Guide.md"],
+    // regression: #46241 consecutive spaces stay inside one path
+    [String.raw`C:\My  Folder\notes.md#L10-L20`, String.raw`C:\My  Folder\notes.md#L10-L20`],
+    [String.raw`\\server\Team  Share\notes.md`, String.raw`\\server\Team  Share\notes.md`],
+    ["/Users/me/Path  Test/notes.md", "/Users/me/Path  Test/notes.md"],
+    ["/Users/me/tool  --fast notes.md", null],
     ["\\\\server name\\share\\Guide Notes.md", null],
     ["\\\\server\\Guide Notes.md", null],
     ["~/Videos/clips/<thread-slug>/shot.png", null],
@@ -88,6 +98,20 @@ describe("inlineCodeFilePathCandidate", () => {
   ])("distinguishes file paths from code and hostnames in %s", (source, candidate) => {
     expect(inlineCodeFilePathCandidate(source)).toBe(candidate);
   });
+
+  it.each(["src/a.ts", String.raw`C:\My Files\a.ts`])(
+    "recognizes inline GitHub line ranges in %s like colon ranges",
+    (path) => {
+      const anchored = `${path}#L10-L20`;
+      expect(inlineCodeFilePathCandidate(anchored)).toBe(anchored);
+      expect(resolveMarkdownFileLink(anchored, "/work")).toEqual(
+        resolveMarkdownFileLink(`${path}:10-20`, "/work"),
+      );
+      expect(resolveMarkdownFileLink(anchored, "/work")).toMatchObject({
+        position: { line: 10, endLine: 20 },
+      });
+    },
+  );
 });
 
 describe("parseMarkdownFileLink", () => {
@@ -265,6 +289,17 @@ describe("extractInlineCodeSpans", () => {
 });
 
 describe("extractMarkdownLinkHrefs", () => {
+  it.each(["\n\n", "\n \t\n", "\r\r"])(
+    "ends an unfinished label before a blank line %j after a backslash",
+    (breaks) => {
+      expect(
+        extractMarkdownLinkHrefs(
+          "Example [unfinished\\" + breaks + "](./old/a.ts)\n\nOpen [a.ts](./new/a.ts).",
+        ),
+      ).toEqual(["./new/a.ts"]);
+    },
+  );
+
   it.each([
     ["[".repeat(32_000), []],
     ["[a](<foo)bar> invalid [b](ok)", ["<foo", "ok"]],
@@ -280,6 +315,7 @@ describe("extractMarkdownLinkHrefs", () => {
     ["[literal](\n\n./old/a.ts)\n\n[actual](./new/a.ts)", ["./new/a.ts"]],
     ["[a]( \n \n<./old/a.ts>) [b](\n./new/a.ts)", ["./new/a.ts"]],
     [`See ${serializeComposerFileLink("pages/posts/[id].tsx")} now`, ["pages/posts/%5Bid%5D.tsx"]],
+    ["[a](</tmp/one/a.ts >) [b]( /tmp/two/b.ts )", ["/tmp/one/a.ts ", "/tmp/two/b.ts"]],
   ])("extracts links from incomplete and nested text", (markdown, hrefs) => {
     expect(extractMarkdownLinkHrefs(markdown)).toEqual(hrefs);
   });
@@ -448,6 +484,28 @@ describe("resolveMarkdownFileLinkTarget", () => {
     expect(resolveMarkdownFileLinkTarget("file:///Users/julius/project/file%2520name.md")).toBe(
       "/Users/julius/project/file%20name.md",
     );
+  });
+
+  it("decodes escaped spaces in a file URL that also holds a literal percent", () => {
+    expect(
+      resolveMarkdownFileLink("file:///C:/My%20Folder/100%/notes.md#L10-L20", "C:/"),
+    ).toMatchObject({
+      targetPath: "C:/My Folder/100%/notes.md:10",
+      position: { path: "C:/My Folder/100%/notes.md", line: 10, endLine: 20 },
+    });
+    expect(resolveMarkdownFileLinkTarget("file:///tmp/My%20Folder/100%25%/a%2520b.md")).toBe(
+      "/tmp/My Folder/100%%/a%20b.md",
+    );
+    expect(resolveMarkdownFileLinkTarget("file:///tmp/100%/notes%FF.md#L10")).toBe(
+      "/tmp/100%/notes%FF.md:10",
+    );
+  });
+
+  it("opens an explicit file URL to an extensionless file outside known roots", () => {
+    expect(resolveMarkdownFileLink("file:///nix/store/test/bin/tool#L10-L20")).toMatchObject({
+      targetPath: "/nix/store/test/bin/tool:10",
+      position: { path: "/nix/store/test/bin/tool", line: 10, endLine: 20 },
+    });
   });
 
   it("links a network path only inside the project's share", () => {

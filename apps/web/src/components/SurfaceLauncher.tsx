@@ -66,6 +66,7 @@ const LAUNCHER_SHORTCUT_BLOCKING_LAYERS = [
   '[data-slot="autocomplete-popup"]',
 ]
   .map((selector) => `${selector}:is([data-open],[data-ending-style])`)
+  .concat('[data-context-menu="true"]')
   .join(",");
 
 /** The surfaces a launcher offers, in its order, with their letter and one-line hint. */
@@ -371,10 +372,12 @@ export function useSurfaceLauncherKeys(input: {
   readonly activeRef: RefObject<boolean>;
   readonly actions: readonly SurfaceLauncherAction[];
   readonly onClose: (() => void) | undefined;
+  /** False while the panel that holds the launcher closes, so its keys stop at once. */
+  readonly enabled?: boolean;
 }): void {
   const { launcherRef, activeRef } = input;
   const handler = useEffectEvent((event: KeyboardEvent) => {
-    if (!activeRef.current) return;
+    if (input.enabled === false || !activeRef.current) return;
     if (openLayerMatches(LAUNCHER_SHORTCUT_BLOCKING_LAYERS)) return;
     if (moveLauncherFocus(launcherRef.current, event)) {
       event.preventDefault();

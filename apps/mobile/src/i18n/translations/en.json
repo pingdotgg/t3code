@@ -69,7 +69,7 @@
   "055560f307e15e30": "Wrong docs",
   "78344b60f407928e": "Other",
   "f653846a95cd6e8f": "Kind",
-  "f41ea186c275b56e": "About",
+  "59dd8214466eb9f2": "About",
   "2f6e4f7cd364da73": "Expected",
   "9d11c93d4035de3e": "Happened",
   "c87d0595693704f9": "Did instead",
@@ -374,6 +374,8 @@
   "c74296822829ad9d": "{count, plural, one {Tried to read {count} pull request} other {Tried to read {count} pull requests}}",
   "833fc9b60bf40749": "{count, plural, one {Listed pull requests {count} time} other {Listed pull requests {count} times}}",
   "ccae2617d4c92f7d": "{count, plural, one {Tried to list pull requests {count} time} other {Tried to list pull requests {count} times}}",
+  "47d674b1232b75b5": "{count, plural, =1 {Searched pull requests} other {Searched pull requests {count} times}}",
+  "bd9130b2a7ca2500": "{count, plural, =1 {Tried to search pull requests} other {Tried to search pull requests {count} times}}",
   "630a8e9a6597b5de": "{count, plural, one {Tried to open {count} pull request} other {Tried to open {count} pull requests}}",
   "af6bb8e1d69c255f": "{count, plural, one {Found {count} open pull request} other {Found {count} open pull requests}}",
   "c1751c0d62ccacb0": "{count, plural, one {Opened {count} pull request} other {Opened {count} pull requests}}",
@@ -531,7 +533,7 @@
   "f5bf314f4bd18441": "This device is waiting for approval on the host.",
   "94c2caab0a9d17a6": "The environment could not authorize the connection.",
   "d084f7f88e5bf041": "{host} froze for {seconds}s",
-  "ca97b6934f016952": "Its CPU is overloaded (load {load} on {cpuCount} cores).",
+  "08b9f06856f3c309": "Its CPU is overloaded (load {load} on {cpuCount, plural, one {{cpuCount} core} other {{cpuCount} cores}}).",
   "93e37fedae7eaa5b": "T3 Code on {host} was too busy to answer.",
   "5c5941732d5dfac6": "The pairing details are invalid.",
   "b8ca23ad7dda376e": "That address reaches {host}, a different machine. Add it as its own environment instead.",
@@ -1002,6 +1004,7 @@
   "466ac7fcdb97bb76": "{count, plural, one {Changed {count} file} other {Changed {count} files}}",
   "85e7e6dd7b82b428": "{count, plural, one {Ran {count} command} other {Ran {count} commands}}",
   "2f32bc94342dfe05": "{count, plural, one {Searched the web {count} time} other {Searched the web {count} times}}",
+  "2347343505185c49": "Searched files",
   "7e912e12cb98dc12": "{count, plural, one {Searched code {count} time} other {Searched code {count} times}}",
   "caf1f6469208ea0d": "{count, plural, one {Used {count} tool} other {Used {count} tools}}",
   "8607edc6cc0ea393": "{count, plural, one {Received {count} update} other {Received {count} updates}}",
@@ -1026,6 +1029,7 @@
   "df27c56c829d5571": "{status, select, inProgress {Unwatching {changeRequest} #{number}} completed {Stopped watching {changeRequest} #{number}} failed {Failed to stop watching {changeRequest} #{number}} declined {Declined to stop watching {changeRequest} #{number}} stopped {Stopped unwatching {changeRequest} #{number}} other {Unwatching {changeRequest} #{number}}}",
   "5c5950e4810eee12": "{status, select, inProgress {Writing review guides} completed {Started writing review guides} failed {Failed to write review guides} declined {Declined to write review guides} stopped {Stopped writing review guides} other {Writing review guides}}",
   "fffd51054a4240ab": "{status, select, inProgress {Reading a review guide} completed {Read a review guide} failed {Failed to read a review guide} declined {Declined to read a review guide} stopped {Stopped reading a review guide} other {Reading a review guide}}",
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Searching pull requests} completed {Searched pull requests} failed {Failed to search pull requests} declined {Declined to search pull requests} stopped {Stopped searching pull requests} other {Searching pull requests}}",
   "7d5c3318ee189f43": "{status, select, inProgress {Listing issues} completed {Listed issues} failed {Failed to list issues} declined {Declined to list issues} stopped {Stopped listing issues} other {Listing issues}}",
   "6c1281a3cfade2ce": "{status, select, inProgress {Reading an issue} completed {Read an issue} failed {Failed to read an issue} declined {Declined to read an issue} stopped {Stopped reading an issue} other {Reading an issue}}",
   "28cddfd86d9c8ff5": "{status, select, inProgress {Filing an issue} completed {Filed an issue} failed {Failed to file an issue} declined {Declined to file an issue} stopped {Stopped filing an issue} other {Filing an issue}}",
@@ -1210,6 +1214,7 @@
   "722d3fd5ecc61ff3": "Read a review guide",
   "96d54fd56d8b65ce": "Read a pull request",
   "1af212db47b37813": "List pull requests",
+  "484cd83bb303bab8": "Search pull requests",
   "a01b71c7c36d05f5": "Open a pull request",
   "5ddfea667ccceecf": "Update a pull request",
   "c87d85c418b791a5": "Respond on a pull request",
@@ -1386,6 +1391,7 @@
   "2f77cc3105ddd7f8": "Providers",
   "79b768229c9ef672": "Maintenance",
   "e1483914168d6b8e": "Notifications",
+  "f41ea186c275b56e": "About",
   "7662025844bf543f": "Add Environment",
   "9ccae4cb1d9ce5a8": "Archive",
   "560997ace98edc9f": "Navigation tabs",
@@ -1595,7 +1601,6 @@
   "a06eb47a82969918": "Subagent",
   "f72e78f3cb4463f0": "Command",
   "fc933cf9b3edd743": "Changed {fileName}",
-  "2347343505185c49": "Searched files",
   "bfdcde44fbbbb6b0": "Searched the web",
   "add64ee99ad07f1d": "Approval requested",
   "67a9640050c45ddc": "Input requested",
@@ -1978,8 +1983,8 @@
   "c2f0e285ba21bf0f": "Close floating preview",
   "2f38f2e60ed18790": "{count, plural, =1 {View browser} other {View {count} browser tabs}}",
   "50abaf3c0482c1fb": "Watch and control browser tabs open in this thread",
-  "a210f8081a5d0e42": {
-    "t": "Plural",
+  "be8cbe3b104ce8c6": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -1997,7 +2002,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "4d1f68ef069c7a0b": "New tab",
@@ -2211,8 +2216,8 @@
   "2301668017451371": "Connecting to device...",
   "763b01de7b957db6": "{count, plural, =1 {View device} other {View {count} devices}}",
   "1fce83f5af71f632": "Watch and control devices open in this thread",
-  "459a156e0efc23f2": {
-    "t": "Plural",
+  "bf40ed08f61a3624": {
+    "t": "Branch",
     "i": 1,
     "d": {
       "b": {
@@ -2230,7 +2235,7 @@
           ]
         }
       },
-      "t": "p"
+      "t": "b"
     }
   },
   "9ecbf9cadd5bbf7f": "Startup crashes",
@@ -2593,6 +2598,7 @@
   "0cfebee8b40cdf6e": "Archived thread",
   "ab8222ce9132da09": "Description",
   "051acc34eaf9d1df": "Activity",
+  "a315f1af55e1949b": "Comments could not be loaded.",
   "9d82ebf35bfb4043": "Nothing has happened here yet.",
   "6a717189b43e9f0e": "Open",
   "f8700aef3eb2cf71": "Closed",
@@ -4790,6 +4796,7 @@
   "e20b3174f3fd3877": "Edit pending message",
   "4fd8927b7afc2a92": "Copy message",
   "36e4b8d2db087296": "Fork from this response",
+  "4c31c24e9cbabe31": "{title} fork",
   "9f25f4ea2965cbf9": "Could not confirm fork",
   "e57f98ddc8003b13": "Reconnect and check the thread list before trying again.",
   "3b3c6d42d7b877c7": "Fork created",
@@ -4826,6 +4833,8 @@
   "42606de8b5a5e786": "Context handoff pending",
   "d003061fa3b5a8db": "No conversation yet",
   "e0677699664e568d": "Ask the agent to inspect the repo, run a command, or continue the active thread.",
+  "0c15d90f20cb2f51": "Loading skipped activity…",
+  "65ae00fc71156f86": "Load skipped activity",
   "173dd4633f88ceeb": "Loading earlier activity…",
   "0c9977bf1b84eef1": "Load earlier activity",
   "ded43a280aed9f20": "Open thread",
@@ -4908,6 +4917,7 @@
   "7fa8a4d836b4d075": "This machine has no linked machines. Link one in Settings on desktop or web.",
   "05ba3b5f06a7acfe": "Close files",
   "c7e4f052c3d6c066": "Open files",
+  "2efbbd9bb89efd31": "Open in {editor}",
   "b48a4b390016a4f0": "Using {usage} while memory is slowing agents down. Stopping it helps the rest.",
   "0d23483df1d6fc87": "Using {usage} while this machine is overloaded. Stopping it helps the rest.",
   "740ee1b96278f02f": "Audio · {size}",
@@ -4944,7 +4954,17 @@
   "62180f6d3648fd2f": "No messages waiting in this queue.",
   "d506b798402041ab": "Send now",
   "9a62f694ba5c35c5": "Opening thread…",
-  "bb24a2960c689a20": "This thread is not available in the current mobile snapshot.",
+  "8b07116d3502d01d": "Environment not added",
+  "01b15b01b63e66c4": "Add it to open this thread.",
+  "8a9fd44539c96376": "{environment} is switched off",
+  "cc4f72bc59354e2e": "Thread not found",
+  "ef9ea9003dc0a8db": "Turn it on to open this thread.",
+  "7016fc23e61e3575": "It may be deleted or not on {environment}.",
+  "1acc1aa4f6d58bd2": "Turn on",
+  "64f95b70a04aef95": "Connecting to {environment}",
+  "d1c609a7014144ce": "Can't reach {environment}",
+  "e23ad820b25becae": "The thread opens once it connects.",
+  "c8d660336f72b272": "Retrying…",
   "41ca8f475c481866": "Subagent of {title}",
   "f3e00e6c416eab38": "From {origin}",
   "bdfb9e7660ab25d3": "Could not resume thread",
@@ -4960,6 +4980,7 @@
   "cbc2606e931511dd": "{provider}, {count, plural, one {{count} model} other {{count} models}}",
   "15033b76c4b20e76": "Model unavailable",
   "ed063bb30064ac7e": "Set up this provider on web or desktop, or select another model.",
+  "f8cfb0a4af931a49": "Favorites",
   "440285ac659c7832": "Runtime",
   "a83559c38e1cd470": "Catalog",
   "16839051320ad525": "Manage hidden models",
@@ -5024,7 +5045,7 @@
   "c6339e4d34ec73c1": "Shows the full Pi status",
   "18c6460bce3132af": "Open agents, {agents}",
   "5e3c9bba8874ee07": "Opens this turn's subagents",
-  "033b171a794d21df": "{count, plural, other {Open queue, {count} messages}}",
+  "ef04b61d1fb828c5": "{count, plural, one {Open queue, {count} message} other {Open queue, {count} messages}}",
   "8b860386e64fd37e": "Opens queued messages to send now, edit, or remove",
   "9d95dabc4cf982ea": "{count, plural, other {{count} queued}}",
   "9073907c0a93baa1": "Scroll to end",
@@ -5392,7 +5413,7 @@
   "ea4beda46b22b8b0": "Processed tokens",
   "212d974007cacf3f": "* if billed at full API rate",
   "45340a7dc1f89d51": "{count, plural, one {Across {sessions} session} other {Across {sessions} sessions}}",
-  "2a57181a9d128463": "{share} of cost · {tokens} tokens",
+  "1f72a25fddc7ab59": "{share} of cost · {tokens} {n, plural, one {token} other {tokens}}",
   "d8a6a99fbdda0d3e": "{share} of tokens · {cost}",
   "19a3f4f2ba09e787": "Totals",
   "fcc03ac164ca00af": "{tokens} per active hour",
@@ -5403,7 +5424,7 @@
   "be755794314f7b37": "Cached input",
   "5d177ec0d4e89cde": "{share} of observed input",
   "1c69c1b0ae721e62": "Uncached input",
-  "032c2af56f844329": "{tokens} cache writes",
+  "4ab74446797722c5": "{n, plural, one {{tokens} token written to cache} other {{tokens} tokens written to cache}}",
   "a35786495a908d4a": "Output",
   "9d2acf4bdab6d880": "incl. {tokens} reasoning",
   "4a71eca9a6fe0137": "Unpriced",
@@ -5421,7 +5442,7 @@
   "acdde9c11660b3e7": "{cost} premium",
   "52eb4ae22e3de46b": "By model",
   "0f806caee7d50d39": "{share} of tokens · no known rates",
-  "fa8c94215417c702": "no known rates · {tokens} tokens",
+  "dcd7939cdfa2b1d1": "no known rates · {tokens} {n, plural, one {token} other {tokens}}",
   "77798cfa0f392e89": "Unpriced",
   "ab4208cfa3aa2c7c": [
     "Counted once across environments sharing a transcript directory:",
@@ -5584,7 +5605,6 @@
   "45a94c724845ec1d": "Other",
   "fceb81aa6685fb47": "Chats",
   "86798f07ba2d7f4d": "Search issues",
-  "484cd83bb303bab8": "Search pull requests",
   "75ed31fcea4f741a": "Filter issues",
   "cf53f68b6139955b": "Filter pull requests",
   "872d420b3ec7b32e": "{list, select, pullRequest {Could not apply PR view} other {Could not apply issue view}}",
@@ -5813,7 +5833,6 @@
   "b294ba924b8cd9c1": "{term, select, mr {Attach a merge request by URL or number} cr {Attach a change request by URL or number} other {Attach a pull request by URL or number}}",
   "a7ae53d702ca2548": "Remove from this thread",
   "ae76dd262f9f5a43": "The repository stays tracked by the project",
-  "518ca475a032d313": "Linked {terms}",
   "28dd3410a8843fed": "Worktree",
   "a46d99e72af41cd4": "Refresh repository status",
   "94662355bd93e456": "Not a Git repository",

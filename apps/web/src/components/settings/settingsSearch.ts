@@ -459,7 +459,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   {
     id: "sidebar-row-layout",
     title: msg("Sidebar thread rows"),
-    to: "/settings/appearance",
+    to: "/settings/layout",
     searchTerms: [
       msg(
         "customize layout sidebar thread row card line branch worktree environment machine project pull request issues terminals agents hide move",
@@ -765,6 +765,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/voice",
     scope: "project-defaults",
     searchTerms: [
+      msg("Shared dictionary"),
       msg("speech voice transcription vocabulary shared dictionary team environment glossary"),
     ],
   },

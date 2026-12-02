@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-11-20T23:50:00Z",
+  "updatedAt": "2026-11-30T21:30:00Z",
   "compatibility": [
     {
       "driver": "codex",
@@ -40,15 +40,6 @@
       "ranges": [
         { "range": ">=2026.05.09", "status": "supported" },
         { "range": "<2026.05.09", "status": "unknown" }
-      ]
-    },
-    {
-      "driver": "grok",
-      "t3CodeRange": ">=0.0.42",
-      "recommendedRange": ">=1.0.13",
-      "ranges": [
-        { "range": ">=1.0.13", "status": "supported" },
-        { "range": "<1.0.13", "status": "broken" }
       ]
     },
     {

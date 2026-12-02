@@ -408,11 +408,20 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
         <DialogTitle className="sr-only">
           {isVideo ? gt("Expanded video preview") : gt("Expanded image preview")}
         </DialogTitle>
-        <div className="relative isolate z-10 flex w-fit min-w-[min(var(--media-width),36rem)] max-w-[var(--media-width)] flex-col items-center gap-2.5">
+        <div
+          className={cn(
+            "relative isolate z-10 flex w-fit min-w-[min(var(--media-width),36rem)] flex-col items-center gap-2.5",
+            // The drawing tools may run wider than the image, up to the dialog's own width.
+            editTarget ? "max-w-full" : "max-w-[var(--media-width)]",
+          )}
+        >
           <div
             role="toolbar"
             aria-label={gt("{name} actions", { name: item.name })}
-            className="flex h-10 w-0 min-w-full items-center gap-2 rounded-card surface-popover px-1.5"
+            className={cn(
+              "flex h-10 min-w-full items-center gap-2 rounded-card surface-popover px-1.5",
+              editTarget ? "w-max max-w-full" : "w-0",
+            )}
           >
             {/* Back sits first, away from where the window's own close button is. */}
             <SharedTooltipTrigger
@@ -652,7 +661,9 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                   aria-selected={thumbnailIndex === index}
                   aria-label={`${thumbnail.name} (${thumbnailIndex + 1}/${imageCount})`}
                   tabIndex={thumbnailIndex === index ? 0 : -1}
-                  className="group flex h-9 w-14 shrink-0 cursor-pointer outline-none"
+                  // Unsaved strokes keep the gallery on the drawing, as main's arrows do.
+                  disabled={thumbnailIndex !== index && editing && editStatus.dirty}
+                  className="group flex h-9 w-14 shrink-0 cursor-pointer outline-none disabled:cursor-default"
                   onClick={() => selectImage(thumbnailIndex)}
                 >
                   <span
@@ -660,7 +671,8 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                       "flex size-full items-center justify-center overflow-hidden rounded-row bg-muted group-focus-visible:ring-2 group-focus-visible:ring-inset group-focus-visible:ring-ring",
                       thumbnailIndex === index
                         ? "ring-2 ring-ring"
-                        : "opacity-70 ring-1 ring-border group-hover:opacity-100",
+                        : // Disabled: the primitives' 64% of the unselected 70%.
+                          "opacity-70 ring-1 ring-border group-enabled:group-hover:opacity-100 group-disabled:opacity-45",
                     )}
                   >
                     <MediaThumbnail item={thumbnail} />

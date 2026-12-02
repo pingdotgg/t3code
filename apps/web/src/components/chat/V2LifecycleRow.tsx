@@ -91,6 +91,7 @@ export function V2LifecycleRow(props: {
   readonly environmentId: EnvironmentId;
   readonly resourceSummary?: boolean | undefined;
   readonly runs: ReadonlyArray<HandoffTimelineRun>;
+  readonly onRetryWorkspacePreparation?: (() => void) | undefined;
   readonly onOpenThread: (
     threadId: ThreadId,
     environmentId?: EnvironmentId,
@@ -103,13 +104,22 @@ export function V2LifecycleRow(props: {
   const m = useMessages();
   if (item.type === "run_interrupt_result") {
     return (
-      <TimelineSystemDivider
-        label={gt("Run interrupted")}
-        detail={runStopReasonLabel(item.message, m)}
-        icon={CircleStopIcon}
-        wrapDetail
-        placement="turn"
-      />
+      <>
+        <TimelineSystemDivider
+          label={gt("Run interrupted")}
+          detail={runStopReasonLabel(item.message, m)}
+          icon={CircleStopIcon}
+          wrapDetail
+          placement="turn"
+        />
+        {props.onRetryWorkspacePreparation ? (
+          <div className="flex justify-center pb-2">
+            <Button size="xs" variant="secondary" onClick={props.onRetryWorkspacePreparation}>
+              <T>Retry</T>
+            </Button>
+          </div>
+        ) : null}
+      </>
     );
   }
   if (item.type === "handoff") {
