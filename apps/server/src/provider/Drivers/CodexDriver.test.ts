@@ -6,7 +6,7 @@ import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodePath from "node:path";
-import { expect, it } from "@effect/vitest";
+import { expect, it as baseIt } from "@effect/vitest";
 import { EnvironmentId, ProviderInstanceId, ProviderSessionId, ThreadId } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -108,7 +108,7 @@ const noSpawn = ChildProcessSpawner.make(() =>
 );
 const encodeCredentials = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
-it.layer(layerTest)("CodexDriver", (it) => {
+baseIt.layer(layerTest)("CodexDriver", (it) => {
   const checkManagedAccount = (replacementTiming: "unchanged" | "during-probe") =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("restored-managed-account");
@@ -902,6 +902,147 @@ it.layer(layerTest)("CodexDriver", (it) => {
         }
       }),
     { skip: windowsHost },
+  );
+
+  baseIt.live("keeps the same credit target when a redemption is retried", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const homePath = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-reset-retry-" });
+      let nextCreditId = "credit-a";
+      const consumeRequests: Array<{
+        readonly creditId?: string | null;
+        readonly idempotencyKey: string;
+      }> = [];
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          if (ChildProcess.isStandardCommand(command) && !command.args.includes("app-server")) {
+            return ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(900_000_100),
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+              isRunning: Effect.succeed(false),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.drain,
+              stdout: Stream.encodeText(Stream.make("codex-cli 0.167.0\n")),
+              stderr: Stream.empty,
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            });
+          }
+          const output = yield* Queue.unbounded<Uint8Array>();
+          yield* Effect.addFinalizer(() => Queue.shutdown(output));
+          const send = (message: unknown) =>
+            Queue.offer(output, new TextEncoder().encode(`${JSON.stringify(message)}\n`));
+          const answer = (line: string) => {
+            const { id, method, params } = JSON.parse(line) as {
+              readonly id?: number;
+              readonly method?: string;
+              readonly params?: { readonly creditId?: string; readonly idempotencyKey: string };
+            };
+            if (id === undefined || method === undefined) return Effect.void;
+            if (method === "account/rateLimitResetCredit/consume") {
+              consumeRequests.push(params!);
+              return send(
+                consumeRequests.length === 1
+                  ? { id, error: { code: -32603, message: "Fixture lost the response" } }
+                  : { id, result: { outcome: "nothingToReset" } },
+              );
+            }
+            if (method === "account/rateLimits/read") {
+              return send({
+                id,
+                result: {
+                  rateLimits: {
+                    limitId: "codex",
+                    planType: "pro",
+                    primary: { usedPercent: 100, windowDurationMins: 300, resetsAt: 2e9 },
+                  },
+                  rateLimitsByLimitId: null,
+                  rateLimitResetCredits: {
+                    availableCount: 1,
+                    credits: [
+                      {
+                        id: nextCreditId,
+                        status: "available",
+                        expiresAt: 2e9,
+                        grantedAt: 1e9,
+                        resetType: "codexRateLimits",
+                      },
+                    ],
+                  },
+                  accountId: null,
+                },
+              });
+            }
+            const results: Record<string, unknown> = {
+              initialize: {
+                userAgent: "codex_cli_rs/0.167.0",
+                codexHome: homePath,
+                platformFamily: "unix",
+                platformOs: "linux",
+              },
+              "account/read": {
+                account: { type: "chatgpt", email: "test@example.com", planType: "pro" },
+                requiresOpenaiAuth: true,
+              },
+              "config/read": { config: {}, origins: {} },
+              "skills/list": { data: [] },
+              "model/list": { data: [] },
+            };
+            return send({ id, result: results[method] ?? {} });
+          };
+          const decoder = new TextDecoder();
+          let buffered = "";
+          return ChildProcessSpawner.makeHandle({
+            pid: ChildProcessSpawner.ProcessId(900_000_101),
+            exitCode: Effect.never,
+            isRunning: Effect.succeed(true),
+            kill: () => Queue.shutdown(output),
+            unref: Effect.succeed(Effect.void),
+            stdin: Sink.forEach((chunk: Uint8Array) => {
+              buffered += decoder.decode(chunk, { stream: true });
+              const lines = buffered.split("\n");
+              buffered = lines.pop() ?? "";
+              return Effect.forEach(lines.filter(Boolean), answer, { discard: true });
+            }),
+            stdout: Stream.fromQueue(output),
+            stderr: Stream.empty,
+            all: Stream.empty,
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+          });
+        }),
+      );
+      const instance = yield* CodexDriver.create({
+        instanceId: ProviderInstanceId.make("codex-reset-retry"),
+        displayName: "Codex reset retry",
+        enabled: true,
+        environment: [],
+        config: {
+          ...CodexDriver.defaultConfig(),
+          binaryPath: "/usr/bin/codex",
+          homePath,
+        },
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+
+      yield* instance.snapshot.refresh;
+      expect((yield* instance.snapshot.getSnapshot).usageLimits?.resetCredits?.nextCreditId).toBe(
+        "credit-a",
+      );
+      const first = yield* instance.consumeResetCredit!(undefined).pipe(Effect.result);
+      expect(first._tag).toBe("Failure");
+
+      nextCreditId = "credit-b";
+      yield* instance.snapshot.refresh;
+      expect((yield* instance.snapshot.getSnapshot).usageLimits?.resetCredits?.nextCreditId).toBe(
+        "credit-b",
+      );
+      const second = yield* instance.consumeResetCredit!(undefined).pipe(Effect.result);
+      expect(second._tag).toBe("Success");
+      expect(consumeRequests.map(({ creditId }) => creditId)).toEqual(["credit-a", "credit-a"]);
+      expect(consumeRequests[0]?.idempotencyKey).toBe(consumeRequests[1]?.idempotencyKey);
+    }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 
   it.effect("probes again when auth.json in the Codex home changes", () =>
