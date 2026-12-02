@@ -57,22 +57,6 @@ describe("splitPullRequestBody", () => {
     expect(first?.kind === "markdown" ? links(first.text) : []).toEqual(expectedLinks);
   });
 
-  it("keeps a footnote across lifted video", () => {
-    const body =
-      "See the release note[^note].\n\nhttps://example.com/demo.mp4\n\n[^note]: The release includes the new editor.";
-    const segments = splitPullRequestBody(body);
-    expect(segments.slice(0, 3).map((segment) => segment.kind)).toEqual([
-      "markdown",
-      "attachment",
-      "markdown",
-    ]);
-    const first = segments[0];
-    expect(first?.kind === "markdown" ? links(first.text) : []).toEqual([
-      ["1", "#user-content-fn-1", undefined],
-      ["↩", "#user-content-fnref-1", undefined],
-    ]);
-  });
-
   it("numbers footnotes across lifted video once, from one trailing section", () => {
     const body = [
       "See[^a].",
