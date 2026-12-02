@@ -3511,7 +3511,12 @@ export const make = Effect.gen(function* () {
               {
                 projectId: value.projectId,
                 ...(ref.host === undefined ? {} : { host: ref.host.toLowerCase() }),
-                repository: ref.repository,
+                // Rows join list entries by exact repository: keep the detail's spelling unless
+                // the ref named Azure's full path, which list entries carry.
+                repository:
+                  value.repository.toLowerCase() === ref.repository
+                    ? value.repository
+                    : ref.repository,
                 number: value.number,
                 additions: value.additions,
                 deletions: value.deletions,

@@ -203,13 +203,40 @@ it.effect("reads an Azure pull request through the checkout its full path was na
         }),
       ],
     });
-    const detail = yield* service.detail({
+    const ref = {
       projectId: "p2" as ProjectId,
       host: "dev.azure.com",
       repository: "org/project/_git/web",
       number: 1,
+    };
+    assert.strictEqual((yield* service.detail(ref)).projectId, "p2");
+    const { stats } = yield* service.listStats({ refs: [ref] });
+    assert.deepStrictEqual(
+      stats.map(({ repository }) => repository),
+      ["org/project/_git/web"],
+    );
+  }),
+);
+
+it.effect("keeps a repository's spelling in line counts held from a detail read", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [
+        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "PingDotGG/T3Code" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () => Effect.succeed(hostedChangeRequest("Body")),
+        }),
+      ],
     });
-    assert.strictEqual(detail.projectId, "p2");
+    const ref = { projectId: "p1" as ProjectId, repository: "PingDotGG/T3Code", number: 1 };
+    yield* service.detail(ref);
+    const { stats } = yield* service.listStats({ refs: [ref] });
+    assert.deepStrictEqual(
+      stats.map(({ repository }) => repository),
+      ["PingDotGG/T3Code"],
+    );
   }),
 );
 
