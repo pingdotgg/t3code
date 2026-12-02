@@ -48,7 +48,7 @@ export function buildHomeListFilterMenuItems(
       title: resolve(msg("Environment", { $context: "filter menu heading" })),
       items: [
         {
-          id: "environment:all",
+          id: "all-environments",
           title: resolve(msg("All environments")),
           subtitle: resolve(msg("Show threads from every environment")),
           selected: props.selectedEnvironmentId === null,
