@@ -6447,9 +6447,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         /**
          * The runtime leaves http servers out for an agent that does not advertise http.
-         * Said once per session, and again when the skipped set changes.
+         * Said once per native session, and again when the skipped set changes.
          */
-        let noticedSkippedMcpServers = "";
+        const noticedSkippedMcpServers = new Map<string, string>();
         const emitSkippedMcpServersNotice = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
           const setup = yield* Ref.get(activeSessionSetup);
           if (setup === null || AcpSessionRuntime.acceptsHttpMcpServers(setup.initializeResult)) {
@@ -6460,16 +6460,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             .filter((server) => server.transport.type === "http")
             .map((server) => server.name);
           const key = names.join("\n");
-          if (key === noticedSkippedMcpServers) return;
-          noticedSkippedMcpServers = key;
+          if (key === (noticedSkippedMcpServers.get(context.nativeThreadId) ?? "")) return;
+          noticedSkippedMcpServers.set(context.nativeThreadId, key);
           if (names.length === 0) return;
           yield* emitNotice(context, {
             severity: "warning",
-            title:
-              names.length === 1
-                ? `MCP server ${names[0]} is not available in this session`
-                : `${names.length} MCP servers are not available in this session`,
-            description: `This agent does not accept MCP servers that connect over HTTP, so T3 Code left out: ${names.join(", ")}. MCP servers that run as a local command still work.`,
+            // The row shows one truncated line, so the names come first.
+            title: `MCP servers skipped: ${names.join(", ")}`,
+            description:
+              "This agent does not accept MCP servers that connect over HTTP, so T3 Code left them out of this session. MCP servers that run as a local command still work.",
           });
         });
 

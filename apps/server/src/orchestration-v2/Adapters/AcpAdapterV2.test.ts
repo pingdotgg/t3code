@@ -5492,7 +5492,7 @@ describe("AcpAdapterV2", () => {
   );
 
   it.effect.each([
-    { name: "does not advertise", environment: {}, sent: ["t3-code", "local"], noticed: 1 },
+    { name: "does not advertise", environment: {}, sent: ["t3-code", "local"], noticed: 2 },
     {
       name: "advertises",
       environment: { T3_ACP_MCP_HTTP: "1" },
@@ -5518,6 +5518,17 @@ describe("AcpAdapterV2", () => {
               mockAgentPath,
               protocolEvents,
               environment,
+              // The mock agent names every session the same; real agents do not.
+              wrapRuntime: (runtime, ordinal) => ({
+                ...runtime,
+                start: () =>
+                  runtime.start().pipe(
+                    Effect.map((started) => ({
+                      ...started,
+                      sessionId: `mock-skipped-mcp-session-${ordinal}`,
+                    })),
+                  ),
+              }),
             }),
           },
           selfInvocation,
@@ -5566,10 +5577,28 @@ describe("AcpAdapterV2", () => {
           runtimePolicy,
         });
         const notices: Array<{ readonly message: string; readonly level: string | undefined }> = [];
-        for (const ordinal of [1, 2]) {
+        for (const ordinal of [1, 2, 3]) {
           const now = yield* DateTime.now;
+          // The third turn runs in a new native session, which was set up without them too.
+          const turnThread =
+            ordinal < 3
+              ? providerThread
+              : yield* runtime.ensureThread({
+                  threadId,
+                  modelSelection,
+                  runtimePolicy,
+                  existingProviderThread: { ...providerThread, nativeThreadRef: null },
+                  forceNewNativeThread: true,
+                });
           yield* runtime.startTurn(
-            makeTurnInput({ threadId, providerThread, instanceId, runtimePolicy, now, ordinal }),
+            makeTurnInput({
+              threadId,
+              providerThread: turnThread,
+              instanceId,
+              runtimePolicy,
+              now,
+              ordinal,
+            }),
           );
           const events = yield* runtime.events.pipe(
             Stream.takeUntil((event) => event.type === "turn.terminal"),
@@ -5593,18 +5622,14 @@ describe("AcpAdapterV2", () => {
         );
         assert.deepEqual(
           notices,
-          noticed === 0
-            ? []
-            : [
-                {
-                  message:
-                    "2 MCP servers are not available in this session\n\n" +
-                    "This agent does not accept MCP servers that connect over HTTP, so T3 Code left out: linear, sentry. " +
-                    "MCP servers that run as a local command still work.",
-                  level: "warning",
-                },
-              ],
-          "the notice is not repeated on the next turn",
+          Array.from({ length: noticed }, () => ({
+            message:
+              "MCP servers skipped: linear, sentry\n\n" +
+              "This agent does not accept MCP servers that connect over HTTP, so T3 Code left them out of this session. " +
+              "MCP servers that run as a local command still work.",
+            level: "warning",
+          })),
+          "one notice per native session, not one per turn",
         );
       }).pipe(Effect.provide(layerTest)),
   );
