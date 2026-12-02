@@ -343,7 +343,15 @@ export function usePullRequestCloseBatch(
       type: failures.length > 0 ? "error" : "success",
       title:
         failures.length > 0
-          ? m(msg`Closed ${{ closed }} of ${{ total: batch.length }} pull requests`)
+          ? m(
+              msg`${plural(
+                { total: batch.length },
+                {
+                  one: part`Closed ${{ closed }} of ${{ total: batch.length }} pull request`,
+                  other: part`Closed ${{ closed }} of ${{ total: batch.length }} pull requests`,
+                },
+              )}`,
+            )
           : m(
               msg`${plural(
                 { closed },
