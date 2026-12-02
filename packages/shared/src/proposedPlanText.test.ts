@@ -96,6 +96,14 @@ it("strips the summary after a title that follows a code example", () => {
   ]);
 });
 
+it("keeps trailing spaces on the last code line before the plan title", () => {
+  const code = "Example:\r\n\r\n    value  \r\n\r\n# Rollout";
+  expect(stripDisplayedPlanMarkdown(code)).toBe("Example:\n\n    value  ");
+  expect(stripDisplayedPlanMarkdown(`${code}\r\n\r\nDeploy.`)).toBe(
+    "Example:\n\n    value  \n\n[0]: <>\n\nDeploy.",
+  );
+});
+
 it("keeps the ordered lists on either side of the plan title separate", () => {
   const markdown = "```sh\nnode x\n```\n\n1. Check staging\n\n# Release plan\n\n1. Deploy";
   const body = parseDisplayedPlan(markdown);

@@ -109,7 +109,7 @@ export function MissingWorkspaceCard({
       {canMove ? (
         <View className="gap-2">
           <Button
-            label={workspace.changeProject ? gt("Change project folder") : gt("Choose folder")}
+            label={workspace.changeProject ? gt`Change project folder` : gt`Choose folder`}
             onPress={() =>
               navigation.dispatch(
                 StackActions.push("ThreadWorkspaceFolder", {
@@ -120,11 +120,11 @@ export function MissingWorkspaceCard({
               )
             }
           />
-          <Button label={gt("Continue without project")} onPress={() => open("scratch")} />
+          <Button label={gt`Continue without project`} onPress={() => open("scratch")} />
         </View>
       ) : null}
       <Button
-        label={workspace.checking ? gt("Checking…") : gt("Check again")}
+        label={workspace.checking ? gt`Checking…` : gt`Check again`}
         disabled={workspace.checking}
         tone="text"
         onPress={workspace.check}
@@ -154,7 +154,7 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
   const [error, setError] = useState<string | null>(null);
   const source = thread?.worktreePath ?? current?.workspaceRoot;
   const close = () => navigation.goBack();
-  const title = mode === "scratch" ? gt("Continue without project") : gt("Move thread to project");
+  const title = mode === "scratch" ? gt`Continue without project` : gt`Move thread to project`;
   const submit = async () => {
     const target =
       mode === "scratch" || selection === "scratch"
@@ -170,7 +170,7 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
     if (result._tag === "Failure") {
       setError(
         errorDisplayMessage(squashAtomCommandFailure(result), m) ??
-          gt("Could not change the workspace."),
+          gt`Could not change the workspace.`,
       );
     } else if (navigation.isFocused()) {
       close();
@@ -245,7 +245,7 @@ export function ThreadWorkspaceSheet({ route }: StaticScreenProps<WorkspaceTarge
         </Text>
       ) : null}
       <Button
-        label={mode === "scratch" ? gt("Continue") : gt("Move thread")}
+        label={mode === "scratch" ? gt`Continue` : gt`Move thread`}
         tone="primary"
         onPress={() => void submit()}
         loading={pending}

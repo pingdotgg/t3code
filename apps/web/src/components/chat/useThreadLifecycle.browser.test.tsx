@@ -3,7 +3,7 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   childThreadInputs: [] as EnvironmentThreadShell[],
@@ -39,6 +39,7 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
 }));
 
 import { render } from "../../../test/render";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { useThreadLifecycle } from "./useThreadLifecycle";
 
 const environmentId = EnvironmentId.make("environment:test");
@@ -318,3 +319,44 @@ it.each(["thread.settle", "thread.pin"] as const)(
     expect(confirmAndUnpinThread).not.toHaveBeenCalled();
   },
 );
+
+it("leaves settle, pin, and regenerate-title shortcuts alone while a menu is open", async () => {
+  setup();
+  const settleThread = vi.fn(async () => ({ _tag: "Success", value: undefined }));
+  const pinThread = vi.fn(async () => ({ _tag: "Success", value: undefined }));
+  const atomCommand = vi.fn(async () => ({ _tag: "Success", value: undefined }));
+  state.switchRef = atomCommand;
+  state.threadActions = { settleThread, pinThread };
+  const thread = threadInput("thread:a", "main");
+  let shortcuts: Shortcuts | undefined;
+  await using screen = await render(
+    <>
+      <RestoreBranchHarness
+        thread={thread}
+        currentRouteThreadKeyRef={{ current: thread.routeThreadKey }}
+        refreshGitStatus={() => undefined}
+        focusComposer={() => undefined}
+        shell={{ id: thread.activeThreadId, environmentId } as EnvironmentThreadShell}
+        onShortcuts={(latest) => (shortcuts = latest)}
+      />
+      <Menu>
+        <MenuTrigger render={<button type="button" />}>Actions</MenuTrigger>
+        <MenuPopup>
+          <MenuItem>Item</MenuItem>
+        </MenuPopup>
+      </Menu>
+    </>,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Actions" }));
+  await expect.element(page.getByRole("menu")).toBeVisible();
+
+  for (const command of ["thread.settle", "thread.pin", "thread.regenerateTitle"] as const) {
+    expect(
+      shortcuts![command]({ event: new KeyboardEvent("keydown"), terminalFocusOwner: null }),
+    ).toBe(false);
+  }
+  expect(settleThread).not.toHaveBeenCalled();
+  expect(pinThread).not.toHaveBeenCalled();
+  expect(atomCommand).not.toHaveBeenCalled();
+});
