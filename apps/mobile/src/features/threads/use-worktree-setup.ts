@@ -1,9 +1,11 @@
 import type { EnvironmentId, ThreadId, WorktreeSetupSnapshot } from "@t3tools/contracts";
-import { resolveVisibleWorktreeSetup } from "@t3tools/client-runtime/worktree-setup";
+import {
+  resolveHeldWorktreeSetup,
+  resolveVisibleWorktreeSetup,
+} from "@t3tools/client-runtime/worktree-setup";
 import { useState } from "react";
 import { useEnvironmentQuery } from "../../state/query";
 import { vcsEnvironment } from "../../state/vcs";
-import { resolveWorktreeSetupSnapshot } from "./worktree-setup-state";
 
 export function useWorktreeSetup(input: {
   environmentId: EnvironmentId | null;
@@ -26,11 +28,11 @@ export function useWorktreeSetup(input: {
         })
       : null,
   );
-  const snapshot = resolveWorktreeSetupSnapshot(input.threadId, query.data, live);
+  const snapshot = resolveHeldWorktreeSetup(live, query.isSuccess ? query.data : undefined);
   // Hold the newest snapshot so it survives the subscription closing once setup stops running.
   // Set during render so each emission commits once; the resolver returns `live` by identity
   // on the next pass, which ends the update.
-  if (snapshot && snapshot !== live) setHeld({ key, snapshot });
+  if (snapshot !== live) setHeld(snapshot ? { key, snapshot } : null);
   return {
     snapshot,
     visible: resolveVisibleWorktreeSetup({

@@ -67,7 +67,6 @@ import { makeThreadFixture, makeThreadProjectionFixture } from "../test-fixtures
 import {
   getAntigravitySendBlockReason,
   resolveComposerProviderSelection,
-  resolveHeldWorktreeSetup,
   resolveWorktreeSetupProgress,
   peekRememberedThreadTimeline,
   rememberReadyThreadTimeline,
@@ -853,17 +852,6 @@ describe("worktree setup visibility", () => {
     expect(resolve(base, newest)).toEqual({ snapshot: newest, isPreparingWorktree: false });
     const other = { ...base, threadId: ThreadId.make("another-thread") };
     expect(resolve(other, other)).toEqual({ snapshot: null, isPreparingWorktree: false });
-  });
-
-  it("forgets an expired running snapshot so a retry with a restarted sequence shows", () => {
-    const expired = { ...base, sequence: 7 };
-    const failed = { ...expired, phase: "failed" as const, error: "checkout failed" };
-    const retry = { ...base, sequence: 0 };
-    expect(resolveHeldWorktreeSetup(expired, undefined)).toBe(expired);
-    expect(resolveHeldWorktreeSetup(expired, null)).toBeNull();
-    expect(resolveHeldWorktreeSetup(failed, null)).toBe(failed);
-    expect(resolveHeldWorktreeSetup(resolveHeldWorktreeSetup(expired, null), retry)).toBe(retry);
-    expect(resolveHeldWorktreeSetup(expired, { ...base, sequence: 3 })).toBe(expired);
   });
 });
 

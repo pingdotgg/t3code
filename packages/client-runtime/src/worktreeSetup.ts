@@ -21,3 +21,14 @@ export function resolveVisibleWorktreeSetup(input: {
 export function worktreeSetupAgentStarted(snapshot: WorktreeSetupSnapshot): boolean {
   return snapshot.stages.some((stage) => stage.id === "agent" && stage.status === "done");
 }
+
+/** `latest` is undefined until the server answers; null means it has no setup for the thread. */
+export function resolveHeldWorktreeSetup(
+  held: WorktreeSetupSnapshot | null,
+  latest: WorktreeSetupSnapshot | null | undefined,
+): WorktreeSetupSnapshot | null {
+  if (latest === undefined) return held;
+  // The server only drops a snapshot after setup ends, so a held running one is stale.
+  if (latest === null) return held?.phase === "running" ? null : held;
+  return held?.threadId === latest.threadId && held.sequence > latest.sequence ? held : latest;
+}

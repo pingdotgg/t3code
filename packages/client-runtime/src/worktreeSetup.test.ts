@@ -1,8 +1,7 @@
 import { ThreadId, type WorktreeSetupSnapshot } from "@t3tools/contracts";
-import { resolveVisibleWorktreeSetup } from "@t3tools/client-runtime/worktree-setup";
 import { describe, expect, it } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";
-import { resolveWorktreeSetupSnapshot } from "./worktree-setup-state";
+import { resolveHeldWorktreeSetup, resolveVisibleWorktreeSetup } from "./worktreeSetup.ts";
 
 const threadId = ThreadId.make("setup-thread");
 const running: WorktreeSetupSnapshot = {
@@ -19,10 +18,10 @@ const running: WorktreeSetupSnapshot = {
   error: null,
 };
 
-describe("mobile worktree setup handoff", () => {
+describe("worktree setup handoff", () => {
   it("keeps the setup identity after its card retires so the working header can take over", () => {
     const done = { ...running, phase: "done" as const, sequence: 2 };
-    const held = resolveWorktreeSetupSnapshot(threadId, done, running);
+    const held = resolveHeldWorktreeSetup(running, done);
     expect(held).toBe(done);
     expect(
       resolveVisibleWorktreeSetup({
@@ -47,16 +46,16 @@ describe("mobile worktree setup handoff", () => {
       runs: [{ startedAt: DateTime.makeUnsafe(running.startedAt) }, { startedAt: null }],
     };
     expect(resolveVisibleWorktreeSetup(afterFirstMessageEdit)).toBeNull();
-    expect(resolveWorktreeSetupSnapshot(threadId, undefined, held)).toBe(done);
+    expect(resolveHeldWorktreeSetup(held, undefined)).toBe(done);
   });
 
   it.each(["failed", "cancelled"] as const)(
     "retains %s details after the stream closes",
     (phase) => {
       const settled = { ...running, phase, sequence: 3 };
-      const held = resolveWorktreeSetupSnapshot(threadId, settled, running);
-      expect(resolveWorktreeSetupSnapshot(threadId, null, held)).toBe(settled);
-      expect(resolveWorktreeSetupSnapshot(threadId, running, held)).toBe(settled);
+      const held = resolveHeldWorktreeSetup(running, settled);
+      expect(resolveHeldWorktreeSetup(held, null)).toBe(settled);
+      expect(resolveHeldWorktreeSetup(held, running)).toBe(settled);
       expect(
         resolveVisibleWorktreeSetup({
           live: held,
@@ -76,10 +75,12 @@ describe("mobile worktree setup handoff", () => {
     },
   );
 
-  it("does not carry a previous thread's progress across navigation", () => {
-    const otherId = ThreadId.make("other-thread");
-    expect(resolveWorktreeSetupSnapshot(otherId, running, running)).toBeNull();
-    const other = { ...running, threadId: otherId };
-    expect(resolveWorktreeSetupSnapshot(otherId, other, running)).toBe(other);
+  it("forgets an expired running snapshot so a retry with a restarted sequence shows", () => {
+    const expired = { ...running, sequence: 7 };
+    const retry = { ...running, sequence: 0 };
+    expect(resolveHeldWorktreeSetup(expired, undefined)).toBe(expired);
+    expect(resolveHeldWorktreeSetup(expired, null)).toBeNull();
+    expect(resolveHeldWorktreeSetup(resolveHeldWorktreeSetup(expired, null), retry)).toBe(retry);
+    expect(resolveHeldWorktreeSetup(expired, { ...running, sequence: 3 })).toBe(expired);
   });
 });
