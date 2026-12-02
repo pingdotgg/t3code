@@ -11,7 +11,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import type { ForkSandboxes } from "./worktreeForksConfig.ts";
+import type { CopyUsage, ForkSandboxes } from "./worktreeForksConfig.ts";
 
 export type FakeExecReply =
   | {
@@ -37,6 +37,8 @@ export interface FakeCall {
   readonly workdir?: string;
   readonly imageId?: string;
   readonly cpu?: number;
+  readonly memoryMiB?: number;
+  readonly forImage?: boolean;
   readonly tags?: Readonly<Record<string, string>>;
 }
 
@@ -49,8 +51,17 @@ export const gate = <A>() => {
   return { value, open, reached, reach };
 };
 
-/** `directoryImages: false` is a platform with none and one account-wide sandbox limit, as E2B is. */
-export const makeFakeSandboxes = (options: { readonly directoryImages?: boolean } = {}) => {
+/**
+ * `directoryImages: false` is a platform with none and one account-wide sandbox limit, as E2B is.
+ * `usage` makes it bill each copy's size, as a resizable E2B template does, from 2 cores and 8 GiB
+ * to 8 and 16.
+ */
+export const makeFakeSandboxes = (
+  options: {
+    readonly directoryImages?: boolean;
+    readonly usage?: (sandboxId: string) => CopyUsage;
+  } = {},
+) => {
   const calls: Array<FakeCall> = [];
   const prunes: Array<(kept: ReadonlyArray<string>) => void> = [];
   const sandboxes = new Map<string, { readonly tags: Readonly<Record<string, string>> }>();
@@ -115,7 +126,14 @@ export const makeFakeSandboxes = (options: { readonly directoryImages?: boolean 
 
   const port: ForkSandboxes = {
     createCopy: async (spec) => {
-      record({ op: "create", imageId: spec.imageId, cpu: spec.size.cpu, tags: spec.tags });
+      record({
+        op: "create",
+        imageId: spec.imageId,
+        cpu: spec.size.cpu,
+        memoryMiB: spec.size.memoryMiB,
+        tags: spec.tags,
+        ...(spec.forImage === true ? { forImage: true } : {}),
+      });
       await step("create");
       const sandboxId = `sb-${++next}`;
       sandboxes.set(sandboxId, { tags: spec.tags });
@@ -211,6 +229,17 @@ export const makeFakeSandboxes = (options: { readonly directoryImages?: boolean 
             return listed;
           }
         : null,
+    sizing:
+      options.usage === undefined
+        ? null
+        : {
+            floor: { cpu: 2, memoryMiB: 8192 },
+            ceiling: { cpu: 8, memoryMiB: 16384 },
+            usage: async (sandboxId) => {
+              record({ op: "usage", sandboxId });
+              return options.usage!(sandboxId);
+            },
+          },
     directoryImages:
       options.directoryImages === false
         ? null

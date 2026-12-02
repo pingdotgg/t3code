@@ -101,8 +101,8 @@ it("installs an undici major the bundled E2B SDK was built against", () => {
   );
   const major = (version: string | undefined) => version?.replace(/^\D*/, "").split(".")[0];
 
-  const supported = [e2bPackage.dependencies.undici, e2bPackage.optionalDependencies.undici8].map(
-    (range) => major(range?.replace(/^npm:undici@/, "")),
+  assert.equal(
+    major(dependencies.undici ?? overrides.undici),
+    major(e2bPackage.dependencies.undici),
   );
-  assert.include(supported, major(dependencies.undici ?? overrides.undici));
 });

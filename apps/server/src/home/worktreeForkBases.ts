@@ -380,6 +380,7 @@ export const makeBases = Effect.fn("WorktreeForks.makeBases")(function* (
           return sandboxes.createCopy({
             imageId: from?.imageId ?? platformImage(platform),
             size: host.sizes.get(host.defaultSize)!,
+            forImage: true,
             lifetimeMs: BUILD_LIFETIME_MS,
             tags: { purpose: COPY_PURPOSE, host: hostTag, job },
           });

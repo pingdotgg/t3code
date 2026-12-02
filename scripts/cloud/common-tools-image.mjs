@@ -29,7 +29,7 @@ export const COMMON_TOOLS_STEPS = [
     run: String.raw`cat > /home/user/.profile.d-common-tools.sh <<'PROFILE'
 export NPM_CONFIG_PREFIX="$HOME/.local"
 export NODE_OPTIONS=--max-old-space-size=4096
-export PATH="$HOME/.local/bin:$HOME/.bun/bin:/usr/local/bin:/usr/bin:/bin"
+export PATH="$HOME/.local/bin:$HOME/.bun/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 PROFILE
 printf '%s\n' '. "$HOME/.profile.d-common-tools.sh"' >> /home/user/.profile
 printf '%s\n' '. "$HOME/.profile.d-common-tools.sh"' >> /home/user/.bashrc`,

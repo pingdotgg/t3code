@@ -41,6 +41,7 @@ import {
 } from "./worktreeForkJobs.ts";
 import {
   baseKey,
+  type CopyUsage,
   type E2bPlatform,
   type ForkPlatform,
   type ForkRepository,
@@ -79,7 +80,7 @@ const modal: ModalPlatform = {
   app: "app",
   environment: undefined,
 };
-const e2b: E2bPlatform = { kind: "e2b", apiKey: "e2b-key", templateId: "tpl" };
+const e2b: E2bPlatform = { kind: "e2b", apiKey: "e2b-key", templateId: "tpl", resizable: null };
 
 /**
  * A worktree of acme/widgets on this host whose repository already has a base at its first
@@ -93,6 +94,8 @@ const setup = (
     readonly localFirst?: LocalFirstSettings;
     readonly services?: ReadonlyArray<string>;
     readonly e2b?: true;
+    /** Makes the fake E2B bill each copy's own size, as a resizable template does. */
+    readonly e2bUsage?: (sandboxId: string) => CopyUsage;
   } = {},
 ) => {
   const home = tempDir("t3home");
@@ -147,7 +150,10 @@ const setup = (
       }),
     );
   const fake = makeFakeSandboxes();
-  const e2bFake = makeFakeSandboxes({ directoryImages: false });
+  const e2bFake = makeFakeSandboxes({
+    directoryImages: false,
+    ...(options.e2bUsage === undefined ? {} : { usage: options.e2bUsage }),
+  });
   const layer = Layer.mergeAll(
     ProcessRunner.layer,
     ServerConfig.layerTest(process.cwd(), home),
@@ -808,6 +814,38 @@ it.effect(
       const pruned = [fake.nextPrune(), e2bFake.nextPrune()];
       yield* TestClock.adjust("10 minutes");
       expect(yield* Effect.promise(() => Promise.all(pruned))).toEqual([["im-base"], ["e2b-base"]]);
+    }).pipe(Effect.scoped, Effect.provide(layer));
+  },
+);
+
+it.effect(
+  "on a resizable E2B a command measured before gets what it used, an unseen one or one naming a size what it asked, and each finished copy's usage is read",
+  () => {
+    const { root, stateDir, e2bFake, layer, start } = setup({
+      e2b: true,
+      e2bUsage: () => ({ samples: 4, cpu: 8, memoryMiB: 16008, peakCpu: 1, peakMemoryMiB: 3000 }),
+    });
+    NodeFS.writeFileSync(
+      NodePath.join(stateDir, "worktree-forks", "copy-sizes.e2b.json"),
+      JSON.stringify({ "bun test": [{ cpu: 2, memoryMiB: 8192 }] }),
+    );
+    return Effect.gen(function* () {
+      const forks = yield* start;
+      const run = (overrides: Partial<ForkExecRequest> = {}) =>
+        forks.exec(request(root, { platform: "e2b", ...overrides }), watcher().observer);
+      const read = e2bFake.next("usage");
+      expect(yield* run()).toMatchObject({ _tag: "Exited", exitCode: 0 });
+      const creates = () => e2bFake.calls.filter((call) => call.op === "create");
+      expect((yield* Effect.promise(() => read)).sandboxId).toBe(
+        e2bFake.calls.find((call) => call.op === "exec")?.sandboxId,
+      );
+      yield* run({ command: "bun run check" });
+      yield* run({ size: "large" });
+      expect(creates().map((call) => [call.cpu, call.memoryMiB])).toEqual([
+        [2, 8192],
+        [8, 16384],
+        [16, 32768],
+      ]);
     }).pipe(Effect.scoped, Effect.provide(layer));
   },
 );

@@ -419,7 +419,12 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const { first, host, checkout, fake } = setup();
-      const e2b: E2bPlatform = { kind: "e2b", apiKey: "e2b-key", templateId: "tpl" };
+      const e2b: E2bPlatform = {
+        kind: "e2b",
+        apiKey: "e2b-key",
+        templateId: "tpl",
+        resizable: null,
+      };
       const { stateDir } = yield* ServerConfig;
       const records = NodePath.join(stateDir, "worktree-forks");
       NodeFS.mkdirSync(records, { recursive: true });
