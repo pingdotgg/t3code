@@ -156,6 +156,7 @@ export function startThreadNotifications(
   let windowsSwRegistration: ServiceWorkerRegistration | null = null;
   let windowsSwRegistrationPromise: Promise<ServiceWorkerRegistration | null> | null = null;
   let windowsSwSupportsActions = true;
+  let windowsSwCleanupGeneration: number | null = null;
 
   const getServiceWorkerContainer = (): ServiceWorkerContainer | null => {
     if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return null;
@@ -208,11 +209,15 @@ export function startThreadNotifications(
       ? Promise.resolve(windowsSwRegistration)
       : windowsSwRegistrationPromise;
     if (!registrationPromise) return;
+    windowsSwCleanupGeneration = expectedShowGeneration;
+    const isCurrentCleanup = () =>
+      expectedShowGeneration === windowsShowGeneration &&
+      expectedShowGeneration === windowsSwCleanupGeneration;
     void registrationPromise
       .then((registration) => {
         if (
           !registration ||
-          expectedShowGeneration !== windowsShowGeneration ||
+          !isCurrentCleanup() ||
           typeof registration.getNotifications !== "function"
         ) {
           return;
@@ -220,7 +225,8 @@ export function startThreadNotifications(
         return registration
           .getNotifications({ tag: WINDOWS_THREAD_NOTIFICATION_TAG })
           .then((notifications) => {
-            if (expectedShowGeneration !== windowsShowGeneration) return;
+            if (!isCurrentCleanup()) return;
+            windowsSwCleanupGeneration = null;
             for (const notification of notifications) {
               notification.close();
             }
@@ -425,43 +431,54 @@ export function startThreadNotifications(
       return;
     }
 
-    void ensureWindowsSwRegistration().then(async (registration) => {
-      if (!canPresent()) return;
-      if (registration) {
-        if (activeWindowsWebNotification !== null) {
-          activeWindowsWebNotification.notification.close();
-          activeWindowsWebNotification = null;
-        }
-        const outcome = await showViaRegistration(registration);
-        if (outcome === "aborted") return;
-        if (outcome === "shown") {
-          if (
-            disposed ||
-            clearGeneration !== windowsClearGeneration ||
-            (document.visibilityState === "visible" && document.hasFocus()) ||
-            !hasDesktopNotifications(getClientSettings().notificationMode) ||
-            isThreadHiddenOrRemoved(environmentId, threadId)
-          ) {
-            if (showGeneration === windowsShowGeneration) {
-              closeWindowsBrowserSwBanners(showGeneration);
+    void ensureWindowsSwRegistration()
+      .then(async (registration) => {
+        if (!canPresent()) return;
+        if (registration) {
+          if (activeWindowsWebNotification !== null) {
+            activeWindowsWebNotification.notification.close();
+            activeWindowsWebNotification = null;
+          }
+          const outcome = await showViaRegistration(registration);
+          if (outcome === "aborted") return;
+          if (outcome === "shown") {
+            if (
+              disposed ||
+              clearGeneration !== windowsClearGeneration ||
+              (document.visibilityState === "visible" && document.hasFocus()) ||
+              !hasDesktopNotifications(getClientSettings().notificationMode) ||
+              isThreadHiddenOrRemoved(environmentId, threadId)
+            ) {
+              if (showGeneration === windowsShowGeneration) {
+                closeWindowsBrowserSwBanners(showGeneration);
+              }
+              return;
             }
+            if (showGeneration === windowsShowGeneration) windowsSwCleanupGeneration = null;
+            const count = windowsTracker.record(
+              { environmentId, threadId },
+              { updateBanner: showGeneration === windowsShowGeneration },
+            );
+            setNotificationBadge(count);
             return;
           }
-          const count = windowsTracker.record(
-            { environmentId, threadId },
-            { updateBanner: showGeneration === windowsShowGeneration },
-          );
-          setNotificationBadge(count);
-          return;
+          if (!hasActiveServiceWorker(registration) && windowsSwRegistration === registration) {
+            windowsSwRegistration = null;
+            windowsSwRegistrationPromise = null;
+          }
+          if (!canPresent()) return;
         }
-        if (!hasActiveServiceWorker(registration) && windowsSwRegistration === registration) {
-          windowsSwRegistration = null;
-          windowsSwRegistrationPromise = null;
+        fallbackToWebNotification();
+      })
+      .finally(() => {
+        if (
+          showGeneration === windowsShowGeneration &&
+          windowsSwCleanupGeneration !== null &&
+          windowsSwCleanupGeneration !== showGeneration
+        ) {
+          closeWindowsBrowserSwBanners(showGeneration);
         }
-        if (!canPresent()) return;
-      }
-      fallbackToWebNotification();
-    });
+      });
   };
 
   const present = (

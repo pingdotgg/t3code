@@ -12,7 +12,6 @@ import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
-import { fakeTimers, stubGlobal } from "../../test/render";
 import {
   WINDOWS_THREAD_NOTIFICATION_ACTIVATE_MESSAGE,
   WINDOWS_THREAD_NOTIFICATION_SW_PATH,
@@ -32,67 +31,66 @@ const state = vi.hoisted(() => ({
   badge: vi.fn(),
   settingsListeners: new Set<() => void>(),
 }));
-vi.mock(import("./ui/toast"), async (original) => {
-  const actual = await original();
-  return {
-    ...actual,
-    toastManager: {
-      ...actual.toastManager,
-      add: state.toast as never,
-      close: state.closeToast as never,
-    },
-  };
-});
-vi.mock(import("../state/shell"), async (original) => {
-  const actual = await original();
-  return {
-    ...actual,
-    environmentShell: {
-      ...actual.environmentShell,
-      stateValueAtom: ((id: string) => shellAtom(id)) as never,
-    },
-  };
-});
-vi.mock(import("../state/presentation"), async (original) => {
-  const actual = await original();
-  return {
-    ...actual,
-    environmentSummaries: {
-      ...actual.environmentSummaries,
-      // Read lazily: the factory runs before this module's own bindings exist.
-      get environmentIdsAtom() {
-        return environmentIdsAtom as never;
+vi.mock(
+  import("./ui/toast"),
+  () =>
+    ({
+      toastManager: { add: state.toast, close: state.closeToast },
+    }) as never,
+);
+vi.mock(
+  import("../state/shell"),
+  () =>
+    ({
+      environmentShell: { stateValueAtom: (id: string) => shellAtom(id) },
+    }) as never,
+);
+vi.mock(
+  import("../state/presentation"),
+  () =>
+    ({
+      environmentSummaries: {
+        get environmentIdsAtom() {
+          return environmentIdsAtom;
+        },
       },
-    },
-  };
-});
-vi.mock(import("../state/threads"), async (original) => {
-  const actual = await original();
-  return {
-    ...actual,
-    environmentThreadShells: {
-      ...actual.environmentThreadShells,
-      pendingSubagentRequestsAtom: (() => noRequestsAtom) as never,
-      get delegatedUnderParentAtom() {
-        return noDelegatedAtom as never;
+    }) as never,
+);
+vi.mock(
+  import("../state/threads"),
+  () =>
+    ({
+      environmentThreadShells: {
+        pendingSubagentRequestsAtom: () => noRequestsAtom,
+        get delegatedUnderParentAtom() {
+          return noDelegatedAtom;
+        },
+        get hiddenThreadKeysAtom() {
+          return hiddenThreadKeysAtom;
+        },
+        get anyEnvironmentHidingAtom() {
+          return anyEnvironmentHidingAtom;
+        },
+        get threadRefsAtom() {
+          return threadRefsAtom;
+        },
       },
-      get hiddenThreadKeysAtom() {
-        return hiddenThreadKeysAtom as never;
+    }) as never,
+);
+vi.mock(
+  import("../hooks/useSettings"),
+  () =>
+    ({
+      subscribeClientSettings: (listener: () => void) => {
+        state.settingsListeners.add(listener);
+        return () => state.settingsListeners.delete(listener);
       },
-    },
-  };
-});
-vi.mock(import("../hooks/useSettings"), async (original) => ({
-  ...(await original()),
-  subscribeClientSettings: ((listener: () => void) => {
-    state.settingsListeners.add(listener);
-    return () => state.settingsListeners.delete(listener);
-  }) as never,
-  getClientSettings: (() => ({
-    notificationMode: state.mode,
-    inAppNotificationsEnabled: state.inApp,
-  })) as never,
-}));
+      getClientSettings: () => ({
+        notificationMode: state.mode,
+        inAppNotificationsEnabled: state.inApp,
+      }),
+    }) as never,
+);
 vi.mock(import("../threadNotifications"), async (original) => ({
   ...(await original()),
   playNotificationSound: state.sound,
@@ -108,6 +106,8 @@ const environmentIdsAtom = Atom.make<ReadonlyArray<string>>([]);
 const noRequestsAtom = Atom.make(new Map());
 const noDelegatedAtom = Atom.make<ReadonlySet<string>>(new Set<string>());
 const hiddenThreadKeysAtom = Atom.make<ReadonlySet<string>>(new Set<string>());
+const anyEnvironmentHidingAtom = Atom.make(false);
+const threadRefsAtom = Atom.make<ReadonlyArray<never>>([]);
 state.shells = { set: (id, value) => registry.set(shellAtom(id), value) };
 
 class TestNotification extends EventTarget {
@@ -266,9 +266,14 @@ function createFakeServiceWorkerContainer(options?: {
   return { container, register };
 }
 
-function stubNavigatorProperty(name: string, value: unknown): Disposable {
-  const original = Object.getOwnPropertyDescriptor(navigator, name);
-  Object.defineProperty(navigator, name, {
+function fakeTimers(): Disposable {
+  vi.useFakeTimers();
+  return { [Symbol.dispose]: () => void vi.useRealTimers() };
+}
+
+function stubGlobal(name: string, value: unknown): Disposable {
+  const original = Object.getOwnPropertyDescriptor(globalThis, name);
+  Object.defineProperty(globalThis, name, {
     value,
     configurable: true,
     enumerable: true,
@@ -276,8 +281,8 @@ function stubNavigatorProperty(name: string, value: unknown): Disposable {
   });
   return {
     [Symbol.dispose]() {
-      if (original) Object.defineProperty(navigator, name, original);
-      else Reflect.deleteProperty(navigator, name);
+      if (original) Object.defineProperty(globalThis, name, original);
+      else Reflect.deleteProperty(globalThis, name);
     },
   };
 }
@@ -298,6 +303,7 @@ function setup(options: SetupOptions = {}) {
   registry = AtomRegistry.make();
   const testRegistry = registry;
   stack.defer(() => testRegistry.dispose());
+  stack.use(fakeTimers());
   state.mode = "notifications";
   state.inApp = false;
   state.settingsListeners.clear();
@@ -310,26 +316,32 @@ function setup(options: SetupOptions = {}) {
   TestNotification.permission = "granted";
   TestNotification.sent = [];
   stack.use(stubGlobal("Notification", TestNotification));
-  if (options.platform !== undefined) {
-    stack.use(vi.spyOn(navigator, "platform", "get").mockReturnValue(options.platform));
-  }
-  if ("desktopBridge" in options) {
-    stack.use(stubGlobal("desktopBridge", options.desktopBridge));
-  }
-  if (options.isSecureContext !== undefined) {
-    stack.use(stubGlobal("isSecureContext", options.isSecureContext));
-  }
-  if (options.hasServiceWorker === false) {
-    stack.use(stubNavigatorProperty("serviceWorker", undefined));
-  } else if ("serviceWorker" in options) {
-    stack.use(stubNavigatorProperty("serviceWorker", options.serviceWorker));
-  }
-  stack.use(vi.spyOn(window, "focus").mockImplementation(() => undefined));
-  stack.use(vi.spyOn(document, "hasFocus").mockImplementation(() => focused));
   stack.use(
-    vi
-      .spyOn(document, "visibilityState", "get")
-      .mockImplementation(() => visibility as DocumentVisibilityState),
+    stubGlobal(
+      "window",
+      Object.assign(new EventTarget(), {
+        desktopBridge: options.desktopBridge,
+        isSecureContext: options.isSecureContext ?? false,
+        location: { origin: "https://t3.test" },
+        focus: vi.fn(),
+      }),
+    ),
+  );
+  stack.use(
+    stubGlobal(
+      "document",
+      Object.defineProperty(
+        Object.assign(new EventTarget(), { hasFocus: () => focused }),
+        "visibilityState",
+        { get: () => visibility },
+      ),
+    ),
+  );
+  stack.use(
+    stubGlobal("navigator", {
+      platform: options.platform ?? "Linux x86_64",
+      ...(options.hasServiceWorker === false ? {} : { serviceWorker: options.serviceWorker }),
+    }),
   );
   const routeListeners = new Set<() => void>();
   const route = { params: {} as Record<string, string> };
@@ -421,8 +433,7 @@ it.each([
   },
   { client: "browser", when: "on the first gesture", bridge: undefined, beforeGesture: 0 },
 ])("readies notification sound in the $client $when", async ({ bridge, beforeGesture }) => {
-  await using app = setup();
-  using _bridge = stubGlobal("desktopBridge", bridge);
+  await using app = setup({ desktopBridge: bridge });
   state.mode = "sound";
   app.start();
   expect(state.unlock).toHaveBeenCalledTimes(beforeGesture);
@@ -434,7 +445,6 @@ it.each([false, true])(
   "presents one completion when a monitor ends with a final wake (disconnected: %s)",
   async (disconnect) => {
     await using app = setup();
-    using _timers = fakeTimers();
     state.mode = "notifications-and-sound";
     app.start();
     const watching = (
@@ -640,7 +650,8 @@ it("uses desktopBridge thread notifications on Windows Electron for background a
       { id: "thread-b", title: "Beta" },
     ),
   );
-  await vi.waitFor(() => expect(state.badge).toHaveBeenLastCalledWith(1));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(state.badge).toHaveBeenLastCalledWith(1);
   expect(TestNotification.sent).toEqual([]);
   expect(showThreadNotification).toHaveBeenLastCalledWith({
     environmentId: EnvironmentId.make("one"),
@@ -665,7 +676,8 @@ it("uses desktopBridge thread notifications on Windows Electron for background a
       { id: "thread-b", title: "Beta", hasPendingApprovals: true, pendingRequestId: "req-1" },
     ),
   );
-  await vi.waitFor(() => expect(state.badge).toHaveBeenLastCalledWith(2));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(state.badge).toHaveBeenLastCalledWith(2);
   expect(showThreadNotification).toHaveBeenLastCalledWith({
     environmentId: EnvironmentId.make("one"),
     threadId: ThreadId.make("thread-b"),
@@ -696,7 +708,8 @@ it("uses desktopBridge thread notifications on Windows Electron for background a
   app.setHiddenThreadKeys(new Set());
   showThreadNotification.mockResolvedValueOnce("unsupported");
   state.shells.set("two", shell({ id: "thread-c", title: "Gamma", hasPendingUserInput: true }));
-  await vi.waitFor(() => expect(showThreadNotification).toHaveBeenCalledTimes(3));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(showThreadNotification).toHaveBeenCalledTimes(3);
   expect(state.badge).toHaveBeenLastCalledWith(0);
 
   // Removing the environment of the active banner dismisses it.
@@ -704,7 +717,8 @@ it("uses desktopBridge thread notifications on Windows Electron for background a
     "two",
     shell({ id: "thread-c", title: "Gamma", hasPendingUserInput: true, pendingRequestId: "req-2" }),
   );
-  await vi.waitFor(() => expect(state.badge).toHaveBeenLastCalledWith(1));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(state.badge).toHaveBeenLastCalledWith(1);
   dismissThreadNotification.mockClear();
   app.setEnvironmentIds(["one"]);
   expect(dismissThreadNotification).toHaveBeenLastCalledWith({ reason: "dismiss" });
@@ -718,7 +732,8 @@ it("uses desktopBridge thread notifications on Windows Electron for background a
       { id: "thread-b", title: "Beta", hasPendingApprovals: true, pendingRequestId: "req-3" },
     ),
   );
-  await vi.waitFor(() => expect(state.badge).toHaveBeenLastCalledWith(1));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(state.badge).toHaveBeenLastCalledWith(1);
   for (const listener of activateListeners) {
     listener({ environmentId: EnvironmentId.make("one"), threadId: ThreadId.make("thread-b") });
   }
@@ -810,7 +825,8 @@ it("ignores replaced and stale suppressed results from an earlier Windows Electr
 
   firstShow.resolve("replaced");
   secondShow.resolve("shown");
-  await vi.waitFor(() => expect(state.badge).toHaveBeenLastCalledWith(1));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(state.badge).toHaveBeenLastCalledWith(1);
   expect(dismissThreadNotification).not.toHaveBeenCalled();
 
   // A stale "suppressed" from an older request must also leave the newer successor untouched.
@@ -832,7 +848,8 @@ it("ignores replaced and stale suppressed results from an earlier Windows Electr
   );
   thirdShow.resolve("suppressed");
   fourthShow.resolve("shown");
-  await vi.waitFor(() => expect(state.badge).toHaveBeenLastCalledWith(2));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(state.badge).toHaveBeenLastCalledWith(2);
   expect(dismissThreadNotification).not.toHaveBeenCalled();
 });
 
@@ -856,9 +873,8 @@ it("uses the Windows browser Service Worker with Open thread action, activation 
   state.shells.set("two", shell({ id: "thread-c", title: "Gamma" }));
   app.start();
 
-  await vi.waitFor(() =>
-    expect(sw.register).toHaveBeenCalledWith(WINDOWS_THREAD_NOTIFICATION_SW_PATH, { scope: "/" }),
-  );
+  await vi.advanceTimersByTimeAsync(0);
+  expect(sw.register).toHaveBeenCalledWith(WINDOWS_THREAD_NOTIFICATION_SW_PATH, { scope: "/" });
 
   state.shells.set(
     "one",
@@ -871,7 +887,8 @@ it("uses the Windows browser Service Worker with Open thread action, activation 
       { id: "thread-b", title: "Beta" },
     ),
   );
-  await vi.waitFor(() => expect(registration.showNotification).toHaveBeenCalledTimes(1));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(registration.showNotification).toHaveBeenCalledTimes(1);
   expect(TestNotification.sent).toEqual([]);
   expect(registration.showNotification).toHaveBeenLastCalledWith("Thread completed", {
     body: "Alpha",
@@ -882,7 +899,7 @@ it("uses the Windows browser Service Worker with Open thread action, activation 
     actions: [{ action: "open-thread", title: "Open thread" }],
     data: { environmentId: "one", threadId: "thread-a", url: "/one/thread-a" },
   });
-  await vi.waitFor(() => expect(state.badge).toHaveBeenLastCalledWith(1));
+  expect(state.badge).toHaveBeenLastCalledWith(1);
 
   // Second alert replaces atomically via shared tag without closing the previous notification first.
   state.shells.set(
@@ -896,7 +913,8 @@ it("uses the Windows browser Service Worker with Open thread action, activation 
       { id: "thread-b", title: "Beta", hasPendingApprovals: true, pendingRequestId: "r1" },
     ),
   );
-  await vi.waitFor(() => expect(state.badge).toHaveBeenLastCalledWith(2));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(state.badge).toHaveBeenLastCalledWith(2);
   expect(mockBanner.close).not.toHaveBeenCalled();
 
   // Invalid SW messages are ignored; valid activation navigates and clears the badge and SW banner.
@@ -917,19 +935,22 @@ it("uses the Windows browser Service Worker with Open thread action, activation 
     params: { environmentId: EnvironmentId.make("one"), threadId: ThreadId.make("thread-b") },
   });
   expect(state.badge).toHaveBeenLastCalledWith(0);
-  await vi.waitFor(() => expect(mockBanner.close).toHaveBeenCalledTimes(1));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mockBanner.close).toHaveBeenCalledTimes(1);
 
   // Focus and visible+focused visibilitychange close the SW banner without navigating.
   state.navigate.mockClear();
   mockBanner.close.mockClear();
   window.dispatchEvent(new Event("focus"));
-  await vi.waitFor(() => expect(mockBanner.close).toHaveBeenCalledTimes(1));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mockBanner.close).toHaveBeenCalledTimes(1);
 
   mockBanner.close.mockClear();
   visibility = "visible";
   focused = true;
   document.dispatchEvent(new Event("visibilitychange"));
-  await vi.waitFor(() => expect(mockBanner.close).toHaveBeenCalledTimes(1));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mockBanner.close).toHaveBeenCalledTimes(1);
   expect(state.navigate).not.toHaveBeenCalled();
 
   // TypeError on actions retries without actions and remembers not to pass actions next time.
@@ -940,7 +961,8 @@ it("uses the Windows browser Service Worker with Open thread action, activation 
     "two",
     shell({ id: "thread-c", title: "Gamma", hasPendingUserInput: true, pendingRequestId: "r2" }),
   );
-  await vi.waitFor(() => expect(state.badge).toHaveBeenLastCalledWith(1));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(state.badge).toHaveBeenLastCalledWith(1);
   expect(registration.showNotification).toHaveBeenCalledTimes(2);
   expect(registration.showNotification).toHaveBeenLastCalledWith("Input needed", {
     body: "Gamma",
@@ -957,7 +979,8 @@ it("uses the Windows browser Service Worker with Open thread action, activation 
     "two",
     shell({ id: "thread-c", title: "Gamma", hasPendingUserInput: true, pendingRequestId: "r3" }),
   );
-  await vi.waitFor(() => expect(state.badge).toHaveBeenCalledWith(1));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(state.badge).toHaveBeenCalledWith(1);
   expect(registration.showNotification).toHaveBeenCalledTimes(1);
   expect(registration.showNotification).toHaveBeenLastCalledWith("Input needed", {
     body: "Gamma",
@@ -971,7 +994,8 @@ it("uses the Windows browser Service Worker with Open thread action, activation 
   // Removing the environment closes the SW banner.
   mockBanner.close.mockClear();
   app.setEnvironmentIds(["one"]);
-  await vi.waitFor(() => expect(mockBanner.close).toHaveBeenCalledTimes(1));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(mockBanner.close).toHaveBeenCalledTimes(1);
 });
 
 it("falls back to single-tag Notification with identity-guarded close when Windows browser lacks SW or secure context", async () => {
@@ -993,7 +1017,7 @@ it("falls back to single-tag Notification with identity-guarded close when Windo
       { id: "thread-b", title: "Beta" },
     ),
   );
-  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  expect(TestNotification.sent).toHaveLength(1);
   const first = TestNotification.sent[0]!;
   expect(first.options).toEqual({
     body: "Alpha",
@@ -1010,7 +1034,7 @@ it("falls back to single-tag Notification with identity-guarded close when Windo
       { id: "thread-b", title: "Beta", hasPendingUserInput: true, pendingRequestId: "r2" },
     ),
   );
-  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
+  expect(TestNotification.sent).toHaveLength(2);
   const second = TestNotification.sent[1]!;
   expect(first.close).not.toHaveBeenCalled();
   expect(state.badge).toHaveBeenLastCalledWith(2);
@@ -1031,7 +1055,7 @@ it("falls back to single-tag Notification with identity-guarded close when Windo
       { id: "thread-b", title: "Beta", hasPendingUserInput: true, pendingRequestId: "r2" },
     ),
   );
-  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(3));
+  expect(TestNotification.sent).toHaveLength(3);
   const third = TestNotification.sent[2]!;
   third.dispatchEvent(new Event("close"));
   window.dispatchEvent(new Event("focus"));
@@ -1047,7 +1071,7 @@ it("falls back to single-tag Notification with identity-guarded close when Windo
       { id: "thread-b", title: "Beta", hasPendingUserInput: true, pendingRequestId: "r2" },
     ),
   );
-  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(4));
+  expect(TestNotification.sent).toHaveLength(4);
   const fourth = TestNotification.sent[3]!;
   fourth.dispatchEvent(new Event("click"));
   expect(fourth.close).toHaveBeenCalledTimes(1);
@@ -1090,7 +1114,8 @@ it("awaits first-time SW activation before presenting and closes any prior fallb
     registration.active = worker;
     worker.setState("activated");
 
-    await vi.waitFor(() => expect(registration.showNotification).toHaveBeenCalledTimes(1));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(registration.showNotification).toHaveBeenCalledTimes(1);
     expect(TestNotification.sent).toEqual([]);
     expect(registration.showNotification).toHaveBeenLastCalledWith(
       "Approval needed",
@@ -1107,7 +1132,8 @@ it("awaits first-time SW activation before presenting and closes any prior fallb
         { id: "thread-b", title: "Beta", hasPendingUserInput: true, pendingRequestId: "r2" },
       ),
     );
-    await vi.waitFor(() => expect(registration.showNotification).toHaveBeenCalledTimes(2));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(registration.showNotification).toHaveBeenCalledTimes(2);
     expect(TestNotification.sent).toEqual([]);
   }
 
@@ -1130,7 +1156,8 @@ it("awaits first-time SW activation before presenting and closes any prior fallb
       shell({ id: "thread-a", title: "Alpha" }, { id: "thread-b", title: "Beta" }),
     );
     app.start();
-    await vi.waitFor(() => expect(register).toHaveBeenCalledTimes(1));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(register).toHaveBeenCalledTimes(1);
 
     state.shells.set(
       "one",
@@ -1139,7 +1166,8 @@ it("awaits first-time SW activation before presenting and closes any prior fallb
         { id: "thread-b", title: "Beta" },
       ),
     );
-    await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(TestNotification.sent).toHaveLength(1);
     const fallbackNotification = TestNotification.sent[0]!;
 
     state.shells.set(
@@ -1149,55 +1177,84 @@ it("awaits first-time SW activation before presenting and closes any prior fallb
         { id: "thread-b", title: "Beta", hasPendingUserInput: true, pendingRequestId: "r2" },
       ),
     );
-    await vi.waitFor(() => expect(registration.showNotification).toHaveBeenCalledTimes(1));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(registration.showNotification).toHaveBeenCalledTimes(1);
     expect(fallbackNotification.close).toHaveBeenCalledTimes(1);
     expect(TestNotification.sent).toHaveLength(1);
   }
 });
 
-it("guards delayed SW getNotifications cleanup so pruning Alert A cannot close a newer Alert B", async () => {
-  const { registration } = createFakeSwRegistration("activated");
-  const delayedNotifications =
-    createDeferred<ReadonlyArray<{ readonly close: ReturnType<typeof vi.fn> }>>();
-  const mockBanner = { close: vi.fn() };
-  registration.getNotifications.mockReturnValueOnce(delayedNotifications.promise);
-  const sw = createFakeServiceWorkerContainer({
-    register: vi.fn(async () => registration),
-  });
+it.each(
+  (["before lookup", "during lookup"] as const).flatMap((cleanupAt) =>
+    (["shown", "hidden", "removed"] as const).map((replacement) => ({
+      cleanupAt,
+      replacement,
+    })),
+  ),
+)(
+  "finishes deferred SW cleanup $cleanupAt when the replacement is $replacement",
+  async ({ cleanupAt, replacement }) => {
+    const { registration } = createFakeSwRegistration("activated");
+    const delayedNotifications =
+      createDeferred<ReadonlyArray<{ readonly close: ReturnType<typeof vi.fn> }>>();
+    const mockBanner = { close: vi.fn() };
+    registration.getNotifications.mockReturnValue(delayedNotifications.promise);
+    const sw = createFakeServiceWorkerContainer({
+      register: vi.fn(async () => registration),
+    });
 
-  await using app = setup({
-    platform: "Win32",
-    isSecureContext: true,
-    serviceWorker: sw.container,
-  });
-  state.shells.set("one", shell({ id: "thread-a", title: "Alpha" }));
-  state.shells.set("two", shell({ id: "thread-b", title: "Beta" }));
-  app.start();
-  await vi.waitFor(() => expect(sw.register).toHaveBeenCalledTimes(1));
+    await using app = setup({
+      platform: "Win32",
+      isSecureContext: true,
+      serviceWorker: sw.container,
+    });
+    state.shells.set("one", shell({ id: "thread-a", title: "Alpha" }));
+    state.shells.set("two", shell({ id: "thread-b", title: "Beta" }));
+    app.start();
+    await vi.advanceTimersByTimeAsync(0);
 
-  state.shells.set(
-    "one",
-    shell({ id: "thread-a", title: "Alpha", hasPendingApprovals: true, pendingRequestId: "r1" }),
-  );
-  await vi.waitFor(() => expect(registration.showNotification).toHaveBeenCalledTimes(1));
+    state.shells.set(
+      "one",
+      shell({ id: "thread-a", title: "Alpha", hasPendingApprovals: true, pendingRequestId: "r1" }),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(registration.showNotification).toHaveBeenCalledTimes(1);
+    expect(state.badge).toHaveBeenLastCalledWith(1);
 
-  // Removing environment "one" starts an async getNotifications cleanup for Alert A.
-  app.setEnvironmentIds(["two"]);
-  await vi.waitFor(() => expect(registration.getNotifications).toHaveBeenCalledTimes(1));
+    app.setEnvironmentIds(["two"]);
+    if (cleanupAt === "during lookup") {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(registration.getNotifications).toHaveBeenCalledTimes(1);
+    } else {
+      expect(registration.getNotifications).not.toHaveBeenCalled();
+    }
 
-  // Alert B arrives before Alert A's getNotifications resolves.
-  state.shells.set(
-    "two",
-    shell({ id: "thread-b", title: "Beta", hasPendingUserInput: true, pendingRequestId: "r2" }),
-  );
-  await vi.waitFor(() => expect(registration.showNotification).toHaveBeenCalledTimes(2));
+    state.shells.set(
+      "two",
+      shell({ id: "thread-b", title: "Beta", hasPendingUserInput: true, pendingRequestId: "r2" }),
+    );
+    if (replacement === "hidden") {
+      app.setHiddenThreadKeys(
+        new Set([
+          threadKey({
+            environmentId: EnvironmentId.make("two"),
+            threadId: ThreadId.make("thread-b"),
+          }),
+        ]),
+      );
+    } else if (replacement === "removed") {
+      app.setEnvironmentIds([]);
+    }
+    await vi.advanceTimersByTimeAsync(0);
+    expect(registration.showNotification).toHaveBeenCalledTimes(replacement === "shown" ? 2 : 1);
 
-  // Resolving Alert A's delayed getNotifications must NOT close Alert B's banner.
-  delayedNotifications.resolve([mockBanner]);
-  await delayedNotifications.promise;
-  await Promise.resolve();
-  expect(mockBanner.close).not.toHaveBeenCalled();
-});
+    delayedNotifications.resolve([mockBanner]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mockBanner.close).toHaveBeenCalledTimes(replacement === "shown" ? 0 : 1);
+    expect(state.badge).toHaveBeenLastCalledWith(replacement === "shown" ? 1 : 0);
+    expect(state.navigate).not.toHaveBeenCalled();
+  },
+);
 
 it("re-registers a Windows browser SW and preserves Open thread when the cached registration loses its active worker", async () => {
   const first = createFakeSwRegistration("activated");
@@ -1220,7 +1277,8 @@ it("re-registers a Windows browser SW and preserves Open thread when the cached 
     shell({ id: "thread-a", title: "Alpha" }, { id: "thread-b", title: "Beta" }),
   );
   app.start();
-  await vi.waitFor(() => expect(register).toHaveBeenCalledTimes(1));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(register).toHaveBeenCalledTimes(1);
 
   state.shells.set(
     "one",
@@ -1229,7 +1287,8 @@ it("re-registers a Windows browser SW and preserves Open thread when the cached 
       { id: "thread-b", title: "Beta" },
     ),
   );
-  await vi.waitFor(() => expect(first.registration.showNotification).toHaveBeenCalledTimes(1));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(first.registration.showNotification).toHaveBeenCalledTimes(1);
   expect(first.registration.showNotification).toHaveBeenLastCalledWith(
     "Approval needed",
     expect.objectContaining({
@@ -1249,7 +1308,8 @@ it("re-registers a Windows browser SW and preserves Open thread when the cached 
       { id: "thread-b", title: "Beta", hasPendingUserInput: true, pendingRequestId: "r2" },
     ),
   );
-  await vi.waitFor(() => expect(second.registration.showNotification).toHaveBeenCalledTimes(1));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(second.registration.showNotification).toHaveBeenCalledTimes(1);
   expect(register).toHaveBeenCalledTimes(2);
   expect(TestNotification.sent).toEqual([]);
   expect(second.registration.showNotification).toHaveBeenLastCalledWith(
@@ -1272,7 +1332,8 @@ it("re-registers a Windows browser SW and preserves Open thread when the cached 
       { id: "thread-b", title: "Beta", hasPendingUserInput: true, pendingRequestId: "r2" },
     ),
   );
-  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(TestNotification.sent).toHaveLength(1);
   const fallback = TestNotification.sent[0]!;
   expect(second.registration.getNotifications).not.toHaveBeenCalled();
 
@@ -1283,7 +1344,8 @@ it("re-registers a Windows browser SW and preserves Open thread when the cached 
       { id: "thread-b", title: "Beta", hasPendingUserInput: true, pendingRequestId: "r4" },
     ),
   );
-  await vi.waitFor(() => expect(third.registration.showNotification).toHaveBeenCalledTimes(1));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(third.registration.showNotification).toHaveBeenCalledTimes(1);
   expect(register).toHaveBeenCalledTimes(3);
   expect(fallback.close).toHaveBeenCalledTimes(1);
   expect(third.registration.showNotification).toHaveBeenLastCalledWith(
@@ -1311,7 +1373,8 @@ it("keeps Open thread enabled on recovery after a transient SW TypeError where r
     shell({ id: "thread-a", title: "Alpha" }, { id: "thread-b", title: "Beta" }),
   );
   app.start();
-  await vi.waitFor(() => expect(sw.register).toHaveBeenCalledTimes(1));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(sw.register).toHaveBeenCalledTimes(1);
 
   // Both show(true) and show(false) fail with TypeError -> falls back without disabling actions.
   registration.showNotification
@@ -1325,7 +1388,8 @@ it("keeps Open thread enabled on recovery after a transient SW TypeError where r
       { id: "thread-b", title: "Beta" },
     ),
   );
-  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(TestNotification.sent).toHaveLength(1);
   const fallback = TestNotification.sent[0]!;
   expect(registration.showNotification).toHaveBeenCalledTimes(2);
 
@@ -1338,7 +1402,8 @@ it("keeps Open thread enabled on recovery after a transient SW TypeError where r
       { id: "thread-b", title: "Beta", hasPendingUserInput: true, pendingRequestId: "r2" },
     ),
   );
-  await vi.waitFor(() => expect(registration.showNotification).toHaveBeenCalledTimes(1));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(registration.showNotification).toHaveBeenCalledTimes(1);
   expect(fallback.close).toHaveBeenCalledTimes(1);
   expect(registration.showNotification).toHaveBeenLastCalledWith(
     "Input needed",
@@ -1368,12 +1433,11 @@ it("clears lingering Windows browser SW notifications on focused startup without
     visibility = "visible";
     app.start();
 
-    await vi.waitFor(() =>
-      expect(registration.getNotifications).toHaveBeenCalledWith({
-        tag: WINDOWS_THREAD_NOTIFICATION_TAG,
-      }),
-    );
-    await vi.waitFor(() => expect(lingeringBanner.close).toHaveBeenCalledTimes(1));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(registration.getNotifications).toHaveBeenCalledWith({
+      tag: WINDOWS_THREAD_NOTIFICATION_TAG,
+    });
+    expect(lingeringBanner.close).toHaveBeenCalledTimes(1);
     expect(state.navigate).not.toHaveBeenCalled();
   }
 
@@ -1395,23 +1459,18 @@ it("clears lingering Windows browser SW notifications on focused startup without
     visibility = "visible";
     app.start();
 
-    await vi.waitFor(() => expect(sw.register).toHaveBeenCalledTimes(1));
-    await sw.register.mock.results[0]!.value;
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
-    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sw.register).toHaveBeenCalledTimes(1);
     expect(registration.getNotifications).not.toHaveBeenCalled();
     expect(lingeringBanner.close).not.toHaveBeenCalled();
 
     focused = true;
     window.dispatchEvent(new Event("focus"));
-    await vi.waitFor(() =>
-      expect(registration.getNotifications).toHaveBeenCalledWith({
-        tag: WINDOWS_THREAD_NOTIFICATION_TAG,
-      }),
-    );
-    await vi.waitFor(() => expect(lingeringBanner.close).toHaveBeenCalledTimes(1));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(registration.getNotifications).toHaveBeenCalledWith({
+      tag: WINDOWS_THREAD_NOTIFICATION_TAG,
+    });
+    expect(lingeringBanner.close).toHaveBeenCalledTimes(1);
     expect(state.navigate).not.toHaveBeenCalled();
   }
 
@@ -1435,7 +1494,8 @@ it("clears lingering Windows browser SW notifications on focused startup without
     visibility = "visible";
     app.start();
 
-    await vi.waitFor(() => expect(sw.register).toHaveBeenCalledTimes(1));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sw.register).toHaveBeenCalledTimes(1);
 
     focused = false;
     state.shells.set(
@@ -1445,8 +1505,9 @@ it("clears lingering Windows browser SW notifications on focused startup without
     expect(registration.showNotification).not.toHaveBeenCalled();
 
     registerDeferred.resolve(registration);
-    await vi.waitFor(() => expect(registration.showNotification).toHaveBeenCalledTimes(1));
-    await vi.waitFor(() => expect(state.badge).toHaveBeenLastCalledWith(1));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(registration.showNotification).toHaveBeenCalledTimes(1);
+    expect(state.badge).toHaveBeenLastCalledWith(1);
     expect(registration.showNotification).toHaveBeenLastCalledWith(
       "Approval needed",
       expect.objectContaining({
