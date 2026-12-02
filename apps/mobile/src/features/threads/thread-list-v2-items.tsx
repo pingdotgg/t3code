@@ -16,6 +16,7 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useFinishEstimateLabel } from "./useFinishEstimateLabel";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import type { ThreadMoveDestination } from "./threadOrder";
 import type {
@@ -31,6 +32,7 @@ import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
   type EnvironmentMachineKind,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
@@ -225,6 +227,15 @@ function ThreadListV2Duration(props: {
       </RNText>
     </>
   );
+}
+
+function ThreadListV2FinishEstimate(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+}) {
+  const nowMs = useVisibleSecondClock(true);
+  const label = useFinishEstimateLabel(props.environmentId, props.threadId, nowMs);
+  return label === null ? null : <RNText style={TABULAR_DURATION_STYLE}>{` · ${label}`}</RNText>;
 }
 
 const CARD_MENU_ACTIONS: MenuAction[] = [
@@ -1586,11 +1597,17 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 >
                   {statusLabel.label}
                   {voiceLabel ? null : status === "working" ? (
-                    <ThreadListV2Duration
-                      environmentId={thread.environmentId}
-                      startedAt={resolveThreadWorkingStartedAt(thread)}
-                      leadingSpace={statusLabel.label !== null}
-                    />
+                    <>
+                      <ThreadListV2Duration
+                        environmentId={thread.environmentId}
+                        startedAt={resolveThreadWorkingStartedAt(thread)}
+                        leadingSpace={statusLabel.label !== null}
+                      />
+                      <ThreadListV2FinishEstimate
+                        environmentId={thread.environmentId}
+                        threadId={thread.id}
+                      />
+                    </>
                   ) : status === "waiting" ? (
                     <ThreadListV2Duration
                       environmentId={thread.environmentId}

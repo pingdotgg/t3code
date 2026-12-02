@@ -5108,6 +5108,8 @@
   "08aa54cb113f64b1": "Iniciar una sesión nueva",
   "2a6969164260cdee": "Las pull requests no están disponibles para este proyecto.",
   "465865d71fef3f2a": "Together",
+  "e7758e6de51b003b": "va con retraso",
+  "4091d605459763cc": "listo ~{time}",
   "a0ce478324829283": "{term, select, mr {No se pudo vincular esta merge request} cr {No se pudo vincular esta solicitud de cambios} other {No se pudo vincular esta pull request}}",
   "962d13f9565f189b": "{term, select, mr {No se pudo desvincular esta merge request} cr {No se pudo desvincular esta solicitud de cambios} other {No se pudo desvincular esta pull request}}",
   "0f9053e44ef763ec": "{term, select, mr {Pega la URL de una merge request o escribe 123 / #123 para el repositorio de este hilo.} cr {Pega la URL de una solicitud de cambios o escribe 123 / #123 para el repositorio de este hilo.} other {Pega la URL de una pull request o escribe 123 / #123 para el repositorio de este hilo.}}",

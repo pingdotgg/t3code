@@ -2138,6 +2138,8 @@
   "a5bfe044d751bffe": "Ordinateur portable",
   "d91537cb9c815d62": "Mini PC",
   "102025507f853a25": "Station de travail",
+  "e7758e6de51b003b": "en retard",
+  "4091d605459763cc": "fini ~{time}",
   "3826acf499042b3b": "Récupération des dernières modifications...",
   "4d104843b652df2c": "Lancement de l’action de gestion de versions...",
   "a5c3147accb79692": "Créer une {term, select, mr {MR} cr {demande de modification} other {PR}}",

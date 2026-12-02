@@ -14880,3 +14880,111 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
     );
   },
 );
+
+it.layer(layerSharedApplicationDataPlaneTest)("run finish estimate", (it) => {
+  it.effect("shows the agent's estimate on the running thread until the run ends", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const projectId = ProjectId.make("runtime-layer-finish-estimate-project");
+      const threadId = ThreadId.make("runtime-layer-finish-estimate-thread");
+      yield* projects.create({
+        commandId: CommandId.make("runtime-layer-finish-estimate-project-create"),
+        projectId,
+        title: "Finish estimate project",
+        workspaceRoot: "/tmp/runtime-layer-finish-estimate-project",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-finish-estimate-create"),
+        threadId,
+        projectId,
+        title: "Finish estimate",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-finish-estimate-send"),
+        threadId,
+        messageId: MessageId.make("runtime-layer-finish-estimate-send"),
+        text: "work",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      const estimate = (key: string, agentMinutes: number) =>
+        threadManagement.setFinishEstimate({
+          threadId,
+          commandId: CommandId.make(`runtime-layer-finish-estimate-${key}`),
+          agentMinutes,
+        });
+      const started = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+
+      const set = yield* estimate("first", 10);
+      assert.equal(set.runId, started.id);
+      assert.isNull(set.calibrationFactor);
+      const estimated = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      assert.equal(estimated.finishEstimate?.agentMinutes, 10);
+      assert.equal(estimated.finishEstimate?.expectedAt, set.expectedAt);
+      assert.equal(
+        Date.parse(set.expectedAt) - Date.parse(estimated.finishEstimate!.setAt),
+        10 * 60_000,
+      );
+      assert.deepEqual(
+        (yield* threadManagement.getThreadShell(threadId))?.activityRunFinishEstimate,
+        estimated.finishEstimate,
+      );
+
+      // Lifecycle writers hold the run as it was when the turn started; they keep the estimate.
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${threadId}-lifecycle`),
+            type: "run.updated",
+            threadId,
+            runId: started.id,
+            occurredAt: started.requestedAt,
+            payload: { ...started, status: "running" },
+          },
+        ],
+      });
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).runs[0]!.finishEstimate,
+        estimated.finishEstimate,
+      );
+      const revised = yield* estimate("revised", 25);
+      assert.equal(
+        (yield* threadManagement.getThreadShell(threadId))?.activityRunFinishEstimate?.expectedAt,
+        revised.expectedAt,
+      );
+
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${threadId}-completed`),
+            type: "run.updated",
+            threadId,
+            runId: started.id,
+            occurredAt: started.requestedAt,
+            payload: { ...started, status: "completed", completedAt: started.requestedAt },
+          },
+        ],
+      });
+      assert.isNull((yield* threadManagement.getThreadShell(threadId))?.activityRunFinishEstimate);
+      const refused = yield* estimate("after", 5).pipe(Effect.flip);
+      assert.include(refused.message, "nothing to estimate");
+      const timings = yield* orchestrator.listRecentRunTimings(threadId, 10);
+      assert.equal(timings.find((timing) => timing.estimate !== null)?.estimate?.agentMinutes, 25);
+    }),
+  );
+});

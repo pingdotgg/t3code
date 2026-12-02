@@ -819,6 +819,18 @@ export const OrchestrationV2RunOutput = Schema.Struct({
 });
 export type OrchestrationV2RunOutput = typeof OrchestrationV2RunOutput.Type;
 
+/**
+ * The agent's own estimate of when its run will finish, in agent wall-clock time. `expectedAt`
+ * is `agentMinutes` after `setAt`, corrected by how far this host's earlier estimates were off.
+ */
+export const OrchestrationV2RunFinishEstimate = Schema.Struct({
+  agentMinutes: PositiveInt,
+  // Strings, not DateTimes: the run's JSON form only converts its own top-level dates.
+  setAt: IsoDateTime,
+  expectedAt: IsoDateTime,
+});
+export type OrchestrationV2RunFinishEstimate = typeof OrchestrationV2RunFinishEstimate.Type;
+
 export const OrchestrationV2Run = Schema.Struct({
   id: RunId,
   threadId: ThreadId,
@@ -865,6 +877,8 @@ export const OrchestrationV2Run = Schema.Struct({
    * the turn started, and their updates must not put an unanswered run back.
    */
   output: Schema.optional(OrchestrationV2RunOutput),
+  /** Its own field, written by its own event, for the same reason as `output`. */
+  finishEstimate: Schema.optional(OrchestrationV2RunFinishEstimate),
 });
 export type OrchestrationV2Run = typeof OrchestrationV2Run.Type;
 
@@ -873,6 +887,12 @@ export const OrchestrationV2RunOutputSubmitted = Schema.Struct({
   output: OrchestrationV2RunOutput,
 });
 export type OrchestrationV2RunOutputSubmitted = typeof OrchestrationV2RunOutputSubmitted.Type;
+
+export const OrchestrationV2RunFinishEstimated = Schema.Struct({
+  runId: RunId,
+  finishEstimate: OrchestrationV2RunFinishEstimate,
+});
+export type OrchestrationV2RunFinishEstimated = typeof OrchestrationV2RunFinishEstimated.Type;
 
 export function orchestrationV2RunWorkStartedAt(
   run: Pick<OrchestrationV2Run, "workStartedAt" | "startedAt" | "requestedAt">,
@@ -2277,6 +2297,11 @@ export const OrchestrationV2DomainEvent = Schema.Union([
   }),
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
+    type: Schema.Literal("run.finish-estimated"),
+    payload: OrchestrationV2RunFinishEstimated,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2EventBase.fields,
     type: Schema.Literal("run-attempt.created"),
     payload: OrchestrationV2RunAttempt,
   }),
@@ -2463,6 +2488,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   latestRunBackgroundWake: Schema.optional(Schema.Boolean),
   activeRunId: Schema.NullOr(RunId),
   activityRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
+  /** The activity run's finish estimate, when its agent gave one. Absent from older servers. */
+  activityRunFinishEstimate: Schema.optional(Schema.NullOr(OrchestrationV2RunFinishEstimate)),
   activityRunStatus: Schema.optional(
     Schema.NullOr(Schema.Literals(["preparing", "starting", "running", "waiting"])),
   ),
@@ -3245,6 +3272,11 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
   }),
   Schema.Struct({
     ...OrchestrationV2JsonEventBaseFields,
+    type: Schema.Literal("run.finish-estimated"),
+    payload: OrchestrationV2RunFinishEstimated,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2JsonEventBaseFields,
     type: Schema.Literal("run-attempt.created"),
     payload: OrchestrationV2RunAttemptJson,
   }),
@@ -3885,6 +3917,15 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     runId: RunId,
     value: Schema.Json,
+  }),
+  // The server issues this for the calling agent's own run, with its calibrated finish time.
+  Schema.Struct({
+    type: Schema.Literal("run.finish-estimate.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
+    agentMinutes: PositiveInt,
+    expectedMinutes: Schema.Number,
   }),
   // Guest share commands the server issues after checking T3 Connect and the guest token.
   Schema.Struct({

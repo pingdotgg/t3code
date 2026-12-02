@@ -5117,6 +5117,8 @@
   "08aa54cb113f64b1": "Start a fresh session",
   "2a6969164260cdee": "Pull requests are unavailable for this project.",
   "465865d71fef3f2a": "Together",
+  "e7758e6de51b003b": "running late",
+  "4091d605459763cc": "done ~{time}",
   "a0ce478324829283": "{term, select, mr {Couldn't link this merge request} cr {Couldn't link this change request} other {Couldn't link this pull request}}",
   "962d13f9565f189b": "{term, select, mr {Couldn't unlink this merge request} cr {Couldn't unlink this change request} other {Couldn't unlink this pull request}}",
   "0f9053e44ef763ec": "{term, select, mr {Paste a merge request URL, or enter 123 / #123 for this thread's repository.} cr {Paste a change request URL, or enter 123 / #123 for this thread's repository.} other {Paste a pull request URL, or enter 123 / #123 for this thread's repository.}}",

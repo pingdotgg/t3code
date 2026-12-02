@@ -18,6 +18,7 @@ import {
   ThreadId,
   RunId,
   NonNegativeInt,
+  PositiveInt,
   ProjectId,
   clampedPositiveInt,
 } from "@t3tools/contracts";
@@ -256,6 +257,31 @@ const SubmitOutputTool = Tool.make("t3_submit_output", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+const FinishEstimateTool = Tool.make("t3_finish_estimate", {
+  ...commandTool,
+  description:
+    "Estimate when you finish this turn; T3 shows the user the expected time. `minutes`: wall-clock minutes you, the agent, still need: your own pace, no humans, no breaks; count builds, tests, installs and waits. Call again when that changes a lot. The result shows how long recent turns here took and how far past estimates were off.",
+  parameters: Schema.Struct({
+    minutes: PositiveInt.check(Schema.isLessThanOrEqualTo(24 * 60)),
+  }),
+  success: Schema.Struct({
+    expectedAt: IsoDateTime,
+    calibrationFactor: Schema.NullOr(Schema.Number),
+    recentRuns: Schema.NullOr(
+      Schema.Struct({
+        runs: NonNegativeInt,
+        medianMinutes: Schema.Number,
+        p75Minutes: Schema.Number,
+        p90Minutes: Schema.Number,
+      }),
+    ),
+  }),
+})
+  // It writes only the caller's own run, so a read-only or plan-mode agent can still estimate.
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 export const ThreadToolkit = Toolkit.make(
   ScheduledTaskRunTool,
   ThreadSearchTool,
@@ -265,4 +291,5 @@ export const ThreadToolkit = Toolkit.make(
   PendingRequestTool,
   QueueTool,
   SubmitOutputTool,
+  FinishEstimateTool,
 );

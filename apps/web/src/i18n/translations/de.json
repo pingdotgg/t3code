@@ -2137,6 +2137,8 @@
   "a5bfe044d751bffe": "Laptop",
   "d91537cb9c815d62": "Mini-PC",
   "102025507f853a25": "Workstation",
+  "e7758e6de51b003b": "dauert länger",
+  "4091d605459763cc": "fertig ~{time}",
   "3826acf499042b3b": "Neueste Änderungen werden gepullt...",
   "4d104843b652df2c": "Versionskontrollaktion wird gestartet...",
   "a5c3147accb79692": "{term, select, mr {MR erstellen} cr {Änderungsanfrage erstellen} other {PR erstellen}}",
