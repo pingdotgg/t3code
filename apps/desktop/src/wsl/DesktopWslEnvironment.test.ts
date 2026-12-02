@@ -20,10 +20,12 @@ import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import {
   DesktopWslEnvironment,
   layer as layerDesktopWslEnvironment,
+  buildWslCertificateEnvironmentScript,
   buildWslRuntimeInstallScript,
   makeIsAvailable,
   buildWslRuntimePruneScript,
   buildWslRuntimeProbeScript,
+  parseWslCertificateEnvironment,
   parseResolvedPath,
   parseT3Home,
   parseWslRuntimeRoot,
@@ -109,6 +111,40 @@ describe("WSL runtime cache", () => {
 
 describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed)", () => {
   const fixtures: Array<string> = [];
+
+  it("captures CA exports from the configured interactive login shell", () => {
+    const certificateEnv = {
+      NODE_EXTRA_CA_CERTS: "/home/test user's/company=CA.pem",
+      SSL_CERT_FILE: "/etc/ssl/company\nSSL_CERT_DIR=not-another-variable.pem",
+      SSL_CERT_DIR: "/etc/ssl/certs:/home/test user/certs",
+    };
+    const rc = [
+      ...Object.entries(certificateEnv).map(([name, value]) => `export ${name}=${sh(value)}`),
+      "export NODE_OPTIONS=unrelated",
+      "printf 'NODE_EXTRA_CA_CERTS=startup-noise\\n'",
+    ].join("\n");
+    const shell = [
+      "#!/bin/sh",
+      '[ "$1" = "-ilc" ] || exit 2',
+      'exec /bin/bash --noprofile --rcfile "$0.rc" -ic "$2"',
+    ].join("\n");
+    const probe = runShell(
+      [
+        "set -eu",
+        "work=$(mktemp -d)",
+        `trap 'rm -rf "$work"' EXIT`,
+        `printf '%s' ${sh(rc)} > "$work/login shell.rc"`,
+        `printf '%s' ${sh(shell)} > "$work/login shell"`,
+        'chmod +x "$work/login shell"',
+        `getent() { printf 'test:x:0:0::%s:%s/login shell\\n' "$work" "$work"; }`,
+        "unset NODE_EXTRA_CA_CERTS SSL_CERT_FILE SSL_CERT_DIR",
+        buildWslCertificateEnvironmentScript(),
+      ].join("\n"),
+    );
+
+    expect(probe.status, probe.stderr).toBe(0);
+    expect(parseWslCertificateEnvironment(probe.stdout)).toEqual(certificateEnv);
+  });
 
   afterAll(() => {
     for (const work of fixtures) runShell(`set -eu\nrm -rf ${sh(work)}`);
@@ -550,6 +586,22 @@ describe("parseResolvedPath", () => {
     expect(parseResolvedPath("resolvedPath:/usr/local/bin:/usr/bin\r\n")).toBe(
       "/usr/local/bin:/usr/bin",
     );
+  });
+});
+
+describe("parseWslCertificateEnvironment", () => {
+  it("ignores unrelated, empty, oversized and incomplete records", () => {
+    const stdout = [
+      "NODE_EXTRA_CA_CERTS=startup-noise",
+      "NODE_OPTIONS=--unrelated",
+      "",
+      "SSL_CERT_DIR=",
+      "",
+      `SSL_CERT_FILE=${"x".repeat(4097)}`,
+      "",
+      "NODE_EXTRA_CA_CERTS=unterminated",
+    ].join("\0");
+    expect(parseWslCertificateEnvironment(stdout)).toEqual({});
   });
 });
 
