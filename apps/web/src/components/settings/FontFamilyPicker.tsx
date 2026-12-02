@@ -56,11 +56,11 @@ export function discoverInstalledFonts(): void {
   if (enumerationState.status === "unavailable" || enumerationLoad !== null) return;
   const current = enumerationState;
   enumerationLoad = queryInstalledFontFamilies().then((result) => {
-    // An unchanged refresh keeps the current snapshot so pickers do not rerender.
+    // A refresh keeps the current snapshot when it failed or found nothing new, so pickers neither
+    // lose their list nor rerender.
     if (
       current.status === "granted" &&
-      result.status === "granted" &&
-      result.families.join("\n") === current.families.join("\n")
+      (result.status !== "granted" || result.families.join("\n") === current.families.join("\n"))
     ) {
       enumerationLoad = null;
       return;
