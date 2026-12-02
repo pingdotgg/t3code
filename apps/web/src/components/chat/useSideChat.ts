@@ -1,3 +1,5 @@
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
@@ -6,9 +8,9 @@ import {
   type ModelSelection,
   type RuntimeMode,
   type ScopedThreadRef,
-  type ThreadId,
+  ThreadId,
 } from "@t3tools/contracts";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
 import {
   type AtomCommandResult,
@@ -26,6 +28,37 @@ import { readThreadShell, waitForThreadShell } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+
+// A fork whose reply was lost may exist; the next attempt resends it instead of making another.
+// Kept per tab so a reload before the retry still resends it.
+const unconfirmedForkKey = (threadRef: ScopedThreadRef) =>
+  `t3code:side-chat-unconfirmed-fork:${scopedThreadKey(threadRef)}`;
+
+const UnconfirmedFork = Schema.fromJsonString(
+  Schema.Struct({ targetThreadId: ThreadId, commandId: CommandId }),
+);
+const decodeUnconfirmedFork = Schema.decodeOption(UnconfirmedFork);
+const encodeUnconfirmedFork = Schema.encodeSync(UnconfirmedFork);
+
+function readUnconfirmedFork(threadRef: ScopedThreadRef) {
+  try {
+    const stored = window.sessionStorage.getItem(unconfirmedForkKey(threadRef));
+    return stored === null ? null : Option.getOrNull(decodeUnconfirmedFork(stored));
+  } catch {
+    return null;
+  }
+}
+
+function writeUnconfirmedFork(
+  threadRef: ScopedThreadRef,
+  fork: typeof UnconfirmedFork.Type | null,
+) {
+  try {
+    const key = unconfirmedForkKey(threadRef);
+    if (fork === null) window.sessionStorage.removeItem(key);
+    else window.sessionStorage.setItem(key, encodeUnconfirmedFork(fork));
+  } catch {}
+}
 
 export type SideChatMessage = Pick<
   StartThreadTurnInput["message"],
@@ -47,12 +80,6 @@ export function useSideChat(input: {
   readonly onError: (message: string) => void;
 }) {
   const pendingRef = useRef(false);
-  // A fork whose reply was lost may exist; the next attempt resends it instead of making another.
-  const unconfirmedForkRef = useRef<{
-    readonly threadRef: ScopedThreadRef;
-    readonly targetThreadId: ThreadId;
-    readonly commandId: CommandId;
-  } | null>(null);
   const forkSideChat = useAtomCommand(threadEnvironment.forkSideChat, { reportFailure: false });
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
   const setThreadRuntimeMode = useOrchestrationCommand(threadEnvironment.setRuntimeMode, {
@@ -71,13 +98,10 @@ export function useSideChat(input: {
   };
   const start = async (threadRef: ScopedThreadRef, message: SideChatMessage | undefined) => {
     const { runtimeMode, modelSelection } = input.readSettings();
-    const unconfirmed = unconfirmedForkRef.current;
-    const { targetThreadId, commandId } =
-      unconfirmed !== null &&
-      unconfirmed.threadRef.environmentId === threadRef.environmentId &&
-      unconfirmed.threadRef.threadId === threadRef.threadId
-        ? unconfirmed
-        : { targetThreadId: newThreadId(), commandId: CommandId.make(randomUUID()) };
+    const { targetThreadId, commandId } = readUnconfirmedFork(threadRef) ?? {
+      targetThreadId: newThreadId(),
+      commandId: CommandId.make(randomUUID()),
+    };
     const fork = await forkSideChat({
       environmentId: threadRef.environmentId,
       input: {
@@ -88,9 +112,10 @@ export function useSideChat(input: {
         title: "Side chat",
       },
     });
-    unconfirmedForkRef.current = isAtomCommandOutcomeUnknown(fork)
-      ? { threadRef, targetThreadId, commandId }
-      : null;
+    writeUnconfirmedFork(
+      threadRef,
+      isAtomCommandOutcomeUnknown(fork) ? { targetThreadId, commandId } : null,
+    );
     if (fork._tag === "Failure") {
       reportFailure(fork, m(msg("Could not start a side chat.")));
       return false;
