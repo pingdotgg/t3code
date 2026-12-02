@@ -1801,16 +1801,14 @@ function ComposerPromptEditorTiptapInner(
       });
       if (dismissal.kind !== "commit") return;
       const next = withAssistantCitationComment(citation, dismissal.comment);
-      current.view.dispatch(
-        current.state.tr
-          .setNodeMarkup(pos, undefined, {
-            ...node.attrs,
-            citation: next,
-            source: serializeAssistantCitation(next),
-          })
-          .setMeta("addToHistory", false),
-      );
-      onCitationDraftSave(replaced, serializeEditorDoc(current.state.doc).value, key);
+      // The document is replaced next, so only the saved value is needed. Dispatching would run
+      // the update handlers against the outgoing document.
+      const saved = current.state.tr.setNodeMarkup(pos, undefined, {
+        ...node.attrs,
+        citation: next,
+        source: serializeAssistantCitation(next),
+      }).doc;
+      onCitationDraftSave(replaced, serializeEditorDoc(saved).value, key);
     },
   );
 
