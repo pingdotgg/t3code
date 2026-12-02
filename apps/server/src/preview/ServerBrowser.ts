@@ -3874,9 +3874,9 @@ const make = Effect.gen(function* () {
     let screencastStarted = false;
     session.on("Page.screencastFrame", (frame) => {
       screencastStarted = true;
-      if (framesInFlight >= 2) mayHaveDropped = true;
+      if (framesInFlight > 0) mayHaveDropped = true;
       framesInFlight += 1;
-      if (mayHaveDropped) scheduleSettle();
+      scheduleSettle();
       viewer.push({
         _tag: "frame",
         data: Buffer.from(frame.data, "base64"),

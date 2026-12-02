@@ -286,9 +286,10 @@ describe("ServerBrowserSurface frames", () => {
 describe("ServerBrowserSurface wheel scrolling", () => {
   it("pipelines only full-size panels, sends the leading wheel immediately, and coalesces within a frame", async () => {
     setup();
-    const mini = await renderSurface("you", { followSize: false });
-    expect(mocks.createClient.mock.calls.at(-1)![0]).not.toHaveProperty("window");
-    await mini.screen.unmount();
+    {
+      await using _mini = (await renderSurface("you", { followSize: false })).screen;
+      expect(mocks.createClient.mock.calls.at(-1)![0]).not.toHaveProperty("window");
+    }
     mocks.createClient.mockClear();
 
     const { screen, canvas } = await renderSurface("you", { followSize: true });
