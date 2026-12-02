@@ -53,6 +53,7 @@ import {
   type IdleCompactionLevel,
   WHILE_IDLE_COMPACTION_ID_PREFIX,
 } from "./fork/idleCompactionLevels.ts";
+import { AnychatThreadCreateFields } from "./fork/anychat.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
@@ -3351,6 +3352,7 @@ export const OrchestrationV2Command = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("thread.create"),
     ...OrchestrationV2CreationFields,
+    ...AnychatThreadCreateFields,
     commandId: CommandId,
     threadId: ThreadId,
     projectId: ProjectId,

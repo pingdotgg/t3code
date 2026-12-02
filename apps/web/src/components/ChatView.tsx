@@ -79,6 +79,7 @@ import {
   type ResponseContextRecord,
   type ChatFileAttachment,
   type EnvironmentId,
+  isAnychatThread,
   type MessageId,
   type ModelSelection,
   type PreviewAnnotationPayload,
@@ -318,7 +319,6 @@ import {
 import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
 import { useCitedHistory } from "./chat/citationProcedure";
 import type { MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
-import { ThreadTimeline } from "./chat/ThreadTimeline";
 import { NativeChildWorkDialog } from "./chat/NativeChildWorkDialog";
 import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
@@ -426,6 +426,7 @@ import {
   useChatWorkingReserve,
 } from "../fork/displayMode/chatWorkingIndicator.logic";
 import { timelineCitation } from "../fork/dashboard/dashboardCitation";
+import { ThreadTimelineOrAnychat } from "../fork/anychat/AnychatTimeline";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow } from "./chat/ThreadNow";
@@ -1126,6 +1127,7 @@ export default function ChatView(props: ChatViewProps) {
   );
   const browserAvailable = isPreviewSupportedInRuntime() || activeEnvironmentServerBrowser;
   const activeThreadShell = serverThread;
+  const isAnychat = isAnychatThread(activeThreadShell?.source);
   const limitRecoveryRun =
     serverRuntime?.status === "failed" && serverRuntime.lastErrorClass === "usage_limit"
       ? (activeThreadShell?.latestRun ?? null)
@@ -2966,7 +2968,8 @@ export default function ChatView(props: ChatViewProps) {
   const timelineSkills = activeProviderStatus
     ? resolveProviderSkillsForCwd(activeProviderStatus, gitCwd)
     : EMPTY_PROVIDER_SKILLS;
-  const threadFindEnabled = isServerThread && serverConfig?.threadFind === true;
+  // Find searches T3's timeline, which a Chat thread replaces.
+  const threadFindEnabled = isServerThread && serverConfig?.threadFind === true && !isAnychat;
   const isThreadFindActive =
     useThreadFindOpen(activeThreadRef, threadFindEnabled) && subThreadDraft === null;
   const openThreadFindStable = useStableCallback((threadRef: ScopedThreadRef) => {
@@ -3007,8 +3010,7 @@ export default function ChatView(props: ChatViewProps) {
         if (!event.repeat) copyActiveThreadReference();
       },
       "chat.find": () => {
-        if (!isServerThread || serverConfig?.threadFind !== true || activeThreadKey === null)
-          return false;
+        if (!threadFindEnabled || activeThreadKey === null) return false;
         openThreadFind(activeThreadKey);
       },
       "composer.cycleHost": ({ event }) => {
@@ -3712,7 +3714,16 @@ export default function ChatView(props: ChatViewProps) {
               className="relative flex min-h-0 flex-1 flex-col bg-background"
             >
               <WorkspaceMutationIdContext value={workspaceMutationId}>
-                <ThreadTimeline
+                <ThreadTimelineOrAnychat
+                  anychat={
+                    isAnychat && activeThreadShell
+                      ? {
+                          environmentId: activeThreadShell.environmentId,
+                          threadId: activeThreadShell.id,
+                          bottomInset: composerTimelineInset,
+                        }
+                      : null
+                  }
                   pendingApprovals={pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
                   respondingRequestIds={respondingRequestIds}

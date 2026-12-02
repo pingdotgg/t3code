@@ -99,6 +99,8 @@ export interface CreateThreadInput extends CommandMetadata {
   readonly interactionMode: ProviderInteractionMode;
   readonly branch: string | null;
   readonly worktreePath: string | null;
+  /** A Chat thread, whose conversation lives in anychat; see `ANYCHAT_THREAD_TAG`. */
+  readonly anychat?: boolean;
 }
 
 export interface ThreadCommandInput extends CommandMetadata {
@@ -514,6 +516,7 @@ export const createThread = Effect.fn("EnvironmentCommands.createThread")(functi
     interactionMode: input.interactionMode,
     branch: input.branch,
     worktreePath: input.worktreePath,
+    ...(input.anychat === true ? { anychat: true } : {}),
   });
 });
 

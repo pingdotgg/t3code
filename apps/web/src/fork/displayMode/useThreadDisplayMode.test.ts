@@ -57,6 +57,12 @@ describe("Display mode menu", () => {
     expect(displayModeMenuItems(threadRef)).toEqual([]);
   });
 
+  it("is hidden on a Normal thread, so no thread switches into the legacy Chat mode", () => {
+    expect(
+      displayMenuItems({ modes: true, current: NORMAL_DISPLAY_MODE, disabled: false }),
+    ).toEqual([]);
+  });
+
   it("marks the active mode in the Display mode submenu", () => {
     const items = displayMenuItems({
       modes: true,

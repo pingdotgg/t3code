@@ -58,6 +58,7 @@ import {
   withSubThreadRecord,
 } from "../../fork/subThreads/subThreadReply";
 import { SubThreadViewContext } from "../../fork/subThreads/subThreadsState";
+import { useAnychatSend } from "../../fork/anychat/anychatSend";
 import { useNavigate } from "@tanstack/react-router";
 import {
   isAtomCommandInterrupted,
@@ -434,6 +435,25 @@ export function useComposerSend(input: ComposerSendInput) {
     pendingApprovalsRef.current = pendingApprovals;
     respondingRequestIdsRef.current = respondingRequestIds;
   }, [pendingApprovals, respondingRequestIds]);
+  const sendToAnychat = useAnychatSend({
+    environmentId,
+    routeThreadKey,
+    currentRouteThreadKeyRef,
+    draftId,
+    draftThread,
+    activeThread,
+    activeThreadBranch,
+    activeProject,
+    isLocalDraftThread,
+    composerDraftTarget,
+    promptRef,
+    composerRef,
+    runtimeMode,
+    persistThreadSettingsForNextTurn,
+    pendingApprovalsRef,
+    respondingRequestIdsRef,
+    onRespondToApproval: onRespondToApprovalStable,
+  });
 
   const onSend = async (
     e?: { preventDefault: () => void },
@@ -767,6 +787,17 @@ export function useComposerSend(input: ComposerSendInput) {
         return;
       }
       onAdvanceActivePendingUserInput();
+      return;
+    }
+    if (
+      sendCtx &&
+      (await sendToAnychat({
+        sendContext: sendCtx,
+        prompt: promptAtSend,
+        hasAnnotation: directAnnotation !== undefined,
+        submissionIntent,
+      }))
+    ) {
       return;
     }
     if (!sendCtx?.providerAvailable) {

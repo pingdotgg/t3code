@@ -101,14 +101,17 @@ export function displayModeMenuItems(
   });
 }
 
-/** The items `displayModeMenuItems` returns, for a server that can store `modes`. */
+/**
+ * The items `displayModeMenuItems` returns, for a server that can store `modes`. New Chat threads
+ * use anychat, so only a thread already in the legacy Chat mode shows the submenu, to go back.
+ */
 export function displayMenuItems(input: {
   readonly modes: boolean;
   readonly current: DisplayMode;
   readonly disabled: boolean;
 }): ReadonlyArray<ContextMenuItem<DisplayModeMenuId>> {
   const { current, disabled } = input;
-  return input.modes
+  return input.modes && current !== NORMAL_DISPLAY_MODE
     ? [
         {
           id: "display-mode" as const,

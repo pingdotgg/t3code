@@ -2,7 +2,6 @@
 
 export const FORK_SETTING_TITLES = {
   worktreeReflink: "Reflink worktrees",
-  newThreadDisplayMode: "Display mode",
   previewBrowserMode: "Preview browser",
   rightPanel: "Right panel",
   fileLinkPathDepth: "File link folders",

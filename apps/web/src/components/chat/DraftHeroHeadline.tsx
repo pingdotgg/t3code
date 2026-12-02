@@ -47,6 +47,7 @@ import { InlineButton } from "../ui/button";
 import { DraftProjectName } from "./DraftProjectName";
 import { DraftHeroProjectHeading } from "./DraftHeroProjectHeading";
 import { TriageDraftHero } from "./TriageDraftHero";
+import { useClassicThreadToggle } from "../../fork/anychat/classicDraft";
 
 const ADD_PROJECT_VALUE = "add-project";
 
@@ -83,6 +84,7 @@ export function DraftHeroHeadline({
   const pickerFilter = useComboboxFilter();
   const highlightedPickerValueRef = useRef<string | null>(null);
   const { canPinProjectGroup, toggleProjectGroupPin } = useProjectPin();
+  const classicThread = useClassicThreadToggle(draftId, activeProjectRef?.environmentId ?? null);
 
   const environmentLabelById = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
@@ -140,6 +142,7 @@ export function DraftHeroHeadline({
     [
       ...menuEntries.map(({ group }) => ({ value: group.projectKey, label: group.displayName })),
       { value: ADD_PROJECT_VALUE, label: gt("Add project") },
+      ...classicThread.items,
     ],
     (item) => item.value,
     pickerOpen,
@@ -151,6 +154,7 @@ export function DraftHeroHeadline({
       : pickerItems.filter(
           (item) =>
             item.value !== ADD_PROJECT_VALUE &&
+            !classicThread.owns(item.value) &&
             pickerFilter.contains(item, pickerSearch, (candidate) => candidate.label),
         );
   const selectedPickerItem = pickerItems.find((item) => item.value === activeProjectKey) ?? null;
@@ -214,6 +218,7 @@ export function DraftHeroHeadline({
           openAddProject();
           return;
         }
+        if (classicThread.select(item.value)) return;
         const entry = projectEntryByKey.get(item.value);
         if (!entry || item.value === activeProjectKey) {
           return;
@@ -286,6 +291,7 @@ export function DraftHeroHeadline({
                 >
                   <DraftProjectName value={item.label} />
                 </SharedTooltipTrigger>
+                {classicThread.indicator(item.value)}
                 {entry && canPinProjectGroup(entry.group) ? (
                   <ProjectPinButton
                     name={entry.group.displayName}
@@ -373,6 +379,7 @@ export function DraftHeroHeadline({
           )}
         </h1>
       )}
+      {classicThread.hint}
       {scratchWorkspaceRoot === null ? null : (
         <p className="mt-2 flex h-6 w-full items-center justify-center text-sm">
           {isScratchDraft ? projectSelector : orStartWithoutProject}
