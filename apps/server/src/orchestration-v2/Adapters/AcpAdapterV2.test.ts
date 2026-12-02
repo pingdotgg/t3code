@@ -1647,6 +1647,459 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.live(
+    "restarts the runtime and resumes the session once before failing when an outcome requests it",
+    () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("acp-test-prompt-restart-resume");
+        const threadId = ThreadId.make("thread-acp-prompt-restart-resume");
+        const unauthenticated = {
+          class: "provider_error",
+          message: "Request had invalid authentication credentials.",
+          code: "UNAUTHENTICATED",
+          retryable: true,
+        } as const;
+        const promptCalls: Array<{ readonly runtimeOrdinal: number; readonly text: string }> = [];
+        const resumedSessionIds: Array<string | undefined> = [];
+        const appliedModels: Array<{ readonly runtimeOrdinal: number; readonly model: string }> =
+          [];
+        // Checks 1, 3 and 4 fail: turn 1 restarts, resumes and completes; turn 2 fails after one restart+resume.
+        let checks = 0;
+        let activeNativeSessionId: string | undefined;
+        const innerMakeRuntime = makeMockRuntime({
+          childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+          mockAgentPath: yield* bundledMockAgentPath,
+          wrapRuntime: (runtime, runtimeOrdinal) => ({
+            ...runtime,
+            prompt: (payload) =>
+              Effect.sync(() => {
+                promptCalls.push({
+                  runtimeOrdinal,
+                  text: payload.prompt
+                    .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                    .join("\n"),
+                });
+                return { stopReason: "end_turn" as const };
+              }),
+          }),
+        });
+        let makeRuntimeCount = 0;
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            steersWithPrompt: () => true,
+            applyModelSelection: ({ modelSelection }) =>
+              Effect.sync(() => {
+                appliedModels.push({
+                  runtimeOrdinal: makeRuntimeCount,
+                  model: modelSelection.model,
+                });
+                return modelSelection.model;
+              }),
+            watchPromptOutcome: (sessionId) =>
+              Effect.sync(() => {
+                activeNativeSessionId ??= sessionId;
+                checks += 1;
+                const outcome =
+                  checks === 2
+                    ? undefined
+                    : {
+                        failure: unauthenticated,
+                        threadDisposition: "reusable" as const,
+                        resumeWith: "continue",
+                        restartRuntimeBeforeResume: true,
+                      };
+                return () => Effect.succeed(outcome);
+              }),
+            makeRuntime: (runtimeInput) => {
+              makeRuntimeCount += 1;
+              resumedSessionIds.push(runtimeInput.resumeSessionId);
+              return innerMakeRuntime(runtimeInput);
+            },
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-prompt-restart-resume"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const runTurn = (ordinal: number) =>
+          Effect.gen(function* () {
+            yield* runtime.startTurn(
+              makeTurnInput({
+                threadId,
+                providerThread,
+                instanceId,
+                runtimePolicy,
+                now: yield* DateTime.now,
+                ordinal,
+              }),
+            );
+            return Array.from(
+              yield* runtime.events.pipe(
+                Stream.takeUntil((event) => event.type === "turn.terminal"),
+                Stream.runCollect,
+              ),
+            );
+          });
+        const retryTitles = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
+          events.flatMap((event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "error" &&
+            event.turnItem.retry !== undefined
+              ? [event.turnItem.title]
+              : [],
+          );
+
+        const resumed = yield* runTurn(1);
+        const completed = resumed.at(-1);
+        assert.equal(completed?.type === "turn.terminal" ? completed.status : null, "completed");
+        assert.equal(promptCalls[0]?.runtimeOrdinal, 1);
+        assert.equal(promptCalls[1]?.runtimeOrdinal, 2);
+        assert.equal(promptCalls[1]?.text, "continue");
+        assert.isString(activeNativeSessionId);
+        assert.deepEqual(resumedSessionIds, [undefined, activeNativeSessionId]);
+        assert.deepEqual(
+          appliedModels.map((entry) => entry.runtimeOrdinal),
+          [1, 2],
+        );
+        assert.deepEqual(retryTitles(resumed), ["Provider retry", "Provider recovered"]);
+
+        const failedEvents = yield* runTurn(2);
+        const failed = failedEvents.at(-1);
+        if (failed?.type !== "turn.terminal" || failed.status !== "failed") {
+          return assert.fail("expected a failed terminal");
+        }
+        assert.deepEqual(failed.failure, unauthenticated);
+        assert.equal(promptCalls[2]?.runtimeOrdinal, 2);
+        assert.equal(promptCalls[3]?.runtimeOrdinal, 3);
+        assert.equal(promptCalls[3]?.text, "continue");
+        assert.equal(promptCalls.length, 4, "a turn restarts and resumes only once");
+        assert.deepEqual(resumedSessionIds, [
+          undefined,
+          activeNativeSessionId,
+          activeNativeSessionId,
+        ]);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live(
+    "finalizes cleanly when reconfiguring a restarted runtime fails during outcome recovery",
+    () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("acp-test-prompt-restart-fail");
+        const threadId = ThreadId.make("thread-acp-prompt-restart-fail");
+        const unauthenticated = {
+          class: "provider_error",
+          message: "Request had invalid authentication credentials.",
+          code: "UNAUTHENTICATED",
+          retryable: true,
+        } as const;
+        let makeRuntimeCount = 0;
+        const innerMakeRuntime = makeMockRuntime({
+          childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+          mockAgentPath: yield* bundledMockAgentPath,
+          wrapRuntime: (runtime) => ({
+            ...runtime,
+            prompt: () => Effect.succeed({ stopReason: "end_turn" as const }),
+          }),
+        });
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            steersWithPrompt: () => true,
+            applyModelSelection: ({ modelSelection }) =>
+              makeRuntimeCount >= 2
+                ? Effect.fail(
+                    new EffectAcpErrors.AcpTransportError({
+                      detail: "reconfigure failed after replacement commit",
+                      cause: undefined,
+                    }),
+                  )
+                : Effect.succeed(modelSelection.model),
+            watchPromptOutcome: () =>
+              Effect.succeed(() =>
+                Effect.succeed({
+                  failure: unauthenticated,
+                  threadDisposition: "reusable" as const,
+                  resumeWith: "continue",
+                  restartRuntimeBeforeResume: true,
+                }),
+              ),
+            makeRuntime: (runtimeInput) => {
+              makeRuntimeCount += 1;
+              return innerMakeRuntime(runtimeInput);
+            },
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-prompt-restart-fail"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 1,
+          }),
+        );
+        const events = Array.from(
+          yield* runtime.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+          ),
+        );
+        const terminal = events.at(-1);
+        if (terminal?.type !== "turn.terminal" || terminal.status !== "failed") {
+          return assert.fail("expected failed terminal when replacement configure fails");
+        }
+        assert.deepEqual(terminal.failure, unauthenticated);
+        assert.equal(makeRuntimeCount, 2);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live(
+    "lets Stop interrupt a stalled replacement startup and closes the replacement scope",
+    () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("acp-test-prompt-restart-stop");
+        const threadId = ThreadId.make("thread-acp-prompt-restart-stop");
+        const unauthenticated = {
+          class: "provider_error",
+          message: "Request had invalid authentication credentials.",
+          code: "UNAUTHENTICATED",
+          retryable: true,
+        } as const;
+        const replacementStarted = yield* Deferred.make<void>();
+        const replacementClosed = yield* Deferred.make<void>();
+        const innerMakeRuntime = makeMockRuntime({
+          childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+          mockAgentPath: yield* bundledMockAgentPath,
+          wrapRuntime: (runtime, runtimeOrdinal) => ({
+            ...runtime,
+            start: () =>
+              runtimeOrdinal === 2
+                ? Deferred.succeed(replacementStarted, undefined).pipe(Effect.andThen(Effect.never))
+                : runtime.start(),
+            prompt: () => Effect.succeed({ stopReason: "end_turn" as const }),
+          }),
+        });
+        let activeNativeSessionId: string | undefined;
+        let makeRuntimeCount = 0;
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            steersWithPrompt: () => true,
+            watchPromptOutcome: (sessionId) =>
+              Effect.sync(() => {
+                activeNativeSessionId ??= sessionId;
+                return () =>
+                  Effect.succeed({
+                    failure: unauthenticated,
+                    threadDisposition: "reusable" as const,
+                    resumeWith: "continue",
+                    restartRuntimeBeforeResume: true,
+                  });
+              }),
+            makeRuntime: (runtimeInput) =>
+              Effect.gen(function* () {
+                makeRuntimeCount += 1;
+                const ordinal = makeRuntimeCount;
+                const created = yield* innerMakeRuntime(runtimeInput);
+                if (ordinal === 2) {
+                  yield* Effect.addFinalizer(() =>
+                    Deferred.succeed(replacementClosed, undefined).pipe(Effect.asVoid),
+                  );
+                }
+                return created;
+              }),
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-prompt-restart-stop"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const turnInput = makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+          ordinal: 1,
+        });
+        yield* runtime.startTurn(turnInput);
+        const eventsFiber = yield* runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* Deferred.await(replacementStarted);
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const providerTurnId = idAllocator.derive.providerTurn({
+          driver: ACP_TEST_DRIVER,
+          nativeTurnId: acpScopedNativeId(instanceId, `${activeNativeSessionId}:turn:1`),
+        });
+        yield* runtime.interruptTurn({
+          providerThread,
+          providerTurnId,
+        });
+        const events = Array.from(yield* Fiber.join(eventsFiber));
+        const terminal = events.at(-1);
+        assert.equal(terminal?.type === "turn.terminal" ? terminal.status : null, "interrupted");
+        yield* Deferred.await(replacementClosed);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live("does not resume a failed /compact turn with an ordinary continue prompt", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-test-compact-no-resume");
+      const threadId = ThreadId.make("thread-acp-compact-no-resume");
+      const unauthenticated = {
+        class: "provider_error",
+        message: "Request had invalid authentication credentials.",
+        code: "UNAUTHENTICATED",
+        retryable: true,
+      } as const;
+      const promptTexts: Array<string> = [];
+      let makeRuntimeCount = 0;
+      const innerMakeRuntime = makeMockRuntime({
+        childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+        mockAgentPath: yield* bundledMockAgentPath,
+        wrapRuntime: (runtime) => ({
+          ...runtime,
+          prompt: (payload) =>
+            Effect.sync(() => {
+              promptTexts.push(
+                payload.prompt
+                  .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                  .join("\n"),
+              );
+              return { stopReason: "end_turn" as const };
+            }),
+        }),
+      });
+      const adapter = yield* makeAcpAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        flavor: {
+          driver: ACP_TEST_DRIVER,
+          capabilities: AcpProviderCapabilitiesV2,
+          steersWithPrompt: () => true,
+          supportsCompaction: true,
+          watchPromptOutcome: () =>
+            Effect.succeed(() =>
+              Effect.succeed({
+                failure: unauthenticated,
+                threadDisposition: "reusable" as const,
+                resumeWith: "continue",
+                restartRuntimeBeforeResume: true,
+              }),
+            ),
+          makeRuntime: (runtimeInput) => {
+            makeRuntimeCount += 1;
+            return innerMakeRuntime(runtimeInput);
+          },
+        },
+      });
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "default" } as const;
+      const runtime = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-acp-compact-no-resume"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      yield* runtime.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          runtimePolicy,
+          now: yield* DateTime.now,
+          ordinal: 1,
+          messageText: "/compact",
+        }),
+      );
+      const events = Array.from(
+        yield* runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runCollect,
+        ),
+      );
+      const terminal = events.at(-1);
+      if (terminal?.type !== "turn.terminal" || terminal.status !== "failed") {
+        return assert.fail("expected failed terminal for /compact");
+      }
+      assert.deepEqual(terminal.failure, unauthenticated);
+      assert.equal(makeRuntimeCount, 1);
+      assert.equal(promptTexts.length, 1);
+      assert.isFalse(
+        events.some(
+          (event) => event.type === "turn_item.updated" && event.turnItem.type === "compaction",
+        ),
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.live("pairs responses to concurrent same-method requests in request order", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

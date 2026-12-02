@@ -86,6 +86,15 @@ const STATUS_NOT_FOUND_ERROR = Buffer.concat([
     'NOT_FOUND (code 404): Requested entity was not found.\u001a\u0080\u0001HTTP 404 Not Found\n\n{"error":{"code":404,"message":"Requested entity was not found.","status":"NOT_FOUND"}}',
   ),
 ]);
+const UNAUTHENTICATED_API_ERROR = errorPayload(
+  "Error 401, Message: Request had invalid authentication credentials., Status: UNAUTHENTICATED, Details: []",
+);
+const STATUS_UNAUTHENTICATED_ERROR = Buffer.concat([
+  Buffer.from([0x12, 0xc8, 0x01]),
+  Buffer.from(
+    "UNAUTHENTICATED (code 401): Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential.\u001aHTTP 401 Unauthorized\n",
+  ),
+]);
 // Antigravity 1.5 states the quota reset only as a Go duration in its message.
 const STATUS_QUOTA_ERROR = Buffer.concat([
   Buffer.from([0x12, 0x6e]),
@@ -264,6 +273,37 @@ describe("watchAntigravityPromptOutcome", () => {
         ]))?.failure.retryable,
         false,
       );
+      // A 401 across an hourly OAuth token refresh restarts the runtime and resumes,
+      // both before and after the model answered within the turn.
+      for (const [steps, expectedMessage] of [
+        [
+          [
+            [USER_INPUT, input],
+            [ERROR_MESSAGE, STATUS_UNAUTHENTICATED_ERROR],
+          ],
+          "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential.",
+        ],
+        [
+          [
+            [USER_INPUT, input],
+            [PLANNER_RESPONSE, reply],
+            [TOOL, reply],
+            [ERROR_MESSAGE, UNAUTHENTICATED_API_ERROR],
+          ],
+          "Request had invalid authentication credentials.",
+        ],
+      ] as const) {
+        assert.deepEqual(yield* turn(steps), {
+          ...reusable({
+            class: "provider_error",
+            message: expectedMessage,
+            code: "UNAUTHENTICATED",
+            retryable: true,
+          }),
+          resumeWith: "continue",
+          restartRuntimeBeforeResume: true,
+        });
+      }
       // A prompt-steer reads its own final step, but the model answering earlier in the turn counts.
       const steered = (
         beforeSteer: ReadonlyArray<readonly [number, Uint8Array]>,
