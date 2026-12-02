@@ -33,6 +33,7 @@ import { BackgroundThreadContext } from "./backgroundThread";
 import { ComposerCodeBlockLanguagePicker } from "./ComposerCodeBlockLanguagePicker";
 import { useChatShortcuts } from "./useChatShortcuts";
 import { ToastProvider, toastManager } from "../ui/toast";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { type QueuedMessageStashMove, useComposerStash } from "./useComposerStash";
 import { fileContextReference } from "../../lib/composerContextRecords";
 import {
@@ -225,7 +226,7 @@ it("stashes a side chat's prompt when Mod+S is pressed inside its pane", async (
 });
 
 // The side chat's shortcut hook, which records the pane whose composer opened a portalled popup.
-function SideChatPane(props: { input: StashInput }) {
+function SideChatPane(props: { input: StashInput; actions?: boolean }) {
   const [composerElement, setComposerElement] = useState<HTMLElement | null>(null);
   useChatShortcuts({
     enabled: true,
@@ -261,6 +262,14 @@ function SideChatPane(props: { input: StashInput }) {
             onChange={() => {}}
           />
         </div>
+        {props.actions ? (
+          <Menu>
+            <MenuTrigger>Side chat actions</MenuTrigger>
+            <MenuPopup>
+              <MenuItem>Copy as Markdown</MenuItem>
+            </MenuPopup>
+          </Menu>
+        ) : null}
         <Harness input={props.input} />
       </div>
     </BackgroundThreadContext>
@@ -309,6 +318,45 @@ it("stashes the side chat's prompt, not the main one, from a popup its composer 
   });
   expect(mainPrompt.current).toBe("Main draft");
   expect(sidePrompt.current).toBe("");
+});
+
+it("leaves the main chat's draft alone for Mod+S in a menu the side chat opened", async () => {
+  const mainTarget = DraftId.make("stash-main-chat-side-menu");
+  const sideTarget = DraftId.make("stash-side-chat-menu");
+  using _drafts = {
+    [Symbol.dispose]: () => {
+      useComposerDraftStore.getState().clearComposerContent(mainTarget);
+      useComposerDraftStore.getState().clearComposerContent(sideTarget);
+    },
+  };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  const mainPrompt = { current: "Main draft" };
+  await using screen = await render(
+    <>
+      <Harness input={queuedEditInput(mainTarget, mainPrompt)} />
+      <SideChatPane input={queuedEditInput(sideTarget, { current: "" })} actions />
+    </>,
+  );
+
+  await screen.getByRole("button", { name: "Side chat actions" }).click();
+  const item = page.getByRole("menuitem", { name: "Copy as Markdown" });
+  await expect.element(item).toBeVisible();
+  const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };
+  const event = new KeyboardEvent("keydown", { key: "s", ...mod, bubbles: true, cancelable: true });
+  await act(() => {
+    (document.activeElement ?? document.body).dispatchEvent(event);
+  });
+
+  await expect.element(item).toBeVisible();
+  expect(mainPrompt.current).toBe("Main draft");
+  expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).not.toContain(
+    "Main draft",
+  );
 });
 
 function queuedEditInput(

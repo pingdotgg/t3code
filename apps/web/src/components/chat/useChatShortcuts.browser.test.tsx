@@ -252,6 +252,7 @@ function SideChat(props: {
   finds?: string[];
   findCloses?: string[];
   queued?: string[];
+  actions?: boolean;
 }) {
   const [composerElement, setComposerElement] = useState<HTMLDivElement | null>(null);
   useChatShortcuts({
@@ -290,6 +291,14 @@ function SideChat(props: {
           <div tabIndex={0} aria-label="Side chat timeline">
             Conversation
           </div>
+          {props.actions ? (
+            <Menu>
+              <MenuTrigger>Side chat actions</MenuTrigger>
+              <MenuPopup>
+                <MenuItem>Copy as Markdown</MenuItem>
+              </MenuPopup>
+            </Menu>
+          ) : null}
           <div ref={setComposerElement}>
             <textarea aria-label="Side chat composer" />
           </div>
@@ -330,6 +339,25 @@ it("opens the side chat's own find for mod+F anywhere in its pane, not the main 
   await userEvent.keyboard("{Control>}f{/Control}");
 
   expect(finds).toEqual(["side", "side"]);
+});
+
+it("leaves the main chat's find closed for mod+F in a menu the side chat opened", async () => {
+  const finds: string[] = [];
+  await using screen = await render(
+    <>
+      <Chat composerKeys={[]} finds={finds} />
+      <SideChat toggles={[]} stops={[]} finds={finds} actions />
+    </>,
+    options,
+  );
+
+  await screen.getByRole("button", { name: "Side chat actions" }).click();
+  const item = page.getByRole("menuitem", { name: "Copy as Markdown" });
+  await expect.element(item).toBeVisible();
+  await userEvent.keyboard("{Control>}f{/Control}");
+
+  await expect.element(item).toBeVisible();
+  expect(finds).not.toContain("main");
 });
 
 it("steers and edits the side chat's own queue from its pane, not the main chat's", async () => {
