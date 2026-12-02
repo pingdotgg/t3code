@@ -326,6 +326,11 @@ const program = Effect.gen(function* () {
   NodeAssert.equal(requests.length, 0);
 
   const opening = { threadId, providerSessionId, modelSelection: selection, runtimePolicy: policy };
+  let lastPlanRequestId:
+    | Parameters<
+        ProviderAdapter.ProviderAdapterV2SessionRuntime["respondToRuntimeRequest"]
+      >[0]["requestId"]
+    | undefined;
   const turn = Effect.fnUntraced(function* (
     runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
     providerThread: OrchestrationV2ProviderThread,
@@ -481,6 +486,13 @@ const program = Effect.gen(function* () {
               .pipe(Effect.result);
             NodeAssert.equal(approval._tag, "Failure");
             const answer = { requestId, answers: { [question.id]: planAnswer } };
+            if (lastPlanRequestId !== undefined) {
+              const stale = yield* runtime
+                .respondToRuntimeRequest({ ...answer, requestId: lastPlanRequestId })
+                .pipe(Effect.result);
+              NodeAssert.equal(stale._tag, "Failure");
+            }
+            lastPlanRequestId = requestId;
             yield* runtime.respondToRuntimeRequest(answer);
             const duplicate = yield* runtime.respondToRuntimeRequest(answer).pipe(Effect.result);
             NodeAssert.equal(duplicate._tag, "Failure");
@@ -689,7 +701,11 @@ const program = Effect.gen(function* () {
     });
     const oldWithoutPlan = yield* CodeyDriver.create({
       ...driverOptions,
-      config: { ...CodeyDriver.defaultConfig(), binaryPath: stockPi, nativeAutoPlan: true },
+      config: {
+        ...CodeyDriver.defaultConfig(),
+        binaryPath: process.env.CODEY_VERIFY_LEGACY_BINARY ?? stockPi,
+        nativeAutoPlan: true,
+      },
     });
     const unsupported = yield* Effect.scoped(
       oldWithoutPlan.orchestrationAdapter.openSession(opening),
