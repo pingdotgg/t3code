@@ -6,7 +6,7 @@ import {
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { FolderGitIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
-import { memo, useState } from "react";
+import { Fragment, memo, useState } from "react";
 
 import { type ComposerThreadTarget, useComposerDraftStore } from "../composerDraftStore";
 import { useWorktreeRepositoryChoices } from "../hooks/useWorktreeRepositoryChoices";
@@ -82,6 +82,8 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
       ? choices
       : choices.filter((choice) => matchesFilter(choice, normalizedFilter));
   const filterable = choices.length > FILTER_ABOVE_CHOICES;
+  // Base UI focuses a Menu.List on click open; keep small menus without a filter as they were.
+  const Items = filterable ? MenuPrimitive.List : Fragment;
 
   const menu = (
     <Menu onOpenChange={(open) => (open ? undefined : setFilter(""))}>
@@ -108,7 +110,7 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
             aria-label={gt`Filter repositories`}
           />
         ) : null}
-        <MenuPrimitive.List>
+        <Items>
           <MenuGroup>
             <MenuGroupLabel>
               {selection.needsChoice
@@ -181,7 +183,7 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
           >
             <T>Select none</T>
           </MenuItem>
-        </MenuPrimitive.List>
+        </Items>
       </MenuPopup>
     </Menu>
   );
