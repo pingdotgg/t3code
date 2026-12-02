@@ -12,6 +12,7 @@ import { ProviderInstanceIcon } from "./chat/ProviderInstanceIcon";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { ThreadHoverCard } from "./ThreadHoverCard";
 import { ThreadPullRequestsMiniList } from "./ThreadStatusIndicators";
+import { MiddleTruncate } from "./ui/middle-truncate";
 
 type ChipProject = NonNullable<ReturnType<typeof useProject>>;
 
@@ -70,7 +71,7 @@ export function ThreadChipHoverCard(props: {
       {shell?.branch ? (
         <div className="flex min-w-0 items-center gap-2">
           <GitBranchIcon className="size-3 shrink-0 stroke-muted-foreground" />
-          <span className="min-w-0 wrap-anywhere">{shell.branch}</span>
+          <MiddleTruncate value={shell.branch} className="flex" showTitle={false} />
         </div>
       ) : null}
       {provider && modelLabel ? (
