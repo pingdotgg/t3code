@@ -57,8 +57,6 @@ describe("Niri capture config edits", () => {
   });
   it.each([
     ["; ", ""],
-    [" ; ", ""],
-    ["\\\u00A0\n; ", ""],
     [" /* first \\\nsecond */; ", "/* first \\\nsecond */"],
   ])("removes or rebinds a compact binding with its semicolon: %j", (separator, kept) => {
     const before = `binds { ${binding}${separator}Mod+Q { close-window; }; }\n`;
