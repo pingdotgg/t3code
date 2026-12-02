@@ -5,6 +5,7 @@ import * as React from "react";
 import { cn } from "~/lib/utils";
 import { Input } from "~/components/ui/input";
 import { ScrollArea } from "~/components/ui/scroll-area";
+import { DIALOG_BACKDROP_CLASS } from "~/components/ui/dialog-styles";
 import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
 
 const ComboboxContext = React.createContext<{
@@ -108,7 +109,30 @@ function ComboboxInput({
   );
 }
 
-function ComboboxSearchInput(props: React.ComponentProps<typeof ComboboxInput>) {
+function ComboboxSearchInput({
+  variant = "default",
+  ...props
+}: React.ComponentProps<typeof ComboboxInput> & {
+  /** `sheet` is the large header field of a `ComboboxSheetPopup`. */
+  variant?: "default" | "sheet";
+}) {
+  if (variant === "sheet") {
+    return (
+      <label className="flex h-15 min-w-0 shrink-0 cursor-text items-center gap-3 border-b border-border/70 ps-5 touch:h-17 drive:h-15">
+        <SearchIcon
+          aria-hidden="true"
+          className="pointer-events-none size-5 shrink-0 text-muted-foreground/70"
+        />
+        <ComboboxInput
+          {...props}
+          className="flex min-w-0 flex-1 [&_input]:h-9 [&_input]:font-sans [&_input]:text-lg touch:[&_input]:text-xl"
+          showTrigger={false}
+          size="lg"
+          unstyled
+        />
+      </label>
+    );
+  }
   return (
     <label className="block min-w-0 shrink-0 cursor-text px-3 pt-2.5">
       <div className="relative -translate-y-px border-b border-border/70 pb-1.5 transition-colors focus-within:border-ring">
@@ -188,6 +212,44 @@ function ComboboxPopup({
       </ComboboxPrimitive.Positioner>
     </ComboboxPrimitive.Portal>
   );
+}
+
+/**
+ * The popup as a large sheet centred over a dimmed window instead of a dropdown at its trigger,
+ * for a picker that wants the whole screen. Positioning is ignored; size it with `className`.
+ */
+function ComboboxSheetPopup({ className, children, ...props }: ComboboxPrimitive.Popup.Props) {
+  return (
+    <ComboboxPrimitive.Portal>
+      <OpenPopupRegistration />
+      <ComboboxPrimitive.Backdrop
+        className={cn(DIALOG_BACKDROP_CLASS, "z-[130]")}
+        data-slot="combobox-backdrop"
+      />
+      <ComboboxPrimitive.Positioner
+        // Floating UI writes the anchored position inline; the sheet centres in the viewport instead.
+        className="pointer-events-none !fixed !inset-0 z-[130] !flex select-none items-center justify-center !transform-none p-8 drive:p-2.5 max-lg:p-2.5"
+        data-slot="combobox-positioner"
+        positionMethod="fixed"
+      >
+        <ComboboxPrimitive.Popup
+          className={cn(
+            "dialog-glass pointer-events-auto relative flex min-h-0 min-w-0 max-h-full flex-col overflow-hidden rounded-2xl border text-foreground outline-none transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0 [-webkit-app-region:no-drag]",
+            className,
+          )}
+          data-slot="combobox-popup"
+          {...props}
+        >
+          {children}
+        </ComboboxPrimitive.Popup>
+      </ComboboxPrimitive.Positioner>
+    </ComboboxPrimitive.Portal>
+  );
+}
+
+/** A list that lays out its own rows and sections and leaves scrolling to them. */
+function ComboboxGridList(props: ComboboxPrimitive.List.Props) {
+  return <ComboboxPrimitive.List data-slot="combobox-list" {...props} />;
 }
 
 function ComboboxItem({
@@ -289,6 +351,8 @@ export {
   ComboboxSearchInput,
   ComboboxTrigger,
   ComboboxPopup,
+  ComboboxSheetPopup,
+  ComboboxGridList,
   ComboboxItem,
   ComboboxEmpty,
   ComboboxList,

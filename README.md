@@ -23,7 +23,7 @@
   </a>
 </p>
 
-> This is a fork of [pingdotgg/t3code](https://github.com/pingdotgg/t3code) with a batch of extra features on top: keeping Claude's prompt cache warm (or compacting it before it expires), a tile wall of live chats, a touch / car layout with server-side voice input, external notification cards, usage and spend meters, color themes, two-factor sessions, and more. See [What this fork adds](#what-this-fork-adds).
+> This is a fork of [pingdotgg/t3code](https://github.com/pingdotgg/t3code) with a batch of extra features on top: keeping Claude's prompt cache warm (or compacting it before it expires), a tile wall of live chats, a full-window project picker, a touch / car layout with server-side voice input, external notification cards, usage and spend meters, color themes, two-factor sessions, and more. See [What this fork adds](#what-this-fork-adds).
 
 T3 Code runs the coding agents on your machine and gives them one fast interface. Start a thread at your desk, then approve the next step from your phone.
 
@@ -93,6 +93,7 @@ Everything below is additive on top of upstream T3 Code. Screenshots are from a 
 - [🎨 Selectable color themes](#-selectable-color-themes)
 - [📊 Usage, spend & token meters in the header](#-usage-spend--token-meters-in-the-header)
 - [🧱 Tile wall of live chats](#-tile-wall-of-live-chats)
+- [🧭 Project picker with big tiles](#-project-picker-with-big-tiles)
 - [🚗 Touch / car layout](#-touch--car-layout)
 - [🎙️ Server-side voice input](#️-server-side-voice-input)
 - [🔔 Notifications from outside services](#-notifications-from-outside-services)
@@ -165,6 +166,12 @@ The **Codex** meter reads your Codex CLI subscription's rate-limit usage passive
 Press **Ctrl+Alt+Shift+W** to open a full-screen wall with every unsettled thread as a live tile. Each tile has its own scrolling timeline and its own composer, so you can drive many conversations side by side on a big monitor. Tile headers are color-coded by state (waiting on you, running, done, failed) and show the project and token count. Each tile has its own **Snooze** and **Settle** buttons. Drag tiles to reorder them, and pick the grid size (2 × 2, 3 × 2, …) from the layout menu in the top-right corner. Order and layout are remembered per device.
 
 ![Tile wall showing four live chats in a 2 × 2 grid](./docs/images/tile-wall.png)
+
+### 🧭 Project picker with big tiles
+
+The project button at the top of the sidebar opens a large sheet instead of a small dropdown: your most used projects (the most chats in the last 14 days, pinned ones first) sit in a row of big tiles, and every other project is listed A to Z below, so the whole list fits on one screen. Type to filter, move around with the arrow keys, and Shift+click or Shift+Enter to scope the sidebar to several projects. Desktop windows get six tiles and the Tesla parked screen gets bigger touch targets, while driving it fills the browser with four tiles and a **Select several** toggle; phones keep the compact dropdown.
+
+![Project picker with six project tiles above an A-to-Z grid of the other projects](./docs/images/project-picker.png)
 
 ### 🚗 Touch / car layout
 
