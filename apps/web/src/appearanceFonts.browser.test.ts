@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import "~/index.css";
-import { applyAppearanceFontVariables } from "./appearanceFonts";
+import { applyAppearanceFontVariables, queryInstalledFontFamilies } from "./appearanceFonts";
 
 function renderedFontSize(style: (probe: HTMLElement) => void): string {
   const probe = document.createElement("div");
@@ -86,6 +86,23 @@ describe("applyAppearanceFontVariables", () => {
     } finally {
       if (style === null) root.removeAttribute("style");
       else root.setAttribute("style", style);
+    }
+  });
+});
+
+describe("queryInstalledFontFamilies", () => {
+  it("lists a font installed after the first query", async () => {
+    const target = window as { queryLocalFonts?: unknown };
+    const original = Object.getOwnPropertyDescriptor(window, "queryLocalFonts");
+    let installed = [{ family: "Alpha Sans" }];
+    target.queryLocalFonts = async () => installed;
+    try {
+      expect((await queryInstalledFontFamilies()).families).toEqual(["Alpha Sans"]);
+      installed = [...installed, { family: "Beta Sans" }];
+      expect((await queryInstalledFontFamilies()).families).toEqual(["Alpha Sans", "Beta Sans"]);
+    } finally {
+      if (original) Object.defineProperty(window, "queryLocalFonts", original);
+      else delete target.queryLocalFonts;
     }
   });
 });
