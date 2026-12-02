@@ -156,7 +156,9 @@ export function findReviewPosition(
   return null;
 }
 
-const squash = (line: string) => line.slice(1).replace(/\s/g, "");
+// A byte-order mark is \s to the regex, but adding or dropping one is a real change.
+const WHITESPACE_EXCEPT_BOM = /[^\S\uFEFF]/g;
+const squash = (line: string) => line.slice(1).replace(WHITESPACE_EXCEPT_BOM, "");
 
 /** The longest run of pairs whose text matches once whitespace is dropped, in order. */
 function matchedPairs(

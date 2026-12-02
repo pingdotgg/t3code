@@ -1,6 +1,7 @@
 import { Command } from "@effect/ui";
 import { EditorId } from "@t3tools/contracts";
-import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
+import { joinPath } from "@t3tools/shared/fileLinks";
+import { isWindowsAbsolutePath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -26,7 +27,8 @@ export class OpenFileInEditor extends Command.Service<OpenFileInEditor>()(
       const files = yield* FilesApi.FilesApi;
       return ({ cwd, relativePath, editor, line, reveal }) =>
         files.openInEditor({
-          path: resolveWorkspaceFilePath(relativePath, cwd),
+          // A workspace path starting with `~` is a literal folder there, not the home directory.
+          path: joinPath(cwd, relativePath, isWindowsAbsolutePath(cwd) ? "\\" : "/"),
           editor,
           projectRoot: cwd,
           ...(line > 0 ? { line } : {}),

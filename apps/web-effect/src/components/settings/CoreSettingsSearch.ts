@@ -255,7 +255,13 @@ export function sectionLabel(section: string, resolve: Messages = mFallback): st
 }
 
 export function normalizeSearchText(value: string): string {
-  return value.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ").trim();
+  return value
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/ς/g, "σ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 /** Matches the English text and, through `translate`, the active language, as apps/web does. */

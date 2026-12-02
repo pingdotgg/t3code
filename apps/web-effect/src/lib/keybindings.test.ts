@@ -34,3 +34,15 @@ it("resolves every listener's keys against the user's keymap once the server sen
   );
   assert.match(shortcutLabelForCommand("sidebar.toggle", { platform: "Linux" }) ?? "", /Y/);
 });
+
+it("keeps a Shift+İ binding ahead of the dotted-I fallback to Shift+i", () => {
+  const input = press("İ", { shift: true });
+  const competing = { key: "shift+İ", command: "rightPanel.toggle" } as const;
+  const fallback = { key: "shift+i", command: "sidebar.toggle" } as const;
+  const handled = new Set(["rightPanel.toggle", "sidebar.toggle"]);
+  const options = { platform: "Linux" };
+  setActiveKeybindings(compileResolvedKeybindingsConfig([competing, fallback]));
+  assert.strictEqual(resolveHandledCommand(input, handled, options), "rightPanel.toggle");
+  setActiveKeybindings(compileResolvedKeybindingsConfig([fallback]));
+  assert.strictEqual(resolveHandledCommand(input, handled, options), "sidebar.toggle");
+});

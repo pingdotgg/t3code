@@ -619,7 +619,9 @@ export const ForwardMinimapWheel = Mount.make(
     Effect.acquireRelease(
       Effect.sync(() => {
         const onWheel = (event: WheelEvent) => {
-          if (event.defaultPrevented || event.ctrlKey || event.deltaY === 0) return;
+          // Shift-wheel scrolls sideways; trackpads can add vertical noise to a horizontal swipe.
+          const horizontal = event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY);
+          if (event.defaultPrevented || event.ctrlKey || event.deltaY === 0 || horizontal) return;
           const timeline = node.parentElement?.querySelector<HTMLElement>("[data-thread-timeline]");
           if (!timeline) return;
           event.preventDefault();

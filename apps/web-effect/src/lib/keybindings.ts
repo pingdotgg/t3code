@@ -115,14 +115,24 @@ function toShortcutEvent(press: KeyPressLike, key: string) {
   };
 }
 
-function matchesPress(press: KeyPressLike, shortcut: KeybindingShortcut, platform: string) {
-  if (matchesKeybindingShortcut(toShortcutEvent(press, press.key), shortcut, platform)) return true;
+function matchesPress(
+  press: KeyPressLike,
+  shortcut: KeybindingShortcut,
+  platform: string,
+  allowDottedIFallback: boolean,
+) {
+  const matches = (key: string) =>
+    matchesKeybindingShortcut(
+      toShortcutEvent(press, key),
+      shortcut,
+      platform,
+      undefined,
+      allowDottedIFallback,
+    );
+  if (matches(press.key)) return true;
   // Effect UI's key payload has no `code`, so Shift+[ arrives as "{": retry with the US base key.
   const unshifted = press.shift ? US_SHIFTED_TO_UNSHIFTED_KEYS.get(press.key) : undefined;
-  return (
-    unshifted !== undefined &&
-    matchesKeybindingShortcut(toShortcutEvent(press, unshifted), shortcut, platform)
-  );
+  return unshifted !== undefined && matches(unshifted);
 }
 
 /** The command a key press runs: the last matching rule wins, as on the server. */
@@ -135,14 +145,18 @@ export function resolveShortcutCommand(
   const base = resolveContext(options);
   const context: ShortcutContext =
     base.editableFocus === undefined ? { ...base, editableFocus: press.editable === true } : base;
-  for (let index = keybindings.length - 1; index >= 0; index -= 1) {
-    const binding = keybindings[index];
-    if (!binding) continue;
-    if (!evaluateWhen(binding.whenAst, context)) continue;
-    if (!matchesPress(press, binding.shortcut, platform)) continue;
-    return binding.command;
-  }
-  return null;
+  const match = (allowDottedIFallback: boolean) => {
+    for (let index = keybindings.length - 1; index >= 0; index -= 1) {
+      const binding = keybindings[index];
+      if (!binding) continue;
+      if (!evaluateWhen(binding.whenAst, context)) continue;
+      if (!matchesPress(press, binding.shortcut, platform, allowDottedIFallback)) continue;
+      return binding.command;
+    }
+    return null;
+  };
+  // A Turkish layout's Shift+i types "İ": a binding for that key wins over one for Shift+i.
+  return match(false) ?? (press.key.toLowerCase() === "i̇" ? match(true) : null);
 }
 
 /** Like `resolveShortcutCommand`, but only for commands the caller handles. */

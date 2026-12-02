@@ -71,22 +71,25 @@ const LargeTextPreviewMessage = UiSchema.TaggedEnum({
   PressedRetry: {},
 });
 
-const countNewlines = (text: string) => {
+const countLineBreaks = (text: string, prevCr = false) => {
   let lines = 0;
-  for (let index = text.indexOf("\n"); index !== -1; index = text.indexOf("\n", index + 1)) {
-    lines += 1;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === 13 || (code === 10 && !prevCr)) lines += 1;
+    prevCr = code === 13;
   }
   return lines;
 };
 
 /** Estimates the whole file's lines from the preview, so highlighting is decided once. */
 const estimatedLines = (preview: string, sizeBytes: number) =>
-  ((countNewlines(preview) + 1) / Math.max(1, new TextEncoder().encode(preview).length)) *
+  ((countLineBreaks(preview) + 1) / Math.max(1, new TextEncoder().encode(preview).length)) *
   sizeBytes;
 
 interface Downloaded {
   readonly text: string;
   readonly lines: number;
+  readonly cr: boolean;
 }
 
 // Past either cap the main thread cannot hold or lay the text out.
@@ -112,10 +115,11 @@ class DownloadText extends Command.Service<DownloadText>()("t3/files/DownloadLar
             // Drops a leading BOM, as the 1 MB preview read does.
             Stream.decodeText,
             Stream.scan(
-              (): Downloaded => ({ text: "", lines: 1 }),
+              (): Downloaded => ({ text: "", lines: 1, cr: false }),
               (file: Downloaded, chunk: string): Downloaded => ({
                 text: file.text + chunk,
-                lines: file.lines + countNewlines(chunk),
+                lines: file.lines + countLineBreaks(chunk, file.cr),
+                cr: chunk ? chunk.endsWith("\r") : file.cr,
               }),
             ),
             Stream.takeUntil(tooLarge),
@@ -137,7 +141,8 @@ class DownloadText extends Command.Service<DownloadText>()("t3/files/DownloadLar
 /** The text so far in whole lines, so the last row does not flicker; never less than the preview. */
 const shownText = (model: { readonly text: string; readonly done: boolean }, preview: string) => {
   if (model.done) return model.text;
-  const text = model.text.slice(0, model.text.lastIndexOf("\n") + 1);
+  const raw = model.text;
+  const text = raw.slice(0, Math.max(raw.lastIndexOf("\n"), raw.lastIndexOf("\r")) + 1);
   return text.length >= preview.length ? text : preview;
 };
 
