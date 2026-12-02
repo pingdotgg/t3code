@@ -248,7 +248,6 @@ export const ChatHeader = memo(function ChatHeader({
       commitRename(event.currentTarget.value);
     } else if (event.key === "Escape") {
       event.preventDefault();
-      event.stopPropagation();
       renameCommittedRef.current = true;
       flushSync(() => setRenaming(null));
       titleButtonRef.current?.focus({ preventScroll: true });

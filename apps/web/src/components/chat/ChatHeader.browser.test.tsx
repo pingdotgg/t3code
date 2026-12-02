@@ -89,9 +89,10 @@ it("keeps the Escape that cancels a rename from also reaching window shortcuts",
   const input = screen.getByRole("textbox", { name: "Thread title" });
   await input.fill("Unsaved title");
 
-  const windowEscapes: KeyboardEvent[] = [];
+  // The thread find bar closes from a window keydown listener that skips handled events.
+  const windowEscapes: boolean[] = [];
   const recordEscape = (event: KeyboardEvent) => {
-    if (event.key === "Escape") windowEscapes.push(event);
+    if (event.key === "Escape") windowEscapes.push(event.defaultPrevented);
   };
   window.addEventListener("keydown", recordEscape);
   using _listener = {
@@ -102,5 +103,5 @@ it("keeps the Escape that cancels a rename from also reaching window shortcuts",
   await expect.element(input).not.toBeInTheDocument();
   await expect.element(titleButton).toHaveFocus();
   expect(persisted.title).toBe("New thread");
-  expect(windowEscapes).toEqual([]);
+  expect(windowEscapes).not.toContain(false);
 });
