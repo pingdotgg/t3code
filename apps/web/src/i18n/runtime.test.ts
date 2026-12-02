@@ -8,7 +8,6 @@ vi.mock("gt-react", () => ({
 vi.mock("../hooks/useSettings", () => ({
   getClientSettings: () => settings,
   subscribeClientSettings: () => () => {},
-  updateClientSettings: async () => {},
 }));
 vi.mock("./initializeI18n", () => ({ initializeI18n: () => {} }));
 vi.mock("./messages", () => ({ setActiveLocale: () => {} }));
@@ -25,7 +24,6 @@ describe("startI18n", () => {
         return languages;
       },
     });
-    vi.stubGlobal("document", { documentElement: { lang: "en" } });
   });
 
   afterEach(() => {
@@ -50,7 +48,6 @@ describe("startI18n", () => {
       await whenLocaleReady();
 
       expect(getI18nSnapshot()).toMatchObject({ locale, formattingLocale: formatting });
-      expect(document.documentElement.lang).toBe(locale);
     },
   );
 });

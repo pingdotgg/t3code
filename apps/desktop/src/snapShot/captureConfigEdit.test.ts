@@ -55,6 +55,24 @@ describe("Niri capture config edits", () => {
     const removed = editCaptureConfig(result.after, "niri", app, "remove");
     expect(removed.after).toBe(`binds {\n    ${other}\n}\n`);
   });
+  it.each([
+    ["; ", ""],
+    [" /* first \\\nsecond */; ", "/* first \\\nsecond */"],
+  ])("removes or rebinds a compact binding with its semicolon: %j", (separator, kept) => {
+    const before = `binds { ${binding}${separator}Mod+Q { close-window; }; }\n`;
+    const rest = `binds { ${kept} Mod+Q { close-window; }; }\n`;
+    const rebound = captureConfigBinding("niri", app, "Ctrl+Alt+Y");
+    expect.soft(editCaptureConfig(before, "niri", app, "remove").after).toBe(rest);
+    expect
+      .soft(editCaptureConfig(before, "niri", app, "install", "Ctrl+Alt+Y").after)
+      .toBe(rest.replace(/}\n$/, `\n    ${rebound}\n}\n`));
+  });
+  it("removes a semicolon-terminated binding line", () => {
+    const before = `binds {\n    ${binding};\n    Mod+Q { quit; }\n}\n`;
+    expect(editCaptureConfig(before, "niri", app, "remove").after).toBe(
+      "binds {\n    Mod+Q { quit; }\n}\n",
+    );
+  });
   it("refuses occupied keys regardless of modifier order, without removing them", () => {
     const before = "binds { Shift+Control+2 { quit; } }";
     expect(niriConfigConflict(before, app, "Ctrl+Shift+2")).toBe(true);

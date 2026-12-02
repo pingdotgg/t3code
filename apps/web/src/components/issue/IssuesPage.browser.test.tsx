@@ -413,4 +413,60 @@ describe("IssueFiltersMenu keyboard focus", () => {
     await userEvent.keyboard("{Escape}");
     await expect.element(assigneeTrigger).toHaveFocus();
   });
+
+  it("focuses the Projects search input when opened from the keyboard", async () => {
+    const onHiddenProjects = vi.fn();
+    const Icon = () => null;
+    const projects = Array.from({ length: 9 }, (_, index) => ({
+      id: ProjectId.make(`project-${index + 1}`),
+      environmentId,
+      title: `proj-${index + 1}`,
+      workspaceRoot: `/work/proj-${index + 1}`,
+    }));
+    await using screen = await render(
+      <IssueFiltersMenu
+        state="open"
+        stateOptions={[{ value: "open", label: "Open", Icon }]}
+        onState={() => {}}
+        involvement="all"
+        involvementOptions={[{ value: "all", label: "All", Icon }]}
+        onInvolvement={() => {}}
+        scopes={[]}
+        labels={[]}
+        onLabels={() => {}}
+        assignee={undefined}
+        onAssignee={() => {}}
+        projects={projects}
+        hiddenProjects={new Set()}
+        onHiddenProjects={onHiddenProjects}
+      />,
+      { router: false },
+    );
+
+    const filtersButton = screen.getByRole("button", { name: "Filters" });
+    filtersButton.element().focus();
+    await userEvent.keyboard("{Enter}");
+
+    const projectsTrigger = page.getByRole("menuitem", { name: /Projects/ });
+    await expect.element(projectsTrigger).toBeVisible();
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    await expect.element(projectsTrigger).toHaveFocus();
+    await userEvent.keyboard("{ArrowRight}");
+
+    const projectsSearch = page.getByPlaceholder("Search projects");
+    await expect.element(projectsSearch).toHaveFocus();
+    await userEvent.keyboard("proj-9");
+    await expect.element(projectsSearch).toHaveValue("proj-9");
+    await expect.element(page.getByRole("menuitemcheckbox", { name: /proj-9/ })).toBeVisible();
+    await expect
+      .element(page.getByRole("menuitemcheckbox", { name: /proj-1/ }))
+      .not.toBeInTheDocument();
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+    expect(onHiddenProjects).toHaveBeenLastCalledWith([
+      [environmentId, ProjectId.make("project-9")],
+    ]);
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(projectsTrigger).toHaveFocus();
+  });
 });
