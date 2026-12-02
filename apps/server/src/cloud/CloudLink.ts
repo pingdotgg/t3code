@@ -37,7 +37,7 @@ import {
   RELAY_MINT_RESPONSE_TYP,
   verifyRelayJwt,
 } from "@t3tools/shared/relayJwt";
-import { isSecureRelayUrl, normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
+import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -341,25 +341,27 @@ function validateCloudMintPublicKey(
   );
 }
 
-function invalidRelayConfigField(
-  payload: RelayEnvironmentConfigRequest,
-): CloudLinkRelayConfigInvalidError["field"] | null {
-  if (!isSecureRelayUrl(payload.relayUrl)) return "relayUrl";
-  if (payload.relayIssuer !== undefined && !isSecureRelayUrl(payload.relayIssuer)) {
-    return "relayIssuer";
-  }
-  if (payload.environmentCredential.trim().length === 0) return "environmentCredential";
-  if (payload.cloudUserId.trim().length === 0) return "cloudUserId";
-  return null;
-}
-
 function validateRelayConfigPayload(
   payload: RelayEnvironmentConfigRequest,
-): Effect.Effect<void, CloudLinkRelayConfigInvalidError> {
-  const field = invalidRelayConfigField(payload);
-  return field === null
-    ? Effect.void
-    : Effect.fail(new CloudLinkRelayConfigInvalidError({ field }));
+): Effect.Effect<
+  { readonly relayUrl: string; readonly relayIssuer: string },
+  CloudLinkRelayConfigInvalidError
+> {
+  const relayUrl = normalizeSecureRelayUrl(payload.relayUrl);
+  if (relayUrl === null)
+    return Effect.fail(new CloudLinkRelayConfigInvalidError({ field: "relayUrl" }));
+  const relayIssuer =
+    payload.relayIssuer === undefined ? relayUrl : normalizeSecureRelayUrl(payload.relayIssuer);
+  if (relayIssuer === null) {
+    return Effect.fail(new CloudLinkRelayConfigInvalidError({ field: "relayIssuer" }));
+  }
+  if (payload.environmentCredential.trim().length === 0) {
+    return Effect.fail(new CloudLinkRelayConfigInvalidError({ field: "environmentCredential" }));
+  }
+  if (payload.cloudUserId.trim().length === 0) {
+    return Effect.fail(new CloudLinkRelayConfigInvalidError({ field: "cloudUserId" }));
+  }
+  return Effect.succeed({ relayUrl, relayIssuer });
 }
 
 function normalizePemForSignedPayload(value: string): string {
@@ -764,9 +766,7 @@ const make = Effect.gen(function* () {
     },
   ) {
     const apply = Effect.gen(function* () {
-      yield* validateRelayConfigPayload(payload);
-      const relayUrl = normalizeSecureRelayUrl(payload.relayUrl)!;
-      const relayIssuer = normalizeSecureRelayUrl(payload.relayIssuer ?? payload.relayUrl)!;
+      const { relayUrl, relayIssuer } = yield* validateRelayConfigPayload(payload);
       yield* validateCloudMintPublicKey(payload.cloudMintPublicKey);
       // Reject unsupported runtimes before they can stop a healthy tunnel.
       if (
