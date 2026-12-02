@@ -100,6 +100,8 @@ export function scoreQueryMatch(input: {
   boundaryBase?: number;
   includesBase?: number;
   fuzzyBase?: number;
+  /** Reject fuzzy matches whose gap penalty exceeds this value. */
+  fuzzyMaxScore?: number;
   boundaryMarkers?: readonly string[];
   ignorePosition?: boolean;
 }): number | null {
@@ -139,7 +141,10 @@ export function scoreQueryMatch(input: {
 
   if (input.fuzzyBase !== undefined) {
     const fuzzyScore = scoreSubsequenceMatch(value, query, { ignorePosition });
-    if (fuzzyScore !== null) {
+    if (
+      fuzzyScore !== null &&
+      (input.fuzzyMaxScore === undefined || fuzzyScore <= input.fuzzyMaxScore)
+    ) {
       return input.fuzzyBase + fuzzyScore;
     }
   }

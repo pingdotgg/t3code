@@ -25,6 +25,15 @@ function getModelPickerSearchFields(model: ModelPickerSearchableModel): string[]
   ];
 }
 
+/**
+ * Fuzzy fallback is only for tightly packed subsequences. A skipped character costs
+ * roughly four points, so allow one skip per two typed characters, with a minimum of two.
+ * Wider matches are almost always letters collected from unrelated fields.
+ */
+function modelPickerFuzzyMaxScore(token: string): number {
+  return 4 * Math.max(2, Math.ceil(token.length / 2));
+}
+
 function scoreModelPickerSearchToken(
   field: string,
   token: string,
@@ -37,7 +46,9 @@ function scoreModelPickerSearchToken(
     prefixBase: fieldBase + 2,
     boundaryBase: fieldBase + 4,
     includesBase: fieldBase + 6,
-    ...(token.length >= 3 ? { fuzzyBase: fieldBase + 100 } : {}),
+    ...(token.length >= 3
+      ? { fuzzyBase: fieldBase + 100, fuzzyMaxScore: modelPickerFuzzyMaxScore(token) }
+      : {}),
     ignorePosition: true,
   });
 }

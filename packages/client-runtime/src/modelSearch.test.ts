@@ -28,6 +28,16 @@ describe("scoreModelPickerSearch", () => {
     expect(exactScore!).toBeLessThan(fuzzyScore!);
   });
 
+  it("rejects wide fuzzy matches that collect letters from unrelated fields", () => {
+    const caveling = {
+      driverKind: "llama-local",
+      providerDisplayName: "llama-local",
+      name: "Caveling 2 Mini Q4_K_M · patched · cpu · 256k",
+    };
+
+    expect(scoreModelPickerSearch(caveling, "gpt")).toBeNull();
+  });
+
   it("does not let the favorite boost outrank clearly better textual matches", () => {
     const favoriteScore = scoreModelPickerSearch(
       {
