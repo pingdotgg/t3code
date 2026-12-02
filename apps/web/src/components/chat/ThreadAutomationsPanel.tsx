@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { isSpentOnceTask } from "@t3tools/client-runtime/scheduled-task-spent";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages, Var } from "gt-react";
@@ -262,16 +263,18 @@ export function ThreadAutomationsPanel(props: {
                 }
               />
             )}
-            <Switch
-              checked={task.enabled}
-              disabled={!canOperate || busyTaskId !== null}
-              aria-label={
-                task.enabled
-                  ? gt`Pause ${{ title: task.title }}`
-                  : gt`Resume ${{ title: task.title }}`
-              }
-              onCheckedChange={(enabled) => void toggleEnabled(task, enabled)}
-            />
+            {isSpentOnceTask(task) ? null : (
+              <Switch
+                checked={task.enabled}
+                disabled={!canOperate || busyTaskId !== null}
+                aria-label={
+                  task.enabled
+                    ? gt`Pause ${{ title: task.title }}`
+                    : gt`Resume ${{ title: task.title }}`
+                }
+                onCheckedChange={(enabled) => void toggleEnabled(task, enabled)}
+              />
+            )}
           </li>
         ))}
       </ul>
