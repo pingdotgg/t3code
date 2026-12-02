@@ -90,6 +90,7 @@ import {
   projectCloneSendBlockReason,
   recoveryDeadlines,
 } from "./composer/ComposerBanner.ts";
+import { ownsKeyPress } from "./composer/shortcutOwner.ts";
 import {
   COMPOSER_CONTROL,
   COMPOSER_ICON_BUTTON,
@@ -3077,6 +3078,8 @@ export const ComposerNoDeps = ComposerDef.make({
       "keydown",
       (press) => {
         if (press.defaultPrevented || press.composing) return undefined;
+        // With a side chat open, only the chat the press belongs to acts on it.
+        if (!ownsKeyPress(composerFocusKey(props))) return undefined;
         // apps/web: Escape cancels dictation unless a dialog over the composer takes it.
         if (press.key === "Escape" && !press.modal && dictating(model)) {
           return ComposerMessage.CancelledVoice();
