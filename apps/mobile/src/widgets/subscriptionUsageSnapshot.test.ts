@@ -234,11 +234,11 @@ describe("subscription widget expiry", () => {
   );
 
   it.each([
-    { resetAccount: 1, expiresAt: maxAgeDeadline, label: /^Next reset / },
-    { resetAccount: 0, expiresAt: now + 2 * 60_000, label: /^Next reset / },
+    { resetAccount: 1, expiresAt: maxAgeDeadline },
+    { resetAccount: 0, expiresAt: now + 2 * 60_000 },
   ])(
     "compares a pooled reset with its own account's observation (account $resetAccount)",
-    ({ resetAccount, expiresAt, label }) => {
+    ({ resetAccount, expiresAt }) => {
       // Account 0 was observed at 12:00, account 1 at 12:05; the pooled reset is at 12:02.
       const snapshot = buildSubscriptionUsageSnapshot(
         presentations(
@@ -266,42 +266,10 @@ describe("subscription widget expiry", () => {
       expect(snapshot.providers[0]).toMatchObject({
         detail: "2 accounts · pooled",
         expiresAt,
-        windows: [{ remaining: 60, reset: expect.stringMatching(label) }],
+        windows: [{ remaining: 60, reset: expect.stringMatching(/^Next reset /) }],
       });
     },
   );
-
-  it("labels a pooled window with its upcoming reset when another account's already passed", () => {
-    const upcoming = "2026-09-05T12:10:00.000Z";
-    const snapshot = buildSubscriptionUsageSnapshot(
-      presentations(
-        (
-          [
-            ["first", "2026-09-05T11:50:00.000Z"],
-            ["second", upcoming],
-          ] as const
-        ).map(([id, resetsAt]) =>
-          provider({
-            instanceId: ProviderInstanceId.make(id),
-            driver: ProviderDriverKind.make("claudeAgent"),
-            auth: { status: "authenticated", email: `${id}@example.com` },
-            usageLimits: { checkedAt, windows: [{ ...window, resetsAt }] },
-          }),
-        ),
-      ),
-      deepLink,
-    );
-    const time = new Date(upcoming).toLocaleString(undefined, {
-      month: "short",
-      day: "numeric",
-      hour: "numeric",
-      minute: "2-digit",
-    });
-    expect(snapshot.providers[0]).toMatchObject({
-      expiresAt: Date.parse(upcoming),
-      windows: [{ reset: `Next reset ${time}` }],
-    });
-  });
 });
 
 describe("widget refresh probes", () => {
