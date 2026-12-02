@@ -995,13 +995,19 @@ const fakeForge = () => {
       ...unavailable,
       pullRequests: {
         ...unavailable.pullRequests,
-        // As GitHub lists them: most recently updated first, up to the limit.
-        list: (query) =>
-          asTheServerReads(() =>
-            openPullRequests
-              .toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
-              .slice(0, query.limit),
-          ),
+        // As the hosts list them: most recently updated first, a page at a time.
+        listPage: (query) =>
+          asTheServerReads(() => {
+            const from = Number(query.cursors?.["me/app"] ?? 0);
+            const to = from + (query.limit ?? 30);
+            const sorted = openPullRequests.toSorted(
+              (a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt),
+            );
+            return {
+              entries: sorted.slice(from, to),
+              cursors: to < sorted.length ? { "me/app": String(to) } : undefined,
+            };
+          }),
         // Only what a wait looks at; the rest of a pull request is the host's business.
         read: () =>
           asTheServerReads(() => structuredClone(pullRequest)).pipe(
@@ -2503,7 +2509,7 @@ it.effect("an issue opened after the workflow loaded starts one run, which can c
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("a pull request opened behind a hundred recently updated ones still starts a run", () =>
+it.effect("a pull request opened behind hundreds of recently updated ones still starts a run", () =>
   Effect.gen(function* () {
     const { boot, forge } = yield* harness();
     const review = workflow(
@@ -2521,10 +2527,12 @@ it.effect("a pull request opened behind a hundred recently updated ones still st
         const workflows = yield* Workflows.Workflows;
         yield* workflows.sweep;
         yield* TestClock.adjust("2 minutes");
+        // A newer one is read first; it must not move the mark past the one behind the old ones.
         forge.openPullRequests.push(
           pullRequestAt(1000, "1970-01-01T00:01:00.000Z", "1970-01-01T00:01:00.000Z"),
+          pullRequestAt(2000, "1970-01-01T00:01:45.000Z", "1970-01-01T00:01:45.000Z"),
         );
-        for (let number = 1; number <= 150; number++) {
+        for (let number = 1; number <= 600; number++) {
           forge.openPullRequests.push(
             pullRequestAt(number, "1969-12-01T00:00:00.000Z", "1970-01-01T00:01:30.000Z"),
           );
@@ -2532,10 +2540,11 @@ it.effect("a pull request opened behind a hundred recently updated ones still st
         yield* workflows.sweep;
         yield* TestClock.adjust("2 minutes");
         yield* workflows.sweep;
-        const [run, ...others] = yield* workflows.list();
-        assert.deepStrictEqual(others, []);
-        const done = yield* workflows.waitFor(run!.runId, status("completed"));
-        assert.equal(done.result, 1000);
+        const runs = yield* workflows.list();
+        const results = yield* Effect.forEach(runs, (run) =>
+          Effect.map(workflows.waitFor(run.runId, status("completed")), (done) => done.result),
+        );
+        assert.deepStrictEqual(results.toSorted(), [1000, 2000]);
       }),
       [review],
     );
