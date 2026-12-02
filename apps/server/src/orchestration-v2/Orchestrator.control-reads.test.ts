@@ -1045,15 +1045,16 @@ it.effect("keeps the store's read failure as the cause when a command projection
     }
     yield* sql`INSERT INTO orchestration_v2_projection_messages
       (message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json)
-      VALUES ('obsolete-user', ${unreadableMessage}, NULL, NULL, 'user', 0, ${now}, ${now}, '{"obsolete":true}')`;
+      VALUES ('obsolete-user', ${unreadableMessage}, 'run:unreadable', NULL, 'user', 0, ${now}, ${now}, '{"obsolete":true}')`;
     yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests
       (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
       VALUES ('request:unreadable', ${unreadableRequest}, 'node:unreadable', 'user-input', 'pending', ${now}, '{}')`;
     for (const command of [
       {
-        type: "queue.resume",
+        type: "queued-run.start",
         commandId: CommandId.make("resume-unreadable"),
         threadId: unreadableMessage,
+        runId: RunId.make("run:unreadable"),
       },
       {
         type: "thread.user-input.dismiss",
@@ -3755,8 +3756,7 @@ it.effect(
             commandId: CommandId.make(`dispatch:queued-live-reads:${name}`),
             threadId,
             messageId: MessageId.make(`message:queued-live-reads:${name}`),
-            // A compacting target lets promote skip it without a live provider session.
-            text: name === "active" ? "/compact" : `Request ${name}`,
+            text: `Request ${name}`,
             attachments: [],
             dispatchMode: { type: "defer_start" },
             createdBy: "user",
@@ -3799,7 +3799,8 @@ it.effect(
           runAttemptId: activeRun.activeAttemptId!,
           nativeTurnRef: { driver, nativeId: "native:queued-live-reads", strength: "strong" },
           ordinal: settledRuns + 1,
-          status: "running",
+          // A turn not yet running parks the steer, so promote needs no live provider session.
+          status: "pending",
           startedAt: now,
           completedAt: null,
         },
