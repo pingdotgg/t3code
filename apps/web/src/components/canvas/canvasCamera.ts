@@ -3,10 +3,11 @@ import { canvasBounds, type CanvasFrame } from "@t3tools/shared/canvas";
 import { observeResize } from "~/lib/observeResize";
 
 export const FRAME_HEADER_HEIGHT = 36;
-export const FRAME_HEADER_MIN_WIDTH = 160;
+export const CANVAS_ZOOM_PROPERTY = "--canvas-zoom";
 const VIEWPORT_MARGIN = 160;
 const FIT_PADDING = 24;
 const MAX_LIVE_FRAMES = 6;
+const MOVING_SETTLE_MS = 200;
 const EMPTY_FILES: ReadonlySet<string> = new Set();
 
 export interface CanvasCamera {
@@ -23,19 +24,14 @@ interface ViewportSize {
 function fittedCamera(frames: ReadonlyArray<CanvasFrame>, size: ViewportSize): CanvasCamera | null {
   const bounds = canvasBounds(frames);
   if (!bounds || !size.width || !size.height) return null;
-  const height = bounds.height + FRAME_HEADER_HEIGHT;
-  const width = Math.max(
-    bounds.width,
-    ...frames.map((frame) => frame.x + FRAME_HEADER_MIN_WIDTH - bounds.x),
-  );
   const zoom = Math.min(
     1,
-    Math.max(size.width - FIT_PADDING * 2, 1) / width,
-    Math.max(size.height - FIT_PADDING * 2, 1) / height,
+    Math.max(size.width - FIT_PADDING * 2, 1) / bounds.width,
+    Math.max(size.height - FIT_PADDING * 2 - FRAME_HEADER_HEIGHT, 1) / bounds.height,
   );
   return {
-    x: size.width / 2 - (bounds.x + width / 2) * zoom,
-    y: size.height / 2 - (bounds.y - FRAME_HEADER_HEIGHT + height / 2) * zoom,
+    x: size.width / 2 - (bounds.x + bounds.width / 2) * zoom,
+    y: (size.height + FRAME_HEADER_HEIGHT) / 2 - (bounds.y + bounds.height / 2) * zoom,
     zoom,
   };
 }
@@ -53,17 +49,19 @@ function visibleFrames(
     const top = y + frame.y * zoom;
     const right = left + frame.width * zoom;
     const bottom = top + frame.height * zoom;
+    const retained = current.has(frame.file);
     if (
-      right <= -VIEWPORT_MARGIN ||
-      bottom <= -VIEWPORT_MARGIN ||
-      left >= size.width + VIEWPORT_MARGIN ||
-      top >= size.height + VIEWPORT_MARGIN
+      !retained &&
+      (right <= -VIEWPORT_MARGIN ||
+        bottom <= -VIEWPORT_MARGIN ||
+        left >= size.width + VIEWPORT_MARGIN ||
+        top >= size.height + VIEWPORT_MARGIN)
     )
       continue;
     candidates.push({
       file: frame.file,
       visible: right > 0 && bottom > 0 && left < size.width && top < size.height,
-      retained: current.has(frame.file),
+      retained,
       distance: (left + right - size.width) ** 2 + (top + bottom - size.height) ** 2,
     });
   }
@@ -87,7 +85,7 @@ export function attachCanvasCamera(input: {
   const { viewport, layer, zoomLabel } = input;
   const formatZoom = new Intl.NumberFormat(input.locale, {
     style: "percent",
-    maximumFractionDigits: 2,
+    maximumFractionDigits: 0,
   });
   let camera = input.initialCamera;
   let frames: ReadonlyArray<CanvasFrame> = [];
@@ -108,6 +106,7 @@ export function attachCanvasCamera(input: {
     layer.style.transform = `translate(${x}px, ${y}px) scale(${zoom})`;
     if (paintedZoom !== zoom) {
       paintedZoom = zoom;
+      layer.style.setProperty(CANVAS_ZOOM_PROPERTY, String(zoom));
       zoomLabel.textContent = formatZoom.format(zoom);
     }
     const previous = liveFiles ?? EMPTY_FILES;
@@ -140,9 +139,20 @@ export function attachCanvasCamera(input: {
     updateFit();
   });
 
+  // Promoted while moving so frames are not repainted; dropped when idle so text re-rasters crisply.
+  let settle: ReturnType<typeof setTimeout> | null = null;
+  const markMoving = () => {
+    if (settle === null) layer.style.willChange = "transform";
+    else clearTimeout(settle);
+    settle = setTimeout(() => {
+      settle = null;
+      layer.style.willChange = "";
+    }, MOVING_SETTLE_MS);
+  };
   const pan = (dx: number, dy: number) => {
     if (!camera) return;
     camera = { ...camera, x: camera.x + dx, y: camera.y + dy };
+    markMoving();
     schedulePaint();
   };
   const zoomTo = (target: number, x = size.width / 2, y = size.height / 2) => {
@@ -150,6 +160,7 @@ export function attachCanvasCamera(input: {
     const zoom = Math.min(4, Math.max(Math.min(0.05, fitted?.zoom ?? 0.05), target));
     const ratio = zoom / camera.zoom;
     camera = { x: x - (x - camera.x) * ratio, y: y - (y - camera.y) * ratio, zoom };
+    markMoving();
     schedulePaint();
   };
   const zoomAtPointer = (factor: number, clientX: number, clientY: number) => {
@@ -239,6 +250,7 @@ export function attachCanvasCamera(input: {
       listeners.abort();
       stopObserving();
       if (request !== null) cancelAnimationFrame(request);
+      if (settle !== null) clearTimeout(settle);
       return camera;
     },
   };

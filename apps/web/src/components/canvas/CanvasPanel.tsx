@@ -24,18 +24,25 @@ import { type ReactNode, useEffectEvent, useLayoutEffect, useRef, useState } fro
 import { useComposerHandleContext } from "~/composerHandleContext";
 import { connectionAtomRuntime } from "~/connection/runtime";
 import type { RightPanelSurface } from "~/rightPanelStore";
+import { cn } from "~/lib/utils";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 import { Button } from "../ui/button";
+import { RefreshIcon } from "../ui/refresh-icon";
 import { Spinner } from "../ui/spinner";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { addFileMentionToChat } from "../files/addFileMentionToChat";
-import { FileSurfaceAction, FileSurfaceNotice } from "../files/fileSurfaceChrome";
+import {
+  FILE_SURFACE_SUBHEADER_CLASS,
+  FileSurfaceAction,
+  FileSurfaceNotice,
+} from "../files/fileSurfaceChrome";
+import { withRefreshRevision } from "../files/filePreviewMode";
 import { WorkspaceBrowserPreview } from "../files/WorkspaceBrowserPreview";
 import {
   attachCanvasCamera,
   type CanvasCamera,
+  CANVAS_ZOOM_PROPERTY,
   FRAME_HEADER_HEIGHT,
-  FRAME_HEADER_MIN_WIDTH,
 } from "./canvasCamera";
 
 type CanvasSurface = Extract<RightPanelSurface, { kind: "canvas" }>;
@@ -56,7 +63,9 @@ interface CanvasPanelProps {
 export default function CanvasPanel(props: CanvasPanelProps) {
   const gt = useGT();
   const messages = useMessages();
-  const { threadRef, cwd, workspaceMutationId } = props;
+  const { threadRef, cwd } = props;
+  const [refreshRevision, setRefreshRevision] = useState(0);
+  const workspaceMutationId = withRefreshRevision(props.workspaceMutationId, refreshRevision);
   const access = useFilesystemReadAccess(cwd ? threadRef.environmentId : null, messages);
   const atom = canvasBoardAtom({
     environmentId: threadRef.environmentId,
@@ -65,6 +74,7 @@ export default function CanvasPanel(props: CanvasPanelProps) {
   });
   const state = useAtomValue(atom);
   const refresh = useAtomRefresh(atom);
+  const reload = () => setRefreshRevision((revision) => revision + 1);
 
   if (!cwd) {
     return <CanvasMessage title={gt("This thread has no working folder.")} />;
@@ -99,7 +109,7 @@ export default function CanvasPanel(props: CanvasPanelProps) {
     return <CanvasMessage title={gt("This thread has no working folder.")} />;
   }
 
-  return (
+  const notices = (
     <>
       {state.indexError && <CanvasIndexWarning error={state.indexError} />}
       {state.hiddenFrameCount > 0 && (
@@ -110,19 +120,36 @@ export default function CanvasPanel(props: CanvasPanelProps) {
           )}
         </FileSurfaceNotice>
       )}
-      {state.kind === "ready" ? (
-        <CanvasBoardView key={cwd} {...props} cwd={cwd} frames={state.frames} />
-      ) : (
-        <CanvasMessage
-          title={gt("No canvas yet")}
-          description={
-            <T>
-              Ask the agent to design something. A canvas is a board of HTML files in the{" "}
-              <code>design.canvas</code> folder in this thread's working folder.
-            </T>
-          }
-        />
-      )}
+    </>
+  );
+
+  return state.kind === "ready" ? (
+    <CanvasBoardView
+      key={cwd}
+      {...props}
+      cwd={cwd}
+      workspaceMutationId={workspaceMutationId}
+      frames={state.frames}
+      notices={notices}
+      onRefresh={reload}
+    />
+  ) : (
+    <>
+      {notices}
+      <CanvasMessage
+        title={gt("No canvas yet")}
+        description={
+          <T>
+            Ask the agent to design something. A canvas is a board of HTML files in the{" "}
+            <code>design.canvas</code> folder in this thread's working folder.
+          </T>
+        }
+      >
+        <Button type="button" variant="outline" size="sm" onClick={reload}>
+          <RefreshIcon />
+          {gt("Refresh")}
+        </Button>
+      </CanvasMessage>
     </>
   );
 }
@@ -191,6 +218,8 @@ function CanvasBoardView(
   props: Omit<CanvasPanelProps, "cwd"> & {
     readonly cwd: string;
     readonly frames: ReadonlyArray<CanvasFrame>;
+    readonly notices: ReactNode;
+    readonly onRefresh: () => void;
   },
 ) {
   const gt = useGT();
@@ -232,7 +261,11 @@ function CanvasBoardView(
 
   return (
     <>
-      <div className="flex shrink-0 items-center justify-end gap-1 border-b border-border/60 px-2 py-1">
+      <div className={cn(FILE_SURFACE_SUBHEADER_CLASS, "gap-1 px-2")} data-surface-subheader>
+        <FileSurfaceAction label={gt("Refresh")} onPress={props.onRefresh}>
+          <RefreshIcon />
+        </FileSurfaceAction>
+        <div className="flex-1" />
         <FileSurfaceAction
           label={gt("Zoom out")}
           onPress={() => controls.current?.zoomBy(1 / 1.25)}
@@ -260,6 +293,7 @@ function CanvasBoardView(
           <Maximize className="size-3.5" />
         </FileSurfaceAction>
       </div>
+      {props.notices}
       <div
         ref={viewport}
         className="relative min-h-0 flex-1 touch-none cursor-grab overflow-clip bg-muted/25 select-none [background-image:radial-gradient(var(--border)_1px,transparent_1px)] [background-size:16px_16px] data-panning:cursor-grabbing"
@@ -303,15 +337,18 @@ function CanvasFrameView(props: {
       style={{ left: frame.x, top: frame.y, width: frame.width, height: frame.height }}
     >
       <div
-        className="absolute bottom-full flex items-center gap-1.5 px-2 text-sm"
+        className="@container absolute bottom-full left-0 flex origin-bottom-left items-center gap-1.5 ps-1 text-sm"
         style={{
           height: FRAME_HEADER_HEIGHT,
-          width: Math.max(frame.width, FRAME_HEADER_MIN_WIDTH),
+          width: `calc(${frame.width}px * var(${CANVAS_ZOOM_PROPERTY}, 1))`,
+          transform: `scale(calc(1 / var(${CANVAS_ZOOM_PROPERTY}, 1)))`,
         }}
       >
         <span className="min-w-0 truncate font-medium">{frame.name}</span>
-        <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground">{size}</span>
-        <div className="ms-auto flex shrink-0 items-center">
+        <span className="min-w-0 flex-1 basis-0 truncate text-xs text-muted-foreground">
+          {size}
+        </span>
+        <div className="ms-auto flex shrink-0 items-center @max-[8rem]:hidden">
           <FileSurfaceAction
             label={gt("Open {name} in a file tab", { name: frame.name })}
             onPress={() => props.onOpenFile(path)}
