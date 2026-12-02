@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { wordsHast } from "~/markdown/wordsHast";
 import {
   pullRequestCommentPreview,
+  pullRequestFootnoteExtensions,
   pullRequestMarkdownExtensions,
   splitPullRequestBody,
 } from "./pullRequestMarkdown.logic";
@@ -54,6 +55,83 @@ describe("splitPullRequestBody", () => {
     expect(segments.map((segment) => segment.kind)).toEqual(["markdown", "attachment", "markdown"]);
     const first = segments[0];
     expect(first?.kind === "markdown" ? links(first.text) : []).toEqual(expectedLinks);
+  });
+
+  it("keeps a footnote across lifted video", () => {
+    const body =
+      "See the release note[^note].\n\nhttps://example.com/demo.mp4\n\n[^note]: The release includes the new editor.";
+    const segments = splitPullRequestBody(body);
+    expect(segments.slice(0, 3).map((segment) => segment.kind)).toEqual([
+      "markdown",
+      "attachment",
+      "markdown",
+    ]);
+    const first = segments[0];
+    expect(first?.kind === "markdown" ? links(first.text) : []).toEqual([
+      ["1", "#user-content-fn-1", undefined],
+      ["↩", "#user-content-fnref-1", undefined],
+    ]);
+  });
+
+  it("numbers footnotes across lifted video once, from one trailing section", () => {
+    const body = [
+      "See[^a].",
+      "https://example.com/demo.mp4",
+      "    npm test",
+      "Also[^b] and[^a] [docs](https://example.com).",
+      "> [^a]: First note",
+      "- [^b]: Second note",
+    ].join("\n\n");
+    const segments = splitPullRequestBody(body);
+    expect(segments.map((segment) => [segment.kind, segment.footnotes])).toEqual([
+      ["markdown", "omit"],
+      ["attachment", undefined],
+      ["markdown", "omit-seeded"],
+      ["markdown", "only"],
+    ]);
+    const rendered = segments.map((segment) => {
+      if (segment.kind !== "markdown") return { anchors: [], text: "" };
+      const tree = wordsHast(segment.text, {
+        math: false,
+        breaks: false,
+        escapeHtml: false,
+        insights: false,
+        extensions: pullRequestFootnoteExtensions(undefined, segment.footnotes!),
+      });
+      const anchors: Array<[unknown, unknown]> = [];
+      let text = "";
+      const visit = (node: Root | Element) => {
+        for (const child of node.children) {
+          if (child.type === "text") text += child.value;
+          if (child.type !== "element") continue;
+          if (child.tagName === "a") anchors.push([child.properties.id, child.properties.href]);
+          visit(child);
+        }
+      };
+      visit(tree);
+      return { anchors, text };
+    });
+    expect(rendered[0]!.anchors).toEqual([
+      ["user-content-user-content-fnref-1", "#user-content-fn-1"],
+    ]);
+    expect(rendered[2]!.anchors).toEqual([
+      ["user-content-user-content-fnref-2", "#user-content-fn-2"],
+      ["user-content-user-content-fnref-1-2", "#user-content-fn-1"],
+      [undefined, "https://example.com"],
+    ]);
+    expect(rendered[2]!.text).toContain("npm test");
+    expect(rendered[3]!.anchors.map(([, href]) => href)).toEqual([
+      "#user-content-fnref-1",
+      "#user-content-fnref-1-2",
+      "#user-content-fnref-2",
+    ]);
+    expect(rendered[3]!.text).toContain("First note");
+    expect(rendered[3]!.text).toContain("Second note");
+
+    const after = segments[2];
+    const offset =
+      after?.kind === "markdown" ? after.sourceOffset + after.text.indexOf("Also") : -1;
+    expect(offset).toBe(body.indexOf("Also"));
   });
 });
 
