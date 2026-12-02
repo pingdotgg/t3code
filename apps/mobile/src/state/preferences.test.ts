@@ -234,3 +234,21 @@ describe("mobile preferences state", () => {
     }),
   );
 });
+
+describe("sanitizePreferences", () => {
+  it("keeps a boolean botExceptionsInboxEnabled and drops anything else", () => {
+    expect(
+      MobilePreferences.sanitizePreferences({ botExceptionsInboxEnabled: true })
+        .botExceptionsInboxEnabled,
+    ).toBe(true);
+    expect(
+      MobilePreferences.sanitizePreferences({ botExceptionsInboxEnabled: false })
+        .botExceptionsInboxEnabled,
+    ).toBe(false);
+    expect(
+      MobilePreferences.sanitizePreferences({ botExceptionsInboxEnabled: "yes" as never })
+        .botExceptionsInboxEnabled,
+    ).toBeUndefined();
+    expect(MobilePreferences.sanitizePreferences({}).botExceptionsInboxEnabled).toBeUndefined();
+  });
+});

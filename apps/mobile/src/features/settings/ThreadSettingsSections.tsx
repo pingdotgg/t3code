@@ -54,6 +54,7 @@ export function SettingsLabsRouteScreen() {
             "Let agents on a machine work on your other machines, and theirs on it. Turn it on for each machine. While off, nothing new starts over a link; running tasks finish.",
           )}
         />
+        <BotExceptionsInboxSection />
         <MachineBetaSection
           title={gt("Fast worktree checkout")}
           icon="bolt.circle"
@@ -65,6 +66,32 @@ export function SettingsLabsRouteScreen() {
         />
       </ScrollView>
     </SettingsScreen>
+  );
+}
+
+function BotExceptionsInboxSection() {
+  const gt = useGT();
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences, { reportFailure: false });
+  const ready = AsyncResult.isSuccess(preferences) && !preferences.waiting;
+  const enabled = AsyncResult.isSuccess(preferences)
+    ? preferences.value.botExceptionsInboxEnabled === true
+    : false;
+  return (
+    <SettingsSection title={gt("Client")}>
+      <SettingsSwitchRow
+        icon="tray.and.arrow.down"
+        label={gt("Bot exceptions inbox")}
+        subtitle={gt(
+          "One inbox on the Workflows tab for what your bots need: questions, failures, and important deliveries.",
+        )}
+        disabled={!ready}
+        value={enabled}
+        onValueChange={(value) => {
+          void savePreferences({ botExceptionsInboxEnabled: value });
+        }}
+      />
+    </SettingsSection>
   );
 }
 

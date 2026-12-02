@@ -332,6 +332,16 @@ describe("ClientSettings notifications", () => {
   });
 });
 
+describe("ClientSettings bot exceptions inbox", () => {
+  it("requires opt-in when existing settings omit it", () => {
+    expect(decodeClientSettings({}).botExceptionsInboxEnabled).toBe(false);
+    expect(decodeClientSettingsPatch({})).not.toHaveProperty("botExceptionsInboxEnabled");
+    expect(
+      decodeClientSettings({ botExceptionsInboxEnabled: true }).botExceptionsInboxEnabled,
+    ).toBe(true);
+  });
+});
+
 describe("ClientSettings quit confirmation", () => {
   it.each([
     [true, "hold"],

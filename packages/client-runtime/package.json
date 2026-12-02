@@ -215,6 +215,10 @@
       "types": "./src/state/auth.ts",
       "default": "./src/state/auth.ts"
     },
+    "./state/bot-exceptions-inbox": {
+      "types": "./src/state/botExceptionsInbox.ts",
+      "default": "./src/state/botExceptionsInbox.ts"
+    },
     "./state/assets": {
       "types": "./src/state/assets.ts",
       "default": "./src/state/assets.ts"
