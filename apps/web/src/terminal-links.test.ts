@@ -356,6 +356,7 @@ describe("extractTerminalLinks", () => {
     ["**see https://example.com.**", "https://example.com", 6],
     ["(**see https://example.com**)", "https://example.com", 7],
     ["*see `https://example.com/?q=*`*", "https://example.com/?q=*", 6],
+    ["a ` stray **see (https://example.com)**", "https://example.com", 17],
     ["https://example.com/search?q=)*", "https://example.com/search?q=)*", 0],
     ["**see** (https://example.com/q=)*", "https://example.com/q=)*", 9],
     ["**see**: https://example.com/search?q=)**", "https://example.com/search?q=)**", 9],
