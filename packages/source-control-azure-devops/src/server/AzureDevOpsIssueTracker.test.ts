@@ -578,7 +578,7 @@ describe("AzureDevOpsIssueTracker", () => {
         if (args[1] === "team") return encode([{ id: "team-1" }]);
         return encode({ value: [] });
       });
-      const candidates = yield* api.listCandidates({
+      const candidates = yield* api.listCandidates!({
         cwd: "/w",
         host: "dev.azure.com",
         scope: "acme/Web App",
