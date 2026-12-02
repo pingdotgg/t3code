@@ -3,6 +3,7 @@ import {
   EnvironmentId,
   EventId,
   type OrchestrationV2StoredEvent,
+  OrchestrationV2GetTurnItemResult,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadStreamItem,
   type PeerLinkThreadReadError,
@@ -187,16 +188,25 @@ it.effect("shows the thread it last relayed while the linked environment is gone
       // The client still hears that the machine is away, and asks it again later.
       expect(ended).toMatchObject({ reason: "unreachable", label: "Box" });
 
-      // The copy goes with the link.
+      // The deleted worker's link is removed: its thread still opens from the copy.
       yield* Ref.set(b.asleep, false);
       yield* a.links.unlink(box.environmentId);
-      expect(yield* a.sql`SELECT * FROM peer_linked_thread_snapshots`).toEqual([]);
-      expect(yield* a.sql`SELECT * FROM peer_linked_thread_events`).toEqual([]);
+      const afterUnlink = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+      const unlinked = yield* a.relay.subscribe(input).pipe(
+        Stream.runForEach((item) => Queue.offer(afterUnlink, item)),
+        Effect.flip,
+      );
+      expect((yield* Queue.takeAll(afterUnlink)).map((item) => item.kind)).toEqual([
+        "snapshot",
+        "event",
+      ]);
+      expect(unlinked).toMatchObject({ reason: "unknown_link" });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 const encodeHistoryPage = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ThreadHistoryPage));
+const encodeItem = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2GetTurnItemResult));
 
 /** Runs `effect` against a box that is asleep, past the probe that finds it does not answer. */
 const whileAsleep = <A, E, R>(
@@ -214,10 +224,45 @@ it.effect("copies a thread nobody read, with all its history, before its machine
   Effect.scoped(
     Effect.gen(function* () {
       // A thread longer than one window: its snapshot is the latest turns, then two earlier pages.
-      const pages: Record<string, { nextCursor: string | null; hasMoreHistory: boolean }> = {
-        "cursor-1": { nextCursor: "cursor-2", hasMoreHistory: true },
-        "cursor-2": { nextCursor: null, hasMoreHistory: false },
+      // Its first turn ran a command whose output snapshots and pages leave out.
+      const command = {
+        id: boxItem,
+        type: "command_execution" as const,
+        threadId: boxThread,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "failed" as const,
+        title: "Run tests",
+        startedAt: null,
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe(0),
+        input: "vp test",
+        exitCode: 1,
       };
+      const firstRow = {
+        position: 0,
+        visibility: "local" as const,
+        sourceThreadId: boxThread,
+        sourceItemId: boxItem,
+        item: { ...command, outputOmitted: true },
+      };
+      const pages: Record<
+        string,
+        {
+          nextCursor: string | null;
+          hasMoreHistory: boolean;
+          items: ReadonlyArray<typeof firstRow>;
+        }
+      > = {
+        "cursor-1": { nextCursor: "cursor-2", hasMoreHistory: true, items: [] },
+        "cursor-2": { nextCursor: null, hasMoreHistory: false, items: [firstRow] },
+      };
+      const fullItem = encodeItem({ item: { ...command, output: "FAIL: expected 2, got 3" } });
       const asked: Array<string> = [];
       const frames = [
         encodeStreamItem({
@@ -254,8 +299,16 @@ it.effect("copies a thread nobody read, with all its history, before its machine
               const cursor = new URLSearchParams(request.url.split("?")[1]).get("cursor")!;
               asked.push(cursor);
               return HttpServerResponse.jsonUnsafe(
-                encodeHistoryPage({ snapshotSequence: 7, items: [], ...pages[cursor]! }),
+                encodeHistoryPage({ snapshotSequence: 7, ...pages[cursor]! }),
               );
+            }),
+          ),
+          HttpRouter.add(
+            "GET",
+            PEER_LINK_THREAD_ITEM_ROUTE,
+            Effect.sync(() => {
+              asked.push("item");
+              return HttpServerResponse.jsonUnsafe(fullItem);
             }),
           ),
         ),
@@ -265,7 +318,10 @@ it.effect("copies a thread nobody read, with all its history, before its machine
 
       // The turn ends there with nobody reading it here.
       yield* a.relay.capture(input);
-      expect(asked).toEqual(["cursor-1", "cursor-2"]);
+      expect(asked).toEqual(["cursor-1", "cursor-2", "item"]);
+      // A later turn's copy does not fetch a row it already holds in full.
+      yield* a.relay.capture(input);
+      expect(asked).toEqual(["cursor-1", "cursor-2", "item", "cursor-1", "cursor-2"]);
 
       // A reader later reconnects to a window of it: the copy keeps its earlier pages.
       const live = yield* a.relay.subscribe(input).pipe(Stream.take(2), Stream.runCollect);
@@ -293,7 +349,23 @@ it.effect("copies a thread nobody read, with all its history, before its machine
       expect(yield* whileAsleep(b, a.relay.historyPage({ ...input, cursor: "cursor-2" }))).toEqual(
         expect.objectContaining({ nextCursor: null, hasMoreHistory: false }),
       );
-      expect(asked).toEqual(["cursor-1", "cursor-2"]);
+      // Expanding the failed command shows its output from the copy.
+      const expanded = { ...input, itemId: boxItem };
+      expect(yield* whileAsleep(b, a.relay.item(expanded))).toMatchObject({
+        item: { type: "command_execution", output: "FAIL: expected 2, got 3" },
+      });
+      expect(asked).toEqual(["cursor-1", "cursor-2", "item", "cursor-1", "cursor-2"]);
+
+      // Once the dead worker's link expires, the copy still answers.
+      yield* TestClock.adjust(Duration.days(31));
+      const expired = yield* a.relay.subscribe(input).pipe(Stream.runCollect, Effect.flip);
+      expect(expired).toMatchObject({ reason: "expired" });
+      expect(yield* a.relay.historyPage({ ...input, cursor: "cursor-2" })).toMatchObject({
+        hasMoreHistory: false,
+      });
+      expect(yield* a.relay.item(expanded)).toMatchObject({
+        item: { output: "FAIL: expected 2, got 3" },
+      });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

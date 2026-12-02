@@ -20,6 +20,7 @@ import {
   type ServerProvider,
   ThreadId,
   TurnItemId,
+  type PeerLinkThreadInput,
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
@@ -763,6 +764,8 @@ const makeLaptop = (
 ) =>
   Effect.gen(function* () {
     const linking = kept ?? (yield* layerLinkingEnvironment(laptop).pipe(Layer.build));
+    /** Each thread there the laptop copied, as its work ended. */
+    const captured = yield* Queue.unbounded<PeerLinkThreadInput>();
     const layerDatabase = Layer.succeedContext(database);
     const layerOrchestrator = Layer.mergeAll(
       layerDatabase,
@@ -802,7 +805,11 @@ const makeLaptop = (
             ),
           ),
           Layer.provideMerge(PeerForwarding.layer),
-          Layer.provideMerge(PeerThreadRelay.layer),
+          Layer.provide(
+            Layer.mock(PeerThreadRelay.PeerThreadRelay)({
+              capture: (thread) => Queue.offer(captured, thread).pipe(Effect.asVoid),
+            }),
+          ),
           Layer.provide(
             Layer.mock(ProjectService.ProjectService)({
               // A cold enrichment cache: the project itself reports no identity yet.
@@ -850,6 +857,7 @@ const makeLaptop = (
     const here = yield* Layer.build(layerHere);
     const server = Context.get(here, McpServer.McpServer);
     return {
+      captured,
       links: Context.get(linking, PeerLinks.PeerLinks),
       settings: Context.get(linking, ServerSettings.ServerSettingsService),
       orchestrator: Context.get(here, Orchestrator.OrchestratorV2),
@@ -2271,6 +2279,11 @@ it.effect("stopping the parent stops its task there", () =>
       // The follower sees it ended here and stops it there.
       yield* Deferred.await(thread.interruptedOnce);
       expect(yield* Ref.get(thread.interrupted)).toBe(1);
+      // Nobody read it, yet its transcript is copied here once the stop lands there.
+      expect(yield* Queue.take(a.captured)).toEqual({
+        environmentId: box.environmentId,
+        threadId: delegated.remoteChild.threadId,
+      });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

@@ -869,6 +869,11 @@ const make = Effect.gen(function* () {
             }),
           ),
         );
+        // Stopped from here (cancelled, or its parent stopped): copied once the stop lands there.
+        yield* threadRelay.capture({
+          environmentId: remote.environmentId,
+          threadId: remote.threadId,
+        });
         yield* complete(
           parentThreadId,
           taskId,

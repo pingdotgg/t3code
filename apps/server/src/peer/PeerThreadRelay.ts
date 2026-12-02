@@ -2,6 +2,8 @@ import {
   OrchestrationV2GetTurnItemResult,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadStreamItem,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2TurnItem,
   PEER_LINK_THREAD_HISTORY_ROUTE,
   PEER_LINK_THREAD_ITEM_ROUTE,
   PEER_LINK_THREAD_STREAM_ROUTE,
@@ -11,6 +13,7 @@ import {
   type PeerLinkThreadItemInput,
   PeerLinkThreadReadError,
 } from "@t3tools/contracts";
+import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -83,6 +86,33 @@ const MAX_CAPTURED_PAGES = 1_000;
 /** How long a capture waits for the snapshot that opens the thread's stream. */
 const CAPTURE_SNAPSHOT_TIMEOUT = Duration.seconds(30);
 const decodeItem = Schema.decodeUnknownEffect(Schema.toCodecJson(OrchestrationV2GetTurnItemResult));
+const ItemJson = Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2GetTurnItemResult));
+const encodeItemJson = Schema.encodeEffect(ItemJson);
+const decodeItemJson = Schema.decodeUnknownEffect(ItemJson);
+/** A capture fetches at most this many rows in full, so a huge thread cannot hold it. */
+const MAX_CAPTURED_ITEMS = 500;
+
+/**
+ * Rows whose full body a reader fetches on demand because the wire form leaves it out; mirrors
+ * the client's `turnItemNeedsDetailFetch`, so the copy can answer those reads.
+ */
+const hasOmittedDetail = (item: OrchestrationV2TurnItem): boolean => {
+  switch (item.type) {
+    case "command_execution":
+      return item.outputOmitted === true;
+    case "dynamic_tool":
+      return true;
+    case "notification":
+      return item.detailTruncated === true || item.source.kind === "command";
+    default:
+      return false;
+  }
+};
+
+/** Reads that the copy kept here answers when the linked machine cannot. */
+const answersFromCopy = (error: PeerLinkThreadReadError) =>
+  // A deleted worker's link is removed or expires; its threads are still this environment's.
+  error.reason === "unreachable" || error.reason === "expired" || error.reason === "unknown_link";
 const decodeRefusal = Schema.decodeUnknownOption(Schema.Struct({ error: Schema.String }));
 
 const unreachable = (label: string, cause?: unknown) =>
@@ -378,7 +408,7 @@ const make = Effect.gen(function* () {
         }),
         // A machine that does not answer shows the copy kept here, then is asked again.
         Stream.catch((error) =>
-          error.reason === "unreachable" && !relayed
+          answersFromCopy(error) && !relayed
             ? kept(input).pipe(Stream.concat(Stream.fail(error)))
             : Stream.fail(error),
         ),
@@ -391,6 +421,44 @@ const make = Effect.gen(function* () {
       decodeHistoryPage,
     );
 
+  const fetchItem = (input: PeerLinkThreadItemInput) =>
+    readJson(open(input, PEER_LINK_THREAD_ITEM_ROUTE, { item: input.itemId }), decodeItem);
+
+  const keptItem = (input: PeerLinkThreadItemInput) =>
+    sql<{ readonly item_json: string }>`
+      SELECT item_json FROM peer_linked_thread_items
+      WHERE environment_id = ${input.environmentId} AND thread_id = ${input.threadId}
+        AND item_id = ${input.itemId}
+    `.pipe(
+      Effect.flatMap((rows) =>
+        rows[0] === undefined
+          ? Effect.succeedNone
+          : decodeItemJson(rows[0].item_json).pipe(Effect.asSome),
+      ),
+      Effect.orElseSucceed(() => Option.none<OrchestrationV2GetTurnItemResult>()),
+    );
+
+  /** Keeps in full the rows a reader would fetch on demand, once each: a row ended stays as it is. */
+  const captureItems = Effect.fn("PeerThreadRelay.captureItems")(function* (
+    environmentId: PeerLinkThreadInput["environmentId"],
+    rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  ) {
+    const wanted = rows.filter((row) => hasOmittedDetail(row.item));
+    let fetched = 0;
+    for (const row of wanted) {
+      if (fetched >= MAX_CAPTURED_ITEMS) return;
+      const target = { environmentId, threadId: row.sourceThreadId, itemId: row.sourceItemId };
+      if (Option.isSome(yield* keptItem(target))) continue;
+      fetched += 1;
+      const json = yield* encodeItemJson(yield* fetchItem(target));
+      yield* sql`
+        INSERT OR REPLACE INTO peer_linked_thread_items
+          (environment_id, thread_id, item_id, item_json)
+        VALUES (${environmentId}, ${target.threadId}, ${target.itemId}, ${json})
+      `;
+    }
+  });
+
   const capture: PeerThreadRelay["Service"]["capture"] = Effect.fn("PeerThreadRelay.capture")(
     function* (input) {
       const first = yield* relay(input).pipe(
@@ -402,10 +470,12 @@ const make = Effect.gen(function* () {
       if (Option.isNone(first) || first.value.kind !== "snapshot") return;
       const snapshot = first.value;
       const pages: Array<{ cursor: string; json: string }> = [];
+      const rows = [...boundedSnapshotProjection(snapshot).visibleTurnItems];
       let cursor = snapshot.hasMoreHistory === true ? (snapshot.historyCursor ?? null) : null;
       while (cursor !== null && pages.length < MAX_CAPTURED_PAGES) {
         const page = yield* fetchPage({ ...input, cursor });
         pages.push({ cursor, json: yield* encodeHistoryPageJson(page) });
+        rows.push(...page.items);
         cursor = page.hasMoreHistory && page.nextCursor !== cursor ? page.nextCursor : null;
       }
       yield* replaceCopy(
@@ -413,6 +483,8 @@ const make = Effect.gen(function* () {
         { sequence: snapshot.snapshotSequence, json: yield* encodeStreamItem(snapshot) },
         pages,
       );
+      // After the thread itself, so a row that fails to load leaves the transcript kept.
+      yield* captureItems(input.environmentId, rows);
     },
     Effect.catchCause((cause) => Effect.logWarning("Could not copy a linked thread", cause)),
   );
@@ -423,19 +495,25 @@ const make = Effect.gen(function* () {
     historyPage: Effect.fn("PeerThreadRelay.historyPage")((input) =>
       fetchPage(input).pipe(
         // A machine that does not answer pages through the copy kept here.
-        Effect.catchIf(
-          (error) => error.reason === "unreachable",
-          (error) =>
-            keptPage(input).pipe(
-              Effect.flatMap(
-                Option.match({ onNone: () => Effect.fail(error), onSome: Effect.succeed }),
-              ),
+        Effect.catchIf(answersFromCopy, (error) =>
+          keptPage(input).pipe(
+            Effect.flatMap(
+              Option.match({ onNone: () => Effect.fail(error), onSome: Effect.succeed }),
             ),
+          ),
         ),
       ),
     ),
     item: Effect.fn("PeerThreadRelay.item")((input) =>
-      readJson(open(input, PEER_LINK_THREAD_ITEM_ROUTE, { item: input.itemId }), decodeItem),
+      fetchItem(input).pipe(
+        Effect.catchIf(answersFromCopy, (error) =>
+          keptItem(input).pipe(
+            Effect.flatMap(
+              Option.match({ onNone: () => Effect.fail(error), onSome: Effect.succeed }),
+            ),
+          ),
+        ),
+      ),
     ),
   });
 });

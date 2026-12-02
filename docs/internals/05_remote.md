@@ -48,7 +48,9 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   each workflow or delegated turn ends rather than by a reader, and serves it when the linked
   machine does not answer, so a stopped or deleted worker's thread still opens without waking it.
   A live reader only appends events to that copy; a windowed snapshot must never replace it, or
-  the earlier pages are lost.
+  the earlier pages are lost. The copy also holds in full the rows a reader expands (command
+  output, tool results), and it outlives the link: a deleted worker's link is removed or expires,
+  and its threads must still open.
 
 ## Hosted web is a client
 
