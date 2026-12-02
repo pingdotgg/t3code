@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure, TurnItemId } from "@t3tools/contracts";
+import { OrchestratorMcpFailure, type RunId, TurnItemId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -53,12 +53,16 @@ export const shownTutorText = (
     readonly role: string;
     readonly text: string;
     readonly createdAt: DateTime.Utc;
+    readonly creationSource?: string;
+    readonly runId?: RunId | null;
   }>,
 ) => {
   const ordered = messages.toSorted(
     (a, b) => DateTime.toEpochMillis(a.createdAt) - DateTime.toEpochMillis(b.createdAt),
   );
-  const lastUser = ordered.findLastIndex((message) => message.role === "user");
+  const lastUser = ordered.findLastIndex(
+    (message) => message.role === "user" && message.creationSource !== "server",
+  );
   const texts: string[] = [];
   let verdictPending =
     lastUser !== -1 && withoutCardAnswerTag(ordered[lastUser]!.text) !== ordered[lastUser]!.text;
@@ -104,6 +108,10 @@ export const shownTutorText = (
     answeredCardId,
     answeredCardText,
     previousText,
+    // A server message (nudge, /compact) starts its own run after the learner's.
+    runIdsSinceAnswer: [
+      ...new Set(ordered.slice(Math.max(lastUser, 0)).flatMap((message) => message.runId ?? [])),
+    ],
   };
 };
 
@@ -115,7 +123,7 @@ const readShownTutor = readThread(undefined, ["messages"]).pipe(
       const open = openLessonCardItemId(projection.messages);
       const reply = projection.messages.find((message) => message.id === `${open}:reply`);
       const lastUser = projection.messages
-        .filter((message) => message.role === "user")
+        .filter((message) => message.role === "user" && message.creationSource !== "server")
         .toSorted(
           (a, b) => DateTime.toEpochMillis(a.createdAt) - DateTime.toEpochMillis(b.createdAt),
         )
@@ -164,7 +172,7 @@ const refuseCardProblem = Effect.fn("quiz.refuseCardProblem")(function* (input: 
           const records = yield* threads.getProjectThreadRecords(
             { projectId: caller.projectId, threadId: caller.id },
             ["turnItems"],
-            { runIds: [caller.activeRunId] },
+            { turnItemRunIds: [...new Set([...shown.runIdsSinceAnswer, caller.activeRunId])] },
           );
           checksExplainBack = !records.turnItems.some(
             (turnItem) =>
@@ -276,7 +284,8 @@ const stripHtmlText = (html: string) =>
 const statesNumber = (text: string, value: string) => {
   if (!/^-?(?:\d+(?:\.\d*)?|\.\d+)$/u.test(value)) return false;
   return new RegExp(
-    `(?<![\\p{L}\\p{N}_])${value.replace(/[.-]/gu, "\\$&")}(?![\\p{L}\\p{N}_])`,
+    // `-` needs no escape outside a class, and `\-` is an invalid escape under /u.
+    `(?<![\\p{L}\\p{N}_])${value.replace(/\./gu, "\\.")}(?![\\p{L}\\p{N}_])`,
     "u",
   ).test(text.replace(/[−–]/gu, "-"));
 };
@@ -296,7 +305,7 @@ const checkEarlierPictures = Effect.fn("quiz.checkEarlierPictures")(function* (
     .getProjectThreadRecords(
       { projectId: context.caller.projectId, threadId: context.caller.id },
       ["turnItems"],
-      { runIds: [runId] },
+      { turnItemRunIds: [runId] },
     )
     .pipe(Effect.orElseSucceed(() => undefined));
   if (records === undefined) return false;

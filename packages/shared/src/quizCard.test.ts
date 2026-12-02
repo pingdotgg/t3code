@@ -5,6 +5,7 @@ import {
   lessonCardAnswers,
   openLessonCardItemId,
   statesAnswer,
+  hasUnrenderedPictureMath,
   withoutShownParagraphs,
   cardReplyProblem,
   explainBackClaimsProblem,
@@ -42,6 +43,48 @@ const card: QuizCard = {
 };
 
 describe("quiz cards", () => {
+  it("detects unrendered math only in static picture text", () => {
+    const cases: ReadonlyArray<readonly [string, boolean]> = [
+      ["<figcaption>$F_N$</figcaption>", true],
+      [String.raw`<text>\(x^2\)</text>`, true],
+      [String.raw`<p>\[x_{12}\]</p>`, true],
+      ["<p>$x^{2}$</p>", true],
+      [String.raw`<p>$\alpha$</p>`, true],
+      [String.raw`<p>\frac{1}{2}</p>`, true],
+      [String.raw`<text>\theta</text>`, true],
+      [String.raw`<text>\sqrt{2}</text>`, true],
+      ["<text>F_N</text>", true],
+      ["<text>Q_S</text>", true],
+      ["<text>Q_G = Q_S = Q_E</text>", true],
+      ["<p>z_i, x_{12}, x_ab</p>", true],
+      ["<p>locked_kept agent_view_sha256 QSPI_SS U202.56</p>", false],
+      ["<p>x_abc ax_i x_i2a x_i_more</p>", false],
+      ["<p>$5 and $10</p>", false],
+      ["<p>$x$</p>", false],
+      [String.raw`<p data-label="$F_N$ \theta Q_S">Normal force</p>`, false],
+      [String.raw`<style>.Q_S { content: '\theta $F_N$'; }</style><p>Force</p>`, false],
+      [String.raw`<script>const label = '\theta $F_N$ Q_S';</script>`, false],
+      ['<script src="math.js"></script><p>$F_N$ Q_S</p>', false],
+      ['<SCRIPT type="module"></SCRIPT><text>Q_S</text>', false],
+      ["<!-- $F_N$ Q_S --><p>Force</p>", false],
+      [
+        String.raw`<pre>x_1 = a_b; printf("%d\n", n); /\d+/</pre><code>\usepackage{x}</code>`,
+        false,
+      ],
+      [String.raw`<p>C:\Users\me\temp and \\server\share</p>`, false],
+      ["<title>F_N</title><p>Force</p>", false],
+      ["<p>See https://example.com/a_b/x_1.png?v_2</p>", false],
+      [String.raw`<text>\hbar \psi</text>`, true],
+      [
+        '<p>F<sub>N</sub> x<sup>2</sup> θ</p><text>Q<tspan baseline-shift="sub">S</tspan></text>',
+        false,
+      ],
+    ];
+    for (const [html, expected] of cases) {
+      expect(hasUnrenderedPictureMath(html), html).toBe(expected);
+    }
+  });
+
   it("drops reply paragraphs already shown above the card, never the whole reply", () => {
     const example = "Worked example: x(t) = t⁴ gives v(t) = 4t³, so a(2 s) = 48 m/s².";
     const reply = `${example}\n\nNow run it backwards.`;

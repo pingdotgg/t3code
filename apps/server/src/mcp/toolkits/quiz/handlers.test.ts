@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   ProviderInstanceId,
+  RunId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2ThreadProjection,
@@ -41,6 +42,27 @@ describe("quiz card reply visibility", () => {
       at(6, "assistant", "r".repeat(265), "toolu_1:reply"),
     ];
     expect(shownTutorText(messages).count).toBe(321);
+  });
+
+  it("keeps teaching and the learner's answer across server-created user messages", () => {
+    const teaching = "t".repeat(321);
+    const messages = [
+      at(26, "user", "The water beads on wax.\n\n(card card-1)"),
+      at(30, "assistant", "Right: wax repels water."),
+      at(36, "assistant", teaching),
+      {
+        ...at(40, "user", "Continue the lesson.\n\n(card server-message)"),
+        createdBy: "agent",
+        creationSource: "server",
+      },
+    ];
+    expect(shownTutorText(messages)).toMatchObject({
+      count: teaching.length,
+      answeredCard: true,
+      answeredCardId: "card-1",
+      answeredCardText: "The water beads on wax.",
+      visibleSinceAnswer: true,
+    });
   });
 
   it("does not count promoted thinking summaries or course outlines", () => {
@@ -558,11 +580,17 @@ it.effect(
   () => {
     const shell = McpToolAccessTestkit.liveThreadShell(ThreadId.make("quiz-handler-test"));
     const projection = McpToolAccessTestkit.idleThreadProjection(shell);
-    const explained = at(
-      26,
-      "user",
-      "A dead fail caps the reward at about 0.499.\n\n(card card-e)",
-    );
+    const learnerRunId = RunId.make("run:learner");
+    const explained = {
+      ...at(26, "user", "A dead fail caps the reward at about 0.499.\n\n(card card-e)"),
+      runId: learnerRunId,
+    };
+    // The lesson card nudge: a server message that starts its own run.
+    const nudge = {
+      ...at(40, "user", "The learner has nothing to answer."),
+      creationSource: "server",
+      runId: RunId.make("run:nudge"),
+    };
     const explainBack = {
       type: "dynamic_tool",
       toolName: "question_card",
@@ -575,6 +603,7 @@ it.effect(
       output: { content: [{ type: "text", text: '{"saved":"CW2"}' }] },
     };
     let saved = false;
+    let activeRunId = learnerRunId;
     return Effect.gen(function* () {
       const toolkit = yield* QuizToolkit;
       const ask = (extra: object) =>
@@ -611,6 +640,11 @@ it.effect(
       saved = true;
       const afterSave = yield* ask({});
       expect((yield* Fiber.join(afterSave)).at(-1)?.result).toMatchObject({ questionCard: {} });
+      // The save sits in the learner's run, not the nudge's (APP-145 review).
+      activeRunId = nudge.runId;
+      const afterNudge = yield* ask({});
+      yield* TestClock.adjust("1 second");
+      expect((yield* Fiber.join(afterNudge)).at(-1)?.result).toMatchObject({ questionCard: {} });
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -628,12 +662,12 @@ it.effect(
             issuedAt: 0,
           }),
           Layer.mock(ThreadManagement.ThreadManagementService)({
-            getThreadShell: () => Effect.succeed(shell),
-            getProjectThreadRecords: () =>
+            getThreadShell: () => Effect.succeed({ ...shell, activeRunId }),
+            getProjectThreadRecords: (_input, _fields, filter) =>
               Effect.succeed({
                 ...projection,
-                messages: [explained],
-                turnItems: saved ? [save] : [],
+                messages: activeRunId === learnerRunId ? [explained] : [explained, nudge],
+                turnItems: saved && filter?.turnItemRunIds?.includes(learnerRunId) ? [save] : [],
               } as unknown as OrchestrationV2ThreadProjection),
             getTurnItem: ({ itemId }) =>
               Effect.succeed({ item: (itemId === "card-e" ? explainBack : null) as never }),
@@ -733,10 +767,16 @@ it.effect("refuses picture spoilers and flags a clean teaching picture", () => {
       }),
       Layer.mock(ThreadManagement.ThreadManagementService)({
         getThreadShell: () => Effect.succeed(shell),
-        getProjectThreadRecords: () =>
+        // Like the store: only turnItemRunIds narrows turn items.
+        getProjectThreadRecords: (_input, _fields, filter) =>
           Effect.succeed({
             ...projection,
-            turnItems,
+            turnItems:
+              filter?.turnItemRunIds === undefined
+                ? turnItems
+                : turnItems.filter((item) =>
+                    filter.turnItemRunIds!.includes((item as { runId: RunId }).runId),
+                  ),
           } as unknown as OrchestrationV2ThreadProjection),
       }),
     );
@@ -762,6 +802,11 @@ it.effect("refuses picture spoilers and flags a clean teaching picture", () => {
       .handle("question_card", { ...card, number: { ...card.number, answer: 30 } })
       .pipe(Stream.unwrap, Stream.runCollect);
     expect(clean.at(-1)?.result).toMatchObject({ questionCard: { picturesChecked: true } });
+    // A negative answer once built an invalid /u regex and failed the call (APP-167, r15 phys).
+    const negative = yield* toolkit
+      .handle("question_card", { ...card, number: { ...card.number, answer: -4.9 } })
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(negative.at(-1)?.result).toMatchObject({ questionCard: { picturesChecked: true } });
     const axisLabels = yield* toolkit
       .handle("question_card", {
         ...card,
@@ -780,6 +825,12 @@ it.effect("refuses picture spoilers and flags a clean teaching picture", () => {
       .pipe(Stream.unwrap, Stream.runCollect);
     expect(shortAnswer.at(-1)?.result).toHaveProperty("questionCard");
     expect(shortAnswer.at(-1)?.result).not.toHaveProperty("questionCard.picturesChecked");
+    // Only this run's pictures are checked; an earlier run's picture is not re-read.
+    turnItems = [{ ...picture, runId: RunId.make("run:earlier") }];
+    const earlierRun = yield* toolkit
+      .handle("question_card", card)
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(earlierRun.at(-1)?.result).toMatchObject({ questionCard: {} });
     turnItems = [answeredPicture];
     const owedResult = yield* toolkit
       .handle("question_card", card)

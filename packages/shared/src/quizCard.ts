@@ -138,6 +138,26 @@ function leadPicksOption(
 
 const collapse = (value: string) => value.trim().replace(/\s+/gu, " ");
 
+// Code samples and page titles are not picture labels. Unclosed constructs run to the end so
+// every pattern stays linear.
+const TEX_COMMAND =
+  /\\(?:frac|dfrac|sqrt|cdot|times|div|pm|approx|neq?|leq?|geq?|infty|sum|int|partial|nabla|vec|hat|bar|text|mathrm|mathbf|left|right|alpha|beta|gamma|delta|Delta|epsilon|theta|lambda|mu|pi|rho|sigma|tau|phi|psi|omega|Omega|hbar|ell|sin|cos|tan|to|rightarrow|mathbb)(?![a-z])/iu;
+
+export function hasUnrenderedPictureMath(html: string): boolean {
+  if (/<script\b/iu.test(html)) return false;
+  const text = html
+    .replace(/<!--[^]*?(?:-->|$)/gu, " ")
+    .replace(/<(script|style|pre|code|title)\b[^]*?(?:<\/\1\s*>|$)/giu, " ")
+    .replace(/<(?:"[^"]*"|'[^']*'|[^'">])*(?:>|$)/gu, " ")
+    .replace(/(?<!\S)[a-z][a-z0-9+.-]{0,31}:\/\/\S*/giu, " ");
+  if (TEX_COMMAND.test(text)) return true;
+  if (/(?<![\p{L}\p{N}_])[a-z]_(?:[a-z0-9]{1,2}|\{[^{}]+\})(?![\p{L}\p{N}_])/iu.test(text))
+    return true;
+  return [...text.matchAll(/\$([^$]+)\$|\\\(([^]*?)(?:\\\)|$)|\\\[([^]*?)(?:\\\]|$)/gu)].some(
+    (match) => match.slice(1).some((content) => content !== undefined && /[\\_^{]/u.test(content)),
+  );
+}
+
 /** Whether `text` (HTML markup, scripts and styles ignored) states `answer` as a whole word or number. */
 export function statesAnswer(text: string, answer: string): boolean {
   const wanted = collapse(answer).replace(/[−–]/gu, "-");
