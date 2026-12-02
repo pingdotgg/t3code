@@ -373,7 +373,7 @@ const REVIEW_OUTCOME_PRESENTATION = {
   PullRequestReviewOutcome,
   {
     label: string | Msg;
-    verb: string;
+    verb: string | Msg;
     staleLabel: string | Msg;
     Icon: typeof CircleCheckIcon;
     toneClassName: string;
