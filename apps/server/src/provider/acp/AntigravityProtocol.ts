@@ -779,13 +779,16 @@ export function normalizeAntigravityToolCall(
   if (kind === "edit") {
     const content = Array.isArray(data.content) ? data.content : [];
     // Full-access edits report only a path; without a hunk the checkpoint diff is the review.
+    // A failed edit changed nothing, and the marker would hide its error text.
     data.content = content.some((entry) => Predicate.isObject(entry) && entry.type === "diff")
       ? withAntigravityEditPatches(
           content,
           data,
           toolCall.status === "pending" ? readPreEditFile : undefined,
         )
-      : [...content, { type: "diff", patch: { format: "omitted" } }];
+      : toolCall.status === "failed"
+        ? content
+        : [...content, { type: "diff", patch: { format: "omitted" } }];
   }
   if (kind === "execute") {
     data.item = {
