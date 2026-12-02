@@ -460,7 +460,7 @@ describe("MessagesTimeline work rows", () => {
 
   it("settles an expanded group whose box grows by less than the allowance", async () => {
     // An ancestor that caps the group between its limit with and without the allowance makes
-    // the box grow by less than the allowance, so its overflow can not settle either way.
+    // the box grow by less than the allowance, so its overflow cannot settle either way.
     const clientHeight = Object.getOwnPropertyDescriptor(Element.prototype, "clientHeight")!;
     Object.defineProperty(Element.prototype, "clientHeight", {
       configurable: true,
