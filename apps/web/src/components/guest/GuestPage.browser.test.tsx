@@ -1,6 +1,7 @@
 import {
   EventId,
   GUEST_COMMAND_OUTPUT_ROUTE,
+  GUEST_HISTORY_ROUTE,
   GUEST_RENDER_ROUTE,
   GuestMessageId,
   GuestShareId,
@@ -20,7 +21,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { GuestPage } from "./GuestPage";
 
@@ -119,28 +120,29 @@ const view: GuestShareView = {
 const opening = (
   runs: ReadonlyArray<OrchestrationV2Run>,
   turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
-): ReadonlyArray<GuestStreamEvent> => [
-  { type: "view", view },
-  {
-    type: "thread",
-    item: {
-      kind: "snapshot",
-      snapshotSequence: 1,
-      projection: {
-        ...fixture,
-        runs,
-        turnItems,
-        visibleTurnItems: turnItems.map((item, position) => ({
-          position,
-          visibility: "local",
-          sourceThreadId: threadId,
-          sourceItemId: item.id,
-          item,
-        })),
+) =>
+  [
+    { type: "view", view },
+    {
+      type: "thread",
+      item: {
+        kind: "snapshot",
+        snapshotSequence: 1,
+        projection: {
+          ...fixture,
+          runs,
+          turnItems,
+          visibleTurnItems: turnItems.map((item, position) => ({
+            position,
+            visibility: "local",
+            sourceThreadId: threadId,
+            sourceItemId: item.id,
+            item,
+          })),
+        },
       },
     },
-  },
-];
+  ] as const satisfies ReadonlyArray<GuestStreamEvent>;
 
 /** One of the owner's thread events, numbered after the snapshot. */
 const threadEvent = (
@@ -216,6 +218,54 @@ function visit(path: string): Disposable {
 }
 
 describe("GuestPage", () => {
+  it("keeps the current history load pending when an earlier request fails", async () => {
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    const firstPage = Promise.withResolvers<Response>();
+    const currentPage = Promise.withResolvers<Response>();
+    const historyUrl = `${GUEST_HISTORY_ROUTE}?share=${SHARE_ID}&cursor=`;
+    using _fetch = vi.spyOn(window, "fetch").mockImplementation((url) => {
+      if (url === `${historyUrl}first`) return firstPage.promise;
+      if (url === `${historyUrl}current`) return currentPage.promise;
+      return Promise.resolve(new Response(null, { status: 204 }));
+    });
+
+    const [share, snapshot] = opening([run("run-1", 1, "completed")], items);
+    const historySnapshot = (
+      historyCursor: string,
+      snapshotSequence: number,
+    ): GuestStreamEvent => ({
+      ...snapshot,
+      item: { ...snapshot.item, historyCursor, snapshotSequence, hasMoreHistory: true },
+    });
+    const sources: Array<EventTarget> = [];
+    using _stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(fakeEventSource([share, historySnapshot("first", 1)], sources) as never);
+    await using screen = await render(<GuestPage />);
+
+    const loadEarlier = () =>
+      screen.getByRole("button", { name: "Load earlier turns" }).element() as HTMLButtonElement;
+    try {
+      await act(() => loadEarlier().click());
+      expect(loadEarlier()).toBeDisabled();
+      await act(() => {
+        const data = encodeEvent(historySnapshot("current", 2));
+        sources[0]!.dispatchEvent(new MessageEvent("message", { data }));
+      });
+      await act(() => loadEarlier().click());
+      expect(loadEarlier()).toBeDisabled();
+
+      await act(() => firstPage.resolve(Response.error()));
+      expect(loadEarlier()).toBeDisabled();
+    } finally {
+      await act(() => {
+        firstPage.resolve(Response.error());
+        currentPage.resolve(Response.error());
+      });
+    }
+    expect(loadEarlier()).toBeEnabled();
+  });
+
   it("shows the shared thread in the real timeline without opening an environment connection", async () => {
     using _page = visit(`/guest?share=${SHARE_ID}`);
     using _session = vi
