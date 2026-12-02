@@ -43,12 +43,12 @@ async function readSvgXml(uri: string, signal: AbortSignal): Promise<string> {
   if (uri.startsWith("data:image/svg+xml")) {
     const comma = uri.indexOf(",");
     if (comma < 0) throw new Error("SVG data URI has no content");
-    const content = decodeURIComponent(uri.slice(comma + 1));
-    return uri.slice(0, comma).includes(";base64")
-      ? new TextDecoder().decode(
-          Uint8Array.from(atob(content), (character) => character.charCodeAt(0)),
-        )
-      : content;
+    const content = uri.slice(comma + 1);
+    if (!/;base64[\t\n\f\r ]*$/i.test(uri.slice(0, comma))) return decodeURIComponent(content);
+    const base64 = decodeURIComponent(content.split("#", 1)[0]!);
+    return new TextDecoder().decode(
+      Uint8Array.from(atob(base64), (character) => character.charCodeAt(0)),
+    );
   }
   // expo/fetch, not the runtime HttpClient: it is the one that reads file:// URIs.
   const response = await fetch(uri, { signal });
@@ -151,9 +151,9 @@ export function ThreadMarkdownImageView(props: {
         <MediaActionsMenu media={mediaActions}>
           <Pressable
             accessibilityRole="imagebutton"
-            accessibilityLabel={props.alt ?? gt("Markdown image")}
+            accessibilityLabel={props.alt ?? gt`Markdown image`}
             accessibilityHint={
-              mediaActions.actions.length > 0 ? gt("Touch and hold for media actions") : undefined
+              mediaActions.actions.length > 0 ? gt`Touch and hold for media actions` : undefined
             }
             className="items-center justify-center rounded-[10px] bg-md-code-bg"
             style={frameStyle}
@@ -161,8 +161,8 @@ export function ThreadMarkdownImageView(props: {
             {failed ? (
               <Text className="px-3 text-center text-xs text-foreground-muted">
                 {props.unavailableDetail
-                  ? gt("Image unavailable. {detail}", { detail: props.unavailableDetail })
-                  : gt("Image unavailable")}
+                  ? gt`Image unavailable. ${{ detail: props.unavailableDetail }}`
+                  : gt`Image unavailable`}
               </Text>
             ) : (
               <AppActivityIndicator />
@@ -175,16 +175,16 @@ export function ThreadMarkdownImageView(props: {
             <ZoomableImagePressable
               key={props.sourceKey}
               accessibilityRole="imagebutton"
-              accessibilityLabel={props.alt ?? gt("Markdown image")}
+              accessibilityLabel={props.alt ?? gt`Markdown image`}
               accessibilityHint={
-                mediaActions.actions.length > 0 ? gt("Touch and hold for media actions") : undefined
+                mediaActions.actions.length > 0 ? gt`Touch and hold for media actions` : undefined
               }
               onPress={() =>
                 props.onPressPreview(
                   withGallery({
                     kind: "image",
                     uri: props.uri!,
-                    name: props.actionsSource?.name ?? props.alt ?? gt("Image"),
+                    name: props.actionsSource?.name ?? props.alt ?? gt`Image`,
                     sourceIdentifier,
                     actionsSource: props.actionsSource,
                   }),
@@ -322,7 +322,7 @@ export function ThreadMarkdownImage(props: {
       unavailable={assetUrl._tag === "Failure"}
       unavailableDetail={
         assetUrl._tag === "Failure" && assetUrl.reason === "missing-file-access"
-          ? gt("This connection cannot read host files. Pair again with a new link to view it.")
+          ? gt`This connection cannot read host files. Pair again with a new link to view it.`
           : undefined
       }
       knownSize={assetUrl._tag === "Success" ? assetUrl.imageDimensions : undefined}
