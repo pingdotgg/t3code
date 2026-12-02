@@ -91,7 +91,7 @@ export const tr: Messages = {
     heading: "T3 Code'u indirin",
     channelLabel: "Sürüm kanalı",
     stable: "Kararlı",
-    nightly: "Gecelik",
+    nightly: "Nightly",
     intelNote: "Intel Mac mi kullanıyorsunuz? {link}.",
     intelLink: "x64 derlemesini indirin",
     armNote: "ARM mı kullanıyorsunuz? arm64 {deb} veya {appimage} dosyasını indirin.",

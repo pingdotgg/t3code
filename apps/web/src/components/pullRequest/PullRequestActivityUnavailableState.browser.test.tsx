@@ -16,7 +16,7 @@ it("uses the Turkish activity label for the current host's request type", async 
   await using screen = await render(activity("pr"));
   await expect.element(screen.getByText("Pull request etkinliği yüklenemedi")).toBeVisible();
   await screen.rerender(activity("mr"));
-  await expect.element(screen.getByText("Birleştirme isteği etkinliği yüklenemedi")).toBeVisible();
+  await expect.element(screen.getByText("Merge request etkinliği yüklenemedi")).toBeVisible();
   await screen.rerender(activity("cr"));
   await expect.element(screen.getByText("Değişiklik isteği etkinliği yüklenemedi")).toBeVisible();
 });
