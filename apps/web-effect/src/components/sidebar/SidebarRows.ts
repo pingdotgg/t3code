@@ -602,6 +602,7 @@ function drawThreadCard(h: H, ctx: RowContext, thread: SidebarThread, jumpIndex:
 
   return h.li
     .key(threadKey(thread.ref))
+    .attr("data-thread-item", threadKey(thread.ref))
     .class("list-none py-0.5")
     .children(
       rowSurface(h, ctx, state, pinned ? "pinned" : "active")
