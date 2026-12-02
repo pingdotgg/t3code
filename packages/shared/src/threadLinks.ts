@@ -383,10 +383,10 @@ function parseMarkdown(markdown: string) {
 }
 
 // An HTML tag's quoted attribute may hold a backtick, which must not open a code span. As in
-// CommonMark, escapes and code spans are read left to right first, so only real tags are masked.
+// CommonMark, escapes and code are read left to right first, so only real tags are masked.
 const BACKTICK_TAG_SCAN = new RegExp(
-  String.raw`${ESCAPED_CHARACTER}|(?<ticks>\`+)|<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>\`]+|'[^']*'|"[^"]*"))?)*\s*\/?>`,
-  "g",
+  String.raw`${ESCAPED_CHARACTER}|${fencedCode("`", "bt")}|${fencedCode("~", "tl")}|(?<ticks>\`+)|<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>\`]+|'[^']*'|"[^"]*"))?)*\s*\/?>`,
+  "gm",
 );
 
 // Masks whole tags, attribute links included, keeping offsets and line breaks.

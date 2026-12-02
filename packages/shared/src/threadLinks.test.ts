@@ -379,6 +379,13 @@ describe("thread links", () => {
     expect(replaceThreadLinks(markdown, () => "chip")).toBe(markdown);
   });
 
+  it("leaves tag-like text inside a fence unmasked", () => {
+    const markdown = '~~~\n<span title="`\n~~~\n[Live](t3-thread://v2/env/live) `">';
+    expect(replaceThreadLinks(markdown, (link) => `{${link.threadId}}`)).toBe(
+      '~~~\n<span title="`\n~~~\n{live} `">',
+    );
+  });
+
   it("leaves tag-like text inside a code span unmasked", () => {
     const markdown = '`<span title="`"> [Live](t3-thread://v2/env/live) `x`';
     expect(replaceThreadLinks(markdown, (link) => `{${link.threadId}}`)).toBe(
