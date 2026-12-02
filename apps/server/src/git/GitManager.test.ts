@@ -8495,7 +8495,10 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  const closedForkPullRequest = (input: { publishRef: boolean; reportedHead?: "head" | "other" }) =>
+  const closedForkPullRequest = (input: {
+    publishRef: boolean;
+    reportedHead?: "head" | "other" | undefined;
+  }) =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
       yield* initRepo(repoDir);
@@ -8565,9 +8568,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       ] as const) {
         const { repoDir, result } = yield* closedForkPullRequest(input);
         expect(Result.isFailure(result)).toBe(true);
-        expect(
-          (yield* runGit(repoDir, ["branch", "--list", "*closed-fork*"])).stdout.trim(),
-        ).toBe("");
+        expect((yield* runGit(repoDir, ["branch", "--list", "*closed-fork*"])).stdout.trim()).toBe(
+          "",
+        );
       }
     }),
   );
