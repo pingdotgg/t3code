@@ -117,11 +117,15 @@ async function runLearner(page: Page): Promise<void> {
     await page.getByRole("button", { name: "Start lesson" }).click();
     await stopButton(page).waitFor();
     // "Slow" is a model only the Replay agent offers; any other chip could be a paid model.
-    const chip = (
-      await page.locator('[data-chat-provider-model-picker="true"]').innerText()
-    ).trim();
-    if (chip !== "Slow")
-      throw new Error(`The lesson is not on Replay's Slow model (chip: ${chip}).`);
+    // Until Replay's model list loads, the chip shows the raw id marked Unavailable.
+    const chip = page.locator('[data-chat-provider-model-picker="true"]');
+    await chip
+      .getByText("Slow", { exact: true })
+      .waitFor()
+      .catch(async () => {
+        const text = (await chip.innerText()).trim();
+        throw new Error(`The lesson is not on Replay's Slow model (chip: ${text}).`);
+      });
     await waitForReplyBelow(page, "How a hash map works");
   });
 
