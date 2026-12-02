@@ -711,9 +711,21 @@ describe("MessagesTimeline work rows", () => {
       <div style={{ width: 350 }}>
         <V2LifecycleRow
           environmentId={ENVIRONMENT_ID}
-          item={v2Item("subagent", {
+          item={{
+            id: TurnItemId.make("pi-delegate"),
+            threadId: task.threadId,
+            runId: null,
+            nodeId: task.id,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 0,
+            type: "subagent",
             title,
+            prompt: task.prompt,
             result,
+            status: task.status,
             subagentId: task.id,
             childThreadId: task.childThreadId,
             providerInstanceId: task.providerInstanceId,
@@ -721,7 +733,8 @@ describe("MessagesTimeline work rows", () => {
             driver: task.driver,
             startedAt: now,
             completedAt: now,
-          }).item}
+            updatedAt: now,
+          }}
           runs={[]}
           onOpenThread={() => {}}
         />
