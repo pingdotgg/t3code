@@ -252,7 +252,10 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
   }
   // Collapsing whitespace shortens the text, so read more of it.
   let rawEnd = Math.min(text.length, start + SNIPPET_LENGTH * 2);
-  if (isLowSurrogate(text.charCodeAt(rawEnd))) rawEnd++;
+  const lastRaw = snippetGraphemes
+    .segment(text.slice(start, rawEnd + SNIPPET_LENGTH))
+    .containing(rawEnd - start - 1);
+  if (lastRaw) rawEnd = start + lastRaw.index + lastRaw.segment.length;
   // Emphasis and code marks do not show in a thread either.
   const shown = text
     .slice(start, rawEnd)
