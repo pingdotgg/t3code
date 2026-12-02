@@ -7991,6 +7991,7 @@
   "1657c50a638a8634": "{count, plural, one {{count} thread below} other {{count} threads below}}",
   "8bde6f21a85c083e": "The only comment is hidden by the filter.",
   "ed059bae884ace42": "{count, plural, one {All {count} comments are hidden by the filter.} other {All {count} comments are hidden by the filter.}}",
+  "4064f0086587dc3a": "Show {shown} of {count} more",
   "f939b7f9017d62b6": "Show",
   "2e3383ea80b314bd": "Bot comments",
   "5d74e0f8203d214e": "Resolved or dismissed",

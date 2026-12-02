@@ -7985,6 +7985,7 @@
   "1657c50a638a8634": "{count, plural, one {{count} fil de discussion ci-dessous} other {{count} fils de discussion ci-dessous}}",
   "8bde6f21a85c083e": "Le seul commentaire est masqué par le filtre.",
   "ed059bae884ace42": "{count, plural, one {Le commentaire est masqué par le filtre.} other {Les {count} commentaires sont tous masqués par le filtre.}}",
+  "4064f0086587dc3a": "Show {shown} of {count} more",
   "f939b7f9017d62b6": "Afficher",
   "2e3383ea80b314bd": "Commentaires de bots",
   "5d74e0f8203d214e": "Résolus ou ignorés",

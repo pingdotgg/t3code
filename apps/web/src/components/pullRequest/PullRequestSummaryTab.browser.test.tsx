@@ -792,6 +792,42 @@ it("folds finished and automatic runs in place, counts primary comments, and rev
     expect(
       screen.container.querySelector('section[aria-label="Conversation"] button')!.textContent,
     ).toBe("Conversation");
+
+    // When more than 20 quiet entries exist, one trailing fold pages inside itself at 20.
+    const manyQuiet: PullRequestDetailView = {
+      ...detail,
+      url: "https://github.com/owner/repo/pull/99",
+      commentCount: 26,
+      comments: [
+        {
+          id: "human-middle",
+          kind: "issue-comment",
+          author: human,
+          body: "Human note stays above the single fold",
+          createdAt: "2026-09-01T12:00:00Z",
+          url: null,
+          path: null,
+          reviewState: null,
+        },
+        ...Array.from({ length: 25 }, (_, index) => ({
+          id: `bot-rev-${index + 1}`,
+          kind: "review" as const,
+          author: bot,
+          body: `Quiet review ${index + 1}`,
+          createdAt: `2026-09-01T${String(index % 24).padStart(2, "0")}:${String(index).padStart(2, "0")}:00Z`,
+          url: null,
+          path: null,
+          reviewState: "COMMENTED",
+        })),
+      ],
+    };
+    await screen.rerender(tab(manyQuiet));
+    expect(screen.container.querySelectorAll("[data-pr-conversation-fold]").length).toBe(1);
+    await userEvent.click(screen.getByRole("button", { name: /^25 automatic/ }));
+    const showMoreInsideFold = screen.getByRole("button", { name: "Show 5 more" });
+    await expect.element(showMoreInsideFold).toBeVisible();
+    await userEvent.click(showMoreInsideFold);
+    await expect.element(showMoreInsideFold).not.toBeInTheDocument();
   } finally {
     localStorage.removeItem("t3code:pull-request-comment-filter:v1");
   }

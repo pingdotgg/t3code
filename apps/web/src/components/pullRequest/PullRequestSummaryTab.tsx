@@ -76,12 +76,12 @@ import { PullRequestActivityUnavailableState } from "./PullRequestActivityUnavai
 import {
   filterPullRequestConversationItems,
   formatPullRequestConversationFoldLabel,
-  groupPullRequestConversationEntries,
   isPullRequestCommentFinished,
   isPullRequestConversationItemQuiet,
   isPullRequestThreadOutdatedBotOnly,
   orderPullRequestComments,
   pagePullRequestConversationItems,
+  partitionPullRequestConversationItems,
   pullRequestBodyPreview,
   pullRequestConversationItemComments,
   pullRequestConversationItems,
@@ -89,9 +89,9 @@ import {
   pullRequestFindingKey,
   pullRequestOpenThreadReviewUrls,
   pullRequestReviewOutcome,
+  summarizePullRequestConversationFold,
   visibleBody,
   type PullRequestChatSubject,
-  type PullRequestConversationDisplayEntry,
   type PullRequestConversationItem,
   type PullRequestFinding,
 } from "./pullRequestDetail.logic";
@@ -438,6 +438,7 @@ export function PullRequestSection({
 }
 
 const COMMENT_PAGE = 10;
+const FOLD_PAGE = 20;
 
 interface SummaryView {
   readonly order: "newest" | "oldest";
@@ -576,11 +577,11 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   );
   const isQuietItem = (item: PullRequestConversationItem) =>
     isPullRequestConversationItemQuiet(item, openThreadReviewUrls);
+  const { primary: primaryTalkItems, quiet: quietTalkItems } =
+    partitionPullRequestConversationItems(talkItems, isQuietItem);
   const primaryConversationCount =
-    conversation.changeRequests.length +
-    openThreads.length +
-    talkItems.filter((item) => !isQuietItem(item)).length;
-  // Open threads lead, and share the mounting budget only with primary (non-folded) conversations.
+    conversation.changeRequests.length + openThreads.length + primaryTalkItems.length;
+  // Open threads lead, and share the mounting budget only with primary conversations.
   const pagedOpenThreads = openThreads.slice(0, shownConversations);
   const linkedOpenThread = openThreads.find((thread) =>
     thread.comments.some((comment) => matchesLink(comment.url)),
@@ -590,21 +591,32 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       ? [...pagedOpenThreads, linkedOpenThread]
       : pagedOpenThreads;
   const page = pagePullRequestConversationItems(
-    talkItems,
+    primaryTalkItems,
     Math.max(0, shownConversations - pagedOpenThreads.length),
-    isQuietItem,
   );
-  const linkedTalkItem = talkItems.find(itemMatchesLink);
+  const linkedTalkItem = primaryTalkItems.find(itemMatchesLink);
   const extraLinkedItem =
     linkedTalkItem && !page.shown.includes(linkedTalkItem) ? linkedTalkItem : null;
   const recentItems = extraLinkedItem ? [...page.shown, extraLinkedItem] : page.shown;
-  const hiddenTalkCount = page.hidden - (extraLinkedItem && !isQuietItem(extraLinkedItem) ? 1 : 0);
+  const hiddenTalkCount = page.hidden - (extraLinkedItem ? 1 : 0);
   const hiddenConversationCount = openThreads.length - visibleOpenThreads.length + hiddenTalkCount;
   const [commentOrder, setCommentOrder] = useState(
     () => summaryViewByScopeKey.get(viewKey)?.order ?? "newest",
   );
-  const visibleItems = orderPullRequestComments(recentItems, commentOrder);
-  const displayEntries = groupPullRequestConversationEntries(visibleItems, isQuietItem);
+  const visiblePrimaryItems = orderPullRequestComments(recentItems, commentOrder);
+  const orderedQuietItems = orderPullRequestComments(quietTalkItems, commentOrder);
+  const quietFoldSummary =
+    orderedQuietItems.length > 0 ? summarizePullRequestConversationFold(orderedQuietItems) : null;
+  const linkedQuietIndex = orderedQuietItems.findIndex(itemMatchesLink);
+  const [foldShownState, setFoldShownState] = useState(() => ({
+    url: detail.url,
+    count: FOLD_PAGE,
+  }));
+  const foldShownBase = foldShownState.url === detail.url ? foldShownState.count : FOLD_PAGE;
+  const visibleQuietCount =
+    linkedQuietIndex >= foldShownBase ? linkedQuietIndex + 1 : foldShownBase;
+  const visibleQuietItems = orderedQuietItems.slice(0, visibleQuietCount);
+  const hiddenQuietCount = orderedQuietItems.length - visibleQuietItems.length;
   const showOldestCommentsButton =
     hiddenConversationCount > 0 ? (
       <Button
@@ -1167,21 +1179,6 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     );
   };
 
-  const renderDisplayEntry = (entry: PullRequestConversationDisplayEntry) => {
-    if (entry.kind === "item") return renderItem(entry.item);
-    const foldRevealCount = entry.items.some(itemMatchesLink) ? (linked?.count ?? 0) : 0;
-    return (
-      <PullRequestConversationFold
-        key={`${detail.url}:${entry.id}`}
-        label={formatPullRequestConversationFoldLabel(entry.summary, resolve)}
-        authors={entry.summary.authors}
-        revealCount={foldRevealCount}
-      >
-        {entry.items.map((item) => renderItem(item, { aligned: true }))}
-      </PullRequestConversationFold>
-    );
-  };
-
   const attachments = pullRequestAttachments(detail.body);
 
   return (
@@ -1500,7 +1497,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                     </p>
                   ) : null}
                   {commentOrder === "oldest" ? showOldestCommentsButton : null}
-                  {displayEntries.map(renderDisplayEntry)}
+                  {visiblePrimaryItems.map((item) => renderItem(item))}
                   {commentOrder === "newest" ? showOldestCommentsButton : null}
                   {shownConversations > COMMENT_PAGE ? (
                     <Button
@@ -1513,6 +1510,36 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                         Show only <Var>{COMMENT_PAGE}</Var> recent conversations
                       </T>
                     </Button>
+                  ) : null}
+                  {quietFoldSummary !== null ? (
+                    <PullRequestConversationFold
+                      key={`${detail.url}:quiet-fold`}
+                      label={formatPullRequestConversationFoldLabel(quietFoldSummary, resolve)}
+                      authors={quietFoldSummary.authors}
+                      revealCount={linkedQuietIndex >= 0 ? (linked?.count ?? 0) : 0}
+                    >
+                      {visibleQuietItems.map((item) => renderItem(item, { aligned: true }))}
+                      {hiddenQuietCount > 0 ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          className="mt-1 w-full"
+                          onClick={() =>
+                            setFoldShownState({
+                              url: detail.url,
+                              count: visibleQuietCount + FOLD_PAGE,
+                            })
+                          }
+                        >
+                          {hiddenQuietCount <= FOLD_PAGE
+                            ? gt("Show {count} more", { count: hiddenQuietCount })
+                            : gt("Show {shown} of {count} more", {
+                                shown: FOLD_PAGE,
+                                count: hiddenQuietCount,
+                              })}
+                        </Button>
+                      ) : null}
+                    </PullRequestConversationFold>
                   ) : null}
                 </div>
               )}

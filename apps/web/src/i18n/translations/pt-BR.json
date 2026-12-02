@@ -7984,6 +7984,7 @@
   "1657c50a638a8634": "{count, plural, one {{count} discussão abaixo} other {{count} discussões abaixo}}",
   "8bde6f21a85c083e": "O único comentário está oculto pelo filtro.",
   "ed059bae884ace42": "{count, plural, one {O comentário está oculto pelo filtro.} other {Todos os {count} comentários estão ocultos pelo filtro.}}",
+  "4064f0086587dc3a": "Show {shown} of {count} more",
   "f939b7f9017d62b6": "Mostrar",
   "2e3383ea80b314bd": "Comentários de bots",
   "5d74e0f8203d214e": "Resolvidos ou dispensados",

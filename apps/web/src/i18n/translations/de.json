@@ -7986,6 +7986,7 @@
   "1657c50a638a8634": "{count, plural, one {{count} Thread darunter} other {{count} Threads darunter}}",
   "8bde6f21a85c083e": "Der einzige Kommentar wird vom Filter ausgeblendet.",
   "ed059bae884ace42": "{count, plural, one {Der Kommentar ist durch den Filter ausgeblendet.} other {Alle {count} Kommentare sind durch den Filter ausgeblendet.}}",
+  "4064f0086587dc3a": "Show {shown} of {count} more",
   "f939b7f9017d62b6": "Anzeigen",
   "2e3383ea80b314bd": "Bot-Kommentare",
   "5d74e0f8203d214e": "Gelöst oder verworfen",

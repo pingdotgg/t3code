@@ -7992,6 +7992,7 @@
   "1657c50a638a8634": "{count, plural, one {{count} wątek poniżej} few {{count} wątki poniżej} many {{count} wątków poniżej} other {{count} wątku poniżej}}",
   "8bde6f21a85c083e": "Jedyny komentarz jest ukryty przez filtr.",
   "ed059bae884ace42": "{count, plural, one {Wszystkie {count} komentarze są ukryte przez filtr.} few {Wszystkie {count} komentarze są ukryte przez filtr.} many {Wszystkie {count} komentarzy jest ukrytych przez filtr.} other {Wszystkie {count} komentarzy jest ukrytych przez filtr.}}",
+  "4064f0086587dc3a": "Show {shown} of {count} more",
   "f939b7f9017d62b6": "Pokaż",
   "2e3383ea80b314bd": "Komentarze botów",
   "5d74e0f8203d214e": "Rozwiązane lub odrzucone",

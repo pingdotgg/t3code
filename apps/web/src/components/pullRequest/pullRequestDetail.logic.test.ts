@@ -34,14 +34,15 @@ import {
   buildFixFindingsHandoff,
   filterPullRequestConversationItems,
   formatPullRequestConversationFoldLabel,
-  groupPullRequestConversationEntries,
   isPullRequestConversationItemQuiet,
   isPullRequestThreadOutdatedBotOnly,
   pagePullRequestConversationItems,
+  partitionPullRequestConversationItems,
   pullRequestBodyPreview,
   pullRequestConversationItemComments,
   pullRequestConversationItems,
   pullRequestOpenThreadReviewUrls,
+  summarizePullRequestConversationFold,
   appendHandoff,
   isPullRequestVerdictStale,
   isStackedPullRequestBase,
@@ -741,7 +742,7 @@ describe("review thread conversations", () => {
     ).toBe(true);
   });
 
-  it("folds contiguous quiet runs in place and pages without spending slots on folded entries", () => {
+  it("partitions primary and quiet items into one trailing fold and summarizes authors in order", () => {
     const human = { login: "maya", name: null, avatarUrl: null };
     const botTwo = { login: "macroscope", name: null, avatarUrl: null, isBot: true };
     const makeComment = (
@@ -775,38 +776,33 @@ describe("review thread conversations", () => {
     const isQuiet = (item: (typeof items)[number]) =>
       isPullRequestConversationItemQuiet(item, new Set());
 
-    // Page budget of 2 counts only primary (human) items, leaving h1 hidden while keeping quiet runs around h2/h3.
-    const paged = pagePullRequestConversationItems(items, 2, isQuiet);
+    const { primary, quiet } = partitionPullRequestConversationItems(items, isQuiet);
+    expect(primary.map((item) => item.id)).toEqual(["h1", "h2", "h3"]);
+    expect(quiet.map((item) => item.id)).toEqual(["b1", "resolved-1", "d1", "b2"]);
+
+    // Page budget of 2 applies only to primary items, leaving h1 hidden while quiet entries stay separate.
+    const paged = pagePullRequestConversationItems(primary, 2);
     expect(paged.hidden).toBe(1);
-    expect(paged.shown.map((item) => item.id)).toEqual(["h2", "b2", "h3"]);
+    expect(paged.shown.map((item) => item.id)).toEqual(["h2", "h3"]);
 
-    // When all entries are quiet (0 primary), paging hides nothing.
-    const onlyQuiet = items.filter(isQuiet);
-    expect(pagePullRequestConversationItems(onlyQuiet, 10, isQuiet)).toEqual({
-      shown: onlyQuiet,
-      hidden: 0,
+    const newestFold = summarizePullRequestConversationFold(
+      orderPullRequestComments(quiet, "newest"),
+    );
+    expect(newestFold).toEqual({
+      count: 4,
+      kind: "mixed",
+      authors: ["macroscope", "review[bot]"],
     });
+    expect(formatPullRequestConversationFoldLabel(newestFold)).toBe("4 resolved or automatic");
 
-    const grouped = groupPullRequestConversationEntries(
-      orderPullRequestComments(items, "newest"),
-      isQuiet,
+    const oldestFold = summarizePullRequestConversationFold(
+      orderPullRequestComments(quiet, "oldest"),
     );
-    expect(grouped.map((entry) => (entry.kind === "item" ? entry.item.id : entry.summary))).toEqual(
-      [
-        "h3",
-        { count: 1, kind: "automatic", authors: ["macroscope"] },
-        "h2",
-        { count: 3, kind: "mixed", authors: ["macroscope", "review[bot]"] },
-        "h1",
-      ],
-    );
-    const mixedFold = grouped[3];
-    expect(mixedFold?.kind).toBe("fold");
-    if (mixedFold?.kind === "fold") {
-      expect(formatPullRequestConversationFoldLabel(mixedFold.summary)).toBe(
-        "3 resolved or automatic",
-      );
-    }
+    expect(oldestFold).toEqual({
+      count: 4,
+      kind: "mixed",
+      authors: ["review[bot]", "macroscope"],
+    });
     expect(
       pullRequestBodyPreview(
         "<!-- auto -->\n**Actionable comments posted: 2**\n\n<details>\n<summary>Review details</summary>\nHidden\n</details>",

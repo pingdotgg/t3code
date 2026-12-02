@@ -7990,6 +7990,7 @@
   "1657c50a638a8634": "{count, plural, one {{count} tråd nedan} other {{count} trådar nedan}}",
   "8bde6f21a85c083e": "Den enda kommentaren döljs av filtret.",
   "ed059bae884ace42": "{count, plural, one {Kommentaren döljs av filtret.} other {Alla {count} kommentarer döljs av filtret.}}",
+  "4064f0086587dc3a": "Show {shown} of {count} more",
   "f939b7f9017d62b6": "Visa",
   "2e3383ea80b314bd": "Botkommentarer",
   "5d74e0f8203d214e": "Lösta eller avfärdade",

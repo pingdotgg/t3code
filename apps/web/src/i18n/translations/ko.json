@@ -7957,6 +7957,7 @@
   "1657c50a638a8634": "{count, plural, other {아래 스레드 {count}개}}",
   "8bde6f21a85c083e": "유일한 댓글이 필터로 숨겨졌습니다.",
   "ed059bae884ace42": "{count, plural, other {필터 때문에 댓글 {count}개가 모두 숨겨져 있습니다.}}",
+  "4064f0086587dc3a": "Show {shown} of {count} more",
   "f939b7f9017d62b6": "표시",
   "2e3383ea80b314bd": "봇 댓글",
   "5d74e0f8203d214e": "해결됨 또는 무시됨",

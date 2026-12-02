@@ -7998,6 +7998,7 @@
   "1657c50a638a8634": "{count, plural, other {下方还有 {count} 条讨论}}",
   "8bde6f21a85c083e": "唯一的评论被筛选条件隐藏了。",
   "ed059bae884ace42": "{count, plural, other {全部 {count} 条评论均被筛选条件隐藏。}}",
+  "4064f0086587dc3a": "Show {shown} of {count} more",
   "f939b7f9017d62b6": "显示",
   "2e3383ea80b314bd": "机器人评论",
   "5d74e0f8203d214e": "已解决或已撤销",

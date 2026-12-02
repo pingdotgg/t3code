@@ -671,37 +671,12 @@ export function filterPullRequestConversationItems(
   );
 }
 
-/**
- * Page conversation talk items; when `isQuiet` is supplied, budget slots by primary (non-quiet)
- * conversations so folded runs never spend the page budget.
- */
 export function pagePullRequestConversationItems(
   items: ReadonlyArray<PullRequestConversationItem>,
   count: number,
-  isQuiet?: (item: PullRequestConversationItem) => boolean,
 ): { readonly shown: ReadonlyArray<PullRequestConversationItem>; readonly hidden: number } {
-  if (!isQuiet) {
-    const shown = items.slice(Math.max(0, items.length - count));
-    return { shown, hidden: items.length - shown.length };
-  }
-  let totalPrimary = 0;
-  for (const item of items) {
-    if (!isQuiet(item)) totalPrimary += 1;
-  }
-  if (totalPrimary <= count) return { shown: items, hidden: 0 };
-  if (count <= 0) return { shown: [], hidden: totalPrimary };
-  let seenPrimary = 0;
-  let cutIndex = items.length;
-  for (let index = items.length - 1; index >= 0; index -= 1) {
-    if (!isQuiet(items[index]!)) {
-      seenPrimary += 1;
-      if (seenPrimary === count) {
-        cutIndex = index;
-        break;
-      }
-    }
-  }
-  return { shown: items.slice(cutIndex), hidden: totalPrimary - count };
+  const shown = items.slice(Math.max(0, items.length - count));
+  return { shown, hidden: items.length - shown.length };
 }
 
 export function isPullRequestThreadOutdatedBotOnly(
@@ -773,24 +748,32 @@ interface PullRequestConversationFoldSummary {
   readonly authors: ReadonlyArray<string>;
 }
 
-export type PullRequestConversationDisplayEntry =
-  | { readonly kind: "item"; readonly item: PullRequestConversationItem }
-  | {
-      readonly kind: "fold";
-      readonly id: string;
-      readonly items: ReadonlyArray<PullRequestConversationItem>;
-      readonly summary: PullRequestConversationFoldSummary;
-    };
+/** Split talk items into primary conversations and quiet entries folded at the end of the list. */
+export function partitionPullRequestConversationItems(
+  items: ReadonlyArray<PullRequestConversationItem>,
+  isQuiet: (item: PullRequestConversationItem) => boolean,
+): {
+  readonly primary: ReadonlyArray<PullRequestConversationItem>;
+  readonly quiet: ReadonlyArray<PullRequestConversationItem>;
+} {
+  const primary: PullRequestConversationItem[] = [];
+  const quiet: PullRequestConversationItem[] = [];
+  for (const item of items) {
+    if (isQuiet(item)) quiet.push(item);
+    else primary.push(item);
+  }
+  return { primary, quiet };
+}
 
-function summarizeFoldRun(
-  run: ReadonlyArray<PullRequestConversationItem>,
+export function summarizePullRequestConversationFold(
+  items: ReadonlyArray<PullRequestConversationItem>,
 ): PullRequestConversationFoldSummary {
   let hasResolved = false;
   let hasDismissed = false;
   let hasAutomatic = false;
   const authors: string[] = [];
   const seenAuthors = new Set<string>();
-  for (const entry of run) {
+  for (const entry of items) {
     if (entry.kind === "thread") {
       hasResolved = true;
       const login = entry.root.author?.login;
@@ -819,37 +802,7 @@ function summarizeFoldRun(
           : hasDismissed
             ? "dismissed"
             : "resolved";
-  return { count: run.length, kind, authors };
-}
-
-/** Collapse contiguous quiet runs in display order into single fold rows in place. */
-export function groupPullRequestConversationEntries(
-  items: ReadonlyArray<PullRequestConversationItem>,
-  isQuiet: (item: PullRequestConversationItem) => boolean,
-): ReadonlyArray<PullRequestConversationDisplayEntry> {
-  const entries: PullRequestConversationDisplayEntry[] = [];
-  let quietRun: PullRequestConversationItem[] = [];
-  const flush = () => {
-    if (quietRun.length === 0) return;
-    const stableId = quietRun.map((entry) => entry.id).toSorted()[0] ?? quietRun[0]!.id;
-    entries.push({
-      kind: "fold",
-      id: `fold:${stableId}`,
-      items: quietRun,
-      summary: summarizeFoldRun(quietRun),
-    });
-    quietRun = [];
-  };
-  for (const item of items) {
-    if (isQuiet(item)) {
-      quietRun.push(item);
-    } else {
-      flush();
-      entries.push({ kind: "item", item });
-    }
-  }
-  flush();
-  return entries;
+  return { count: items.length, kind, authors };
 }
 
 export function formatPullRequestConversationFoldLabel(
