@@ -30,7 +30,7 @@ export function hasOpenShortcutLayer({
 }: {
   allowRightPanel?: boolean;
   allowPopups?: boolean;
-  composerTarget?: EventTarget | null;
+  composerTarget?: EventTarget | null | undefined;
 } = {}): boolean {
   if (isContextMenuOpen()) return true;
   if (document.querySelector(allowRightPanel ? OPEN_DIALOG : OPEN_DIALOG_OR_PANEL)) return true;
