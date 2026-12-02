@@ -36,6 +36,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../test/render";
 import { openCommandPalette } from "../commandPaletteBus";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
+import { I18nProvider } from "../i18n/I18nProvider";
 import { makeThreadFixture } from "../test-fixtures";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -426,13 +427,35 @@ describe("sidebar render isolation", () => {
     document.body.append(terminal);
     stack.defer(() => terminal.remove());
     stack.defer(() => useTerminalUiStateStore.getState().setTerminalOpen(routeThreadRef, false));
-    await using screen = await render(
-      <SidebarProvider>
-        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
-      </SidebarProvider>,
+    const routeReveal = { observedKey: null, pendingKey: null };
+    // GTProvider keeps gt stable across renders, as in the app; without it every handler using gt is new.
+    const tree = () => (
+      <I18nProvider>
+        <SidebarProvider>
+          <Sidebar routeReveal={routeReveal} />
+        </SidebarProvider>
+      </I18nProvider>
     );
+    await using screen = await render(tree());
     await expect.element(screen.getByText("Thread 4").first()).toBeInTheDocument();
     const rowRenders = () => vi.mocked(SortableThreadRow).mock.calls.length;
+
+    // regression: a route read inside the settle handler gave every row a new onSettle on each sidebar render
+    const rowCalls = () => vi.mocked(SortableThreadRow).mock.calls.map(([props]) => props);
+    const beforeUnrelatedRender = rowRenders();
+    await screen.rerender(tree());
+    const changedHandlers = rowCalls()
+      .slice(beforeUnrelatedRender)
+      .flatMap((props) => {
+        const previous = rowCalls()
+          .slice(0, beforeUnrelatedRender)
+          .findLast((earlier) => earlier.sortableId === props.sortableId);
+        const before = new Map(Object.entries(previous ?? {}));
+        return Object.entries(props)
+          .filter(([name, value]) => typeof value === "function" && before.get(name) !== value)
+          .map(([name]) => `${props.sortableId} ${name}`);
+      });
+    expect(changedHandlers, "row handlers changed on an unrelated sidebar render").toEqual([]);
 
     using _timers = fakeTimers();
     const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
