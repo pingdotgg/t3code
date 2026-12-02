@@ -4096,20 +4096,6 @@ export const make = Effect.gen(function* () {
           Effect.flatMap((result) => canonicalizeExistingPath(result.stdout.replace(/\n$/, ""))),
         );
 
-      const ensureExistingWorktreeUpstream = Effect.fn("ensureExistingWorktreeUpstream")(function* (
-        worktreePath: string,
-      ) {
-        const details = yield* gitCore.statusDetails(worktreePath);
-        yield* configurePullRequestHeadUpstream(
-          worktreePath,
-          {
-            ...pullRequest,
-            ...toPullRequestHeadRemoteInfo(pullRequestSummary),
-          },
-          details.branch ?? pullRequest.headBranch,
-        );
-      });
-
       const pullRequestWithRemoteInfo = {
         ...pullRequest,
         ...toPullRequestHeadRemoteInfo(pullRequestSummary),
@@ -4143,7 +4129,12 @@ export const make = Effect.gen(function* () {
             Effect.orElseSucceed(() => null),
           );
 
-        yield* ensureExistingWorktreeUpstream(worktreePath);
+        // Name the branch found for this worktree; its checkout can switch to another branch meanwhile.
+        yield* configurePullRequestHeadUpstream(
+          worktreePath,
+          pullRequestWithRemoteInfo,
+          localPullRequestBranch,
+        );
 
         // The pull request's own ref, because it is the only thing that certainly names its
         // head. The branch's upstream does not: configuring it is best-effort, so a branch cut
@@ -4151,11 +4142,26 @@ export const make = Effect.gen(function* () {
         // following it would move the checkout onto main and call that the pull request.
         const refreshed = yield* changeRequestHeadRef(worktreePath, pullRequest.number).pipe(
           Effect.flatMap((ref) => gitCore.fetchRefCommit({ cwd: worktreePath, ref })),
-          // A host that publishes no head ref leaves the remote-tracking branch,
-          // taken only where it is the head branch's own rather than whatever the checkout
-          // happened to be cut from.
+          // A host that publishes no head ref leaves a settled request on its recorded head,
+          // since the source branch can move on after a merge, and an open one on the
+          // remote-tracking branch, taken only where it is the head branch's own rather than
+          // whatever the checkout was cut from. Recorded heads of open requests can lag a push.
           Effect.catch(() =>
             Effect.gen(function* () {
+              const recordedHead = pullRequestSummary.headSha;
+              if (pullRequest.state !== "open") {
+                if (recordedHead !== undefined && isCommitSha(recordedHead)) {
+                  return yield* gitCore.resolveCommit({
+                    cwd: worktreePath,
+                    revision: recordedHead,
+                  });
+                }
+                return yield* new GitManagerError({
+                  operation: "preparePullRequestThread",
+                  cwd: worktreePath,
+                  detail: "The settled pull request has no recorded head for this checkout.",
+                });
+              }
               const details = yield* gitCore.statusDetails(worktreePath);
               if (
                 details.upstreamRef === null ||
@@ -4226,6 +4232,13 @@ export const make = Effect.gen(function* () {
         return null;
       });
 
+      const settledHeadSha =
+        pullRequest.state !== "open" &&
+        pullRequestSummary.headSha !== undefined &&
+        isCommitSha(pullRequestSummary.headSha)
+          ? pullRequestSummary.headSha
+          : null;
+
       // Claim the branch before refreshing, but initialize submodules only after selecting its head.
       const refreshNewWorktree = Effect.fn("refreshNewWorktree")(function* (cwd: string) {
         const upstreamCommitBeforeFetch = yield* gitCore
@@ -4264,6 +4277,21 @@ export const make = Effect.gen(function* () {
                   }),
               ),
             ),
+          ),
+          // A settled request's recorded head only confirms a checkout already there; never move to it.
+          Effect.catch((error) =>
+            settledHeadSha === null
+              ? Effect.fail(error)
+              : Effect.all([
+                  gitCore.resolveCommit({ cwd, revision: settledHeadSha }),
+                  gitCore.resolveCommit({ cwd, revision: "HEAD" }),
+                ]).pipe(
+                  Effect.filterOrFail(
+                    ([recorded, head]) => recorded.commitSha === head.commitSha,
+                    () => error,
+                  ),
+                  Effect.map(([recorded]) => recorded),
+                ),
           ),
         );
         const { commitSha: headCommit } = yield* gitCore.resolveCommit({ cwd, revision: "HEAD" });
@@ -4367,12 +4395,6 @@ export const make = Effect.gen(function* () {
         };
       }
 
-      const settledHeadSha =
-        pullRequest.state !== "open" &&
-        pullRequestSummary.headSha !== undefined &&
-        isCommitSha(pullRequestSummary.headSha)
-          ? pullRequestSummary.headSha
-          : null;
       const settledHeadCommit =
         settledHeadSha === null
           ? null
@@ -4410,7 +4432,11 @@ export const make = Effect.gen(function* () {
       }
 
       const worktree = yield* createPullRequestWorktree();
-      yield* ensureExistingWorktreeUpstream(worktree.worktree.path);
+      yield* configurePullRequestHeadUpstream(
+        worktree.worktree.path,
+        pullRequestWithRemoteInfo,
+        worktree.worktree.refName,
+      );
       yield* maybeRunSetupScript(worktree.worktree.path);
 
       return {
