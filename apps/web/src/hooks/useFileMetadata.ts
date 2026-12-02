@@ -4,6 +4,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import {
+  joinPath,
   parseFileUrlHref,
   resolvePathLinkTarget,
   splitFilePathPosition,
@@ -11,6 +12,7 @@ import {
 import {
   isAbsolutePath,
   isNetworkPath,
+  isWindowsAbsolutePath,
   normalizeProjectPathForComparison,
 } from "@t3tools/shared/path";
 import { safeDecodeURIComponent } from "@t3tools/shared/markdownLinks";
@@ -26,15 +28,21 @@ export function getFileMetadataQueryAtom(
   path: string,
   cwd?: string,
   threadRef?: ScopedThreadRef | null,
+  literal = false,
 ) {
   const uri = /^file:\/\//iu.test(path) ? parseFileUrlHref(path) : null;
-  const hostPath = splitFilePathPosition(path).path;
+  const hostPath = literal ? path : splitFilePathPosition(path).path;
   const targetPath = normalizeProjectPathForComparison(
     uri
       ? safeDecodeURIComponent(uri.path)
       : hostPath.startsWith("~/") || !cwd
         ? hostPath
-        : resolvePathLinkTarget(hostPath, cwd),
+        : // A POSIX name may end in `:<digits>`; Windows names cannot contain `:`.
+          literal && !isWindowsAbsolutePath(cwd)
+          ? isAbsolutePath(hostPath)
+            ? hostPath
+            : joinPath(cwd, hostPath.replace(/^(?:\.\/)+/, ""), "/")
+          : resolvePathLinkTarget(hostPath, cwd),
   );
   const absolute = isAbsolutePath(targetPath) || targetPath.startsWith("~/");
   return (
@@ -60,6 +68,8 @@ export function useFileMetadata(
   const canRead = useEnvironmentScope(environmentId ?? null, AuthFilesystemReadScope);
   const threadRef = useContext(FileMetadataThreadContext);
   return useEnvironmentQuery(
-    environmentId && canRead ? getFileMetadataQueryAtom(environmentId, path, cwd, threadRef) : null,
+    environmentId && canRead
+      ? getFileMetadataQueryAtom(environmentId, path, cwd, threadRef, true)
+      : null,
   ).data;
 }

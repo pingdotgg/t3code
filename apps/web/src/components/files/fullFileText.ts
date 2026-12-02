@@ -17,12 +17,15 @@ const RECENT_FILE_TTL_MS = 60_000;
 interface Downloaded {
   readonly text: string;
   readonly lines: number;
+  readonly cr: boolean;
 }
 
-function countNewlines(text: string): number {
+export function countLineBreaks(text: string, prevCr = false): number {
   let lines = 0;
-  for (let index = text.indexOf("\n"); index !== -1; index = text.indexOf("\n", index + 1)) {
-    lines += 1;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code === 13 || (code === 10 && !prevCr)) lines += 1;
+    prevCr = code === 13;
   }
   return lines;
 }
@@ -41,8 +44,12 @@ export const downloadText = (src: string) =>
     // Drops a leading BOM, as the 1 MB preview read does.
     Stream.decodeText,
     Stream.scan(
-      (): Downloaded => ({ text: "", lines: 1 }),
-      (file, chunk) => ({ text: file.text + chunk, lines: file.lines + countNewlines(chunk) }),
+      (): Downloaded => ({ text: "", lines: 1, cr: false }),
+      (file, chunk) => ({
+        text: file.text + chunk,
+        lines: file.lines + countLineBreaks(chunk, file.cr),
+        cr: chunk ? chunk.endsWith("\r") : file.cr,
+      }),
     ),
     Stream.takeUntil(tooLarge),
     Stream.groupedWithin(Number.MAX_SAFE_INTEGER, SWAP_INTERVAL),
@@ -70,7 +77,8 @@ export function useFullFileText(src: string, preview: string): FullFileText {
   if (!result.waiting) return { text: result.value.text, done: true };
   // Whole lines only, so the last row does not flicker as it fills in; the first swap can still
   // hold less than the preview already shows.
-  const text = result.value.text.slice(0, result.value.text.lastIndexOf("\n") + 1);
+  const raw = result.value.text;
+  const text = raw.slice(0, Math.max(raw.lastIndexOf("\n"), raw.lastIndexOf("\r")) + 1);
   return { text: text.length >= preview.length ? text : preview, done: false };
 }
 

@@ -1,3 +1,4 @@
+import { markdownFlowLineLookup } from "@t3tools/shared/markdownChunks";
 import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
@@ -38,7 +39,7 @@ type PullRequestBodyTableCell = {
 // The marker is the whole run, so a line that is no fence is given up on in one pass.
 // A fence may open right after a list marker: `- ```ts` starts code inside the item.
 const FENCE_PATTERN = /^\s{0,3}(?:(?:[-+*]|\d{1,9}[.)]) {1,4})?(`{3,}(?!`)|~{3,}(?!~))(.*)\r?$/u;
-const LIST_ITEM_PATTERN = /^\s{0,3}(?:[-+*]|\d{1,9}[.)]) /u;
+const LIST_ITEM_PATTERN = /^\s{0,3}(?:[-+*]|(\d{1,9})[.)]) /u;
 
 /** Tabs advance to the next multiple of four, as Markdown measures indentation. */
 function indentColumns(line: string): number {
@@ -108,9 +109,34 @@ function webUrl(url: string): URL | null {
   }
 }
 
+/** Index just past the code span opened at `start`, or past the backtick run when none closes it. */
+function codeSpanEnd(text: string, start: number): number {
+  let open = start;
+  while (text[open] === "`") open += 1;
+  for (let index = open; index < text.length;) {
+    if (text[index] !== "`") {
+      index += 1;
+      continue;
+    }
+    let close = index;
+    while (text[close] === "`") close += 1;
+    if (close - index === open - start) return close;
+    index = close;
+  }
+  return open;
+}
+
 function standaloneMarkdownLink(trimmed: string): { label: string; url: string } | null {
   if (!trimmed.startsWith("[")) return null;
-  const closeBracket = trimmed.indexOf("]");
+  // A label may nest balanced brackets; an escaped `\]` or one inside a code span never closes it.
+  let closeBracket = -1;
+  for (let index = 1, depth = 0; index < trimmed.length && closeBracket < 0; index += 1) {
+    const character = trimmed[index];
+    if (character === "\\") index += 1;
+    else if (character === "`") index = codeSpanEnd(trimmed, index) - 1;
+    else if (character === "[") depth += 1;
+    else if (character === "]" && depth-- === 0) closeBracket = index;
+  }
   if (closeBracket < 0 || trimmed[closeBracket + 1] !== "(") return null;
   const destination = markdownLinkDestinationScanner(trimmed)(closeBracket + 1);
   if (destination === null || destination.end !== trimmed.length) return null;
@@ -357,6 +383,7 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
   };
 
   const lines = body.replace(/\r(?!\n)/gu, "\n").split("\n");
+  let flowLine: ReturnType<typeof markdownFlowLineLookup> | undefined;
   let tableScannedThrough = -1;
   let lineStart = baseOffset;
   for (let index = 0; index < lines.length; lineStart += lines[index]!.length + 1, index += 1) {
@@ -378,6 +405,23 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
       openFence = null;
     }
     const fenceMatch = FENCE_PATTERN.exec(line);
+    if (openFence === null && fenceMatch !== null) {
+      const ordered = LIST_ITEM_PATTERN.exec(line)?.[1];
+      const canBeProse = ordered !== undefined && ordered !== "1";
+      const canBeIndentedCode = INDENTED_CODE_PATTERN.test(
+        index === 0 ? line.replace(/^\uFEFF/u, "") : line,
+      );
+      if (canBeProse || canBeIndentedCode) {
+        const kind = (flowLine ??= markdownFlowLineLookup(body))(index + 1);
+        if (
+          (canBeProse && kind === "paragraph") ||
+          (canBeIndentedCode && kind === "indented-code")
+        ) {
+          markdown.push(line);
+          continue;
+        }
+      }
+    }
     // ```` ```npm test``` ```` is a code span, not an opener that would flip every later fence.
     // A span that runs past this line is left an opener, so its lines stay out of media.
     const isInlineCode =

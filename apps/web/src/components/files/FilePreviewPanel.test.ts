@@ -8,6 +8,8 @@ import { ProjectReadFileError } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { isBrowserPreviewFile } from "~/browser/openFileInPreview";
+import { isPdfPreviewFile } from "./BrowserDocumentFrame";
 import { promptFileCommentEntries, remapFileCommentAnnotations } from "./fileCommentAnnotations";
 import {
   filePreviewReadErrorMessage,
@@ -91,6 +93,16 @@ describe("isMarkdownPreviewFile", () => {
     expect(isMarkdownPreviewFile("docs/guide.MARKDOWN")).toBe(true);
     expect(isMarkdownPreviewFile("docs/guide.mdown")).toBe(true);
     expect(isMarkdownPreviewFile("docs/guide.mkd")).toBe(true);
+  });
+});
+
+describe("browser document file detection", () => {
+  it("treats hash and question marks in workspace paths as filename characters", () => {
+    expect(isPdfPreviewFile("spec.pdf#notes.txt")).toBe(false);
+    expect(isPdfPreviewFile("Q#4/report.pdf")).toBe(true);
+    expect(isPdfPreviewFile("why?.pdf")).toBe(true);
+    expect(isBrowserPreviewFile("page.html#notes.txt")).toBe(false);
+    expect(isBrowserPreviewFile("Q#4/index.html")).toBe(true);
   });
 });
 
@@ -180,12 +192,59 @@ describe("document preview contents", () => {
     [
       "nested table cells",
       String.raw`{\rtf1\ansi\trowd\cellx3000\pard\intbl\itap2 Inner A\nestcell\pard\intbl\itap2 Inner B\nestcell{\*\nesttableprops\trowd\cellx1500\cellx3000\nestrow}\pard\intbl\itap1\cell\row}`,
-      "Inner A\tInner B\t\t",
+      "Inner A\tInner B\t",
+    ],
+    ["a Unicode alternative", String.raw`{\rtf1\ansi {\upr{caf?}{\*\ud caf\u233?}}}`, "café"],
+    [
+      "a Unicode alternative without its hidden destinations",
+      String.raw`{\rtf1\ansi A{\upr{?}{\*\ud{\u945?}}}{\*\ud B}{\*\unknown{\upr{C}{\*\ud D}}}E}`,
+      "AαE",
+    ],
+    [
+      "an ANSI alternative without a Unicode alternative",
+      String.raw`{\rtf1\ansi Price: {\upr{fallback}{\*\unknown alternate}} confirmed.{\upr{ once}}}`,
+      "Price: fallback confirmed. once",
+    ],
+    [
+      "an ANSI alternative whose binary data resembles a Unicode alternative",
+      String.raw`{\rtf1\ansi Price: {\upr{fallback{\*\pict\bin10 }}{\*\ud x}}} confirmed.}`,
+      "Price: fallback confirmed.",
+    ],
+    [
+      "a Unicode alternative after deeply nested ANSI groups and binary data",
+      String.raw`{\rtf1\ansi {\upr{\{{{{caf}}}{\*\pict\bin3 }}{}?\}}{\*\ud {{{caf}}}\u233?}}}`,
+      "café",
     ],
   ])("keeps the text of %s", (_name, source, expected) => {
     const result = openRtf(bytes(source));
     if (result.type !== "document") throw new Error("Expected document");
     expect(result.pages[0]!.html.replaceAll(/<[^>]*>/g, "")).toBe(expected);
+  });
+
+  it("limits nesting through chained Unicode alternatives", () => {
+    const chain = String.raw`\upr{}{\*\ud `.repeat(200);
+    expect(() => openRtf(bytes(String.raw`{\rtf1 ${chain}${"}".repeat(200)}}`))).toThrow(
+      expect.objectContaining({ code: "rtf-too-deep" }),
+    );
+  });
+
+  it("starts a new RTF page at a paragraph with page break before", () => {
+    // Writer and Word save a paragraph style's "page break before" as \pagebb on the paragraph.
+    const result = openRtf(
+      bytes(
+        String.raw`{\rtf1\ansi\pard\plain\pagebb First\par\pard\plain Same\par\pard\plain\pagebb Second\par}`,
+      ),
+    );
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages.map((page) => page.html.replaceAll(/<[^>]*>/g, ""))).toEqual([
+      "FirstSame",
+      "Second",
+    ]);
+    const footnote = openRtf(bytes(String.raw`{\rtf1 A{\footnote Note\par\pard\pagebb More}B}`));
+    if (footnote.type !== "document") throw new Error("Expected document");
+    expect(footnote.pages.map((page) => page.html)).toEqual([
+      "<p data-rtf-whitespace>AB</p><hr><p data-rtf-whitespace>Note<br>More</p>",
+    ]);
   });
 
   it("shows RTF footnotes after the page text", () => {
@@ -210,6 +269,30 @@ describe("document preview contents", () => {
     );
   });
 
+  it("shows LibreOffice superscript and subscript runs raised or lowered with \\up and \\dn", () => {
+    // LibreOffice Writer writes x² and H₂O as \up and \dn with an \updnprop destination, not \super.
+    const source = String.raw`{\rtf1\ansi{\pard x}{{\*\updnprop8000}\up8
+2}{
+ and H}{{\*\updnprop8000}\dn2
+2}{
+O, then {\up0 level} again.}
+\par}`;
+    const result = openRtf(bytes(source));
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace>x<sup>2</sup> and H<sub>2</sub>O, then level again.<br></p>",
+    );
+  });
+
+  it("keeps RTF footnotes after blank source lines", () => {
+    const source = String.raw`{\rtf1 A{\super\chftn}{\*${"\r\n".repeat(40)}\footnote\pard{\super\chftn} Comment.}B}`;
+    const result = openRtf(bytes(source));
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace>A<sup>1</sup>B</p><hr><p data-rtf-whitespace><sup>1</sup> Comment.</p>",
+    );
+  });
+
   it.each(["?", String.raw`\'3f`, String.raw`\\`])(
     "consumes skipped rich text Unicode fallback %s",
     (fallback) => {
@@ -218,6 +301,42 @@ describe("document preview contents", () => {
       expect(result.pages[0]!.html).toBe("<p data-rtf-whitespace>Hello</p>");
     },
   );
+
+  it("keeps successive rows of a nested RTF table on separate lines", () => {
+    const source = String.raw`{\rtf1\ansi
+\pard Before table\par
+\trowd\cellx3000
+\pard\intbl\itap2 Item\nestcell\pard\intbl\itap2 Quantity\nestcell
+{\*\nesttableprops\trowd\cellx1500\cellx3000\nestrow}{\nonesttables\par}
+\pard\intbl\itap2 Bolts\nestcell\pard\intbl\itap2 Four\nestcell
+{\*\nesttableprops\trowd\cellx1500\cellx3000\nestrow}{\nonesttables\par}
+\pard\intbl\itap1\cell\row
+\pard After table\par
+}`;
+    const result = openRtf(bytes(source));
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p data-rtf-whitespace>Before table<br>Item\tQuantity\t<br>Bolts\tFour\t<br>After table<br></p>",
+    );
+  });
+
+  it.each([
+    ["a child destination", String.raw`A{\*\nesttableprops{\*\vendor\nestrow}\nestrow}B`, "A<br>B"],
+    [
+      "a compatibility paragraph",
+      String.raw`{\intbl\itap2 A\nestcell}{\*\nesttableprops\nestrow}{\nonesttables\par}{\intbl\itap2 B\nestcell}{\*\nesttableprops\nestrow}`,
+      "A\t<br>B\t<br>",
+    ],
+    [
+      "an ungrouped row marker",
+      String.raw`\intbl A\nestcell\nestrow B\nestcell\nestrow`,
+      "A\t<br>B\t<br>",
+    ],
+  ])("keeps nested row boundaries with %s", (_name, source, expected) => {
+    const result = openRtf(bytes(String.raw`{\rtf1\ansi ` + source + "}"));
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(`<p data-rtf-whitespace>${expected}</p>`);
+  });
 
   it("reads EPUB chapters independently of the total rendered size", async () => {
     const archive = new JSZip()
@@ -235,6 +354,24 @@ describe("document preview contents", () => {
     const book = await openEpub(archive);
     expect(book.chapters).toHaveLength(30);
     expect((await book.page(29)).html).toBe("<figcaption></figcaption>".repeat(30_000));
+  });
+
+  it("links EPUB anchors with a query and no path to the current chapter", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "chapter.xhtml",
+        '<html><body><p id="note">Hi</p><a href="#note">control</a><a href="?x=1#note">query</a></body></html>',
+      );
+    const { html } = await (await openEpub(archive)).page(0);
+    expect(html).toContain('<a href="#" data-epub-index="0" data-epub-anchor="note">query</a>');
   });
 
   it("skips broken EPUB encryption metadata and reports declared DRM", async () => {
@@ -303,6 +440,9 @@ describe("document preview contents", () => {
     const fallbacks = openRtf(bytes("{\\rtf1\\b\\uc1\\u-10179\\_\\uc0\\u-8576 }"));
     if (fallbacks.type !== "document") throw new Error("Expected document");
     expect(fallbacks.pages[0]!.html).toBe("<p data-rtf-whitespace><strong>🚀</strong></p>");
+    const longFallback = openRtf(bytes(String.raw`{\rtf1\ansi\uc11\u945abcdefghijkZ}`));
+    if (longFallback.type !== "document") throw new Error("Expected document");
+    expect(longFallback.pages[0]!.html).toBe("<p data-rtf-whitespace>αZ</p>");
     const escapedBreak = openRtf(bytes("{\\rtf1\\b A\\u66\\\nC\\par D}"));
     if (escapedBreak.type !== "document") throw new Error("Expected document");
     expect(escapedBreak.pages[0]!.html).toBe(
@@ -544,6 +684,14 @@ Third}`;
                 { data: { "text/html": ["<b>Results</b>"], "text/plain": ["Results"] } },
                 { output_type: "display_data", data: { "text/markdown": ["| a |\n", "|---|"] } },
                 { data: { "text/plain": "plain wins", "text/markdown": "**markdown**" } },
+                { data: { "text/plain": "", "text/markdown": "**ready**" } },
+                {
+                  data: {
+                    "text/plain":
+                      "\u001b[0m\u001b[2K\u001b[?25l\u001b]0;title\u0007\u001b]0;title\u001b\\",
+                    "text/markdown": "ANSI fallback",
+                  },
+                },
                 { output_type: "stream", name: "stdout", text: "Status: 10%" },
                 { output_type: "stream", name: "stdout", text: ["\r", "Status: Done\n"] },
                 { output_type: "stream", name: "stderr", text: "\rDiagnostic" },
@@ -573,6 +721,8 @@ Third}`;
             { kind: "html", text: "<b>Results</b>" },
             { kind: "text", text: "| a |\n|---|" },
             { kind: "text", text: "plain wins" },
+            { kind: "text", text: "**ready**" },
+            { kind: "text", text: "ANSI fallback" },
             { kind: "text", text: "Status: Done\n" },
             { kind: "text", text: "Diagnostic" },
             { kind: "text", text: "Keep this" },
@@ -591,6 +741,9 @@ Third}`;
       [{ kernelspec }, "python"],
       [{ language_info: { name: "" }, kernelspec }, "python"],
       [{ language_info: { name: "python" }, kernelspec: { language: "r" } }, "python"],
+      [{ kernelspec: { name: "Python3" } }, "python"],
+      [{ kernelspec: { name: { toString: null } } }, "text"],
+      [{ language_info: { name: { toString: null } }, kernelspec: { language: "r" } }, "r"],
     ] as const) {
       expect(
         openNotebook(bytes(JSON.stringify({ nbformat: 4, metadata, cells: [] }))),
@@ -684,7 +837,7 @@ Third}`;
     ).toThrow(expect.objectContaining({ code: "notebook-unsupported" }));
   });
 
-  it("removes saved terminal cursor and erase sequences from notebook output", () => {
+  it("applies saved line erases only to notebook stream output", () => {
     const result = openNotebook(
       bytes(
         JSON.stringify({
@@ -698,14 +851,15 @@ Third}`;
                   output_type: "stream",
                   name: "stderr",
                   text: [
-                    "\u001b[?25lepoch 1\u001b[K\n",
+                    "\u001b[?25lepoch 10\repoch 1\u001b[K\n",
                     "\u001b[Aepoch 2\u001b[",
                     "2K\u001b[?25h\n",
+                    "abcde\rX\u001b[1K\n",
                   ],
                 },
                 {
                   output_type: "execute_result",
-                  data: { "text/plain": "\u001b[1Gready\u001b[0K" },
+                  data: { "text/plain": "\u001b[1Gready\u001b[2K" },
                 },
               ],
             },
@@ -715,9 +869,191 @@ Third}`;
     );
     if (result.type !== "notebook") throw new Error("Expected notebook");
     expect(result.cells[0]!.outputs).toEqual([
-      { kind: "text", text: "epoch 1\nepoch 2\n" },
+      { kind: "text", text: "epoch 1\n\n  cde\n" },
       { kind: "text", text: "ready" },
     ]);
+  });
+
+  it("counts a run of saved stream records as one notebook output", () => {
+    // nbclient (papermill, nbconvert --execute) saves each kernel flush as its own record.
+    const records = Array.from({ length: 150 }, (_, index) => ({
+      output_type: "stream",
+      name: "stdout",
+      text: `step ${index}\n`,
+    }));
+    const notebook = (outputs: unknown[]) =>
+      bytes(JSON.stringify({ nbformat: 4, cells: [{ cell_type: "code", source: "", outputs }] }));
+    const result = openNotebook(notebook(records));
+    if (result.type !== "notebook") throw new Error("Expected notebook");
+    expect(result.cells[0]!.outputs).toEqual([
+      { kind: "text", text: records.map((record) => record.text).join("") },
+    ]);
+    const results = Array.from({ length: 101 }, () => ({
+      output_type: "display_data",
+      data: { "text/plain": "x" },
+    }));
+    expect(() => openNotebook(notebook(results))).toThrow(
+      expect.objectContaining({ code: "notebook-too-many-outputs" }),
+    );
+  });
+
+  it("keeps bold, italic, underline and strikethrough from ODT character styles", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties fo:font-weight="bold" fo:font-style="italic" style:text-underline-style="solid" style:text-line-through-style="solid"/></style:style><style:style style:name="T2" style:family="text"><style:text-properties style:text-underline-style="none"/></style:style></office:automatic-styles><office:body><office:text><text:p>A <text:span text:style-name="T1">styled</text:span> <text:span text:style-name="T2">plain</text:span></text:p></office:text></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p>A <span><strong><em><u><s>styled</s></u></em></strong></span> <span>plain</span></p>",
+    );
+  });
+
+  it("keeps superscript and subscript from ODT character styles", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties style:text-position="33% 80%"/></style:style><style:style style:name="T2" style:family="text"><style:text-properties style:text-position="-8% 80%"/></style:style><style:style style:name="T3" style:family="text"><style:text-properties style:text-position="0% 100%"/></style:style></office:automatic-styles><office:body><office:text><text:p>E=mc<text:span text:style-name="T1">2</text:span> H<text:span text:style-name="T2">2</text:span>O <text:span text:style-name="T1">up<text:span text:style-name="T3">base</text:span></text:span></text:p></office:text></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p>E=mc<span><sup>2</sup></span> H<span><sub>2</sub></span>O <span><sup>up</sup><span>base</span></span></p>",
+    );
+  });
+
+  it("keeps bold, italic and underline from ODP character styles", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties fo:font-style="italic" style:text-underline-style="solid" fo:font-weight="bold"/></style:style></office:automatic-styles><office:body><office:presentation><draw:page draw:name="p1"><draw:frame><draw:text-box><text:p>Plain <text:span text:style-name="T1">Marked</text:span> end</text:p></draw:text-box></draw:frame></draw:page></office:presentation></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "odp");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p>Plain <span><strong><em><u>Marked</u></em></strong></span> end</p>",
+    );
+  });
+
+  it("keeps underline and strikethrough set by an ODT heading paragraph style", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles><style:style style:name="P2" style:family="paragraph"><style:text-properties fo:font-weight="bold" style:text-underline-style="solid"/></style:style><style:style style:name="P3" style:family="paragraph"><style:text-properties style:text-line-through-style="solid"/></style:style></office:automatic-styles><office:body><office:text><text:h text:style-name="P2" text:outline-level="2">Underlined</text:h><text:h text:style-name="P3" text:outline-level="3">Struck</text:h></office:text></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe("<h2><u>Underlined</u></h2><h3><s>Struck</s></h3>");
+  });
+
+  it("shows each ODP slide's number for a slide number field", async () => {
+    // Impress saves the field in a slide shape as the placeholder "<number>", not the slide number.
+    const field = "<text:page-number>&lt;number&gt;</text:page-number>";
+    const page = (name: string, paragraph: string) =>
+      `<draw:page draw:name="${name}"><draw:frame><draw:text-box>${paragraph}</draw:text-box></draw:frame></draw:page>`;
+    const archive = new JSZip().file(
+      "content.xml",
+      `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties style:text-position="33% 80%"/></style:style><style:style style:name="T2" style:family="text"><style:text-properties text:display="none"/></style:style></office:automatic-styles><office:body><office:presentation>${page("One", `<text:p>Slide ${field}</text:p>`)}${page("Two", `<text:p>Slide <text:span text:style-name="T1">${field}</text:span><text:span text:style-name="T2">${field}</text:span></text:p>`)}</office:presentation></office:body></office:document-content>`,
+    );
+    const result = await openDocument(archive, "odp");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages.map((page) => page.html)).toEqual([
+      "<p>Slide 1</p>",
+      "<p>Slide <span><sup>2</sup></span></p>",
+    ]);
+  });
+
+  it("resets bold inside an ODT span styled at normal weight", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles><style:style style:name="B" style:family="text"><style:text-properties fo:font-weight="bold"/></style:style><style:style style:name="N" style:family="text"><style:text-properties fo:font-weight="normal"/></style:style><style:style style:name="I" style:family="text"><style:text-properties fo:font-style="italic"/></style:style></office:automatic-styles><office:body><office:text><text:p><text:span text:style-name="B">Bold <text:span text:style-name="N">normal</text:span> <text:span text:style-name="I">inherited</text:span> bold</text:span></text:p></office:text></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p><span><strong>Bold <span data-odf-normal-weight>normal</span> <span><em>inherited</em></span> bold</strong></span></p>",
+    );
+  });
+
+  it("resets italic inside an ODT span styled at normal font style", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles><style:style style:name="I" style:family="text"><style:text-properties fo:font-style="italic"/></style:style><style:style style:name="N" style:family="text"><style:text-properties fo:font-style="normal"/></style:style></office:automatic-styles><office:body><office:text><text:p><text:span text:style-name="I">Italic <text:span text:style-name="N">upright</text:span> italic</text:span></text:p></office:text></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p><span><em>Italic <span data-odf-normal-style>upright</span> italic</em></span></p>",
+    );
+  });
+
+  it("keeps bold, italic and underline set by ODT paragraph styles", async () => {
+    // LibreOffice writes these for a bold Table Heading or Title paragraph, or a paragraph styled in HTML.
+    const archive = new JSZip()
+      .file(
+        "styles.xml",
+        '<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:styles><style:style style:name="Title" style:family="paragraph"><style:text-properties fo:font-weight="bold"/></style:style></office:styles></office:document-styles>',
+      )
+      .file(
+        "content.xml",
+        '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles><style:style style:name="P1" style:family="paragraph" style:parent-style-name="Title"><style:text-properties fo:font-style="italic" style:text-underline-style="solid"/></style:style></office:automatic-styles><office:body><office:text><text:p text:style-name="Title">Bold</text:p><text:p text:style-name="P1">Both</text:p></office:text></office:body></office:document-content>',
+      );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p><strong>Bold</strong></p><p><strong><em><u>Both</u></em></strong></p>",
+    );
+  });
+
+  it("keeps ODS column addresses after a hidden run wider than 1,024 columns", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document><table:table><table:table-column table:number-columns-repeated="1025" table:visibility="collapse"/><table:table-column/><table:table-row><table:table-cell table:number-columns-repeated="1025"/><table:table-cell office:string-value="In stock"/></table:table-row></table:table></office:document>',
+    );
+    const result = await openDocument(archive, "ods");
+    if (result.type !== "ods") throw new Error("Expected workbook");
+    expect(result.sheets[0]!.rows).toEqual([["In stock"]]);
+    expect(result.sheets[0]!.columnIndexes?.[0]).toBe(1025);
+  });
+
+  it.each([
+    {
+      name: "a populated hidden run",
+      count: 1025,
+      cells:
+        '<table:table-cell table:number-columns-repeated="1025" office:string-value="Hidden"/>',
+    },
+    {
+      name: "an oversized hidden cell",
+      count: 1101,
+      cells: `<table:table-cell table:number-columns-repeated="1100"/><table:table-cell office:string-value="${"x".repeat(10001)}"/>`,
+    },
+  ])("excludes $name from ODS preview limits", async ({ count, cells }) => {
+    const archive = new JSZip().file(
+      "content.xml",
+      `<office:document><table:table><table:table-column table:number-columns-repeated="${count}" table:visibility="collapse"/><table:table-row>${cells}<table:table-cell office:string-value="Visible"/></table:table-row></table:table></office:document>`,
+    );
+    const result = await openDocument(archive, "ods");
+    if (result.type !== "ods") throw new Error("Expected workbook");
+    expect(result.sheets[0]).toMatchObject({ rows: [["Visible"]], truncated: false });
+  });
+
+  it.each([
+    {
+      name: "column declarations",
+      columns: `<table:table-column table:number-columns-repeated="${Number.MAX_SAFE_INTEGER}" table:visibility="collapse"/><table:table-column/>`,
+      cells: "",
+    },
+    {
+      name: "row cells",
+      columns: "",
+      cells: `<table:table-cell table:number-columns-repeated="${Number.MAX_SAFE_INTEGER}"/>`,
+    },
+  ])("rejects overflowing ODS $name", async ({ columns, cells }) => {
+    const archive = new JSZip().file(
+      "content.xml",
+      `<office:document><table:table>${columns}<table:table-row>${cells}<table:table-cell office:string-value="Visible"/></table:table-row></table:table></office:document>`,
+    );
+    await expect(openDocument(archive, "ods")).rejects.toMatchObject({
+      code: "repeated-content-invalid",
+    });
   });
 
   it("bounds repeated OpenDocument spreadsheet cells and keeps sheet names and values", async () => {
@@ -752,16 +1088,25 @@ Third}`;
   });
 
   it("keeps the text of shapes anchored to an ODS cell out of its value", async () => {
+    const inlineShape =
+      '<draw:frame text:anchor-type="as-char"><draw:text-box><text:p>Recount on Monday</text:p></draw:text-box></draw:frame>';
     const archive = new JSZip().file(
       "content.xml",
       '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><office:body><office:spreadsheet><table:table table:name="Stock">' +
         '<table:table-row><table:table-cell><text:p>Apples</text:p></table:table-cell><table:table-cell office:value-type="float" office:value="42"><text:p>42</text:p><draw:custom-shape table:end-cell-address="Stock.D4"><text:p>Recount on Monday</text:p></draw:custom-shape></table:table-cell></table:table-row>' +
         '<table:table-row><table:table-cell><text:p>Pears</text:p></table:table-cell><table:table-cell><draw:frame table:end-cell-address="Stock.D6"><draw:text-box><text:p>Supplier late</text:p></draw:text-box></draw:frame></table:table-cell></table:table-row>' +
+        `<table:table-row><table:table-cell><text:p>Plums</text:p></table:table-cell><table:table-cell><text:list><text:list-item><text:p>Low<text:s/><text:span>${inlineShape}stock</text:span></text:p></text:list-item></text:list></table:table-cell></table:table-row>` +
+        `<table:table-row><table:table-cell><text:p>Figs</text:p></table:table-cell><table:table-cell office:value-type="string" office:string-value="Available"><text:p>${inlineShape}</text:p><text:p>${inlineShape}</text:p></table:table-cell></table:table-row>` +
         "</table:table></office:spreadsheet></office:body></office:document-content>",
     );
     const result = await openDocument(archive, "ods");
     if (result.type !== "ods") throw new Error("Expected workbook");
-    expect(result.sheets[0]!.rows).toEqual([["Apples", "42"], ["Pears"]]);
+    expect(result.sheets[0]!.rows).toEqual([
+      ["Apples", "42"],
+      ["Pears"],
+      ["Plums", "Low stock"],
+      ["Figs", "Available"],
+    ]);
   });
 
   it("reads an ODS time cell that has no display paragraph", async () => {
@@ -788,6 +1133,17 @@ Third}`;
     expect(result.sheets[0]).toMatchObject({ rowCount: 0, columns: 0 });
     expect(result.sheets[1]).toMatchObject({ rowCount: 1, columns: 3 });
     expect(result.sheets[2]).toMatchObject({ rowCount: 500, columns: 1, truncated: true });
+  });
+
+  it("keeps an ODS cell blank when its number format hides the value", async () => {
+    // Calc writes an empty display paragraph for a cell formatted to show nothing, such as ";;;".
+    const archive = new JSZip().file(
+      "content.xml",
+      `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet><table:table table:name="Values"><table:table-row><table:table-cell office:value-type="float" office:value="12345"><text:p/></table:table-cell><table:table-cell office:value-type="float" office:value="7"><text:p>7</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>`,
+    );
+    const result = await openDocument(archive, "ods");
+    if (result.type !== "ods") throw new Error("Expected workbook");
+    expect(result.sheets[0]!.rows).toEqual([["", "7"]]);
   });
 
   it.each([1, 500])("ignores styled ODS filler after %s populated rows", async (count) => {
@@ -819,6 +1175,63 @@ Third}`;
       if (gap === 2) expect(result.sheets[0]!.rows[3]).toEqual(["", "", "Last"]);
     },
   );
+
+  it("hides ODS rows and columns that Calc hides or filters out", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet><table:table table:name="Staff">' +
+        '<table:table-column/><table:table-column table:visibility="collapse"/><table:table-column table:number-columns-repeated="2"/>' +
+        "<table:table-row><table:table-cell><text:p>Name</text:p></table:table-cell><table:table-cell><text:p>Salary</text:p></table:table-cell><table:table-cell><text:p>Team</text:p></table:table-cell></table:table-row>" +
+        "<table:table-row><table:table-cell><text:p>Ada</text:p></table:table-cell><table:table-cell><text:p>900</text:p></table:table-cell><table:table-cell><text:p>North</text:p></table:table-cell></table:table-row>" +
+        '<table:table-row table:visibility="collapse"><table:table-cell><text:p>Draft</text:p></table:table-cell></table:table-row>' +
+        '<table:table-row table:visibility="filter"><table:table-cell><text:p>Bob</text:p></table:table-cell><table:table-cell><text:p>800</text:p></table:table-cell><table:table-cell><text:p>South</text:p></table:table-cell></table:table-row>' +
+        "<table:table-row><table:table-cell><text:p>Cy</text:p></table:table-cell><table:table-cell><text:p>700</text:p></table:table-cell><table:table-cell><text:p>East</text:p></table:table-cell></table:table-row>" +
+        "</table:table></office:spreadsheet></office:body></office:document-content>",
+    );
+    const result = await openDocument(archive, "ods");
+    if (result.type !== "ods") throw new Error("Expected workbook");
+    const sheet = result.sheets[0]!;
+    expect(sheet.rows).toEqual([
+      ["Name", "Team"],
+      ["Ada", "North"],
+      ["Cy", "East"],
+    ]);
+    // Labels keep Calc's addresses: Team stays in column C, Cy in row 5.
+    expect(sheet.columnIndexes?.slice(0, 2)).toEqual([0, 2]);
+    expect(sheet.rowIndexes).toEqual([0, 1, 4]);
+  });
+
+  it("hides ODS sheets whose table style sets table:display to false", async () => {
+    const ns =
+      'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"';
+    const archive = new JSZip().file(
+      "content.xml",
+      `<office:document-content ${ns}><office:automatic-styles>` +
+        '<style:style style:name="ta1" style:family="table"><style:table-properties table:display="true"/></style:style>' +
+        '<style:style style:name="ta2" style:family="table"><style:table-properties table:display="false"/></style:style>' +
+        '<style:style style:name="ta_extref" style:family="table"><style:table-properties table:display="false"/></style:style>' +
+        "</office:automatic-styles><office:body><office:spreadsheet>" +
+        '<table:table table:name="Summary" table:style-name="ta1"><table:table-row><table:table-cell><text:p>Visible</text:p></table:table-cell></table:table-row></table:table>' +
+        '<table:table table:name="Private" table:style-name="ta2"><table:table-row><table:table-cell><text:p>Secret</text:p></table:table-cell></table:table-row></table:table>' +
+        '<table:table table:name="Notes"><table:table-row><table:table-cell><text:p>Plain</text:p></table:table-cell></table:table-row></table:table>' +
+        `<table:table table:name="'file:///rates.ods'#Rates" table:style-name="ta_extref"><table:table-source table:mode="copy-results-only" table:table-name="Rates"/><table:table-row><table:table-cell><text:p>Cached</text:p></table:table-cell></table:table-row></table:table>` +
+        "</office:spreadsheet></office:body></office:document-content>",
+    );
+    const result = await openDocument(archive, "ods");
+    if (result.type !== "ods") throw new Error("Expected workbook");
+    expect(result.sheets.map((sheet) => sheet.name)).toEqual(["Summary", "Notes"]);
+    expect(result.sheets[0]!.rows).toEqual([["Visible"]]);
+    const hiddenOnly = new JSZip().file(
+      "content.xml",
+      `<office:document-content ${ns}><office:automatic-styles>` +
+        '<style:style style:name="ta2" style:family="table"><style:table-properties table:display="false"/></style:style>' +
+        '</office:automatic-styles><office:body><office:spreadsheet><table:table table:name="Only" table:style-name="ta2"/></office:spreadsheet></office:body></office:document-content>',
+    );
+    await expect(openDocument(hiddenOnly, "ods")).rejects.toMatchObject({
+      _tag: "PreviewError",
+      code: "ods-sheet-count",
+    });
+  });
 
   const approved = "<text:p>Approved <text:span>now</text:span></text:p>";
   const approvedRow = `<tr>${"<td><p>Approved <span>now</span></p></td>".repeat(2)}</tr>`;
@@ -928,6 +1341,35 @@ Third}`;
     if (result.type !== "document") throw new Error("Expected document");
     expect(result.pages[0]!.html).toBe(
       "<p>Gate code is posted.</p><p>Shown field visible note<span data-odf-whitespace> </span>end.</p><p>Kept paragraph.</p><p>Outer stays.</p>",
+    );
+  });
+
+  it("omits ODT text hidden by paragraph styles", async () => {
+    const xml = [
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">',
+      '<office:automatic-styles><style:style style:name="P1" style:family="paragraph"><style:text-properties text:display="none"/></style:style>',
+      '<style:style style:name="P2" style:family="paragraph" style:parent-style-name="Retired"/>',
+      '<style:style style:name="Shown" style:family="text"><style:text-properties text:display="true"/></style:style></office:automatic-styles>',
+      "<office:body><office:text>",
+      '<text:p text:style-name="P1">Use the obsolete west entrance.</text:p>',
+      '<text:h text:outline-level="2" text:style-name="Retired">Retired section</text:h>',
+      '<text:p text:style-name="P2">Draft <text:span text:style-name="Shown">North entrance</text:span> only.</text:p>',
+      '<text:p text:style-name="TextOnly">Paragraph ignores text family.</text:p>',
+      "<text:p>Keep this.</text:p>",
+      "</office:text></office:body></office:document-content>",
+    ].join("");
+    const styles =
+      '<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:styles>' +
+      '<style:style style:name="Retired" style:family="paragraph"><style:text-properties text:display="none"/></style:style>' +
+      '<style:style style:name="TextOnly" style:family="text"><style:text-properties text:display="none"/></style:style>' +
+      "</office:styles></office:document-styles>";
+    const result = await openDocument(
+      new JSZip().file("content.xml", xml).file("styles.xml", styles),
+      "odt",
+    );
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe(
+      "<p><span>North entrance</span></p><p>Paragraph ignores text family.</p><p>Keep this.</p>",
     );
   });
 
@@ -1047,6 +1489,21 @@ Third}`;
       archive.file("content.xml", source);
       await expect(openDocument(archive, kind)).rejects.toMatchObject({ code: "xml-invalid" });
     }
+  });
+
+  it("leaves ODP objects hidden on screen out of slides", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:drawooo="http://openoffice.org/2010/draw"><office:body><office:presentation><draw:page>' +
+        '<draw:custom-shape draw:name="Visible"><text:p>Visible slide text</text:p></draw:custom-shape>' +
+        '<draw:custom-shape draw:name="Draft" drawooo:display="none"><text:p>Unshown slide draft</text:p></draw:custom-shape>' +
+        '<draw:frame drawooo:display="printer"><draw:text-box><text:p>Printer-only text</text:p></draw:text-box></draw:frame>' +
+        '<draw:frame drawooo:display="screen"><draw:text-box><text:p>Screen-only text</text:p></draw:text-box></draw:frame>' +
+        "</draw:page></office:presentation></office:body></office:document-content>",
+    );
+    const result = await openDocument(archive, "odp");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe("<p>Visible slide text</p><p>Screen-only text</p>");
   });
 
   it("counts ODT footnote marks against the preview size limit", async () => {
@@ -1420,6 +1877,42 @@ Third}`;
     }
   });
 
+  it("keeps each EPUB image's SVG view fragment", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="chapter.xhtml" media-type="application/xhtml+xml"/><item id="p" href="panels.svg" media-type="image/svg+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "panels.svg",
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><rect width="100" height="100" fill="red"/><rect x="100" width="100" height="100" fill="blue"/></svg>',
+      )
+      .file(
+        "chapter.xhtml",
+        '<html><head><style>p{background:url("panels.svg#svgView(viewBox(100 0 100 100))")}</style></head><body><img src="panels.svg#svgView(viewBox(0,0,100,100))" alt="red"/><img src="panels.svg#svgView(viewBox(100,0,100,100))" alt="blue"/><object type="image/svg+xml" data="panels.svg#svgView(viewBox(50,0,100,100))">mixed</object><video poster="panels.svg#svgView(viewBox(0,0,50,50))"/></body></html>',
+      );
+    const { html, assets, styles } = await (await openEpub(archive)).page(0);
+    try {
+      expect(assets).toHaveLength(1);
+      expect(styles?.[0]?.css).toContain(
+        `url("${assets[0]}#svgView(viewBox(100%200%20100%20100))")`,
+      );
+      expect(html).toContain(`poster="${assets[0]}#svgView(viewBox(0,0,50,50))"`);
+      const sources = [...html.matchAll(/src="([^"]*)"/g)].map((match) => match[1]);
+      expect(sources).toEqual([
+        `${assets[0]}#svgView(viewBox(0,0,100,100))`,
+        `${assets[0]}#svgView(viewBox(100,0,100,100))`,
+        `${assets[0]}#svgView(viewBox(50,0,100,100))`,
+      ]);
+    } finally {
+      for (const url of assets) URL.revokeObjectURL(url);
+    }
+  });
+
   it("keeps line-continued fonts in EPUB SVG stylesheets", async () => {
     const font = Buffer.concat([Buffer.from("OTTO"), Buffer.alloc(8)]).toString("base64");
     const continued = `${font.slice(0, 8)}\\\n${font.slice(8)}`;
@@ -1442,6 +1935,57 @@ Third}`;
     const { styles } = await (await openEpub(archive)).page(0);
     expect(styles?.[0]?.css).toContain(`font-family: A; src: url("data:font/otf;base64,${font}")`);
     expect(styles?.[0]?.css).toContain("font-family: B; src: url(about:blank)");
+  });
+
+  it("loads EPUB stylesheet assets whose URLs use CSS escapes", async () => {
+    const png =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==";
+    const rules = String.raw`.control{background:url("cover art.png")} .quoted{background:url("cover\ art.png")} .bare{background:url(cover\ art.png)} .hex{background:url(cover\20 art.png)}`;
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/><item id="c" href="cover%20art.png" media-type="image/png"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file("cover art.png", png, { base64: true })
+      .file("crlf.css", String.raw`.crlf{background:url(cover\20` + "\r\n" + "art.png)}")
+      .file(
+        "one.xhtml",
+        `<html><head><style>${rules}</style><link rel="stylesheet" href="crlf.css"/></head><body><p class="control">a</p><p class="quoted">b</p><p class="bare">c</p><p class="hex">d</p><p class="crlf">e</p></body></html>`,
+      );
+    const { styles, assets } = await (await openEpub(archive)).page(0);
+    try {
+      expect(assets).toHaveLength(1);
+      const url = `url("${assets[0]}")`;
+      expect(styles?.map((style) => style.css)).toEqual([
+        `.control{background:${url}} .quoted{background:${url}} .bare{background:${url}} .hex{background:${url}}`,
+        `.crlf{background:${url}}`,
+      ]);
+    } finally {
+      for (const asset of assets) URL.revokeObjectURL(asset);
+    }
+  });
+
+  it("follows EPUB stylesheet imports whose URLs use CSS escapes", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="one.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file("my style.css", ".imported{color:red}")
+      .file(
+        "one.xhtml",
+        String.raw`<html><head><style>@import "my style.css"; @import "my\ style.css"; @import url(my\ style.css); @import url(my\20 style.css); @import url("my\20 style.css");</style></head><body><p class="imported">a</p></body></html>`,
+      );
+    const { styles } = await (await openEpub(archive)).page(0);
+    expect(styles?.map((style) => style.css)).toEqual(Array(5).fill(".imported{color:red}"));
   });
 
   it("preserves MathML table frames and elementary arithmetic in EPUB chapters", async () => {
