@@ -42,6 +42,8 @@ describe("splitMarkdownBlocks", () => {
     "- one\n- two\n\n- loose three\n\n  continued\n\nAfter the list.",
     "1. first\n\n2. second\n\nText\n\n3) restarted",
     "```ts\nconst a = 1;\n\n\nconst b = 2;\n```\n\nafter\n\n~~~\nx\n\n~~~~\n\ny\n~~~\n\nend",
+    "```\nbody\n```\u00a0\n\nafter\n```",
+    "alpha\n\u00a0\nbeta",
     "> quote\n\n> another quote\n\n> [!NOTE]\n> alert",
     "See [ref].\n\n> [ref]: https://example.com",
     "See [multi line].\n\n[multi\nline]: https://example.com",
