@@ -32,7 +32,8 @@ export function ComposerApprovalPanel({
   const [alwaysAllow, setAlwaysAllow] = useState(false);
   const canRespond =
     expanded && !disabled && !isResponding && approval.responseCapability === "live";
-  const options = approval.options ?? DEFAULT_APPROVAL_OPTIONS;
+  const options: ReadonlyArray<{ readonly decision: ProviderApprovalDecision }> =
+    approval.options ?? DEFAULT_APPROVAL_OPTIONS;
   const primary = resolveApprovalPrimaryDecision(options, alwaysAllow);
   const decline = options.find((option) => option.decision === "decline");
   const respondFromShortcut = useEffectEvent((key: string) => {

@@ -2,7 +2,7 @@ import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";
 import { type TimelineRow, TimelineRowActivityCtx, TimelineRowCtx } from "./timelineRowContext";
@@ -1401,7 +1401,7 @@ function UserMessageMeta({
 }: {
   readonly unread: boolean;
   readonly intent: "steer" | "promoted_queued_to_steer";
-  readonly label: string;
+  readonly label: string | Msg;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -1439,7 +1439,7 @@ function userMessageIntentDescription(
 
 function resolveUserMessageMeta(
   intent: ChatMessage["inputIntent"],
-): { intent: "steer" | "promoted_queued_to_steer"; label: string } | null {
+): { intent: "steer" | "promoted_queued_to_steer"; label: string | Msg } | null {
   if (intent !== "steer" && intent !== "promoted_queued_to_steer") return null;
   return {
     intent,

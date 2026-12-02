@@ -50,10 +50,9 @@ export const DEFAULT_APPROVAL_OPTIONS = [
  * Allow sends accept, or accept for the session when
  * the session toggle is on. Providers that only advertise a broader accept get that.
  */
-export function resolveApprovalPrimaryDecision(
-  options: ReadonlyArray<ProviderApprovalOption>,
-  alwaysAllow: boolean,
-): ProviderApprovalOption | null {
+export function resolveApprovalPrimaryDecision<
+  Option extends Pick<ProviderApprovalOption, "decision">,
+>(options: ReadonlyArray<Option>, alwaysAllow: boolean): Option | null {
   const accept = options.find((option) => option.decision === "accept");
   const acceptForSession = options.find((option) => option.decision === "acceptForSession");
   if (accept && acceptForSession && alwaysAllow) return acceptForSession;

@@ -14,7 +14,7 @@ import {
   TerminalIcon,
   type LucideIcon,
 } from "lucide-react";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
@@ -44,12 +44,17 @@ export type SlashCommandState = "running" | "done" | "failed" | "stopped";
 
 interface Presentation {
   readonly icon: LucideIcon;
-  readonly running: string;
-  readonly done: string;
-  readonly failed: string;
+  readonly running: string | Msg;
+  readonly done: string | Msg;
+  readonly failed: string | Msg;
 }
 
-const present = (icon: LucideIcon, running: string, done: string, failed: string) => ({
+const present = (
+  icon: LucideIcon,
+  running: string | Msg,
+  done: string | Msg,
+  failed: string | Msg,
+) => ({
   icon,
   running,
   done,
