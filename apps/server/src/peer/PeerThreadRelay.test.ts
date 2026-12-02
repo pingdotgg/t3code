@@ -3,6 +3,7 @@ import {
   EnvironmentId,
   EventId,
   type OrchestrationV2StoredEvent,
+  OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadStreamItem,
   type PeerLinkThreadReadError,
   PEER_LINK_THREAD_HISTORY_ROUTE,
@@ -25,7 +26,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
-import { HttpRouter, HttpServerResponse } from "effect/http";
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -191,6 +192,108 @@ it.effect("shows the thread it last relayed while the linked environment is gone
       yield* a.links.unlink(box.environmentId);
       expect(yield* a.sql`SELECT * FROM peer_linked_thread_snapshots`).toEqual([]);
       expect(yield* a.sql`SELECT * FROM peer_linked_thread_events`).toEqual([]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+const encodeHistoryPage = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ThreadHistoryPage));
+
+/** Runs `effect` against a box that is asleep, past the probe that finds it does not answer. */
+const whileAsleep = <A, E, R>(
+  b: { readonly unanswered: Queue.Queue<void> },
+  effect: Effect.Effect<A, E, R>,
+) =>
+  Effect.gen(function* () {
+    const fiber = yield* Effect.forkScoped(effect);
+    yield* Queue.take(b.unanswered);
+    yield* TestClock.adjust(Duration.seconds(10));
+    return yield* Fiber.join(fiber);
+  });
+
+it.effect("copies a thread nobody read, with all its history, before its machine goes", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      // A thread longer than one window: its snapshot is the latest turns, then two earlier pages.
+      const pages: Record<string, { nextCursor: string | null; hasMoreHistory: boolean }> = {
+        "cursor-1": { nextCursor: "cursor-2", hasMoreHistory: true },
+        "cursor-2": { nextCursor: null, hasMoreHistory: false },
+      };
+      const asked: Array<string> = [];
+      const frames = [
+        encodeStreamItem({
+          kind: "snapshot",
+          snapshotSequence: 7,
+          projection: boxProjection,
+          historyCursor: "cursor-1",
+          hasMoreHistory: true,
+        }),
+        encodeStreamItem({ kind: "event", ...archived(8) }),
+      ];
+      const b = yield* servePeer(
+        box,
+        Layer.empty,
+        Layer.mergeAll(
+          HttpRouter.add(
+            "GET",
+            PEER_LINK_THREAD_STREAM_ROUTE,
+            Effect.succeed(
+              HttpServerResponse.stream(
+                Stream.fromIterable(frames).pipe(
+                  Stream.map((frame) => `data: ${frame}\n\n`),
+                  Stream.concat(Stream.never),
+                  Stream.encodeText,
+                ),
+                { contentType: "text/event-stream" },
+              ),
+            ),
+          ),
+          HttpRouter.add(
+            "GET",
+            PEER_LINK_THREAD_HISTORY_ROUTE,
+            Effect.map(HttpServerRequest.HttpServerRequest, (request) => {
+              const cursor = new URLSearchParams(request.url.split("?")[1]).get("cursor")!;
+              asked.push(cursor);
+              return HttpServerResponse.jsonUnsafe(
+                encodeHistoryPage({ snapshotSequence: 7, items: [], ...pages[cursor]! }),
+              );
+            }),
+          ),
+        ),
+      );
+      const a = yield* makeLaptop;
+      yield* linkTo(a.links, b);
+
+      // The turn ends there with nobody reading it here.
+      yield* a.relay.capture(input);
+      expect(asked).toEqual(["cursor-1", "cursor-2"]);
+
+      // A reader later reconnects to a window of it: the copy keeps its earlier pages.
+      const live = yield* a.relay.subscribe(input).pipe(Stream.take(2), Stream.runCollect);
+      expect(live.map((item) => item.kind)).toEqual(["snapshot", "event"]);
+
+      yield* Ref.set(b.asleep, true);
+      const shown = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
+      const ended = yield* whileAsleep(
+        b,
+        a.relay.subscribe(input).pipe(
+          Stream.runForEach((item) => Queue.offer(shown, item)),
+          Effect.flip,
+        ),
+      );
+      expect(yield* Queue.takeAll(shown)).toMatchObject([
+        { kind: "snapshot", snapshotSequence: 7, historyCursor: "cursor-1", hasMoreHistory: true },
+        { kind: "event", sequence: 8 },
+      ]);
+      expect(ended).toMatchObject({ reason: "unreachable" });
+
+      // Its earlier turns load from the copy, down to the first.
+      expect(yield* whileAsleep(b, a.relay.historyPage({ ...input, cursor: "cursor-1" }))).toEqual(
+        expect.objectContaining({ nextCursor: "cursor-2", hasMoreHistory: true }),
+      );
+      expect(yield* whileAsleep(b, a.relay.historyPage({ ...input, cursor: "cursor-2" }))).toEqual(
+        expect.objectContaining({ nextCursor: null, hasMoreHistory: false }),
+      );
+      expect(asked).toEqual(["cursor-1", "cursor-2"]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

@@ -1,6 +1,7 @@
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import * as PeerThreadRelay from "../peer/PeerThreadRelay.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as WorkflowAgentThreads from "../workflows/WorkflowAgentThreads.ts";
 import { WorkflowForge, unavailable as unavailableForge } from "../workflows/WorkflowForge.ts";
@@ -12690,6 +12691,7 @@ it.layer(
                     Layer.mock(ThreadIssueService.ThreadIssueService)({}),
                     Layer.mock(PeerLinks.PeerLinks)({}),
                     Layer.mock(PeerMcpClient.PeerMcpClient)({}),
+                    Layer.mock(PeerThreadRelay.PeerThreadRelay)({ capture: () => Effect.void }),
                     Layer.mock(ProviderRegistry.ProviderRegistry)({}),
                     Layer.mock(ServerEnvironment.ServerEnvironment)({
                       getEnvironmentId: Effect.succeed(EnvironmentId.make("workflow-deadline")),

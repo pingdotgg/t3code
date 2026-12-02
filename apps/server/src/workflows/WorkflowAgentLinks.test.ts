@@ -1,4 +1,8 @@
-import { EnvironmentId, OrchestratorMcpFailure } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  OrchestratorMcpFailure,
+  type PeerLinkThreadInput,
+} from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -8,6 +12,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import * as PeerThreadRelay from "../peer/PeerThreadRelay.ts";
 import * as WorkflowAgentLinks from "./WorkflowAgentLinks.ts";
 
 const isFailure = Schema.is(OrchestratorMcpFailure);
@@ -22,8 +27,9 @@ interface Call {
 /** The other environment, played by the test: each tool answers from a list, in order. */
 const peer = (answers: Record<string, ReadonlyArray<unknown>>, enabled = true) => {
   const calls: Array<Call> = [];
+  const captured: Array<PeerLinkThreadInput> = [];
   const left = new Map(Object.entries(answers).map(([tool, list]) => [tool, [...list]]));
-  const layer = Layer.merge(
+  const layer = Layer.mergeAll(
     Layer.succeed(
       PeerMcpClient.PeerMcpClient,
       PeerMcpClient.PeerMcpClient.of({
@@ -41,8 +47,14 @@ const peer = (answers: Record<string, ReadonlyArray<unknown>>, enabled = true) =
       }),
     ),
     Layer.mock(PeerLinks.PeerLinks)({ enabled: Effect.succeed(enabled) }),
+    Layer.mock(PeerThreadRelay.PeerThreadRelay)({
+      capture: (thread) =>
+        Effect.sync(() => {
+          captured.push(thread);
+        }),
+    }),
   );
-  return { calls, layer };
+  return { calls, captured, layer };
 };
 
 const input = {
@@ -379,6 +391,8 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
       stopped.layer,
     );
     assert.deepStrictEqual(result, { ending: "stopped", detail: "interrupted", reply: "" });
+    // Its transcript is copied here before the run may stop or delete the machine.
+    assert.deepStrictEqual(stopped.captured, [{ environmentId: "env-b", threadId: "thread-1" }]);
     // Stopping names the step's turn, so a person's turn on that thread keeps going.
     yield* Effect.provide(
       Effect.flatMap(WorkflowAgentLinks.make, (links) =>
@@ -401,6 +415,8 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
     ).pipe(Effect.flip);
     assert.match(error.reason, /link revoked/);
     assert.equal(revoked.calls.length, 1);
+    // A failed wait still tries for a copy of what the thread holds.
+    assert.equal(revoked.captured.length, 1);
   }),
 );
 

@@ -1,11 +1,12 @@
 // Agent steps in a linked environment: the same three operations, as that environment's T3 tools.
 import {
-  type EnvironmentId,
+  EnvironmentId,
   OrchestratorMcpFailure,
   OrchestratorMcpThreadInterruptResult,
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
+  ThreadId,
 } from "@t3tools/contracts";
 import {
   fileBasename,
@@ -22,6 +23,7 @@ import type * as Schema from "effect/Schema";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import * as PeerThreadRelay from "../peer/PeerThreadRelay.ts";
 import {
   type AgentResult,
   type AgentTurn,
@@ -57,6 +59,7 @@ type Service = WorkflowAgents["Service"];
 export const make = Effect.gen(function* () {
   const peers = yield* PeerMcpClient.PeerMcpClient;
   const links = yield* PeerLinks.PeerLinks;
+  const threadRelay = yield* PeerThreadRelay.PeerThreadRelay;
 
   const callPeer = <S extends Schema.Decoder<unknown>>(
     environment: string,
@@ -252,7 +255,7 @@ export const make = Effect.gen(function* () {
     return { threadId: launched.threadId, turnId: launched.runId, environment };
   });
 
-  const result = Effect.fn("WorkflowAgentLinks.result")(function* (
+  const waitResult = Effect.fn("WorkflowAgentLinks.result")(function* (
     turn: AgentTurn,
     environment: string,
     options?: { readonly quiet?: Duration.Duration | undefined },
@@ -335,6 +338,17 @@ export const make = Effect.gen(function* () {
       yield* Effect.sleep("5 seconds");
     }
   });
+
+  // However the turn ends here, its transcript is copied before the run may stop the machine.
+  const result = (...args: Parameters<typeof waitResult>) =>
+    waitResult(...args).pipe(
+      Effect.ensuring(
+        threadRelay.capture({
+          environmentId: EnvironmentId.make(args[1]),
+          threadId: ThreadId.make(args[0].threadId),
+        }),
+      ),
+    );
 
   const interrupt = (
     threadId: string,

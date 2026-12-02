@@ -43,9 +43,12 @@ side lists and revokes it in Sharing & access like any other session, and owns i
   side, so idempotency keys must be hashed with the caller's namespace before forwarding.
 - **Clients read linked threads as standard thread streams.**
   [`PeerThreadRelay`](../../apps/server/src/peer/PeerThreadRelay.ts) proxies the same stream format
-  read-only so there is no second transcript schema to maintain. It keeps what it relayed (the last
-  snapshot and the events since) until the link is removed, and replays that copy when the linked
+  read-only so there is no second transcript schema to maintain. The linking side also keeps a full
+  copy (snapshot plus every earlier history page) of threads its own work runs there, taken as
+  each workflow or delegated turn ends rather than by a reader, and serves it when the linked
   machine does not answer, so a stopped or deleted worker's thread still opens without waking it.
+  A live reader only appends events to that copy; a windowed snapshot must never replace it, or
+  the earlier pages are lost.
 
 ## Hosted web is a client
 

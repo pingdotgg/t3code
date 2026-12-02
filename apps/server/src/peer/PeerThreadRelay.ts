@@ -39,8 +39,8 @@ const SILENT_STREAM_TIMEOUT = Duration.seconds(75);
 /**
  * Relays a linked environment's thread to a client of this environment, over the link this
  * environment already holds. The stream is the linked environment's own thread subscription,
- * passed on item by item. What it relays is kept here until the link goes, so a thread still
- * opens while its machine is stopped or deleted; the copy is replaced by each new snapshot.
+ * passed on item by item. A copy of the thread is kept here until the link goes (see `capture`),
+ * and is what a reader sees while the machine is stopped or deleted.
  */
 export class PeerThreadRelay extends Context.Service<
   PeerThreadRelay,
@@ -53,6 +53,12 @@ export class PeerThreadRelay extends Context.Service<
     readonly historyPage: (
       input: PeerLinkThreadHistoryInput,
     ) => Effect.Effect<OrchestrationV2ThreadHistoryPage, PeerLinkThreadReadError>;
+    /**
+     * Copies the whole thread (its snapshot and every earlier page) into this environment, so it
+     * still opens once the linked machine is stopped or gone. Called as work there ends a turn,
+     * whether or not anyone reads it. Never fails: a copy that cannot be taken keeps the last one.
+     */
+    readonly capture: (input: PeerLinkThreadInput) => Effect.Effect<void>;
     /** One item in full, for a row the reader opens. */
     readonly item: (
       input: PeerLinkThreadItemInput,
@@ -69,6 +75,13 @@ const encodeStreamItem = Schema.encodeEffect(
 const decodeHistoryPage = Schema.decodeUnknownEffect(
   Schema.toCodecJson(OrchestrationV2ThreadHistoryPage),
 );
+const HistoryPageJson = Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadHistoryPage));
+const encodeHistoryPageJson = Schema.encodeEffect(HistoryPageJson);
+const decodeHistoryPageJson = Schema.decodeUnknownEffect(HistoryPageJson);
+/** A copy stops here, so a peer that pages forever cannot hold the capture. */
+const MAX_CAPTURED_PAGES = 1_000;
+/** How long a capture waits for the snapshot that opens the thread's stream. */
+const CAPTURE_SNAPSHOT_TIMEOUT = Duration.seconds(30);
 const decodeItem = Schema.decodeUnknownEffect(Schema.toCodecJson(OrchestrationV2GetTurnItemResult));
 const decodeRefusal = Schema.decodeUnknownOption(Schema.Struct({ error: Schema.String }));
 
@@ -129,12 +142,42 @@ const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const sql = yield* SqlClient.SqlClient;
 
-  /** Keeps a relayed item in this environment's copy of the thread. */
+  /** Replaces the copy of a thread with `snapshot` and the pages before it. */
+  const replaceCopy = (
+    input: PeerLinkThreadInput,
+    snapshot: { readonly sequence: number; readonly json: string },
+    pages: ReadonlyArray<{ readonly cursor: string; readonly json: string }>,
+  ) =>
+    sql.withTransaction(
+      Effect.gen(function* () {
+        // Removes the events and pages of the copy before, by cascade.
+        yield* sql`
+          DELETE FROM peer_linked_thread_snapshots
+          WHERE environment_id = ${input.environmentId} AND thread_id = ${input.threadId}
+        `;
+        yield* sql`
+          INSERT INTO peer_linked_thread_snapshots
+            (environment_id, thread_id, snapshot_sequence, item_json)
+          VALUES (${input.environmentId}, ${input.threadId}, ${snapshot.sequence}, ${snapshot.json})
+        `;
+        for (const page of pages) {
+          yield* sql`
+            INSERT OR REPLACE INTO peer_linked_thread_history_pages
+              (environment_id, thread_id, cursor, page_json)
+            VALUES (${input.environmentId}, ${input.threadId}, ${page.cursor}, ${page.json})
+          `;
+        }
+      }),
+    );
+
+  /**
+   * Adds what a reader is shown live to the copy: each event after its snapshot, and a snapshot
+   * only when it holds the whole thread, since a window would drop the copy's earlier pages.
+   */
   const keep = Effect.fn("PeerThreadRelay.keep")(
     function* (input: PeerLinkThreadInput, item: OrchestrationV2ThreadStreamItem) {
-      if (item.kind !== "snapshot" && item.kind !== "event") return;
-      const json = yield* encodeStreamItem(item);
       if (item.kind === "event") {
+        const json = yield* encodeStreamItem(item);
         yield* sql`
           INSERT OR IGNORE INTO peer_linked_thread_events
             (environment_id, thread_id, sequence, item_json)
@@ -145,26 +188,28 @@ const make = Effect.gen(function* () {
         `;
         return;
       }
-      yield* sql.withTransaction(
-        Effect.gen(function* () {
-          yield* sql`
-            DELETE FROM peer_linked_thread_events
-            WHERE environment_id = ${input.environmentId} AND thread_id = ${input.threadId}
-          `;
-          yield* sql`
-            INSERT INTO peer_linked_thread_snapshots
-              (environment_id, thread_id, snapshot_sequence, item_json)
-            VALUES (${input.environmentId}, ${input.threadId}, ${item.snapshotSequence}, ${json})
-            ON CONFLICT (environment_id, thread_id) DO UPDATE SET
-              snapshot_sequence = excluded.snapshot_sequence,
-              item_json = excluded.item_json
-          `;
-        }),
-      );
+      if (item.kind !== "snapshot" || item.hasMoreHistory === true) return;
+      const json = yield* encodeStreamItem(item);
+      yield* replaceCopy(input, { sequence: item.snapshotSequence, json }, []);
     },
     // A copy that cannot be written leaves the live read as it was.
     Effect.catchCause((cause) => Effect.logWarning("Could not keep a linked thread", cause)),
   );
+
+  /** The copy's page that `cursor` continues to, for a reader whose machine does not answer. */
+  const keptPage = (input: PeerLinkThreadHistoryInput) =>
+    sql<{ readonly page_json: string }>`
+      SELECT page_json FROM peer_linked_thread_history_pages
+      WHERE environment_id = ${input.environmentId} AND thread_id = ${input.threadId}
+        AND cursor = ${input.cursor}
+    `.pipe(
+      Effect.flatMap((rows) =>
+        rows[0] === undefined
+          ? Effect.succeedNone
+          : decodeHistoryPageJson(rows[0].page_json).pipe(Effect.asSome),
+      ),
+      Effect.orElseSucceed(() => Option.none<OrchestrationV2ThreadHistoryPage>()),
+    );
 
   /** This environment's copy of the thread: its last snapshot, then the items relayed since. */
   const kept = (input: PeerLinkThreadInput) =>
@@ -340,12 +385,53 @@ const make = Effect.gen(function* () {
       );
     }).pipe(Stream.withSpan("PeerThreadRelay.subscribe"));
 
+  const fetchPage = (input: PeerLinkThreadHistoryInput) =>
+    readJson(
+      open(input, PEER_LINK_THREAD_HISTORY_ROUTE, { cursor: input.cursor }),
+      decodeHistoryPage,
+    );
+
+  const capture: PeerThreadRelay["Service"]["capture"] = Effect.fn("PeerThreadRelay.capture")(
+    function* (input) {
+      const first = yield* relay(input).pipe(
+        Stream.filter((item) => item.kind === "snapshot"),
+        Stream.runHead,
+        Effect.timeoutOption(CAPTURE_SNAPSHOT_TIMEOUT),
+        Effect.map(Option.flatten),
+      );
+      if (Option.isNone(first) || first.value.kind !== "snapshot") return;
+      const snapshot = first.value;
+      const pages: Array<{ cursor: string; json: string }> = [];
+      let cursor = snapshot.hasMoreHistory === true ? (snapshot.historyCursor ?? null) : null;
+      while (cursor !== null && pages.length < MAX_CAPTURED_PAGES) {
+        const page = yield* fetchPage({ ...input, cursor });
+        pages.push({ cursor, json: yield* encodeHistoryPageJson(page) });
+        cursor = page.hasMoreHistory && page.nextCursor !== cursor ? page.nextCursor : null;
+      }
+      yield* replaceCopy(
+        input,
+        { sequence: snapshot.snapshotSequence, json: yield* encodeStreamItem(snapshot) },
+        pages,
+      );
+    },
+    Effect.catchCause((cause) => Effect.logWarning("Could not copy a linked thread", cause)),
+  );
+
   return PeerThreadRelay.of({
     subscribe,
+    capture,
     historyPage: Effect.fn("PeerThreadRelay.historyPage")((input) =>
-      readJson(
-        open(input, PEER_LINK_THREAD_HISTORY_ROUTE, { cursor: input.cursor }),
-        decodeHistoryPage,
+      fetchPage(input).pipe(
+        // A machine that does not answer pages through the copy kept here.
+        Effect.catchIf(
+          (error) => error.reason === "unreachable",
+          (error) =>
+            keptPage(input).pipe(
+              Effect.flatMap(
+                Option.match({ onNone: () => Effect.fail(error), onSome: Effect.succeed }),
+              ),
+            ),
+        ),
       ),
     ),
     item: Effect.fn("PeerThreadRelay.item")((input) =>
