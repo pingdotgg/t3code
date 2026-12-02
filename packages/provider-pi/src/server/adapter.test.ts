@@ -1808,105 +1808,110 @@ describe("PiAdapter", () => {
       ],
     });
 
-  piTest(
-    "shows the members of an async pi-subagents workflow as running subagents",
-    Effect.gen(function* () {
-      const { fake, harness, thread } = yield* openPi();
-      const providerThread = thread.currentProviderThread();
-      yield* beginTurn(thread, fake);
-      const step = (id: string, state: string) => ({
-        id,
-        kind: "step",
-        label: id,
-        state,
-        startedAt: 1_000,
-        updatedAt: 2_000,
-        activity: { currentTool: "bash", turnCount: 1, toolCount: 1 },
-        agent: "scout",
-        model: "anthropic/claude-haiku-5-5",
-      });
-      const emitWorkflow = (state: string, alpha: string, beta: string) =>
-        emitAsyncWidget(fake, `widget-${state}`, [
-          {
-            id: "wf-1",
-            kind: "workflow",
-            label: "scout, scout",
-            state,
-            startedAt: 1_000,
-            updatedAt: 2_000,
-            children: [step("alpha", alpha), step("beta", beta)],
+  piEach(
+    [
+      { run: "failed", alpha: "running" },
+      { run: "failed", alpha: "paused" },
+      { run: "paused", alpha: "failed" },
+    ],
+    "tracks an async pi-subagents workflow with a $run run and a $alpha step until it settles",
+    ({ run, alpha }) =>
+      Effect.gen(function* () {
+        const { fake, harness, thread } = yield* openPi();
+        const providerThread = thread.currentProviderThread();
+        yield* beginTurn(thread, fake);
+        const step = (id: string, state: string) => ({
+          id,
+          kind: "step",
+          label: id,
+          state,
+          startedAt: 1_000,
+          updatedAt: 2_000,
+          activity: { currentTool: "bash", turnCount: 1, toolCount: 1 },
+          agent: "scout",
+          model: "anthropic/claude-haiku-5-5",
+        });
+        const emitWorkflow = (state: string, alpha: string, beta: string) =>
+          emitAsyncWidget(fake, `widget-${state}`, [
+            {
+              id: "wf-1",
+              kind: "workflow",
+              label: "scout, scout",
+              state,
+              startedAt: 1_000,
+              updatedAt: 2_000,
+              children: [step("alpha", alpha), step("beta", beta)],
+            },
+          ]);
+        const collectAfter = Effect.fn("PiTest.collectAsyncWorkflow")(function* (
+          marker: string,
+          from: number,
+        ) {
+          yield* fake.emit(pi.toolEnd(marker, marker, textResult("after")));
+          yield* awaitItem(harness, "dynamic_tool", (t) => t.toolName === marker);
+          const statuses = new Map<string, string>();
+          const pending: Array<boolean> = [];
+          for (const event of harness.events().slice(from)) {
+            if (event.type === "background_work.updated") pending.push(event.pending);
+            else if (event.type === "subagent.updated")
+              statuses.set(event.subagent.id, event.subagent.status);
+          }
+          return { statuses: [...statuses.values()].toSorted(), pending };
+        });
+        const hasBg = (t = providerThread, includeSubagents = true) =>
+          harness.session.hasPendingBackgroundWorkForThread!(
+            t,
+            includeSubagents ? { includeSubagents: true } : undefined,
+          );
+
+        const startIdx = harness.events().length;
+        // The launch snapshot precedes the tool result that names the run.
+        yield* emitWorkflow("running", "running", "running");
+        const wfDetails = {
+          mode: "workflow",
+          runId: "wf-1",
+          asyncId: "wf-1",
+          results: [],
+          workflowChildren: {
+            version: 1,
+            parentToolCallId: "call_wf",
+            workflowRunId: "wf-1",
+            inventoryComplete: false,
+            workflowState: "running",
+            children: [],
           },
-        ]);
-      const collectAfter = Effect.fn("PiTest.collectAsyncWorkflow")(function* (
-        marker: string,
-        from: number,
-      ) {
-        yield* fake.emit(pi.toolEnd(marker, marker, textResult("after")));
-        yield* awaitItem(harness, "dynamic_tool", (t) => t.toolName === marker);
-        const statuses = new Map<string, string>();
-        const pending: Array<boolean> = [];
-        for (const event of harness.events().slice(from)) {
-          if (event.type === "background_work.updated") pending.push(event.pending);
-          else if (event.type === "subagent.updated")
-            statuses.set(event.subagent.id, event.subagent.status);
-        }
-        return { statuses: [...statuses.values()].toSorted(), pending };
-      });
-      const hasBg = (t = providerThread, includeSubagents = true) =>
-        harness.session.hasPendingBackgroundWorkForThread!(
-          t,
-          includeSubagents ? { includeSubagents: true } : undefined,
+        };
+        yield* fake.emit(
+          pi.toolEnd(
+            "call_wf",
+            "subagent",
+            textResult("Async workflow started: wf-1", { details: wfDetails }),
+          ),
         );
+        assert.deepEqual(yield* collectAfter("marker-1", startIdx), {
+          statuses: ["running", "running"],
+          pending: [true],
+        });
 
-      const startIdx = harness.events().length;
-      // The launch snapshot precedes the tool result that names the run.
-      yield* emitWorkflow("running", "running", "running");
-      const wfDetails = {
-        mode: "workflow",
-        runId: "wf-1",
-        asyncId: "wf-1",
-        results: [],
-        workflowChildren: {
-          version: 1,
-          parentToolCallId: "call_wf",
-          workflowRunId: "wf-1",
-          inventoryComplete: false,
-          workflowState: "running",
-          children: [],
-        },
-      };
-      yield* fake.emit(
-        pi.toolEnd(
-          "call_wf",
-          "subagent",
-          textResult("Async workflow started: wf-1", { details: wfDetails }),
-        ),
-      );
-      assert.deepEqual(yield* collectAfter("marker-1", startIdx), {
-        statuses: ["running", "running"],
-        pending: [true],
-      });
+        const other = { ...providerThread, id: ProviderThreadId.make("other-provider-thread") };
+        assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
+        assert.isTrue(yield* hasBg(providerThread, true));
+        assert.isFalse(yield* hasBg(other, true));
+        assert.isFalse(yield* hasBg(providerThread, false));
 
-      const other = { ...providerThread, id: ProviderThreadId.make("other-provider-thread") };
-      assert.isTrue(yield* harness.session.hasPendingBackgroundWork!);
-      assert.isTrue(yield* hasBg(providerThread, true));
-      assert.isFalse(yield* hasBg(other, true));
-      assert.isFalse(yield* hasBg(providerThread, false));
-
-      const beforeSettle = harness.events().length;
-      // pi-subagents can mark the run settled one snapshot before the member that ran last.
-      yield* emitWorkflow("failed", "running", "failed");
-      yield* fake.emit(pi.toolEnd("marker-mid", "marker-mid", textResult("after")));
-      yield* awaitItem(harness, "dynamic_tool", (t) => t.toolName === "marker-mid");
-      assert.isTrue(yield* hasBg(providerThread, true));
-      yield* emitWorkflow("failed", "complete", "failed");
-      assert.deepEqual(yield* collectAfter("marker-2", beforeSettle), {
-        statuses: ["completed", "failed"],
-        pending: [false],
-      });
-      assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
-      assert.isFalse(yield* hasBg(providerThread, true));
-    }),
+        const beforeSettle = harness.events().length;
+        // pi-subagents can mark the run settled one snapshot before the member that ran last.
+        yield* emitWorkflow(run, alpha, "failed");
+        assert.deepEqual((yield* collectAfter("marker-mid", beforeSettle)).pending, []);
+        assert.isTrue(yield* hasBg(providerThread, true));
+        yield* emitWorkflow("failed", "complete", "failed");
+        assert.deepEqual(yield* collectAfter("marker-2", beforeSettle), {
+          statuses: ["completed", "failed"],
+          pending: [false],
+        });
+        assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+        assert.isFalse(yield* hasBg(providerThread, true));
+      }),
   );
 
   const settleAsyncRunAfterTurn = Effect.fn("PiTest.settleAsyncRunAfterTurn")(function* (

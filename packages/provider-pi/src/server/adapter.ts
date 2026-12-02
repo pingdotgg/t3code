@@ -8,6 +8,7 @@ import { readToolOutputImage } from "@t3tools/shared/toolOutput";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import * as Predicate from "effect/Predicate";
 import {
+  isOrchestrationV2WorkActive,
   ProviderDriverKind,
   type ChatAttachment,
   type ModelSelection,
@@ -1723,8 +1724,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         });
         const startedAt = turn.toolStartedAt.get(nativeTaskId) ?? emittedAt;
         turn.toolStartedAt.set(nativeTaskId, startedAt);
-        const finished =
-          task.status !== "running" && task.status !== "pending" && task.status !== "waiting";
+        const finished = !isOrchestrationV2WorkActive(task.status);
         const progress = task.progress === undefined ? {} : { progress: task.progress };
         yield* emit({
           type: "subagent.updated",
@@ -1790,7 +1790,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           const status = piAsyncSubagentStatus(recordString(child, "state"));
           if (recordString(child, "kind") !== "step" || id === undefined) continue;
           if (agent === undefined || status === undefined) continue;
-          if (status === "running" || status === "pending") childrenSettled = false;
+          if (isOrchestrationV2WorkActive(status)) childrenSettled = false;
           const model = recordString(child, "model") ?? null;
           const key = `${status}:${model}`;
           if (tracked.emitted.get(id) === key) continue;
@@ -1804,7 +1804,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           });
         }
         const runStatus = piAsyncSubagentStatus(recordString(run, "state"));
-        if (runStatus === undefined || runStatus === "running" || runStatus === "pending") return;
+        if (runStatus === undefined || isOrchestrationV2WorkActive(runStatus)) return;
         // pi-subagents can settle the run one snapshot before its last step.
         if (!childrenSettled) return;
         piAsyncRuns.delete(runId);
