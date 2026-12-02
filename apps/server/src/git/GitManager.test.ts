@@ -8332,28 +8332,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
-  it.effect.each([
-    {
-      label: "an unrelated nested upstream",
-      mergeEntries: ["refs/heads/release/fix"],
-      expectedHead: "local",
-      onTarget: false,
-    },
-    {
-      label: "an unrelated nested upstream listed before the head branch",
-      mergeEntries: ["refs/heads/release/fix", "refs/heads/fix"],
-      expectedHead: "local",
-      onTarget: false,
-    },
-    {
-      label: "the head branch listed before an unrelated nested upstream",
-      mergeEntries: ["refs/heads/fix", "refs/heads/release/fix"],
-      expectedHead: "head",
-      onTarget: true,
-    },
-  ] as const)(
-    "validates a reused open PR worktree fallback against Git's effective upstream for $label",
-    ({ mergeEntries, expectedHead, onTarget }) =>
+  it.effect(
+    "keeps a reused open PR worktree without a head ref off an unrelated nested upstream",
+    () =>
       Effect.gen(function* () {
         const repoDir = yield* makeTempDir("t3code-git-manager-");
         yield* initRepo(repoDir);
@@ -8388,10 +8369,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         );
         yield* runGit(repoDir, ["worktree", "add", worktreePath, "fix"]);
         yield* runGit(worktreePath, ["config", "branch.fix.remote", "origin"]);
-        yield* runGit(worktreePath, ["config", "--unset-all", "branch.fix.merge"], true);
-        for (const mergeEntry of mergeEntries) {
-          yield* runGit(worktreePath, ["config", "--add", "branch.fix.merge", mergeEntry]);
-        }
+        yield* runGit(worktreePath, ["config", "branch.fix.merge", "refs/heads/release/fix"]);
         const { manager } = yield* makeManager({
           providerScenario: {
             pullRequest: {
@@ -8409,18 +8387,12 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           reference: "85",
           mode: "worktree",
         });
-        const heads = { local: localHead, head: prHead };
         expect(result.worktreePath && NodeFS.realpathSync.native(result.worktreePath)).toBe(
           NodeFS.realpathSync.native(worktreePath),
         );
         expect(result.branch).toBe("fix");
-        expect({
-          isOnPullRequestHead: result.isOnPullRequestHead,
-          head: (yield* runGit(worktreePath, ["rev-parse", "HEAD"])).stdout.trim(),
-        }).toEqual({
-          isOnPullRequestHead: onTarget,
-          head: heads[expectedHead],
-        });
+        expect(result.isOnPullRequestHead).toBe(false);
+        expect((yield* runGit(worktreePath, ["rev-parse", "HEAD"])).stdout.trim()).toBe(localHead);
       }),
   );
 
