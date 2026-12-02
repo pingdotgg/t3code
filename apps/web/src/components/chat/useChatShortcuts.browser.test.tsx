@@ -407,14 +407,15 @@ it("routes shortcuts in portalled popups to the chat that opened them", async ()
     expect(finds).toEqual(["side", "main"]);
   });
 
-  // A menu the side chat opened portals out of its pane and still belongs to it.
+  // A menu the side chat opened portals out of its pane and keeps its keys from both chats.
   await userEvent.click(screen.getByRole("button", { name: "Side chat actions" }));
   await expect.element(screen.getByRole("menuitem", { name: "Copy" })).toBeVisible();
   await userEvent.keyboard("{Control>}{Shift>}MX{/Shift}f{/Control}");
   await vi.waitFor(() => {
     expect(toggles).toEqual(["model", "main"]);
-    expect(finds).toEqual(["side", "main", "side"]);
+    expect(finds).toEqual(["side", "main"]);
   });
+  await expect.element(screen.getByRole("menu")).toHaveFocus();
   await userEvent.keyboard("{Escape}");
   await expect.element(screen.getByRole("menuitem", { name: "Copy" })).not.toBeInTheDocument();
 
@@ -424,7 +425,7 @@ it("routes shortcuts in portalled popups to the chat that opened them", async ()
   await userEvent.keyboard("{Control>}{Shift>}M{/Shift}f{/Control}");
   await vi.waitFor(() => {
     expect(toggles).toEqual(["model", "main", "main"]);
-    expect(finds).toEqual(["side", "main", "side", "main"]);
+    expect(finds).toEqual(["side", "main", "main"]);
   });
 
   // Blurring out of the side chat to document.body lets a main shortcut reclaim popup ownership.
@@ -439,7 +440,7 @@ it("routes shortcuts in portalled popups to the chat that opened them", async ()
   await userEvent.keyboard("{Control>}{Shift>}M{/Shift}f{/Control}");
   await vi.waitFor(() => {
     expect(toggles).toEqual(["model", "main", "main", "main", "main"]);
-    expect(finds).toEqual(["side", "main", "side", "main", "main"]);
+    expect(finds).toEqual(["side", "main", "main", "main"]);
     expect(stops).toEqual([]);
     expect(findCloses).toEqual([]);
   });

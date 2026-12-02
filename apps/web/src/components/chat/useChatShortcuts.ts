@@ -67,6 +67,17 @@ export function isSideChatShortcutTarget(target: EventTarget | null): boolean {
   return sideChatOwnerFor(target) !== null;
 }
 
+/**
+ * Whether a side chat's key was pressed in its pane or a composer popup. Its other popups,
+ * such as a message menu, keep their keys: neither chat acts on them.
+ */
+export function isSideChatCommandTarget(target: EventTarget | null): boolean {
+  return (
+    target instanceof Element &&
+    (target.closest("[data-side-chat-pane]") !== null || isInsideComposerFloatingLayer(target))
+  );
+}
+
 function sideChatOwnerFor(target: EventTarget | null): Element | null {
   if (!(target instanceof Element)) return null;
   const pane = target.closest("[data-side-chat-pane]");
@@ -189,7 +200,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
   });
   const handleSideChatShortcut = useEffectEvent((event: KeyboardEvent, pane: HTMLElement) => {
     if (event.defaultPrevented || isCommandPaletteOpen()) return;
-    if (sideChatOwnerFor(event.target) !== pane) return;
+    if (sideChatOwnerFor(event.target) !== pane || !isSideChatCommandTarget(event.target)) return;
     const command = resolveChatShortcutCommand(event, input.keybindings, input.scriptKeybindings, {
       context: input.getShortcutContext(event.target),
     });
