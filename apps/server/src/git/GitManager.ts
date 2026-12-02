@@ -4599,7 +4599,8 @@ export const make = Effect.gen(function* () {
                     "pushRemote" in push && push.pushRemote && push.upstreamBranch
                       ? { remoteName: push.pushRemote, upstreamRef: push.upstreamBranch }
                       : undefined,
-                    stepBranch,
+                    // The push sent this branch, so the request must not follow a later checkout.
+                    currentBranch ?? undefined,
                   ),
                 ),
               )
