@@ -146,6 +146,7 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
             continue;
           }
           quote = "plain";
+          // A record's first field is quoted under either delimiter, so what follows its close decides.
           if (quotedRecordStart) {
             quotedRecordStart = false;
             if (char === "," || char === ";") return char;
