@@ -3799,35 +3799,55 @@ const make = Effect.gen(function* () {
       }
     };
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
+    let motionTimer: ReturnType<typeof setTimeout> | null = null;
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         if (settleTimer !== null) clearTimeout(settleTimer);
+        if (motionTimer !== null) clearTimeout(motionTimer);
       }),
     );
     const scheduleSettle = () => {
       if (settleTimer !== null) clearTimeout(settleTimer);
       settleTimer = setTimeout(() => {
         settleTimer = null;
-        if (motion && Date.now() - viewer.scrolledAt < SCREENCAST_SETTLE_MS) {
-          scheduleSettle();
-          return;
-        }
-        if (!motion && !mayHaveDropped) return;
+        if (!mayHaveDropped) return;
         mayHaveDropped = false;
-        if (motion) {
-          motion = false;
-          scrollBurstCount = 0;
-          void startScreencast(1);
-        }
         void pushStill(true);
       }, SCREENCAST_SETTLE_MS);
     };
+    const scheduleMotionRestore = (delayMs = SCREENCAST_SETTLE_MS) => {
+      if (motionTimer !== null) clearTimeout(motionTimer);
+      motionTimer = setTimeout(() => {
+        motionTimer = null;
+        if (!motion) return;
+        const remaining = SCREENCAST_SETTLE_MS - (Date.now() - viewer.scrolledAt);
+        if (remaining > 0) {
+          scheduleMotionRestore(remaining);
+          return;
+        }
+        motion = false;
+        scrollBurstCount = 0;
+        mayHaveDropped = false;
+        if (settleTimer !== null) {
+          clearTimeout(settleTimer);
+          settleTimer = null;
+        }
+        void startScreencast(1);
+        void pushStill(true);
+      }, delayMs);
+    };
+    const noteInteraction = (now = Date.now()) => {
+      const wasActive =
+        viewer.interactedAt > 0 && now - viewer.interactedAt < SCREENCAST_ACTIVE_WINDOW_MS;
+      viewer.interactedAt = now;
+      if (!wasActive) nextAckAt = Math.min(nextAckAt, now + SCREENCAST_ACTIVE_INTERVAL_MS);
+    };
     const noteScroll = () => {
       const now = Date.now();
-      const continuing = now - viewer.scrolledAt < SCREENCAST_MOTION_WINDOW_MS;
+      const continuing =
+        viewer.scrolledAt > 0 && now - viewer.scrolledAt < SCREENCAST_MOTION_WINDOW_MS;
       viewer.scrolledAt = now;
-      viewer.interactedAt = now;
-      nextAckAt = Math.min(nextAckAt, now);
+      noteInteraction(now);
       scrollBurstCount = continuing ? scrollBurstCount + 1 : 1;
       if (!motion && scrollBurstCount >= SCREENCAST_MOTION_EVENTS) {
         const scale = motionScale();
@@ -3836,16 +3856,12 @@ const make = Effect.gen(function* () {
           void startScreencast(scale);
         }
       }
-      if (motion) scheduleSettle();
-    };
-    const noteInteraction = () => {
-      const now = Date.now();
-      viewer.interactedAt = now;
-      nextAckAt = Math.min(nextAckAt, now);
+      if (motion) scheduleMotionRestore();
     };
     const ackScreencastFrame = (sessionId: number) => {
       const now = Date.now();
-      const active = now - viewer.interactedAt < SCREENCAST_ACTIVE_WINDOW_MS;
+      const active =
+        viewer.interactedAt > 0 && now - viewer.interactedAt < SCREENCAST_ACTIVE_WINDOW_MS;
       const intervalMs = active ? SCREENCAST_ACTIVE_INTERVAL_MS : SCREENCAST_IDLE_INTERVAL_MS;
       const ackAt = Math.max(now, nextAckAt);
       nextAckAt = ackAt + intervalMs;
@@ -3860,7 +3876,7 @@ const make = Effect.gen(function* () {
       screencastStarted = true;
       if (framesInFlight >= 2) mayHaveDropped = true;
       framesInFlight += 1;
-      if (motion || mayHaveDropped) scheduleSettle();
+      if (mayHaveDropped) scheduleSettle();
       viewer.push({
         _tag: "frame",
         data: Buffer.from(frame.data, "base64"),

@@ -2739,7 +2739,13 @@ it.effect(
         });
         yield* hiDpi.input({ type: "takeControl" });
         const hiDpiSession = contexts[0]!.sessions.at(-1)!;
+        const hiDpiSend = hiDpiSession.send.getMockImplementation()!;
+        const restarted = Promise.withResolvers<unknown>();
         hiDpiSession.send.mockClear();
+        hiDpiSession.send.mockImplementation((method, input) => {
+          if (method === "Page.startScreencast") restarted.resolve(input);
+          return hiDpiSend(method, input);
+        });
 
         // A single wheel notch stays crisp at full HiDPI resolution.
         yield* hiDpi.input({ type: "wheel", x: 100, y: 100, deltaY: 40 });
@@ -2749,15 +2755,10 @@ it.effect(
 
         // A continuous scroll burst immediately drops HiDPI down to 1x CSS pixels.
         yield* hiDpi.input({ type: "wheel", x: 100, y: 100, deltaY: 40 });
-        yield* Effect.promise(() =>
-          vi.waitFor(() =>
-            expect(
-              hiDpiSession.send.mock.calls.filter(([method]) => method === "Page.startScreencast"),
-            ).toEqual([
-              ["Page.startScreencast", expect.objectContaining({ maxWidth: 1280, maxHeight: 800 })],
-            ]),
-          ),
-        );
+        expect(yield* Effect.promise(() => restarted.promise)).toMatchObject({
+          maxWidth: 1280,
+          maxHeight: 800,
+        });
         yield* hiDpi.input({ type: "releaseControl" });
 
         // A 1x viewer never restarts its screencast during scrolling.
@@ -2777,6 +2778,149 @@ it.effect(
         ).toEqual([]);
       }),
     ).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "restores full HiDPI resolution after scrolling stops even while frames keep arriving",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { browser, tabId } = yield* ready;
+        vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+        vi.setSystemTime(10_000);
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+
+        const hiDpi = yield* browser.attachViewer({
+          ...viewerInput(tabId, true),
+          maxWidth: 2560,
+          maxHeight: 1600,
+        });
+        yield* hiDpi.input({ type: "takeControl" });
+        const session = contexts[0]!.sessions.at(-1)!;
+        const send = session.send.getMockImplementation()!;
+        const starts = yield* Queue.unbounded<unknown>();
+        session.send.mockClear();
+        session.send.mockImplementation((method, input) => {
+          if (method === "Page.startScreencast") Queue.offerUnsafe(starts, input);
+          return send(method, input);
+        });
+
+        yield* hiDpi.input({ type: "wheel", x: 100, y: 100, deltaY: 40 });
+        yield* hiDpi.input({ type: "wheel", x: 100, y: 100, deltaY: 40 });
+        expect(yield* Queue.take(starts)).toMatchObject({
+          maxWidth: 1280,
+          maxHeight: 800,
+          quality: 58,
+        });
+
+        // Trigger mayHaveDropped (framesInFlight >= 2) and keep emitting 30 fps frames.
+        for (let frame = 1; frame <= 3; frame += 1) {
+          session.emit("Page.screencastFrame", {
+            data: Buffer.from(`burst-${frame}`).toString("base64"),
+            sessionId: frame,
+            metadata: { deviceWidth: 1280 },
+          });
+        }
+        for (let step = 1; step <= 7; step += 1) {
+          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(33));
+          session.emit("Page.screencastFrame", {
+            data: Buffer.from(`anim-${step}`).toString("base64"),
+            sessionId: 10 + step,
+            metadata: { deviceWidth: 1280 },
+          });
+        }
+        // Still within the 250 ms settle window at 231 ms.
+        expect(yield* Queue.clear(starts)).toEqual([]);
+
+        for (let step = 8; step <= 10; step += 1) {
+          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(33));
+          session.emit("Page.screencastFrame", {
+            data: Buffer.from(`anim-${step}`).toString("base64"),
+            sessionId: 10 + step,
+            metadata: { deviceWidth: 1280 },
+          });
+        }
+
+        expect(yield* Queue.take(starts)).toMatchObject({
+          maxWidth: 2560,
+          maxHeight: 1600,
+          quality: 70,
+        });
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.effect("preserves 16 ms ack pacing across rapid active input bursts", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      vi.setSystemTime(10_000);
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+
+      const viewer = yield* browser.attachViewer({
+        ...viewerInput(tabId, true),
+        maxWidth: 1280,
+        maxHeight: 800,
+      });
+      yield* viewer.input({ type: "takeControl" });
+      yield* Queue.clear(viewer.output);
+      const session = contexts[0]!.sessions.at(-1)!;
+      const send = session.send.getMockImplementation()!;
+      const acked: Array<number> = [];
+      session.send.mockClear();
+      session.send.mockImplementation((method, input) => {
+        if (method === "Page.screencastFrameAck") {
+          acked.push((input as { sessionId: number }).sessionId);
+        }
+        return send(method, input);
+      });
+
+      const emitAndAck = (sessionId: number) =>
+        Effect.gen(function* () {
+          const payload = `frame-${sessionId}`;
+          session.emit("Page.screencastFrame", {
+            data: Buffer.from(payload).toString("base64"),
+            sessionId,
+            metadata: { deviceWidth: 1280 },
+          });
+          while (true) {
+            const item = yield* Queue.take(viewer.output);
+            if (item._tag === "frame" && item.data.toString() === payload) {
+              yield* Effect.forkScoped(item.ack, { startImmediately: true });
+              return;
+            }
+          }
+        });
+
+      // Rapid 8 ms wheel + frame arrivals stay paced at 16 ms instead of immediate 125/s acks.
+      const snapshots: Array<Array<number>> = [];
+      for (let i = 0; i < 6; i += 1) {
+        yield* viewer.input({ type: "wheel", x: 100, y: 100, deltaY: 20 });
+        yield* emitAndAck(i + 1);
+        snapshots.push([...acked]);
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(8));
+      }
+      expect(snapshots).toEqual([[1], [1], [1, 2], [1, 2], [1, 2, 3], [1, 2, 3]]);
+      expect(acked).toEqual([1, 2, 3, 4]);
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(16));
+      expect(acked).toEqual([1, 2, 3, 4, 5]);
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(16));
+      expect(acked).toEqual([1, 2, 3, 4, 5, 6]);
+
+      // Transitioning from idle back to active clamps idle backlog to the 16 ms active pace.
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(600));
+      acked.length = 0;
+      yield* emitAndAck(101);
+      expect(acked).toEqual([101]);
+      yield* viewer.input({ type: "mouse", action: "down", x: 50, y: 50, button: "left" });
+      yield* emitAndAck(102);
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(15));
+      expect(acked).toEqual([101]);
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1));
+      expect(acked).toEqual([101, 102]);
+    }),
+  ).pipe(Effect.provide(layer)),
 );
 
 it.effect("only the controlling viewer's copy and cut keys reach its clipboard", () =>
