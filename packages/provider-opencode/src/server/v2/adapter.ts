@@ -3324,7 +3324,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             );
           }
           shells.delete(id);
-          shellInfo.delete(id);
         }
         return;
       }
@@ -3470,7 +3469,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           "exit" in event.data ? event.data.exit : undefined,
         );
         shells.delete(event.data.id);
-        shellInfo.delete(event.data.id);
         yield* syncRosterAncestors(shell.state);
         return;
       }
