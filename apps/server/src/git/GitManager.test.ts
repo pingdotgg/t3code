@@ -4526,6 +4526,32 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
+  it.effect("does not create a feature branch after another checkout switches branches", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(cwd);
+      yield* runGit(cwd, ["switch", "-c", "terminal-work"]);
+      yield* runGit(cwd, ["commit", "--allow-empty", "-m", "Unrelated branch commit"]);
+      yield* runGit(cwd, ["switch", "main"]);
+      NodeFS.writeFileSync(NodePath.join(cwd, "README.md"), "pending change\n");
+      const { manager } = yield* makeManager();
+
+      const error = yield* runStackedAction(
+        manager,
+        { cwd, action: "commit", featureBranch: true, commitMessage: "Add local notes" },
+        {
+          beforeCheckout: Effect.sync(() => {
+            NodeChildProcess.execFileSync("git", ["switch", "--quiet", "terminal-work"], { cwd });
+          }),
+        },
+      ).pipe(Effect.flip);
+
+      expect(error.message).toContain(`main is no longer checked out at ${cwd}`);
+      expect((yield* runGit(cwd, ["branch", "--list", "feature/*"])).stdout.trim()).toBe("");
+      expect((yield* runGit(cwd, ["status", "--porcelain"])).stdout).toContain("README.md");
+    }),
+  );
+
   it.effect.each([
     { branch: "fix/name", existingBranches: ["fix"], expected: "fix-2/name" },
     { branch: "fix/name", existingBranches: ["fix/name/child"], expected: "fix/name-2" },
