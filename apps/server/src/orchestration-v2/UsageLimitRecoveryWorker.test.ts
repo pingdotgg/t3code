@@ -111,6 +111,7 @@ it.effect("idle sweeps skip SQL until the next wake time, relevant event, or usa
       assert.equal(yield* Queue.take(queries), 95_000);
 
       const snapshot = makeProvider({
+        availability: "unavailable",
         usageLimits: {
           checkedAt: "2026-07-01T09:01:40.000Z",
           windows: [{ id: "primary", kind: "session", label: "Session", usedPercent: 0 }],
@@ -121,9 +122,12 @@ it.effect("idle sweeps skip SQL until the next wake time, relevant event, or usa
       assert.equal(yield* Queue.take(queries), 100_000);
 
       // An unrelated change (same usage signature) does not trigger another SQL sweep;
-      // the next recorded sweep timestamp comes from the hub update at 120s, not 105s.
+      // changing only availability does wake the sweep at 110s, followed by the hub update at 120s.
       yield* Queue.offer(providerChanges, [{ ...snapshot, checkedAt: "2026-07-01T09:01:45.000Z" }]);
-      yield* TestClock.adjust("15 seconds");
+      yield* TestClock.adjust("5 seconds");
+      yield* Queue.offer(providerChanges, [{ ...snapshot, availability: "available" }]);
+      yield* TestClock.adjust("10 seconds");
+      assert.equal(yield* Queue.take(queries), 110_000);
 
       yield* Queue.offer(sourceChanges, [
         {
@@ -252,10 +256,113 @@ it.effect("refreshes waiting providers on an unattended server with no client le
       yield* TestClock.adjust("5 seconds");
       const command = yield* Queue.take(dispatched);
       assert(command.type === "message.dispatch");
+      assert.isTrue(command.commandId.startsWith("limit-resume-early:"));
       assert.equal(command.usageLimitContinuationOfRunId, waitingCandidate.latestRunId);
       assert.equal(command.usageLimitClearedAt, "2026-07-01T09:10:20.000Z");
     }).pipe(Effect.provide(layer));
   }),
+);
+
+it.effect(
+  "does not dispatch an early retry when usage turns exhausted during candidate lookup",
+  () =>
+    Effect.gen(function* () {
+      const startIso = "2026-07-01T09:00:00.000Z";
+      const startMs = Date.parse(startIso);
+      const clearIso = "2026-07-01T09:01:00.000Z";
+      const exhaustedIso = "2026-07-01T09:01:05.000Z";
+      const resetIso = "2026-07-01T12:00:00.000Z";
+      yield* TestClock.setTime(Date.parse(clearIso));
+
+      const providerRef = yield* Ref.make<ReadonlyArray<ServerProvider>>([
+        makeProvider({
+          checkedAt: clearIso,
+          usageLimits: {
+            checkedAt: clearIso,
+            windows: [{ id: "primary", kind: "session", label: "Session", usedPercent: 0 }],
+          },
+        }),
+      ]);
+      const dispatched: Array<OrchestrationV2Command> = [];
+      const checked = yield* Queue.unbounded<void>();
+      const waitingCandidate: ProjectionStore.ProjectionLimitRecoveryCandidate = {
+        id: ThreadId.make("thread:superseded"),
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.2-sol" },
+        status: "failed",
+        lastErrorClass: "usage_limit",
+        usageLimitResetAt: resetIso,
+        latestRunId: RunId.make("run:superseded"),
+        latestRunCompletedAt: DateTime.makeUnsafe(startMs),
+        updatedAt: DateTime.makeUnsafe(startMs),
+        archivedAt: null,
+        settledOverride: null,
+        pendingRuntimeRequest: null,
+        limitRecovery: {
+          runId: RunId.make("run:superseded"),
+          resetAt: resetIso,
+          autoResume: true,
+          snooze: false,
+          requestId: CommandId.make("arm:superseded"),
+        },
+        snoozedUntil: null,
+      };
+
+      const layer = UsageLimitRecoveryWorker.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Scheduler.layer,
+            Layer.mock(ProjectionStore.ProjectionStoreV2)({
+              getLimitRecoveryCandidates: () =>
+                Ref.set(providerRef, [
+                  makeProvider({
+                    checkedAt: exhaustedIso,
+                    usageLimits: {
+                      checkedAt: exhaustedIso,
+                      windows: [
+                        { id: "primary", kind: "session", label: "Session", usedPercent: 100 },
+                      ],
+                    },
+                  }),
+                ]).pipe(
+                  Effect.tap(() => Queue.offer(checked, undefined)),
+                  Effect.as([waitingCandidate]),
+                ),
+              getLimitRecoveryWakeAt: () => Effect.succeed(Date.parse(resetIso)),
+            }),
+            Layer.mock(ThreadManagement.ThreadManagementService)({
+              dispatch: (command) =>
+                Effect.sync(() => {
+                  dispatched.push(command as OrchestrationV2Command);
+                }).pipe(Effect.as({} as never)),
+            }),
+            Layer.mock(Orchestrator.OrchestratorV2)({
+              streamDomainEvents: Stream.never,
+            }),
+            ServerSettings.layerTest({
+              autoResumeLimitedThreads: true,
+              snoozeLimitedThreads: false,
+            }),
+            Layer.mock(ProviderRegistry.ProviderRegistry)({
+              getProviders: Ref.get(providerRef),
+              streamChanges: Stream.never,
+            }),
+            Layer.mock(UsageLimitSources.UsageLimitSources)({
+              current: Effect.succeed([]),
+              streamChanges: Stream.never,
+            }),
+            Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+              shouldRunHostWork: Effect.succeed(false),
+            }),
+          ),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        yield* Queue.take(checked);
+        assert.isEmpty(dispatched);
+      }).pipe(Effect.provide(layer));
+    }),
 );
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -764,5 +871,126 @@ describe("limitRecoveryCommand early allowance restoration", () => {
     const cmd = limitRecoveryCommand(claudeThread, true, nowMs, false, restoredHub);
     assert(cmd?.type === "message.dispatch");
     assert.equal(cmd.usageLimitClearedAt, freshAt);
+  });
+
+  it("ignores partial updates whose untouched applicable window predates the failure", () => {
+    const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
+    const sonnetThread = armedThread({
+      providerInstanceId: claudeInstanceId,
+      modelSelection: { instanceId: claudeInstanceId, model: "claude-sonnet-5-5" },
+    });
+    const partialStaleSession: UsageLimitClearanceContext = {
+      providers: [
+        makeProvider({
+          instanceId: claudeInstanceId,
+          driver: ProviderDriverKind.make("claudeAgent"),
+          usageLimits: {
+            checkedAt: freshAt,
+            windows: [
+              {
+                id: "five_hour",
+                kind: "session",
+                label: "Session",
+                usedPercent: 40,
+                checkedAt: staleAt,
+              },
+              { id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: 20 },
+            ],
+          },
+        }),
+      ],
+    };
+    assert.isNull(limitRecoveryCommand(sonnetThread, true, nowMs, false, partialStaleSession));
+
+    // A carried-forward exhausted window whose reset passed after its own reading timestamp
+    // must stay blocked when only another window was updated later.
+    const exhaustedAt = DateTime.formatIso(DateTime.makeUnsafe(nowMs - 30_000));
+    const resetBetweenReadings = DateTime.formatIso(DateTime.makeUnsafe(nowMs - 20_000));
+    const carriedForwardExhausted: UsageLimitClearanceContext = {
+      providers: [
+        makeProvider({
+          instanceId: claudeInstanceId,
+          driver: ProviderDriverKind.make("claudeAgent"),
+          usageLimits: {
+            checkedAt: freshAt,
+            windows: [
+              {
+                id: "five_hour",
+                kind: "session",
+                label: "Session",
+                usedPercent: 100,
+                resetsAt: resetBetweenReadings,
+                checkedAt: exhaustedAt,
+              },
+              { id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: 20 },
+            ],
+          },
+        }),
+      ],
+    };
+    assert.isNull(limitRecoveryCommand(sonnetThread, true, nowMs, false, carriedForwardExhausted));
+
+    // A fresh exhausted reading with an already-passed resetsAt never proves capacity returned.
+    const freshExhaustedPastReset: UsageLimitClearanceContext = {
+      providers: [
+        makeProvider({
+          instanceId: claudeInstanceId,
+          driver: ProviderDriverKind.make("claudeAgent"),
+          usageLimits: {
+            checkedAt: freshAt,
+            windows: [
+              {
+                id: "five_hour",
+                kind: "session",
+                label: "Session",
+                usedPercent: 100,
+                resetsAt: resetBetweenReadings,
+              },
+              { id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: 20 },
+            ],
+          },
+        }),
+      ],
+    };
+    assert.isNull(limitRecoveryCommand(sonnetThread, true, nowMs, false, freshExhaustedPastReset));
+
+    // When all windows applicable to Sonnet are fresh, a stale unrelated Opus window does not block.
+    const staleUnrelatedWindow: UsageLimitClearanceContext = {
+      providers: [
+        makeProvider({
+          instanceId: claudeInstanceId,
+          driver: ProviderDriverKind.make("claudeAgent"),
+          usageLimits: {
+            checkedAt: freshAt,
+            windows: [
+              { id: "five_hour", kind: "session", label: "Session", usedPercent: 0 },
+              { id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: 20 },
+              {
+                id: "seven_day_opus",
+                kind: "weekly",
+                label: "Weekly · Opus",
+                usedPercent: 100,
+                checkedAt: staleAt,
+              },
+            ],
+          },
+        }),
+      ],
+    };
+    const earlyCmd = limitRecoveryCommand(sonnetThread, true, nowMs, false, staleUnrelatedWindow);
+    assert(earlyCmd?.type === "message.dispatch");
+    assert.isTrue(earlyCmd.commandId.startsWith("limit-resume-early:"));
+    assert.isTrue(earlyCmd.messageId.startsWith("limit-resume-early:"));
+    const atResetCmd = limitRecoveryCommand(
+      sonnetThread,
+      true,
+      Date.parse(resetAt),
+      false,
+      staleUnrelatedWindow,
+    );
+    assert(atResetCmd?.type === "message.dispatch");
+    assert.isTrue(atResetCmd.commandId.startsWith("limit-resume:"));
+    assert.isFalse(atResetCmd.commandId.startsWith("limit-resume-early:"));
+    assert.notEqual(earlyCmd.commandId, atResetCmd.commandId);
   });
 });

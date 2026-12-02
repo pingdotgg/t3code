@@ -4,14 +4,11 @@ import {
   MessageId,
   type OrchestrationV2Command,
   type OrchestrationV2DomainEvent,
-  type ProviderDriverKind,
   type ServerProvider,
-  type ServerProviderUsageLimits,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import { routineSpan } from "@t3tools/shared/observability";
-import { exhaustedUsageWindow, hubRoutes } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -19,7 +16,6 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
-import { windowLimitsModel } from "../provider/claudeUsageLimits.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
@@ -29,73 +25,11 @@ import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import { findClearedUsageAt, type UsageLimitClearanceContext } from "./UsageLimitClearance.ts";
+
+export { type UsageLimitClearanceContext } from "./UsageLimitClearance.ts";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
-
-export interface UsageLimitClearanceContext {
-  readonly providers: ReadonlyArray<ServerProvider>;
-  readonly usageLimitSources?: ReadonlyArray<UsageLimitSourceSnapshot>;
-}
-
-/** A reading taken after the failure that covers the model and shows it unblocked. */
-function clearedReadingAt(
-  driver: ProviderDriverKind,
-  limits: ServerProviderUsageLimits | undefined,
-  model: string,
-  failedAtMs: number,
-): string | null {
-  if (!limits || limits.unavailable) return null;
-  const checkedMs = Date.parse(limits.checkedAt);
-  if (!Number.isFinite(checkedMs) || checkedMs <= failedAtMs) return null;
-  const windows = limits.windows.filter((window) => windowLimitsModel(window, model));
-  const blocked = (reading: ServerProviderUsageLimits) =>
-    exhaustedUsageWindow({ driver, usageLimits: reading }, checkedMs, model) !== undefined;
-  // A reading proves capacity only if its windows could show the model blocked and do not.
-  const couldBlock = blocked({
-    ...limits,
-    windows: windows.map(({ resetsAt: _resetsAt, ...window }) => ({ ...window, usedPercent: 100 })),
-  });
-  return couldBlock && !blocked({ ...limits, windows }) ? limits.checkedAt : null;
-}
-
-function findClearedUsageAt(
-  thread: Pick<
-    ProjectionStore.ProjectionLimitRecoveryCandidate,
-    "providerInstanceId" | "modelSelection"
-  >,
-  clearance: UsageLimitClearanceContext,
-  failedAtMs: number,
-): string | null {
-  const provider = clearance.providers.find(
-    (candidate) => candidate.instanceId === thread.providerInstanceId,
-  );
-  if (!provider || !provider.enabled || !provider.installed || !isProviderAvailable(provider)) {
-    return null;
-  }
-  const model = thread.modelSelection.model;
-  const sources = clearance.usageLimitSources ?? [];
-  const endpoint = provider.auth.endpoint;
-  if (endpoint !== undefined) {
-    const hubSources = sources.filter(
-      (source) => source.kind === "cliproxy" && source.origin === endpoint,
-    );
-    if (hubSources.length > 0) {
-      const routes = hubRoutes(hubSources, provider.driver, model);
-      let freshest: string | null = null;
-      for (const account of hubSources.flatMap((source) => source.accounts).filter(routes)) {
-        const clearedAt = clearedReadingAt(account.driver, account.usageLimits, model, failedAtMs);
-        if (
-          clearedAt !== null &&
-          (freshest === null || Date.parse(clearedAt) > Date.parse(freshest))
-        ) {
-          freshest = clearedAt;
-        }
-      }
-      return freshest;
-    }
-  }
-  return clearedReadingAt(provider.driver, provider.usageLimits, model, failedAtMs);
-}
 
 const providerUsageKey = (providers: ReadonlyArray<ServerProvider>) =>
   JSON.stringify(
@@ -104,6 +38,7 @@ const providerUsageKey = (providers: ReadonlyArray<ServerProvider>) =>
       provider.driver,
       provider.enabled,
       provider.installed,
+      isProviderAvailable(provider),
       provider.status,
       provider.auth.endpoint ?? null,
       provider.usageLimits?.checkedAt ?? null,
@@ -111,6 +46,7 @@ const providerUsageKey = (providers: ReadonlyArray<ServerProvider>) =>
       provider.usageLimits?.windows.map((window) => [
         window.id,
         window.usedPercent,
+        window.checkedAt ?? null,
         window.modelIds ?? null,
         window.providerIds ?? null,
       ]) ?? null,
@@ -132,7 +68,11 @@ const usageSourcesKey = (sources: ReadonlyArray<UsageLimitSourceSnapshot>) =>
           account.models ?? null,
           account.usageLimits.checkedAt,
           account.usageLimits.unavailable?.reason ?? null,
-          account.usageLimits.windows.map((window) => [window.id, window.usedPercent]),
+          account.usageLimits.windows.map((window) => [
+            window.id,
+            window.usedPercent,
+            window.checkedAt ?? null,
+          ]),
         ]),
       ]),
   );
@@ -232,10 +172,13 @@ export function limitRecoveryCommand(
     return null;
   }
   const deliveryIdentity = `${identity}:${recovery.requestId ?? "legacy"}`;
+  // Early continuations use a separate command/message identity so an early rejection before run start
+  // cannot leave a rejected receipt that blocks the scheduled reset-time delivery.
+  const deliveryPrefix = usageLimitClearedAt === undefined ? "limit-resume" : "limit-resume-early";
   return {
     type: "message.dispatch",
-    commandId: CommandId.make(`limit-resume:${deliveryIdentity}`),
-    messageId: MessageId.make(`limit-resume:${deliveryIdentity}`),
+    commandId: CommandId.make(`${deliveryPrefix}:${deliveryIdentity}`),
+    messageId: MessageId.make(`${deliveryPrefix}:${deliveryIdentity}`),
     threadId: thread.id,
     usageLimitContinuationOfRunId: thread.latestRunId,
     ...(recovery.requestId === undefined
@@ -295,24 +238,27 @@ const makeSweep = Effect.gen(function* () {
     const nowMs = DateTime.toEpochMillis(now);
     if (yield* due.isIdle(nowMs)) return;
     const readVersion = yield* due.version;
-    const [preferences, currentProviders, currentSources] = yield* Effect.all([
-      settings.getSettings,
-      providers.getProviders,
-      usageLimitSources.current,
-    ]);
-    const clearance: UsageLimitClearanceContext = {
-      providers: currentProviders,
-      usageLimitSources: currentSources,
-    };
+    const preferences = yield* settings.getSettings;
     const candidates = yield* projections.getLimitRecoveryCandidates({
       now,
       autoResume: preferences.autoResumeLimitedThreads,
       snooze: preferences.snoozeLimitedThreads,
       includeEarlyArmed: true,
     });
+    const readClearance = () =>
+      Effect.all([providers.getProviders, usageLimitSources.current]).pipe(
+        Effect.map(([currentProviders, currentSources]): UsageLimitClearanceContext => ({
+          providers: currentProviders,
+          usageLimitSources: currentSources,
+        })),
+      );
+    let clearance: UsageLimitClearanceContext | undefined;
     let acted = false;
     const waitingEarly: Array<ProjectionStore.ProjectionLimitRecoveryCandidate> = [];
     for (const thread of candidates) {
+      // Re-read current usage after the SQL query and before each dispatch so a reading superseded
+      // in flight cannot trigger an early retry.
+      clearance = yield* readClearance();
       const command = limitRecoveryCommand(
         thread,
         preferences.autoResumeLimitedThreads,
@@ -353,6 +299,8 @@ const makeSweep = Effect.gen(function* () {
     if (waitingEarly.length === 0) {
       yield* Ref.set(lastRefreshByTargetRef, new Map());
     } else {
+      const { providers: currentProviders, usageLimitSources: currentSources = [] } =
+        clearance ?? (yield* readClearance());
       const intervalMs = Duration.toMillis(
         resolveServerBackgroundActivitySettings(preferences).providerHealthRefreshInterval,
       );

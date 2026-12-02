@@ -617,6 +617,40 @@ export const make = Effect.gen(function* () {
           (run) =>
             run.id === limitRecovery.runId && run.usageLimitContinuationOfRunId !== undefined,
         );
+        const targetRunId = cancelledEarly?.usageLimitContinuationOfRunId ?? limitRecovery.runId;
+        const { runs: allRuns } = yield* projections
+          .getThreadRecords(projection.thread.id, ["runs"])
+          .pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderRuntimeRecoveryError({
+                  operation: "read-projections",
+                  threadId: projection.thread.id,
+                  cause,
+                }),
+            ),
+          );
+        const unsentContinuationIds = new Set([
+          ...allRuns
+            .filter(
+              (run) => run.startedAt === null && run.usageLimitContinuationOfRunId === targetRunId,
+            )
+            .map((run) => run.id),
+          ...unsentResumeRuns
+            .filter((run) => run.usageLimitContinuationOfRunId === targetRunId)
+            .map((run) => run.id),
+        ]);
+        // Cap consecutive crash recoveries per limited run so crashing startups cannot loop forever.
+        const capped = unsentContinuationIds.size > MAX_RESENDS;
+        if (capped) {
+          yield* Effect.logWarning(
+            "Not re-arming a usage-limit continuation that restarts cut too many times",
+            {
+              threadId: projection.thread.id,
+              runId: targetRunId,
+            },
+          );
+        }
         const { waitForReset: _waitForReset, ...restRecovery } = limitRecovery;
         events.push({
           id: yield* allocateEventId(),
@@ -625,11 +659,18 @@ export const make = Effect.gen(function* () {
           occurredAt: now,
           payload: {
             ...projection.thread,
-            limitRecovery:
-              cancelledEarly?.usageLimitContinuationOfRunId !== undefined
+            limitRecovery: capped
+              ? {
+                  ...restRecovery,
+                  runId: targetRunId,
+                  autoResume: false,
+                  snooze: false,
+                  requestId: commandId,
+                }
+              : cancelledEarly?.usageLimitContinuationOfRunId !== undefined
                 ? {
                     ...restRecovery,
-                    runId: cancelledEarly.usageLimitContinuationOfRunId,
+                    runId: targetRunId,
                     requestId: commandId,
                   }
                 : { ...limitRecovery, requestId: commandId },

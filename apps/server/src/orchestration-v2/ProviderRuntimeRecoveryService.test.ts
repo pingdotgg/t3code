@@ -569,6 +569,8 @@ it.effect.each([
   "running-delegated-snoozed",
   "running-delegated-stopped",
   "running-resume",
+  "running-resume-early",
+  "running-resume-early-capped",
 ] as const)("recovers $0 work after restart", (scenario) => {
   const status = scenario.startsWith("starting")
     ? "starting"
@@ -583,7 +585,7 @@ it.effect.each([
     scenario === "running-delegated-capped" ||
     scenario === "running-delegated-snoozed" ||
     scenario === "running-delegated-stopped" ||
-    scenario === "running-resume";
+    scenario.startsWith("running-resume");
   const startedAt =
     status === "running" || scenario === "starting-steered"
       ? DateTime.makeUnsafe("2026-11-01T19:34:40.403Z")
@@ -619,7 +621,16 @@ it.effect.each([
               autoResume: true,
             },
           }
-        : {}),
+        : scenario === "running-resume-early" || scenario === "running-resume-early-capped"
+          ? {
+              limitRecovery: {
+                runId,
+                resetAt: "2026-11-01T19:34:00.000Z",
+                autoResume: true,
+                waitForReset: true,
+              },
+            }
+          : {}),
     },
     runtimeRequests: scenario.endsWith("request")
       ? [
@@ -654,7 +665,7 @@ it.effect.each([
         userMessageId: MessageId.make("message_queued_restart"),
         queuePosition: 1,
         providerInstanceId: ProviderInstanceId.make("codex"),
-        ...(scenario === "running-resume"
+        ...(scenario.startsWith("running-resume")
           ? { usageLimitContinuationOfRunId: RunId.make("run_queued_restart_limited") }
           : {}),
         ...(status === "preparing"
@@ -705,7 +716,7 @@ it.effect.each([
               id: MessageId.make("message_queued_restart"),
               ...(scenario.startsWith("running-delegated")
                 ? { createdBy: "agent", creationSource: "mcp" }
-                : scenario === "running-resume"
+                : scenario.startsWith("running-resume")
                   ? { createdBy: "agent", creationSource: "server" }
                   : { createdBy: "user" }),
               ...(scenario === "starting-scheduled" ? { scheduledTaskId: "scheduled-task" } : {}),
@@ -758,7 +769,23 @@ it.effect.each([
                   .map((message) => [message.id, message]),
               ),
             ),
-          getThreadRecords: () => Effect.succeed(projection),
+          getThreadRecords: () =>
+            Effect.succeed(
+              (scenario === "running-resume-early-capped"
+                ? {
+                    ...projection,
+                    runs: [
+                      ...[1, 2, 3].map((index) => ({
+                        id: RunId.make(`run_queued_restart_prior_${index}`),
+                        status: "cancelled",
+                        startedAt: null,
+                        usageLimitContinuationOfRunId: RunId.make("run_queued_restart_limited"),
+                      })),
+                      ...projection.runs,
+                    ],
+                  }
+                : projection) as unknown as OrchestrationV2ThreadProjection,
+            ),
         }),
         Layer.mock(EventSink.EventSinkV2)({
           commitCommand: (input) => {
@@ -835,15 +862,16 @@ it.effect.each([
         assert.isUndefined(nodeEvent);
       }
     }
-    // The unsent auto-resume gets a fresh request id so the limit worker sends it again.
-    if (scenario === "running-resume") {
+    // The unsent auto-resume gets a fresh request id so the limit worker sends it again,
+    // up to the consecutive restart cap.
+    if (scenario.startsWith("running-resume")) {
       const rearmed = command.events.find((event) => event.type === "thread.metadata-updated");
-      assert.equal(
-        rearmed?.type === "thread.metadata-updated"
-          ? rearmed.payload.limitRecovery?.requestId
-          : null,
-        command.commandId,
-      );
+      const recovery =
+        rearmed?.type === "thread.metadata-updated" ? rearmed.payload.limitRecovery : null;
+      assert.equal(recovery?.requestId, command.commandId);
+      assert.equal(recovery?.runId, RunId.make("run_queued_restart_limited"));
+      assert.isUndefined(recovery?.waitForReset);
+      assert.equal(recovery?.autoResume, scenario !== "running-resume-early-capped");
     }
   }).pipe(Effect.provide(layer));
 });

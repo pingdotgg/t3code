@@ -9580,22 +9580,35 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         })).find((row) => row.id === threadId)?.usageLimitResetAt,
         shiftedResetAt,
       );
-      // Equivalent Z and +00:00 resetAt instants match without falling into re-arming.
+      // Equivalent Z and +00:00 resetAt instants match without waitForReset or global defaults.
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.limitRecovery', json(${encodeUnknownJsonString(recovery)}))
+        WHERE thread_id = ${threadId}`;
       yield* sql`UPDATE orchestration_v2_projection_turn_items
         SET payload_json = json_set(payload_json, '$.failure.resetAt', ${limitItem.failure.resetAt.replace("Z", "+00:00")})
         WHERE turn_item_id = ${limitItem.id}`;
       assert.isDefined(
         (yield* store.getLimitRecoveryCandidates({
           ...recoveryOptions,
+          autoResume: false,
+          snooze: false,
+          now: reset,
+        })).find((row) => row.id === threadId),
+      );
+      yield* sql`UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = json_set(payload_json, '$.failure.resetAt', ${shiftedResetAt})
+        WHERE turn_item_id = ${limitItem.id}`;
+      assert.isUndefined(
+        (yield* store.getLimitRecoveryCandidates({
+          ...recoveryOptions,
+          autoResume: false,
+          snooze: false,
           now: reset,
         })).find((row) => row.id === threadId),
       );
       yield* sql`UPDATE orchestration_v2_projection_turn_items
         SET payload_json = json_set(payload_json, '$.failure.resetAt', ${limitItem.failure.resetAt})
         WHERE turn_item_id = ${limitItem.id}`;
-      yield* sql`UPDATE orchestration_v2_projection_threads
-        SET payload_json = json_set(payload_json, '$.limitRecovery', json(${encodeUnknownJsonString(recovery)}))
-        WHERE thread_id = ${threadId}`;
       assert.strictEqual(yield* store.getLimitRecoveryWakeAt(now), DateTime.toEpochMillis(reset));
       assert.isNull(yield* store.getLimitRecoveryWakeAt(reset));
       const due = (yield* store.getLimitRecoveryCandidates({

@@ -8,6 +8,8 @@ import { settleTurn } from "../workflows/workflowAgent.ts";
 import * as ThreadIssueService from "./ThreadIssueService.ts";
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { PullRequestUnavailableError, SourceControlProviderKind } from "@t3tools/contracts";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
+import * as UsageLimitClearance from "./UsageLimitClearance.ts";
 import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -15266,6 +15268,8 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "wake-limit-snooze",
     "repeat-limit-omitted-reset",
     "repeat-limit-shifted-reset",
+    "stop-preserves-wait-for-reset-on-shifted-reset",
+    "early-rejection-does-not-block-reset",
     "manual-snooze-race",
     "auto-arm-preserves-manual-snooze",
     "client-forged-clearance-rejected",
@@ -15422,6 +15426,39 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       );
       assert(earlyCmd?.type === "message.dispatch");
       assert.equal(earlyCmd.usageLimitClearedAt, clearedAt);
+
+      if (scenario === "early-rejection-does-not-block-reset") {
+        // Simulate an early dispatch failing before run start (recording a rejected receipt on
+        // the early command ID without mutating limitRecovery.requestId).
+        yield* events.commitRejectedCommand({
+          commandId: earlyCmd.commandId,
+          threadId,
+          commandType: earlyCmd.type,
+          rejectedAt: yield* DateTime.now,
+          error: "Simulated pre-run failure",
+        });
+        const replayed = yield* Effect.flip(orchestrator.dispatch(earlyCmd));
+        assert.equal(replayed._tag, "OrchestratorCommandPreviouslyRejectedError");
+        assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 1);
+
+        // At resetAt, the scheduled delivery uses a distinct command ID and succeeds.
+        yield* TestClock.adjust("3 hours");
+        const afterResetShell = (yield* orchestrator.getShellSnapshot()).threads.find(
+          (thread) => thread.id === threadId,
+        )!;
+        const atResetCmd = limitRecoveryCommand(
+          afterResetShell,
+          true,
+          DateTime.toEpochMillis(yield* DateTime.now),
+          false,
+          clearance,
+        );
+        assert(atResetCmd?.type === "message.dispatch");
+        assert.notEqual(atResetCmd.commandId, earlyCmd.commandId);
+        yield* orchestrator.dispatch(atResetCmd);
+        assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 2);
+        return;
+      }
 
       if (scenario === "client-forged-clearance-rejected") {
         yield* orchestrator.dispatch({
@@ -15656,16 +15693,19 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 3);
       }
 
-      if (scenario === "repeat-limit-shifted-reset") {
+      if (
+        scenario === "repeat-limit-shifted-reset" ||
+        scenario === "stop-preserves-wait-for-reset-on-shifted-reset"
+      ) {
         const failedAt = yield* DateTime.now;
         const shiftedResetAt = DateTime.formatIso(
           DateTime.add(DateTime.makeUnsafe(resetAt), { seconds: 1 }),
         );
         yield* events.write({
-          commandId: CommandId.make("early:shifted-fail"),
+          commandId: CommandId.make(`early:shifted-fail:${scenario}`),
           events: [
             {
-              id: EventId.make("early:shifted-fail-run"),
+              id: EventId.make(`early:shifted-fail-run:${scenario}`),
               type: "run.updated",
               threadId,
               occurredAt: failedAt,
@@ -15677,12 +15717,12 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
               },
             },
             {
-              id: EventId.make("early:shifted-fail-error"),
+              id: EventId.make(`early:shifted-fail-error:${scenario}`),
               type: "turn-item.updated",
               threadId,
               occurredAt: failedAt,
               payload: {
-                id: TurnItemId.make("early:shifted-fail-error"),
+                id: TurnItemId.make(`early:shifted-fail-error:${scenario}`),
                 type: "error",
                 threadId,
                 runId: retryRun.id,
@@ -15708,6 +15748,59 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
             },
           ],
         });
+        if (scenario === "stop-preserves-wait-for-reset-on-shifted-reset") {
+          // Pressing Stop before the worker applies the revised reset disarms recovery
+          // while preserving waitForReset for that same retry run.
+          yield* orchestrator.dispatch({
+            type: "thread.stop",
+            commandId: CommandId.make("early:stop-shifted"),
+            threadId,
+          });
+          const stoppedShell = (yield* orchestrator.getShellSnapshot()).threads.find(
+            (thread) => thread.id === threadId,
+          )!;
+          assert.equal(stoppedShell.limitRecovery?.runId, retryRun.id);
+          assert.equal(stoppedShell.limitRecovery?.resetAt, shiftedResetAt);
+          assert.isFalse(stoppedShell.limitRecovery?.autoResume);
+          assert.isTrue(stoppedShell.limitRecovery?.waitForReset);
+
+          yield* orchestrator.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("early:rearm-after-stop-shifted"),
+            threadId,
+            limitRecovery: { runId: retryRun.id, resetAt: shiftedResetAt, autoResume: true },
+          });
+          yield* TestClock.adjust("10 seconds");
+          const freshAfterStop = DateTime.formatIso(yield* DateTime.now);
+          const freshClearance = {
+            providers: [
+              {
+                ...clearance.providers[0]!,
+                checkedAt: freshAfterStop,
+                usageLimits: {
+                  checkedAt: freshAfterStop,
+                  windows: [
+                    { id: "primary", kind: "session" as const, label: "Session", usedPercent: 0 },
+                  ],
+                },
+              },
+            ],
+          };
+          const rearmedShell = (yield* orchestrator.getShellSnapshot()).threads.find(
+            (thread) => thread.id === threadId,
+          )!;
+          assert.isTrue(rearmedShell.limitRecovery?.waitForReset);
+          assert.isNull(
+            limitRecoveryCommand(
+              rearmedShell,
+              true,
+              DateTime.toEpochMillis(yield* DateTime.now),
+              false,
+              freshClearance,
+            ),
+          );
+          return;
+        }
         const shiftedShell = (yield* orchestrator.getShellSnapshot()).threads.find(
           (thread) => thread.id === threadId,
         )!;
@@ -15747,6 +15840,233 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     }),
   );
 });
+
+it.effect(
+  "revalidates early usage-limit clearance under the thread lock and rotates requestId on expiry",
+  () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const clearedAt = DateTime.formatIso(DateTime.add(now, { seconds: 10 }));
+      const providerRef = yield* Ref.make([
+        {
+          instanceId: modelSelection.instanceId,
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          installed: true,
+          version: null,
+          status: "ready" as const,
+          auth: { status: "authenticated" as const },
+          checkedAt: clearedAt,
+          models: [],
+          slashCommands: [],
+          skills: [],
+          usageLimits: {
+            checkedAt: clearedAt,
+            windows: [
+              { id: "primary", kind: "session" as const, label: "Session", usedPercent: 0 },
+            ],
+          },
+        },
+      ]);
+      const clearanceLayer = UsageLimitClearance.layer.pipe(
+        Layer.provide(
+          Layer.merge(
+            Layer.mock(ProviderRegistry.ProviderRegistry)({
+              getProviders: Ref.get(providerRef),
+            }),
+            Layer.mock(UsageLimitSources.UsageLimitSources)({
+              current: Effect.succeed([]),
+            }),
+          ),
+        ),
+      );
+      // Mirror RuntimeLayer.layerProduction: ResourceCleanupService depends on the shared
+      // orchestrator via scheduled tasks, so clearance must be provided outside it.
+      const cleanupDependingOnOrchestrator = ResourceCleanupService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+            Layer.mock(DeviceService.DeviceService)({}),
+            Layer.mock(PreviewManager.PreviewManager)({ close: () => Effect.void }),
+            Layer.mock(TerminalManager.TerminalManager)({ close: () => Effect.void }),
+          ),
+        ),
+        Layer.provide(RuntimeLayer.layer),
+      );
+      const lockedLayer = Layer.mergeAll(
+        RuntimeLayer.layer,
+        RuntimeLayer.layerEventSink,
+        ProjectStore.layer,
+        ProjectionStore.layer,
+        EffectOutbox.layer,
+        ThreadCommandExecutor.layer,
+      ).pipe(
+        Layer.provide(cleanupDependingOnOrchestrator),
+        Layer.provide(clearanceLayer),
+        Layer.provide(McpSessionRegistryTestkit.layer),
+        Layer.provide(McpProviderSessions.layer),
+        Layer.provide(SqlitePersistence.layerMemory),
+        Layer.provide(layerCheckpointStoreTest),
+        Layer.provide(layerServerConfig),
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(layerTestProviderInstanceRegistry),
+        Layer.provide(layerGitWorkflowTest),
+        Layer.provide(layerProjectServiceTest),
+        Layer.provide(layerPlatformTest),
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const events = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make("early-recovery:lock-revalidation");
+        const projectId = ProjectId.make("early-recovery:project:lock-revalidation");
+        const start = yield* DateTime.now;
+        yield* seedProject({
+          projectId,
+          title: "Lock revalidation project",
+          workspaceRoot: process.cwd(),
+          defaultModelSelection: modelSelection,
+          createdAt: DateTime.formatIso(start),
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("early:lock:create"),
+          threadId,
+          projectId,
+          title: "Limited thread",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("early:lock:start"),
+          threadId,
+          messageId: MessageId.make("early:lock:start"),
+          text: "Start work.",
+          attachments: [],
+          dispatchMode: { type: "defer_start" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        const resetAt = DateTime.formatIso(DateTime.add(start, { hours: 3 }));
+        yield* events.write({
+          commandId: CommandId.make("early:lock:fail"),
+          events: [
+            {
+              id: EventId.make("early:lock:fail-run"),
+              type: "run.updated",
+              threadId,
+              occurredAt: start,
+              payload: { ...run, status: "failed", completedAt: start },
+            },
+            {
+              id: EventId.make("early:lock:fail-error"),
+              type: "turn-item.updated",
+              threadId,
+              occurredAt: start,
+              payload: {
+                id: TurnItemId.make("early:lock:fail-error"),
+                type: "error",
+                threadId,
+                runId: run.id,
+                nodeId: run.rootNodeId,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 2,
+                status: "failed",
+                title: "Usage limit reached",
+                startedAt: start,
+                completedAt: start,
+                updatedAt: start,
+                failure: {
+                  class: "usage_limit",
+                  message: "Usage limit reached.",
+                  code: "usageLimitExceeded",
+                  retryable: null,
+                  resetAt,
+                },
+              },
+            },
+          ],
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("early:lock:arm"),
+          threadId,
+          limitRecovery: { runId: run.id, resetAt, autoResume: true, snooze: false },
+        });
+        yield* TestClock.adjust("10 seconds");
+        const armedShell = (yield* orchestrator.getShellSnapshot()).threads.find(
+          (thread) => thread.id === threadId,
+        )!;
+        const clearSnapshot = yield* Ref.get(providerRef);
+        const earlyCmd = limitRecoveryCommand(
+          armedShell,
+          true,
+          DateTime.toEpochMillis(yield* DateTime.now),
+          false,
+          { providers: clearSnapshot },
+        );
+        assert(earlyCmd?.type === "message.dispatch");
+
+        // Usage turns exhausted before the dispatch acquires the thread lock.
+        const exhaustedAt = DateTime.formatIso(DateTime.add(start, { seconds: 15 }));
+        yield* Ref.set(providerRef, [
+          {
+            ...clearSnapshot[0]!,
+            checkedAt: exhaustedAt,
+            usageLimits: {
+              checkedAt: exhaustedAt,
+              windows: [
+                { id: "primary", kind: "session" as const, label: "Session", usedPercent: 100 },
+              ],
+            },
+          },
+        ]);
+        yield* orchestrator.dispatch(earlyCmd);
+        assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 1);
+        const suppressedShell = (yield* orchestrator.getShellSnapshot()).threads.find(
+          (thread) => thread.id === threadId,
+        )!;
+        assert.equal(suppressedShell.limitRecovery?.requestId, earlyCmd.commandId);
+
+        // Once capacity genuinely returns later, the rotated requestId allows a fresh early resume.
+        yield* TestClock.adjust("10 seconds");
+        const laterClearAt = DateTime.formatIso(yield* DateTime.now);
+        const laterProviders = [
+          {
+            ...clearSnapshot[0]!,
+            checkedAt: laterClearAt,
+            usageLimits: {
+              checkedAt: laterClearAt,
+              windows: [
+                { id: "primary", kind: "session" as const, label: "Session", usedPercent: 0 },
+              ],
+            },
+          },
+        ];
+        yield* Ref.set(providerRef, laterProviders);
+        const retryEarlyCmd = limitRecoveryCommand(
+          suppressedShell,
+          true,
+          DateTime.toEpochMillis(yield* DateTime.now),
+          false,
+          { providers: laterProviders },
+        );
+        assert(retryEarlyCmd?.type === "message.dispatch");
+        assert.notEqual(retryEarlyCmd.commandId, earlyCmd.commandId);
+        yield* orchestrator.dispatch(retryEarlyCmd);
+        assert.lengthOf((yield* orchestrator.getThreadProjection(threadId)).runs, 2);
+      }).pipe(Effect.provide(lockedLayer));
+    }),
+);
 
 const queueResumeDisabledInstanceProjectId = ProjectId.make(
   "project:queue-resume-disabled-instance",

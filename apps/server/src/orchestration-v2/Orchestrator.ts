@@ -129,6 +129,7 @@ import * as Stream from "effect/Stream";
 
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import { UsageLimitClearance } from "./UsageLimitClearance.ts";
 import {
   isCheckpointRestoreIsolated,
   SHARED_WORKSPACE_RESTORE_MESSAGE,
@@ -1780,6 +1781,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const runtimePolicy = yield* RuntimePolicyV2;
   const threadForkService = yield* ThreadForkServiceV2;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+  const usageLimitClearance = yield* UsageLimitClearance;
   const messageIntake = yield* KeyedLock.make<ThreadId>();
   const nativeImportLocks = yield* KeyedLock.make<ProviderThreadId>();
   // Read once: the policy is fixed for the server's life, and dispatch takes it as an input.
@@ -7654,16 +7656,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         run != null &&
         (projection.thread.modelSelection.model !== run.modelSelection.model ||
           projection.thread.providerInstanceId !== run.providerInstanceId);
-      const earlyAllowed =
+      const earlyCandidate =
         isEarly &&
         command.createdBy === "agent" &&
         command.creationSource === "server" &&
         recovery?.waitForReset !== true &&
         run != null &&
         projection.thread.modelSelection.model === run.modelSelection.model &&
+        projection.thread.providerInstanceId === run.providerInstanceId &&
         Number.isFinite(clearedMs) &&
         Number.isFinite(failedAtMs) &&
         clearedMs > failedAtMs;
+      // Revalidate current cached usage under the thread lock so an exhaustion update
+      // arriving while waiting for the lock cannot still start an early retry.
+      const earlyStillCleared = earlyCandidate
+        ? yield* usageLimitClearance.isCleared({
+            providerInstanceId: run.providerInstanceId,
+            model: run.modelSelection.model,
+            failedAtMs,
+          })
+        : false;
+      const earlyClearanceExpired = earlyCandidate && !earlyStillCleared;
+      const earlyAllowed = earlyCandidate && earlyStillCleared;
       const snoozeMs =
         projection.thread.snoozedUntil == null
           ? null
@@ -7704,7 +7718,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(recovery?.autoResume &&
             recovery.requestId === command.usageLimitRecoveryRequestId &&
             recovery.runId === command.usageLimitContinuationOfRunId &&
-            (blockedBySnooze || earlyTargetMismatch)
+            (blockedBySnooze || earlyTargetMismatch || earlyClearanceExpired)
               ? { limitRecovery: { ...recovery, requestId: command.commandId } }
               : {}),
           },
@@ -14268,6 +14282,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           resetAt: failure.resetAt,
           autoResume: false,
           snooze: false,
+          ...(recovery?.runId === latest.id && recovery.waitForReset === true
+            ? { waitForReset: true }
+            : {}),
         };
       }
     }
