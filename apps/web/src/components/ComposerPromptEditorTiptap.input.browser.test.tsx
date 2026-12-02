@@ -427,8 +427,8 @@ it.each([false, true])(
 );
 
 it.each([
-  { code: "echo @prod next", from: 11, to: 16, expected: "echo @prod( next)" },
-  { code: "echo next @prod", from: 1, to: 11, expected: "(echo next )@prod" },
+  { code: "echo @prod.ts next", from: 14, to: 19, expected: "echo @prod.ts( next)" },
+  { code: "echo next @prod.ts", from: 1, to: 11, expected: "(echo next )@prod.ts" },
 ])(
   "wraps selected code next to a literal mention in $code",
   async ({ code, from, to, expected }) => {
@@ -458,13 +458,24 @@ it.each([
 });
 
 it("keeps replacement behavior at a prose mention boundary", async () => {
-  await using screen = await mountEditor("echo @prod next");
+  await using screen = await mountEditor("echo @prod.ts next");
   const { editor } = screen;
   await act(async () => {
     editor.commands.setTextSelection({ from: 7, to: 12 });
     typeText(editor, 7, 12, "(");
   });
-  expect(serializeEditorDoc(editor.state.doc).value).toBe("echo @prod(");
+  expect(serializeEditorDoc(editor.state.doc).value).toBe("echo @prod.ts(");
+});
+
+it.each([
+  { value: "Open @./src/app.ts now", chips: 1 },
+  { value: "Open @prod now", chips: 0 },
+])("renders $chips file chips for $value", async ({ value, chips }) => {
+  await using screen = await mountEditor(value);
+  await vi.waitFor(() =>
+    expect(screen.container.querySelectorAll("[data-composer-mention-chip]")).toHaveLength(chips),
+  );
+  expect(serializeEditorDoc(screen.editor.state.doc).value).toBe(value);
 });
 
 // CDP drives Chrome's own IME path, which skips deleting a range bounded by an uneditable chip.

@@ -128,6 +128,7 @@ import { ComposerStashBadge } from "./ComposerStashBadge";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { useComposerTriggerState } from "./useComposerTriggerState";
 import { useComposerMenuItems } from "./useComposerMenuItems";
+import { continueNoteMentionTrigger, isMultiWordNoteQuery } from "./notePicker/noteMentionTrigger";
 import { noteChipRefsEqual, noteContextReference } from "../../lib/noteContext";
 import { useComposerMultilinePrompt } from "./useComposerMultilinePrompt";
 import {
@@ -1176,6 +1177,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const value = isLiteralPendingAnswer ? (activePendingProgress?.customAnswer ?? prompt) : prompt;
     return collapseExpandedComposerCursor(value, value.length, isLiteralPendingAnswer);
   });
+  const noteMentionAnchor = useRef<number | null>(null);
   const {
     trigger: detectedComposerTrigger,
     setTrigger: setComposerTrigger,
@@ -1184,7 +1186,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     dismissTrigger: dismissComposerTrigger,
     resetTrigger: resetComposerTrigger,
   } = useComposerTriggerState(() =>
-    isLiteralPendingAnswer ? null : detectComposerTrigger(prompt, prompt.length),
+    isLiteralPendingAnswer
+      ? null
+      : continueNoteMentionTrigger({
+          text: prompt,
+          cursor: prompt.length,
+          detected: detectComposerTrigger(prompt, prompt.length),
+          anchor: null,
+        }),
   );
   // A run session refuses a leading "/", and its skills are not this thread's provider's.
   const composerTrigger =
@@ -1329,6 +1338,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     linkedEnvironments,
     gitCwd,
     activeThreadId,
+    activeProjectId,
     pullRequestProjectId,
     pullRequestRepository,
     threadPullRequests,
@@ -1345,7 +1355,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     modelMentions: { instanceEntries: providerInstanceEntries, modelOptionsByInstance },
   });
 
-  const composerMenuOpen = Boolean(composerTrigger);
+  const unmatchedNoteQuery =
+    isMultiWordNoteQuery(composerTrigger) &&
+    !isComposerMenuLoading &&
+    !composerMenuItems.some((item) => item.type === "note");
+  const composerMenuOpen = composerTrigger !== null && !unmatchedNoteQuery;
   const composerMenuSearchKey = composerTrigger
     ? `${composerSuggestionListId}:${composerTrigger.kind}:${composerTrigger.query.trim().toLowerCase()}`
     : null;
@@ -1832,9 +1846,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     fromHistory = false,
   ) => {
     refreshWorkspaceSnapshotOnTyping();
+    if (
+      composerTrigger?.kind === "path" &&
+      composerMenuItemsRef.current.some((item) => item.type === "note")
+    ) {
+      noteMentionAnchor.current = composerTrigger.rangeStart;
+    }
     const trigger = cursorAdjacentToMention
       ? null
-      : detectComposerTrigger(nextPrompt, expandedCursor);
+      : continueNoteMentionTrigger({
+          text: nextPrompt,
+          cursor: expandedCursor,
+          detected: detectComposerTrigger(nextPrompt, expandedCursor),
+          anchor: composerTrigger?.kind === "path" ? noteMentionAnchor.current : null,
+        });
+    if (trigger?.kind !== "path" || trigger.rangeStart !== noteMentionAnchor.current) {
+      noteMentionAnchor.current = null;
+    }
     const updateTrigger = textChanged ? setComposerTrigger : followComposerCaret;
     if (activePendingProgress?.activeQuestion && pendingUserInputs.length > 0) {
       if (activePendingProgress.activeQuestion.allowCustomAnswer === false) return;
@@ -2193,9 +2221,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const snapshot = readComposerSnapshot();
     return {
       snapshot,
-      trigger: isLiteralPendingAnswer
-        ? null
-        : resolveComposerTrigger(detectComposerTrigger(snapshot.value, snapshot.expandedCursor)),
+      trigger:
+        isLiteralPendingAnswer || unmatchedNoteQuery
+          ? null
+          : resolveComposerTrigger(
+              continueNoteMentionTrigger({
+                text: snapshot.value,
+                cursor: snapshot.expandedCursor,
+                detected: detectComposerTrigger(snapshot.value, snapshot.expandedCursor),
+                anchor: noteMentionAnchor.current,
+              }),
+            ),
     };
   };
 
@@ -2208,6 +2244,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
     const { snapshot, trigger } = resolveActiveComposerTrigger();
     if (!trigger) return;
+    noteMentionAnchor.current = null;
     if (item.type === "path") {
       if (!isPathSuggestionCurrent(item.searchTarget, trigger, environmentId, gitCwd)) return;
       const replacement = `${serializeComposerFileLink(item.path)} `;
@@ -2774,7 +2811,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       setComposerCursor,
       setComposerTrigger,
       setComposerHighlightedItemId,
-      dismissComposerTrigger,
+      dismissComposerTrigger: (trigger) => {
+        noteMentionAnchor.current = null;
+        dismissComposerTrigger(trigger);
+      },
       nudgeComposerMenuHighlight,
       onSelectComposerItem,
       resolveActiveComposerTrigger,

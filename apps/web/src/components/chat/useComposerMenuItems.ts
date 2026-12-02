@@ -36,7 +36,9 @@ import {
   getProviderSlashCommandsForSlashMenu,
 } from "@t3tools/client-runtime/providerSkills";
 import { NOTES_TRACKER } from "../issue/noteCapture.logic";
+import { noteDayKey } from "../notes/noteGrouping.logic";
 import { searchProviderSkills } from "../../providerSkillSearch";
+import { useNowMinute } from "~/hooks/useNowMinute";
 import { useServerConfigs, useVisibleThreadShells } from "~/state/entities";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "~/state/environments";
 import { useIssueList, type IssueListTarget } from "~/state/issues";
@@ -54,6 +56,8 @@ import {
 } from "../pullRequest/pullRequestList.logic";
 import type { ComposerCommandItem } from "./ComposerCommandMenu";
 import { matchComposerModelItems } from "./composerModelMentions";
+import { isMultiWordNoteQuery } from "./notePicker/noteMentionTrigger";
+import { noteQueryWords, noteTitleMatches } from "./notePicker/noteSearch";
 import type { ModelEsque } from "./providerIconUtils";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import {
@@ -88,27 +92,32 @@ export function composerNoteListInput(projectId: ProjectId, searchWord: string):
     projectId,
     host: NOTES_TRACKER,
     limit: COMPOSER_NOTE_LIST_LIMIT,
-    query: searchWord,
+    sort: "created",
+    ...(searchWord === "" ? {} : { query: searchWord }),
   };
 }
 
-/** Notes whose title holds every word typed, open and in-progress first, newest edit first. */
 export function matchComposerNoteItems(input: {
   readonly entries: ReadonlyArray<IssueListEntry>;
   readonly environmentId: EnvironmentId;
   readonly query: string;
+  readonly now: Date;
+  readonly timeZone?: string;
 }): ComposerCommandItem[] {
-  const words = input.query.trim().toLowerCase().split(/\s+/u).filter(Boolean);
-  if (words.length === 0) return [];
+  const words = noteQueryWords(input.query);
+  const today = words.length === 0 ? noteDayKey(input.now.toISOString(), input.timeZone) : null;
   return input.entries
     .filter((entry) => {
-      const title = entry.title.toLowerCase();
-      return entry.tracker === NOTES_TRACKER && words.every((word) => title.includes(word));
+      if (entry.tracker !== NOTES_TRACKER) return false;
+      return today === null
+        ? noteTitleMatches(entry.title, words)
+        : entry.state.category === "open" && noteDayKey(entry.createdAt, input.timeZone) === today;
     })
-    .toSorted(
-      (left, right) =>
-        Number(right.state.category === "open") - Number(left.state.category === "open") ||
-        Date.parse(right.updatedAt) - Date.parse(left.updatedAt),
+    .sort((left, right) =>
+      today === null
+        ? Number(right.state.category === "open") - Number(left.state.category === "open") ||
+          Date.parse(right.updatedAt) - Date.parse(left.updatedAt)
+        : Date.parse(left.createdAt) - Date.parse(right.createdAt),
     )
     .slice(0, COMPOSER_NOTE_RESULT_LIMIT)
     .map((entry) => ({
@@ -138,6 +147,7 @@ export function useComposerMenuItems({
   linkedEnvironments,
   gitCwd,
   activeThreadId,
+  activeProjectId,
   pullRequestProjectId,
   pullRequestRepository,
   threadPullRequests,
@@ -158,6 +168,7 @@ export function useComposerMenuItems({
   readonly linkedEnvironments: ReadonlyMap<EnvironmentId, string>;
   readonly gitCwd: string | null;
   readonly activeThreadId: ThreadId | null;
+  readonly activeProjectId: ProjectId | null;
   readonly pullRequestProjectId: ProjectId | null;
   readonly pullRequestRepository: string | null;
   readonly threadPullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined;
@@ -180,6 +191,7 @@ export function useComposerMenuItems({
   const messages = useMessages();
   // Thread mentions rank by recency as of when the composer mounted.
   const [now] = useState(() => Date.now());
+  const nowMinute = useNowMinute();
   const composerTriggerKind = composerTrigger?.kind ?? null;
   const pathTriggerQuery = composerTrigger?.kind === "path" ? composerTrigger.query : "";
   const pullRequestTriggerQuery =
@@ -194,12 +206,14 @@ export function useComposerMenuItems({
   const settledPullRequestTextQuery =
     pullRequestTextQuery === debouncedPullRequestTextQuery ? pullRequestTextQuery : null;
   const isPathTrigger = composerTriggerKind === "path";
-  const environmentThreadShells = useVisibleThreadShells(isPathTrigger);
+  const multiWordNoteQuery = isMultiWordNoteQuery(composerTrigger);
+  const searchOtherMentions = isPathTrigger && !multiWordNoteQuery;
+  const environmentThreadShells = useVisibleThreadShells(searchOtherMentions);
   // Mounts older settled threads matching the mention, here and on linked machines, which shells
   // may leave out.
   useThreadSearch(
-    isPathTrigger ? [environmentId, ...linkedEnvironments.keys()] : [],
-    pathTriggerQuery,
+    searchOtherMentions ? [environmentId, ...linkedEnvironments.keys()] : [],
+    searchOtherMentions ? pathTriggerQuery : "",
     { titlesOnly: true },
   );
   // The user's machines feed `@` machine matches; the catalog summary is cheap and stable.
@@ -212,21 +226,31 @@ export function useComposerMenuItems({
   }));
   const serverConfigs = useServerConfigs();
   const noteQuery = isPathTrigger ? pathTriggerQuery.trim() : "";
+  const noteSearchWord = composerNoteSearchWord(noteQuery);
   // The last settled word keeps the menu's notes on screen while the next keystrokes are typed.
-  const noteSearchWord = useDebouncedValue(composerNoteSearchWord(noteQuery), 180);
+  const debouncedNoteSearchWord = useDebouncedValue(noteSearchWord, 180);
   const noteListTargets =
+    isPathTrigger &&
     serverConfigs.get(environmentId)?.environment.capabilities.issues === true &&
-    pullRequestProjectId !== null &&
-    noteQuery.length > 0 &&
-    noteSearchWord.length > 0
-      ? [{ environmentId, input: composerNoteListInput(pullRequestProjectId, noteSearchWord) }]
+    activeProjectId !== null
+      ? [
+          {
+            environmentId,
+            input: composerNoteListInput(
+              activeProjectId,
+              noteSearchWord === "" ? "" : debouncedNoteSearchWord,
+            ),
+          },
+        ]
       : EMPTY_NOTE_LIST_TARGETS;
   const noteList = useIssueList(noteListTargets);
+  const noteListPending =
+    noteListTargets.length > 0 && noteList.isPending && noteList.answers.length === 0;
   const workspaceEntries = useComposerPathSearch(
     {
       environmentId,
-      cwd: isPathTrigger ? gitCwd : null,
-      query: isPathTrigger ? pathTriggerQuery : null,
+      cwd: searchOtherMentions ? gitCwd : null,
+      query: searchOtherMentions ? pathTriggerQuery : null,
     },
     messages,
   );
@@ -292,6 +316,17 @@ export function useComposerMenuItems({
   const items = ((): ComposerCommandItem[] => {
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
+      if (noteQuery === "" && noteListPending) return [];
+      const notes =
+        noteList.error === null && noteList.answers.length > 0
+          ? matchComposerNoteItems({
+              entries: noteList.answers.flatMap(([, result]) => result.entries),
+              environmentId,
+              query: noteQuery,
+              now: new Date(`${nowMinute}:00Z`),
+            })
+          : [];
+      if (multiWordNoteQuery) return notes;
       return [
         ...matchComposerThreadItems(
           {
@@ -316,11 +351,7 @@ export function useComposerMenuItems({
               messages,
             )
           : []),
-        ...matchComposerNoteItems({
-          entries: noteList.answers.flatMap(([, result]) => result.entries),
-          environmentId,
-          query: noteQuery,
-        }),
+        ...notes,
         ...matchComposerModelItems({
           instanceEntries: modelMentions.instanceEntries,
           modelOptionsByInstance: modelMentions.modelOptionsByInstance,
@@ -502,8 +533,11 @@ export function useComposerMenuItems({
     return [];
   })();
   const isLoading =
-    (composerTriggerKind === "path" && workspaceEntries.isPending) ||
-    (noteListTargets.length > 0 && noteList.isPending && noteList.answers.length === 0) ||
+    (searchOtherMentions && workspaceEntries.isPending) ||
+    noteListPending ||
+    (noteListTargets.length > 0 &&
+      noteSearchWord !== "" &&
+      noteSearchWord !== debouncedNoteSearchWord) ||
     ((composerTriggerKind === "skill" || composerTriggerKind === "slash-command") &&
       workspaceSkillsScanning) ||
     (composerTriggerKind === "pull-request" &&

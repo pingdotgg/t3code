@@ -63,7 +63,7 @@ import {
   reviewCommentSectionText,
 } from "~/lib/composerContextRecords";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
-import { NOTE_CONTEXT_KIND } from "~/lib/noteContext";
+import { NOTE_CONTEXT_KIND, type SentNote } from "~/lib/noteContext";
 import { ContextChip, ContextChipLabel, type ContextChipKind } from "../ContextChip";
 import { createContextPresentationRegistry } from "../contextPresentationRegistry";
 import type { ChatMarkdownContextReference } from "../ChatMarkdown";
@@ -81,6 +81,7 @@ import {
 import { TimelineRowCtx } from "./timelineRowContext";
 import { userMessageFileLabel } from "./TimelineUserMessageRow.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { OpenSentNoteAction } from "./notePicker/OpenNoteAction";
 import { NotePreviewHoverCard } from "./notePreview/NotePreviewCard";
 import type { NotePreviewData } from "./notePreview/notePreviewData";
 
@@ -336,6 +337,7 @@ function UnavailableUserMessageContextChip(props: UserMessageContextRenderContex
 function UserMessageNoteChip(props: {
   label: string;
   notePreview: NotePreviewData | undefined;
+  sentNote?: Pick<SentNote, "host" | "scope" | "key"> | undefined;
   copyMarkdown: string;
 }) {
   const m = useMessages();
@@ -354,7 +356,11 @@ function UserMessageNoteChip(props: {
     </ContextChip>
   );
   return props.notePreview ? (
-    <NotePreviewHoverCard note={props.notePreview} trigger={chip} />
+    <NotePreviewHoverCard
+      note={props.notePreview}
+      action={props.sentNote ? <OpenSentNoteAction note={props.sentNote} /> : undefined}
+      trigger={chip}
+    />
   ) : (
     chip
   );
@@ -629,6 +635,7 @@ export function UserMessageContextReferenceChip(props: {
   record: KnownComposerContextRecord | undefined;
   notePreview?: NotePreviewData | undefined;
   noteRecordPresent?: boolean;
+  sentNote?: Pick<SentNote, "host" | "scope" | "key"> | undefined;
   annotationImage: ChatImageAttachment | null;
   attachment: ChatImageAttachment | ChatFileAttachment | null;
   onExpandImage: (image: ChatImageAttachment) => void;
@@ -659,6 +666,7 @@ export function UserMessageContextReferenceChip(props: {
       <UserMessageNoteChip
         label={props.reference.label}
         notePreview={props.notePreview}
+        sentNote={props.sentNote}
         copyMarkdown={copyMarkdown}
       />
     ) : (

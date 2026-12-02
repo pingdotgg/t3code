@@ -44,6 +44,8 @@ export type NoteChipRef = typeof NoteChipRef.Type;
 export const isNoteChipRef = Schema.is(NoteChipRef);
 
 export interface SentNote {
+  readonly host: string;
+  readonly scope: string;
   readonly key: string;
   readonly title: string;
   readonly state: string;
@@ -56,6 +58,8 @@ export interface SentNote {
 
 const decodeSentNotePayload = Schema.decodeUnknownOption(
   Schema.Struct({
+    host: Schema.optional(Schema.Unknown),
+    scope: Schema.optional(Schema.Unknown),
     key: Schema.String,
     title: Schema.String,
     state: Schema.String,
@@ -71,9 +75,12 @@ export function decodeSentNote(record: ComposerContextRecord | undefined): SentN
     if (record?.kind !== NOTE_CONTEXT_KIND || !("payload" in record)) return undefined;
     const payload = Option.getOrUndefined(decodeSentNotePayload(record.payload));
     if (payload === undefined) return undefined;
-    const { fileContextIds, ...note } = payload;
+    const { host, scope, fileContextIds, ...note } = payload;
     return {
       ...note,
+      // The snapshot stays readable even when its identity cannot match a thread link.
+      host: typeof host === "string" ? host : "",
+      scope: typeof scope === "string" ? scope : "",
       fileContextIds:
         Array.isArray(fileContextIds) && fileContextIds.every((id) => typeof id === "string")
           ? fileContextIds

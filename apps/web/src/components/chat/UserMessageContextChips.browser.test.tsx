@@ -1,11 +1,18 @@
+import { RegistryContext } from "@effect/atom-react";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import {
   EnvironmentId,
+  IssueTrackerKind,
   MessageId,
   ProjectId,
+  ThreadId,
   type ComposerContextRecord,
+  type ScopedThreadRef,
+  type ThreadIssueLink,
 } from "@t3tools/contracts";
 import { remapComposerContextAttachments } from "@t3tools/shared/composerContextReferences";
-import type { ComponentProps } from "react";
+import { AtomRegistry } from "effect/reactivity";
+import type { ComponentProps, ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -13,8 +20,10 @@ import "~/index.css";
 import { buildMessageContext } from "~/lib/composerContextRecords";
 import { formatInlineContextReference } from "~/lib/composerContextReferences";
 import { noteContextReference, noteSnapshotRecords, type NoteChipRef } from "~/lib/noteContext";
+import { environmentThreadShells } from "~/state/threads";
 import type { ChatImageAttachment } from "~/types";
-import { act, fakeTimers, render } from "../../../test/render";
+import { act, fakeTimers, render, type RenderOptions } from "../../../test/render";
+import { BranchToolbarBranchSelector } from "../BranchToolbarBranchSelector";
 import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import type { NotePreviewData, NotePreviewImage } from "./notePreview/notePreviewData";
 import { UserMessageRow } from "./TimelineUserMessageRow";
@@ -32,11 +41,28 @@ const noteRef: NoteChipRef = {
   environmentId,
   projectId: ProjectId.make("widgets"),
   tracker: "notes",
-  host: "notes",
-  scope: "notes",
+  host: "notes.example.test",
+  scope: "acme/widgets",
   key: "publishing-checklist",
   title: referenceLabel,
 };
+const threadRef: ScopedThreadRef = {
+  environmentId,
+  threadId: ThreadId.make("publishing-thread"),
+};
+const linkedNote: ThreadIssueLink = {
+  tracker: IssueTrackerKind.make("notes"),
+  host: noteRef.host,
+  scope: noteRef.scope,
+  key: noteRef.key,
+  projectId: ProjectId.make("linked-widgets"),
+  title,
+  source: "manual",
+  displayKey: "17",
+  linkedAt: sentAt,
+  url: "/notes/publishing-checklist",
+};
+const otherScope = { ...linkedNote, scope: "acme/other", projectId: ProjectId.make("other") };
 const reference = noteContextReference(noteRef);
 const copyMarkdown = formatInlineContextReference(reference);
 const preview = {
@@ -52,21 +78,62 @@ const shared: Partial<TimelineRowSharedState> = {
   activeThreadEnvironmentId: environmentId,
   resolvedTheme: "light",
   timestampFormat: "24-hour",
-  threadRef: null,
   skills: [],
   onFileOpen: () => {},
   onImageExpand: () => {},
 };
 const previewPopups = () => document.querySelectorAll('[data-slot="preview-card-popup"]');
 
+interface ThreadFixture {
+  threadRef: ScopedThreadRef | null;
+  issues?: ReadonlyArray<ThreadIssueLink>;
+}
+
+async function renderWithThread(ui: ReactNode, thread?: ThreadFixture, options?: RenderOptions) {
+  if (!thread?.threadRef || thread.issues === undefined) return render(ui, options);
+
+  const shellAtom = environmentThreadShells.quietThreadShellAtom(thread.threadRef);
+  const shell = {
+    id: thread.threadRef.threadId,
+    environmentId: thread.threadRef.environmentId,
+    projectId: ProjectId.make("thread-project"),
+    branch: "main",
+    worktreePath: null,
+    pullRequests: [],
+    issues: thread.issues,
+  } satisfies Pick<
+    EnvironmentThreadShell,
+    "id" | "environmentId" | "projectId" | "branch" | "worktreePath" | "pullRequests" | "issues"
+  >;
+  await using stack = new AsyncDisposableStack();
+  const registry = stack.adopt(
+    AtomRegistry.make({
+      initialValues: [[shellAtom, shell, { skipInitialRun: true }]],
+    }),
+    (registry) => registry.dispose(),
+  );
+  stack.defer(registry.mount(shellAtom));
+  const screen = stack.use(
+    await render(
+      <RegistryContext.Provider value={registry}>{ui}</RegistryContext.Provider>,
+      options,
+    ),
+  );
+  const lifetime = stack.move();
+  return { ...screen, [Symbol.asyncDispose]: () => lifetime.disposeAsync() };
+}
+
 function renderChip(
   props: Pick<
     ComponentProps<typeof UserMessageContextReferenceChip>,
-    "notePreview" | "noteRecordPresent"
+    "notePreview" | "noteRecordPresent" | "sentNote"
   >,
+  thread?: ThreadFixture,
 ) {
-  return render(
-    <TimelineRowCtx value={shared as TimelineRowSharedState}>
+  return renderWithThread(
+    <TimelineRowCtx
+      value={{ ...shared, threadRef: thread?.threadRef ?? null } as TimelineRowSharedState}
+    >
       <SharedTooltipProvider>
         <UserMessageContextReferenceChip
           reference={reference}
@@ -81,6 +148,7 @@ function renderChip(
         <button type="button">Next item</button>
       </SharedTooltipProvider>
     </TimelineRowCtx>,
+    thread,
   );
 }
 
@@ -88,12 +156,15 @@ function renderMessage(
   records: ReadonlyArray<ComposerContextRecord>,
   attachments: ReadonlyArray<ChatImageAttachment> = [],
   text = copyMarkdown,
+  thread?: ThreadFixture,
 ) {
   const container = document.createElement("div");
   container.style.setProperty("--context-chip-note", "#7a5a00");
   container.style.setProperty("--context-chip-message", "#0000ff");
-  return render(
-    <TimelineRowCtx value={shared as TimelineRowSharedState}>
+  return renderWithThread(
+    <TimelineRowCtx
+      value={{ ...shared, threadRef: thread?.threadRef ?? null } as TimelineRowSharedState}
+    >
       <SharedTooltipProvider>
         <UserMessageRow
           row={{
@@ -118,6 +189,7 @@ function renderMessage(
         />
       </SharedTooltipProvider>
     </TimelineRowCtx>,
+    thread,
     { container },
   );
 }
@@ -126,6 +198,67 @@ async function focusChip(element: Element) {
   await act(() => (element as HTMLElement).focus());
   await act(() => vi.advanceTimersByTimeAsync(350));
 }
+
+it("keeps the sent preview available when only another scope has a linked note", async () => {
+  const { note } = noteSnapshotRecords(noteRef, {
+    title,
+    state: preview.state,
+    repository,
+    body,
+    attachments: [],
+  });
+  await using screen = await renderMessage([note], [], copyMarkdown, {
+    threadRef,
+    issues: [otherScope],
+  });
+  using _timers = fakeTimers();
+  await focusChip(screen.getByRole("button", { name: `Note, ${title}` }).element());
+
+  const card = page.elementLocator(previewPopups()[0]!);
+  expect(card.getByText(body, { exact: true }).element()).toBeInTheDocument();
+  expect(card.getByRole("link", { name: "Open note" }).query()).toBeNull();
+});
+
+it.each([
+  { name: "missing host", identity: { host: undefined } },
+  { name: "malformed scope", identity: { scope: 42 } },
+])("keeps a sent snapshot preview with $name", async ({ identity }) => {
+  const { note } = noteSnapshotRecords(noteRef, {
+    title,
+    state: preview.state,
+    repository,
+    body,
+    attachments: [],
+  });
+  const record = { ...note, payload: { ...(note.payload as object), ...identity } };
+  await using screen = await renderMessage([record], [], copyMarkdown, {
+    threadRef,
+    issues: [linkedNote],
+  });
+  using _timers = fakeTimers();
+  await focusChip(screen.getByRole("button", { name: `Note, ${title}` }).element());
+
+  const card = page.elementLocator(previewPopups()[0]!);
+  expect(card.getByText(body, { exact: true }).element()).toBeInTheDocument();
+  expect(card.getByRole("link", { name: "Open note" }).query()).toBeNull();
+});
+
+it.each([
+  { name: "no sent identity", thread: { threadRef, issues: [linkedNote] }, sentNote: undefined },
+  { name: "no thread shell", thread: { threadRef }, sentNote: noteRef },
+  { name: "no thread ref", thread: { threadRef: null }, sentNote: noteRef },
+])("opens the preview without an action with $name", async ({ thread, sentNote }) => {
+  await using screen = await renderChip(
+    { notePreview: preview, noteRecordPresent: true, ...(sentNote ? { sentNote } : {}) },
+    thread,
+  );
+  using _timers = fakeTimers();
+  await focusChip(screen.getByRole("button", { name: `Note, ${title}` }).element());
+
+  const card = page.elementLocator(previewPopups()[0]!);
+  expect(card.getByText(body, { exact: true }).element()).toBeInTheDocument();
+  expect(card.getByRole("link", { name: "Open note" }).query()).toBeNull();
+});
 
 it("renders the snapshot title with the icon inheriting the chip's message ink inside the sent message bubble", async () => {
   const { note } = noteSnapshotRecords(noteRef, {
@@ -457,4 +590,74 @@ it.each([
     expect(tile.querySelector("img")).not.toBeInTheDocument();
     expect(tile.querySelector(".lucide-image")).toBeInTheDocument();
   }
+});
+
+it("opens the note linked to the sent snapshot from its preview card", async () => {
+  const { note } = noteSnapshotRecords(noteRef, {
+    title,
+    state: preview.state,
+    repository,
+    body,
+    attachments: [],
+  });
+  await using screen = await renderMessage([note], [], copyMarkdown, {
+    threadRef,
+    issues: [otherScope, linkedNote],
+  });
+  {
+    using _timers = fakeTimers();
+    await focusChip(screen.getByRole("button", { name: `Note, ${title}` }).element());
+  }
+
+  const card = page.elementLocator(previewPopups()[0]!);
+  expect(card.getByText(body, { exact: true }).element()).toBeInTheDocument();
+  const action = card.getByRole("link", { name: "Open note" });
+  expect(action.element()).toBeInTheDocument();
+  await action.click();
+  const location = screen.router!.history.location;
+  expect(location.pathname).toBe("/notes");
+  expect(Object.fromEntries(new URLSearchParams(location.search))).toStrictEqual({
+    environmentId: "local",
+    projectId: "linked-widgets",
+    key: "publishing-checklist",
+  });
+});
+
+it.each([
+  { title, projectId: "linked-widgets", key: "publishing-checklist" },
+  { title: "Sketch the onboarding copy", projectId: "linked-onboarding", key: "onboarding" },
+])("opens the selected Notes row $title from thread details", async (selection) => {
+  await using screen = await renderWithThread(
+    <BranchToolbarBranchSelector
+      {...threadRef}
+      displayMode="panel"
+      envLocked
+      startFromOrigin={false}
+      onStartFromOriginChange={() => {}}
+    />,
+    {
+      threadRef,
+      issues: [
+        linkedNote,
+        {
+          ...linkedNote,
+          projectId: ProjectId.make("linked-onboarding"),
+          key: "onboarding",
+          title: "Sketch the onboarding copy",
+        },
+      ],
+    },
+    { router: "/?q=previous" },
+  );
+
+  const row = screen.getByRole("button", { name: selection.title, exact: true });
+  expect(row.element()).toBeVisible();
+  await row.click();
+  const location = screen.router!.history.location;
+  expect(location.pathname).toBe("/notes");
+  expect(Object.fromEntries(new URLSearchParams(location.search))).toStrictEqual({
+    environmentId: "local",
+    projectId: selection.projectId,
+    key: selection.key,
+  });
 });

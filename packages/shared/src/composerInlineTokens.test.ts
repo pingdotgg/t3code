@@ -63,6 +63,49 @@ describe("collectComposerInlineTokens", () => {
     expect(collectComposerInlineTokens("Limit is $1e6 here")).toEqual([]);
   });
 
+  it.each(["Find @note about the release", "Ask @prod now", "@README ", "@a\t", "@0\n"])(
+    "keeps a bare word as text in %j",
+    (text) => {
+      expect(collectComposerInlineTokens(text)).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["@./src/app.ts", "./src/app.ts", " "],
+    ["@/docs/guide", "/docs/guide", "\t"],
+    ["@AGENTS.md", "AGENTS.md", " "],
+    ["@.env", ".env", " "],
+    [String.raw`@docs\guide`, String.raw`docs\guide`, " "],
+    ['@"README"', "README", " "],
+    ["[app.ts](src/app.ts)", "src/app.ts", " "],
+    ["[Makefile](Makefile)", "Makefile", "\n"],
+  ])("collects %s as a file mention before whitespace", (source, value, whitespace) => {
+    expect(collectComposerInlineTokens(`${source}${whitespace}`)).toEqual([
+      { type: "mention", value, source, start: 0, end: source.length },
+    ]);
+  });
+
+  it("keeps repeated file mentions in order when bare words occur between them", () => {
+    expect(collectComposerInlineTokens("@note @AGENTS.md @note @AGENTS.md ")).toEqual([
+      { type: "mention", value: "AGENTS.md", source: "@AGENTS.md", start: 6, end: 16 },
+      { type: "mention", value: "AGENTS.md", source: "@AGENTS.md", start: 23, end: 33 },
+    ]);
+  });
+
+  it.each(["", "@ ", '@"" ', '@"README ', "[app.ts](src/app.ts "])(
+    "keeps missing or malformed mentions as text in %j",
+    (text) => {
+      expect(collectComposerInlineTokens(text)).toEqual([]);
+    },
+  );
+
+  it.each(["@", "@note", "@/docs/guide", String.raw`@docs\guide`, '@"README"'])(
+    "keeps %s as text without trailing whitespace",
+    (text) => {
+      expect(collectComposerInlineTokens(text)).toEqual([]);
+    },
+  );
+
   it("does not convert incomplete trailing tokens", () => {
     expect(collectComposerInlineTokens("Use $ui")).toEqual([]);
     expect(collectComposerInlineTokens("Inspect @AGENTS.md")).toEqual([]);
