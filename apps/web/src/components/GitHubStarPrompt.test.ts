@@ -1,39 +1,313 @@
-import { EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationReadScope,
+  AuthSettingsWriteScope,
+  DEFAULT_CLIENT_SETTINGS,
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  type AuthEnvironmentScope,
+  type AuthSessionState,
+  type ClientSettings,
+  type ServerSettings,
+  type ServerSettingsPatch,
+} from "@t3tools/contracts";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { toastManager } from "./ui/toast";
 
-const { add, update, openExternal, commands, starred, page } = vi.hoisted(() => ({
+interface MockEnvState {
+  phase: "connected" | "disconnected";
+  generation: number;
+  settings: ServerSettings | null;
+  scopes: ReadonlyArray<AuthEnvironmentScope>;
+  legacyServer?: boolean;
+  failUpdateRemaining?: number;
+  deferUpdate?: Promise<void> | null;
+}
+
+const {
+  add,
+  update,
+  openExternal,
+  sourceControlCommands,
+  serverCommands,
+  starred,
+  page,
+  registryState,
+  clientSettingsState,
+  serverUpdateCalls,
+} = vi.hoisted(() => ({
   add: vi.fn<typeof toastManager.add>(),
   update: vi.fn<typeof toastManager.update>(),
   openExternal: vi.fn(async (_url: string) => {}),
-  commands: { checkStarred: {}, star: {} },
+  sourceControlCommands: { checkStarred: Symbol("checkStarred"), star: Symbol("star") },
+  serverCommands: { updateSettings: Symbol("updateSettings") },
   starred: { value: false, failed: false, starWorks: true, duringCheck: () => {} },
   page: {
     focused: true,
     activeElement: null as { matches: (selector: string) => boolean } | null,
     events: new EventTarget(),
   },
+  registryState: {
+    registry: null as AtomRegistry.AtomRegistry | null,
+    catalogAtom: null as Atom.Writable<
+      { readonly entries: ReadonlyMap<EnvironmentId, { readonly environmentId: EnvironmentId }> },
+      { readonly entries: ReadonlyMap<EnvironmentId, { readonly environmentId: EnvironmentId }> }
+    > | null,
+    connectionAtoms: new Map<
+      EnvironmentId,
+      Atom.Writable<
+        AsyncResult.AsyncResult<{ readonly phase: string; readonly generation: number }>,
+        AsyncResult.AsyncResult<{ readonly phase: string; readonly generation: number }>
+      >
+    >(),
+    settingsAtoms: new Map<EnvironmentId, Atom.Writable<ServerSettings | null>>(),
+    sessionAtoms: new Map<
+      EnvironmentId,
+      Atom.Writable<AsyncResult.AsyncResult<AuthSessionState>>
+    >(),
+    envs: new Map<EnvironmentId, MockEnvState>(),
+  },
+  clientSettingsState: {
+    value: null as ClientSettings | null,
+    hydrated: true,
+    hydrateError: null as Error | null,
+    persistError: null as Error | null,
+    listeners: new Set<() => void>(),
+    hydrationListeners: new Set<() => void>(),
+  },
+  serverUpdateCalls: [] as Array<{
+    readonly environmentId: EnvironmentId;
+    readonly patch: ServerSettingsPatch;
+  }>,
 }));
+
+function getConnectionAtom(environmentId: EnvironmentId) {
+  let atom = registryState.connectionAtoms.get(environmentId);
+  if (!atom) {
+    atom = Atom.make<
+      AsyncResult.AsyncResult<{ readonly phase: string; readonly generation: number }>
+    >(AsyncResult.initial()).pipe(Atom.keepAlive);
+    registryState.connectionAtoms.set(environmentId, atom);
+  }
+  return atom;
+}
+
+function getSettingsAtom(environmentId: EnvironmentId) {
+  let atom = registryState.settingsAtoms.get(environmentId);
+  if (!atom) {
+    atom = Atom.make<ServerSettings | null>(null).pipe(Atom.keepAlive);
+    registryState.settingsAtoms.set(environmentId, atom);
+  }
+  return atom;
+}
+
+function getSessionAtom(environmentId: EnvironmentId) {
+  let atom = registryState.sessionAtoms.get(environmentId);
+  if (!atom) {
+    atom = Atom.make<AsyncResult.AsyncResult<AuthSessionState>>(AsyncResult.initial()).pipe(
+      Atom.keepAlive,
+    );
+    registryState.sessionAtoms.set(environmentId, atom);
+  }
+  return atom;
+}
+
 vi.mock("./ui/toast", () => ({ toastManager: { add, update, close: vi.fn() } }));
 vi.mock("../localApi", () => ({ readLocalApi: () => ({ shell: { openExternal } }) }));
-vi.mock("../rpc/atomRegistry", () => ({ appAtomRegistry: {} }));
-vi.mock("../state/sourceControl", () => ({ sourceControlEnvironment: commands }));
+vi.mock("../rpc/atomRegistry", () => ({
+  appAtomRegistry: {
+    get: (atom: Atom.Atom<unknown>) => registryState.registry!.get(atom),
+    subscribe: (
+      atom: Atom.Atom<unknown>,
+      listener: (value: unknown) => void,
+      options?: { readonly immediate?: boolean },
+    ) => registryState.registry!.subscribe(atom, listener, options),
+  },
+}));
+vi.mock("../connection/catalog", () => ({
+  environmentCatalog: {
+    get catalogValueAtom() {
+      return registryState.catalogAtom!;
+    },
+    stateAtom: (environmentId: EnvironmentId) => getConnectionAtom(environmentId),
+  },
+}));
+vi.mock("../state/server", () => ({
+  serverEnvironment: {
+    settingsValueAtom: (environmentId: EnvironmentId) => getSettingsAtom(environmentId),
+    updateSettings: serverCommands.updateSettings,
+  },
+}));
+vi.mock("../state/session", async () => {
+  const { sessionGrantsScope } = await import("@t3tools/contracts");
+  return {
+    environmentSession: {
+      sessionStateAtom: (environmentId: EnvironmentId) => getSessionAtom(environmentId),
+    },
+    sessionHasScope: (
+      result: AsyncResult.AsyncResult<AuthSessionState, unknown>,
+      scope: AuthEnvironmentScope,
+    ) => {
+      const session = AsyncResult.getOrElse(result, () => null);
+      return result._tag !== "Failure" && session !== null && sessionGrantsScope(session, scope);
+    },
+  };
+});
+vi.mock("../hooks/useSettings", () => ({
+  ensureClientSettingsHydrated: async () => {
+    if (clientSettingsState.hydrateError) throw clientSettingsState.hydrateError;
+    if (!clientSettingsState.hydrated) {
+      clientSettingsState.hydrated = true;
+      for (const listener of clientSettingsState.hydrationListeners) listener();
+    }
+  },
+  getClientSettings: () => clientSettingsState.value!,
+  isClientSettingsHydrated: () => clientSettingsState.hydrated,
+  persistClientSettingsUpdate: async (updateFn: (current: ClientSettings) => ClientSettings) => {
+    if (clientSettingsState.hydrateError) throw clientSettingsState.hydrateError;
+    if (!clientSettingsState.hydrated) {
+      clientSettingsState.hydrated = true;
+      for (const listener of clientSettingsState.hydrationListeners) listener();
+    }
+    const next = updateFn(clientSettingsState.value!);
+    if (clientSettingsState.persistError) throw clientSettingsState.persistError;
+    clientSettingsState.value = next;
+    for (const listener of clientSettingsState.listeners) listener();
+    return next;
+  },
+  subscribeClientSettings: (listener: () => void) => {
+    clientSettingsState.listeners.add(listener);
+    return () => {
+      clientSettingsState.listeners.delete(listener);
+    };
+  },
+  subscribeClientSettingsHydration: (listener: () => void) => {
+    clientSettingsState.hydrationListeners.add(listener);
+    return () => {
+      clientSettingsState.hydrationListeners.delete(listener);
+    };
+  },
+}));
+vi.mock("../state/sourceControl", () => ({ sourceControlEnvironment: sourceControlCommands }));
 vi.mock("@t3tools/client-runtime/state/runtime", () => ({
-  runAtomCommand: async (_registry: unknown, command: unknown) => {
-    if (command === commands.star) return { _tag: "Success", value: starred.starWorks };
-    starred.duringCheck();
-    return starred.failed ? { _tag: "Failure" } : { _tag: "Success", value: starred.value };
+  runAtomCommand: async (
+    _registry: unknown,
+    command: unknown,
+    request: {
+      readonly environmentId: EnvironmentId;
+      readonly input: { readonly patch?: ServerSettingsPatch };
+    },
+  ) => {
+    if (command === sourceControlCommands.star) {
+      return { _tag: "Success", value: starred.starWorks };
+    }
+    if (command === sourceControlCommands.checkStarred) {
+      starred.duringCheck();
+      return starred.failed ? { _tag: "Failure" } : { _tag: "Success", value: starred.value };
+    }
+    if (command === serverCommands.updateSettings) {
+      const patch = request.input.patch ?? {};
+      serverUpdateCalls.push({ environmentId: request.environmentId, patch });
+      const env = registryState.envs.get(request.environmentId);
+      if (!env || env.settings === null) return { _tag: "Failure" };
+      const legacy = env.legacyServer;
+      if (env.deferUpdate) await env.deferUpdate;
+      if ((env.failUpdateRemaining ?? 0) > 0) {
+        env.failUpdateRemaining = (env.failUpdateRemaining ?? 0) - 1;
+        return { _tag: "Failure" };
+      }
+      if (legacy) {
+        return { _tag: "Success", value: env.settings };
+      }
+      const next: ServerSettings = {
+        ...env.settings,
+        ...(patch.githubStarPromptDismissed !== undefined
+          ? { githubStarPromptDismissed: patch.githubStarPromptDismissed }
+          : {}),
+      };
+      env.settings = next;
+      registryState.registry!.set(getSettingsAtom(request.environmentId), next);
+      return { _tag: "Success", value: next };
+    }
+    return { _tag: "Failure" };
   },
 }));
 
 const environmentId = EnvironmentId.make("environment-1");
+const environment2Id = EnvironmentId.make("environment-2");
 const IDLE_MS = 30_000;
 
-function setup({ sent = 0, writable = true, alreadyStarred = false } = {}) {
+function setEnvironment(id: EnvironmentId, state: Partial<MockEnvState> = {}) {
+  const previous = registryState.envs.get(id);
+  const next: MockEnvState = {
+    phase: state.phase ?? previous?.phase ?? "connected",
+    generation: state.generation ?? previous?.generation ?? 1,
+    settings:
+      state.settings !== undefined
+        ? state.settings
+        : (previous?.settings ?? { ...DEFAULT_SERVER_SETTINGS }),
+    scopes: state.scopes ??
+      previous?.scopes ?? [AuthOrchestrationReadScope, AuthSettingsWriteScope],
+    legacyServer: state.legacyServer ?? previous?.legacyServer ?? false,
+    failUpdateRemaining: state.failUpdateRemaining ?? previous?.failUpdateRemaining ?? 0,
+    ...(state.deferUpdate !== undefined
+      ? { deferUpdate: state.deferUpdate }
+      : previous?.deferUpdate !== undefined
+        ? { deferUpdate: previous.deferUpdate }
+        : {}),
+  };
+  registryState.envs.set(id, next);
+  const registry = registryState.registry!;
+  registry.set(
+    getConnectionAtom(id),
+    AsyncResult.success({ phase: next.phase, generation: next.generation }),
+  );
+  registry.set(getSettingsAtom(id), next.settings);
+  registry.set(
+    getSessionAtom(id),
+    AsyncResult.success({
+      authenticated: true,
+      auth: {
+        policy: "desktop-managed-local" as const,
+        bootstrapMethods: ["desktop-bootstrap"] as const,
+        sessionMethods: ["bearer-access-token"] as const,
+        sessionCookieName: "t3_session",
+      },
+      sessionMethod: "bearer-access-token" as const,
+      scopes: next.scopes,
+    } satisfies AuthSessionState),
+  );
+  registry.set(registryState.catalogAtom!, {
+    entries: new Map(
+      [...registryState.envs.keys()].map((envId) => [envId, { environmentId: envId }]),
+    ),
+  });
+}
+
+function setup({
+  sent = 0,
+  writable = true,
+  writableKeys = undefined as ((key: string) => boolean) | undefined,
+  alreadyStarred = false,
+  clientDismissed = false,
+  clientHydrated = true,
+  clientHydrateError = null as Error | null,
+  clientPersistError = null as Error | null,
+  serverDismissed = false,
+  serverSettingsLoaded = true,
+  serverScopes = [
+    AuthOrchestrationReadScope,
+    AuthSettingsWriteScope,
+  ] as ReadonlyArray<AuthEnvironmentScope>,
+  legacyServer = false,
+  localDismissed = false,
+} = {}) {
+  vi.clearAllTimers();
   add.mockReset();
   update.mockReset();
   openExternal.mockClear();
+  serverUpdateCalls.length = 0;
   starred.value = alreadyStarred;
   starred.failed = false;
   starred.starWorks = true;
@@ -41,7 +315,37 @@ function setup({ sent = 0, writable = true, alreadyStarred = false } = {}) {
   page.focused = true;
   page.activeElement = null;
   page.events = new EventTarget();
-  const store = new Map([["t3code:github-star-prompt:sent", String(sent)]]);
+
+  registryState.registry = AtomRegistry.make();
+  registryState.catalogAtom = Atom.make<{
+    readonly entries: ReadonlyMap<EnvironmentId, { readonly environmentId: EnvironmentId }>;
+  }>({
+    entries: new Map(),
+  }).pipe(Atom.keepAlive);
+  registryState.connectionAtoms.clear();
+  registryState.settingsAtoms.clear();
+  registryState.sessionAtoms.clear();
+  registryState.envs.clear();
+  setEnvironment(environmentId, {
+    settings: serverSettingsLoaded
+      ? { ...DEFAULT_SERVER_SETTINGS, githubStarPromptDismissed: serverDismissed }
+      : null,
+    scopes: serverScopes,
+    legacyServer,
+  });
+
+  clientSettingsState.value = {
+    ...DEFAULT_CLIENT_SETTINGS,
+    githubStarPromptDismissed: clientDismissed,
+  };
+  clientSettingsState.hydrated = clientHydrated;
+  clientSettingsState.hydrateError = clientHydrateError;
+  clientSettingsState.persistError = clientPersistError;
+  clientSettingsState.listeners.clear();
+  clientSettingsState.hydrationListeners.clear();
+
+  const store = new Map<string, string>([["t3code:github-star-prompt:sent", String(sent)]]);
+  if (localDismissed) store.set("t3code:github-star-prompt:dismissed", "true");
   vi.stubGlobal("document", {
     hasFocus: () => page.focused,
     get activeElement() {
@@ -54,7 +358,9 @@ function setup({ sent = 0, writable = true, alreadyStarred = false } = {}) {
     localStorage: {
       getItem: (key: string) => store.get(key) ?? null,
       setItem: (key: string, value: string) => {
-        if (!writable) throw new Error("QuotaExceededError");
+        if (!writable || (writableKeys !== undefined && !writableKeys(key))) {
+          throw new Error("QuotaExceededError");
+        }
         store.set(key, value);
       },
     },
@@ -62,18 +368,21 @@ function setup({ sent = 0, writable = true, alreadyStarred = false } = {}) {
   return store;
 }
 
-// A fresh module import stands in for an app reload; storage survives it.
+// A fresh module import stands in for an app reload; storage and settings survive it.
 async function startSession() {
   vi.resetModules();
   const session = await import("./GitHubStarPrompt");
   return {
+    session,
     // Sends a prompt, then leaves the page idle long enough to ask.
-    send: async () => {
-      const sent = session.recordPromptSent(environmentId);
+    send: async (targetId: EnvironmentId = environmentId) => {
+      const sent = session.recordPromptSent(targetId);
       await vi.advanceTimersByTimeAsync(IDLE_MS);
       await sent;
+      await vi.advanceTimersByTimeAsync(0);
     },
-    sendWithoutWaiting: () => void session.recordPromptSent(environmentId),
+    sendWithoutWaiting: (targetId: EnvironmentId = environmentId) =>
+      void session.recordPromptSent(targetId),
   };
 }
 
@@ -108,8 +417,8 @@ describe("recordPromptSent", () => {
     vi.unstubAllGlobals();
   });
 
-  it("asks after five prompts, once per session, and never again once closed", async () => {
-    setup();
+  it("asks once after five prompts, persists dismissal on show across all layers, and never asks again even after local storage is cleared", async () => {
+    const store = setup();
     let session = await startSession();
     for (let sent = 0; sent < 5; sent++) await session.send();
     expect(add).not.toHaveBeenCalled();
@@ -117,28 +426,93 @@ describe("recordPromptSent", () => {
     await session.send();
     await session.send();
     expect(add).toHaveBeenCalledOnce();
+    expect(store.get("t3code:github-star-prompt:dismissed")).toBe("true");
+    expect(clientSettingsState.value?.githubStarPromptDismissed).toBe(true);
+    expect(registryState.envs.get(environmentId)?.settings?.githubStarPromptDismissed).toBe(true);
 
+    // Reloading without clicking Dismiss never re-shows it.
     session = await startSession();
     await session.send();
-    expect(add).toHaveBeenCalledTimes(2);
+    expect(add).toHaveBeenCalledOnce();
 
-    add.mock.lastCall?.[0].onClose?.();
+    // Wiping localStorage and client settings (fresh browser / reinstall) still respects the server stamp.
+    store.clear();
+    store.set("t3code:github-star-prompt:sent", "5");
+    clientSettingsState.value = { ...DEFAULT_CLIENT_SETTINGS, githubStarPromptDismissed: false };
     session = await startSession();
     for (let sent = 0; sent < 10; sent++) await session.send();
-    expect(add).toHaveBeenCalledTimes(2);
+    expect(add).toHaveBeenCalledOnce();
+    expect(store.get("t3code:github-star-prompt:dismissed")).toBe("true");
+    expect(clientSettingsState.value?.githubStarPromptDismissed).toBe(true);
     vi.unstubAllGlobals();
   });
 
-  it("never asks when a dismissal could not be saved", async () => {
+  it("never asks when no durable store can save the dismissal, including localStorage quota asymmetry", async () => {
     setup({ sent: 5, writable: false });
     await (await startSession()).send();
     expect(add).not.toHaveBeenCalled();
+
+    // SENT_KEY overwrite succeeds, DISMISSED_KEY hits QuotaExceededError, and no other writable store exists.
+    setup({
+      sent: 5,
+      writableKeys: (key) => key === "t3code:github-star-prompt:sent",
+      clientPersistError: new Error("QuotaExceededError"),
+      serverScopes: [AuthOrchestrationReadScope],
+    });
+    await (await startSession()).send();
+    expect(add).not.toHaveBeenCalled();
+
+    // If localStorage is full for DISMISSED_KEY but the server accepts the stamp, asking is safe.
+    setup({
+      sent: 5,
+      writableKeys: (key) => key === "t3code:github-star-prompt:sent",
+      clientPersistError: new Error("QuotaExceededError"),
+    });
+    await (await startSession()).send();
+    expect(add).toHaveBeenCalledOnce();
+    expect(registryState.envs.get(environmentId)?.settings?.githubStarPromptDismissed).toBe(true);
     vi.unstubAllGlobals();
   });
 
-  it("never asks once the environment's GitHub account starred the repo", async () => {
-    setup({ sent: 5, alreadyStarred: true });
+  it("skips until client settings hydrate and connected fleet server settings load", async () => {
+    setup({ sent: 5, clientHydrateError: new Error("read failed") });
     await (await startSession()).send();
+    expect(add).not.toHaveBeenCalled();
+
+    setup({ sent: 5, serverSettingsLoaded: false });
+    await (await startSession()).send();
+    expect(add).not.toHaveBeenCalled();
+
+    // Another connected server whose initial settings have not arrived blocks asking.
+    setup({ sent: 5 });
+    setEnvironment(environment2Id, { phase: "connected", settings: null });
+    await (await startSession()).send();
+    expect(add).not.toHaveBeenCalled();
+
+    // A connected server that appears mid-check without loaded settings also blocks showing.
+    setup({ sent: 5 });
+    starred.duringCheck = () =>
+      setEnvironment(environment2Id, { phase: "connected", settings: null });
+    await (await startSession()).send();
+    expect(add).not.toHaveBeenCalled();
+
+    // Disconnected servers without loaded settings do not block asking.
+    const store = setup({ sent: 5 });
+    store.set("t3code:github-star-prompt:dismissed", "{malformed");
+    setEnvironment(environment2Id, { phase: "disconnected", settings: null });
+    await (await startSession()).send();
+    expect(add).toHaveBeenCalledOnce();
+    expect(store.get("t3code:github-star-prompt:dismissed")).toBe("true");
+    vi.unstubAllGlobals();
+  });
+
+  it("never asks once the environment's GitHub account starred the repo and stamps all stores", async () => {
+    const store = setup({ sent: 5, alreadyStarred: true });
+    await (await startSession()).send();
+    expect(store.get("t3code:github-star-prompt:dismissed")).toBe("true");
+    expect(clientSettingsState.value?.githubStarPromptDismissed).toBe(true);
+    expect(registryState.envs.get(environmentId)?.settings?.githubStarPromptDismissed).toBe(true);
+
     starred.value = false;
     await (await startSession()).send();
     expect(add).not.toHaveBeenCalled();
@@ -151,19 +525,137 @@ describe("recordPromptSent", () => {
     await (await startSession()).send();
     expect(add).not.toHaveBeenCalled();
     expect(store.has("t3code:github-star-prompt:dismissed")).toBe(false);
+    expect(clientSettingsState.value?.githubStarPromptDismissed).toBe(false);
+    expect(registryState.envs.get(environmentId)?.settings?.githubStarPromptDismissed).toBe(false);
     starred.failed = false;
     await (await startSession()).send();
     expect(add).toHaveBeenCalledOnce();
     vi.unstubAllGlobals();
   });
 
-  it("never asks when another tab dismisses it during the star check", async () => {
+  it("never asks when another tab or another server dismisses it during the star check", async () => {
     const store = setup({ sent: 5 });
     starred.duringCheck = () => store.set("t3code:github-star-prompt:dismissed", "true");
     await (await startSession()).send();
     expect(add).not.toHaveBeenCalled();
+
+    setup({ sent: 5 });
+    starred.duringCheck = () => {
+      setEnvironment(environment2Id, {
+        settings: { ...DEFAULT_SERVER_SETTINGS, githubStarPromptDismissed: true },
+      });
+    };
+    await (await startSession()).send();
+    expect(add).not.toHaveBeenCalled();
     vi.unstubAllGlobals();
   });
+
+  it("propagates dismissal across the fleet when adding new servers, upgrading legacy localStorage, or recovering on a fresh install", async () => {
+    // Legacy localStorage dismissal upgrades into client settings and existing + newly added servers.
+    setup({ localDismissed: true, clientHydrated: false });
+    const { session } = await startSession();
+    const stop = session.startGitHubStarPromptSync();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(registryState.envs.get(environmentId)?.settings?.githubStarPromptDismissed).toBe(true);
+    expect(clientSettingsState.value?.githubStarPromptDismissed).toBe(false);
+
+    // Once client settings finish hydrating, client-settings.json gets stamped too.
+    clientSettingsState.hydrated = true;
+    for (const listener of clientSettingsState.hydrationListeners) listener();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(clientSettingsState.value?.githubStarPromptDismissed).toBe(true);
+
+    // Adding a brand-new environment to the fleet stamps it once it grants settings:write.
+    setEnvironment(environment2Id, {
+      settings: { ...DEFAULT_SERVER_SETTINGS, githubStarPromptDismissed: false },
+      scopes: [AuthOrchestrationReadScope],
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(registryState.envs.get(environment2Id)?.settings?.githubStarPromptDismissed).toBe(false);
+
+    setEnvironment(environment2Id, {
+      scopes: [AuthOrchestrationReadScope, AuthSettingsWriteScope],
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(registryState.envs.get(environment2Id)?.settings?.githubStarPromptDismissed).toBe(true);
+
+    // An older server that drops unknown keys is only attempted once per connection generation.
+    const legacyId = EnvironmentId.make("environment-legacy");
+    setEnvironment(legacyId, { legacyServer: true, generation: 1 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(serverUpdateCalls.filter((call) => call.environmentId === legacyId)).toHaveLength(1);
+
+    setEnvironment(legacyId, { legacyServer: true, generation: 1 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(serverUpdateCalls.filter((call) => call.environmentId === legacyId)).toHaveLength(1);
+
+    // After upgrading and reconnecting (new generation), it retries and sticks.
+    setEnvironment(legacyId, { legacyServer: false, generation: 2 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(registryState.envs.get(legacyId)?.settings?.githubStarPromptDismissed).toBe(true);
+
+    // Reconnecting to an upgraded server while a legacy write is still in flight stamps the new connection.
+    const reconnectingId = EnvironmentId.make("environment-reconnecting");
+    let finishLegacyWrite!: () => void;
+    setEnvironment(reconnectingId, {
+      legacyServer: true,
+      generation: 1,
+      deferUpdate: new Promise<void>((resolve) => {
+        finishLegacyWrite = resolve;
+      }),
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    setEnvironment(reconnectingId, { legacyServer: false, generation: 2, deferUpdate: null });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(registryState.envs.get(reconnectingId)?.settings?.githubStarPromptDismissed).toBe(false);
+    finishLegacyWrite();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(registryState.envs.get(reconnectingId)?.settings?.githubStarPromptDismissed).toBe(true);
+
+    // Transient server write failures retry with backoff on the same connection generation.
+    const flakyId = EnvironmentId.make("environment-flaky");
+    setEnvironment(flakyId, { generation: 1, failUpdateRemaining: 2 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(registryState.envs.get(flakyId)?.settings?.githubStarPromptDismissed).toBe(false);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(registryState.envs.get(flakyId)?.settings?.githubStarPromptDismissed).toBe(false);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(registryState.envs.get(flakyId)?.settings?.githubStarPromptDismissed).toBe(true);
+    stop();
+
+    // A slow server write does not delay the toast once localStorage has saved dismissal.
+    setup({ sent: 5 });
+    let finishServerWrite!: () => void;
+    setEnvironment(environmentId, {
+      deferUpdate: new Promise<void>((resolve) => {
+        finishServerWrite = resolve;
+      }),
+    });
+    const slowSession = await startSession();
+    const slowSend = slowSession.session.recordPromptSent(environmentId);
+    await vi.advanceTimersByTimeAsync(IDLE_MS);
+    await slowSend;
+    expect(add).toHaveBeenCalledOnce();
+    expect(registryState.envs.get(environmentId)?.settings?.githubStarPromptDismissed).toBe(false);
+    finishServerWrite();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(registryState.envs.get(environmentId)?.settings?.githubStarPromptDismissed).toBe(true);
+
+    // Fresh install connecting to an already-dismissed server pulls the stamp everywhere.
+    const freshStore = setup({ serverDismissed: false });
+    const { session: freshSession } = await startSession();
+    const stopFresh = freshSession.startGitHubStarPromptSync();
+    setEnvironment(environment2Id, {
+      settings: { ...DEFAULT_SERVER_SETTINGS, githubStarPromptDismissed: true },
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(freshStore.get("t3code:github-star-prompt:dismissed")).toBe("true");
+    expect(clientSettingsState.value?.githubStarPromptDismissed).toBe(true);
+    expect(registryState.envs.get(environmentId)?.settings?.githubStarPromptDismissed).toBe(true);
+    stopFresh();
+    vi.unstubAllGlobals();
+  });
+
   it("stars on click, opens GitHub when starring fails, and asks for a click once the click expired", async () => {
     const store = setup({ sent: 5 });
     await (await startSession()).send();
