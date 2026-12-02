@@ -551,12 +551,21 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
     }),
   );
 
-  it.effect.each(["fetch", "addWorktree"] as const)(
-    "cleans up the temporary Git state when shutdown interrupts %s",
-    (operation) =>
+  it.effect.each([
+    { operation: "fetch", git: "returned" },
+    { operation: "addWorktree", git: "returned" },
+    { operation: "addWorktree", git: "notStarted" },
+    { operation: "addWorktree", git: "initializing" },
+  ] as const)(
+    "cleans up the temporary Git state when shutdown interrupts $operation ($git)",
+    ({ operation, git: state }) =>
       Effect.gen(function* () {
         const repositories = yield* makeRepositories;
         const driver = yield* GitVcsDriver.GitVcsDriver;
+        // A registration whose folder is gone must outlive this run: it is not the guide's.
+        const unrelated = `${repositories.root}/unrelated`;
+        yield* git(repositories.workspace, ["worktree", "add", "--quiet", "--detach", unrelated]);
+        yield* (yield* FileSystem.FileSystem).remove(unrelated, { recursive: true });
         const written = yield* Deferred.make<void>();
         const stored = yield* Deferred.make<void>();
 
@@ -575,7 +584,24 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
                     if (call.operation !== `PullRequestReviewGuideService.${operation}`)
                       return execute;
                     // Git has written its state while the server is still awaiting the command.
-                    return execute.pipe(
+                    const started =
+                      state === "notStarted"
+                        ? Effect.void
+                        : state === "returned"
+                          ? execute
+                          : // Git killed mid-checkout keeps the lock it took while registering.
+                            execute.pipe(
+                              Effect.andThen(
+                                git(repositories.workspace, [
+                                  "worktree",
+                                  "lock",
+                                  "--reason",
+                                  "initializing",
+                                  String(call.args.at(-2)),
+                                ]),
+                              ),
+                            );
+                    return started.pipe(
                       Effect.andThen(Deferred.succeed(written, undefined)),
                       Effect.andThen(Effect.never),
                     );
@@ -601,8 +627,12 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
           "",
         );
         const worktrees = yield* git(repositories.workspace, ["worktree", "list", "--porcelain"]);
+        assert.include(worktrees, `worktree ${unrelated}\n`);
         assert.strictEqual(
-          worktrees.split("\n").filter((line) => line.startsWith("worktree ")).length,
+          worktrees
+            .split("\n")
+            .filter((line) => line.startsWith("worktree ") && line !== `worktree ${unrelated}`)
+            .length,
           1,
         );
       }),
