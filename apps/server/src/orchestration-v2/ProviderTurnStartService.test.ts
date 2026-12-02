@@ -1297,7 +1297,9 @@ function makeLocalCommandHarness(input: {
         runtimeMode: thread.runtimeMode,
       } as never),
   );
-  const removeWorktree = vi.fn(() => Effect.void);
+  const updateWorktreeSubmodules = vi.fn<
+    GitWorkflow.GitWorkflowService["Service"]["updateWorktreeSubmodules"]
+  >(() => Effect.void);
   const createWorktree = vi.fn<GitWorkflow.GitWorkflowService["Service"]["createWorktree"]>(() =>
     Effect.succeed({} as never),
   );
@@ -1400,7 +1402,7 @@ function makeLocalCommandHarness(input: {
               pruneWorktrees: () => Effect.void,
               listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
               createWorktree,
-              removeWorktree,
+              updateWorktreeSubmodules,
             })
           : Layer.succeed(GitWorkflow.GitWorkflowService, input.gitWorkflow),
         Layer.mock(ProjectService.ProjectService)({
@@ -1468,7 +1470,7 @@ function makeLocalCommandHarness(input: {
     },
     resolveRuntimePolicy,
     createWorktree,
-    removeWorktree,
+    updateWorktreeSubmodules,
     open,
     fallbackEnsureThread,
     writeIfRunCurrent,
@@ -2280,12 +2282,13 @@ effectIt.effect(
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
-effectIt.effect("starts over a recreation a stopped turn left unfinished", () =>
+effectIt.effect("finishes the submodules of a recreation a stopped turn left unfinished", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const worktreesDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-recreate-stop-" });
     const worktreePath = path.join(worktreesDir, "project", "restore");
+    const adminDir = path.join(worktreesDir, "admin");
     const runSetup = vi.fn(() => Effect.succeed({ status: "no-script" as const }));
     const harness = makeLocalCommandHarness({
       text: "Continue",
@@ -2296,29 +2299,45 @@ effectIt.effect("starts over a recreation a stopped turn left unfinished", () =>
       runSetup,
     });
     // Stopped after the checkout exists, while Git still initializes its submodules.
-    harness.createWorktree.mockImplementationOnce(() =>
-      fileSystem
-        .makeDirectory(path.join(worktreePath, ".git"), { recursive: true })
-        .pipe(Effect.orDie, Effect.andThen(Effect.interrupt)),
+    harness.createWorktree.mockImplementationOnce((_input, options) =>
+      Effect.gen(function* () {
+        yield* fileSystem.makeDirectory(adminDir, { recursive: true });
+        yield* fileSystem.makeDirectory(worktreePath, { recursive: true });
+        yield* fileSystem.writeFileString(path.join(worktreePath, ".git"), `gitdir: ${adminDir}\n`);
+        yield* options?.progress?.onWorktreeClaimed?.(worktreePath) ?? Effect.void;
+        return yield* Effect.interrupt;
+      }).pipe(Effect.orDie),
+    );
+    harness.updateWorktreeSubmodules.mockImplementationOnce(() =>
+      Effect.fail(
+        new GitCommandError({
+          operation: "submodule-update",
+          command: "git submodule update",
+          cwd: worktreePath,
+          detail: "fatal: could not lock config file",
+        }),
+      ),
     );
 
     const stopped = yield* Effect.exit(harness.start);
     expect(stopped._tag === "Failure" && Cause.hasInterruptsOnly(stopped.cause)).toBe(true);
+    expect(yield* fileSystem.readDirectory(adminDir)).toHaveLength(1);
+
+    const failed = yield* Effect.result(harness.startWithRetry);
+    expect(failed._tag).toBe("Failure");
+    expect(yield* fileSystem.readDirectory(adminDir)).toHaveLength(1);
     expect(runSetup).not.toHaveBeenCalled();
 
     yield* harness.start;
-    expect(harness.removeWorktree).toHaveBeenCalledExactlyOnceWith({
+    expect(harness.updateWorktreeSubmodules).toHaveBeenCalledTimes(2);
+    expect(harness.updateWorktreeSubmodules).toHaveBeenLastCalledWith({
       cwd: "/tmp/native-account-project",
-      path: worktreePath,
-      force: true,
+      worktreePath,
     });
-    expect(harness.createWorktree).toHaveBeenCalledTimes(2);
+    expect(harness.createWorktree).toHaveBeenCalledOnce();
+    expect(yield* fileSystem.readDirectory(adminDir)).toEqual([]);
     expect(runSetup).toHaveBeenCalledWith(expect.objectContaining({ worktreePath }));
     expect(harness.open).toHaveBeenCalledTimes(1);
-
-    yield* harness.start;
-    expect(harness.removeWorktree).toHaveBeenCalledOnce();
-    expect(harness.createWorktree).toHaveBeenCalledTimes(2);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
@@ -3130,11 +3149,10 @@ effectIt.effect.each(["cleanup-first", "startup-first"])(
       yield* Fiber.join(startup);
       if (laterCleanup !== undefined) yield* Fiber.join(laterCleanup);
       if (order === "cleanup-first") {
-        expect(harness.createWorktree).toHaveBeenCalledWith({
-          cwd: "/tmp/native-account-project",
-          refName: "feature/restore",
-          path: worktreePath,
-        });
+        expect(harness.createWorktree).toHaveBeenCalledWith(
+          { cwd: "/tmp/native-account-project", refName: "feature/restore", path: worktreePath },
+          expect.anything(),
+        );
       }
       expect(harness.resolveRuntimePolicy).toHaveBeenCalledWith(
         expect.objectContaining({
