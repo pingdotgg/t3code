@@ -20,17 +20,68 @@ export function LabsSettingsPanel() {
   return (
     <SettingsPageContainer>
       <SettingsSection id="beta" title={gt("Beta")}>
+        <InFlightPanelRow />
         <BoringSidebarRow />
+        <ScheduledTaskQuickAddRow />
         {/* Clerk is only mounted when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <LinkedEnvironmentsRow />
         <WorkflowsRow />
         <BotVerificationEvidenceRow />
+        <BotRunReportsRow />
         <PromptSuggestionsRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
+        <DecisionCardsRow />
+        <BotMemoryMarkdownEditorRow />
       </SettingsSection>
     </SettingsPageContainer>
+  );
+}
+
+function ScheduledTaskQuickAddRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("scheduled-task-quick-add")}
+      description={gt(
+        'Show a quick-add field in the scheduled task editor that fills the draft from plain English or Romanian, such as "every Monday at 9" or "în fiecare luni la 9". It never saves by itself.',
+      )}
+      control={
+        <Switch
+          checked={settings.scheduledTaskQuickAddEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ scheduledTaskQuickAddEnabled: Boolean(checked) })
+          }
+          aria-label={gt("Scheduled task quick add")}
+        />
+      }
+    />
+  );
+}
+
+function InFlightPanelRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("in-flight-panel")}
+      description={gt(
+        "Show a read-only panel of running, waiting, and needs-you bot runs and threads already loaded in this client, on the Bots and Workflows pages. It makes no extra requests, and clearing rows is local and reversible.",
+      )}
+      control={
+        <Switch
+          checked={settings.inFlightPanelEnabled}
+          onCheckedChange={(checked) => updateSettings({ inFlightPanelEnabled: Boolean(checked) })}
+          aria-label={gt("In-flight panel")}
+        />
+      }
+    />
   );
 }
 
@@ -81,6 +132,52 @@ function BoringSidebarMultilineRow() {
             updateSettings({ boringSidebarMultilineRows: Boolean(checked) })
           }
           aria-label={gt("Two-line folder rows")}
+        />
+      }
+    />
+  );
+}
+
+function DecisionCardsRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("decision-cards")}
+      description={gt(
+        "Show approval and decision cards inside finished assistant messages. Choices are conversation replies only and never grant tool permissions.",
+      )}
+      control={
+        <Switch
+          checked={settings.decisionCardsEnabled}
+          onCheckedChange={(checked) => updateSettings({ decisionCardsEnabled: Boolean(checked) })}
+          aria-label={gt("Decision cards")}
+        />
+      }
+    />
+  );
+}
+
+function BotMemoryMarkdownEditorRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("bot-memory-markdown-editor")}
+      description={gt(
+        "Edit bot MEMORY.md as structured Markdown with block and preview modes. Off uses the plain text field.",
+      )}
+      control={
+        <Switch
+          checked={settings.botMemoryMarkdownEditorEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ botMemoryMarkdownEditorEnabled: Boolean(checked) })
+          }
+          aria-label={gt("Markdown memory editor")}
         />
       }
     />
@@ -148,6 +245,31 @@ function GuestLinksRow() {
           checked={settings.guestSharingEnabled}
           onCheckedChange={(checked) => updateSettings({ guestSharingEnabled: Boolean(checked) })}
           aria-label={gt("Guest links")}
+        />
+      }
+    />
+  );
+}
+
+function BotRunReportsRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("bot-run-reports")}
+      settingKeys={["botRunReportsEnabled"]}
+      description={gt(
+        "Keep a structured report of every bot, scheduled task and workflow run on this server, with quiet nothing-new runs and a way to resume the exact run that needs you. Reports show on the Bots page.",
+      )}
+      control={
+        <ScopedSwitch
+          settingKeys={["botRunReportsEnabled"]}
+          checked={settings.botRunReportsEnabled}
+          onCheckedChange={(checked) => updateSettings({ botRunReportsEnabled: Boolean(checked) })}
+          aria-label={gt("Bot run reports")}
         />
       }
     />

@@ -24,6 +24,12 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 
+import {
+  type BotRunReport,
+  formatRunReportNotification,
+  shouldNotifyForRunReport,
+} from "@t3tools/contracts";
+import * as RunReportService from "../bots/RunReportService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -215,6 +221,14 @@ export interface TelegramDeliverContext {
   readonly request: OrchestrationV2PendingRuntimeRequestSummary | null;
   readonly running: boolean;
 }
+
+/**
+ * The telegram text for a run report, or null when the report must stay
+ * quiet: nothing-new reports never notify, and an already-notified report
+ * never sends twice.
+ */
+export const telegramNotificationForRunReport = (report: BotRunReport): string | null =>
+  shouldNotifyForRunReport(report) ? formatRunReportNotification(report) : null;
 
 export const make = Effect.gen(function* () {
   const api = yield* TelegramBotApi;
@@ -502,6 +516,31 @@ export const make = Effect.gen(function* () {
           ),
         ),
       );
+      // Run reports ride the same delivery path when the server has the
+      // service. The service only publishes reports worth a notification, so
+      // nothing-new and repeat reports never reach Telegram.
+      const runReports = yield* Effect.serviceOption(RunReportService.RunReportService);
+      if (runReports._tag === "Some") {
+        yield* forkParked(
+          Stream.runForEach(Stream.fromPubSub(runReports.value.notifications), (report) =>
+            Effect.gen(function* () {
+              const settings = yield* serverSettings.getSettings.pipe(
+                Effect.orElseSucceed(() => null),
+              );
+              if (settings === null || !settings.botRunReportsEnabled) return;
+              const text = telegramNotificationForRunReport(report);
+              if (text === null) return;
+              yield* deliverQuietly(text);
+            }),
+          ).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("telegram run report notification stream ended", {
+                cause: Cause.pretty(cause),
+              }),
+            ),
+          ),
+        );
+      }
     },
   );
 

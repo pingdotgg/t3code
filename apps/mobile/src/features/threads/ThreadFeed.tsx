@@ -1,3 +1,12 @@
+import { DecisionCardView } from "./DecisionCardView";
+import {
+  extractAssistantMessageDecisionCards,
+  resolveThreadDecisionCards,
+  type DecisionCardThreadMessage,
+} from "@t3tools/client-runtime/decision-cards";
+import { mobilePreferencesAtom } from "../../state/preferences";
+import { useAtomValue } from "@effect/atom-react";
+import { AsyncResult } from "effect/reactivity";
 import { BotPreambleDisclosure, CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { parseBotPrompt } from "@t3tools/shared/botPrompt";
 import { msg, T, useGT, useLocale, useMessages } from "gt-react-native";
@@ -1958,11 +1967,50 @@ function RunFoldButton({
   );
 }
 
+function AssistantMarkdownWithDecisionCards(props: {
+  readonly renderedText: string;
+  readonly streaming: boolean;
+  readonly messageId: string;
+  readonly feed: ReadonlyArray<ThreadFeedEntry>;
+  readonly children: (markdown: string) => ReactNode;
+}) {
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const enabled =
+    AsyncResult.isSuccess(preferences) && preferences.value.decisionCardsEnabled === true;
+  if (!enabled || props.streaming) {
+    return <>{props.children(props.renderedText)}</>;
+  }
+  const extraction = extractAssistantMessageDecisionCards(props.renderedText);
+  if (!extraction.hasCards) {
+    return <>{props.children(props.renderedText)}</>;
+  }
+  const messages: DecisionCardThreadMessage[] = [];
+  for (const entry of props.feed) {
+    if (entry.type !== "message") continue;
+    const entryMessage = entry.message;
+    if (entryMessage.role !== "user" && entryMessage.role !== "assistant") continue;
+    messages.push({
+      id: String(entryMessage.id),
+      role: entryMessage.role,
+      text: entryMessage.text,
+      ...(entryMessage.streaming === true ? { streaming: true } : {}),
+    });
+  }
+  const cards = resolveThreadDecisionCards({ messages }).get(props.messageId) ?? [];
+  return (
+    <>
+      {extraction.cleanText.trim().length > 0 ? props.children(extraction.cleanText) : null}
+      <DecisionCardView cards={cards} />
+    </>
+  );
+}
+
 function renderFeedEntry(
   info: { item: ThreadFeedRow; index: number },
   props: Pick<
     ThreadFeedProps,
     | "environmentId"
+    | "feed"
     | "onUseArtifactTemplate"
     | "onCiteAssistantText"
     | "skills"
@@ -2662,18 +2710,27 @@ function renderFeedEntry(
       >
         {renderedText.trim().length > 0 ? (
           <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
-            <AssistantMarkdownContent
-              markdown={renderedText}
-              environmentId={props.environmentId}
-              citationSource={{ threadId: props.threadId, messageId: message.id }}
-              onCiteAssistantText={props.onCiteAssistantText}
-              markdownStyles={styles}
-              linkHandlers={props.markdownLinkHandlers}
-              reply={message.projectedItem}
-              onUseArtifactTemplate={props.onUseArtifactTemplate}
-              renderImage={props.renderMarkdownImage}
-              skills={props.skills}
-            />
+            <AssistantMarkdownWithDecisionCards
+              renderedText={renderedText}
+              streaming={Boolean(message.streaming)}
+              messageId={String(message.id)}
+              feed={props.feed}
+            >
+              {(markdown) => (
+                <AssistantMarkdownContent
+                  markdown={markdown}
+                  environmentId={props.environmentId}
+                  citationSource={{ threadId: props.threadId, messageId: message.id }}
+                  onCiteAssistantText={props.onCiteAssistantText}
+                  markdownStyles={styles}
+                  linkHandlers={props.markdownLinkHandlers}
+                  reply={message.projectedItem}
+                  onUseArtifactTemplate={props.onUseArtifactTemplate}
+                  renderImage={props.renderMarkdownImage}
+                  skills={props.skills}
+                />
+              )}
+            </AssistantMarkdownWithDecisionCards>
           </MarkdownImageAvailableWidthContext>
         ) : null}
         <MessageAttachmentList
@@ -4203,6 +4260,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             userMessageGrouping: info.item.userMessageGrouping,
             formatMessageTime,
             environmentId: props.environmentId,
+            feed: props.feed,
             dispatchingMessageId: props.dispatchingMessageId,
             pendingFoldMessageId,
             setupFoldRowId,

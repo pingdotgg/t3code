@@ -35,6 +35,16 @@ import {
 export function SettingsLabsRouteScreen() {
   const gt = useGT();
   const insets = useSafeAreaInsets();
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const decisionCardsEnabled =
+    AsyncResult.isSuccess(preferences) && preferences.value.decisionCardsEnabled === true;
+  const memoryEditorEnabled =
+    AsyncResult.isSuccess(preferences) && preferences.value.botMemoryMarkdownEditorEnabled === true;
+  const quickAddEnabled =
+    AsyncResult.isSuccess(preferences) && preferences.value.scheduledTaskQuickAddEnabled === true;
+  const inFlightPanelEnabled =
+    AsyncResult.isSuccess(preferences) && preferences.value.inFlightPanelEnabled === true;
 
   return (
     <SettingsScreen title={gt("Labs")}>
@@ -61,6 +71,58 @@ export function SettingsLabsRouteScreen() {
             "Verify pipeline work with evidence: deterministic checks run first, then an independent checker inspects the request, sources and exact artifact before a run can report verified.",
           )}
         />
+        <SettingsSection title={gt("Client")}>
+          <SettingsSwitchRow
+            icon="checkmark.circle"
+            label={gt("Decision cards")}
+            subtitle={gt(
+              "Show approval and decision cards inside finished assistant messages. Choices are conversation replies only and never grant tool permissions.",
+            )}
+            value={decisionCardsEnabled}
+            onValueChange={(value) => {
+              void savePreferences({ decisionCardsEnabled: value });
+            }}
+          />
+          <SettingsSwitchRow
+            icon="doc.text"
+            label={gt("Markdown memory editor")}
+            subtitle={gt(
+              "Edit bot MEMORY.md as structured Markdown with a preview. Off uses the plain text field.",
+            )}
+            value={memoryEditorEnabled}
+            onValueChange={(value) => {
+              void savePreferences({ botMemoryMarkdownEditorEnabled: value });
+            }}
+          />
+          <SettingsSwitchRow
+            icon="calendar.badge.clock"
+            label={gt("Scheduled task quick add")}
+            value={quickAddEnabled}
+            onValueChange={(value) => {
+              void savePreferences({ scheduledTaskQuickAddEnabled: value });
+            }}
+          />
+          <Text className="px-4 pb-4 text-sm text-foreground-muted">
+            <T>
+              Show a quick-add field in the scheduled task editor that fills the draft from plain
+              English or Romanian. It never saves by itself.
+            </T>
+          </Text>
+          <SettingsSwitchRow
+            icon="arrow.clockwise"
+            label={gt("In-flight panel")}
+            value={inFlightPanelEnabled}
+            onValueChange={(value) => {
+              void savePreferences({ inFlightPanelEnabled: value });
+            }}
+          />
+          <Text className="px-4 pb-4 text-sm text-foreground-muted">
+            <T>
+              Show a read-only panel of running, waiting, and needs-you bot runs and threads already
+              loaded on this device, without extra requests.
+            </T>
+          </Text>
+        </SettingsSection>
         <MachineBetaSection
           title={gt("Fast worktree checkout")}
           icon="bolt.circle"
@@ -68,6 +130,13 @@ export function SettingsLabsRouteScreen() {
           setting="fastWorktreeCheckout"
           description={gt(
             "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
+          )}
+        />
+        <BotRunReportsBetaSection
+          title={gt("Bot run reports")}
+          icon="doc.text"
+          description={gt(
+            "Keep a structured report of every bot, scheduled task and workflow run on each machine, with quiet nothing-new runs. Reports show on the Bots page in the web app.",
           )}
         />
       </ScrollView>
@@ -385,6 +454,62 @@ function MachineBetaSection({
                         ? { linkedEnvironmentsEnabled: value }
                         : { fastWorktreeCheckout: value },
                   },
+                })
+              }
+            />
+          );
+        })}
+      </SettingsSection>
+      <Text className="px-2 text-sm text-foreground-muted">{description}</Text>
+    </View>
+  );
+}
+
+/** Run reports have no server capability gate yet; every connected machine gets a row. */
+function BotRunReportsBetaSection({
+  title,
+  icon,
+  description,
+}: {
+  readonly title: string;
+  readonly icon: ComponentProps<typeof SettingsSwitchRow>["icon"];
+  readonly description: string;
+}) {
+  const gt = useGT();
+  const { environments } = useEnvironments();
+  const connected = environments.filter(
+    (environment) => environment.connection.phase === "connected",
+  );
+  const writable = useEnvironmentsWithScope(connected, AuthSettingsWriteScope);
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "botRunReportsEnabled beta update",
+    reportFailure: true,
+  });
+  if (connected.length === 0) return null;
+  return (
+    <View className="gap-3">
+      <SettingsSection title={gt("Beta: {feature}", { feature: title })}>
+        {connected.map((environment) => {
+          const policy = environment.serverConfig?.managedPolicy;
+          const managed = isManagedSettingPath(policy, "botRunReportsEnabled");
+          return (
+            <SettingsSwitchRow
+              key={environment.environmentId}
+              icon={icon}
+              label={environment.label}
+              {...(managed
+                ? {
+                    subtitle: gt("Managed by {organization}.", {
+                      organization: policy?.organization,
+                    }),
+                  }
+                : {})}
+              value={environment.serverConfig?.settings.botRunReportsEnabled === true}
+              disabled={managed || !writable.has(environment.environmentId)}
+              onValueChange={(value) =>
+                void updateSettings({
+                  environmentId: environment.environmentId,
+                  input: { patch: { botRunReportsEnabled: value } },
                 })
               }
             />

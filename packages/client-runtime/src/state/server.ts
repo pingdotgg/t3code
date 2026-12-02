@@ -1666,6 +1666,14 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:bots:live",
       tag: WS_METHODS.botsSubscribe,
     }),
+    botRunReportsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:bot-run-reports:live",
+      tag: WS_METHODS.botRunReportsSubscribe,
+    }),
+    resumeBotRunReport: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:bot-run-reports:resume",
+      tag: WS_METHODS.botRunReportsResume,
+    }),
     teamsLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:teams:live",
       tag: WS_METHODS.teamsSubscribe,
