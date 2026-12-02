@@ -1079,8 +1079,9 @@ export const make = Effect.gen(function* () {
       return resolveRepository(input).pipe(
         Effect.flatMap((repository) => {
           const states = toBitbucketStates(input.state);
+          const limit = Math.max(1, input.limit ?? 20);
           const query: Record<string, string | ReadonlyArray<string>> = {
-            pagelen: String(Math.max(1, Math.min(input.limit ?? 20, 50))),
+            pagelen: String(Math.min(limit, 50)),
             sort: "-updated_on",
             q: bitbucketQueryString([
               `source.branch.name = "${SourceControlProvider.sourceBranch(input).replaceAll('"', '\\"')}"`,
@@ -1089,18 +1090,34 @@ export const make = Effect.gen(function* () {
             state: states,
           };
 
-          return executeJson(
-            "listPullRequests",
-            HttpClientRequest.get(
-              apiUrl(
-                `/repositories/${encodeURIComponent(repository.workspace)}/${encodeURIComponent(repository.repoSlug)}/pullrequests`,
-              ),
-              { urlParams: query },
-            ),
-            BitbucketPullRequestListSchema,
+          const firstPageUrl = apiUrl(
+            `/repositories/${encodeURIComponent(repository.workspace)}/${encodeURIComponent(repository.repoSlug)}/pullrequests`,
           );
+          const listPage = (
+            url: string,
+            collected: ReadonlyArray<Schema.Schema.Type<typeof BitbucketPullRequestSchema>>,
+          ): Effect.Effect<
+            ReadonlyArray<Schema.Schema.Type<typeof BitbucketPullRequestSchema>>,
+            BitbucketApiError
+          > =>
+            executeJson(
+              "listPullRequests",
+              url === firstPageUrl
+                ? HttpClientRequest.get(url, { urlParams: query })
+                : HttpClientRequest.get(url),
+              BitbucketPullRequestListSchema,
+            ).pipe(
+              Effect.flatMap((list) => {
+                const values = [...collected, ...list.values];
+                return list.next !== undefined && values.length < limit
+                  ? listPage(list.next, values)
+                  : Effect.succeed(values.slice(0, limit));
+              }),
+            );
+
+          return listPage(firstPageUrl, []);
         }),
-        Effect.map((list) => list.values.map(normalizeBitbucketPullRequestRecord)),
+        Effect.map((list) => list.map(normalizeBitbucketPullRequestRecord)),
       );
     }),
     getPullRequest: Effect.fn("BitbucketApi.getPullRequest")(function (input) {
