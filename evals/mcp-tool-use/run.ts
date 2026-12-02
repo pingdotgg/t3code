@@ -1972,6 +1972,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
         ...(typeof input.verdict === "string" ? { verdict: input.verdict } : {}),
         answers: lessonCardAnswers(quiz ?? question!),
         blankAnswers: question?.blanks?.flatMap((blank) => blank.answers) ?? [],
+        numberCard: question?.number !== undefined,
         ...(quiz === undefined
           ? {}
           : {

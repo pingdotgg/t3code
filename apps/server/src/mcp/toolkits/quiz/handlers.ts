@@ -144,6 +144,7 @@ const refuseCardProblem = Effect.fn("quiz.refuseCardProblem")(function* (input: 
   readonly purpose: CardPurpose | undefined;
   readonly answers: ReadonlyArray<string>;
   readonly blankAnswers?: ReadonlyArray<string>;
+  readonly numberCard?: boolean;
   readonly quiz?: { readonly question: string; readonly wrongOptions: ReadonlyArray<string> };
   readonly verdict: string | undefined;
 }) {
@@ -417,6 +418,7 @@ const handlers = {
         verdict: input.verdict,
         answers: lessonCardAnswers(card),
         blankAnswers: card.blanks?.flatMap((blank) => blank.answers) ?? [],
+        numberCard: card.number !== undefined,
       });
       const picturesChecked = yield* checkEarlierPictures(card);
       return {

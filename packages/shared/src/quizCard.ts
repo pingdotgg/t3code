@@ -15,6 +15,7 @@ export function cardReplyProblem(input: {
   readonly purpose?: CardPurpose | undefined;
   readonly shownBefore: number;
   readonly shownText?: string;
+  readonly numberCard?: boolean;
   readonly answeredCard?: boolean;
   readonly visibleSinceAnswer?: boolean;
   readonly verdict?: string | undefined;
@@ -51,21 +52,65 @@ export function cardReplyProblem(input: {
   const lead = `${input.verdict ?? ""}\n${input.reply}`;
   const shown = `${lead}\n${input.shownText ?? ""}`;
   // A number may come from the message before the learner's answer; a named idea only from this turn.
-  const answerAppears = answers.some((answer) =>
-    /\d/u.test(answer)
+  const answerAppears = answers.some((answer) => {
+    const number = answer.trim().replace(/[−–]/gu, "-");
+    if (/^-?\d{1,2}$/u.test(number))
+      return new RegExp(
+        `(?:=|≈|\\\\approx\\b|\\b(?:exactly|equals|equal to)\\b)[\\s*_$]*${number}(?!\\d|[.,]\\d)`,
+        "iu",
+      ).test(shown.replace(/[−–]/gu, "-"));
+    return /\d/u.test(answer)
       ? statesAnswer(`${shown}\n${input.previousText ?? ""}`, answer)
       : (answer.trim().split(/\s+/u).length >= 3 || input.blankAnswers?.includes(answer)) &&
-        statesAnswer(shown, answer),
-  );
+          statesAnswer(shown, answer);
+  });
   if (answerAppears || answers.some((answer) => answerIsRestated(shown, answer)))
     return "The answer is stated just above; pose a new case that needs one more step.";
   if (input.quiz !== undefined && answers[0] !== undefined) {
-    if (leadPicksOption(lead, input.quiz.question, answers[0], input.quiz.wrongOptions))
+    if (leadPicksOption(shown, input.quiz.question, answers[0], input.quiz.wrongOptions))
       return "The text right above this card points to its right option and to none of the others, so it can be picked by matching words. Teach the idea without pointing at one option, or ask a case that needs a step the text doesn't do.";
   }
   if (input.purpose !== undefined) return undefined;
+  if (input.numberCard && (hasGeneralFormula(input.reply) || hasNumberedSteps(input.reply)))
+    return "This number card's reply gives the formula or steps that answer it, so the card is plug-in arithmetic. Teach the idea and why it holds in your text above, then ask a case that needs a step it doesn't give (combine it with an earlier idea, or run it backwards), and give only the new case's facts in reply.";
   if (input.shownBefore + input.reply.trim().length >= MIN_CARD_REPLY_CHARS) return undefined;
-  return "The learner sees only real message text and this reply; thinking, plans, and anything you wrote while thinking are summarized away and never shown. Give any verdict as visible text before the card, write out the teaching this card tests in full in reply, then call the card again. If this card is the opening check or an explain-back request, set purpose instead.";
+  return "The learner sees only real message text and this reply; thinking, plans, and anything you wrote while thinking are summarized away and never shown. Give any verdict as visible text before the card. Then teach the idea this card tests and why it holds, in visible text or in reply, and call the card again on a case that needs a step your teaching doesn't do. If this card is the opening check or an explain-back request, set purpose instead.";
+}
+
+function hasGeneralFormula(reply: string): boolean {
+  return [...reply.matchAll(MATH)].some(([span]) => {
+    const math =
+      span.startsWith("$$") || span.startsWith("\\") ? span.slice(2, -2) : span.slice(1, -1);
+    const sides = asRead(math)
+      .replace(/[_^](?:\{[^{}]*\}|\\[A-Za-z]+|[\p{L}\p{N}])/gu, "")
+      .replace(/\\[A-Za-z]+|\\[,;! ]/gu, "")
+      .replace(/[{}]/gu, "")
+      .split("=");
+    return sides.some((left, index) => {
+      const right = sides[index + 1];
+      if (right === undefined || !/\p{L}/u.test(left) || /[0-9]/u.test(right)) return false;
+      const letters = right.match(/\p{L}/gu) ?? [];
+      const argument = /^\s*\p{L}+\s*\(\s*(\p{L})\s*\)\s*$/u.exec(left)?.[1];
+      return (
+        letters.length > 0 &&
+        (argument === undefined || letters.some((letter) => letter !== argument))
+      );
+    });
+  });
+}
+
+function hasNumberedSteps(reply: string): boolean {
+  return (
+    [
+      [/(?:^|\n)[ \t]*1[.)][ \t]/u, /(?:^|\n)[ \t]*2[.)][ \t]/u],
+      // Not x(1) or f(2): an inline step number follows a space.
+      [/(?:^|\s)1\)\s/u, /(?:^|\s)2\)\s/u],
+      [/\bstep\s+1\b/iu, /\bstep\s+2\b/iu],
+    ] as const
+  ).some(([first, second]) => {
+    const start = first.exec(reply);
+    return start !== null && second.test(reply.slice(start.index + start[0].length));
+  });
 }
 
 // A rule the reply already wrote out, restated as the card's answer (r13 cw2).
