@@ -5,12 +5,17 @@ import type { OrchestrationV2ThreadOpens } from "@t3tools/contracts";
 import { WORKTREE_BRANCH_PREFIX } from "./git.ts";
 
 const ALPHANUMERIC = /[\p{L}\p{N}]/u;
+// A vowel sign or accent; variation selectors follow emoji ("⚠️"), not letters.
+const LETTER_MARK = /(?![\uFE00-\uFE0F\u{E0100}-\u{E01EF}])[\p{Mn}\p{Mc}]/u;
+// Thai, Lao, Myanmar and Khmer have no spaces, so a letter after a mark stays their only word start.
+const SPACELESS = /[\u0E00-\u0EFF\u1000-\u109F\u1780-\u17FF]/;
 const LOWERCASE = /\p{Ll}/u;
 const UPPERCASE = /\p{Lu}/u;
 const DIGIT = /\p{N}/u;
 const LETTER = /\p{L}/u;
 const COMBINING_MARKS = /\p{M}/gu;
-const DOT_FROM_LOWERCASED_I = /(?<=i)\u0307/g;
+// Accents with no composed form ("ẹ́", "е́") survive NFC; Indic and Thai vowel signs are not among them.
+const COMBINING_ACCENTS = /[\u0300-\u036f]/g;
 // Emoji and other symbols can be searched for, so they start words too.
 const SYMBOL = /\p{So}/u;
 const APOSTROPHE = /['’]/;
@@ -35,6 +40,16 @@ export interface SearchRange {
 const fieldCache = new Map<string, SearchField>();
 const FIELD_CACHE_LIMIT = 100_000;
 
+// Letters with a stroke or no dot do not decompose, so NFKD leaves them; each has one plain look-alike.
+const STROKE_LETTERS: Readonly<Record<string, string>> = {
+  ł: "l",
+  ø: "o",
+  đ: "d",
+  ð: "d",
+  ħ: "h",
+  ı: "i",
+};
+
 function foldCharacter(character: string): string {
   // A typed straight apostrophe finds a curly one: iOS keyboards type "’".
   return character
@@ -42,7 +57,8 @@ function foldCharacter(character: string): string {
     .replace(COMBINING_MARKS, "")
     .toLowerCase()
     .replace("ς", "σ")
-    .replace(/[‘’]/, "'");
+    .replace(/[‘’]/, "'")
+    .replace(/[łøđðħı]/, (letter) => STROKE_LETTERS[letter]!);
 }
 
 /**
@@ -57,6 +73,10 @@ function foldInPlace(text: string): string {
       return folded.length === 1 ? folded : character;
     })
     .toLowerCase();
+}
+
+function stripCombiningAccents(word: string): string {
+  return word.replace(COMBINING_ACCENTS, "");
 }
 
 // Chinese and Japanese text has no spaces, so each ideograph or kana starts a word.
@@ -78,6 +98,14 @@ function hasCjkWord(token: string): boolean {
   });
 }
 
+// "ताब" is not a word in "किताब": the vowel sign continues the letter before it.
+function continuesWord(previous: string, character: string): boolean {
+  return (
+    ALPHANUMERIC.test(previous) ||
+    (LETTER_MARK.test(previous) && ALPHANUMERIC.test(character) && !SPACELESS.test(character))
+  );
+}
+
 /**
  * Whether `character` starts a word after `previous` and `beforePrevious`
  * ("" at the start): after a non-letter, at a camelCase or digit boundary, or
@@ -95,7 +123,7 @@ function isWordStart(
     (ALPHANUMERIC.test(character) || SYMBOL.test(character)) &&
     !afterApostrophe &&
     (previous === "" ||
-      !ALPHANUMERIC.test(previous) ||
+      !continuesWord(previous, character) ||
       (LOWERCASE.test(previous) && UPPERCASE.test(character)) ||
       // The last capital of an acronym starts the next word: "JSONSchema".
       (UPPERCASE.test(previous) && UPPERCASE.test(character) && LOWERCASE.test(next)) ||
@@ -135,6 +163,8 @@ function prepareSearchField(source: string): SearchField {
 const QUOTE_OR_SPACE = /["'`“”‘’\s]/;
 const DOUBLE_QUOTE = /["“”]/;
 const WHITESPACE = /\s/;
+// A decomposed accent ("e\u0301") stays in folded text; a query is folded composed, without it.
+const COMBINING_ACCENT = /[\u0300-\u036f]/;
 
 // Without the quotes and spaces around a query, so its words never start or end with a
 // quote: 'fix sidebar'. A loop: a pattern for mixed runs backtracks on a long run of quotes.
@@ -152,11 +182,15 @@ function isExactQuery(query: string): boolean {
   return trimmed.length > 2 && DOUBLE_QUOTE.test(trimmed[0]!) && DOUBLE_QUOTE.test(trimmed.at(-1)!);
 }
 
-function foldQueryWords(query: string): string {
-  return foldInPlace(unwrapQuery(query).normalize("NFC"))
+function foldWords(text: string): string {
+  return foldInPlace(text.normalize("NFC"))
     .split(/\s+/)
     .filter((token) => token.length > 0)
     .join(" ");
+}
+
+function foldQueryWords(query: string): string {
+  return foldWords(unwrapQuery(query));
 }
 
 /**
@@ -437,9 +471,12 @@ function findWholePhrase(field: SearchField, words: ReadonlyArray<string>): Sear
     if (!field.wordStarts[start] && !ownBoundary) continue;
     let end = start + first.length;
     for (let word = 1; word < words.length && end !== -1; word++) {
-      let next = end;
+      let separator = end;
+      while (separator < text.length && COMBINING_ACCENT.test(text[separator]!)) separator++;
+      let next = separator;
       while (next < text.length && WHITESPACE.test(text[next]!)) next++;
-      end = next > end && text.startsWith(words[word]!, next) ? next + words[word]!.length : -1;
+      end =
+        next > separator && text.startsWith(words[word]!, next) ? next + words[word]!.length : -1;
     }
     if (end === -1) continue;
     const endsWord =
@@ -663,6 +700,23 @@ function findExactPhrase(
 // A commit SHA or UUID part: seven or more hex characters with a digit.
 const HEX_ID = /^(?=[a-f]*\d)[0-9a-f]{7,}$/i;
 
+function makeInteriorHexHitCheck(text: string) {
+  // The letters-and-digits run around the hit, kept for later hits in the
+  // same run: rescanning it per hit is quadratic in a long run ("0000" in a
+  // hex dump).
+  let run = { start: 0, end: -1, hex: false };
+  return (index: number, hitEnd: number) => {
+    if (hitEnd > run.end) {
+      let start = index;
+      while (start > 0 && ALPHANUMERIC.test(text[start - 1]!)) start--;
+      let end = hitEnd;
+      while (end < text.length && ALPHANUMERIC.test(text[end]!)) end++;
+      run = { start, end, hex: HEX_ID.test(text.slice(start, end)) };
+    }
+    return run.hex && run.start < index;
+  };
+}
+
 // Where `token` best sits in `folded`, a fold of `text`: every place it is a
 // whole word, else a word start, else inside a word. Hits past the start of a
 // hex ID do not count ("cafe" in "7cafe52bb8"), though a pasted SHA prefix
@@ -675,19 +729,9 @@ function findMessageToken(
 ): { readonly at: ReadonlyArray<number>; readonly quality: number } | null {
   let quality = 0;
   let at: number[] = [];
-  // The letters-and-digits run around the hit, kept for later hits in the
-  // same run: rescanning it per hit is quadratic in a long run ("0000" in a
-  // hex dump).
-  let run = { start: 0, end: -1, hex: false };
+  const isInteriorHexHit = makeInteriorHexHitCheck(text);
   for (let index = folded.indexOf(token); index !== -1; index = folded.indexOf(token, index + 1)) {
-    if (index + token.length > run.end) {
-      let start = index;
-      while (start > 0 && ALPHANUMERIC.test(text[start - 1]!)) start--;
-      let end = index + token.length;
-      while (end < text.length && ALPHANUMERIC.test(text[end]!)) end++;
-      run = { start, end, hex: HEX_ID.test(text.slice(start, end)) };
-    }
-    if (run.hex && run.start < index) continue;
+    if (isInteriorHexHit(index, index + token.length)) continue;
     const found = !startsWordAt(text, index)
       ? MID_WORD
       : endsWordAt(text, index + token.length)
@@ -726,8 +770,7 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
   const { long, short, words, exact } = messageSearchTokens(query);
   const tokens = [...long, ...short].map((token) => ({
     token,
-    // Marks go from the folded token: lowercasing "İ" adds one.
-    folded: foldInPlace(token).replace(COMBINING_MARKS, ""),
+    folded: stripCombiningAccents(foldInPlace(token)),
     nonAscii: NON_ASCII.test(token),
     mustStartWord: Array.from(token).length < MESSAGE_WORD_START_LENGTH,
     // Too short to search, so it only narrows: grading by it would reorder
@@ -738,7 +781,7 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
   // Accents typed or left out still read as written together: "cafe open"
   // in "Café open".
   const foldedPhrase = wordsTogether(
-    words.map((word) => foldInPlace(word).replace(COMBINING_MARKS, "")),
+    words.map((word) => stripCombiningAccents(foldInPlace(word))),
     exact,
   );
   const queryNonAscii = NON_ASCII.test(query);
@@ -753,12 +796,15 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
       let found = findMessageToken(text, plain, token, tokens.length === 1);
       // Accents typed or left out: "cafe" finds "Café", also after "cafeteria".
       if (found?.quality !== 1 && foldedToken.length > 0 && (nonAscii || NON_ASCII.test(text))) {
-        found = findMessageToken(
+        const foldedFound = findMessageToken(
           text,
           (folded ??= foldInPlace(text)),
           foldedToken,
           tokens.length === 1,
         );
+        if (foldedFound !== null && (found === null || foldedFound.quality >= found.quality)) {
+          found = foldedFound;
+        }
       }
       if (found === null) return null;
       if (found.quality === MID_WORD && mustStartWord) return null;
@@ -784,14 +830,18 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
     if (exact && (words.length > 1 || quality < 1)) return null;
     // Else the shortest stretch that holds every word: the snippet starts
     // there, so it shows them all, and words close together rank above words
-    // far apart ("lakebed perf").
+    // far apart ("lakebed perf"). A short filter word far from the rest would
+    // push the highlighted words out of the snippet, so then it starts at them.
     const near = shortestSpan(positions);
     return {
       quality:
         long.length > 1 && near.length <= MESSAGE_NEAR_SPAN
           ? quality + MESSAGE_NEAR_BONUS
           : quality,
-      offset: near.start,
+      offset:
+        short.length > 0 && long.length > 0 && near.length > MESSAGE_NEAR_SPAN
+          ? shortestSpan(positions.slice(0, long.length)).start
+          : near.start,
     };
   };
 }
@@ -833,14 +883,10 @@ function shortestSpan(places: ReadonlyArray<ReadonlyArray<number>>): {
  */
 export function findSearchTokenRanges(text: string, query: string): SearchRange[] {
   const { long, words, exact } = messageSearchTokens(query);
-  // Each word also without the dot lowercasing "İ" adds, which the text,
-  // folded in place, does not have. Other marks stay: dropping a Hindi vowel
-  // sign would leave a lone consonant lighting up word starts.
-  const undotted = (word: string) => word.replace(DOT_FROM_LOWERCASED_I, "");
   // An exact query lights up only where its words are written together.
   if (exact && words.length > 1) {
     const folded = words.map((word) => foldInPlace(word));
-    const bare = folded.map(undotted);
+    const bare = folded.map(stripCombiningAccents);
     const searched = foldInPlace(text);
     const ranges: SearchRange[] = [];
     for (const phraseWords of bare.join(" ") === folded.join(" ") ? [folded] : [folded, bare]) {
@@ -853,23 +899,15 @@ export function findSearchTokenRanges(text: string, query: string): SearchRange[
         ranges.push(found);
       }
     }
-    // Overlaps go, longest first; touching matches stay apart, so find opens
-    // on the first one alone.
-    const kept: SearchRange[] = [];
-    for (const range of ranges.sort(
-      (left, right) => left.start - right.start || right.end - left.end,
-    )) {
-      if (range.start >= (kept.at(-1)?.end ?? 0)) kept.push(range);
-    }
-    return kept;
+    return separateExactRanges(ranges);
   }
   // Each folded token, and whether it must start a word; a spelling any token
   // allows mid-word lights up mid-word.
   const tokens = new Map<string, boolean>();
   for (const token of long) {
     const short = Array.from(token).length < MESSAGE_WORD_START_LENGTH;
-    const word = foldQueryWords(token);
-    for (const key of [word, undotted(word)]) {
+    const word = foldWords(token);
+    for (const key of [word, stripCombiningAccents(word)]) {
       // Some tokens fold to nothing ("´´´"), which would match everywhere.
       if (key.length > 0) tokens.set(key, short && (tokens.get(key) ?? true));
     }
@@ -878,6 +916,7 @@ export function findSearchTokenRanges(text: string, query: string): SearchRange[
   const field = foldSearchField(text);
   const ranges: SearchRange[] = [];
   for (const [token, needsWordStart] of tokens) {
+    const isInteriorHexHit = makeInteriorHexHitCheck(text);
     // A token that opens with punctuation brings its own boundary, as in scoring.
     const ownBoundary = !ALPHANUMERIC.test(token[0]!) && !SYMBOL.test(token[0]!);
     for (let index = field.text.indexOf(token); index !== -1;) {
@@ -885,7 +924,7 @@ export function findSearchTokenRanges(text: string, query: string): SearchRange[
       const skipped = exact
         ? !startsWordAt(text, index) || !endsWordAt(text, index + token.length)
         : needsWordStart && !ownBoundary && !field.wordStarts[index];
-      if (skipped) {
+      if (skipped || isInteriorHexHit(index, index + token.length)) {
         index = field.text.indexOf(token, index + 1);
         continue;
       }
@@ -893,7 +932,19 @@ export function findSearchTokenRanges(text: string, query: string): SearchRange[
       index = field.text.indexOf(token, index + token.length);
     }
   }
-  return mergeRanges(ranges);
+  return exact ? separateExactRanges(ranges) : mergeRanges(ranges);
+}
+
+// Overlaps go, longest first; touching exact matches stay apart, so find opens
+// on the first one alone.
+function separateExactRanges(ranges: SearchRange[]): SearchRange[] {
+  const kept: SearchRange[] = [];
+  for (const range of ranges.sort(
+    (left, right) => left.start - right.start || right.end - left.end,
+  )) {
+    if (range.start >= (kept.at(-1)?.end ?? 0)) kept.push(range);
+  }
+  return kept;
 }
 
 export interface SearchTextPart {
@@ -926,8 +977,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** Both activity recency and open counts halve every two weeks. */
 export const SEARCH_RECENCY_HALF_LIFE_MS = 14 * DAY_MS;
 /**
- * Opens closer together than this count once, so flipping between threads is
- * not frequency. Clients skip sending them.
+ * Opens closer together than this count once toward `score`, so flipping
+ * between threads is not frequency. `openedAt` still advances so recency
+ * survives reloads and syncs across devices.
  */
 export const THREAD_OPEN_DEDUPE_MS = 10 * 60 * 1000;
 const THREAD_SEARCH_PICK_LIMIT = 3;
@@ -970,11 +1022,19 @@ export function recordThreadOpen(
         THREAD_SEARCH_PICK_LIMIT,
       )
     : earlier;
-  if (previous !== null && at - previous.openedAt < THREAD_OPEN_DEDUPE_MS) {
-    return { ...previous, picks };
+  const openedAt = previous === null ? at : Math.max(previous.openedAt, at);
+  const lastScoredAt = previous === null ? null : (previous.scoredAt ?? previous.openedAt);
+  if (previous !== null && lastScoredAt !== null && at - lastScoredAt < THREAD_OPEN_DEDUPE_MS) {
+    return {
+      ...previous,
+      openedAt,
+      ...(lastScoredAt !== openedAt ? { scoredAt: lastScoredAt } : {}),
+      picks,
+    };
   }
-  const score = previous === null ? 1 : previous.score * decay(at - previous.openedAt) + 1;
-  return { openedAt: at, score, picks };
+  const score =
+    previous === null || lastScoredAt === null ? 1 : previous.score * decay(at - lastScoredAt) + 1;
+  return { openedAt, ...(at !== openedAt ? { scoredAt: at } : {}), score, picks };
 }
 
 export interface ThreadSearchSubject {
@@ -1006,7 +1066,9 @@ const USE_BOOST_LIMIT = 2.5;
  */
 function threadUsageBoost(thread: ThreadSearchSubject, now: number): number {
   const recency = thread.activityAt === null ? 0 : decay(now - thread.activityAt);
-  const opens = thread.opens ? thread.opens.score * decay(now - thread.opens.openedAt) : 0;
+  const opens = thread.opens
+    ? thread.opens.score * decay(now - (thread.opens.scoredAt ?? thread.opens.openedAt))
+    : 0;
   return Math.min(USE_BOOST_LIMIT, 1 + recency + 0.5 * Math.log2(1 + opens));
 }
 
@@ -1126,7 +1188,7 @@ function searchableBranch(branch: string | null | undefined): string | null {
  * The field that explains a match whose title shows none: the first that holds
  * the whole query, else, past the words the project or environment holds, the
  * first that holds the rest ("lakebed perf" in project "lakebed" with the PR
- * title "perf: …").
+ * title "perf: …"), or the project when those two hold every word but filler.
  */
 function matchHint(
   normalizedQuery: string,
@@ -1158,14 +1220,22 @@ function matchHint(
   };
   const whole = hintFor(normalizedQuery);
   if (whole) return whole;
-  const contexts = [thread.projectTitle, thread.environmentLabel].filter(
-    (text): text is string => !!text,
-  );
-  const rest = normalizedQuery
-    .split(" ")
-    .filter((token) => !contexts.some((text) => holds(text, token)))
-    .join(" ");
-  return rest && rest !== normalizedQuery ? hintFor(rest) : undefined;
+  const { tokens, fillerOptional } = queryTokens(normalizedQuery);
+  const projectRanges: SearchRange[] = [];
+  const rest: string[] = [];
+  let words = 0;
+  for (const token of tokens) {
+    if (fillerOptional && FILLER_WORDS.has(token)) continue;
+    words++;
+    const inProject = thread.projectTitle ? holds(thread.projectTitle, token) : undefined;
+    if (inProject) projectRanges.push(...inProject);
+    else if (!thread.environmentLabel || !holds(thread.environmentLabel, token)) rest.push(token);
+  }
+  if (rest.length === words) return undefined;
+  if (rest.length > 0) return hintFor(rest.join(" "));
+  if (!thread.projectTitle || projectRanges.length === 0) return undefined;
+  const ranges = mergeRanges(projectRanges);
+  return { field: "project", label: "Project", text: thread.projectTitle, ranges };
 }
 
 // A keystroke scores each thread's fields again, so they are listed once per subject.

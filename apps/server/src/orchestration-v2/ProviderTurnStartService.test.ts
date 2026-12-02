@@ -422,6 +422,70 @@ effectIt.effect("restores into a leftover worktree folder that cannot itself be 
   );
 });
 
+effectIt.effect("hands a checkout left by a failed recreate to the next restore for setup", () => {
+  const worktreePath = `${managedWorktreesDir}/project/feature-restore`;
+  let checkedOut = false;
+  const createWorktree = vi.fn(() => {
+    checkedOut = true;
+    return Effect.fail(
+      new GitCommandError({
+        operation: "GitVcsDriver.createWorktree",
+        command: "git worktree add",
+        cwd: "/tmp/provider-turn-start-project",
+        detail: "git worktree add failed: the post-checkout hook failed",
+      }),
+    );
+  });
+  return Effect.gen(function* () {
+    const { restore, takeRecreated } = yield* ThreadWorktreeRestore;
+    const threadId = ThreadId.make("thread_failed_hook_restore");
+    const failed = yield* restore({
+      id: threadId,
+      projectId: ProjectId.make("project_failed_hook_restore"),
+      worktreePath,
+      branch: "feature/restore",
+    }).pipe(Effect.flip);
+    expect(failed._tag).toBe("WorktreeRecreateError");
+    expect(yield* takeRecreated(threadId)).toBeUndefined();
+    const retry = {
+      id: threadId,
+      projectId: ProjectId.make("project_failed_hook_restore"),
+      worktreePath,
+      branch: "feature/restore",
+    };
+    // The kept checkout is reused, never removed or created again.
+    yield* restore(retry);
+    expect(createWorktree).toHaveBeenCalledTimes(1);
+    expect(yield* takeRecreated(threadId)).toMatchObject({ worktreePath });
+    yield* restore(retry);
+    expect(yield* takeRecreated(threadId)).toBeUndefined();
+  }).pipe(
+    Effect.provide(
+      layerThreadWorktreeRestore.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            layerNoTaskFolders,
+            Layer.succeed(FileSystem.FileSystem, {
+              exists: () => Effect.sync(() => checkedOut),
+              realPath: (target: string) => Effect.succeed(normalize(target)),
+            } as never),
+            layerWorktreeLocation(),
+            Layer.mock(GitWorkflow.GitWorkflowService)({
+              pruneWorktrees: () => Effect.void,
+              createWorktree,
+              listLocalBranchNames: () => Effect.succeed(["feature/restore"]),
+            }),
+            Layer.mock(ProjectService.ProjectService)({
+              getById: () =>
+                Effect.succeedSome({ workspaceRoot: "/tmp/provider-turn-start-project" } as never),
+            }),
+          ),
+        ),
+      ),
+    ),
+  );
+});
+
 it.each([
   { label: "directly in the scratch root", folder: "/tmp/t3-home/scratch/notes", recreated: true },
   { label: "below another folder", folder: "/tmp/t3-home/scratch/notes/deep", recreated: false },
@@ -2742,7 +2806,10 @@ effectIt.effect.each([
       ).toEqual(forks ? ["side-chat-parent-turn-1"] : undefined);
       if (forks) {
         expect(harness.forkThread).toHaveBeenCalledWith(
-          expect.objectContaining({ providerTurnId: "side-chat-parent-turn-1" }),
+          expect.objectContaining({
+            providerTurnId: "side-chat-parent-turn-1",
+            message: expect.objectContaining({ text: "What is the main thread doing?" }),
+          }),
         );
       }
       expect(harness.projection().contextTransfers).toMatchObject([

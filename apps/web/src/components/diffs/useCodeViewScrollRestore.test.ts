@@ -4,15 +4,25 @@ import { describe, expect, it } from "vite-plus/test";
 import { createCodeViewScrollRestore } from "./useCodeViewScrollRestore";
 
 function viewer(scrollHeight: number, height = 500) {
-  const instance = { scrollHeight, height, getHeight: () => 0, getScrollHeight: () => 0 };
-  instance.getHeight = () => instance.height;
-  instance.getScrollHeight = () => instance.scrollHeight;
-  const scrolls: CodeViewScrollTarget[] = [];
+  const instance = {
+    scrollHeight,
+    height,
+    getHeight: () => instance.height,
+    getScrollHeight: () => instance.scrollHeight,
+    getRenderedItems: () => [{ id: "notes.txt" }],
+    getTopForItem: (id: string) => (id === "notes.txt" ? 120 : undefined),
+  };
+  // Where Pierre lands each request: an item target at its top less the offset, clamped.
+  const scrolls: number[] = [];
   return {
     instance,
     scrolls,
     getInstance: () => instance,
-    scrollTo: (target: CodeViewScrollTarget) => scrolls.push(target),
+    scrollTo: (target: CodeViewScrollTarget) => {
+      if (target.type !== "item") throw new Error(`unexpected ${target.type} target`);
+      const top = 120 - (target.offset ?? 0);
+      scrolls.push(Math.max(0, Math.min(top, instance.scrollHeight - instance.height)));
+    },
   };
 }
 
@@ -29,17 +39,20 @@ function mount(
 }
 
 describe("createCodeViewScrollRestore", () => {
-  it("puts a remounted viewer back at its scope's position, not another scope's", () => {
-    const first = viewer(10_000);
-    mount("thread-a", first).onScroll(4000, first.instance);
-    const other = viewer(10_000);
-    mount("thread-b", other).onScroll(1200, other.instance);
+  // 9500 is the very end and 9469 sits within the last sticky header's height of it.
+  it.each([4000, 9469, 9500])(
+    "puts a remounted viewer back at its scope's position %i, not another scope's",
+    (scrollTop) => {
+      const first = viewer(10_000);
+      mount(`thread-a-${scrollTop}`, first).onScroll(scrollTop, first.instance);
+      const other = viewer(10_000);
+      mount(`thread-b-${scrollTop}`, other).onScroll(1200, other.instance);
 
-    const again = viewer(10_000);
-    mount("thread-a", again);
-    // Pierre subtracts the 32px sticky header from an unclamped position target.
-    expect(again.scrolls).toEqual([{ type: "position", position: 4032 }]);
-  });
+      const again = viewer(10_000);
+      mount(`thread-a-${scrollTop}`, again);
+      expect(again.scrolls).toEqual([scrollTop]);
+    },
+  );
 
   it("loads more files until the position is reachable, then gives up once none remain", () => {
     const first = viewer(10_000);
@@ -57,7 +70,7 @@ describe("createCodeViewScrollRestore", () => {
     loading.instance.scrollHeight = 10_000;
     restore.flush();
     restore.flush();
-    expect(loading.scrolls).toEqual([{ type: "position", position: 4032 }]);
+    expect(loading.scrolls).toEqual([4000]);
 
     const shrunk = viewer(2000);
     const settling = mount("thread-c", shrunk, false);
@@ -65,7 +78,7 @@ describe("createCodeViewScrollRestore", () => {
     expect(shrunk.scrolls).toEqual([]);
     settling.update("thread-c", true, null);
     settling.flush();
-    expect(shrunk.scrolls).toEqual([{ type: "position", position: 1500 }]);
+    expect(shrunk.scrolls).toEqual([1500]);
   });
 
   it("forgets a position that a reveal or collapsing every file replaced", () => {

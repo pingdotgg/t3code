@@ -126,6 +126,9 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
         ),
       );
   const taskFolders = yield* TaskFolders.TaskFolders;
+  // Git keeps a checkout whose post-checkout hook failed, before setup could run in it.
+  // The next restore hands it over as recreated instead of skipping it as present.
+  const checkoutsAwaitingSetup = new Set<string>();
 
   const resolveRecreateBase = Effect.fn("restoreMissingWorktree.resolveRecreateBase")(function* (
     cwd: string,
@@ -226,7 +229,8 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
         })
         .pipe(
           Effect.mapError((cause) =>
-            cause._tag === "WorktreeRecreateNoBaseError"
+            cause._tag === "WorktreeRecreateNoBaseError" ||
+            cause._tag === "TaskFolderCheckoutBlockedError"
               ? cause
               : new WorktreeRecreateError({ worktreePath, branch, cause }),
           ),
@@ -234,25 +238,40 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
     }
     const exists = yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true));
     const leftover = exists && (yield* isLeftoverFolder(worktreePath));
-    if ((exists && !leftover) || !(yield* isManagedWorktreePath(worktreePath))) return;
+    const setupOwed = exists && !leftover && checkoutsAwaitingSetup.has(worktreePath);
+    if ((exists && !leftover && !setupOwed) || !(yield* isManagedWorktreePath(worktreePath)))
+      return;
     const project = yield* projects.getById(thread.projectId).pipe(
       Effect.map(Option.getOrUndefined),
       Effect.orElseSucceed(() => undefined),
     );
     if (project === undefined) return;
-    yield* Effect.logWarning("recreating missing worktree", {
-      threadId: thread.id,
-      worktreePath,
-      branch,
-    });
-    yield* (leftover ? clearLeftovers(worktreePath) : Effect.void).pipe(
-      Effect.andThen(recreateMissingWorktree({ cwd: project.workspaceRoot, worktreePath, branch })),
-      Effect.mapError((cause) =>
-        cause._tag === "WorktreeRecreateNoBaseError"
-          ? cause
-          : new WorktreeRecreateError({ worktreePath, branch, cause }),
-      ),
-    );
+    if (!setupOwed) {
+      yield* Effect.logWarning("recreating missing worktree", {
+        threadId: thread.id,
+        worktreePath,
+        branch,
+      });
+      yield* (leftover ? clearLeftovers(worktreePath) : Effect.void).pipe(
+        Effect.andThen(
+          recreateMissingWorktree({ cwd: project.workspaceRoot, worktreePath, branch }),
+        ),
+        Effect.tapError(() =>
+          fileSystem.exists(path.join(worktreePath, ".git")).pipe(
+            Effect.map((checkedOut) => {
+              if (checkedOut) checkoutsAwaitingSetup.add(worktreePath);
+            }),
+            Effect.ignore,
+          ),
+        ),
+        Effect.mapError((cause) =>
+          cause._tag === "WorktreeRecreateNoBaseError"
+            ? cause
+            : new WorktreeRecreateError({ worktreePath, branch, cause }),
+        ),
+      );
+    }
+    checkoutsAwaitingSetup.delete(worktreePath);
     return { project, worktreePath };
   });
 });
@@ -262,7 +281,12 @@ export class ThreadWorktreeRestore extends Context.Service<
   {
     readonly restore: (
       thread: WorktreeThread,
-    ) => Effect.Effect<void, WorktreeRecreateError | WorktreeRecreateNoBaseError>;
+    ) => Effect.Effect<
+      void,
+      | WorktreeRecreateError
+      | WorktreeRecreateNoBaseError
+      | TaskFolders.TaskFolderCheckoutBlockedError
+    >;
     /** A checkout this service recreated for the thread whose setup has not run yet. */
     readonly takeRecreated: (threadId: ThreadId) => Effect.Effect<RecreatedWorktree | undefined>;
   }

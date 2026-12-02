@@ -1,5 +1,8 @@
 import { useSyncExternalStore } from "react";
-import type { OrchestrationMessageContext } from "@t3tools/contracts";
+import { type OrchestrationMessageContext, ReviewCommentContextRecord } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
+import { diffChangeMarker, formatDiffExcerpt } from "@t3tools/shared/diffExcerpt";
 import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
@@ -184,12 +187,6 @@ export function getReviewUnifiedLineNumber(line: ReviewRenderableLineRow): numbe
   return line.newLineNumber ?? line.oldLineNumber;
 }
 
-function getReviewChangeMarker(change: ReviewRenderableLineRow["change"]): string {
-  if (change === "add") return "+";
-  if (change === "delete") return "-";
-  return " ";
-}
-
 export function buildReviewCommentTarget(
   target: Pick<ReviewCommentTarget, "sectionId" | "sectionTitle" | "filePath" | "lines">,
   anchorIndex: number,
@@ -216,10 +213,10 @@ export function formatReviewSelectedRangeLabel(target: ReviewCommentTarget): str
     return lines.length === 1 ? "line" : `${lines.length} lines`;
   }
 
-  const firstMarker = getReviewChangeMarker(firstLine.change).trim();
+  const firstMarker = diffChangeMarker(firstLine.change).trim();
   const consistentMarker =
     lines.every((line) => line.change === firstLine.change) && firstMarker.length > 0
-      ? getReviewChangeMarker(firstLine.change)
+      ? diffChangeMarker(firstLine.change)
       : "";
 
   if (firstNumber === lastNumber) {
@@ -227,38 +224,6 @@ export function formatReviewSelectedRangeLabel(target: ReviewCommentTarget): str
   }
 
   return `${consistentMarker}${firstNumber} to ${consistentMarker}${lastNumber}`;
-}
-
-function getDiffHunkRange(
-  selectedLines: ReadonlyArray<ReviewRenderableLineRow>,
-  key: "oldLineNumber" | "newLineNumber",
-): {
-  readonly start: number;
-  readonly count: number;
-} {
-  const numberedLines = selectedLines.filter((line) => line[key] !== null);
-  if (numberedLines.length === 0) {
-    return { start: 0, count: 0 };
-  }
-
-  return {
-    start: numberedLines[0]![key] ?? 0,
-    count: numberedLines.length,
-  };
-}
-
-function formatReviewSelectedDiff(target: ReviewCommentTarget): string {
-  const selectedLines = getSelectedReviewCommentLines(target);
-  const oldRange = getDiffHunkRange(selectedLines, "oldLineNumber");
-  const newRange = getDiffHunkRange(selectedLines, "newLineNumber");
-  const diffBody = selectedLines
-    .map((line) => `${getReviewChangeMarker(line.change)}${line.content}`)
-    .join("\n");
-
-  return [
-    `@@ -${oldRange.start},${oldRange.count} +${newRange.start},${newRange.count} @@`,
-    diffBody.length > 0 ? diffBody : " ",
-  ].join("\n");
 }
 
 function escapeReviewCommentAttribute(value: string): string {
@@ -307,6 +272,29 @@ function extractReviewCommentBody(rawBody: string): {
   };
 }
 
+/** A stored "12 to 18" range label in the UI language, as the web chip shows it. */
+export function reviewCommentRangeText(rangeLabel: string, resolve: MessageResolver): string {
+  const range = /^([+-]?L?\d+) to ([+-]?L?\d+)$/u.exec(rangeLabel);
+  return range === null
+    ? rangeLabel
+    : resolve(
+        msg({
+          context: "a range of lines in a file or diff",
+        })`${{ start: range[1]! }} to ${{ end: range[2]! }}`,
+      );
+}
+
+/** A review comment chip's stored "app.ts +3 to +5" label with its range in the UI language. */
+export function reviewCommentChipLabel(
+  label: string,
+  rangeLabel: string,
+  resolve: MessageResolver,
+): string {
+  return label.endsWith(` ${rangeLabel}`)
+    ? `${label.slice(0, -rangeLabel.length)}${reviewCommentRangeText(rangeLabel, resolve)}`
+    : label;
+}
+
 function parseReviewInlineComment(
   rawAttributes: string,
   rawBody: string,
@@ -328,12 +316,13 @@ function parseReviewInlineComment(
     sectionId,
     sectionTitle:
       attributes.sectionTitle?.trim() ||
-      resolve(msg("Review", { $context: "review comment section" })),
+      resolve(msg({ context: "review comment section" })`Review`),
     filePath,
     startIndex: Math.min(startIndex, endIndex),
     endIndex: Math.max(startIndex, endIndex),
-    rangeLabel:
-      attributes.rangeLabel?.trim() || resolve(msg("line", { $context: "review comment range" })),
+    rangeLabel: attributes.rangeLabel?.trim()
+      ? reviewCommentRangeText(attributes.rangeLabel.trim(), resolve)
+      : resolve(msg({ context: "review comment range" })`line`),
     text: body.text,
     diff: body.contents,
     fenceLanguage: body.language,
@@ -342,7 +331,7 @@ function parseReviewInlineComment(
 
 export function formatReviewCommentContext(target: ReviewCommentTarget, comment: string): string {
   const rangeLabel = formatReviewSelectedRangeLabel(target);
-  const diff = formatReviewSelectedDiff(target);
+  const diff = formatDiffExcerpt(getSelectedReviewCommentLines(target));
   const longestBacktickRun = Math.max(
     0,
     ...Array.from(diff.matchAll(/`+/g), (match) => match[0].length),
@@ -365,6 +354,17 @@ export function formatReviewCommentContext(target: ReviewCommentTarget, comment:
     fence,
     "</review_comment>",
   ].join("\n");
+}
+
+const isReviewCommentContextRecord = Schema.is(ReviewCommentContextRecord);
+
+/** Parses only the generated block, so markup in the note cannot end it or open its fence. */
+export function reviewCommentComposerDraft(target: ReviewCommentTarget, comment: string) {
+  const draft = upgradeLegacyContextMessage(formatReviewCommentContext(target, ""));
+  const record = { ...draft.records[0], text: comment.trim() };
+  return isReviewCommentContextRecord(record)
+    ? { text: draft.text, records: [record] }
+    : upgradeLegacyContextMessage(formatReviewCommentContext(target, comment));
 }
 
 export function parseReviewInlineComments(
@@ -417,7 +417,7 @@ export function parseReviewInlineComments(
       filePath: record.filePath,
       startIndex: record.startIndex,
       endIndex: record.endIndex,
-      rangeLabel: record.rangeLabel,
+      rangeLabel: reviewCommentRangeText(record.rangeLabel, resolve),
       text: record.text,
       diff: record.diff,
       ...(record.fenceLanguage !== undefined ? { fenceLanguage: record.fenceLanguage } : {}),
