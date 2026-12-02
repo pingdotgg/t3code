@@ -1435,7 +1435,7 @@ function* notebook(source: string): Generator<TextPart, void> {
             yield NodeUtil.stripVTControlCharacters(line);
             yield "\n";
           }
-      }
+      } else continue;
       yield "\n";
     }
   }
@@ -1448,8 +1448,7 @@ function* notebook(source: string): Generator<TextPart, void> {
     if ("source" in cell) yield* lines(cell.source);
     if ("outputs" in cell && Array.isArray(cell.outputs)) {
       yield { notebookOutput: cellOutputParts(cell.outputs) };
-    }
-    yield "\n\n";
+    } else yield "\n\n";
   }
 }
 
@@ -2255,7 +2254,8 @@ export async function extractDocumentText(path: string, extension: string): Prom
           }
           if (remaining === 0) throw new Truncation("Output budget");
         }
-        continue;
+        // Rendered output already supplies one of the two newlines between cells.
+        raw = pending === undefined ? "\n" : "\n\n";
       } else {
         if (started) continue;
         raw = part.fallback;
@@ -2341,7 +2341,9 @@ export async function extractDocumentText(path: string, extension: string): Prom
     truncated = true;
   }
   if (rtfNote !== undefined) result += rtfNote;
-  result = result.replaceAll(/\n(?:[ \t]*\n){2,}/g, "\n\n").trimEnd();
+  // Notebook blank lines can be part of a string literal or saved output.
+  if (extension !== ".ipynb") result = result.replaceAll(/\n(?:[ \t]*\n){2,}/g, "\n\n");
+  result = result.trimEnd();
   if (!result && !truncated) throw new Error("No text extracted");
   return truncated ? result.replace(TRAILING_HIGH_SURROGATE, "").trimEnd() + TRUNCATED : result;
 }
