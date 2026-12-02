@@ -87,6 +87,17 @@ describe("device tool helpers", () => {
     expect(text).toContain("If it is missing, call device_open again.");
   });
 
+  it("quotes accessibility refs in example commands, since PowerShell reads a bare @e3 as a splat", () => {
+    const command = "/state/device/targets/t3-a/agent-device";
+    const commands = agentDeviceQuickStart(device, [], command)
+      .split("\n")
+      .filter((line) => line.trimStart().startsWith(command))
+      .map((line) => line.split("  # ")[0]);
+    expect(commands).toContain(`  ${command} press "@e3" --settle`);
+    expect(commands).toContain(`  ${command} fill "@e5" "text" --settle`);
+    expect(commands.join("\n")).not.toMatch(/(?<!")@e/);
+  });
+
   it("opens the app before snapshots, CLI screenshots or input, looks with device_screenshot, and records the device screen", () => {
     const command = "/state/device/targets/t3-a/agent-device";
     const text = agentDeviceQuickStart(device, [], command);
