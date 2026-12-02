@@ -153,10 +153,20 @@ private constructor(
   }
 
   private fun updateSegmentStyles() {
-    val track = parseColor(trackColor, Color.parseColor("#14000000"))
-    val selectedBg = parseColor(selectedColor, Color.WHITE)
-    val selectedFg = parseColor(textColor, Color.BLACK)
-    val normalFg = parseColor(mutedColor, Color.GRAY)
+    val dark = appearance == "dark"
+    val track = parseColor(
+      trackColor,
+      if (dark) Color.parseColor("#24FFFFFF") else Color.parseColor("#14000000"),
+    )
+    val selectedBg = parseColor(
+      selectedColor,
+      if (dark) Color.parseColor("#33FFFFFF") else Color.WHITE,
+    )
+    val selectedFg = parseColor(textColor, if (dark) Color.WHITE else Color.BLACK)
+    val normalFg = parseColor(
+      mutedColor,
+      if (dark) Color.parseColor("#B8FFFFFF") else Color.parseColor("#9E000000"),
+    )
     val trackRadius = dp(19f).toFloat()
     val thumbRadius = dp(16f).toFloat()
     val inset = dp(3f)

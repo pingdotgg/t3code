@@ -1,8 +1,4 @@
-import {
-  flattenThemeColor,
-  themeColorWithAlpha,
-  themeColorWithContrast,
-} from "@t3tools/shared/mobileTheme";
+import { flattenThemeColor, themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { SegmentedControlView } from "app-t3uikit";
 import { useCallback, useLayoutEffect, useRef } from "react";
 import { registerView, type SharedViewProps, viewPropsSetters } from "nitro-ui-renderer";
@@ -64,20 +60,17 @@ const NativeSegmentedControl = registerView(
 
 function segmentedColors(theme: Theme) {
   const dark = theme.appearance === "dark";
-  const accent = theme.variables["--color-prominent-action"];
-  const trackColor = flattenThemeColor(
-    themeColorWithAlpha(accent, dark ? 0.12 : 0.08),
-    theme.screen,
-  );
-  const selectedColor = dark
-    ? flattenThemeColor(themeColorWithAlpha(accent, 0.32), theme.screen)
-    : theme.card;
-  const textColor = themeColorWithContrast(
-    dark ? theme.foreground : theme.secondaryFillForeground,
-    selectedColor,
-  );
-  const mutedColor = themeColorWithContrast(theme.muted, trackColor, dark ? 7 : 4.5);
-  return { trackColor, selectedColor, textColor, mutedColor };
+  // Leave track empty so iOS UISegmentedControl uses native translucent chrome instead of
+  // double-compositing a fill over UIKit's backdrop. In dark mode, tone the thumb to a rich
+  // elevated charcoal so it doesn't look chalky on OLED black sheets.
+  return {
+    trackColor: "",
+    selectedColor: dark
+      ? flattenThemeColor(themeColorWithAlpha(theme.foreground, 0.12), theme.groupedCard)
+      : "",
+    textColor: theme.foreground,
+    mutedColor: themeColorWithAlpha(theme.foreground, dark ? 0.68 : 0.62),
+  };
 }
 
 /**

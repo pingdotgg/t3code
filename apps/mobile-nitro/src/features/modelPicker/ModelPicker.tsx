@@ -10,6 +10,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
+import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { resolveModelPreferences } from "@t3tools/shared/serverSettings";
 import { T3UIKit } from "app-t3uikit";
 import { Atom } from "effect/reactivity";
@@ -147,7 +148,7 @@ function RailButton(props: {
       onPress={props.onPress}
       layout={{ width: 44, height: 44, justifyContent: "center", alignItems: "center" }}
       style={{
-        background: props.selected ? theme.subtleStrong : theme.screenClear,
+        background: props.selected ? theme.groupedCard : theme.screenClear,
         cornerRadius: 12,
       }}
     >
@@ -195,7 +196,13 @@ function ModelRow(props: {
       {props.option.isDefault ? (
         <View
           layout={{ paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2 }}
-          style={{ background: theme.subtleStrong, cornerRadius: 6 }}
+          style={{
+            background: themeColorWithAlpha(
+              theme.foreground,
+              theme.appearance === "dark" ? 0.09 : 0.07,
+            ),
+            cornerRadius: 6,
+          }}
         >
           <Text fontSize={11} fontWeight="semibold" color={theme.secondary}>
             {m(msg("Default", { $context: "badge on the default model" }))}
@@ -205,7 +212,13 @@ function ModelRow(props: {
       {props.option.isLegacy ? (
         <View
           layout={{ paddingLeft: 6, paddingRight: 6, paddingTop: 2, paddingBottom: 2 }}
-          style={{ background: theme.subtle, cornerRadius: 6 }}
+          style={{
+            background: themeColorWithAlpha(
+              theme.foreground,
+              theme.appearance === "dark" ? 0.08 : 0.05,
+            ),
+            cornerRadius: 6,
+          }}
         >
           <Text fontSize={11} fontWeight="medium" color={theme.secondary}>
             {m(msg("Legacy", { $context: "badge on an older model" }))}
@@ -297,11 +310,9 @@ function BooleanOptionPill(props: {
         paddingLeft: 14,
         paddingRight: 14,
         height: 38,
-        borderWidth: 1,
       }}
       style={{
         background: props.active ? theme.primary : theme.groupedCard,
-        borderColor: props.active ? theme.primary : theme.borderSubtle,
         cornerRadius: 19,
       }}
     >
@@ -470,7 +481,15 @@ function ModelPickerContent() {
             ))}
           </ScrollPage>
         </View>
-        <View layout={{ width: 1 }} style={{ background: theme.separator }} />
+        <View
+          layout={{ width: 1 }}
+          style={{
+            background: themeColorWithAlpha(
+              theme.foreground,
+              theme.appearance === "dark" ? 0.1 : 0.08,
+            ),
+          }}
+        />
         <View layout={{ flex: 1 }}>
           <ScrollPage
             safeArea={false}
@@ -502,7 +521,15 @@ function ModelPickerContent() {
           </ScrollPage>
         </View>
       </View>
-      <View layout={{ height: 1 }} style={{ background: theme.separator }} />
+      <View
+        layout={{ height: 1 }}
+        style={{
+          background: themeColorWithAlpha(
+            theme.foreground,
+            theme.appearance === "dark" ? 0.1 : 0.08,
+          ),
+        }}
+      />
       <View layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 12, gap: 10 }}>
         {selectDescriptors.map((item) => {
           const selectedValue = getProviderOptionCurrentValue(item, selection) as
