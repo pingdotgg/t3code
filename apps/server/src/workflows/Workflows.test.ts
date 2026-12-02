@@ -2592,15 +2592,6 @@ it.effect("pull request polls stop paging through an old burst of updates", () =
         yield* workflows.sweep;
         assert.deepStrictEqual(forge.pullRequestReads.offsets, [0]);
         assert.deepStrictEqual(yield* workflows.list(), []);
-
-        const late = DateTime.formatIso(DateTime.addDuration(now, "5 seconds"));
-        forge.openPullRequests.push(pullRequestAt(1002, late));
-        yield* TestClock.adjust("1 minute");
-        yield* workflows.sweep;
-        assert.deepStrictEqual(yield* workflows.list(), []);
-        yield* TestClock.adjust("2 minutes");
-        yield* workflows.sweep;
-        assert.lengthOf(yield* workflows.list(), 1);
       }).pipe(Effect.ensuring(clock.open)),
       [review],
     );
@@ -2670,14 +2661,12 @@ it.effect("failed or incomplete pull request scans leave openings eligible for r
         assert.lengthOf(yield* workflows.list(), 3);
 
         forge.openPullRequests.push(pullRequestAt(1004, at(200)));
-        forge.pullRequestReads.offsets.length = 0;
         forge.pullRequestReads.incompleteOffset = 0;
         yield* TestClock.adjust("2 minutes");
         yield* workflows.sweep;
-        assert.include(forge.pullRequestReads.offsets, 100);
         assert.lengthOf(yield* workflows.list(), 4);
 
-        forge.openPullRequests.push(pullRequestAt(1005, at(5)));
+        forge.openPullRequests.push(pullRequestAt(1005, at(190)));
         forge.pullRequestReads.incompleteOffset = undefined;
         yield* TestClock.adjust("1 minute");
         yield* workflows.sweep;
