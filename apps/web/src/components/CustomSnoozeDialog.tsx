@@ -13,6 +13,7 @@ import { CalendarIcon, Settings2Icon } from "lucide-react";
 import { Calendar } from "./ui/calendar";
 import { weekStartsOn } from "../timestampFormat";
 import { useNowMinute } from "../hooks/useNowMinute";
+import { useFormattingLocale } from "../i18n/I18nProvider";
 import { Popover, PopoverTrigger, PopoverPopup } from "./ui/popover";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
@@ -65,6 +66,7 @@ export function CustomSnoozeDialogHost() {
 
 function CustomSnoozeDialog() {
   const gt = useGT();
+  const locale = useFormattingLocale();
   const id = useId();
   const navigate = useNavigate();
   const [initial] = useState(() => new Date(Date.now() + 3_600_000));
@@ -96,8 +98,8 @@ function CustomSnoozeDialog() {
             if (!snoozedUntil) {
               setError(
                 mode === "date"
-                  ? gt("Choose a valid date and time in the future.")
-                  : gt("Enter a positive duration."),
+                  ? gt`Choose a valid date and time in the future.`
+                  : gt`Enter a positive duration.`,
               );
               return;
             }
@@ -115,7 +117,7 @@ function CustomSnoozeDialog() {
           <DialogPanel>
             <div className="flex flex-col gap-4">
               <ToggleGroup
-                aria-label={gt("Schedule type")}
+                aria-label={gt`Schedule type`}
                 className="w-full *:flex-1"
                 value={[mode]}
                 onValueChange={(next) => {
@@ -148,14 +150,14 @@ function CustomSnoozeDialog() {
                             />
                           }
                         >
-                          {date.toLocaleDateString(undefined, {
+                          {date.toLocaleDateString(locale, {
                             month: "short",
                             day: "numeric",
                             year: "numeric",
                           })}
                           <CalendarIcon className="size-4 text-muted-foreground" />
                         </PopoverTrigger>
-                        <PopoverPopup align="start" aria-label={gt("Choose snooze date")}>
+                        <PopoverPopup align="start" aria-label={gt`Choose snooze date`}>
                           <Calendar
                             mode="single"
                             required
@@ -204,16 +206,16 @@ function CustomSnoozeDialog() {
                         <T>Snooze for</T>
                       </Label>
                       <NumberFieldGroup>
-                        <NumberFieldDecrement aria-label={gt("Decrease duration")} />
+                        <NumberFieldDecrement aria-label={gt`Decrease duration`} />
                         <NumberFieldInput required />
-                        <NumberFieldIncrement aria-label={gt("Increase duration")} />
+                        <NumberFieldIncrement aria-label={gt`Increase duration`} />
                       </NumberFieldGroup>
                     </NumberField>
                     <Label className="flex min-w-0 flex-col items-stretch" htmlFor={`${id}-unit`}>
                       <T context="unit of time">Unit</T>
                       <Select
                         value={unit}
-                        items={{ minutes: gt("Minutes"), hours: gt("Hours"), days: gt("Days") }}
+                        items={{ minutes: gt`Minutes`, hours: gt`Hours`, days: gt`Days` }}
                         onValueChange={(value) => {
                           if (value === "minutes" || value === "hours" || value === "days")
                             setUnit(value);

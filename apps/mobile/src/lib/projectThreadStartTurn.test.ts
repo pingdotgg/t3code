@@ -5,6 +5,7 @@ import { serializeComposerMessageForServer } from "./composerContext";
 
 import {
   buildProjectThreadStartTurnInput,
+  deriveThreadTitleFromPrompt,
   type ProjectThreadStartTurnSpec,
 } from "./projectThreadStartTurn";
 
@@ -97,5 +98,17 @@ describe("project thread title", () => {
       branch: "t3/new",
       repositories: [{ path: "/workspace/api" }],
     });
+  });
+
+  it("shortens a long prompt without splitting an emoji", () => {
+    expect(deriveThreadTitleFromPrompt(`${"a".repeat(68)}😀 and the rest of the prompt`)).toBe(
+      `${"a".repeat(68)}...`,
+    );
+  });
+
+  it("keeps Arabic number signs with their digits at the prompt title cutoff", () => {
+    expect(deriveThreadTitleFromPrompt(`${"a".repeat(68)}\u0600\u0661 notes`)).toBe(
+      `${"a".repeat(68)}...`,
+    );
   });
 });
