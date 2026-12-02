@@ -429,7 +429,7 @@ function batchPullRequestEntry(number: number): EnvironmentPullRequestEntry {
     updatedAt: "2026-07-02T00:00:00Z",
     viewerReviewRequested: false,
     labels: [],
-  } as EnvironmentPullRequestEntry;
+  };
 }
 
 function BatchCloseButton({ entries }: { entries: readonly EnvironmentPullRequestEntry[] }) {
@@ -462,10 +462,6 @@ it("uses singular wording when a single-entry batch close fails and plural for m
 
   await userEvent.click(screen.getByRole("button", { name: "Close batch" }));
   const firstToast = page.getByRole("dialog");
-  await expect.element(firstToast).toBeVisible();
-  expect(firstToast.element().querySelector("[data-slot='toast-title']")?.textContent).toBe(
-    "Closed 0 of 1 pull request",
-  );
   await expect
     .element(page.getByRole("dialog", { name: "Closed 0 of 1 pull request", exact: true }))
     .toBeVisible();
