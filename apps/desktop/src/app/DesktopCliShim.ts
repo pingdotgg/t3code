@@ -86,6 +86,8 @@ export const renderCliShim = (input: {
   }
   const run = (root: string) =>
     `"${root}/${target.executableName}" "${root}/resources/app.asar/${SERVER_ENTRY}" "$@"`;
+  const childScript =
+    'exec 7<"$2/start"; exec 8>&-; printf "%s\\n" "$$" >"$2/cli" || exit 1; kill -USR1 "$1"; shift 2; IFS= read -r launch <&7 || exit 130; exec 7<&-; [ "$launch" = run ] || exit 130; exec "$@"';
   return [
     ...header,
     "if ! env --default-signal=INT true 2>/dev/null; then",
@@ -124,14 +126,14 @@ export const renderCliShim = (input: {
     'mkfifo "$work/start" || exit 1',
     // Keep both ends open so a group signal cannot strand a write after killing the waiting child.
     'exec 8<>"$work/start"',
+    "worker=",
     "cli=",
     "pending=",
     "launch=",
     "ready=",
-    "interrupted=",
-    'release() { if [ -n "$cli" ] && [ -n "$ready" ] && [ -z "$launch" ]; then printf \'%s\\n\' "${launch:=${pending:-run}}" >&8; exec 8>&-; trap \'\' INT; fi; }',
-    "trap 'interrupted=1; ready=1; release' USR1",
-    `on_signal() { interrupted=1; pending=$1; [ -z "$cli" ] || kill -"$1" "$cli" 2>/dev/null; }`,
+    'release() { if [ -n "$worker" ] && [ -n "$ready" ] && [ -z "$launch" ]; then IFS= read -r cli <"$work/cli" || { exec 8>&-; return; }; printf \'%s\\n\' "${launch:=${pending:-run}}" >&8; exec 8>&-; trap \'\' INT; fi; }',
+    "trap 'ready=1; release' USR1",
+    `on_signal() { pending=$1; [ -z "$cli" ] || kill -"$1" "$cli" 2>/dev/null; }`,
     "trap 'on_signal TERM' TERM",
     "trap 'on_signal HUP' HUP",
     "trap 'on_signal INT' INT",
@@ -139,18 +141,36 @@ export const renderCliShim = (input: {
     // With stdin closed, `exec 9<&0` would end the shell; `command` makes it a normal error.
     "{ command exec 9<&0; } 2>/dev/null || exec 9</dev/null",
     '[ -z "$pending" ] || exit 130',
-    // Ready runs after env restores SIGINT; wait still completes if the child exits before notifying us.
-    `env --default-signal=INT sh -c ${shellWord('exec 7<"$2"; exec 8>&-; kill -USR1 "$1"; shift 2; IFS= read -r launch <&7 || exit 130; exec 7<&-; [ "$launch" = run ] || exit 130; exec "$@"')} _ "$$" "$work/start" ${run("$mount")} <&9 9<&- &`,
-    "cli=$!",
+    // Only this supervisor ignores control signals; its single wait records the CLI's actual status.
+    "supervise() {",
+    "  trap '' INT TERM HUP",
+    "  parent=$1; work=$2; shift 2",
+    `  env --default-signal=INT,TERM,HUP sh -c ${shellWord(childScript)} _ "$parent" "$work" "$@" <&9 9<&- &`,
+    "  child=$!",
+    "  exec 8>&- 9<&-",
+    "  result=0",
+    '  wait "$child" || result=$?',
+    '  printf \'%s\\n\' "$result" >"$work/status"',
+    "}",
+    `supervise "$$" "$work" ${run("$mount")} <&9 &`,
+    "worker=$!",
     "exec 9<&-",
     "release",
-    // A trapped signal interrupts wait even when the child exits before the next command runs.
+    // The supervisor exits zero after writing status; a signal-interrupted wait must still finish.
     "while :; do",
-    "  interrupted=",
-    "  status=0",
-    '  wait "$cli" || status=$?',
-    '  [ -n "$interrupted" ] && [ "$status" -gt 128 ] || break',
+    "  worker_status=0",
+    '  wait "$worker" || worker_status=$?',
+    '  [ "$worker_status" -gt 128 ] || break',
     "done",
+    'if ! IFS= read -r status <"$work/status"; then',
+    '  [ -z "$pending" ] || [ "$launch" = run ] || exit 130',
+    '  echo "Could not collect the AppImage CLI exit status." >&2',
+    "  exit 1",
+    "fi",
+    'case "$status" in',
+    "  0|[1-9]|[1-9][0-9]|1[0-9][0-9]|2[0-4][0-9]|25[0-5]) ;;",
+    '  *) echo "Invalid AppImage CLI exit status." >&2; exit 1 ;;',
+    "esac",
     '[ -z "$pending" ] || [ "$launch" = run ] || status=130',
     'exit "$status"',
     "",

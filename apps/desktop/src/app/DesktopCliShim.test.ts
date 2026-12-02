@@ -66,7 +66,7 @@ const fakeAppImage = (canMount = true, app = REPORTER) => {
   return { root, image, appImage, shim };
 };
 
-const fakeNodeAppImage = () => {
+const fakeNodeAppImage = (script = 'console.log("launched"); process.exit(3);') => {
   const fixture = fakeAppImage();
   const { image } = fixture;
   const executable = NodePath.join(image, "t3code");
@@ -74,7 +74,7 @@ const fakeNodeAppImage = () => {
   NodeFS.symlinkSync(process.execPath, executable);
   const entry = NodePath.join(image, "resources/app.asar/apps/server/dist/bin.mjs");
   NodeFS.mkdirSync(NodePath.dirname(entry), { recursive: true });
-  NodeFS.writeFileSync(entry, 'console.log("launched"); process.exit(3);');
+  NodeFS.writeFileSync(entry, script);
   return fixture;
 };
 
@@ -93,12 +93,13 @@ const insertGate = (
   gateFifo: string,
   matchLine: (line: string) => boolean,
   childBoundary?: "before-reset" | "before-ready" | "after-ready" | "after-token",
+  label = "gate",
 ) => {
   NodeChildProcess.execFileSync("mkfifo", [gateFifo]);
   const script = NodeFS.readFileSync(shim, "utf8").split("\n");
   const index = script.flatMap((line, i) => (matchLine(line) ? [i] : []));
   expect(index).toHaveLength(1);
-  const gate = `sh -c 'trap "" INT TERM HUP; if ( : </dev/tty ) 2>/dev/null; then echo tty >&3; else echo no-tty >&3; fi; echo gate >&3; read _ <"$1"' _ ${JSON.stringify(gateFifo)}`;
+  const gate = `sh -c 'trap "" INT TERM HUP; if ( : </dev/tty ) 2>/dev/null; then echo tty >&3; else echo no-tty >&3; fi; echo ${label} >&3; read _ <"$1"' _ ${JSON.stringify(gateFifo)}`;
   if (childBoundary === "before-reset") {
     const line = script[index[0]!]!;
     const suffix = " <&9 9<&- &";
@@ -113,7 +114,8 @@ const insertGate = (
     const quotedGate = gate.replaceAll("'", `'"'"'`);
     script[index[0]!] = script[index[0]!]!.replace(target, `${quotedGate}; ${target}`);
   } else {
-    script.splice(index[0]! + 1, 0, gate);
+    const seen = `test_${label.replaceAll("-", "_")}`;
+    script.splice(index[0]! + 1, 0, `if [ -z "$${seen}" ]; then ${seen}=1; ${gate}; fi`);
   }
   NodeFS.writeFileSync(shim, script.join("\n"));
 };
@@ -221,7 +223,9 @@ describe("renderCliShim", () => {
             ? line === "trap 'on_signal INT' INT"
             : phase === "after-check"
               ? line === '[ -z "$pending" ] || exit 130'
-              : line.endsWith(" <&9 9<&- &"),
+              : phase === "before-pid"
+                ? line.startsWith("supervise ")
+                : line.trimStart().startsWith("env --default-signal=INT,TERM,HUP sh -c"),
         phase === "after-token" ||
           phase === "before-reset" ||
           phase === "before-ready" ||
@@ -261,10 +265,95 @@ describe("renderCliShim", () => {
     },
   );
 
-  it.skipIf(!hasSetsid).each(["before-ready", "after-ready", "token-eof"] as const)(
-    "cleans up without launching the CLI when the child fails %s",
+  it
+    .skipIf(!hasSetsid)
+    .each([
+      [200, "control"],
+      ...[0, 42, 127, 130, 137, 143, 200].flatMap((status) =>
+        ["collected-term", "collected-hup", "waiting-term", "waiting-hup"].map(
+          (phase) => [status, phase] as const,
+        ),
+      ),
+    ] as const)("preserves exit %s during %s", async (status, phase) => {
+    const waiting = phase.startsWith("waiting");
+    const { root, shim } = fakeNodeAppImage(
+      waiting
+        ? `process.on("SIGTERM", () => console.log("stopping")); process.on("SIGHUP", () => console.log("stopping")); console.log("ready"); process.stdin.once("data", () => process.exit(${status})); process.stdin.resume();`
+        : `process.exit(${status});`,
+    );
+    const beforeWait = NodePath.join(root, "before-wait");
+    const collected = NodePath.join(root, "collected");
+    if (phase.startsWith("collected")) {
+      NodeFS.writeFileSync(
+        shim,
+        NodeFS.readFileSync(shim, "utf8").replace(
+          'kill -USR1 "$1"',
+          'kill -USR1 "$1"; echo reset-ready >&3',
+        ),
+      );
+      insertGate(shim, beforeWait, (line) => line === "release", undefined, "before-wait");
+      insertGate(
+        shim,
+        collected,
+        (line) => line.trim().startsWith('wait "$cli"') || line.trim().startsWith('wait "$worker"'),
+        undefined,
+        "collected",
+      );
+    }
+    const child = NodeChildProcess.spawn(shim, [], {
+      detached: true,
+      env: { PATH: process.env.PATH },
+      stdio: ["pipe", "pipe", "ignore", "pipe"],
+    });
+    let mounter: number | undefined;
+    try {
+      const stdout = lines(child.stdout!);
+      const events = lines(child.stdio[3] as NodeJS.ReadableStream);
+      const exited = new Promise<number | null>((resolve) => child.on("close", resolve));
+      if (phase.startsWith("collected")) {
+        await events.until((line) => line === "reset-ready");
+        await events.until((line) => line === "before-wait");
+        NodeFS.writeFileSync(beforeWait, "go\n");
+        await events.until((line) => line === "collected");
+      } else if (waiting) {
+        await stdout.until((line) => line === "ready");
+      }
+      if (phase !== "control") {
+        mounter = Number(NodeFS.readFileSync(NodePath.join(root, "mounter.pid"), "utf8"));
+        process.kill(child.pid!, phase.endsWith("hup") ? "SIGHUP" : "SIGTERM");
+        if (waiting) await stdout.until((line) => line === "stopping");
+        process.kill(mounter, "SIGWINCH");
+        expect(await events.until((line) => line === "mounted" || line === "unmounted")).toBe(
+          "mounted",
+        );
+        if (waiting) child.stdin!.end("go\n");
+        else NodeFS.writeFileSync(collected, "go\n");
+      }
+      expect(await exited).toBe(status);
+      mounter = Number(NodeFS.readFileSync(NodePath.join(root, "mounter.pid"), "utf8"));
+      expect(events.seen.at(-1)).toBe("unmounted");
+    } finally {
+      for (const pid of [-child.pid!, mounter]) {
+        if (pid === undefined) continue;
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {}
+      }
+    }
+  });
+
+  it
+    .skipIf(!hasSetsid)
+    .each([
+      "before-ready",
+      "after-ready",
+      "token-eof",
+      "missing-status",
+      "invalid-status",
+    ] as const)(
+    "cleans up when child startup or exit-status collection fails %s",
     async (phase) => {
-      const { root, shim } = fakeNodeAppImage();
+      const { root, shim } = fakeNodeAppImage("process.exit(0);");
       const script = NodeFS.readFileSync(shim, "utf8");
       NodeFS.writeFileSync(
         shim,
@@ -272,7 +361,11 @@ describe("renderCliShim", () => {
           ? script.replace('kill -USR1 "$1"', 'exit 42; kill -USR1 "$1"')
           : phase === "after-ready"
             ? script.replace('kill -USR1 "$1"', 'kill -USR1 "$1"; exit 42')
-            : script.replace(/^release\(\).*$/m, 'release() { [ -z "$ready" ] || exec 8>&-; }'),
+            : phase === "token-eof"
+              ? script.replace(/^release\(\).*$/m, 'release() { [ -z "$ready" ] || exec 8>&-; }')
+              : phase === "missing-status"
+                ? script.replace('>"$work/status"', '>"$work/discarded-status"')
+                : script.replace('"$result" >"$work/status"', '"invalid" >"$work/status"'),
       );
       const child = NodeChildProcess.spawn(shim, [], {
         detached: true,
@@ -284,7 +377,7 @@ describe("renderCliShim", () => {
         const stdout = lines(child.stdout!);
         const events = lines(child.stdio[3] as NodeJS.ReadableStream);
         const exited = new Promise<number | null>((resolve) => child.on("close", resolve));
-        expect(await exited).toBe(phase === "token-eof" ? 130 : 42);
+        expect(await exited).toBe(phase === "token-eof" ? 130 : phase.endsWith("status") ? 1 : 42);
         mounter = Number(NodeFS.readFileSync(NodePath.join(root, "mounter.pid"), "utf8"));
         expect(stdout.seen).toEqual([]);
         expect(events.seen).toEqual(["unmounted"]);
