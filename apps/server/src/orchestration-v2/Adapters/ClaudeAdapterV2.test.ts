@@ -10985,6 +10985,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           },
         ],
         providerTurnId: compactTurn.id,
+        message: { role: "user", text: "/compact", attachments: [] },
         targetThreadId: ThreadId.make("thread-claude-side-chat-after-compact"),
       });
       assert.include([answerUuid, boundaryUuid], forkCalls[0]?.options.upToMessageId);
