@@ -134,6 +134,15 @@ export class PeerLinks extends Context.Service<
       environmentId: EnvironmentId,
       expiresAt: DateTime.Utc,
     ) => Effect.Effect<void>;
+    /** The shell command that starts the linked machine when it is stopped, if one is set. */
+    readonly wakeCommand: (
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<Option.Option<string>, PeerLinkError>;
+    /** Sets or clears the wake command. False when there is no such link. */
+    readonly setWakeCommand: (
+      environmentId: EnvironmentId,
+      command: string | null,
+    ) => Effect.Effect<boolean, PeerLinkError>;
   }
 >()("t3/peer/PeerLinks") {}
 
@@ -148,6 +157,7 @@ interface PeerLinkRow {
   readonly last_reached_at: string | null;
   readonly last_error: string | null;
   readonly fenced: number;
+  readonly wake_command: string | null;
 }
 
 const decodeUrls = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
@@ -813,6 +823,21 @@ const make = Effect.gen(function* () {
       WHERE environment_id = ${environmentId} AND expires_at < ${DateTime.formatIso(expiresAt)}
     `.pipe(Effect.asVoid, Effect.ignoreCause({ log: true }));
 
+  const wakeCommand: PeerLinks["Service"]["wakeCommand"] = (environmentId) =>
+    readRow(environmentId).pipe(
+      Effect.map(Option.flatMap((row) => Option.fromNullishOr(row.wake_command))),
+    );
+
+  const setWakeCommand: PeerLinks["Service"]["setWakeCommand"] = (environmentId, command) =>
+    sql<{ environment_id: string }>`
+      UPDATE peer_environment_links SET wake_command = ${command}
+      WHERE environment_id = ${environmentId}
+      RETURNING environment_id
+    `.pipe(
+      Effect.map((rows) => rows.length > 0),
+      Effect.catch(failStorage),
+    );
+
   return PeerLinks.of({
     enabled,
     link,
@@ -824,6 +849,8 @@ const make = Effect.gen(function* () {
     resolve,
     recordOutcome,
     recordExpiry,
+    wakeCommand,
+    setWakeCommand,
   });
 });
 

@@ -6,6 +6,7 @@ import {
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadStreamItem,
   type PeerLinkClientPairingResult,
+  PeerLinkThreadReadError,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -20,6 +21,7 @@ import {
   followLinkedThread,
   keepLinkedThreadView,
   LINKED_THREAD_RETRY_MS,
+  linkedThreadFailure,
   type LinkedThreadView,
 } from "./linkedThread.ts";
 import { v2MessageRow, v2Now, v2Projection } from "./state/orchestrationV2TestFixtures.ts";
@@ -350,6 +352,39 @@ describe("connectLinkedEnvironment", () => {
       type: "manual",
       label: "VM",
       host: lan,
+    });
+  });
+});
+
+describe("linkedThreadFailure", () => {
+  const names = { via: "Laptop", label: "Box" };
+  const unreachable = (wake?: "waking" | "failed" | "none", message = "Box did not answer.") =>
+    new PeerLinkThreadReadError({
+      reason: "unreachable",
+      label: "Box",
+      message,
+      ...(wake === undefined ? {} : { wake }),
+    });
+
+  it("says whether a linked machine that does not answer is waking, failed to wake or offline", () => {
+    expect(linkedThreadFailure(unreachable("waking"), names)).toEqual({
+      title: "Waking Box…",
+      detail: "The thread loads once Box answers.",
+      retryable: true,
+      waking: true,
+    });
+    expect(linkedThreadFailure(unreachable("failed", "box: no such machine"), names)).toEqual({
+      title: "Could not wake Box",
+      detail: "box: no such machine",
+      retryable: true,
+    });
+    expect(linkedThreadFailure(unreachable("none"), names)).toMatchObject({
+      title: "Box is offline",
+      retryable: true,
+    });
+    // A stream that went quiet is not about the machine being stopped.
+    expect(linkedThreadFailure(unreachable(), names)).toMatchObject({
+      title: "Box is not answering Laptop",
     });
   });
 });

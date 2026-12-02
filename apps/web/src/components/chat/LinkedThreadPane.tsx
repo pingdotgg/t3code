@@ -200,12 +200,16 @@ export function LinkedThread(props: {
         <>
           <div className="chat-composer-lane min-h-0 flex-1 overflow-y-auto py-3">
             <div className="chat-content-lane">
-              {failure === null ? (
+              {failure === null || failure.waking ? (
                 <div className="flex items-center gap-2 text-sm text-muted-foreground">
                   <Spinner size="sm" />
-                  <T>
-                    Reading from <Var>{label}</Var>…
-                  </T>
+                  {failure === null ? (
+                    <T>
+                      Reading from <Var>{label}</Var>…
+                    </T>
+                  ) : (
+                    failure.title
+                  )}
                 </div>
               ) : (
                 <Alert variant="error">

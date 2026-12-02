@@ -126,6 +126,8 @@ export interface LinkedThreadFailure {
   readonly detail: string;
   /** Whether reading again can succeed without the user changing something first. */
   readonly retryable: boolean;
+  /** The linked machine is being started; the view reads it again on its own once it answers. */
+  readonly waking?: true;
 }
 
 /**
@@ -196,6 +198,30 @@ export function linkedThreadFailure(
         retryable,
       };
     default:
+      if (hasStringField(error, "wake")) {
+        if (error.wake === "waking") {
+          return {
+            title: resolve(msg`Waking ${{ label }}…`),
+            detail: resolve(msg`The thread loads once ${{ label }} answers.`),
+            retryable,
+            waking: true,
+          };
+        }
+        if (error.wake === "failed") {
+          return {
+            title: resolve(msg`Could not wake ${{ label }}`),
+            detail: serverMessage,
+            retryable,
+          };
+        }
+        if (error.wake === "none") {
+          return {
+            title: resolve(msg`${{ label }} is offline`),
+            detail: serverMessage,
+            retryable,
+          };
+        }
+      }
       return {
         title: resolve(msg`${{ label }} is not answering ${{ via }}`),
         detail: serverMessage,

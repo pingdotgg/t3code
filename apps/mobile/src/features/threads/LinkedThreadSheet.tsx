@@ -347,11 +347,11 @@ export function LinkedThreadView(props: {
           }}
         >
           {view === null || projection === null ? (
-            failure === null ? (
+            failure === null || failure.waking ? (
               <View className="flex-row items-center gap-2 pt-6">
                 <AppActivityIndicator size="small" />
                 <Text className="text-sm text-foreground-muted">
-                  {gt`Reading from ${{ label }}…`}
+                  {failure === null ? gt`Reading from ${{ label }}…` : failure.title}
                 </Text>
               </View>
             ) : (

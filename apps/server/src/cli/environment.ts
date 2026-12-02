@@ -318,11 +318,47 @@ const environmentUnlinkCommand = Command.make("unlink", {
   ),
 );
 
+const environmentWakeCommand = Command.make("wake-command", {
+  ...authLocationFlags,
+  environmentId: Argument.String("environment-id").pipe(
+    Argument.withDescription("The linked environment's id, from `t3 environment list`."),
+  ),
+  command: Argument.String("command").pipe(
+    Argument.withDescription(
+      "A shell command, run here, that starts the linked machine when it is stopped. Leave it out to clear it.",
+    ),
+    Argument.optional,
+  ),
+}).pipe(
+  Command.withDescription(
+    "Set the command that starts a stopped linked machine when one of its threads is opened from here.",
+  ),
+  Command.withHandler((flags) =>
+    runWithPeerLinks(flags, (links) =>
+      Effect.gen(function* () {
+        const command = Option.getOrNull(flags.command)?.trim() || null;
+        const updated = yield* links.setWakeCommand(
+          EnvironmentId.make(flags.environmentId),
+          command,
+        );
+        yield* Console.log(
+          !updated
+            ? `No linked environment ${flags.environmentId}.\n`
+            : command === null
+              ? `Cleared the wake command for ${flags.environmentId}.\n`
+              : `Set the wake command for ${flags.environmentId}.\n`,
+        );
+      }),
+    ),
+  ),
+);
+
 export const environmentCommand = Command.make("environment").pipe(
   Command.withDescription("Link other T3 Code environments, so agents here can work there."),
   Command.withSubcommands([
     environmentLinkCommand,
     environmentListCommand,
     environmentUnlinkCommand,
+    environmentWakeCommand,
   ]),
 );

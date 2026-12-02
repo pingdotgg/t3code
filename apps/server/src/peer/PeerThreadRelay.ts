@@ -1,4 +1,5 @@
 import {
+  type EnvironmentId,
   OrchestrationV2GetTurnItemResult,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadStreamItem,
@@ -11,6 +12,7 @@ import {
   type PeerLinkThreadItemInput,
   PeerLinkThreadReadError,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -19,14 +21,17 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import type * as Scope from "effect/Scope";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Sse from "effect/encoding/Sse";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
+
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 
 /**
@@ -34,6 +39,19 @@ import * as PeerLinks from "./PeerLinks.ts";
  * connection without closing it.
  */
 const SILENT_STREAM_TIMEOUT = Duration.seconds(75);
+const WAKE_COMMAND_TIMEOUT = Duration.minutes(2);
+/** How long a machine whose wake command succeeded may take to answer before it is woken again. */
+const WAKE_BOOT_GRACE = Duration.minutes(3);
+
+type WakeState =
+  | { readonly state: "waking"; readonly until: number | null }
+  | { readonly state: "failed"; readonly detail: string };
+
+const lastLine = (text: string) =>
+  text
+    .split("\n")
+    .map((line) => line.trim())
+    .findLast((line) => line.length > 0);
 
 /**
  * Relays a linked environment's thread to a client of this environment, over the link this
@@ -122,6 +140,75 @@ const fromStatus = (status: number, code: string | undefined, label: string) => 
 const make = Effect.gen(function* () {
   const links = yield* PeerLinks.PeerLinks;
   const httpClient = yield* HttpClient.HttpClient;
+  const processRunner = yield* ProcessRunner.ProcessRunner;
+  const platform = yield* HostProcess.Platform;
+  // A wake outlives the read that started it, so the next read finds it under way.
+  const wakeScope = yield* Effect.scope;
+  const wakes = new Map<EnvironmentId, WakeState>();
+
+  const runWake = (environmentId: EnvironmentId, command: string) =>
+    processRunner
+      .run({
+        ...(platform === "win32"
+          ? { command: "cmd.exe", args: ["/d", "/s", "/c", command] }
+          : { command: "/bin/sh", args: ["-c", command] }),
+        timeout: WAKE_COMMAND_TIMEOUT,
+        maxOutputBytes: 65_536,
+        outputMode: "truncate",
+      })
+      .pipe(
+        Effect.map((output) =>
+          output.code === 0
+            ? null
+            : (lastLine(output.stderr) ??
+              lastLine(output.stdout) ??
+              `The wake command exited with code ${output.code}.`),
+        ),
+        Effect.catch((error) => Effect.succeed(error.message)),
+        Effect.flatMap((failure) =>
+          Clock.currentTimeMillis.pipe(
+            Effect.map((now) => {
+              wakes.set(
+                environmentId,
+                failure === null
+                  ? { state: "waking", until: now + Duration.toMillis(WAKE_BOOT_GRACE) }
+                  : { state: "failed", detail: failure },
+              );
+            }),
+          ),
+        ),
+        Effect.withSpan("PeerThreadRelay.wake"),
+        Effect.forkIn(wakeScope, { startImmediately: true }),
+      );
+
+  /**
+   * No address of the link answers. With a wake command set, the machine is started once and
+   * reads report it waking until it answers; a failed wake is reported once, and the next read
+   * wakes it again.
+   */
+  const notAnswering = Effect.fn("PeerThreadRelay.notAnswering")(function* (
+    environmentId: EnvironmentId,
+    label: string,
+    error: PeerLinkError,
+  ): Effect.fn.Return<never, PeerLinkThreadReadError> {
+    const command = yield* links
+      .wakeCommand(environmentId)
+      .pipe(Effect.orElseSucceed(() => Option.none<string>()));
+    const fail = (wake: "waking" | "failed" | "none", message: string) =>
+      new PeerLinkThreadReadError({ reason: "unreachable", label, message, wake, cause: error });
+    if (Option.isNone(command)) return yield* fail("none", error.message);
+    const current = wakes.get(environmentId);
+    if (current?.state === "failed") {
+      wakes.delete(environmentId);
+      return yield* fail("failed", current.detail);
+    }
+    const now = yield* Clock.currentTimeMillis;
+    if (current === undefined || (current.until !== null && current.until <= now)) {
+      wakes.set(environmentId, { state: "waking", until: null });
+      yield* runWake(environmentId, command.value);
+    }
+    return yield* fail("waking", `${label} is starting.`);
+  });
 
   /**
    * Asks the linked environment for `route` of the thread. The response stays open until the
@@ -169,7 +256,14 @@ const make = Effect.gen(function* () {
     const { label } = link.value;
     const resolved = yield* links
       .resolve(input.environmentId)
-      .pipe(Effect.mapError((error) => fromLinkError(error, label)));
+      .pipe(
+        Effect.catch((error) =>
+          error.reason === "unreachable"
+            ? notAnswering(input.environmentId, label, error)
+            : Effect.fail(fromLinkError(error, label)),
+        ),
+      );
+    wakes.delete(input.environmentId);
     if (resolved.capabilities.linkThreadStream !== true) {
       return yield* fromStatus(404, undefined, label);
     }

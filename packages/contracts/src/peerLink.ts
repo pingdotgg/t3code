@@ -155,6 +155,11 @@ export class PeerLinkThreadReadError extends Schema.TaggedError<PeerLinkThreadRe
     /** What this environment calls the linked one, when it still has the link. */
     label: Schema.NullOr(Schema.String),
     message: Schema.String,
+    /**
+     * For an unreachable linked environment, whether this one is starting it with the link's wake
+     * command, the last wake failed (the message has the command's last line), or none is set.
+     */
+    wake: Schema.optionalKey(Schema.Literals(["waking", "failed", "none"])),
     /** The failure underneath, when the read got as far as the link or the linked environment. */
     cause: Schema.optionalKey(Schema.Defect()),
   },

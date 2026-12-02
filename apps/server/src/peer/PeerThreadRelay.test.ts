@@ -33,6 +33,7 @@ import { TestClock } from "effect/testing";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as LinkThreadHttp from "./linkThreadHttp.ts";
 import * as PeerLinks from "./PeerLinks.ts";
@@ -86,12 +87,18 @@ const serveBox = Effect.gen(function* () {
   return { ...peer, live, closed };
 });
 
-/** A, holding the link and relaying B's threads to its own clients. */
-const makeLaptop = Effect.gen(function* () {
+const noWake: ProcessRunner.ProcessRunner["Service"]["run"] = () =>
+  Effect.die("No wake command is set");
+
+/** A, holding the link and relaying B's threads to its own clients; `run` runs its wake commands. */
+const makeLaptop = Effect.fnUntraced(function* (
+  run: ProcessRunner.ProcessRunner["Service"]["run"] = noWake,
+) {
   const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
   const answered = yield* Queue.unbounded<number>();
   const relay = yield* PeerThreadRelay.layer.pipe(
     Layer.provide(Layer.succeedContext(linking)),
+    Layer.provide(Layer.succeed(ProcessRunner.ProcessRunner, { run })),
     Layer.provide(
       Layer.effect(
         HttpClient.HttpClient,
@@ -120,7 +127,7 @@ it.effect("relays a linked thread's snapshot and live items, and stops when the 
   Effect.scoped(
     Effect.gen(function* () {
       const b = yield* serveBox;
-      const a = yield* makeLaptop;
+      const a = yield* makeLaptop();
       yield* linkTo(a.links, b, "read-only");
 
       const received = yield* Queue.unbounded<unknown>();
@@ -157,7 +164,7 @@ it.effect("tells the client when the linked environment closes the stream", () =
   Effect.scoped(
     Effect.gen(function* () {
       const b = yield* serveBox;
-      const a = yield* makeLaptop;
+      const a = yield* makeLaptop();
       yield* linkTo(a.links, b);
       const ended = yield* a.relay
         .subscribe(input)
@@ -172,7 +179,7 @@ it.effect("serves a thread only to a link's own session", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const b = yield* serveBox;
-      const a = yield* makeLaptop;
+      const a = yield* makeLaptop();
       yield* linkTo(a.links, b);
       const linkBearer = `Bearer ${(yield* a.links.resolve(box.environmentId)).token}`;
       const agent = yield* b.auth.issueMcpClientSession({
@@ -208,7 +215,7 @@ it.effect("tells a client why a linked environment's thread cannot be read", () 
   Effect.scoped(
     Effect.gen(function* () {
       const b = yield* serveBox;
-      const a = yield* makeLaptop;
+      const a = yield* makeLaptop();
       yield* linkTo(a.links, b);
       const session = (yield* b.linkedSessions)[0]!.sessionId;
       const reasonOf = (target: Partial<typeof input> = {}) =>
@@ -274,7 +281,7 @@ it.effect("leaves out what a newer linked environment sends that this one cannot
           ),
         ),
       );
-      const a = yield* makeLaptop;
+      const a = yield* makeLaptop();
       yield* linkTo(a.links, b);
 
       const relayed = yield* a.relay.subscribe(input).pipe(Stream.take(2), Stream.runCollect);
@@ -308,7 +315,7 @@ it.effect("gives up on an answer whose body never arrives", () =>
           HttpRouter.add("GET", PEER_LINK_THREAD_HISTORY_ROUTE, stalled(403)),
         ),
       );
-      const a = yield* makeLaptop;
+      const a = yield* makeLaptop();
       yield* linkTo(a.links, b);
 
       const item = yield* a.relay
@@ -325,6 +332,67 @@ it.effect("gives up on an answer whose body never arrives", () =>
       expect(yield* Queue.take(a.answered)).toBe(403);
       yield* TestClock.adjust(Duration.seconds(10));
       expect(yield* Fiber.join(page)).toMatchObject({ reason: "rejected", label: "Box" });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("wakes a stopped linked machine with the link's wake command", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveBox;
+      const ran = yield* Queue.unbounded<ReadonlyArray<string>>();
+      const outcomes = yield* Queue.unbounded<Effect.Effect<ProcessRunner.ProcessRunOutput>>();
+      const a = yield* makeLaptop((input) =>
+        Queue.offer(ran, input.args).pipe(Effect.andThen(Queue.take(outcomes)), Effect.flatten),
+      );
+      yield* linkTo(a.links, b);
+      const readOnce = a.relay.subscribe(input).pipe(Stream.runHead);
+      const failure = readOnce.pipe(
+        Effect.flip,
+        Effect.map(({ reason, wake, message }: PeerLinkThreadReadError) => ({
+          reason,
+          wake,
+          message,
+        })),
+      );
+      const exited = (code: number, stderr = "") =>
+        Effect.succeed({
+          stdout: "",
+          stderr,
+          code: code as ProcessRunner.ProcessRunOutput["code"],
+          timedOut: false,
+          stdoutTruncated: false,
+          stderrTruncated: false,
+          stdoutInvalidUtf8: false,
+          stderrInvalidUtf8: false,
+        });
+      const stopped = descriptorOf("environment-elsewhere", "Elsewhere", {
+        linkThreadStream: true,
+      });
+
+      // Stopped, with no wake command: offline.
+      yield* Ref.set(b.descriptor, stopped);
+      expect(yield* failure).toMatchObject({ reason: "unreachable", wake: "none" });
+
+      // A failed wake is reported once with the command's last line, then tried again.
+      yield* a.links.setWakeCommand(box.environmentId, "fleetctl resume box");
+      yield* Queue.offer(outcomes, exited(1, "resuming box\nbox: no such machine\n"));
+      expect(yield* failure).toMatchObject({ wake: "waking" });
+      expect((yield* Queue.take(ran)).at(-1)).toBe("fleetctl resume box");
+      expect(yield* failure).toEqual({
+        reason: "unreachable",
+        wake: "failed",
+        message: "box: no such machine",
+      });
+
+      // The wake runs once while the machine starts, and the thread reads once it answers.
+      expect(yield* failure).toMatchObject({ wake: "waking" });
+      expect((yield* Queue.take(ran)).at(-1)).toBe("fleetctl resume box");
+      expect(yield* failure).toMatchObject({ wake: "waking" });
+      expect(yield* Queue.size(ran)).toBe(0);
+      yield* Ref.set(b.descriptor, box);
+      yield* Queue.offer(outcomes, exited(0));
+      expect(yield* readOnce).toMatchObject({ _tag: "Some", value: { kind: "snapshot" } });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
