@@ -251,6 +251,7 @@ export function AssistantCitationChip({
   const closeComment = (): boolean => {
     closeOnReleaseRef.current = false;
     if (!commentEditor?.open || !settleDraftOnClose("focus-out")) return false;
+    draftCommentRef.current = null;
     commentEditor.onOpenChange(false);
     return true;
   };

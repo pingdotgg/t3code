@@ -365,7 +365,12 @@ describe("citation comment drops", () => {
         <form ref={formRef} {...threadContextDropTargetProps()}>
           <AssistantCitationChip
             citation={citation}
-            commentEditor={{ open, onOpenChange: setOpen, onSave }}
+            commentEditor={{
+              open,
+              onOpenChange: setOpen,
+              onSave,
+              onRestoreFocus: () => events.push("restore focus"),
+            }}
           />
           <span>Composer text</span>
         </form>
@@ -406,7 +411,7 @@ describe("citation comment drops", () => {
     await act(async () => {
       window.dispatchEvent(new PointerEvent("pointerup", { isPrimary: true }));
     });
-    expect(events).toEqual(["save compare with", "thread dropped"]);
+    expect(events).toEqual(["save compare with", "restore focus", "thread dropped"]);
     await vi.waitFor(() => expect(textarea()).toBeNull());
   });
 
@@ -417,6 +422,7 @@ describe("citation comment drops", () => {
     await typeComment("compare with");
 
     await pressOutside();
+    expect(textarea(), "comment box during the press").not.toBeNull();
     expect(await dropThreadOn(page.getByText("Composer text").element())).toBe(true);
 
     expect(events).toEqual(["save compare with", "thread dropped"]);
