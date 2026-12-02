@@ -47,6 +47,21 @@ describe("resolveFeedLift", () => {
     expect(previous).toBe(-80);
   });
 
+  it("never raises the first row past the top edge of the list", () => {
+    // At offset 0 a thread a little longer than the screen is within the fade distance of its
+    // end, so the fade alone would still lift it by most of the growth.
+    expect(resolveFeedLift(60, 40, 0, 12)).toBe(-12);
+    expect(resolveFeedLift(60, 40, 0, 0)).toBeCloseTo(0);
+    // Scrolled down, the scroll offset adds to the room.
+    expect(resolveFeedLift(60, 40, 0, 12 + 30)).toBe(-42);
+    expect(resolveFeedLift(60, 0, 0, 500)).toBe(-60);
+  });
+
+  it("does not cap the lift of a growth that fits in the room above the first row", () => {
+    expect(resolveFeedLift(30, 0, 0, 30)).toBe(-30);
+    expect(resolveFeedLift(30, 0, 0, 29)).toBe(-29);
+  });
+
   it("changes continuously, never by more than the growth per scrolled point", () => {
     let previous = resolveFeedLift(60, 0);
     for (let distance = 1; distance <= 400; distance += 1) {

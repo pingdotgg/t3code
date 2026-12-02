@@ -1122,6 +1122,7 @@ function ThreadDetailBody(
   const composerOverlayRef = useAnimatedRef<Animated.View>();
   const feedDistanceFromEnd = useSharedValue(0);
   const feedContentSlack = useSharedValue(0);
+  const feedTopRoom = useSharedValue(Number.POSITIVE_INFINITY);
   const composerGrowth = useSharedValue(0);
   const composerResizing = useSharedValue(false);
   const composerResizingOnJs = useRef(false);
@@ -1312,6 +1313,7 @@ function ThreadDetailBody(
           composerGrowth.value,
           feedDistanceFromEnd.value,
           feedContentSlack.value - combinedContentInsetEndAdjustment.value,
+          feedTopRoom.value,
         ),
       },
     ],
@@ -1721,6 +1723,7 @@ function ThreadDetailBody(
                     onIsAtEndChange={handleIsAtEndChange}
                     onDistanceFromEndChange={(distance) => feedDistanceFromEnd.set(distance)}
                     onContentSlackChange={(slack) => feedContentSlack.set(slack)}
+                    onTopRoomChange={(room) => feedTopRoom.set(room)}
                     skills={selectedProviderSkills}
                     onCiteAssistantText={canCiteAssistantText ? handleCiteAssistantText : undefined}
                     onUseArtifactTemplate={handleUseArtifactTemplate}

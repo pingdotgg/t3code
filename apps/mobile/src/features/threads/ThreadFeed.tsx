@@ -438,6 +438,8 @@ export interface ThreadFeedProps {
   readonly onDistanceFromEndChange?: (distance: number) => void;
   /** The list's height minus its content's: positive for a thread too short to fill the screen. */
   readonly onContentSlackChange?: (slack: number) => void;
+  /** How far the content can go up before its first row crosses the list's top edge. */
+  readonly onTopRoomChange?: (room: number) => void;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
@@ -3202,6 +3204,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     onIsAtEndChange,
     onDistanceFromEndChange,
     onContentSlackChange,
+    onTopRoomChange,
     onHeaderMaterialVisibilityChange,
   } = props;
   const workflowOpening = useWorkflowOpening(props.detailRef);
@@ -3909,6 +3912,17 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     const contentHeight = nativeContentHeight.current;
     onContentSlackChange?.(
       settling || contentHeight === null ? 0 : state.scrollLength - contentHeight,
+    );
+    // All the content can be raised before its first row leaves the list: the scroll offset plus
+    // what lies above that row, which is the top clearance and, in a short thread, the room the
+    // list adds to sit the rows at the end.
+    const itemsEnd = feedContentEnd(state);
+    const aboveFirstRow =
+      contentHeight !== null && itemsEnd !== undefined
+        ? Math.max(0, contentHeight - itemsEnd)
+        : topContentInset + FEED_PADDING_TOP;
+    onTopRoomChange?.(
+      settling ? Number.POSITIVE_INFINITY : Math.max(0, state.scroll) + aboveFirstRow,
     );
   };
   const handleMetricsChange = () => reportMetrics(loadedListKey === feedThreadKey);
