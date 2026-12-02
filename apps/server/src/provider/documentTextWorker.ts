@@ -746,6 +746,8 @@ function xml(
   const text = (value: string) => {
     const node = stack.at(-1)!;
     if (node.odfSpanHidden) return;
+    // WordprocessingML text lives in <w:t>; whitespace between other elements is only indentation.
+    if (extension === ".docx" && node.name !== "t" && /^[\t\n\r ]*$/.test(value)) return;
     node.children.push(value);
     if (value.trim() !== "") node.hasText = true;
   };
@@ -1325,7 +1327,7 @@ async function archive(path: string): Promise<Map<string, string>> {
           reject(new Error("Encrypted archive"));
           return;
         }
-        if (!/\.(xml|rels|xhtml|html|htm|opf|svg)$/i.test(entry.fileName)) {
+        if (!/\.(xml|rels|xhtml|xht|html|htm|opf|svg)$/i.test(entry.fileName)) {
           zip.readEntry();
           return;
         }

@@ -107,9 +107,11 @@ function makeHandle(input: {
   readonly exitCode?: Effect.Effect<ChildProcessSpawner.ExitCode>;
   readonly output?: Stream.Stream<Uint8Array>;
 }) {
+  const exitCode = input.exitCode ?? Effect.never;
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(input.pid),
-    exitCode: input.exitCode ?? Effect.never,
+    exitCode,
+    exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code })),
     isRunning: Effect.sync(() => input.isRunning?.() ?? true),
     kill: () =>
       Effect.sync(() => {
