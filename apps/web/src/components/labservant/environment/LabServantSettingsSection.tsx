@@ -5,13 +5,20 @@ import type {
   LabServantToggleName,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
+import { FlaskConicalIcon, RepeatIcon, Trash2Icon } from "lucide-react";
 import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
 import { RelativeTime } from "../../RelativeTime";
 import { Label } from "../../ui/label";
 import { Switch } from "../../ui/switch";
 import { Textarea } from "../../ui/textarea";
-import { labservantClientName } from "./labservantEnvironment.logic";
+import { LaunchButton } from "../LabServantBrowserActions";
+import type { LabServantDialog } from "./LabServantDialogs";
+import {
+  labservantActionState,
+  labservantClientName,
+  type LabServantMenuContext,
+} from "./labservantEnvironment.logic";
 import { useLabServantRead } from "./useLabServantCommands";
 
 function Row(props: { readonly label: ReactNode; readonly children: ReactNode }) {
@@ -23,12 +30,14 @@ function Row(props: { readonly label: ReactNode; readonly children: ReactNode })
   );
 }
 
-/** The environment's records, pin, notes and debug tools; its Settings tab. */
+/** The environment's records, pin, notes, debug tools and lifecycle actions; its Settings tab. */
 export function LabServantSettingsSection(props: {
   readonly environmentId: EnvironmentId;
   readonly environment: LabServantEnvironment;
+  readonly context: LabServantMenuContext;
   readonly canAct: boolean;
   readonly act: (action: LabServantAction) => Promise<unknown>;
+  readonly openDialog: (dialog: LabServantDialog) => void;
 }) {
   const gt = useGT();
   const env = props.environment;
@@ -63,7 +72,7 @@ export function LabServantSettingsSection(props: {
   };
 
   return (
-    <div className="flex flex-col gap-4 px-2">
+    <div className="flex flex-col gap-4">
       <dl className="flex flex-col">
         <Row label={<T>Checkout</T>}>
           <span className="font-mono">{env.path}</span>
@@ -141,6 +150,45 @@ export function LabServantSettingsSection(props: {
             }
           }}
         />
+      </div>
+      <div className="flex flex-col gap-2.5 rounded-lg border border-destructive/25 bg-destructive/4 p-3">
+        <div className="flex flex-col gap-0.5">
+          <h3 className="text-xs font-medium text-foreground">
+            <T>Environment lifecycle</T>
+          </h3>
+          <p className="text-2xs text-muted-foreground">
+            <T>Replace client data, reset tests or remove this environment and its databases.</T>
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <LaunchButton
+            size="xs"
+            variant="outline"
+            state={labservantActionState("changeClient", props.context)}
+            onClick={() => props.openDialog({ kind: "changeClient" })}
+          >
+            <RepeatIcon />
+            <T>Change client…</T>
+          </LaunchButton>
+          <LaunchButton
+            size="xs"
+            variant="outline"
+            state={labservantActionState("resetTests", props.context)}
+            onClick={() => props.openDialog({ kind: "resetTests" })}
+          >
+            <FlaskConicalIcon />
+            <T>Reset test database…</T>
+          </LaunchButton>
+          <LaunchButton
+            size="xs"
+            variant="destructive-outline"
+            state={labservantActionState("remove", props.context)}
+            onClick={() => props.openDialog({ kind: "remove" })}
+          >
+            <Trash2Icon />
+            <T>Remove environment…</T>
+          </LaunchButton>
+        </div>
       </div>
     </div>
   );

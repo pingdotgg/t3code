@@ -1,6 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  LABSERVANT_SOURCE_TARGET,
+  type EnvironmentId,
+  type ProjectId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import {
@@ -90,10 +95,12 @@ export function useLabServantPaletteItems(input: {
           }
         : null,
   });
-  const environment =
+  const siteUrl =
     threadLive?.enabled === true
-      ? threadLive.environments.find((candidate) => candidate.id === target)
-      : undefined;
+      ? target === LABSERVANT_SOURCE_TARGET
+        ? threadLive.source.siteUrl
+        : (threadLive.environments.find((candidate) => candidate.id === target)?.siteUrl ?? null)
+      : null;
   const openInThread = async (url: string) => {
     if (thread === null || !isPreviewAvailableFor(thread.environmentId)) {
       return openLabServantUrl(url);
@@ -191,7 +198,7 @@ export function useLabServantPaletteItems(input: {
               }),
           },
     "open-site": () =>
-      environment?.siteUrl == null
+      siteUrl === null
         ? null
         : {
             kind: "action",
@@ -199,7 +206,7 @@ export function useLabServantPaletteItems(input: {
             searchTerms: ["labservant", "open site", "browser", "herd", "url"],
             title: gt("Open site"),
             icon: <ExternalLinkIcon className={ITEM_ICON_CLASS} />,
-            run: () => openInThread(environment.siteUrl!),
+            run: () => openInThread(siteUrl),
           },
     "open-site-on-host": () =>
       target === null
@@ -216,7 +223,7 @@ export function useLabServantPaletteItems(input: {
             run: () =>
               runInThread(gt("Could not open the site"), {
                 _tag: "openInBrowser",
-                environmentId: target,
+                target,
                 login: false,
               }),
           },
@@ -232,7 +239,7 @@ export function useLabServantPaletteItems(input: {
             run: async () => {
               const result = await act({
                 environmentId: threadEnvironmentId,
-                input: { _tag: "loginLink", environmentId: target },
+                input: { _tag: "loginLink", target },
               });
               reportLabServantFailure(gt("Could not create a login link"), result);
               if (result._tag === "Success" && result.value._tag === "url") {

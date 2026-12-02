@@ -68,7 +68,7 @@ describe("LabServantSettingsRows", () => {
         clone: "reflink",
       },
       importNeeded: false,
-      source: { path: "", ready: false },
+      source: { path: "", ready: false, siteUrl: null },
       environments: [],
       jobs: [],
       tasks: [],

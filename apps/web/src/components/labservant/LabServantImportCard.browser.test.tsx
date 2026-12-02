@@ -52,7 +52,7 @@ const snapshot: LabServantEnabledSnapshot = {
     clone: "clonefile",
   },
   importNeeded: true,
-  source: { path: "/work/envs/labservant", ready: true },
+  source: { path: "/work/envs/labservant", ready: true, siteUrl: null },
   environments: [],
   jobs: [],
   tasks: [],

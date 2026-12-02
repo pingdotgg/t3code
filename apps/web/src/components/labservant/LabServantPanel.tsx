@@ -14,6 +14,7 @@ import { ArrowLeftIcon, PlusIcon, SlidersHorizontalIcon } from "lucide-react";
 import { cn } from "../../lib/utils";
 import { useServerConfigs } from "../../state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
+import { LabServantLogo } from "../Icons";
 import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -31,6 +32,7 @@ import { LabServantThreadContext } from "./environment/labservantThreadContext";
 import { useLabServantAct } from "./environment/useLabServantCommands";
 import { LabServantBrowserActions } from "./LabServantBrowserActions";
 import {
+  isLabServantJobActive,
   shortLabServantName,
   sortLabServantEnvironments,
   sortLabServantJobs,
@@ -118,7 +120,7 @@ export function LabServantPanel(props: {
 
   return (
     <div className="@container flex h-full min-h-0 min-w-0 flex-col bg-background">
-      <div className="flex h-10 shrink-0 items-center gap-1 border-b ps-3 pe-2">
+      <div className="flex h-10 shrink-0 items-center gap-1.5 border-b ps-3 pe-2">
         {preferences ? (
           <Button
             size="icon-xs"
@@ -129,7 +131,9 @@ export function LabServantPanel(props: {
           >
             <ArrowLeftIcon />
           </Button>
-        ) : null}
+        ) : (
+          <LabServantLogo className="size-4 shrink-0" />
+        )}
         <h2 className="min-w-0 flex-1 truncate text-sm font-medium">
           {preferences ? <T>LabServant preferences</T> : "LabServant"}
         </h2>
@@ -164,7 +168,7 @@ export function LabServantPanel(props: {
             <TooltipTrigger
               render={
                 <Button
-                  size="icon-xs"
+                  size="xs"
                   variant="ghost"
                   aria-label={gt("LabServant preferences")}
                   onClick={() => navigate({ ...env, view: "settings" })}
@@ -172,6 +176,9 @@ export function LabServantPanel(props: {
               }
             >
               <SlidersHorizontalIcon />
+              <span className="hidden @xs:inline">
+                <T context="button, LabServant preferences">Preferences</T>
+              </span>
             </TooltipTrigger>
             <TooltipPopup>
               <T>LabServant preferences</T>
@@ -183,14 +190,17 @@ export function LabServantPanel(props: {
             <TooltipTrigger
               render={
                 <Button
-                  size="icon-xs"
-                  variant="ghost"
+                  size="xs"
+                  variant="outline"
                   aria-label={gt("New environment")}
                   onClick={() => navigate({ ...search, create: true })}
                 />
               }
             >
               <PlusIcon />
+              <span className="hidden @xs:inline">
+                <T context="button, create a new LabServant environment">New env</T>
+              </span>
             </TooltipTrigger>
             <TooltipPopup>
               <T>New environment</T>
@@ -292,6 +302,8 @@ function LabServantBody({
   const jobsList = search.view === "jobs";
   const environments = sortLabServantEnvironments(snapshot.environments);
   const jobs = sortLabServantJobs(snapshot.jobs);
+  const activeJobCount = jobs.filter(isLabServantJobActive).length;
+  const latestJobFailed = activeJobCount === 0 && jobs[0]?.status === "failed";
   const targetName = (target: string) =>
     target === LABSERVANT_SOURCE_TARGET
       ? gt("Source checkout")
@@ -426,6 +438,14 @@ function LabServantBody({
             {LISTS.map(({ value, label }) => (
               <Toggle key={value} value={value}>
                 {resolve(label)}
+                {value === "jobs" && activeJobCount > 0 ? (
+                  <span className="inline-flex items-center gap-1 text-2xs text-info-foreground tabular-nums">
+                    <span aria-hidden="true" className="size-1.5 rounded-full bg-info" />
+                    {activeJobCount}
+                  </span>
+                ) : value === "jobs" && latestJobFailed ? (
+                  <span aria-hidden="true" className="size-1.5 rounded-full bg-destructive" />
+                ) : null}
               </Toggle>
             ))}
           </ToggleGroup>
@@ -452,42 +472,83 @@ function LabServantBody({
               )}
             </nav>
           ) : (
-            <nav aria-label={gt("LabServant environments")} className="p-2 pt-1">
-              <ul className="space-y-0.5">
-                {snapshot.source.path === "" ? null : (
-                  <LabServantSourceListItem
-                    snapshot={snapshot}
-                    current={search.view === "source"}
-                    onSelect={() => select({ ...env, view: "source" })}
-                  />
+            <nav
+              aria-label={gt("LabServant environments")}
+              className="flex flex-col gap-3 p-2 pt-1.5"
+            >
+              {snapshot.source.path === "" ? null : (
+                <div className="flex flex-col gap-1">
+                  <div className="px-2 text-2xs font-medium tracking-wider text-muted-foreground uppercase">
+                    <T context="sidebar section heading for the LabServant source checkout">
+                      Source
+                    </T>
+                  </div>
+                  <ul className="space-y-0.5">
+                    <LabServantSourceListItem
+                      snapshot={snapshot}
+                      current={search.view === "source"}
+                      launchActions={
+                        snapshot.source.siteUrl !== null || snapshot.source.ready ? (
+                          <LabServantBrowserActions
+                            target={LABSERVANT_SOURCE_TARGET}
+                            name={gt("Source checkout")}
+                            siteUrl={snapshot.source.siteUrl}
+                            ready={snapshot.source.ready}
+                            browser={browser}
+                            canAct={canAct}
+                            finderAvailable={snapshot.capabilities.finder}
+                            act={act}
+                            compact
+                          />
+                        ) : null
+                      }
+                      onSelect={() => select({ ...env, view: "source" })}
+                    />
+                  </ul>
+                </div>
+              )}
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center justify-between px-2 text-2xs font-medium tracking-wider text-muted-foreground uppercase">
+                  <span>
+                    <T context="sidebar section heading for LabServant environments">
+                      Environments
+                    </T>
+                  </span>
+                  <span className="tabular-nums">{environments.length}</span>
+                </div>
+                {environments.length === 0 ? (
+                  <p className="px-2 py-4 text-center text-xs text-muted-foreground">
+                    <T>No environments yet.</T>
+                  </p>
+                ) : (
+                  <ul className="space-y-0.5">
+                    {environments.map((environment) => (
+                      <LabServantEnvironmentListItem
+                        key={environment.id}
+                        environment={environment}
+                        job={jobOf(environment.activeJobId)}
+                        current={environment.id === currentEnvironment}
+                        launchActions={
+                          environment.status === "ready" ? (
+                            <LabServantBrowserActions
+                              target={environment.id}
+                              name={environment.name}
+                              siteUrl={environment.siteUrl}
+                              ready
+                              browser={browser}
+                              canAct={canAct}
+                              finderAvailable={snapshot.capabilities.finder}
+                              act={act}
+                              compact
+                            />
+                          ) : null
+                        }
+                        onSelect={(id) => select({ ...env, environment: id })}
+                      />
+                    ))}
+                  </ul>
                 )}
-                {environments.map((environment) => (
-                  <LabServantEnvironmentListItem
-                    key={environment.id}
-                    environment={environment}
-                    job={jobOf(environment.activeJobId)}
-                    current={environment.id === currentEnvironment}
-                    launchActions={
-                      environment.status === "ready" ? (
-                        <LabServantBrowserActions
-                          environment={environment}
-                          browser={browser}
-                          canAct={canAct}
-                          finderAvailable={snapshot.capabilities.finder}
-                          act={act}
-                          compact
-                        />
-                      ) : null
-                    }
-                    onSelect={(id) => select({ ...env, environment: id })}
-                  />
-                ))}
-              </ul>
-              {environments.length === 0 ? (
-                <p className="px-2 py-6 text-center text-xs text-muted-foreground">
-                  <T>No environments yet.</T>
-                </p>
-              ) : null}
+              </div>
             </nav>
           )}
         </ScrollArea>

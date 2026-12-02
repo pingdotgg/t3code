@@ -150,6 +150,7 @@ describe("LabServantRemoveDialog", () => {
           target: ghent.id,
           environment: ghent,
           path: ghent.path,
+          siteUrl: ghent.siteUrl,
           ready: true,
           git: undefined,
           health: undefined,

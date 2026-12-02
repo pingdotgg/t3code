@@ -5,7 +5,7 @@ import {
   DatabaseIcon,
   FileWarningIcon,
   GitBranchIcon,
-  MoreHorizontalIcon,
+  RefreshCwIcon,
   ShieldCheckIcon,
   TriangleAlertIcon,
   ZapIcon,
@@ -17,10 +17,8 @@ import { formatBytes } from "../../../lib/formatBytes";
 import { cn } from "../../../lib/utils";
 import { RelativeTime } from "../../RelativeTime";
 import { Button } from "../../ui/button";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../ui/menu";
-import { SharedTooltipTrigger } from "../../ui/shared-tooltip";
+import { LaunchButton } from "../LabServantBrowserActions";
 import {
-  LABSERVANT_DISABLED_REASONS,
   type LabServantHealthCheck,
   labservantHealthChecks,
   type LabServantHealthFix,
@@ -41,6 +39,7 @@ const FIX_LABELS: Record<LabServantHealthFix, string> = {
   migrate: msg("Run migrations"),
   viewLogs: msg("View logs"),
   startDev: msg("Start dev stack"),
+  stopDev: msg("Stop", { $context: "verb, button, stop the dev stack" }),
   syncEnv: msg("Add missing keys"),
   changeClient: msg("Change client…"),
   refresh: msg("Check again"),
@@ -144,56 +143,7 @@ function checkPresentation(
   }
 }
 
-function HealthFixMenu(props: {
-  readonly title: string;
-  readonly fixes: ReadonlyArray<LabServantHealthFix>;
-  readonly context: LabServantMenuContext;
-  readonly onFix: (fix: LabServantHealthFix) => void;
-}) {
-  const gt = useGT();
-  const resolve = useMessages();
-  return (
-    <Menu>
-      <MenuTrigger
-        render={
-          <Button
-            variant="ghost"
-            size="icon-micro"
-            aria-label={gt("Fixes for {check}", { check: props.title })}
-          >
-            <MoreHorizontalIcon className="size-3.5" />
-          </Button>
-        }
-      />
-      <MenuPopup align="end" side="bottom">
-        {props.fixes.map((fix) => {
-          const state = labservantHealthFixState(fix, props.context);
-          const item = (
-            <MenuItem
-              key={fix}
-              className={state !== null ? "data-disabled:pointer-events-auto" : undefined}
-              disabled={state !== null}
-              onClick={() => props.onFix(fix)}
-            >
-              {resolve(FIX_LABELS[fix])}
-            </MenuItem>
-          );
-          return state === null ? (
-            item
-          ) : (
-            <SharedTooltipTrigger
-              key={fix}
-              render={item}
-              label={resolve(LABSERVANT_DISABLED_REASONS[state])}
-            />
-          );
-        })}
-      </MenuPopup>
-    </Menu>
-  );
-}
-
-/** Health checks with each check's fix in its row menu, then the database sizes. */
+/** Health checks with direct inline fix actions, Herd diagnostics and database sizes. */
 export function LabServantHealthSection(props: {
   readonly environmentId: EnvironmentId;
   readonly context: LabServantMenuContext;
@@ -202,20 +152,21 @@ export function LabServantHealthSection(props: {
   readonly onFix: (fix: LabServantHealthFix) => void;
 }) {
   const gt = useGT();
+  const resolve = useMessages();
   const { view } = props.context;
   const health = view.health;
   const [herdRevision, setHerdRevision] = useState(0);
   if (health === undefined) {
     return (
-      <p className="px-2 py-1.5 text-muted-foreground text-xs">
+      <p className="py-1.5 text-muted-foreground text-xs">
         <T>Checking health…</T>
       </p>
     );
   }
   const checks = labservantHealthChecks(view);
   return (
-    <div className="flex flex-col">
-      <ul className="flex flex-col">
+    <div className="flex flex-col gap-2">
+      <ul className="divide-y divide-border/60 rounded-lg border bg-card/30">
         {checks.map((check) => {
           const fixes = props.canViewLogs
             ? check.fixes
@@ -226,10 +177,7 @@ export function LabServantHealthSection(props: {
             detail,
           } = checkPresentation(check, health, props.devRunning, gt);
           return (
-            <li
-              key={check.id}
-              className="group/health-row flex items-start gap-2 rounded-md px-2 py-1.5 hover:bg-accent/60"
-            >
+            <li key={check.id} className="flex items-start gap-2.5 px-3 py-2">
               <Icon className={cn("mt-0.5 size-3.5 shrink-0", TONE_CLASS[check.tone])} />
               <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                 <span className="text-xs">{title}</span>
@@ -238,27 +186,34 @@ export function LabServantHealthSection(props: {
                 ) : null}
               </div>
               {fixes.length > 0 ? (
-                <HealthFixMenu
-                  title={title}
-                  fixes={fixes}
-                  context={props.context}
-                  onFix={props.onFix}
-                />
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {fixes.map((fix) => (
+                    <LaunchButton
+                      key={fix}
+                      size="xs"
+                      variant="outline"
+                      state={labservantHealthFixState(fix, props.context)}
+                      onClick={() => props.onFix(fix)}
+                    >
+                      {resolve(FIX_LABELS[fix])}
+                    </LaunchButton>
+                  ))}
+                </div>
               ) : null}
             </li>
           );
         })}
-        {view.environment?.status === "ready" ? (
+        {view.ready ? (
           // Check now asks Herd again by mounting a fresh row.
           <LabServantHerdRow
             key={herdRevision}
             environmentId={props.environmentId}
-            target={view.environment.id}
+            target={view.target}
             available={props.context.capabilities.herd}
           />
         ) : null}
         {view.environment !== null ? (
-          <li className="flex items-start gap-2 px-2 py-1.5">
+          <li className="flex items-start gap-2.5 px-3 py-2">
             <DatabaseIcon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
             <span className="text-xs">
               {gt("Application database {app} · tests {tests}", {
@@ -269,7 +224,7 @@ export function LabServantHealthSection(props: {
           </li>
         ) : null}
       </ul>
-      <footer className="flex items-center justify-between px-2 pt-1 text-2xs text-muted-foreground">
+      <footer className="flex items-center justify-between px-1 text-2xs text-muted-foreground">
         <span>
           <T context="followed by a relative time such as 5m ago or just now">
             Checked{" "}
@@ -287,6 +242,7 @@ export function LabServantHealthSection(props: {
             props.onFix("refresh");
           }}
         >
+          <RefreshCwIcon />
           <T context="verb, button">Check now</T>
         </Button>
       </footer>

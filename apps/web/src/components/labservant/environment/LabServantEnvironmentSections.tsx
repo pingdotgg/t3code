@@ -3,37 +3,52 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
+  LABSERVANT_SOURCE_TARGET,
   type EnvironmentId,
   type LabServantAction,
   type LabServantBrowser,
+  type LabServantCapabilities,
   type LabServantDevStatus,
   type LabServantEnabledSnapshot,
   type LabServantEnvironmentStatus,
 } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { SquareCodeIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import {
+  ArrowLeftIcon,
+  CodeIcon,
+  DatabaseIcon,
+  DownloadIcon,
+  FolderOpenIcon,
+  PanelRightOpenIcon,
+  PlayIcon,
+  RotateCwIcon,
+  SquareIcon,
+  TerminalSquareIcon,
+} from "lucide-react";
+import { useState } from "react";
 
 import { openUrlInPreview } from "../../../browser/openFileInPreview";
+import { useOpenInPreferredEditor } from "../../../editorPreferences";
 import { m } from "../../../i18n/messages";
+import { cn } from "../../../lib/utils";
 import { readLocalApi } from "../../../localApi";
-import { previewEnvironment } from "../../../state/preview";
 import { useServerConfigs } from "../../../state/entities";
+import { previewEnvironment } from "../../../state/preview";
 import { serverEnvironment } from "../../../state/server";
 import { useEnvironmentScope } from "../../../state/session";
 import { useAtomCommand } from "../../../state/use-atom-command";
-import { useOpenInPreferredEditor } from "../../../editorPreferences";
 import { RelativeTime } from "../../RelativeTime";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
 import { toastManager } from "../../ui/toast";
 import { LabServantBrowserActions, LaunchButton } from "../LabServantBrowserActions";
+import { labservantPaneTabs } from "../labservantPage.logic";
 import { useLabServantSnapshot } from "../labservantState";
-import { LabServantActionsMenu } from "./LabServantActionsMenu";
 import { type LabServantDialog, LabServantDialogs } from "./LabServantDialogs";
 import {
   labservantActionState,
   labservantClientName,
+  labservantDevRunning,
   type LabServantHealthFix,
   type LabServantMenuContext,
   type LabServantSection,
@@ -48,6 +63,7 @@ import { LabServantLogsSection } from "./LabServantLogsSection";
 import { LabServantMessage } from "./LabServantMessage";
 import { LabServantOutput } from "./LabServantOutput";
 import { LabServantSettingsSection } from "./LabServantSettingsSection";
+import { LabServantTasksSection } from "./LabServantTasksSection";
 import { useLabServantThread } from "./labservantThreadContext";
 import { useLabServantAct } from "./useLabServantCommands";
 
@@ -56,6 +72,8 @@ export interface LabServantEnvironmentSectionsProps {
   /** An environment record id, or `"source"`. */
   readonly target: string;
   readonly tab?: LabServantTab;
+  readonly onTab?: (tab: LabServantTab) => void;
+  readonly onBack?: () => void;
   /** Switches to the Logs tab. */
   readonly onViewLogs?: () => void;
 }
@@ -83,14 +101,23 @@ const STATUS_BADGES = {
   removing: "warning",
 } as const;
 
+const TAB_LABELS: Record<LabServantTab, string> = {
+  health: msg("Health", { $context: "tab: a LabServant environment's health checks" }),
+  git: msg("Git", { $context: "tab" }),
+  tasks: msg("Tasks & tools", { $context: "tab: LabServant routines and project tasks" }),
+  logs: msg("Logs", { $context: "tab: application log files" }),
+  settings: msg("Settings", { $context: "tab: a LabServant environment's own settings" }),
+};
+
 const SECTION_LABELS: Record<Exclude<LabServantSection, "status">, string> = {
   health: msg("Health"),
   git: msg("Git"),
+  tasks: msg("Tasks & tools"),
   logs: msg("Logs"),
   settings: msg("Settings"),
 };
 
-/** Status, Health, Git, Logs and actions for one LabServant target. */
+/** Status header, section tabs, and active content for one LabServant target. */
 export function LabServantEnvironmentSections(props: LabServantEnvironmentSectionsProps) {
   const gt = useGT();
   const settings = useServerConfigs().get(props.environmentId)?.settings.labservant;
@@ -127,6 +154,8 @@ export function LabServantEnvironmentSections(props: LabServantEnvironmentSectio
       view={view}
       browser={settings?.browser ?? "default"}
       tab={props.tab}
+      onTab={props.onTab}
+      onBack={props.onBack}
       onViewLogs={props.onViewLogs}
     />
   );
@@ -138,6 +167,8 @@ function EnvironmentSections(props: {
   readonly view: LabServantTargetView;
   readonly browser: LabServantBrowser;
   readonly tab: LabServantTab | undefined;
+  readonly onTab: ((tab: LabServantTab) => void) | undefined;
+  readonly onBack: (() => void) | undefined;
   readonly onViewLogs: (() => void) | undefined;
 }) {
   const { environmentId, snapshot, view } = props;
@@ -152,6 +183,18 @@ function EnvironmentSections(props: {
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
   const [dialog, setDialog] = useState<LabServantDialog | null>(null);
   const [devOutputOpen, setDevOutputOpen] = useState(false);
+  const [localTab, setLocalTab] = useState<LabServantTab | undefined>(props.tab);
+
+  const tabs = labservantPaneTabs(view.environment);
+  const requestedTab = props.onTab !== undefined ? props.tab : localTab;
+  const activeTab =
+    requestedTab !== undefined && tabs.includes(requestedTab) ? requestedTab : tabs[0];
+  const selectTab = (next: LabServantTab) => {
+    if (props.onTab !== undefined) props.onTab(next);
+    else setLocalTab(next);
+  };
+  const viewLogs =
+    props.onViewLogs ?? (tabs.includes("logs") ? () => selectTab("logs") : undefined);
 
   const context: LabServantMenuContext = {
     view,
@@ -169,30 +212,18 @@ function EnvironmentSections(props: {
     // A browser that failed to open falls back to the system one.
     await readLocalApi()?.shell.openExternal(url);
   };
-  const handlers = {
-    act: fire,
-    openDialog: setDialog,
-    openSite: () => {
-      const url = view.environment?.siteUrl;
-      if (url) void openUrl(url);
-    },
-    openLoginLink: async () => {
-      if (view.environment === null) return;
-      const result = await act({ _tag: "loginLink", environmentId: view.environment.id });
-      if (result?._tag === "url") void openUrl(result.url);
-    },
-    openEditor: async () => {
-      const result = await openInEditor(view.path);
-      if (result._tag === "Success") return;
-      const error = squashAtomCommandFailure(result);
-      toastManager.add({
-        type: "error",
-        title: gt("Couldn't open the editor"),
-        description: thrownErrorMessage(error, m) ?? undefined,
-      });
-    },
-    openTerminal: () => thread?.openTerminal?.(),
-    showDevOutput: () => setDevOutputOpen(true),
+  const openSite = () => {
+    if (view.siteUrl !== null) void openUrl(view.siteUrl);
+  };
+  const openEditor = async () => {
+    const result = await openInEditor(view.path);
+    if (result._tag === "Success") return;
+    const error = squashAtomCommandFailure(result);
+    toastManager.add({
+      type: "error",
+      title: gt("Couldn't open the editor"),
+      description: thrownErrorMessage(error, m) ?? undefined,
+    });
   };
   const onHealthFix = async (fix: LabServantHealthFix) => {
     const environment = view.environment;
@@ -201,12 +232,16 @@ function EnvironmentSections(props: {
         fire({ _tag: "environment.routine", target: view.target, routine: "migrate" });
         return;
       case "viewLogs":
-        props.onViewLogs?.();
+        viewLogs?.();
         return;
       case "startDev":
         if (environment === null) return;
         fire({ _tag: "dev", environmentId: environment.id, op: "start" });
         setDevOutputOpen(true);
+        return;
+      case "stopDev":
+        if (environment === null) return;
+        fire({ _tag: "dev", environmentId: environment.id, op: "stop" });
         return;
       case "syncEnv":
         if ((await act({ _tag: "environment.syncEnv", target: view.target })) !== null) {
@@ -222,7 +257,8 @@ function EnvironmentSections(props: {
     }
   };
 
-  const sections = labservantSections(view, props.tab);
+  const devRunning = view.environment !== null && labservantDevRunning(view.environment);
+  const sections = labservantSections(view, activeTab);
   const renderSection = (section: Exclude<LabServantSection, "status">) => {
     switch (section) {
       case "health":
@@ -230,12 +266,8 @@ function EnvironmentSections(props: {
           <LabServantHealthSection
             environmentId={environmentId}
             context={context}
-            devRunning={
-              view.environment?.dev !== undefined &&
-              view.environment.dev.status !== "stopped" &&
-              view.environment.dev.status !== "failed"
-            }
-            canViewLogs={props.onViewLogs !== undefined}
+            devRunning={devRunning}
+            canViewLogs={viewLogs !== undefined}
             onFix={(fix) => void onHealthFix(fix)}
           />
         );
@@ -245,6 +277,15 @@ function EnvironmentSections(props: {
             environmentId={environmentId}
             view={view}
             canAct={canAct}
+            act={fire}
+            openDialog={setDialog}
+          />
+        );
+      case "tasks":
+        return (
+          <LabServantTasksSection
+            context={context}
+            tasks={snapshot.tasks}
             act={fire}
             openDialog={setDialog}
           />
@@ -262,60 +303,76 @@ function EnvironmentSections(props: {
           <LabServantSettingsSection
             environmentId={environmentId}
             environment={view.environment}
+            context={context}
             canAct={canAct}
             act={act}
+            openDialog={setDialog}
           />
         );
     }
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-y-auto overscroll-contain p-1.5">
-      <StatusSection
+    <div className="mx-auto flex min-h-full w-full max-w-5xl min-w-0 flex-1 flex-col">
+      <TargetHeader
         environmentId={environmentId}
         view={view}
+        context={context}
+        capabilities={snapshot.capabilities}
+        browser={props.browser}
         canAct={canAct}
+        devRunning={devRunning}
+        canOpenTerminal={thread?.openTerminal != null}
+        canOpenPreview={thread !== null}
         act={fire}
+        onBack={props.onBack}
+        onOpenEditor={() => void openEditor()}
+        onOpenTerminal={() => thread?.openTerminal?.()}
+        onOpenPreview={openSite}
         devOutputOpen={devOutputOpen}
         onDevOutputOpenChange={setDevOutputOpen}
-        launchActions={
-          view.environment?.status === "ready" ? (
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              <LabServantBrowserActions
-                environment={view.environment}
-                browser={props.browser}
-                canAct={canAct}
-                finderAvailable={snapshot.capabilities.finder}
-                act={fire}
-              />
-              <LaunchButton
-                size="icon-xs"
-                variant="outline"
-                state={labservantActionState("openEditor", context)}
-                label={gt("Open in editor")}
-                onClick={handlers.openEditor}
-              >
-                <SquareCodeIcon />
-              </LaunchButton>
-            </div>
-          ) : null
-        }
-        menu={
-          <LabServantActionsMenu
-            context={context}
-            canOpenTerminal={thread?.openTerminal != null}
-            tasks={snapshot.tasks}
-            handlers={handlers}
-          />
-        }
       />
-      {sections
-        .filter((section) => section !== "status")
-        .map((section) => (
-          <section key={section} aria-label={resolve(SECTION_LABELS[section])} className="mt-2">
-            {renderSection(section)}
-          </section>
-        ))}
+      <div className="sticky top-0 z-10 flex items-center border-y bg-background px-3 py-1.5">
+        <div
+          role="tablist"
+          aria-label={gt("Environment sections")}
+          className="flex min-w-0 flex-1 gap-1 overflow-x-auto"
+        >
+          {tabs.map((candidate) => (
+            <button
+              key={candidate}
+              type="button"
+              role="tab"
+              aria-selected={candidate === activeTab}
+              className={cn(
+                "inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium",
+                candidate === activeTab
+                  ? "bg-muted text-foreground"
+                  : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
+              )}
+              onClick={() => selectTab(candidate)}
+            >
+              <span>{resolve(TAB_LABELS[candidate])}</span>
+              {candidate === "logs" &&
+              view.health !== undefined &&
+              view.health.errorsLastHour > 0 ? (
+                <Badge size="sm" variant="error">
+                  {view.health.errorsLastHour}
+                </Badge>
+              ) : null}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div role="tabpanel" className="min-w-0 flex-1 px-4 py-3">
+        {sections
+          .filter((section) => section !== "status")
+          .map((section) => (
+            <section key={section} aria-label={resolve(SECTION_LABELS[section])}>
+              {renderSection(section)}
+            </section>
+          ))}
+      </div>
       <LabServantDialogs
         environmentId={environmentId}
         view={view}
@@ -327,19 +384,27 @@ function EnvironmentSections(props: {
   );
 }
 
-function StatusSection(props: {
+function TargetHeader(props: {
   readonly environmentId: EnvironmentId;
   readonly view: LabServantTargetView;
+  readonly context: LabServantMenuContext;
+  readonly capabilities: LabServantCapabilities;
+  readonly browser: LabServantBrowser;
   readonly canAct: boolean;
+  readonly devRunning: boolean;
+  readonly canOpenTerminal: boolean;
+  readonly canOpenPreview: boolean;
   readonly act: (action: LabServantAction) => void;
+  readonly onBack: (() => void) | undefined;
+  readonly onOpenEditor: () => void;
+  readonly onOpenTerminal: () => void;
+  readonly onOpenPreview: () => void;
   readonly devOutputOpen: boolean;
   readonly onDevOutputOpenChange: (open: boolean) => void;
-  readonly menu: ReactNode;
-  readonly launchActions: ReactNode;
 }) {
   const gt = useGT();
   const resolve = useMessages();
-  const { view } = props;
+  const { view, context } = props;
   const env = view.environment;
   const [jobOutputOpen, setJobOutputOpen] = useState(false);
   const job = view.activeJob;
@@ -347,9 +412,20 @@ function StatusSection(props: {
   const failedJob = job === null && view.lastJob?.status === "failed" ? view.lastJob : null;
   const devActive = env?.dev !== undefined && env.dev.status !== "stopped";
   return (
-    <section aria-label={gt("Status")} className="flex flex-col gap-1.5 px-2 pt-1 pb-2">
-      <div className="flex items-center gap-2">
-        <h2 className="min-w-0 truncate text-sm font-medium">
+    <section aria-label={gt("Status")} className="flex flex-col gap-2 px-4 py-3">
+      <div className="flex flex-wrap items-center gap-2">
+        {props.onBack !== undefined ? (
+          <Button
+            size="icon-xs"
+            variant="ghost"
+            className="-ms-1.5 @3xl:hidden"
+            onClick={props.onBack}
+            aria-label={gt("Back to the list of environments")}
+          >
+            <ArrowLeftIcon />
+          </Button>
+        ) : null}
+        <h2 className="min-w-0 truncate text-sm font-semibold">
           {env === null ? gt("Source checkout") : env.name}
         </h2>
         {env !== null ? (
@@ -358,21 +434,153 @@ function StatusSection(props: {
             <Badge variant="outline">{labservantClientName(env)}</Badge>
           </>
         ) : (
-          <Badge variant={view.ready ? "success" : "warning"}>
-            {view.ready ? gt("Ready") : gt("Needs update")}
-          </Badge>
+          <>
+            <Badge variant="outline">
+              <T>Base template</T>
+            </Badge>
+            <Badge variant={view.ready ? "success" : "warning"}>
+              {view.ready ? gt("Ready") : gt("Needs update")}
+            </Badge>
+          </>
         )}
-        <span className="flex-1" />
-        {props.menu}
       </div>
-      <p className="truncate text-2xs text-muted-foreground">
-        {env?.siteUrl ?? view.path}
+      <p className="truncate font-mono text-2xs text-muted-foreground">
+        {view.siteUrl ?? view.path}
         {view.git?.branch ? ` · ${view.git.branch}` : ""}
       </p>
-      {props.launchActions}
+      {env === null ? (
+        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+          <LabServantBrowserActions
+            target={LABSERVANT_SOURCE_TARGET}
+            name={gt("Source checkout")}
+            siteUrl={view.siteUrl}
+            ready={view.ready}
+            browser={props.browser}
+            canAct={props.canAct}
+            finderAvailable={props.capabilities.finder}
+            act={props.act}
+          />
+          <LaunchButton
+            size="xs"
+            variant="success-outline"
+            state={labservantActionState("updateSource", context)}
+            onClick={() => props.act({ _tag: "source.update" })}
+          >
+            <DownloadIcon />
+            <T>Update source</T>
+          </LaunchButton>
+        </div>
+      ) : env.status === "ready" ? (
+        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+          <LabServantBrowserActions
+            target={env.id}
+            name={env.name}
+            siteUrl={view.siteUrl}
+            ready={view.ready}
+            browser={props.browser}
+            canAct={props.canAct}
+            finderAvailable={props.capabilities.finder}
+            act={props.act}
+          />
+          {props.devRunning ? (
+            <>
+              <LaunchButton
+                size="xs"
+                variant="destructive-outline"
+                state={labservantActionState("devStop", context)}
+                onClick={() => props.act({ _tag: "dev", environmentId: env.id, op: "stop" })}
+              >
+                <SquareIcon />
+                <T>Stop dev</T>
+              </LaunchButton>
+              <LaunchButton
+                size="xs"
+                variant="outline"
+                state={labservantActionState("devRestart", context)}
+                onClick={() => {
+                  props.act({ _tag: "dev", environmentId: env.id, op: "restart" });
+                  props.onDevOutputOpenChange(true);
+                }}
+              >
+                <RotateCwIcon />
+                <T context="verb, button, restart dev stack">Restart</T>
+              </LaunchButton>
+            </>
+          ) : (
+            <LaunchButton
+              size="xs"
+              variant="success-outline"
+              state={labservantActionState("devStart", context)}
+              onClick={() => {
+                props.act({ _tag: "dev", environmentId: env.id, op: "start" });
+                props.onDevOutputOpenChange(true);
+              }}
+            >
+              <PlayIcon />
+              <T>Start dev</T>
+            </LaunchButton>
+          )}
+        </div>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-1">
+        <span className="me-0.5 text-2xs text-muted-foreground">
+          <T context="prefix before tool buttons such as Editor, Finder, Terminal">Open in</T>
+        </span>
+        <LaunchButton
+          size="xs"
+          variant="ghost-muted"
+          state={labservantActionState("openEditor", context)}
+          onClick={props.onOpenEditor}
+        >
+          <CodeIcon />
+          <T context="button, open checkout in code editor">Editor</T>
+        </LaunchButton>
+        {env !== null ? (
+          <LaunchButton
+            size="xs"
+            variant="ghost-muted"
+            state={labservantActionState("tablePlus", context)}
+            onClick={() => props.act({ _tag: "openOnHost", target: view.target, app: "tableplus" })}
+          >
+            <DatabaseIcon />
+            TablePlus
+          </LaunchButton>
+        ) : null}
+        <LaunchButton
+          size="xs"
+          variant="ghost-muted"
+          state={labservantActionState("finder", context)}
+          onClick={() => props.act({ _tag: "openOnHost", target: view.target, app: "finder" })}
+        >
+          <FolderOpenIcon />
+          Finder
+        </LaunchButton>
+        {props.canOpenTerminal ? (
+          <LaunchButton
+            size="xs"
+            variant="ghost-muted"
+            state={labservantActionState("openTerminal", context)}
+            onClick={props.onOpenTerminal}
+          >
+            <TerminalSquareIcon />
+            <T context="button, open terminal in checkout">Terminal</T>
+          </LaunchButton>
+        ) : null}
+        {view.siteUrl !== null && props.canOpenPreview ? (
+          <LaunchButton
+            size="xs"
+            variant="ghost-muted"
+            state={labservantActionState("openSite", context)}
+            onClick={props.onOpenPreview}
+          >
+            <PanelRightOpenIcon />
+            <T context="button, open site in built-in browser preview">Preview</T>
+          </LaunchButton>
+        ) : null}
+      </div>
       {env === null && !view.ready ? (
         <p className="text-2xs text-warning-foreground">
-          <T>The source checkout didn't finish updating. Run Update source from the menu.</T>
+          <T>The source checkout didn't finish updating. Run Update source above.</T>
         </p>
       ) : null}
       {env?.status === "failed" ? (
@@ -393,7 +601,7 @@ function StatusSection(props: {
         </div>
       ) : null}
       {job !== null ? (
-        <div className="flex flex-col gap-1 rounded-md bg-muted/40 px-2 py-1.5">
+        <div className="flex flex-col gap-1 rounded-md bg-muted/40 px-2.5 py-2">
           <div className="flex items-center gap-2">
             <span className="min-w-0 flex-1 truncate text-xs font-medium">{job.title}</span>
             {job.cancellable || job.interruptible ? (
@@ -445,7 +653,7 @@ function StatusSection(props: {
         </div>
       ) : null}
       {failedJob !== null ? (
-        <div className="flex flex-col gap-0.5 rounded-md bg-destructive/8 px-2 py-1.5">
+        <div className="flex flex-col gap-0.5 rounded-md bg-destructive/8 px-2.5 py-2">
           <span className="truncate text-xs font-medium">
             {failedJob.title}
             {failedJob.finishedAt !== undefined ? (

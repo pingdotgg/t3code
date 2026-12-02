@@ -116,17 +116,28 @@ export function LabServantJobStateWord({ status }: { readonly status: LabServant
   return <StateWord tone={state.tone} word={resolve(state.word)} />;
 }
 
-const ENVIRONMENT_STATE = {
-  creating: { tone: "working", word: msg("Setting up", { $context: "a LabServant environment" }) },
-  ready: { tone: "quiet", word: msg("Ready", { $context: "a LabServant environment" }) },
-  failed: {
-    tone: "failed",
-    word: msg("Needs attention", { $context: "a LabServant environment" }),
+const STATUS_DOT = {
+  creating: {
+    dot: "bg-info",
+    label: msg("Setting up", { $context: "a LabServant environment" }),
   },
-  removing: { tone: "working", word: msg("Removing", { $context: "a LabServant environment" }) },
-} as const satisfies Record<LabServantEnvironmentStatus, { tone: Tone; word: string }>;
+  ready: {
+    dot: "bg-success",
+    label: msg("Ready", { $context: "a LabServant environment" }),
+  },
+  failed: {
+    dot: "bg-destructive",
+    label: msg("Needs attention", { $context: "a LabServant environment" }),
+  },
+  removing: {
+    dot: "bg-warning",
+    label: msg("Removing", { $context: "a LabServant environment" }),
+  },
+} as const satisfies Record<LabServantEnvironmentStatus, { dot: string; label: string }>;
 
-export function LabServantEnvironmentStateWord({
+const WORKING_LABEL = msg("Working", { $context: "a LabServant environment runs a job" });
+
+export function LabServantStatusDot({
   status,
   busy,
 }: {
@@ -135,14 +146,13 @@ export function LabServantEnvironmentStateWord({
   readonly busy: boolean;
 }) {
   const resolve = useMessages();
-  if (status === "ready" && busy) {
-    return (
-      <StateWord
-        tone="working"
-        word={resolve(msg("Working", { $context: "a LabServant environment runs a job" }))}
-      />
-    );
-  }
-  const state = ENVIRONMENT_STATE[status];
-  return <StateWord tone={state.tone} word={resolve(state.word)} />;
+  const working = status === "ready" && busy;
+  const dot = working ? "bg-info" : STATUS_DOT[status].dot;
+  const label = resolve(working ? WORKING_LABEL : STATUS_DOT[status].label);
+  return (
+    <span className="inline-flex shrink-0 items-center">
+      <span aria-hidden="true" className={cn("size-2 rounded-full", dot)} />
+      <span className="sr-only">{label}</span>
+    </span>
+  );
 }

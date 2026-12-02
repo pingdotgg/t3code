@@ -16,9 +16,7 @@ export function LabServantHerdRow(props: {
   const gt = useGT();
   const { canRead, read } = useLabServantRead(props.environmentId, true);
   const [diagnostics, setDiagnostics] = useState<LabServantHerdDiagnostics | null>(null);
-  const fetchHerd = useEffectEvent((target: string) =>
-    read({ _tag: "herd", environmentId: target }),
-  );
+  const fetchHerd = useEffectEvent((target: string) => read({ _tag: "herd", target }));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks Herd on the server for this site's diagnostics
   useEffect(() => {
@@ -43,16 +41,18 @@ export function LabServantHerdRow(props: {
     return <Row tone="neutral" title={gt("Checking Herd…")} />;
   }
   const { runtime, site } = diagnostics;
+  const node = site?.node.trim();
+  const showNode = node !== undefined && node !== "" && node.toLowerCase() !== "unknown";
   const facts = [
     diagnostics.isolatedPhp === null
       ? null
       : gt("PHP {version}", { version: diagnostics.isolatedPhp }),
-    site === undefined ? null : gt("Node {version}", { version: site.node }),
+    showNode ? gt("Node {version}", { version: node }) : null,
     diagnostics.linked ? (diagnostics.secured ? "HTTPS" : "HTTP") : null,
   ].filter((fact) => fact !== null);
   return (
     <Row
-      tone={diagnostics.problems.length > 0 ? "warning" : "ok"}
+      tone={diagnostics.problems.length > 0 ? "warning" : diagnostics.linked ? "ok" : "neutral"}
       title={
         diagnostics.linked
           ? gt("Herd site {facts}", { facts: facts.join(" · ") })
@@ -86,7 +86,7 @@ function Row(props: {
   readonly children?: ReactNode;
 }) {
   return (
-    <li className="flex items-start gap-2 rounded-md px-2 py-1.5">
+    <li className="flex items-start gap-2.5 px-3 py-2">
       <ServerIcon aria-hidden className={cn("mt-0.5 size-3.5 shrink-0", TONE_CLASS[props.tone])} />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="text-xs">{props.title}</span>

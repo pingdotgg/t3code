@@ -9,11 +9,12 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   filterLabServantLogEntries,
   followLabServantLog,
-  labservantActionIds,
+  type LabServantActionId,
   labservantActionState,
   labservantArtisanIsDestructive,
   labservantGitState,
   labservantHealthChecks,
+  labservantHealthFixState,
   type LabServantMenuContext,
   labservantSections,
   labservantTargetView,
@@ -66,7 +67,7 @@ const snapshot = (
     clone: "reflink",
   },
   importNeeded: false,
-  source: { path: "/src/labservant", ready: true },
+  source: { path: "/src/labservant", ready: true, siteUrl: "https://labservant.test" },
   environments: [env],
   jobs,
   tasks: [],
@@ -94,6 +95,13 @@ describe("labservantSections", () => {
       sections: ["status", "settings"],
     },
     {
+      name: "a ready environment's Tasks tab",
+      env: environment(),
+      target: "env-ghent",
+      tab: "tasks",
+      sections: ["status", "tasks"],
+    },
+    {
       name: "the default tab",
       env: environment(),
       target: "env-ghent",
@@ -101,24 +109,31 @@ describe("labservantSections", () => {
       sections: ["status", "health"],
     },
     {
-      name: "the source's missing Git tab",
+      name: "the source's Tasks tab",
+      env: environment(),
+      target: "source",
+      tab: "tasks",
+      sections: ["status", "tasks"],
+    },
+    {
+      name: "the source's missing Git tab falls back to Health",
       env: environment(),
       target: "source",
       tab: "git",
-      sections: ["status"],
+      sections: ["status", "health"],
     },
     {
-      name: "a failed environment's Health tab",
+      name: "a failed environment's Health tab falls back to Settings",
       env: environment({ status: "failed" }),
       target: "env-ghent",
       tab: "health",
-      sections: ["status"],
+      sections: ["status", "settings"],
     },
     {
-      name: "a failed environment's Settings tab",
+      name: "a failed environment with no tab opens Settings",
       env: environment({ status: "failed" }),
       target: "env-ghent",
-      tab: "settings",
+      tab: undefined,
       sections: ["status", "settings"],
     },
   ] as const)("shows $name", ({ env, target, tab, sections }) => {
@@ -151,10 +166,17 @@ describe("labservant menus", () => {
 
   it("gates every action on the permission but leaves opening things to the client", () => {
     const context = contextFor(snapshot(environment()), "env-ghent", { canAct: false });
-    const states = Object.fromEntries(
-      labservantActionIds(context.view, true).map((id) => [id, labservantActionState(id, context)]),
-    );
-    expect(states).toMatchObject({
+    const ids: ReadonlyArray<LabServantActionId> = [
+      "openSite",
+      "openEditor",
+      "openTerminal",
+      "loginLink",
+      "migrate",
+      "remove",
+      "tablePlus",
+    ];
+    const states = Object.fromEntries(ids.map((id) => [id, labservantActionState(id, context)]));
+    expect(states).toEqual({
       openSite: null,
       openEditor: null,
       openTerminal: null,
@@ -179,11 +201,20 @@ describe("labservant menus", () => {
     expect(labservantGitState("pull", busy.view, true)).toBe("busy");
   });
 
-  it("lists source actions without environment-only items, and Open terminal only in a thread", () => {
-    const source = labservantTargetView(snapshot(environment()), "source")!;
-    expect(labservantActionIds(source, true)).not.toContain("remove");
-    expect(labservantActionIds(source, true)).toContain("updateSource");
-    expect(labservantActionIds(source, false)).not.toContain("openTerminal");
+  it("supports Open site and Login link on the source checkout, and disables Login link when source isn't ready", () => {
+    const readySource = contextFor(snapshot(environment()), "source");
+    expect(readySource.view.siteUrl).toBe("https://labservant.test");
+    expect(labservantActionState("openSite", readySource)).toBeNull();
+    expect(labservantActionState("loginLink", readySource)).toBeNull();
+    expect(labservantActionState("updateSource", readySource)).toBeNull();
+
+    const staleSnapshot: LabServantEnabledSnapshot = {
+      ...snapshot(environment()),
+      source: { path: "/src/labservant", ready: false, siteUrl: null },
+    };
+    const staleSource = contextFor(staleSnapshot, "source");
+    expect(labservantActionState("openSite", staleSource)).toBe("noSite");
+    expect(labservantActionState("loginLink", staleSource)).toBe("sourceNotReady");
   });
 
   it.each([
@@ -260,6 +291,41 @@ describe("labservantHealthChecks", () => {
       ["anonymized", []],
       ["problem:0", ["refresh"]],
     ]);
+  });
+
+  it("offers stopDev when the managed dev stack is running, and omits syncEnv on source", () => {
+    const health = {
+      checkedAt: "2026-11-01T00:00:00.000Z",
+      pendingMigrations: 0,
+      unknownMigrations: 0,
+      unknownNames: [],
+      errorsLastHour: 0,
+      vite: "http://127.0.0.1:5173",
+      envMissing: 2,
+      anonymized: true,
+      telescope: false,
+      debugbar: false,
+      databaseBytes: 1024,
+      testDatabaseBytes: 512,
+      problems: [],
+    };
+    const runningEnv = environment({
+      dev: { status: "running", externalProcesses: 0 },
+      health,
+    });
+    const envCtx = contextFor(snapshot(runningEnv), "env-ghent");
+    const envChecks = labservantHealthChecks(envCtx.view);
+    expect(envChecks.find((check) => check.id === "dev")?.fixes).toEqual(["stopDev"]);
+    expect(labservantHealthFixState("stopDev", envCtx)).toBeNull();
+
+    const sourceData: LabServantEnabledSnapshot = {
+      ...snapshot(environment()),
+      source: { path: "/src/labservant", ready: true, siteUrl: "https://labservant.test", health },
+    };
+    const sourceCtx = contextFor(sourceData, "source");
+    const sourceChecks = labservantHealthChecks(sourceCtx.view);
+    expect(sourceChecks.find((check) => check.id === "env")?.fixes).toEqual([]);
+    expect(labservantHealthFixState("syncEnv", sourceCtx)).toBe("unavailable");
   });
 });
 

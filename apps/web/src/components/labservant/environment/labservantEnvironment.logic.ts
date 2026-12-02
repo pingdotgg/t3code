@@ -11,7 +11,7 @@ import {
 } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
-export type LabServantSection = "status" | "health" | "git" | "logs" | "settings";
+export type LabServantSection = "status" | "health" | "git" | "tasks" | "logs" | "settings";
 export type LabServantTab = Exclude<LabServantSection, "status">;
 
 /** One target as the sections show it: an environment, or the source checkout. */
@@ -19,6 +19,7 @@ export interface LabServantTargetView {
   readonly target: string;
   readonly environment: LabServantEnvironment | null;
   readonly path: string;
+  readonly siteUrl: string | null;
   readonly ready: boolean;
   readonly git: LabServantGitSummary | undefined;
   readonly health: LabServantHealthSummary | undefined;
@@ -41,6 +42,7 @@ export function labservantTargetView(
       target,
       environment: null,
       path: snapshot.source.path,
+      siteUrl: snapshot.source.siteUrl,
       ready: snapshot.source.ready,
       git: snapshot.source.git,
       health: snapshot.source.health,
@@ -54,6 +56,7 @@ export function labservantTargetView(
     target,
     environment,
     path: environment.path,
+    siteUrl: environment.siteUrl,
     ready: environment.status === "ready",
     git: environment.git,
     health: environment.health,
@@ -66,8 +69,8 @@ export function labservantTargetView(
 }
 
 /**
- * Which sections show: the status and the selected tab. The source has no Git actions or settings, and an environment that is not
- * ready only shows its status (with recovery) until setup finishes.
+ * Which sections show: the status and the selected tab. The source has no Git actions or settings,
+ * and a non-ready environment opens on Settings so Remove environment is immediately reachable.
  */
 export function labservantSections(
   view: LabServantTargetView,
@@ -75,12 +78,12 @@ export function labservantSections(
 ): ReadonlyArray<LabServantSection> {
   const available: ReadonlyArray<LabServantTab> =
     view.environment === null
-      ? ["health", "logs"]
+      ? ["health", "tasks", "logs"]
       : view.ready
-        ? ["health", "git", "logs", "settings"]
+        ? ["health", "git", "tasks", "logs", "settings"]
         : ["settings"];
-  const selected = tab ?? (view.ready ? available[0] : undefined);
-  return selected !== undefined && available.includes(selected) ? ["status", selected] : ["status"];
+  const selected = tab !== undefined && available.includes(tab) ? tab : available[0];
+  return selected !== undefined ? ["status", selected] : ["status"];
 }
 
 // ── Menus ────────────────────────────────────────────────────────────────────
@@ -133,51 +136,7 @@ export type LabServantActionId =
   | "remove"
   | "updateSource";
 
-/** Items the menu lists for this target; others are left out, not disabled. */
-export function labservantActionIds(
-  view: LabServantTargetView,
-  canOpenTerminal: boolean,
-): ReadonlyArray<LabServantActionId> {
-  const ids = labservantTargetActionIds(view);
-  return canOpenTerminal ? ids : ids.filter((id) => id !== "openTerminal");
-}
-
-function labservantTargetActionIds(view: LabServantTargetView): ReadonlyArray<LabServantActionId> {
-  if (view.environment === null) {
-    return [
-      "openEditor",
-      "openTerminal",
-      "finder",
-      "tasks",
-      "artisan",
-      "migrate",
-      "clearConfig",
-      "dumpAutoload",
-      "updateSource",
-    ];
-  }
-  return [
-    "openSite",
-    "loginLink",
-    "openEditor",
-    "openTerminal",
-    "tablePlus",
-    "finder",
-    "devStart",
-    "devStop",
-    "devRestart",
-    "tasks",
-    "artisan",
-    "migrate",
-    "clearConfig",
-    "dumpAutoload",
-    "resetTests",
-    "changeClient",
-    "remove",
-  ];
-}
-
-const devRunning = (env: LabServantEnvironment) =>
+export const labservantDevRunning = (env: LabServantEnvironment) =>
   env.dev !== undefined && env.dev.status !== "stopped" && env.dev.status !== "failed";
 
 export function labservantActionState(
@@ -194,7 +153,7 @@ export function labservantActionState(
     case "openTerminal":
       return null;
     case "openSite":
-      return env?.siteUrl ? null : "noSite";
+      return view.siteUrl ? null : "noSite";
     default:
       break;
   }
@@ -205,7 +164,7 @@ export function labservantActionState(
     case "finder":
       return capabilities.finder ? null : "unavailable";
     case "loginLink":
-      return view.ready ? null : "notReady";
+      return view.ready ? null : env === null ? "sourceNotReady" : "notReady";
     case "remove":
       // Removing is also how a failed setup is cleaned up.
       return busy ? "busy" : null;
@@ -219,12 +178,12 @@ export function labservantActionState(
   switch (id) {
     case "devStart":
       if (env === null) return "unavailable";
-      if (devRunning(env)) return "devRunning";
+      if (labservantDevRunning(env)) return "devRunning";
       return busy ? "busy" : null;
     case "devStop":
     case "devRestart":
       if (env === null) return "unavailable";
-      return devRunning(env) ? null : "devStopped";
+      return labservantDevRunning(env) ? null : "devStopped";
     default:
       return busy ? "busy" : null;
   }
@@ -270,6 +229,7 @@ export type LabServantHealthFix =
   | "migrate"
   | "viewLogs"
   | "startDev"
+  | "stopDev"
   | "syncEnv"
   | "changeClient"
   | "refresh";
@@ -282,7 +242,7 @@ export interface LabServantHealthCheck {
   readonly fixes: ReadonlyArray<LabServantHealthFix>;
 }
 
-/** The checks Health lists, in LS Manager's order, with the fixes each one's menu offers. */
+/** The checks Health lists, in LS Manager's order, with the inline fixes each row offers. */
 export function labservantHealthChecks(
   view: LabServantTargetView,
 ): ReadonlyArray<LabServantHealthCheck> {
@@ -309,14 +269,17 @@ export function labservantHealthChecks(
     fixes: health.errorsLastHour > 0 ? ["viewLogs"] : [],
   });
   if (env !== null) {
-    const running = devRunning(env) || health.vite !== null;
+    const managedDev = labservantDevRunning(env);
+    const running = managedDev || health.vite !== null;
     checks.push({
       id: "dev",
       tone: running ? "ok" : "neutral",
-      fixes: running ? [] : ["startDev"],
+      fixes: managedDev ? ["stopDev"] : running ? [] : ["startDev"],
     });
   }
-  if (health.envMissing > 0) checks.push({ id: "env", tone: "warning", fixes: ["syncEnv"] });
+  if (health.envMissing > 0) {
+    checks.push({ id: "env", tone: "warning", fixes: env === null ? [] : ["syncEnv"] });
+  }
   checks.push({
     id: "anonymized",
     tone: health.anonymized === false ? "error" : health.anonymized === true ? "ok" : "neutral",
@@ -342,9 +305,12 @@ export function labservantHealthFixState(
       return labservantActionState("migrate", context);
     case "startDev":
       return labservantActionState("devStart", context);
+    case "stopDev":
+      return labservantActionState("devStop", context);
     case "changeClient":
       return labservantActionState("changeClient", context);
     case "syncEnv":
+      if (context.view.environment === null) return "unavailable";
       if (!context.canAct) return "permission";
       return context.view.activeJob === null ? null : "busy";
   }

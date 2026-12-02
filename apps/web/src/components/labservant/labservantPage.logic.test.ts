@@ -62,7 +62,7 @@ const snapshot = (
     clone: "reflink",
   },
   importNeeded: false,
-  source: { path: "/work/labservant", ready: true },
+  source: { path: "/work/labservant", ready: true, siteUrl: "https://labservant.test" },
   environments: [environment()],
   jobs: [],
   tasks: [],
@@ -98,7 +98,7 @@ describe("create dialog validation", () => {
     expect(
       labservantCreateProblem({
         ...input,
-        snapshot: snapshot({ source: { path: "/work/labservant", ready: false } }),
+        snapshot: snapshot({ source: { path: "/work/labservant", ready: false, siteUrl: null } }),
       }),
     ).toBe("source-not-ready");
     expect(labservantCreateProblem({ ...input, database: client({ available: false }) })).toBe(
@@ -131,10 +131,17 @@ describe("create dialog validation", () => {
 });
 
 describe("labservantPaneTabs", () => {
-  it("offers every tab for a ready environment, settings alone while it isn't, and no Git for the source", () => {
-    expect(labservantPaneTabs(environment())).toEqual(["health", "git", "logs", "settings"]);
+  it("offers every tab for a ready environment, settings alone while it isn't, and health/tasks/logs for the source", () => {
+    expect(labservantPaneTabs(environment())).toEqual([
+      "health",
+      "git",
+      "tasks",
+      "logs",
+      "settings",
+    ]);
     expect(labservantPaneTabs(environment({ status: "creating" }))).toEqual(["settings"]);
-    expect(labservantPaneTabs(null)).toEqual(["health", "logs"]);
+    expect(labservantPaneTabs(environment({ status: "failed" }))).toEqual(["settings"]);
+    expect(labservantPaneTabs(null)).toEqual(["health", "tasks", "logs"]);
   });
 });
 
@@ -192,7 +199,7 @@ describe("labservantPaletteActions", () => {
       labservantPaletteActions({
         ...base,
         snapshot: snapshot({
-          source: { path: "/work/labservant", ready: false },
+          source: { path: "/work/labservant", ready: false, siteUrl: null },
           jobs: [job({ target: "source", status: "running" })],
         }),
       }),
@@ -264,8 +271,40 @@ describe("labservantPaletteActions", () => {
     ]);
   });
 
-  it("offers the source checkout's thread nothing of its own", () => {
-    const thread = { target: "source", snapshot: snapshot(), canAct: true };
-    expect(labservantPaletteActions({ ...base, thread })).toEqual(["open", "new", "update-source"]);
+  it("offers the source checkout's thread migrate, open site and login link gated on readiness, siteUrl, idle and finder", () => {
+    const mac = snapshot();
+    const readyMac = {
+      ...mac,
+      capabilities: { ...mac.capabilities, platform: "darwin", finder: true },
+    };
+    const thread = { target: "source", snapshot: readyMac, canAct: true };
+    expect(labservantPaletteActions({ ...base, thread })).toEqual([
+      "open",
+      "new",
+      "update-source",
+      "migrate",
+      "open-site",
+      "open-site-on-host",
+      "login-link",
+    ]);
+
+    const readOnly = labservantPaletteActions({ ...base, thread: { ...thread, canAct: false } });
+    expect(readOnly).toEqual(["open", "new", "update-source", "open-site"]);
+
+    const busySource = {
+      ...readyMac,
+      jobs: [job({ target: "source", status: "running" })],
+    };
+    expect(
+      labservantPaletteActions({ ...base, thread: { ...thread, snapshot: busySource } }),
+    ).toEqual(["open", "new", "update-source", "open-site", "open-site-on-host", "login-link"]);
+
+    const notReadySource = {
+      ...readyMac,
+      source: { path: "/work/labservant", ready: false, siteUrl: null },
+    };
+    expect(
+      labservantPaletteActions({ ...base, thread: { ...thread, snapshot: notReadySource } }),
+    ).toEqual(["open", "new", "update-source"]);
   });
 });

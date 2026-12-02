@@ -57,7 +57,7 @@ const snapshot: LabServantEnabledSnapshot = {
     clone: "reflink",
   },
   importNeeded: false,
-  source: { path: "/code/labservant", ready: true },
+  source: { path: "/code/labservant", ready: true, siteUrl: null },
   environments: [
     environment("ghent", "/code/labservant.ghent"),
     environment("oslo", "/code/labservant.oslo"),

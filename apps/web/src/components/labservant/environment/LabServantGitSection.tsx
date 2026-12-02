@@ -9,21 +9,17 @@ import {
   DownloadIcon,
   GitBranchIcon,
   GitCommitHorizontalIcon,
-  MoreHorizontalIcon,
   RefreshCwIcon,
   Undo2Icon,
 } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { type ComponentType, Fragment, useEffect, useEffectEvent, useState } from "react";
+import { type ComponentType, useEffect, useEffectEvent, useState } from "react";
 
 import { cn } from "../../../lib/utils";
 import { PullRequestGlyph } from "../../pullRequest/pullRequestIcons";
 import { RelativeTime } from "../../RelativeTime";
-import { Button } from "../../ui/button";
-import { Menu, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../../ui/menu";
-import { SharedTooltipTrigger } from "../../ui/shared-tooltip";
+import { LaunchButton } from "../LabServantBrowserActions";
 import {
-  LABSERVANT_DISABLED_REASONS,
   type LabServantGitMenuId,
   labservantGitState,
   type LabServantTargetView,
@@ -39,7 +35,7 @@ const GIT_ITEMS: ReadonlyArray<{
   { id: "fetch", label: msg("Fetch"), icon: RefreshCwIcon },
   { id: "pull", label: msg("Pull"), icon: DownloadIcon },
   { id: "merge-master", label: msg("Merge master"), icon: PullRequestGlyph.merged },
-  { id: "switch", label: msg("Switch…"), icon: ArrowRightLeftIcon },
+  { id: "switch", label: msg("Switch branch…"), icon: ArrowRightLeftIcon },
   { id: "checkout", label: msg("Check out…"), icon: GitCommitHorizontalIcon },
   { id: "master", label: msg("Back to master"), icon: Undo2Icon },
 ];
@@ -52,62 +48,7 @@ const STATUS_CLASS: Record<string, string> = {
   U: "text-destructive-foreground",
 };
 
-function GitMenu(props: {
-  readonly view: LabServantTargetView;
-  readonly canAct: boolean;
-  readonly act: (action: LabServantAction) => void;
-  readonly openDialog: (dialog: LabServantDialog) => void;
-}) {
-  const gt = useGT();
-  const resolve = useMessages();
-  const environmentId = props.view.environment?.id;
-  if (environmentId === undefined) return null;
-  const run = (id: LabServantGitMenuId) => {
-    if (id === "switch" || id === "checkout") props.openDialog({ kind: "git", op: id });
-    else props.act({ _tag: "git", environmentId, op: id });
-  };
-  return (
-    <Menu>
-      <MenuTrigger
-        render={
-          <Button variant="ghost" size="icon-micro" aria-label={gt("Git actions")}>
-            <MoreHorizontalIcon className="size-3.5" />
-          </Button>
-        }
-      />
-      <MenuPopup align="end" side="bottom">
-        {GIT_ITEMS.map(({ id, label, icon: Icon }) => {
-          const state = labservantGitState(id, props.view, props.canAct);
-          const item = (
-            <MenuItem
-              className={state !== null ? "data-disabled:pointer-events-auto" : undefined}
-              disabled={state !== null}
-              onClick={() => run(id)}
-            >
-              <Icon className="size-3.5" />
-              {resolve(label)}
-            </MenuItem>
-          );
-          return (
-            <Fragment key={id}>
-              {id === "switch" || id === "master" ? <MenuSeparator /> : null}
-              {state === null ? (
-                item
-              ) : (
-                <SharedTooltipTrigger
-                  render={item}
-                  label={resolve(LABSERVANT_DISABLED_REASONS[state])}
-                />
-              )}
-            </Fragment>
-          );
-        })}
-      </MenuPopup>
-    </Menu>
-  );
-}
-
-/** The checkout's branch, comparison with master, uncommitted changes and recent commits. */
+/** The checkout's branch, comparison with master, inline Git actions, uncommitted changes and recent commits. */
 export function LabServantGitSection(props: {
   readonly environmentId: EnvironmentId;
   readonly view: LabServantTargetView;
@@ -116,8 +57,10 @@ export function LabServantGitSection(props: {
   readonly openDialog: (dialog: LabServantDialog) => void;
 }) {
   const gt = useGT();
+  const resolve = useMessages();
   const { view } = props;
   const git = view.git;
+  const environmentId = view.environment?.id;
   const { canRead, read } = useLabServantRead(props.environmentId, true);
   const [details, setDetails] = useState<{
     readonly revision: string;
@@ -156,76 +99,112 @@ export function LabServantGitSection(props: {
           behind: git.upstream.behind,
         });
 
+  const offMaster = git !== undefined && git.branch !== "master";
+  const visibleActions = GIT_ITEMS.filter(({ id }) => {
+    if (id === "merge-master") return offMaster;
+    if (id === "master") return offMaster || view.environment?.pendingReturn !== undefined;
+    return true;
+  });
+  const runGitAction = (id: LabServantGitMenuId) => {
+    if (environmentId === undefined) return;
+    if (id === "switch" || id === "checkout") props.openDialog({ kind: "git", op: id });
+    else props.act({ _tag: "git", environmentId, op: id });
+  };
+
   return (
-    <div className="flex flex-col gap-1">
-      <div className="flex items-start gap-2 px-2 py-1">
-        <GitBranchIcon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className="truncate font-mono text-xs">
-            {git?.branch ?? (git ? gt("Detached at {head}", { head: git.head.slice(0, 8) }) : "")}
-          </span>
-          <span
-            className={cn(
-              "text-2xs",
-              git?.error !== undefined ? "text-destructive-foreground" : "text-muted-foreground",
-            )}
-          >
-            {upstream === null ? comparison : `${comparison} · ${upstream}`}
-          </span>
-          {view.environment?.pendingReturn !== undefined ? (
-            <span className="text-2xs text-warning-foreground">
-              <T>A return to master didn't finish. Run Back to master to finish it.</T>
+    <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-2.5 rounded-lg border bg-card/30 p-3">
+        <div className="flex items-start gap-2">
+          <GitBranchIcon className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="truncate font-mono text-xs font-medium">
+              {git?.branch ?? (git ? gt("Detached at {head}", { head: git.head.slice(0, 8) }) : "")}
             </span>
-          ) : null}
+            <span
+              className={cn(
+                "text-2xs",
+                git?.error !== undefined ? "text-destructive-foreground" : "text-muted-foreground",
+              )}
+            >
+              {upstream === null ? comparison : `${comparison} · ${upstream}`}
+            </span>
+            {view.environment?.pendingReturn !== undefined ? (
+              <span className="text-2xs text-warning-foreground">
+                <T>A return to master didn't finish. Run Back to master to finish it.</T>
+              </span>
+            ) : null}
+          </div>
         </div>
-        <GitMenu view={view} canAct={props.canAct} act={props.act} openDialog={props.openDialog} />
-      </div>
-      <h3 className="px-2 pt-1 text-2xs font-medium text-muted-foreground">
-        {details !== null && details.changes.length > 0
-          ? gt("Uncommitted changes · {count}", { count: details.changes.length })
-          : gt("Uncommitted changes")}
-      </h3>
-      {details === null ? (
-        <p className="px-2 text-2xs text-muted-foreground">
-          {canRead ? gt("Loading…") : gt("This connection can't read the checkout.")}
-        </p>
-      ) : details.changes.length === 0 ? (
-        <p className="px-2 text-2xs text-muted-foreground">
-          <T>Working tree is clean</T>
-        </p>
-      ) : (
-        <ul className="max-h-48 overflow-y-auto px-2 font-mono text-2xs">
-          {details.changes.map((change) => (
-            <li key={change.path} className="flex items-center gap-2 py-0.5">
-              <span
-                className={cn(
-                  "w-4 shrink-0 font-semibold",
-                  STATUS_CLASS[change.status.charAt(0)] ?? "text-muted-foreground",
-                )}
+        {environmentId !== undefined ? (
+          <div className="flex flex-wrap gap-1.5">
+            {visibleActions.map(({ id, label, icon: Icon }) => (
+              <LaunchButton
+                key={id}
+                size="xs"
+                variant="outline"
+                state={labservantGitState(id, view, props.canAct)}
+                onClick={() => runGitAction(id)}
               >
-                {change.status}
-              </span>
-              <span className="min-w-0 truncate">{change.path}</span>
-            </li>
-          ))}
-        </ul>
-      )}
-      <h3 className="px-2 pt-2 text-2xs font-medium text-muted-foreground">
-        <T>Recent commits</T>
-      </h3>
-      {details !== null && details.commits.length > 0 ? (
-        <ul className="flex flex-col">
-          {details.commits.map((commit) => (
-            <li key={commit.hash} className="flex flex-col rounded-md px-2 py-1 hover:bg-accent/60">
-              <span className="truncate text-xs">{commit.subject}</span>
-              <span className="truncate text-2xs text-muted-foreground">
-                <span className="font-mono">{commit.hash.slice(0, 8)}</span> · {commit.author} ·{" "}
-                <RelativeTime timestamp={commit.date} />
-              </span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
+                <Icon />
+                {resolve(label)}
+              </LaunchButton>
+            ))}
+          </div>
+        ) : null}
+      </div>
+      <div className="flex flex-col gap-1">
+        <h3 className="text-2xs font-medium tracking-wider text-muted-foreground uppercase">
+          {details !== null && details.changes.length > 0
+            ? gt("Uncommitted changes · {count}", { count: details.changes.length })
+            : gt("Uncommitted changes")}
+        </h3>
+        {details === null ? (
+          <p className="text-2xs text-muted-foreground">
+            {canRead ? gt("Loading…") : gt("This connection can't read the checkout.")}
+          </p>
+        ) : details.changes.length === 0 ? (
+          <p className="text-2xs text-muted-foreground">
+            <T>Working tree is clean</T>
+          </p>
+        ) : (
+          <ul className="max-h-48 overflow-y-auto rounded-lg border bg-card/30 px-2.5 py-1.5 font-mono text-2xs">
+            {details.changes.map((change) => (
+              <li key={change.path} className="flex items-center gap-2 py-0.5">
+                <span
+                  className={cn(
+                    "w-4 shrink-0 font-semibold",
+                    STATUS_CLASS[change.status.charAt(0)] ?? "text-muted-foreground",
+                  )}
+                >
+                  {change.status}
+                </span>
+                <span className="min-w-0 truncate">{change.path}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div className="flex flex-col gap-1">
+        <h3 className="text-2xs font-medium tracking-wider text-muted-foreground uppercase">
+          <T>Recent commits</T>
+        </h3>
+        {details !== null && details.commits.length > 0 ? (
+          <ul className="flex flex-col">
+            {details.commits.map((commit) => (
+              <li
+                key={commit.hash}
+                className="flex flex-col rounded-md px-2 py-1 hover:bg-accent/60"
+              >
+                <span className="truncate text-xs">{commit.subject}</span>
+                <span className="truncate text-2xs text-muted-foreground">
+                  <span className="font-mono">{commit.hash.slice(0, 8)}</span> · {commit.author} ·{" "}
+                  <RelativeTime timestamp={commit.date} />
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+      </div>
     </div>
   );
 }

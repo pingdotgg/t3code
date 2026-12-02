@@ -1,15 +1,16 @@
-import type {
-  ProjectId,
-  LabServantClient,
-  LabServantCloneProfile,
-  LabServantEnabledSnapshot,
-  LabServantEnvironment,
-  LabServantJobSummary,
+import {
+  LABSERVANT_SOURCE_TARGET,
+  type ProjectId,
+  type LabServantClient,
+  type LabServantCloneProfile,
+  type LabServantEnabledSnapshot,
+  type LabServantEnvironment,
+  type LabServantJobSummary,
 } from "@t3tools/contracts";
 
 export const LABSERVANT_PREFIX = "labservant.";
 
-const LABSERVANT_TABS = ["health", "git", "logs", "settings"] as const;
+const LABSERVANT_TABS = ["health", "git", "tasks", "logs", "settings"] as const;
 export type LabServantTab = (typeof LABSERVANT_TABS)[number];
 
 export type LabServantView = "jobs" | "source" | "settings";
@@ -34,7 +35,7 @@ export interface LabServantSearch {
 export function labservantPaneTabs(
   environment: Pick<LabServantEnvironment, "status"> | null,
 ): ReadonlyArray<LabServantTab> {
-  if (environment === null) return ["health", "logs"];
+  if (environment === null) return ["health", "tasks", "logs"];
   return environment.status === "ready" ? LABSERVANT_TABS : ["settings"];
 }
 
@@ -170,6 +171,20 @@ export function labservantPaletteActions(input: {
     actions.push("update-source");
   const thread = input.thread;
   if (thread === null) return actions;
+  if (thread.target === LABSERVANT_SOURCE_TARGET) {
+    const source = thread.snapshot.source;
+    const usable = source.ready && thread.canAct;
+    const idle = !thread.snapshot.jobs.some(
+      (job) => job.target === LABSERVANT_SOURCE_TARGET && isLabServantJobActive(job),
+    );
+    if (usable && idle) actions.push("migrate");
+    if (source.siteUrl !== null) {
+      actions.push("open-site");
+      if (usable && thread.snapshot.capabilities.finder) actions.push("open-site-on-host");
+    }
+    if (usable) actions.push("login-link");
+    return actions;
+  }
   const environment = thread.snapshot.environments.find(
     (candidate) => candidate.id === thread.target,
   );
