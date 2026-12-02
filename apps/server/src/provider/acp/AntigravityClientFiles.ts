@@ -269,7 +269,10 @@ const resolveClientFilePath = Effect.fn("AntigravityClientFiles.resolveClientFil
         verifiedRoot = root;
       }
     }
-    if (verifiedRoot === undefined) return yield* outside;
+    verifiedRoot ??= yield* resolveGitWorktreeDirectory({ fileSystem, path, cwd: input.cwd });
+    if (verifiedRoot === undefined || !isInsideRoot(path, verifiedRoot.path, real)) {
+      return yield* outside;
+    }
     return { filePath: real, verifiedRoot };
   },
 );
