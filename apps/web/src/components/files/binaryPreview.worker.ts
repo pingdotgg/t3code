@@ -92,21 +92,23 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>, latin1 = false): ArchiveEntr
   const utf8 = new TextDecoder("utf-8", { ignoreBOM: true, fatal: true });
   // Older tars store names in a local 8-bit set (usually Latin-1). Falling back per name would
   // let a Latin-1 and a UTF-8 name decode to one path, so one such name rereads every name,
-  // PAX paths included: distinct bytes then always stay distinct paths.
+  // PAX paths included: distinct bytes then always stay distinct paths. Only names that become a
+  // member's path count: placeholders a long name replaces may be cut mid-character.
   let notUtf8 = false;
-  const decode = (raw: Uint8Array) => {
+  const decode = (raw: Uint8Array, name = true) => {
     const end = raw.indexOf(0);
     const field = end < 0 ? raw : raw.subarray(0, end);
     if (!latin1) {
       try {
         return utf8.decode(field);
       } catch {
-        notUtf8 = true;
+        notUtf8 ||= name;
       }
     }
     return Array.from(field, (byte) => String.fromCharCode(byte)).join("");
   };
-  const text = (offset: number, length: number) => decode(bytes.subarray(offset, offset + length));
+  const text = (offset: number, length: number, name = false) =>
+    decode(bytes.subarray(offset, offset + length), name);
   const number = (offset: number, length: number) => {
     const value = text(offset, length).trim();
     if (!/^[0-7]*$/.test(value)) throw new PreviewError({ code: "tar-numeric-format" });
@@ -147,20 +149,22 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>, latin1 = false): ArchiveEntr
     const size = attributes.size ? Number(attributes.size) : gnuNumber(offset + 124, 12);
     if (attributes.size && !/^\d+$/.test(attributes.size))
       throw new PreviewError({ code: "archive-entry-damaged" });
-    const prefix =
-      text(offset + 257, 6) === "ustar" && text(offset + 263, 2) === "00"
-        ? text(offset + 345, 155)
-        : "";
+    const ustar = text(offset + 257, 6) === "ustar" && text(offset + 263, 2) === "00";
     const path =
-      attributes.path || longPath || [prefix, text(offset, 100)].filter(Boolean).join("/");
-    const linkpath = attributes.linkpath ?? longLink ?? text(offset + 157, 100);
+      attributes.path ||
+      longPath ||
+      [ustar ? text(offset + 345, 155, !metadata) : "", text(offset, 100, !metadata)]
+        .filter(Boolean)
+        .join("/");
+    const linkpath = attributes.linkpath ?? longLink ?? text(offset + 157, 100, type === "1");
     if (!metadata) {
       longLink = null;
       longPath = null;
       localPax = {};
     }
     if (
-      path.length > 1024 ||
+      // The reread spells UTF-8 names longer, and the first pass checked these same bytes.
+      (!latin1 && path.length > 1024) ||
       !Number.isSafeInteger(size) ||
       size < 0 ||
       size > BINARY_PREVIEW_MAX_BYTES ||

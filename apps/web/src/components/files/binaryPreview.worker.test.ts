@@ -555,27 +555,65 @@ it("reads a legacy Latin-1 TAR's names as Latin-1 without merging members", asyn
     blocks.reduce((offset, block) => (bytes.set(block, offset), offset + block.length), 0);
     return bytes;
   };
-  const headers = tar([
-    { name: latin1("café.txt"), contents: encode("ONE") },
-    { name: latin1("cafÃ©.txt"), contents: encode("TWO") },
-  ]);
-  const pax = tar([
-    { name: latin1("café.txt"), contents: encode("ONE") },
-    { name: encode("pax"), type: "x", contents: encode("18 path=café.txt\n") },
-    { name: encode("placeholder"), contents: encode("TWO") },
-  ]);
+  const pax = (path: string) => {
+    const record = ` path=${path}\n`;
+    const length = encode(record).length;
+    const digits = String(length + String(length).length).length;
+    return encode(`${length + digits}${record}`);
+  };
+  const cut = (value: string) => encode(value).subarray(0, 100);
+  const accents = "é".repeat(60);
+  const cases = [
+    {
+      members: [
+        { name: latin1("café.txt"), contents: encode("ONE") },
+        { name: latin1("cafÃ©.txt"), contents: encode("TWO") },
+      ],
+      paths: ["café.txt", "cafÃ©.txt"],
+    },
+    {
+      members: [
+        { name: latin1("café.txt"), contents: encode("ONE") },
+        { name: encode("pax"), type: "x", contents: pax("café.txt") },
+        { name: encode("placeholder"), contents: encode("TWO") },
+      ],
+      paths: ["café.txt", "cafÃ©.txt"],
+    },
+    // Read as Latin-1, this UTF-8 long name is 1,208 characters: over the limit, but only once
+    // respelled.
+    {
+      members: [
+        { name: latin1("café.txt"), contents: encode("ONE") },
+        {
+          name: encode("././@LongLink"),
+          type: "L",
+          contents: encode(`${"é/".repeat(400)}file.txt\0`),
+        },
+        { name: encode("placeholder"), contents: encode("TWO") },
+      ],
+      paths: ["café.txt", `${"Ã©/".repeat(400)}file.txt`],
+    },
+    // A modern UTF-8 archive: tar cuts the placeholder names at byte 100, mid-character.
+    {
+      members: [
+        { name: cut(`./PaxHeaders/${accents}.txt`), type: "x", contents: pax(`./${accents}.txt`) },
+        { name: cut(`./${accents}.txt`), contents: encode("ONE") },
+      ],
+      paths: [`./${accents}.txt`],
+    },
+  ];
 
   try {
     const request = await startWorker();
-    for (const bytes of [headers, pax]) {
+    for (const { members, paths } of cases) {
       const result = await request({
         type: "open",
         kind: "archive",
         name: "old.tar",
-        bytes: bytes.buffer,
+        bytes: tar(members).buffer,
       });
       if (result.type !== "archive") throw new Error(`Expected archive, got ${result.type}`);
-      expect(result.entries.map(({ path }) => path)).toEqual(["café.txt", "cafÃ©.txt"]);
+      expect(result.entries.map(({ path }) => path)).toEqual(paths);
       const contents = await Promise.all(
         result.entries.map(async ({ path }) => {
           const entry = await request({ type: "entry", path });
@@ -583,7 +621,7 @@ it("reads a legacy Latin-1 TAR's names as Latin-1 without merging members", asyn
           return new TextDecoder().decode(entry.bytes);
         }),
       );
-      expect(contents).toEqual(["ONE", "TWO"]);
+      expect(contents).toEqual(["ONE", "TWO"].slice(0, paths.length));
     }
   } finally {
     vi.unstubAllGlobals();
