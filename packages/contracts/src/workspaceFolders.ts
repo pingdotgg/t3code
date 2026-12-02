@@ -8,7 +8,7 @@ export type WorkspaceFolderState = typeof WorkspaceFolderState.Type;
 
 export const WorkspaceFolder = Schema.Struct({
   name: TrimmedNonEmptyString,
-  path: TrimmedNonEmptyString,
+  path: Schema.NonEmptyString,
   state: WorkspaceFolderState,
   /** Found inside the project folder by the server, not added by someone. */
   discovered: Schema.optional(Schema.Boolean),

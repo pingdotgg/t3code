@@ -11,8 +11,10 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   EventId,
+  ProjectMutation,
   ProviderInstanceId,
   ThreadId,
+  WorkspaceListFoldersResult,
   type OrchestrationV2AppThread,
   type ProjectId,
 } from "@t3tools/contracts";
@@ -24,6 +26,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as References from "effect/References";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Command } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
@@ -54,6 +57,10 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 const layerCliRuntime = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer);
 const runCli = (args: ReadonlyArray<string>) =>
   Command.runWith(cli, { version: "0.0.0" })(args).pipe(Effect.provide(layerCliRuntime));
+const encodeWorkspaceList = Schema.encodeSync(WorkspaceListFoldersResult);
+const decodeWorkspaceList = Schema.decodeUnknownSync(WorkspaceListFoldersResult);
+const encodeProjectMutation = Schema.encodeSync(ProjectMutation);
+const decodeProjectMutation = Schema.decodeUnknownSync(ProjectMutation);
 
 const makeConfig = (baseDir: string) =>
   Effect.gen(function* () {
@@ -157,6 +164,40 @@ it.live("uses the literal folder when a relative project path starts with a spac
         },
       ],
     );
+  }).pipe(Effect.provide(layerCliRuntime)),
+);
+
+it.effect.each([
+  { basename: "deps ", name: "deps" },
+  { basename: "   ", name: "folder" },
+])("tracks the exact absolute folder with basename $basename", ({ basename, name }) =>
+  Effect.gen(function* () {
+    if ((yield* HostProcess.Platform) === "win32") return;
+    const fs = yield* FileSystem.FileSystem;
+    const cwd = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+    const baseDir = NodePath.join(cwd, "state");
+    const workspaceRoot = NodePath.join(cwd, "proj");
+    const trackedPath = NodePath.join(cwd, basename);
+    yield* fs.makeDirectory(workspaceRoot);
+    yield* fs.makeDirectory(NodePath.join(cwd, "deps"));
+    yield* fs.makeDirectory(trackedPath);
+
+    yield* runCli(["project", "add", "--base-dir", baseDir, "--track", trackedPath, workspaceRoot]);
+
+    const project = (yield* readProjects(baseDir)).projects[0];
+    if (!project) return assert.fail("Expected the project to be stored.");
+    assert.deepEqual(project.trackedFolders, [{ path: trackedPath, name }]);
+
+    const listing = { folders: [{ state: "plain" as const, path: trackedPath, name }] };
+    assert.deepEqual(decodeWorkspaceList(encodeWorkspaceList(listing)), listing);
+
+    const untrack = {
+      type: "project.update" as const,
+      commandId: CommandId.make("untrack-folder"),
+      projectId: project.id,
+      untrackFolders: [trackedPath],
+    };
+    assert.deepEqual(decodeProjectMutation(encodeProjectMutation(untrack)), untrack);
   }).pipe(Effect.provide(layerCliRuntime)),
 );
 
