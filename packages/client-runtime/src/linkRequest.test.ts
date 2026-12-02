@@ -446,7 +446,7 @@ describe("linkRequestTarget", () => {
       kind: "machine",
       environmentId: box.environmentId,
       label: "Box",
-      urls: box.urls,
+      urls: ["https://box.t3connect.example/", "http://10.0.0.2:3773"],
       linked: false,
     });
     expect(linkRequestTarget({ url: "http://box.t3connect.example" }, [box], null)).toEqual({
