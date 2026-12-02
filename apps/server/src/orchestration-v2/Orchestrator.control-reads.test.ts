@@ -728,11 +728,13 @@ it.effect(
       (message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json)
       VALUES ('obsolete', ${threadId}, NULL, NULL, 'assistant', 0, ${DateTime.formatIso(now)}, ${DateTime.formatIso(now)}, '{"obsolete":true}')`;
       assert.equal((yield* Effect.exit(projections.getThreadProjection(threadId)))._tag, "Failure");
+      yield* sql`UPDATE orchestration_v2_projection_messages SET role = 'user' WHERE message_id = 'obsolete'`;
       yield* orchestrator.dispatch({
         type: "queue.resume",
         commandId: CommandId.make("resume-empty-queue"),
         threadId,
       });
+      yield* sql`UPDATE orchestration_v2_projection_messages SET role = 'assistant' WHERE message_id = 'obsolete'`;
       yield* orchestrator.dispatch({
         type: "thread.metadata.update",
         commandId: CommandId.make("rename-control"),
@@ -1025,9 +1027,9 @@ it.effect("keeps the store's read failure as the cause when a command projection
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const sql = yield* SqlClient.SqlClient;
     const now = DateTime.formatIso(yield* DateTime.now);
-    const unreadableMessage = ThreadId.make("thread:control-unreadable-message");
+    const unreadableQueue = ThreadId.make("thread:control-unreadable-queue");
     const unreadableRequest = ThreadId.make("thread:control-unreadable-request");
-    for (const threadId of [unreadableMessage, unreadableRequest]) {
+    for (const threadId of [unreadableQueue, unreadableRequest]) {
       yield* orchestrator.dispatch({
         type: "thread.create",
         commandId: CommandId.make(`create:${threadId}`),
@@ -1043,18 +1045,17 @@ it.effect("keeps the store's read failure as the cause when a command projection
         creationSource: "web",
       });
     }
-    yield* sql`INSERT INTO orchestration_v2_projection_messages
-      (message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json)
-      VALUES ('obsolete-user', ${unreadableMessage}, 'run:unreadable', NULL, 'user', 0, ${now}, ${now}, '{"obsolete":true}')`;
+    yield* sql`INSERT INTO orchestration_v2_projection_runs
+      (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+      VALUES ('unreadable-run', ${unreadableQueue}, 1, 'codex', 'queued', ${now}, '{}')`;
     yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests
       (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
       VALUES ('request:unreadable', ${unreadableRequest}, 'node:unreadable', 'user-input', 'pending', ${now}, '{}')`;
     for (const command of [
       {
-        type: "queued-run.start",
+        type: "queue.resume",
         commandId: CommandId.make("resume-unreadable"),
-        threadId: unreadableMessage,
-        runId: RunId.make("run:unreadable"),
+        threadId: unreadableQueue,
       },
       {
         type: "thread.user-input.dismiss",
