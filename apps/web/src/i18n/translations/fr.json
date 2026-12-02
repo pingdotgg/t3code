@@ -12350,6 +12350,7 @@
   "c721b2d1d3a71b6e": "Les aperçus de bases de données sont limités à 100 tables.",
   "1dee3d6aebe912dd": "Les aperçus de texte prennent en charge les fichiers jusqu’à 256 Mo.",
   "b32ba29fde7513d2": "Ce fichier contient des données binaires.",
+  "1739c231b22644c5": "Ce fichier n’est pas du texte UTF-8. Ouvrez-le dans une autre application pour afficher son contenu.",
   "6899ece6b5c96d88": "Une ligne ou un enregistrement dépasse la limite d’aperçu de 1 Mo.",
   "01747e7d54d77bcd": "Les aperçus de texte prennent en charge jusqu’à 5 millions de lignes.",
   "ff20cd8ef9ef937b": "Le téléchargement du fichier est incomplet. Fermez-le et réessayez.",
@@ -15198,7 +15199,16 @@
   "739c6af9b23c2762": "Impossible de désactiver la fusion automatique",
   "4567f447ab644255": "L’hôte a refusé. Vérifiez que vous avez l’accès en écriture et que la branche de base n’a pas divergé d’une manière que l’hôte ne peut pas fusionner.",
   "5aeab156de5a401f": "L’hôte a refusé. Vérifiez que la fusion automatique est activée pour ce dépôt et que vous avez l’accès en écriture.",
-  "359ab84295216d99": [["closed"], " pull requests fermées sur ", ["total"]],
+  "7d63b633f9abbc41": [
+    [
+      "total",
+      "plural",
+      {
+        "one": [["closed"], " pull request fermée sur ", ["total"]],
+        "other": [["closed"], " pull requests fermées sur ", ["total"]]
+      }
+    ]
+  ],
   "57ea90f3b2eb4784": [
     [
       "closed",

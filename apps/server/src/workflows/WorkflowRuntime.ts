@@ -109,6 +109,29 @@ const evaluating = new NodeAsyncHooks.AsyncLocalStorage<Evaluation>();
 let loads = 0;
 const required = NodeModule.createRequire(import.meta.url);
 
+// A load's `?n` reaches only the file itself, so a file it imports would keep its first version.
+// Packages keep theirs: they do not change while the server runs.
+let reloadingImports: NodeModule.ModuleHooks | undefined;
+const reloadImports = () => {
+  reloadingImports ??= NodeModule.registerHooks({
+    resolve(specifier, context, next) {
+      const resolved = next(specifier, context);
+      const load = context.parentURL?.startsWith("file:")
+        ? /\?\d+$/.exec(context.parentURL)?.[0]
+        : undefined;
+      if (
+        load === undefined ||
+        !resolved.url.startsWith("file:") ||
+        resolved.url.includes("?") ||
+        resolved.url.includes("/node_modules/")
+      ) {
+        return resolved;
+      }
+      return { ...resolved, url: resolved.url + load };
+    },
+  });
+};
+
 /** A file with no `import` or `export` loads as CommonJS, which Node keeps by path, not address. */
 const forget = (file: string) => {
   delete required.cache[file];
@@ -199,6 +222,7 @@ export const loadDefinitions = Effect.fn("WorkflowRuntime.loadDefinitions")(func
     try: () => {
       const evaluation: Evaluation = { registered: [], open: true };
       forget(file);
+      reloadImports();
       return within(evaluate(url, evaluation), deadlineMs).finally(() => {
         evaluation.open = false;
         forget(file);

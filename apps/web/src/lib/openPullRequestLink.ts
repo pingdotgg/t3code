@@ -219,7 +219,7 @@ export function useOpenChangeRequestLink(
               (source) => source.kind === "commit" && source.headRef === commit.sha,
             )
           ) {
-            useDiffPanelStore.getState().selectCommit(resolvedThreadRef, commit.sha);
+            useDiffPanelStore.getState().selectCommit(resolvedThreadRef, commit.sha, null);
             useRightPanelStore.getState().open(resolvedThreadRef, "diff");
             return;
           }

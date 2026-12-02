@@ -222,18 +222,35 @@ describe("IssueDetailPanel", () => {
         <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />
       </RightPanelSheet>,
     );
-    await act(() =>
-      (page.getByRole("button", { name: "Edit title" }).element() as HTMLElement).click(),
-    );
+    const editTitleButton = page.getByRole("button", { name: "Edit title" });
+    await act(() => (editTitleButton.element() as HTMLElement).click());
     const input = page.getByRole("textbox", { name: "Issue title" });
     await expect.element(input).toHaveFocus();
 
     await userEvent.keyboard("{Escape}");
     await expect.element(input).not.toBeInTheDocument();
+    await expect.element(editTitleButton).toHaveFocus();
     expect(onCloseSheet).not.toHaveBeenCalled();
 
     await userEvent.keyboard("{Escape}");
-    expect(onCloseSheet).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(onCloseSheet).toHaveBeenCalledTimes(1));
+  });
+
+  it("returns focus to Edit description when cancelling the description edit", async () => {
+    setComments([]);
+    await using screen = await render(
+      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+    );
+    const editDescriptionButton = screen.getByRole("button", { name: "Edit description" });
+    await editDescriptionButton.click();
+    const editor = screen.getByRole("textbox", { name: "Description" });
+    await expect.element(editor).toHaveFocus();
+
+    await userEvent.keyboard("{Tab}");
+    await expect.element(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(editor).not.toBeInTheDocument();
+    await expect.element(editDescriptionButton).toHaveFocus();
   });
 
   it("finds a label when the search has surrounding spaces", async () => {

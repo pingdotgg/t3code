@@ -56,7 +56,7 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
 }) {
   const baseBranch = useWorktreeBaseBranch(props.project);
   const composerFloatingLayerProps = useComposerMenuProps();
-  const { choices } = useWorktreeRepositoryChoices(props.project);
+  const { choices, refresh } = useWorktreeRepositoryChoices(props.project);
   const drafted = useComposerDraftStore(
     (store) => store.getDraftThread(props.draftTarget)?.worktreeRepositories,
   );
@@ -86,7 +86,7 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
   const Items = filterable ? MenuPrimitive.List : Fragment;
 
   const menu = (
-    <Menu onOpenChange={(open) => (open ? undefined : setFilter(""))}>
+    <Menu onOpenChange={(open) => (open ? refresh() : setFilter(""))}>
       <MenuTrigger
         render={<ComposerControl size="xs" />}
         className={cn(
