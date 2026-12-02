@@ -305,9 +305,16 @@ const make = Effect.gen(function* () {
     });
     const path = `${directory}/checkout`;
     // Registered before the add: git can register the worktree before an interrupt reaches it.
+    // A killed add leaves its "initializing" lock, which only a second --force overrides. When
+    // the add never registered this path, git exits non-zero and nothing else is touched.
     yield* Effect.addFinalizer(() =>
       git
-        .removeWorktree({ cwd: workspaceRoot, path, force: true })
+        .execute({
+          operation: "PullRequestReviewGuideService.removeWorktree",
+          cwd: workspaceRoot,
+          args: ["worktree", "remove", "--force", "--force", "--", path],
+          allowNonZeroExit: true,
+        })
         .pipe(Effect.ignore({ log: true })),
     );
     yield* git.execute({
