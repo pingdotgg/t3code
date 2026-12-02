@@ -1953,6 +1953,7 @@ const ThreadViewBase = Html.component({
                         modelSelectionOptions: detail?.modelOptions ?? [],
                         sendsDirectly: true,
                         promptHistory: derived.promptHistory,
+                        promptHistoryEarlier: derived.earlierPrompts,
                         insertRequest: model.composerInsert,
                         ...(meta?.parentLink === "sideChat"
                           ? {
@@ -1997,6 +1998,13 @@ const ThreadViewBase = Html.component({
                             });
                           case "RequestedStop":
                             return ThreadViewMessage.RequestedStopComposer();
+                          case "RequestedEarlierPrompts": {
+                            // apps/web: recall fills the newest gap before paging further back.
+                            const gap = meta?.historyGaps.at(-1);
+                            return gap === undefined
+                              ? ThreadViewMessage.PressedLoadEarlier()
+                              : ThreadViewMessage.PressedLoadGap({ seamItemId: gap.seamItemId });
+                          }
                           case "SelectedModel":
                             return ThreadViewMessage.SelectedComposerModel({
                               provider: event.provider,
@@ -2054,7 +2062,7 @@ const ThreadViewBase = Html.component({
               openSurfaceRequest: h.props.openSurfaceRequest ?? null,
               previewToggleRequest: h.props.previewToggleRequest ?? null,
               ...(meta?.startsSideChats === true
-                ? { sideChats: { hasMessages: derived.promptHistory.length > 0 } }
+                ? { sideChats: { hasMessages: derived.hasPrompts } }
                 : {}),
               ...(h.props.panelReopenRequest === true ? { reopenClosedRequest: true } : {}),
             },
@@ -2130,7 +2138,11 @@ type H = Html.H<ThreadViewMessage>;
 
 interface SnapshotDerived {
   readonly diffFiles: ReadonlyArray<DiffFileEntry>;
+  /** Prompts ArrowUp recalls: those after the newest gap, which recall loads before going past. */
   readonly promptHistory: ReadonlyArray<string>;
+  /** Names the older page recall loads next, so the composer sees when it arrives. */
+  readonly earlierPrompts: string | null;
+  readonly hasPrompts: boolean;
   readonly turnCount: number;
   readonly hasPendingApproval: boolean;
   /** A queued run alone does not block history edits; only one doing work does. */
@@ -2182,6 +2194,8 @@ function withParentLink(
 const EMPTY_DERIVED: SnapshotDerived = {
   diffFiles: [],
   promptHistory: [],
+  earlierPrompts: null,
+  hasPrompts: false,
   turnCount: 0,
   hasPendingApproval: false,
   isWorking: false,
@@ -2195,10 +2209,22 @@ function derivedOf(snapshot: ThreadSnapshot): SnapshotDerived {
   if (cached) return cached;
   const diffFiles: Array<DiffFileEntry> = [];
   const promptHistory: Array<string> = [];
+  let hasPrompts = false;
   let turnCount = 0;
+  const gap = snapshot.meta.historyGaps.at(-1);
+  const gapIndex =
+    gap === undefined
+      ? -1
+      : gap.rowId === null
+        ? snapshot.rows.length
+        : snapshot.rows.findIndex((row) => row.id === gap.rowId);
+  const recallable =
+    gap === undefined ? null : new Set(snapshot.rows.slice(gapIndex).map((row) => row.id));
   for (const item of snapshot.detail.items) {
-    if (item._tag === "UserMessage") promptHistory.push(item.text);
-    else if (item._tag === "Checkpoint") turnCount += 1;
+    if (item._tag === "UserMessage") {
+      hasPrompts = true;
+      if (recallable === null || recallable.has(item.id)) promptHistory.push(item.text);
+    } else if (item._tag === "Checkpoint") turnCount += 1;
     else if (item._tag === "FileChange")
       diffFiles.push({
         id: item.id,
@@ -2214,6 +2240,16 @@ function derivedOf(snapshot: ThreadSnapshot): SnapshotDerived {
   const derived = {
     diffFiles,
     promptHistory,
+    // A failed load stops recall there; the timeline offers its retry.
+    earlierPrompts:
+      snapshot.meta.earlierError !== null
+        ? null
+        : gap !== undefined
+          ? `gap:${gap.seamItemId}`
+          : snapshot.meta.hasEarlier
+            ? `page:${snapshot.detail.items[0]?.id ?? ""}`
+            : null,
+    hasPrompts,
     turnCount,
     hasPendingApproval: snapshot.rows.some(
       (row) => row._tag === "ApprovalRequest" && row.status === "pending",

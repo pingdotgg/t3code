@@ -1628,6 +1628,21 @@ type DraftCommand =
   | ReturnType<typeof RevokePreview.make>
   | ReturnType<typeof SaveStash.make>;
 
+const recallPrompt = ($: ComposerStep, index: number) => {
+  const text = $.props.promptHistory?.[index] ?? "";
+  return writeDraft($, text, text.length, { placeCaret: true }).evolve({ historyIndex: index });
+};
+
+/** apps/web: recall past the loaded prompts asks the thread for older ones, then continues. */
+const loadEarlierPrompts = ($: ComposerStep, recalled: number) => {
+  const page = $.props.promptHistoryEarlier;
+  return page == null
+    ? $.evolve({ historyLoading: null })
+    : $.evolve({ historyLoading: { page, recalled } }).emit(
+        ComposerEvents.RequestedEarlierPrompts(),
+      );
+};
+
 /** Rewrites the prompt, as a picked mention or a key's edit does, with the caret after it. */
 const editPrompt = ($: ComposerStep, text: string, cursor: number) =>
   writeDraft($, text, cursor, { placeCaret: true }).evolve({
@@ -1702,6 +1717,7 @@ const writeDraft = (
     dismissedTrigger: null,
     caretClosedTrigger: null,
     historyIndex: null,
+    historyLoading: null,
     ...fields,
   }).run(...commands);
 };
@@ -2246,6 +2262,7 @@ export const ComposerNoDeps = ComposerDef.make({
       stash: [],
       dragActive: false,
       historyIndex: null,
+      historyLoading: null,
       notices: { connection: null, serverUpdate: null },
       reconnectGraceFor: null,
       dismissedServerUpdate: null,
@@ -2483,19 +2500,24 @@ export const ComposerNoDeps = ComposerDef.make({
     PressedHistoryKey: ($, { direction }) => {
       const history = $.props.promptHistory ?? [];
       const index = $.model.historyIndex;
-      const next =
-        direction === "back"
-          ? index === null
-            ? history.length - 1
-            : index - 1
-          : index === null
-            ? null
-            : index + 1;
-      if (next === null || next < 0) return $.model;
-      if (next >= history.length) return writeDraft($, "", 0).evolve({ historyIndex: null });
-      const text = history[next] ?? "";
-      return writeDraft($, text, text.length, { placeCaret: true }).evolve({ historyIndex: next });
+      if (direction === "forward") {
+        if (index === null) return $.evolve({ historyLoading: null });
+        if (index + 1 >= history.length) return writeDraft($, "", 0);
+        return recallPrompt($, index + 1);
+      }
+      if ($.model.historyLoading !== null) return $.model;
+      const next = index === null ? history.length - 1 : index - 1;
+      return next >= 0 ? recallPrompt($, next) : loadEarlierPrompts($, history.length);
     },
+    ReceivedEarlierPrompts: ($) => {
+      const pending = $.model.historyLoading;
+      if (pending === null) return $.model;
+      // Older prompts arrive before the ones already recalled past.
+      const next = ($.props.promptHistory ?? []).length - pending.recalled - 1;
+      return next >= 0 ? recallPrompt($, next) : loadEarlierPrompts($, pending.recalled);
+    },
+    LeftPrompt: ($) =>
+      $.model.historyLoading === null ? $.model : $.evolve({ historyLoading: null }),
     ToggledRuntimeMenu: ($) =>
       $.props.runtimeMode === undefined
         ? $.model
@@ -2968,6 +2990,11 @@ export const ComposerNoDeps = ComposerDef.make({
               ),
             ),
       ),
+    model.historyLoading !== null &&
+      model.historyLoading.page !== props.promptHistoryEarlier &&
+      Subscription.make("earlier-prompts", model.historyLoading.page, () =>
+        Stream.succeed(ComposerMessage.ReceivedEarlierPrompts()),
+      ),
     props.insertRequest !== undefined &&
       props.insertRequest.nonce > 0 &&
       Subscription.make("insert-request", props.insertRequest.nonce, () =>
@@ -3263,7 +3290,7 @@ export const ComposerNoDeps = ComposerDef.make({
         !p.shift &&
         !modKey &&
         !p.alt &&
-        history.length > 0 &&
+        (history.length > 0 || props.promptHistoryEarlier != null) &&
         (browsing || (p.key === "ArrowUp" && model.draft.length === 0))
       ) {
         return ComposerMessage.PressedHistoryKey({
@@ -3421,7 +3448,8 @@ export const ComposerNoDeps = ComposerDef.make({
                         }),
                       ),
                     )
-                    .on("keydown", keydown, { preventDefault: true }),
+                    .on("keydown", keydown, { preventDefault: true })
+                    .on("focusout", ComposerMessage.LeftPrompt()),
                   model.draft.length === 0 &&
                     h.div
                       .key("placeholder")

@@ -17,18 +17,25 @@ import {
   type AssistantCitation,
 } from "@t3tools/contracts";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Option from "effect/Option";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 
 import type { SendPromptInput } from "./components/composer/composerSchemas.ts";
 import { CiteSelection } from "./components/thread/mounts.ts";
 import { findInRows, findMatchAt } from "./components/thread/threadFind.ts";
-import { projectThreadSnapshot, ThreadRow } from "./components/thread/timeline.ts";
+import {
+  projectThreadSnapshot,
+  ThreadRow,
+  type ThreadSnapshot,
+} from "./components/thread/timeline.ts";
 import { AppRoute } from "./routes.ts";
 import { GuestView } from "./components/auth/GuestView.ts";
 import { ThreadView, ThreadViewProps } from "./components/ThreadView.ts";
@@ -840,4 +847,144 @@ it.effect(
       );
     }).pipe(Effect.provide(testLayer));
   },
+);
+
+const promptItem = (ordinal: number, id: string, text: string) =>
+  item(ordinal, {
+    id,
+    type: "user_message",
+    messageId: `msg-${id}`,
+    inputIntent: "turn_start",
+    text,
+    attachments: [],
+    createdBy: "user",
+    creationSource: "web",
+  });
+
+const historyPage = (
+  visibleTurnItems: ReadonlyArray<ReturnType<typeof item>>,
+  hasEarlier: boolean,
+) =>
+  projectThreadSnapshot(
+    {
+      ...projection,
+      runs: [projection.runs[0]!],
+      visibleTurnItems,
+    } as unknown as OrchestrationV2ThreadProjection,
+    { hasEarlier, loadingEarlier: false, earlierError: null },
+  );
+
+/** The memory ThreadApi, where each `loadEarlier` reveals the next of `pages`. */
+const pagedThreadApi = (
+  calls: Ref.Ref<ReadonlyArray<ThreadApi.ThreadApiCall>>,
+  [first, ...earlier]: readonly [ThreadSnapshot, ...ReadonlyArray<ThreadSnapshot>],
+) =>
+  Layer.effect(
+    ThreadApi.ThreadApi,
+    Effect.gen(function* () {
+      const memory = yield* ThreadApi.ThreadApi;
+      const current = yield* SubscriptionRef.make(first);
+      const remaining = [...earlier];
+      return {
+        ...memory,
+        snapshots: () => SubscriptionRef.changes(current),
+        loadEarlier: (id, range) =>
+          memory.loadEarlier(id, range).pipe(
+            Effect.andThen(() => {
+              const next = remaining.shift();
+              return next === undefined ? Effect.void : SubscriptionRef.set(current, next);
+            }),
+          ),
+      } satisfies ThreadApi.ThreadApi["Service"];
+    }),
+  ).pipe(Layer.provide(ThreadApi.makeMemory({ calls })));
+
+const recallDraft = <E>(
+  play: {
+    readonly expect: (locator: Locator.Locator) => {
+      readonly toExist: () => Effect.Effect<void, E>;
+    };
+  },
+  text: string,
+) =>
+  Effect.gen(function* () {
+    yield* play.expect(HtmlLocator.label("Prompt")).toExist();
+    const api = yield* ComposerApi.ComposerApi;
+    const draft = yield* api.loadDraft(threadKey({ environmentId: memoryEnvironmentId, threadId }));
+    assert.strictEqual(Option.match(draft, { onNone: () => "", onSome: (d) => d.text }), text);
+  });
+
+const recallProps = {
+  threadId,
+  environmentId: memoryEnvironmentId,
+  projectTitle: "codething-mvp",
+  cwd: "",
+  modelOptions: [],
+  diffPanelOpen: false,
+  terminalOpen: false,
+  theme: "dark",
+} as const;
+
+it.effect("ArrowUp past the loaded page loads older history and recalls its prompt (#47465)", () =>
+  Effect.gen(function* () {
+    const calls = yield* Ref.make<ReadonlyArray<ThreadApi.ThreadApiCall>>([]);
+    const newest = promptItem(5, "user-ship", "Ship it");
+    const play = yield* HtmlPlay.make(HostedThreadView, recallProps).pipe(
+      Effect.provide(
+        pagedThreadApi(calls, [
+          historyPage([newest], true),
+          historyPage([promptItem(0, "user-1", "Add a clamp helper"), newest], false),
+        ]),
+      ),
+    );
+    const prompt = HtmlLocator.label("Prompt");
+
+    yield* play.keydown(prompt, "ArrowUp");
+    yield* recallDraft(play, "Ship it");
+    yield* play.keydown(prompt, "ArrowUp");
+    yield* recallDraft(play, "Add a clamp helper");
+    yield* play.keydown(prompt, "ArrowDown");
+    yield* recallDraft(play, "Ship it");
+
+    assert.deepStrictEqual(yield* Ref.get(calls), [{ _tag: "loadEarlier", threadId }]);
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("prompt recall stops at the start of the thread once no older history remains", () =>
+  Effect.gen(function* () {
+    const calls = yield* Ref.make<ReadonlyArray<ThreadApi.ThreadApiCall>>([]);
+    const newest = promptItem(5, "user-ship", "Ship it");
+    const play = yield* HtmlPlay.make(HostedThreadView, recallProps).pipe(
+      Effect.provide(
+        pagedThreadApi(calls, [
+          historyPage([newest], true),
+          historyPage(
+            [
+              item(3, {
+                id: "answer-1",
+                type: "assistant_message",
+                messageId: "msg-answer",
+                text: "Added clamp to src/math.ts.",
+                streaming: false,
+              }),
+              newest,
+            ],
+            false,
+          ),
+        ]),
+      ),
+    );
+    const prompt = HtmlLocator.label("Prompt");
+
+    yield* play.keydown(prompt, "ArrowUp");
+    yield* play.keydown(prompt, "ArrowUp");
+    yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+    yield* recallDraft(play, "Ship it");
+    yield* play.keydown(prompt, "ArrowUp");
+    yield* recallDraft(play, "Ship it");
+    yield* play.keydown(prompt, "ArrowDown");
+    yield* recallDraft(play, "");
+
+    assert.deepStrictEqual(yield* Ref.get(calls), [{ _tag: "loadEarlier", threadId }]);
+  }).pipe(Effect.provide(testLayer)),
 );

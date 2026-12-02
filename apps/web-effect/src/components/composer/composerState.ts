@@ -63,6 +63,11 @@ export const ComposerProps = Schema.Struct({
   /** Earlier user prompts in this thread, oldest first, recalled with ArrowUp in an empty prompt. */
   promptHistory: Schema.optional(Schema.Array(Schema.String)),
   /**
+   * Names the older page holding earlier prompts while one remains. ArrowUp past the oldest prompt
+   * emits `RequestedEarlierPrompts`, and recall continues once this changes.
+   */
+  promptHistoryEarlier: Schema.optional(Schema.NullOr(Schema.String)),
+  /**
    * Appends `text` to the draft each time `nonce` changes (rewind, diff review comments). With
    * `thread`, it links that thread as a picked `@` mention does, so its context record is sent.
    */
@@ -221,6 +226,8 @@ export const ComposerModel = Schema.Struct({
   stash: Schema.Array(StashEntry),
   dragActive: Schema.Boolean,
   historyIndex: Schema.NullOr(Schema.Number),
+  /** The older page recall asked for, and how many prompts it had already gone back past. */
+  historyLoading: Schema.NullOr(Schema.Struct({ page: Schema.String, recalled: Schema.Number })),
   notices: ComposerEnvironmentNotices,
   /** The environment whose reconnect outlasted apps/web's 2 s grace, so its banner shows. */
   reconnectGraceFor: Schema.NullOr(EnvironmentId),
@@ -338,6 +345,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   ToggledLegacyModels: { provider: ProviderInstanceId },
   SelectedModelOption: { id: Schema.String, value: Schema.Union([Schema.String, Schema.Boolean]) },
   PressedHistoryKey: { direction: Schema.Literals(["back", "forward"]) },
+  ReceivedEarlierPrompts: {},
+  LeftPrompt: {},
   ToggledRuntimeMenu: {},
   PickedRuntimeMode: { runtimeMode: RuntimeModeValue },
   FailedSetThreadRuntimeMode: { message: Schema.String },
@@ -464,6 +473,8 @@ export const ComposerEvents = UiSchema.TaggedEnum({
   SubmittedReplacement: { id: Schema.String, text: Schema.String },
   CancelledReplacement: { id: Schema.String },
   RequestedStop: {},
+  /** ArrowUp went past the oldest loaded prompt; load `promptHistoryEarlier`. */
+  RequestedEarlierPrompts: {},
   SelectedModel: { provider: ProviderInstanceId, model: Schema.String },
   /** Shift-picked models to also start the prompt on, each in its own thread. */
   ToggledModelSelection: { provider: ProviderInstanceId, model: Schema.String },
