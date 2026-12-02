@@ -1,7 +1,8 @@
 import * as Cause from "effect/Cause";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, type ResolvedKeybindingsConfig } from "@t3tools/contracts";
+import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -40,6 +41,7 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
 
 import { render } from "../../../test/render";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { useChatShortcuts } from "./useChatShortcuts";
 import { useThreadLifecycle } from "./useThreadLifecycle";
 
 const environmentId = EnvironmentId.make("environment:test");
@@ -102,6 +104,33 @@ it.each([
   );
 });
 
+function LifecycleShortcutListener(props: {
+  commands: Shortcuts;
+  keybindings: ResolvedKeybindingsConfig;
+}) {
+  useChatShortcuts({
+    enabled: true,
+    keybindings: props.keybindings,
+    scriptKeybindings: [],
+    getShortcutContext: () => ({
+      terminalFocus: false,
+      terminalOpen: false,
+      previewFocus: false,
+      previewOpen: false,
+      isWeb: true,
+      isDesktop: false,
+      modelPickerOpen: false,
+    }),
+    threadFindActive: false,
+    composerRef: { current: null },
+    branchToolbarRef: { current: null },
+    closeThreadFind: () => {},
+    commands: props.commands,
+    fallback: () => undefined,
+  });
+  return null;
+}
+
 function RestoreBranchHarness(props: {
   readonly thread: ThreadInput;
   readonly currentRouteThreadKeyRef: { readonly current: string | null };
@@ -109,6 +138,7 @@ function RestoreBranchHarness(props: {
   readonly focusComposer: () => void;
   readonly shell?: EnvironmentThreadShell;
   readonly onShortcuts?: (shortcuts: Shortcuts) => void;
+  readonly keybindings?: ResolvedKeybindingsConfig;
 }) {
   const lifecycle = useThreadLifecycle({
     ...props.thread,
@@ -144,6 +174,9 @@ function RestoreBranchHarness(props: {
   props.onShortcuts?.(lifecycle.shortcuts);
   return (
     <>
+      {props.keybindings ? (
+        <LifecycleShortcutListener commands={lifecycle.shortcuts} keybindings={props.keybindings} />
+      ) : null}
       {lifecycle.childInputNow?.description}
       {lifecycle.childInputNow?.actions}
       {lifecycle.workNow?.actions}
@@ -328,7 +361,11 @@ it("leaves settle, pin, and regenerate-title shortcuts alone while a menu is ope
   state.switchRef = atomCommand;
   state.threadActions = { settleThread, pinThread };
   const thread = threadInput("thread:a", "main");
-  let shortcuts: Shortcuts | undefined;
+  const keybindings = compileResolvedKeybindingsConfig([
+    { key: "ctrl+shift+s", command: "thread.settle" },
+    { key: "ctrl+shift+p", command: "thread.pin" },
+    { key: "ctrl+shift+y", command: "thread.regenerateTitle" },
+  ]);
   await using screen = await render(
     <>
       <RestoreBranchHarness
@@ -337,7 +374,7 @@ it("leaves settle, pin, and regenerate-title shortcuts alone while a menu is ope
         refreshGitStatus={() => undefined}
         focusComposer={() => undefined}
         shell={{ id: thread.activeThreadId, environmentId } as EnvironmentThreadShell}
-        onShortcuts={(latest) => (shortcuts = latest)}
+        keybindings={keybindings}
       />
       <Menu>
         <MenuTrigger render={<button type="button" />}>Actions</MenuTrigger>
@@ -351,12 +388,13 @@ it("leaves settle, pin, and regenerate-title shortcuts alone while a menu is ope
   await userEvent.click(screen.getByRole("button", { name: "Actions" }));
   await expect.element(page.getByRole("menu")).toBeVisible();
 
-  for (const command of ["thread.settle", "thread.pin", "thread.regenerateTitle"] as const) {
-    expect(
-      shortcuts![command]({ event: new KeyboardEvent("keydown"), terminalFocusOwner: null }),
-    ).toBe(false);
-  }
+  await userEvent.keyboard("{Control>}{Shift>}SPY{/Shift}{/Control}");
   expect(settleThread).not.toHaveBeenCalled();
   expect(pinThread).not.toHaveBeenCalled();
   expect(atomCommand).not.toHaveBeenCalled();
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
+  await userEvent.keyboard("{Control>}{Shift>}S{/Shift}{/Control}");
+  expect(settleThread).toHaveBeenCalledOnce();
 });
