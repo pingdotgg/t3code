@@ -1,6 +1,7 @@
 import {
   fileBasename,
   isAbsolutePath,
+  isPosixAbsolutePath,
   isWindowsAbsolutePath,
   stripSlashPrefixedWindowsDrive,
 } from "./path.ts";
@@ -133,10 +134,8 @@ export function resolvePathLinkTarget(rawPath: string, cwd: string): string {
   return formatFilePathPosition({ ...position, path: resolvedPath });
 }
 
-function pathParentSegments(path: string): string[] {
-  const normalized = path.replaceAll("\\", "/");
-  const segments = normalized.split("/").filter((segment) => segment.length > 0);
-  return segments.slice(0, -1);
+function fileLinkPathKey(path: string): string {
+  return isPosixAbsolutePath(path) ? path : path.replaceAll("\\", "/");
 }
 
 export function buildFileLinkParentSuffixByPath(
@@ -144,7 +143,7 @@ export function buildFileLinkParentSuffixByPath(
 ): Map<string, string> {
   const groups = new Map<string, Set<string>>();
   for (const filePath of filePaths) {
-    const normalizedPath = filePath.replaceAll("\\", "/");
+    const normalizedPath = fileLinkPathKey(filePath);
     const pathSegments = normalizedPath.split("/").filter((segment) => segment.length > 0);
     const basename = pathSegments[pathSegments.length - 1];
     if (!basename) continue;
@@ -159,7 +158,7 @@ export function buildFileLinkParentSuffixByPath(
     if (uniquePaths.length < 2) continue;
 
     const parentSegmentsByPath = new Map(
-      uniquePaths.map((filePath) => [filePath, pathParentSegments(filePath)]),
+      uniquePaths.map((filePath) => [filePath, filePath.split("/").filter(Boolean).slice(0, -1)]),
     );
     const suffixCounts = new Map<string, number>();
     for (const segments of parentSegmentsByPath.values()) {
@@ -192,7 +191,7 @@ export function fileLinkLabel(
   file: FilePathPosition,
   parentSuffixByPath: ReadonlyMap<string, string>,
 ): string {
-  const suffix = parentSuffixByPath.get(file.path.replaceAll("\\", "/"));
+  const suffix = parentSuffixByPath.get(fileLinkPathKey(file.path));
   return (
     [
       fileBasename(file.path),

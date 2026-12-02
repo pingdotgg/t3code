@@ -49,6 +49,13 @@ describe("buildFileLinkParentSuffixByPath", () => {
         ["/repo/src/index.ts", "repo/src"],
       ],
     },
+    {
+      paths: ["/repo/D:\\notes/report.md", "/repo/D:/notes/report.md"],
+      suffixes: [
+        ["/repo/D:\\notes/report.md", "repo/D:\\notes"],
+        ["/repo/D:/notes/report.md", "D:/notes"],
+      ],
+    },
     { paths: [String.raw`C:\repo\src\index.ts`, "C:/repo/src/index.ts"], suffixes: [] },
     {
       paths: [String.raw`C:\repo\src\index.ts`, String.raw`D:\repo\src\index.ts`],
