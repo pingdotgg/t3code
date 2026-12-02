@@ -13308,18 +13308,5 @@
   "987dc6b9898eff50": "Uruchomienie przepływu pracy",
   "cc33fdbe7deb587e": "Najpierw wybierz uruchomienie",
   "e3588d60727537d6": "Nie udało się przenieść wiadomości z kolejki do schowka",
-  "4cc9772e657ae667": "Wiadomość nadal jest w kolejce.",
-  "ca97b6934f016952": "Jego procesor jest przeciążony (obciążenie {load} na {cpuCount} rdzeni).",
-  "2172bc45e188ef06": "Uruchom",
-  "ae32c462968b0f93": "Nie udało się skopiować zrzutu ekranu",
-  "f079556d67367fe7": "Pokazuj wątki folderów w dwóch liniach: najpierw tytuł, potem gałąź, pull request i agent.",
-  "8188ba79577edefb": "Konto Cursor",
-  "b480281b3791b685": "Wybierz, co pokazuje karta szczegółów wątku. Możesz też kliknąć kartę prawym przyciskiem.",
-  "461acc49f173eb0b": "Przypnij wątek",
-  "5ab44a24beb33aa7": "Tokeny: {tokens} bez znanej ceny",
-  "2a57181a9d128463": "{share} kosztu · {tokens} tokenów",
-  "16929a241a6bc9e3": "{total, plural, one {usunięty kod, pokazano {shown} z {total} linii diffa} few {usunięty kod, pokazano {shown} z {total} linii diffa} many {usunięty kod, pokazano {shown} z {total} linii diffa} other {usunięty kod, pokazano {shown} z {total} linii diffa}}",
-  "f21833072d416544": "{total, plural, one {pokazano {shown} z {total} linii diffa} few {pokazano {shown} z {total} linii diffa} many {pokazano {shown} z {total} linii diffa} other {pokazano {shown} z {total} linii diffa}}",
-  "845c5d64893a2cd1": "Odczytuje historię sesji oraz dane logowania, aby zapytać xAI o Twoje kredyty.",
-  "a7990527035b13c7": "Pyta Cursor o użycie Twojego konta przy użyciu klucza API podanego w T3 Code."
+  "4cc9772e657ae667": "Wiadomość nadal jest w kolejce."
 }

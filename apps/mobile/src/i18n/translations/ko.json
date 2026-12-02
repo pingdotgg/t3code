@@ -1,11 +1,11 @@
 {
-  "2efbbd9bb89efd31": "{editor}에서 열기",
-  "035aab5e99159bd8": "{count, plural, other {… 중간의 {hidden}자는 표시되지 않습니다.}} 텍스트의 끝부분:",
   "fae3639874428042": "작업",
   "7342bfc328008926": "실행 중",
   "353b08f4363dbb2c": "대기 중",
   "7ead7eba403ccf8d": "이 스레드에는 작업이 없습니다.",
   "ab790e733ad16c7e": "작업 열기, {total}개 중 {done}개 완료",
+  "2efbbd9bb89efd31": "{editor}에서 열기",
+  "035aab5e99159bd8": "{count, plural, other {… 중간의 {hidden}자는 표시되지 않습니다.}} 텍스트의 끝부분:",
   "4bcfa3b976a421cf": "사이드 채팅",
   "23be753133ae6950": "스레드",
   "0001ae5846061bb6": "{machine}의 스레드",
@@ -5867,59 +5867,5 @@
   "f8cfb0a4af931a49": "즐겨찾기",
   "47d674b1232b75b5": "{count, plural, =1 {풀 리퀘스트를 검색했습니다} other {풀 리퀘스트를 {count}번 검색했습니다}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {풀 리퀘스트 검색을 시도했습니다} other {풀 리퀘스트 검색을 {count}번 시도했습니다}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {풀 리퀘스트 검색 중} completed {풀 리퀘스트를 검색했습니다} failed {풀 리퀘스트를 검색하지 못했습니다} declined {풀 리퀘스트 검색이 거부되었습니다} stopped {풀 리퀘스트 검색을 중지했습니다} other {풀 리퀘스트 검색 중}}",
-  "ca97b6934f016952": "CPU가 과부하 상태입니다(코어 {cpuCount}개에서 부하 {load}).",
-  "a210f8081a5d0e42": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "singular": "탭 1개 열림",
-        "other": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            "탭 ",
-            {
-              "i": 3,
-              "k": "_gt_value_3",
-              "v": "v"
-            },
-            "개 열림"
-          ]
-        }
-      },
-      "t": "p"
-    }
-  },
-  "459a156e0efc23f2": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "singular": "기기 1개 열림",
-        "other": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            "기기 ",
-            {
-              "i": 3,
-              "k": "_gt_value_3",
-              "v": "v"
-            },
-            "개 열림"
-          ]
-        }
-      },
-      "t": "p"
-    }
-  },
-  "856d33dd50059360": "{count, plural, other {{label}, '#'{number}까지 스택 레이어 {count}개}}",
-  "bb24a2960c689a20": "이 스레드는 현재 모바일 스냅샷에서 사용할 수 없습니다.",
-  "033b171a794d21df": "{count, plural, other {대기열 열기, 메시지 {count}개}}",
-  "2a57181a9d128463": "비용의 {share} · 토큰 {tokens}개",
-  "032c2af56f844329": "캐시 쓰기 {tokens}",
-  "fa8c94215417c702": "알려진 요율 없음 · 토큰 {tokens}개",
-  "518ca475a032d313": "연결된 {terms}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {풀 리퀘스트 검색 중} completed {풀 리퀘스트를 검색했습니다} failed {풀 리퀘스트를 검색하지 못했습니다} declined {풀 리퀘스트 검색이 거부되었습니다} stopped {풀 리퀘스트 검색을 중지했습니다} other {풀 리퀘스트 검색 중}}"
 }

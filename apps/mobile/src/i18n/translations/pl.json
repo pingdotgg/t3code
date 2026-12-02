@@ -1,11 +1,11 @@
 {
-  "2efbbd9bb89efd31": "Otwórz w {editor}",
-  "035aab5e99159bd8": "{count, plural, one {… {hidden} znak w środku nie jest wyświetlany.} few {… {hidden} znaki w środku nie są wyświetlane.} many {… {hidden} znaków w środku nie jest wyświetlanych.} other {… {hidden} znaków w środku nie jest wyświetlanych.}} Tekst kończy się na:",
   "fae3639874428042": "Zadania",
   "7342bfc328008926": "W toku",
   "353b08f4363dbb2c": "Oczekujące",
   "7ead7eba403ccf8d": "Brak zadań w tym wątku.",
   "ab790e733ad16c7e": "Otwórz zadania, ukończono {done} z {total}",
+  "2efbbd9bb89efd31": "Otwórz w {editor}",
+  "035aab5e99159bd8": "{count, plural, one {… {hidden} znak w środku nie jest wyświetlany.} few {… {hidden} znaki w środku nie są wyświetlane.} many {… {hidden} znaków w środku nie jest wyświetlanych.} other {… {hidden} znaków w środku nie jest wyświetlanych.}} Tekst kończy się na:",
   "4bcfa3b976a421cf": "Czat boczny",
   "23be753133ae6950": "Wątek",
   "0001ae5846061bb6": "Wątek na {machine}",
@@ -5891,57 +5891,5 @@
   "f8cfb0a4af931a49": "Ulubione",
   "47d674b1232b75b5": "{count, plural, =1 {Wyszukano pull requesty} other {Wyszukano pull requesty {count} razy}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Podjęto próbę wyszukania pull requestów} few {Podjęto {count} próby wyszukania pull requestów} other {Podjęto {count} prób wyszukania pull requestów}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Wyszukiwanie pull requestów} completed {Wyszukano pull requesty} failed {Nie udało się wyszukać pull requestów} declined {Odrzucono wyszukiwanie pull requestów} stopped {Przerwano wyszukiwanie pull requestów} other {Wyszukiwanie pull requestów}}",
-  "ca97b6934f016952": "Jego CPU jest przeciążony (obciążenie {load} na {cpuCount} rdzeni).",
-  "a210f8081a5d0e42": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "singular": "Jedna karta otwarta",
-        "other": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            {
-              "i": 3,
-              "k": "_gt_value_3",
-              "v": "v"
-            },
-            " otwartych kart"
-          ]
-        }
-      },
-      "t": "p"
-    }
-  },
-  "459a156e0efc23f2": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "singular": "Jedno urządzenie otwarte",
-        "other": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            {
-              "i": 3,
-              "k": "_gt_value_3",
-              "v": "v"
-            },
-            " otwartych urządzeń"
-          ]
-        }
-      },
-      "t": "p"
-    }
-  },
-  "856d33dd50059360": "{count, plural, one {{label}, {count} warstwa stosu przez '#'{number}} few {{label}, {count} warstwy stosu przez '#'{number}} many {{label}, {count} warstw stosu przez '#'{number}} other {{label}, {count} warstw stosu przez '#'{number}}}",
-  "bb24a2960c689a20": "Ten wątek nie jest dostępny w bieżącym snapshotcie mobilnym.",
-  "033b171a794d21df": "{count, plural, other {Otwórz kolejkę, {count} wiadomości}}",
-  "2a57181a9d128463": "{share} kosztu · {tokens} tokenów",
-  "032c2af56f844329": "{tokens} zapisów cache",
-  "fa8c94215417c702": "brak znanych stawek · {tokens} tokenów",
-  "518ca475a032d313": "Powiązane {terms}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Wyszukiwanie pull requestów} completed {Wyszukano pull requesty} failed {Nie udało się wyszukać pull requestów} declined {Odrzucono wyszukiwanie pull requestów} stopped {Przerwano wyszukiwanie pull requestów} other {Wyszukiwanie pull requestów}}"
 }

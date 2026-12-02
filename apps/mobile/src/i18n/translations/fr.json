@@ -1,11 +1,11 @@
 {
-  "2efbbd9bb89efd31": "Ouvrir dans {editor}",
-  "035aab5e99159bd8": "{count, plural, one {… {hidden} caractère au milieu n’est pas affiché.} other {… {hidden} caractères au milieu ne sont pas affichés.}} Le texte se termine par :",
   "fae3639874428042": "Tâches",
   "7342bfc328008926": "En cours",
   "353b08f4363dbb2c": "En attente",
   "7ead7eba403ccf8d": "Aucune tâche dans ce fil.",
   "ab790e733ad16c7e": "Ouvrir les tâches, {done} sur {total} terminées",
+  "2efbbd9bb89efd31": "Ouvrir dans {editor}",
+  "035aab5e99159bd8": "{count, plural, one {… {hidden} caractère au milieu n’est pas affiché.} other {… {hidden} caractères au milieu ne sont pas affichés.}} Le texte se termine par :",
   "4bcfa3b976a421cf": "Discussion annexe",
   "23be753133ae6950": "Fil",
   "0001ae5846061bb6": "Fil sur {machine}",
@@ -5883,57 +5883,5 @@
   "f8cfb0a4af931a49": "Favoris",
   "47d674b1232b75b5": "{count, plural, =1 {Pull requests recherchées} other {Recherche de pull requests effectuée {count} fois}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Tentative de recherche de pull requests} other {{count} tentatives de recherche de pull requests}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Recherche de pull requests} completed {Pull requests recherchées} failed {Échec de la recherche de pull requests} declined {Recherche de pull requests refusée} stopped {Recherche de pull requests arrêtée} other {Recherche de pull requests}}",
-  "ca97b6934f016952": "Son processeur est surchargé (charge {load} sur {cpuCount} cœurs).",
-  "a210f8081a5d0e42": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "singular": "Un onglet ouvert",
-        "other": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            {
-              "i": 3,
-              "k": "_gt_value_3",
-              "v": "v"
-            },
-            " onglets ouverts"
-          ]
-        }
-      },
-      "t": "p"
-    }
-  },
-  "459a156e0efc23f2": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "singular": "Un appareil ouvert",
-        "other": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            {
-              "i": 3,
-              "k": "_gt_value_3",
-              "v": "v"
-            },
-            " appareils ouverts"
-          ]
-        }
-      },
-      "t": "p"
-    }
-  },
-  "856d33dd50059360": "{count, plural, one {{label}, {count} couche de pile jusqu’à '#'{number}} other {{label}, {count} couches de pile jusqu’à '#'{number}}}",
-  "bb24a2960c689a20": "Ce fil n’est pas disponible dans l’instantané mobile actuel.",
-  "033b171a794d21df": "{count, plural, one {Ouvrir la file d’attente, {count} message} other {Ouvrir la file d’attente, {count} messages}}",
-  "2a57181a9d128463": "{share} du coût · {tokens} tokens",
-  "032c2af56f844329": "{tokens} écritures en cache",
-  "fa8c94215417c702": "aucun tarif connu · {tokens} tokens",
-  "518ca475a032d313": "{terms} associées"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Recherche de pull requests} completed {Pull requests recherchées} failed {Échec de la recherche de pull requests} declined {Recherche de pull requests refusée} stopped {Recherche de pull requests arrêtée} other {Recherche de pull requests}}"
 }

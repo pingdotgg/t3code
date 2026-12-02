@@ -1,11 +1,11 @@
 {
-  "2efbbd9bb89efd31": "Abrir en {editor}",
-  "035aab5e99159bd8": "{count, plural, one {… No se muestra {hidden} carácter del medio.} other {… No se muestran {hidden} caracteres del medio.}} El texto termina con:",
   "fae3639874428042": "Tareas",
   "7342bfc328008926": "En curso",
   "353b08f4363dbb2c": "Pendiente",
   "7ead7eba403ccf8d": "No hay tareas en este hilo.",
   "ab790e733ad16c7e": "Abrir tareas, {done} de {total} completadas",
+  "2efbbd9bb89efd31": "Abrir en {editor}",
+  "035aab5e99159bd8": "{count, plural, one {… No se muestra {hidden} carácter del medio.} other {… No se muestran {hidden} caracteres del medio.}} El texto termina con:",
   "4bcfa3b976a421cf": "Chat lateral",
   "23be753133ae6950": "Hilo",
   "0001ae5846061bb6": "Hilo en {machine}",
@@ -5883,57 +5883,5 @@
   "f8cfb0a4af931a49": "Favoritos",
   "47d674b1232b75b5": "{count, plural, =1 {Se buscaron pull requests} other {Se buscaron pull requests {count} veces}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Se intentó buscar pull requests} other {Se intentó buscar pull requests {count} veces}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Se buscaron pull requests} failed {No se pudieron buscar pull requests} declined {Se rechazó la búsqueda de pull requests} stopped {Se detuvo la búsqueda de pull requests} other {Buscando pull requests}}",
-  "ca97b6934f016952": "Su CPU está sobrecargada (carga {load} en {cpuCount} núcleos).",
-  "a210f8081a5d0e42": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "singular": "Una pestaña abierta",
-        "other": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            {
-              "i": 3,
-              "k": "_gt_value_3",
-              "v": "v"
-            },
-            " pestañas abiertas"
-          ]
-        }
-      },
-      "t": "p"
-    }
-  },
-  "459a156e0efc23f2": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "singular": "Un dispositivo abierto",
-        "other": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            {
-              "i": 3,
-              "k": "_gt_value_3",
-              "v": "v"
-            },
-            " dispositivos abiertos"
-          ]
-        }
-      },
-      "t": "p"
-    }
-  },
-  "856d33dd50059360": "{count, plural, one {{label}, {count} capa de la pila hasta '#'{number}} other {{label}, {count} capas de la pila hasta '#'{number}}}",
-  "bb24a2960c689a20": "Este hilo no está disponible en la instantánea móvil actual.",
-  "033b171a794d21df": "{count, plural, one {Abrir la cola, {count} mensaje} other {Abrir la cola, {count} mensajes}}",
-  "2a57181a9d128463": "{share} del coste · {tokens} tokens",
-  "032c2af56f844329": "{tokens} escrituras de caché",
-  "fa8c94215417c702": "sin tarifas conocidas · {tokens} tokens",
-  "518ca475a032d313": "{terms} vinculadas"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Se buscaron pull requests} failed {No se pudieron buscar pull requests} declined {Se rechazó la búsqueda de pull requests} stopped {Se detuvo la búsqueda de pull requests} other {Buscando pull requests}}"
 }

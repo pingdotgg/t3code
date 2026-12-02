@@ -13300,18 +13300,5 @@
   "987dc6b9898eff50": "Execução do fluxo de trabalho",
   "cc33fdbe7deb587e": "Selecione uma execução primeiro",
   "e3588d60727537d6": "Não foi possível mover a mensagem da fila para o stash",
-  "4cc9772e657ae667": "A mensagem ainda está na fila.",
-  "ca97b6934f016952": "A CPU está sobrecarregada (carga {load} em {cpuCount} núcleos).",
-  "2172bc45e188ef06": "Executar",
-  "ae32c462968b0f93": "Não foi possível copiar a captura de tela",
-  "f079556d67367fe7": "Mostra as threads das pastas em duas linhas: o título e, abaixo, o branch, o pull request e o agente.",
-  "8188ba79577edefb": "Conta do Cursor",
-  "b480281b3791b685": "Escolha o que o cartão de detalhes da thread mostra. Você também pode clicar com o botão direito no cartão.",
-  "461acc49f173eb0b": "Fixar thread",
-  "5ab44a24beb33aa7": "{tokens} tokens não têm preço conhecido",
-  "2a57181a9d128463": "{share} do custo · {tokens} tokens",
-  "16929a241a6bc9e3": "{total, plural, one {código removido, mostrando {shown} de {total} linha do diff} other {código removido, mostrando {shown} de {total} linhas do diff}}",
-  "f21833072d416544": "{total, plural, one {mostrando {shown} de {total} linha do diff} other {mostrando {shown} de {total} linhas do diff}}",
-  "845c5d64893a2cd1": "Lê o histórico de sessões e o login para consultar na xAI seus créditos.",
-  "a7990527035b13c7": "Consulta na Cursor o uso da sua conta com a chave de API que você deu ao T3 Code."
+  "4cc9772e657ae667": "A mensagem ainda está na fila."
 }

@@ -13300,18 +13300,5 @@
   "987dc6b9898eff50": "Workflow-Lauf",
   "cc33fdbe7deb587e": "Wähle zuerst einen Lauf aus",
   "e3588d60727537d6": "Die Nachricht in der Warteschlange konnte nicht in den Stash verschoben werden",
-  "4cc9772e657ae667": "Die Nachricht ist weiterhin in der Warteschlange.",
-  "ca97b6934f016952": "Die CPU ist überlastet (Last {load} auf {cpuCount} Kernen).",
-  "2172bc45e188ef06": "Abspielen",
-  "ae32c462968b0f93": "Screenshot kann nicht kopiert werden",
-  "f079556d67367fe7": "Ordner-Threads zweizeilig anzeigen: den Titel, darunter Branch, Pull Request und Agent.",
-  "8188ba79577edefb": "Cursor-Konto",
-  "b480281b3791b685": "Wähle, was die Karte mit Thread-Details anzeigt. Du kannst auch mit der rechten Maustaste auf die Karte klicken.",
-  "461acc49f173eb0b": "Thread anheften",
-  "5ab44a24beb33aa7": "{tokens} Tokens haben keinen bekannten Preis",
-  "2a57181a9d128463": "{share} der Kosten · {tokens} Tokens",
-  "16929a241a6bc9e3": "{total, plural, one {entfernter Code, {shown} von {total} Diff-Zeile angezeigt} other {entfernter Code, {shown} von {total} Diff-Zeilen angezeigt}}",
-  "f21833072d416544": "{total, plural, one {{shown} von {total} Diff-Zeile angezeigt} other {{shown} von {total} Diff-Zeilen angezeigt}}",
-  "845c5d64893a2cd1": "Liest den Sitzungsverlauf und die Anmeldung, um bei xAI dein Guthaben abzufragen.",
-  "a7990527035b13c7": "Fragt bei Cursor die Nutzung deines Kontos ab, mit dem API-Schlüssel, den du T3 Code gegeben hast."
+  "4cc9772e657ae667": "Die Nachricht ist weiterhin in der Warteschlange."
 }

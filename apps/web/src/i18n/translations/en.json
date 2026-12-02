@@ -13308,18 +13308,5 @@
   "987dc6b9898eff50": "Workflow run",
   "cc33fdbe7deb587e": "Select a run first",
   "e3588d60727537d6": "Could not move the queued message to the stash",
-  "4cc9772e657ae667": "The message is still queued.",
-  "ca97b6934f016952": "Its CPU is overloaded (load {load} on {cpuCount} cores).",
-  "2172bc45e188ef06": "Play",
-  "ae32c462968b0f93": "Unable to copy screenshot",
-  "f079556d67367fe7": "Show folder threads on two lines: the title, then the branch, pull request, and agent.",
-  "8188ba79577edefb": "Cursor account",
-  "b480281b3791b685": "Choose what the thread details card shows. You can also right-click the card.",
-  "461acc49f173eb0b": "Pin thread",
-  "5ab44a24beb33aa7": "{tokens} tokens have no known price",
-  "2a57181a9d128463": "{share} of cost · {tokens} tokens",
-  "16929a241a6bc9e3": "{total, plural, one {removed code, showing {shown} of {total} diff lines} other {removed code, showing {shown} of {total} diff lines}}",
-  "f21833072d416544": "{total, plural, one {showing {shown} of {total} diff lines} other {showing {shown} of {total} diff lines}}",
-  "845c5d64893a2cd1": "Reads its session history, and its sign-in to ask xAI for your credits.",
-  "a7990527035b13c7": "Asks Cursor for your account's usage, using the API key you gave T3 Code."
+  "4cc9772e657ae667": "The message is still queued."
 }

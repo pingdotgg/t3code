@@ -1,11 +1,11 @@
 {
-  "2efbbd9bb89efd31": "Abrir no {editor}",
-  "035aab5e99159bd8": "{count, plural, one {… {hidden} caractere do meio não é exibido.} other {… {hidden} caracteres do meio não são exibidos.}} O texto termina com:",
   "fae3639874428042": "Tarefas",
   "7342bfc328008926": "Em execução",
   "353b08f4363dbb2c": "Pendente",
   "7ead7eba403ccf8d": "Nenhuma tarefa nesta conversa.",
   "ab790e733ad16c7e": "Abrir tarefas, {done} de {total} concluídas",
+  "2efbbd9bb89efd31": "Abrir no {editor}",
+  "035aab5e99159bd8": "{count, plural, one {… {hidden} caractere do meio não é exibido.} other {… {hidden} caracteres do meio não são exibidos.}} O texto termina com:",
   "4bcfa3b976a421cf": "Chat paralelo",
   "23be753133ae6950": "Thread",
   "0001ae5846061bb6": "Thread em {machine}",
@@ -5883,57 +5883,5 @@
   "f8cfb0a4af931a49": "Favoritos",
   "47d674b1232b75b5": "{count, plural, =1 {Pull requests buscados} other {Pull requests buscados {count} vezes}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Tentou buscar pull requests} other {Tentou buscar pull requests {count} vezes}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Pull requests buscados} failed {Falha ao buscar pull requests} declined {Busca de pull requests recusada} stopped {Busca de pull requests interrompida} other {Buscando pull requests}}",
-  "ca97b6934f016952": "A CPU está sobrecarregada (carga {load} em {cpuCount} núcleos).",
-  "a210f8081a5d0e42": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "singular": "Uma aba aberta",
-        "other": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            {
-              "i": 3,
-              "k": "_gt_value_3",
-              "v": "v"
-            },
-            " abas abertas"
-          ]
-        }
-      },
-      "t": "p"
-    }
-  },
-  "459a156e0efc23f2": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "singular": "Um dispositivo aberto",
-        "other": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            {
-              "i": 3,
-              "k": "_gt_value_3",
-              "v": "v"
-            },
-            " dispositivos abertos"
-          ]
-        }
-      },
-      "t": "p"
-    }
-  },
-  "856d33dd50059360": "{count, plural, one {{label}, {count} camada da pilha até '#'{number}} other {{label}, {count} camadas da pilha até '#'{number}}}",
-  "bb24a2960c689a20": "Esta thread não está disponível no snapshot móvel atual.",
-  "033b171a794d21df": "{count, plural, one {Abrir fila, {count} mensagem} other {Abrir fila, {count} mensagens}}",
-  "2a57181a9d128463": "{share} do custo · {tokens} tokens",
-  "032c2af56f844329": "{tokens} gravações de cache",
-  "fa8c94215417c702": "sem taxas conhecidas · {tokens} tokens",
-  "518ca475a032d313": "{terms} vinculados"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Pull requests buscados} failed {Falha ao buscar pull requests} declined {Busca de pull requests recusada} stopped {Busca de pull requests interrompida} other {Buscando pull requests}}"
 }

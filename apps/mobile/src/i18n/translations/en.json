@@ -1,11 +1,11 @@
 {
-  "2efbbd9bb89efd31": "Open in {editor}",
-  "035aab5e99159bd8": "{count, plural, one {… {hidden} character in the middle is not shown.} other {… {hidden} characters in the middle are not shown.}} The text ends with:",
   "fae3639874428042": "Tasks",
   "7342bfc328008926": "Running",
   "353b08f4363dbb2c": "Pending",
   "7ead7eba403ccf8d": "No tasks in this thread.",
   "ab790e733ad16c7e": "Open tasks, {done} of {total} completed",
+  "2efbbd9bb89efd31": "Open in {editor}",
+  "035aab5e99159bd8": "{count, plural, one {… {hidden} character in the middle is not shown.} other {… {hidden} characters in the middle are not shown.}} The text ends with:",
   "4bcfa3b976a421cf": "Side chat",
   "23be753133ae6950": "Thread",
   "0001ae5846061bb6": "Thread on {machine}",
@@ -5891,57 +5891,5 @@
   "f8cfb0a4af931a49": "Favorites",
   "47d674b1232b75b5": "{count, plural, =1 {Searched pull requests} other {Searched pull requests {count} times}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Tried to search pull requests} other {Tried to search pull requests {count} times}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Searching pull requests} completed {Searched pull requests} failed {Failed to search pull requests} declined {Declined to search pull requests} stopped {Stopped searching pull requests} other {Searching pull requests}}",
-  "ca97b6934f016952": "Its CPU is overloaded (load {load} on {cpuCount} cores).",
-  "a210f8081a5d0e42": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "singular": "One tab open",
-        "other": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            {
-              "i": 3,
-              "k": "_gt_value_3",
-              "v": "v"
-            },
-            " tabs open"
-          ]
-        }
-      },
-      "t": "p"
-    }
-  },
-  "459a156e0efc23f2": {
-    "t": "Plural",
-    "i": 1,
-    "d": {
-      "b": {
-        "singular": "One device open",
-        "other": {
-          "t": "C2",
-          "i": 2,
-          "c": [
-            {
-              "i": 3,
-              "k": "_gt_value_3",
-              "v": "v"
-            },
-            " devices open"
-          ]
-        }
-      },
-      "t": "p"
-    }
-  },
-  "856d33dd50059360": "{count, plural, one {{label}, {count} stack layers through '#'{number}} other {{label}, {count} stack layers through '#'{number}}}",
-  "bb24a2960c689a20": "This thread is not available in the current mobile snapshot.",
-  "033b171a794d21df": "{count, plural, other {Open queue, {count} messages}}",
-  "2a57181a9d128463": "{share} of cost · {tokens} tokens",
-  "032c2af56f844329": "{tokens} cache writes",
-  "fa8c94215417c702": "no known rates · {tokens} tokens",
-  "518ca475a032d313": "Linked {terms}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Searching pull requests} completed {Searched pull requests} failed {Failed to search pull requests} declined {Declined to search pull requests} stopped {Stopped searching pull requests} other {Searching pull requests}}"
 }
