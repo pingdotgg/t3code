@@ -40,7 +40,11 @@ test(
       await screen.getByRole("option", /^remote-demo\b/).tap();
       const picker = screen.getByRole("combobox", /^Branch: (From )?main/).first();
       await browser.locator('[aria-label="Branch: main"]:enabled:visible').first().waitFor();
-      await expect.poll(topicSaved).toBe(true);
+      // Fresh refs render only after they are saved, so `topic` listed online means it is persisted.
+      await picker.tap();
+      await screen.getByRole("option", "topic", { exact: true }).waitFor();
+      await browser.keyboard.press("Escape");
+      expect(await topicSaved()).toBe(true);
 
       await server.stop();
       await screen.getByText(/^Scenario is (reconnecting|offline)$/).waitFor();
