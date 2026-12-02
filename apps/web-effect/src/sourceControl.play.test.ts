@@ -1,3 +1,4 @@
+import { Html } from "@effect/ui/html";
 import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing";
 import { Locator, TestHost } from "@effect/ui/testing";
 import { Router } from "@effect/ui";
@@ -31,8 +32,23 @@ const listQueries = Layer.mergeAll(
   ListIssues.layer,
 ).pipe(Layer.provideMerge(SourceControlApi.layerMemory));
 
+// Records where each focus command lands, by the element's accessible name.
+const focused: Array<string | undefined> = [];
+const recordingHost = Layer.succeed(Html.Host, {
+  focus: (element) => {
+    focused.push((element as unknown as TestHost.TestElement).attrs["aria-label"]);
+  },
+  blur: () => undefined,
+  scrollIntoView: () => undefined,
+  measure: () => ({ x: 0, y: 0, width: 0, height: 0, top: 0, right: 0, bottom: 0, left: 0 }),
+  select: () => undefined,
+  requestSubmit: () => false,
+  showPicker: () => false,
+});
+
 const testLayer = Layer.mergeAll(
   listQueries,
+  recordingHost,
   SettingsCoreApi.layerServerSettingsFromMemory.pipe(
     Layer.provideMerge(SettingsCoreApi.layerMemory),
   ),
@@ -271,5 +287,60 @@ it.effect("pull requests: the author and label filters offer the loaded rows' va
     yield* play.click(HtmlLocator.role("menuitemradio", { name: "theo" }));
     yield* play.expect(Locator.text("fix(server): retry flaky provider handshakes")).toExist();
     yield* play.expect(HtmlLocator.role("button", { name: /^#142 / })).toBeAbsent();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("pull requests: a picked label applies alongside a typed one", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(PullRequestsView, { theme: "dark" });
+    yield* play.type(HtmlLocator.label("Search pull requests"), "label:enhancement");
+    yield* play.expect(HtmlLocator.role("button", { name: /^#142 / })).toExist();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Filters" }));
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Labels" }));
+    yield* play.click(HtmlLocator.role("menuitemcheckbox", { name: "bug" }));
+    yield* play.expect(HtmlLocator.role("button", { name: /^#142 / })).toBeAbsent();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("pull requests: closing the title editor returns focus to Edit title", () =>
+  Effect.gen(function* () {
+    focused.length = 0;
+    const play = yield* HtmlPlay.make(PullRequestsView, { theme: "dark" });
+    yield* play.click(HtmlLocator.role("button", { name: /^#142 / }));
+    const title = HtmlLocator.label("Pull request title");
+
+    yield* play.click(HtmlLocator.role("button", { name: "Edit title" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Cancel" }));
+    yield* play.expect(title).toBeAbsent();
+    assert.deepStrictEqual(focused, ["Edit title"]);
+
+    // An unchanged title closes without a write.
+    yield* play.click(HtmlLocator.role("button", { name: "Edit title" }));
+    yield* play.keydown(title, "Enter");
+    yield* play.expect(title).toBeAbsent();
+    yield* play.expect(Locator.text("Title saved")).toBeAbsent();
+    assert.deepStrictEqual(focused, ["Edit title", "Edit title"]);
+
+    // Escape from the editor's buttons closes the editor.
+    yield* play.click(HtmlLocator.role("button", { name: "Edit title" }));
+    yield* play.keydown(HtmlLocator.role("button", { name: "Save" }), "Escape");
+    yield* play.expect(title).toBeAbsent();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("issues: cancelling an edit returns focus to its Edit button", () =>
+  Effect.gen(function* () {
+    focused.length = 0;
+    const play = yield* HtmlPlay.make(IssuesView, { theme: "dark" });
+    yield* play.click(HtmlLocator.role("button", { name: /^#98 / }));
+
+    yield* play.click(HtmlLocator.role("button", { name: "Edit title" }));
+    yield* play.keydown(HtmlLocator.label("Issue title"), "Escape");
+    yield* play.expect(HtmlLocator.label("Issue title")).toBeAbsent();
+
+    yield* play.click(HtmlLocator.role("button", { name: "Edit description" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Cancel" }));
+    assert.deepStrictEqual(focused, ["Edit title", "Edit description"]);
   }).pipe(Effect.provide(testLayer)),
 );

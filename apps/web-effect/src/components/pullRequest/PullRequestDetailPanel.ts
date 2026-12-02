@@ -1,5 +1,5 @@
 import { Command, Component, Subscription } from "@effect/ui";
-import { Html, HtmlSubscription } from "@effect/ui/html";
+import { Html, HtmlCommand, HtmlSubscription } from "@effect/ui/html";
 import type { ProjectId, ScopedProjectRef } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { msg, plural, part, select } from "gt-i18n";
@@ -19,6 +19,7 @@ import {
   CONFIRMED_ACTIONS,
   PullRequestDetailBanners,
   CheckoutMenu,
+  EditTitleButton,
   PullRequestDetailHeader,
   stackMergePlan,
 } from "./PullRequestDetailHeader.ts";
@@ -89,6 +90,10 @@ const load = (
     background: options.background ?? false,
     fresh: options.fresh ?? false,
   });
+
+const focusEditTitle = HtmlCommand.focus(EditTitleButton, () => Component.noop, {
+  preventScroll: true,
+});
 
 const noAction = {
   mergeMethod: null,
@@ -242,6 +247,7 @@ export const PullRequestDetailPanel = Html.component({
           ...(write._tag === "Reply" ? { replyThreadId: null, replyDraft: "" } : {}),
           ...(write._tag === "Action" && write.stack !== null ? { stackOpen: false } : {}),
         }).run(load($.props.reference, { fresh: true }));
+        if (write._tag === "Update" && write.title !== null) return step.run(focusEditTitle);
         return write._tag === "Labels" || write._tag === "Reviewers"
           ? step.run(
               LoadPullRequestCandidates.make({
@@ -646,7 +652,11 @@ export const PullRequestDetailPanel = Html.component({
       UpdatedTitleDraft: ($, { value }) => $.evolve({ editingTitle: value }),
       PressedSaveTitle: ($) => {
         const title = $.model.editingTitle?.trim() ?? "";
-        if (title.length === 0 || $.model.pending !== null) return $;
+        if ($.model.pending !== null) return $;
+        // apps/web: a blank or unchanged title closes the editor without a write.
+        if (title.length === 0 || title === $.model.loaded?.detail.title) {
+          return $.evolve({ editingTitle: null }).run(focusEditTitle);
+        }
         return $.evolve({ pending: "title" }).run(
           WritePullRequest.make({
             reference: $.props.reference,
@@ -654,7 +664,7 @@ export const PullRequestDetailPanel = Html.component({
           }),
         );
       },
-      PressedCancelTitle: ($) => $.evolve({ editingTitle: null }),
+      PressedCancelTitle: ($) => $.evolve({ editingTitle: null }).run(focusEditTitle),
       PressedEditBody: ($) => $.evolve({ editingBody: $.model.loaded?.detail.body ?? "" }),
       UpdatedBodyDraft: ($, { value }) => $.evolve({ editingBody: value }),
       PressedSaveBody: ($) => {

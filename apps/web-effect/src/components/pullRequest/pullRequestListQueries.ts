@@ -1,5 +1,9 @@
 import { Command, Component, Query } from "@effect/ui";
-import { parsePullRequestQuery } from "@t3tools/client-runtime/pull-request-query";
+import {
+  boundPullRequestFilters,
+  combinePullRequestFilters,
+  parsePullRequestQuery,
+} from "@t3tools/client-runtime/pull-request-query";
 import {
   ProjectId,
   PullRequestInvolvement,
@@ -119,10 +123,14 @@ export class RestoredPullRequestList extends Query.Service<RestoredPullRequestLi
 export function listFilters(args: ListArgs): PullRequestListFilters {
   const parsed = parsePullRequestQuery(args.query);
   return {
-    // apps/web: the typed query's qualifiers win over the menu's author and labels.
-    ...(args.author.length === 0 ? {} : { author: args.author }),
-    ...(args.labels.length === 0 ? {} : { labels: args.labels.map((label) => [label]) }),
-    ...parsed.filters,
+    // apps/web: the typed query's qualifiers win over the menu's author; labels from both apply.
+    ...combinePullRequestFilters(
+      {
+        ...(args.author.length === 0 ? {} : { author: args.author }),
+        ...(args.labels.length === 0 ? {} : { labels: args.labels.map((label) => [label]) }),
+      },
+      parsed.filters,
+    ),
     ...(args.draft === "all" ? {} : { draft: args.draft }),
     ...(args.review === "all" ? {} : { review: args.review }),
     ...(args.checks === "all" ? {} : { checks: args.checks }),
@@ -138,7 +146,7 @@ function listInput(
   involvement: PullRequestInvolvement = args.involvement,
 ): Parameters<SourceControlApi.SourceControlApi["Service"]["listPullRequests"]>[0] {
   const text = parsePullRequestQuery(args.query).text;
-  const filters = listFilters(args);
+  const filters = boundPullRequestFilters(listFilters(args));
   return {
     state: args.state,
     involvement,

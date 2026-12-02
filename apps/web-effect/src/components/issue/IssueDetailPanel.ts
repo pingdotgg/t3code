@@ -1,5 +1,5 @@
-import { Command, Component, Query, UiSchema } from "@effect/ui";
-import { Html } from "@effect/ui/html";
+import { Command, Component, Mount, Query, UiSchema } from "@effect/ui";
+import { Html, HtmlCommand } from "@effect/ui/html";
 import { issueEventSentence, issueWriteAccess } from "@t3tools/client-runtime/issue-presentation";
 import {
   IssueCandidates,
@@ -21,6 +21,7 @@ import * as Layer from "effect/Layer";
 import { msg, plural, part } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -80,6 +81,28 @@ import { IssueRefArgs, toIssueRef, toIssueScopeRef } from "./issueRef.ts";
 import { formatRelativeTimeLabel } from "../../lib/time.ts";
 
 const BODY_SUBJECT = "__body__";
+
+// Closing an editor gives focus back to its Edit button, as apps/web's.
+const EditTitleButton = Html.ref("IssueEditTitle", "button");
+const EditDescriptionButton = Html.ref("IssueEditDescription", "button");
+const focusEditButton = (ref: typeof EditTitleButton) =>
+  HtmlCommand.focus(ref, () => Component.noop, { preventScroll: true });
+
+// apps/web's IssueCommentComposer: the form holds focus while the box is disabled for a post.
+const CommentForm = Html.ref("IssueCommentForm", "form");
+
+/** Once a post settles, focus the form kept goes back to the comment box. */
+const RefocusCommentBox = Mount.make(
+  "IssueRefocusCommentBox",
+  { args: { posting: Schema.Boolean } },
+  (form: HTMLFormElement, _args, changes) =>
+    Stream.runForEach(changes, ({ posting }) =>
+      Effect.sync(() => {
+        if (posting || form.ownerDocument.activeElement !== form) return;
+        form.querySelector("textarea")?.focus({ preventScroll: true });
+      }),
+    ).pipe(Effect.as(Component.noop)),
+);
 
 export const IssueDetailPanelProps = Schema.Struct({
   reference: IssueRefArgs,
@@ -797,7 +820,8 @@ export const IssueDetailPanel = Html.component({
           }),
         );
       },
-      PressedCancelTitle: ($) => $.evolve({ editingTitle: null }),
+      PressedCancelTitle: ($) =>
+        $.evolve({ editingTitle: null }).run(focusEditButton(EditTitleButton)),
       PressedEditBody: ($) => $.evolve({ editingBody: $.model.detail?.body ?? "" }),
       UpdatedBodyDraft: ($, { value }) => $.evolve({ editingBody: value }),
       PressedSaveBody: ($) => {
@@ -814,16 +838,19 @@ export const IssueDetailPanel = Html.component({
           }),
         );
       },
-      PressedCancelBody: ($) => $.evolve({ editingBody: null }),
+      PressedCancelBody: ($) =>
+        $.evolve({ editingBody: null }).run(focusEditButton(EditDescriptionButton)),
       UpdatedCommentDraft: ($, { value }) => $.evolve({ commentDraft: value }),
       PressedSubmitComment: ($) => {
         if ($.model.commentDraft.trim().length === 0 || $.model.pending !== null) return $;
-        return $.evolve({ pending: "comment", notice: null, writeError: null }).run(
-          WriteIssue.make({
-            reference: $.props.reference,
-            write: IssueWrite.Comment({ body: $.model.commentDraft }),
-          }),
-        );
+        return $.evolve({ pending: "comment", notice: null, writeError: null })
+          .run(HtmlCommand.focus(CommentForm, () => Component.noop, { preventScroll: true }))
+          .run(
+            WriteIssue.make({
+              reference: $.props.reference,
+              write: IssueWrite.Comment({ body: $.model.commentDraft }),
+            }),
+          );
       },
       ClosedPicker: ($) => $.evolve({ picker: null }),
       PressedLinkedThreads: ($) =>
@@ -1060,13 +1087,18 @@ export const IssueDetailPanel = Html.component({
           );
 
       // apps/web's PullRequestEditButton: shown while the pointer or focus is in its group.
-      const editButton = (label: string, onPress: IssueDetailPanelMessage) =>
+      const editButton = (
+        label: string,
+        onPress: IssueDetailPanelMessage,
+        ref: typeof EditTitleButton,
+      ) =>
         h.span
           .class(
             "flex shrink-0 opacity-0 transition-opacity pointer-coarse:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100 focus-within:opacity-100 motion-reduce:transition-none",
           )
           .children(
             Button(h, { variant: "ghost-muted", size: "icon-xs", onPress })
+              .ref(ref)
               .attr("aria-label", label)
               .children(LucideIcon(h, Pencil, { size: 12 })),
           );
@@ -1329,7 +1361,9 @@ export const IssueDetailPanel = Html.component({
                       h.h2
                         .class("min-w-0 flex-1 text-base font-semibold leading-snug")
                         .children(detail.title),
-                      access.edit ? editButton(m(msg("Edit title")), Msg.PressedEditTitle()) : null,
+                      access.edit
+                        ? editButton(m(msg("Edit title")), Msg.PressedEditTitle(), EditTitleButton)
+                        : null,
                     ),
               h.span
                 .class(META_LINE_CLASS, "mt-2 min-h-5 text-xs text-muted-foreground")
@@ -1397,7 +1431,13 @@ export const IssueDetailPanel = Html.component({
               "description",
               m(msg("Description")),
               access.edit && model.editingBody === null
-                ? [editButton(m(msg("Edit description")), Msg.PressedEditBody())]
+                ? [
+                    editButton(
+                      m(msg("Edit description")),
+                      Msg.PressedEditBody(),
+                      EditDescriptionButton,
+                    ),
+                  ]
                 : [],
               [
                 h.div.class("flex flex-col gap-2").children(
@@ -1516,7 +1556,10 @@ export const IssueDetailPanel = Html.component({
           ? h.div.class("pointer-events-none absolute inset-x-0 bottom-0 z-10 px-3").children(
               h.div.class(COMPOSER_SHELL_CLASS).children(
                 h.form
-                  .class(COMPOSER_HOST_CLASS)
+                  .ref(CommentForm)
+                  .attr("tabindex", "-1")
+                  .class(COMPOSER_HOST_CLASS, "outline-none")
+                  .onMount(RefocusCommentBox({ posting: pending === "comment" }))
                   .on("submit", Msg.PressedSubmitComment())
                   .children(
                     Textarea(h)

@@ -4,6 +4,7 @@ import type {
   PullRequestMergeMethod,
   PullRequestStack,
 } from "@t3tools/contracts";
+import { Html } from "@effect/ui/html";
 import { msg, select, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -73,6 +74,9 @@ import {
   type PullRequestDetailPanelModel,
 } from "./pullRequestDetailSchema.ts";
 import { formatRelativeTimeLabel } from "../../lib/time.ts";
+
+/** Closing the title editor gives focus back to its Edit title button, as apps/web's. */
+export const EditTitleButton = Html.ref("PullRequestEditTitle", "button");
 
 export const MERGE_METHOD_LABEL: Record<PullRequestMergeMethod, string> = {
   merge: msg("Merge"),
@@ -966,36 +970,48 @@ export function PullRequestDetailHeader(h: DetailH, model: PullRequestDetailPane
         ),
       h.div.class("col-span-2 mt-1 min-w-0 px-4 pb-4").children(
         model.editingTitle !== null
-          ? h.div.class("flex items-center gap-2").children(
-              Input(h, {
-                value: model.editingTitle,
-                onUpdate: (value) => Msg.UpdatedTitleDraft({ value }),
-              })
-                .attr(
-                  "aria-label",
-                  m(
-                    msg`${select({ term: "pr" }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} title`,
+          ? h.div
+              .class("flex items-center gap-2")
+              // Escape from the Save and Cancel buttons closes the editor, not the page.
+              .on(
+                "keydown",
+                ({ key, composing }) =>
+                  key === "Escape" && !composing ? Msg.PressedCancelTitle() : undefined,
+                { preventDefault: true },
+              )
+              .children(
+                Input(h, {
+                  value: model.editingTitle,
+                  onUpdate: (value) => Msg.UpdatedTitleDraft({ value }),
+                })
+                  .attr(
+                    "aria-label",
+                    m(
+                      msg`${select({ term: "pr" }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} title`,
+                    ),
+                  )
+                  .on(
+                    "keydown",
+                    ({ key, composing }) =>
+                      key === "Enter"
+                        ? Msg.PressedSaveTitle()
+                        : key === "Escape" && !composing
+                          ? Msg.PressedCancelTitle()
+                          : undefined,
+                    { preventDefault: true },
                   ),
-                )
-                .on("keydown", ({ key }) =>
-                  key === "Enter"
-                    ? Msg.PressedSaveTitle()
-                    : key === "Escape"
-                      ? Msg.PressedCancelTitle()
-                      : undefined,
-                ),
-              Button(h, {
-                variant: "default",
-                size: "sm",
-                disabled: pending === "title",
-                onPress: Msg.PressedSaveTitle(),
-              }).children(m(msg("Save"))),
-              Button(h, {
-                variant: "outline",
-                size: "sm",
-                onPress: Msg.PressedCancelTitle(),
-              }).children(m(msg("Cancel"))),
-            )
+                Button(h, {
+                  variant: "default",
+                  size: "sm",
+                  disabled: pending === "title",
+                  onPress: Msg.PressedSaveTitle(),
+                }).children(m(msg("Save"))),
+                Button(h, {
+                  variant: "outline",
+                  size: "sm",
+                  onPress: Msg.PressedCancelTitle(),
+                }).children(m(msg("Cancel"))),
+              )
           : h.div.class("group flex min-h-7 min-w-0 items-center gap-1 sm:min-h-6").children(
               h.h1
                 .class(
@@ -1009,6 +1025,7 @@ export function PullRequestDetailHeader(h: DetailH, model: PullRequestDetailPane
                     size: "icon-xs",
                     onPress: Msg.PressedEditTitle(),
                   })
+                    .ref(EditTitleButton)
                     .attr("aria-label", m(msg("Edit title")))
                     .class("opacity-0 group-hover:opacity-100 focus-visible:opacity-100")
                     .children(LucideIcon(h, Pencil, { size: 14 }))
