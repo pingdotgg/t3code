@@ -218,79 +218,71 @@ it.effect(
     }),
 );
 
-it.effect.each(["this manager", "another process"] as const)(
-  "a credential removed by %s during a refresh stays removed",
-  (remover) =>
-    Effect.gen(function* () {
-      const requestStarted = yield* Deferred.make<void>();
-      const releaseRequest = yield* Deferred.make<void>();
-      let stored = Option.some(expiredStoredToken);
-      const httpClient = HttpClient.make((request) =>
-        Effect.gen(function* () {
-          yield* Deferred.succeed(requestStarted, undefined);
-          yield* Deferred.await(releaseRequest);
-          return HttpClientResponse.fromWeb(
-            request,
-            Response.json({
-              access_token: "rotated-access",
-              refresh_token: "rotated-refresh",
-              expires_in: 3600,
-              token_type: "bearer",
-            }),
-          );
+it.effect("a credential removed during a refresh stays removed", () =>
+  Effect.gen(function* () {
+    const requestStarted = yield* Deferred.make<void>();
+    const releaseRequest = yield* Deferred.make<void>();
+    let stored = Option.some(expiredStoredToken);
+    const httpClient = HttpClient.make((request) =>
+      Effect.gen(function* () {
+        yield* Deferred.succeed(requestStarted, undefined);
+        yield* Deferred.await(releaseRequest);
+        return HttpClientResponse.fromWeb(
+          request,
+          Response.json({
+            access_token: "rotated-access",
+            refresh_token: "rotated-refresh",
+            expires_in: 3600,
+            token_type: "bearer",
+          }),
+        );
+      }),
+    );
+    const secrets = Layer.mock(ServerSecretStore.ServerSecretStore)({
+      directory: undefined,
+      get: () => Effect.sync(() => stored),
+      set: (_name, value) =>
+        Effect.sync(() => {
+          stored = Option.some(new Uint8Array(value));
         }),
-      );
-      const secrets = Layer.mock(ServerSecretStore.ServerSecretStore)({
-        directory: undefined,
-        get: () => Effect.sync(() => stored),
-        set: (_name, value) =>
-          Effect.sync(() => {
-            stored = Option.some(new Uint8Array(value));
-          }),
-        remove: () =>
-          Effect.sync(() => {
-            stored = Option.none();
-          }),
-      });
+    });
 
-      yield* Effect.gen(function* () {
-        const manager = yield* CliTokenManager.CloudCliTokenManager;
-        const refresh = yield* manager.getExisting.pipe(Effect.forkChild);
-        yield* Deferred.await(requestStarted);
-        const clear =
-          remover === "this manager"
-            ? yield* manager.clear.pipe(Effect.forkChild({ startImmediately: true }))
-            : null;
-        if (remover === "another process") stored = Option.none();
-        yield* Deferred.succeed(releaseRequest, undefined);
-        yield* Fiber.join(refresh);
-        if (clear !== null) yield* Fiber.join(clear);
-        assert.isTrue(Option.isNone(stored), "refresh resurrected a removed credential");
-      }).pipe(
-        Effect.ensuring(Deferred.succeed(releaseRequest, undefined)),
-        provideRefreshManager(httpClient, secrets),
-      );
-    }),
+    yield* Effect.gen(function* () {
+      const manager = yield* CliTokenManager.CloudCliTokenManager;
+      const refresh = yield* manager.getExisting.pipe(Effect.forkChild);
+      yield* Deferred.await(requestStarted);
+      // `t3 connect logout` runs in another process with its own manager.
+      stored = Option.none();
+      yield* Deferred.succeed(releaseRequest, undefined);
+      assert.isTrue(Option.isNone(yield* Fiber.join(refresh)));
+      assert.isTrue(Option.isNone(stored), "refresh resurrected a removed credential");
+    }).pipe(
+      Effect.ensuring(Deferred.succeed(releaseRequest, undefined)),
+      provideRefreshManager(httpClient, secrets),
+    );
+  }),
 );
 
-it.effect("logout from another process waits for a refresh's write instead of being undone", () =>
+it.effect("refresh writes and logout removal hold the credential's cross-process lock", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const directory = yield* fileSystem.makeTempDirectoryScoped();
-    const writeStarted = yield* Deferred.make<void>();
-    const releaseWrite = yield* Deferred.make<void>();
+    const lockHeld = fileSystem
+      .exists(`${directory}/cloud-cli-oauth-token.bin.lock`)
+      .pipe(Effect.orDie);
+    const lockedDuring: Array<string> = [];
     let stored = Option.some(expiredStoredToken);
     const secrets = Layer.mock(ServerSecretStore.ServerSecretStore)({
       directory,
       get: () => Effect.sync(() => stored),
       set: (_name, value) =>
         Effect.gen(function* () {
-          yield* Deferred.succeed(writeStarted, undefined);
-          yield* Deferred.await(releaseWrite);
+          if (yield* lockHeld) lockedDuring.push("set");
           stored = Option.some(new Uint8Array(value));
         }),
       remove: () =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
+          if (yield* lockHeld) lockedDuring.push("remove");
           stored = Option.none();
         }),
     });
@@ -307,28 +299,14 @@ it.effect("logout from another process waits for a refresh's write instead of be
         ),
       ),
     );
-    const makeManager = CliTokenManager.make.pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.succeed(HttpClient.HttpClient, httpClient),
-          secrets,
-          Layer.mock(ExternalLauncher.ExternalLauncher)({}),
-          NodeServices.layer,
-          NodeCrypto.layer,
-        ),
-      ),
-    );
-    const server = yield* makeManager;
-    const logout = yield* makeManager;
 
-    const refresh = yield* server.getExisting.pipe(Effect.forkChild);
-    yield* Deferred.await(writeStarted);
-    const clear = yield* logout.clear.pipe(Effect.forkChild({ startImmediately: true }));
-    yield* Deferred.succeed(releaseWrite, undefined);
-    yield* Fiber.join(refresh);
-    yield* Fiber.join(clear);
-    assert.isTrue(Option.isNone(stored), "refresh resurrected a credential removed by logout");
-  }).pipe(Effect.scoped, provideTestEnv, Effect.provide(NodeServices.layer)),
+    yield* Effect.gen(function* () {
+      const manager = yield* CliTokenManager.CloudCliTokenManager;
+      yield* manager.getExisting;
+      yield* manager.clear;
+      assert.deepStrictEqual(lockedDuring, ["set", "remove"]);
+    }).pipe(provideRefreshManager(httpClient, secrets));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect.each([

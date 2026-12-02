@@ -13,11 +13,12 @@ export const withChatGptSessionLock = <A, E, R>(
   withSecretFileLock(
     directory,
     key,
-    () =>
+    (cause) =>
       new ProviderSetupError({
         instanceId,
         operation: "credential-lock",
         detail: "Could not lock the ChatGPT connection for an update. Try again.",
+        cause,
       }),
     task,
   );

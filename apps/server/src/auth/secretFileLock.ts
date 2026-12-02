@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 export const withSecretFileLock = <A, E, R, L>(
   directory: string | undefined,
   name: string,
-  failure: () => L,
+  failure: (cause: unknown) => L,
   task: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E | L, R> => {
   if (!directory) return task;
@@ -24,8 +24,8 @@ export const withSecretFileLock = <A, E, R, L>(
               stale: 120_000,
               update: 10_000,
               retries: { retries: 80, factor: 1, minTimeout: 500, maxTimeout: 500 },
-              onCompromised: () =>
-                Effect.runSyncWith(services)(Deferred.fail(compromised, failure())),
+              onCompromised: (cause) =>
+                Effect.runSyncWith(services)(Deferred.fail(compromised, failure(cause))),
             }),
           catch: failure,
         }),

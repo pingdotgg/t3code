@@ -205,7 +205,7 @@ export class CloudCliCredentialRemovalError extends Schema.TaggedError<CloudCliC
 
 class CloudCliCredentialLockError extends Schema.TaggedError<CloudCliCredentialLockError>()(
   "CloudCliCredentialLockError",
-  {},
+  { cause: Schema.Defect() },
 ) {
   override get message(): string {
     return "Could not lock the stored T3 Connect CLI credential.";
@@ -503,7 +503,7 @@ export const make = Effect.gen(function* () {
     withSecretFileLock(
       secrets.directory,
       CLOUD_CLI_OAUTH_TOKEN_SECRET,
-      () => new CloudCliCredentialLockError(),
+      (cause) => new CloudCliCredentialLockError({ cause }),
       task,
     );
 
