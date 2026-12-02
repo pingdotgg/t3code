@@ -140,6 +140,32 @@ describe("rankProjectsForPicker", () => {
     ]);
   });
 
+  it("orders by name when the chat count and the newest chat are both tied", () => {
+    const zed = project("zed");
+    const amber = project("amber");
+    const activity = summarize([zed, amber], [thread("zed", DAY), thread("amber", DAY)]);
+    expect(names(rankProjectsForPicker([zed, amber], activity))).toEqual(["amber", "zed"]);
+  });
+
+  it("keeps pinned projects in their given order, whatever their activity", () => {
+    const idle = project("idle", { pinned: true });
+    const busy = project("busy", { pinned: true });
+    const activity = summarize([idle, busy], [thread("busy", DAY), thread("busy", 2 * DAY)]);
+    expect(names(rankProjectsForPicker([idle, busy], activity))).toEqual(["idle", "busy"]);
+  });
+
+  it("puts projects with no chats at all last, A to Z", () => {
+    const stale = project("stale");
+    const empty = project("empty");
+    const blank = project("blank");
+    const activity = summarize([stale, empty, blank], [thread("stale", 300 * DAY)]);
+    expect(names(rankProjectsForPicker([empty, blank, stale], activity))).toEqual([
+      "stale",
+      "blank",
+      "empty",
+    ]);
+  });
+
   it("ranks a project with no recent chats by its newest chat", () => {
     const stale = project("stale");
     const ancient = project("ancient");
