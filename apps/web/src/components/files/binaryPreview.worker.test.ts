@@ -532,3 +532,41 @@ it("opens TAR members whose header uses a signed-byte checksum", async () => {
     vi.unstubAllGlobals();
   }
 });
+
+it("keeps legacy Latin-1 TAR member names distinct and readable", async () => {
+  // GNU tar stores a name's bytes as they are, so a file named "café.txt" on a Latin-1 system
+  // has the single byte 0xE9, which is not valid UTF-8.
+  const encode = (value: string) => new TextEncoder().encode(value);
+  const latin1 = (value: string) => Uint8Array.from(value, (char) => char.charCodeAt(0));
+  const entries = [
+    { path: "café.txt", contents: "ONE" },
+    { path: "cafè.txt", contents: "TWO" },
+  ];
+  const bytes = new Uint8Array(entries.length * 1024 + 1024);
+  entries.forEach((entry, index) => {
+    const offset = index * 1024;
+    const contents = encode(entry.contents);
+    bytes.set(latin1(entry.path), offset);
+    bytes.set(encode(contents.length.toString(8).padStart(11, "0") + "\0"), offset + 124);
+    bytes.set(encode("00000000000\0"), offset + 136);
+    bytes.fill(32, offset + 148, offset + 156);
+    bytes.set(encode("0"), offset + 156);
+    const sum = bytes.subarray(offset, offset + 512).reduce((acc, byte) => acc + byte, 0);
+    bytes.set(encode(sum.toString(8).padStart(6, "0") + "\0 "), offset + 148);
+    bytes.set(contents, offset + 512);
+  });
+
+  try {
+    const request = await startWorker();
+    const result = await request({
+      type: "open",
+      kind: "archive",
+      name: "old.tar",
+      bytes: bytes.buffer,
+    });
+    if (result.type !== "archive") throw new Error(`Expected archive, got ${result.type}`);
+    expect(result.entries.map(({ path }) => path)).toEqual(["café.txt", "cafè.txt"]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
