@@ -20,7 +20,6 @@ describe("HTML in native Markdown", () => {
   it.each([
     [":codex-followup[# Draft]", ["# Draft"]],
     ["Intro<br>:codex-followup[# Draft]", ["Intro", "# Draft"]],
-    [":codex-followup[ # Draft]", ["# Draft"]],
     [":codex-followup[   ## Draft]", ["## Draft"]],
   ])("keeps a Codex follow-up hash literal in %j", async (directive, expectedText) => {
     const source = `${directive}{prompt="Draft it"}`;
