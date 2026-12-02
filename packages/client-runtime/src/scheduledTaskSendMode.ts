@@ -5,7 +5,7 @@ export const SCHEDULED_TASK_SEND_MODES = ScheduledTaskSendMode.literals;
 
 export const SCHEDULED_TASK_SEND_MODE_COPY: Record<
   ScheduledTaskSendMode,
-  { readonly label: Msg; readonly description: string }
+  { readonly label: string | Msg; readonly description: string }
 > = {
   queue: {
     label: msg({ context: "scheduled task delivery mode" })`Queue`,
