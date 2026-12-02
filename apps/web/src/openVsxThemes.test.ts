@@ -358,6 +358,27 @@ describe("Open VSX themes", () => {
     );
     packagedManifest.contributes.themes.pop();
 
+    const emojiLabelThemes = await importOpenVsxThemeExtension({
+      ...extension,
+      name: `${"A".repeat(47)}🎨`,
+    });
+    expect(emojiLabelThemes[0]?.collection?.label).toBe("A".repeat(47));
+    expect(emojiLabelThemes.every((theme) => theme.collection?.label === "A".repeat(47))).toBe(
+      true,
+    );
+
+    const flagLabelThemes = await importOpenVsxThemeExtension({
+      ...extension,
+      name: `${"A".repeat(46)}🇺🇸`,
+    });
+    expect(flagLabelThemes[0]?.collection?.label).toBe("A".repeat(46));
+
+    const oversizedGraphemeThemes = await importOpenVsxThemeExtension({
+      ...extension,
+      name: `e${"\u0301".repeat(50)}`,
+    });
+    expect(oversizedGraphemeThemes[0]?.collection?.label).toBe(extension.collectionId);
+
     packagedManifest.contributes.themes[2]!.path = "./themes/missing.json";
     await rebuildPackage();
     await expect(importOpenVsxThemeExtension(extension)).rejects.toThrow(
