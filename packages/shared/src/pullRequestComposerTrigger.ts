@@ -108,9 +108,9 @@ export function debouncedPullRequestCompletionSearch(
 export function foldPullRequestCompletionSearch(text: string): string {
   return text
     .toLowerCase()
+    .replace(/(?<=i)\u0307/g, "")
     .normalize("NFC")
-    .replace(/ς/g, "σ")
-    .replace(/(?<=i)\u0307/g, "");
+    .replace(/ς/g, "σ");
 }
 
 export function narrowPullRequestMentions<A extends { login: string; name: string | null }>(
