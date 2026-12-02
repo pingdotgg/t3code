@@ -192,20 +192,29 @@ export interface AnytaskSectionGroup {
   readonly totalCountAtLeast: boolean;
 }
 
+interface AnytaskProjectCount {
+  readonly project: string;
+  readonly activeCount: number;
+}
+
 export function collectAnytaskProjects(
   tasks: ReadonlyArray<AnytaskSummary>,
   selectedProject: string | null = null,
-): ReadonlyArray<string> {
-  const set = new Set<string>();
+): ReadonlyArray<AnytaskProjectCount> {
+  const activeCounts = new Map<string, number>();
   for (const task of tasks) {
-    for (const project of task.projects) {
-      set.add(project);
+    const increment = task.state === "done" ? 0 : 1;
+    for (const project of new Set(task.projects)) {
+      activeCounts.set(project, (activeCounts.get(project) ?? 0) + increment);
     }
   }
-  if (selectedProject !== null) {
-    set.add(selectedProject);
+  if (selectedProject !== null && !activeCounts.has(selectedProject)) {
+    activeCounts.set(selectedProject, 0);
   }
-  return Array.from(set).toSorted((left, right) => left.localeCompare(right));
+  return Array.from(activeCounts, ([project, activeCount]) => ({ project, activeCount })).toSorted(
+    (left, right) =>
+      right.activeCount - left.activeCount || left.project.localeCompare(right.project),
+  );
 }
 
 function filterAnytaskSummaries(
