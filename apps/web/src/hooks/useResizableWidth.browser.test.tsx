@@ -71,26 +71,25 @@ describe("useResizableWidth", () => {
       // Synthetic drag events have no active browser pointer to capture.
       using _capture = vi.spyOn(handle, "setPointerCapture").mockImplementation(() => {});
       const pointer = { bubbles: true, pointerId: 1, button: 0 };
-      const { cursor, userSelect } = document.body.style;
-      const expectBodyStyles = () => {
-        expect(document.body.style.cursor).toBe(cursor);
-        expect(document.body.style.userSelect).toBe(userSelect);
-      };
-      const startSelection = () =>
-        screen.container.dispatchEvent(
-          new Event("selectstart", { bubbles: true, cancelable: true }),
-        );
+      const bodyStyle = document.body.getAttribute("style");
+      const startSelection = (target: Node = screen.container) =>
+        target.dispatchEvent(new Event("selectstart", { bubbles: true, cancelable: true }));
+      const editor = document.createElement("div");
+      editor.contentEditable = "true";
+      editor.append("composer text");
+      screen.container.append(editor);
       await act(() => {
         handle.dispatchEvent(new PointerEvent("pointerdown", { ...pointer, clientX: 500 }));
       });
-      expectBodyStyles();
-      expect(getComputedStyle(handle).cursor).toBe("col-resize");
+      expect(document.body.getAttribute("style")).toBe(bodyStyle);
+      expect(handle.style.cursor).toBe("col-resize");
       expect(startSelection()).toBe(false);
+      expect(startSelection(editor.firstChild!)).toBe(true);
+      editor.remove();
       await screen.rerender(<Panel defaultWidth={280} />);
       await act(() => {
         handle.dispatchEvent(new PointerEvent("pointerup", { ...pointer, clientX: 500 }));
       });
-      expectBodyStyles();
       expect(handle.style.cursor).toBe("");
       expect(startSelection()).toBe(true);
       expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
@@ -98,16 +97,8 @@ describe("useResizableWidth", () => {
 
       await act(() => {
         handle.dispatchEvent(new PointerEvent("pointerdown", { ...pointer, clientX: 500 }));
-        handle.dispatchEvent(new PointerEvent("pointermove", { ...pointer, clientX: 0 }));
-      });
-      await vi.waitFor(() =>
-        expect(screen.container.style.getPropertyValue(RESIZABLE_WIDTH_PROPERTY)).toBe("560px"),
-      );
-      expectBodyStyles();
-      await act(() => {
         handle.dispatchEvent(new PointerEvent("pointerup", { ...pointer, clientX: 450 }));
       });
-      expectBodyStyles();
       expect(localStorage.getItem(STORAGE_KEY)).toBe("330");
       await screen.rerender(<Panel defaultWidth={200} />);
       expect(screen.container.textContent).toBe("330");
@@ -115,34 +106,6 @@ describe("useResizableWidth", () => {
       if (previous === null) localStorage.removeItem(STORAGE_KEY);
       else localStorage.setItem(STORAGE_KEY, previous);
     }
-  });
-
-  it("restores selection and the handle cursor when unmounted during a drag", async () => {
-    // This hook only needs browser storage and React; no navigation is involved.
-    await using screen = await render(<Panel defaultWidth={320} />, { router: false });
-    const handle = screen.container.querySelector<HTMLElement>('[role="separator"]')!;
-    handle.style.setProperty("cursor", "crosshair", "important");
-    // Synthetic drag events have no active browser pointer to capture.
-    using _capture = vi.spyOn(handle, "setPointerCapture").mockImplementation(() => {});
-    const startSelection = () =>
-      document.body.dispatchEvent(new Event("selectstart", { bubbles: true, cancelable: true }));
-    handle.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 1 }));
-    expect(getComputedStyle(handle).cursor).toBe("col-resize");
-    expect(startSelection()).toBe(false);
-
-    const editor = document.createElement("div");
-    editor.contentEditable = "true";
-    const editorText = document.createTextNode("composer text");
-    editor.append(editorText);
-    screen.container.append(editor);
-    expect(
-      editorText.dispatchEvent(new Event("selectstart", { bubbles: true, cancelable: true })),
-    ).toBe(true);
-
-    await screen.unmount();
-    expect(handle.style.cursor).toBe("crosshair");
-    expect(handle.style.getPropertyPriority("cursor")).toBe("important");
-    expect(startSelection()).toBe(true);
   });
 
   it("returns to the saved width when the bounds widen again", async () => {

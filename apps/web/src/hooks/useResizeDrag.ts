@@ -124,6 +124,7 @@ function createResizeDrag<T extends HTMLElement>() {
         frame: null,
         onBlur,
       };
+      // Not on body: body style writes restyle the whole document on every drag.
       target.style.setProperty("cursor", "col-resize", previousCursorPriority);
     },
     onPointerMove(event: PointerEvent<T>) {
