@@ -7,7 +7,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import type { PullRequestDetail, PullRequestStack } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { msg } from "gt-i18n";
+import { msg, select } from "gt-i18n";
 import { useCallback, useMemo, useRef } from "react";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
@@ -102,17 +102,11 @@ export function pullRequestStackMerge(
   const reason =
     blocker === "not-in-stack"
       ? resolve(
-          msg(
-            "This {term, select, mr {merge request} cr {change request} other {pull request}} is no longer in the stack. Refresh it.",
-            { term },
-          ),
+          msg`This ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })} is no longer in the stack. Refresh it.`,
         )
       : blocker === "no-open-layers"
         ? resolve(
-            msg(
-              "There are no open layers to merge through this {term, select, mr {merge request} cr {change request} other {pull request}}.",
-              { term },
-            ),
+            msg`There are no open layers to merge through this ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}.`,
           )
         : blocker === "closed-layers"
           ? resolve(msg("Reopen the closed layers before merging this stack."))

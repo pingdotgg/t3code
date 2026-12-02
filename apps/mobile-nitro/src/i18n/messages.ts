@@ -1,20 +1,17 @@
 import { resolveLocaleSelection } from "@t3tools/client-runtime/locales";
-import { decodeOptions, gtFallback } from "gt-i18n";
-import { hashMessage } from "gt-i18n/internal";
-import type { MFunctionType } from "gt-i18n/types";
+import { initializeGT, m as gtM, setLocale, type M } from "gt-i18n";
 import { useSyncExternalStore } from "react";
 
 import gtConfig from "../../../mobile/gt.config.json" with { type: "json" };
 
-type Catalog = Readonly<Record<string, unknown>>;
-export type MessageResolver = MFunctionType;
+export type MessageResolver = M;
 
 export const DEFAULT_LOCALE = gtConfig.defaultLocale;
 export const SUPPORTED_LOCALES: ReadonlyArray<string> = [DEFAULT_LOCALE, ...gtConfig.locales];
 
 // apps/mobile's committed catalogs: apps/mobile's gt.config.json scans this app too, so one
 // `vp run i18n:generate` there keeps both apps' keys. English is the source and loads nothing.
-const CATALOGS: Readonly<Record<string, () => Promise<{ readonly default: Catalog }>>> = {
+const CATALOGS: Readonly<Record<string, () => Promise<{ readonly default: unknown }>>> = {
   es: () => import("../../../mobile/src/i18n/translations/es.json", { with: { type: "json" } }),
   zh: () => import("../../../mobile/src/i18n/translations/zh.json", { with: { type: "json" } }),
   "pt-BR": () =>
@@ -28,46 +25,53 @@ const CATALOGS: Readonly<Record<string, () => Promise<{ readonly default: Catalo
   sv: () => import("../../../mobile/src/i18n/translations/sv.json", { with: { type: "json" } }),
 };
 
-const loadedCatalogs = new Map<string, Catalog>([[DEFAULT_LOCALE, {}]]);
+// Sets GT up before it returns its promise; the default locale ("en") renders synchronously with
+// no catalog load, so unit tests and first paint work immediately without waiting on async setup.
+void initializeGT({
+  defaultLocale: DEFAULT_LOCALE,
+  locales: [...SUPPORTED_LOCALES],
+  loadTranslations: async (locale) => {
+    const load = CATALOGS[locale];
+    return load ? (await load()).default : {};
+  },
+});
+
 const listeners = new Set<() => void>();
 let activeLocale = DEFAULT_LOCALE;
 let formattingLocale = DEFAULT_LOCALE;
-let requestedLocale = DEFAULT_LOCALE;
+let requestedGeneration = 0;
 
-const hasIcuSyntax = (text: string) =>
-  text.includes("{") || text.includes("'") || text.includes("<");
-
-function resolve(locale: string, catalog: Catalog, message: string, variables = {}): string {
-  const decoded = decodeOptions(message);
-  const source = typeof decoded?.$_source === "string" ? decoded.$_source : message;
-  const options = typeof decoded?.$_source === "string" ? decoded : variables;
-  const target =
-    locale === DEFAULT_LOCALE
-      ? undefined
-      : catalog[hashMessage(source, { ...options, $format: "ICU" })];
-  if (typeof target === "string") {
-    if (!hasIcuSyntax(target)) return target;
-    return gtFallback(target, { ...options, $locale: locale, $_fallback: source });
+// Hermes is slow to re-hash plain `msg("...")` strings during 120fps scrolling. In English a plain
+// string is already the output; in other locales cache each plain string per active locale.
+function makeResolver(locale: string): MessageResolver {
+  if (locale === DEFAULT_LOCALE) {
+    return ((message, values) =>
+      message == null || typeof message === "string"
+        ? message
+        : gtM(message, values)) as MessageResolver;
   }
-  if (!hasIcuSyntax(source)) return source;
-  // Untranslated text is English, so it takes English plural rules.
-  return gtFallback(source, { ...options, $locale: DEFAULT_LOCALE });
+  const plainCache = new Map<string, string>();
+  return ((message, values) => {
+    if (message == null) return message;
+    if (typeof message === "string") {
+      const cached = plainCache.get(message);
+      if (cached !== undefined) return cached;
+      const resolved = gtM(message, values);
+      plainCache.set(message, resolved);
+      return resolved;
+    }
+    return gtM(message, values);
+  }) as MessageResolver;
 }
 
-const makeResolver = (locale: string, catalog: Catalog) =>
-  ((message, variables) =>
-    typeof message === "string"
-      ? resolve(locale, catalog, message, variables)
-      : message) as MessageResolver;
-
-let activeResolver = makeResolver(DEFAULT_LOCALE, {});
+let activeResolver = makeResolver(DEFAULT_LOCALE);
 
 /**
- * Resolves a `msg()` string in the current UI language, at call time. For code outside React
+ * Resolves a `msg()` message in the current UI language, at call time. For code outside React
  * (alerts, stores, notifications). Components use `useMessages()` so they re-render on a switch.
  */
-export const m: MessageResolver = ((message, variables) =>
-  activeResolver(message, variables)) as MessageResolver;
+export const m: MessageResolver = ((message, values) =>
+  activeResolver(message, values)) as MessageResolver;
 
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
@@ -104,19 +108,15 @@ export async function applyLanguage(
     SUPPORTED_LOCALES,
     DEFAULT_LOCALE,
   );
-  const locale = selection.catalogLocale;
-  requestedLocale = locale;
-  let catalog = loadedCatalogs.get(locale);
-  if (catalog === undefined) {
-    const load = CATALOGS[locale];
-    catalog = load ? (await load()).default : {};
-    loadedCatalogs.set(locale, catalog);
-  }
+  const generation = ++requestedGeneration;
+  await setLocale(selection.catalogLocale);
   // A later call may have asked for another language while this catalog loaded.
-  if (requestedLocale !== locale) return;
-  if (locale === activeLocale && selection.formattingLocale === formattingLocale) return;
-  activeLocale = locale;
+  if (generation !== requestedGeneration) return;
+  if (selection.catalogLocale === activeLocale && selection.formattingLocale === formattingLocale) {
+    return;
+  }
+  activeLocale = selection.catalogLocale;
   formattingLocale = selection.formattingLocale;
-  activeResolver = makeResolver(locale, catalog);
+  activeResolver = makeResolver(selection.catalogLocale);
   for (const listener of listeners) listener();
 }

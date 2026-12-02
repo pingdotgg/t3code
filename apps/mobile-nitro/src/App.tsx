@@ -124,14 +124,14 @@ function detailScreens(m: MessageResolver) {
         name="PullRequestDiff"
         component={SideSafePullRequestDiff}
         options={({ route }) => ({
-          title: m(msg("#{number} changes", { number: route.params.number })),
+          title: m(msg`#${{ number: route.params.number }} changes`),
         })}
       />
       <TabStack.Screen
         name="PullRequestGuideStop"
         component={PullRequestGuideStopScreen}
         options={({ route }) => ({
-          title: m(msg("Stop {position}", { position: route.params.position + 1 })),
+          title: m(msg`Stop ${{ position: route.params.position + 1 }}`),
         })}
       />
       <TabStack.Screen
@@ -167,7 +167,7 @@ function detailScreens(m: MessageResolver) {
         name="PullRequestLabels"
         component={PullRequestLabelsScreen}
         options={{
-          title: m(msg("Labels", { $context: "pull request labels sheet title" })),
+          title: m(msg({ context: "pull request labels sheet title" })`Labels`),
         }}
       />
       <TabStack.Screen
@@ -188,7 +188,7 @@ function detailScreens(m: MessageResolver) {
       <TabStack.Screen
         name="ThreadReview"
         component={SideSafeThreadReview}
-        options={{ title: m(msg("Review", { $context: "screen title, thread code review" })) }}
+        options={{ title: m(msg({ context: "screen title, thread code review" })`Review`) }}
       />
       <TabStack.Screen
         name="HtmlRender"
@@ -203,12 +203,12 @@ function detailScreens(m: MessageResolver) {
       <TabStack.Screen
         name="ThreadBrowserPreview"
         component={BrowserPreviewScreen}
-        options={{ title: m(msg("Browser", { $context: "screen title" })), headerShown: false }}
+        options={{ title: m(msg({ context: "screen title" })`Browser`), headerShown: false }}
       />
       <TabStack.Screen
         name="ThreadLocalPreview"
         component={LocalPreviewScreen}
-        options={{ title: m(msg("Browser", { $context: "screen title" })), headerShown: false }}
+        options={{ title: m(msg({ context: "screen title" })`Browser`), headerShown: false }}
       />
       <TabStack.Screen
         name="ThreadReviewComment"
@@ -224,7 +224,7 @@ function detailScreens(m: MessageResolver) {
         name="ThreadFile"
         component={ThreadFileScreen}
         options={({ route }) => ({
-          title: route.params.path.split("/").at(-1) ?? m(msg("File", { $context: "noun" })),
+          title: route.params.path.split("/").at(-1) ?? m(msg({ context: "noun" })`File`),
         })}
       />
       <TabStack.Screen
@@ -240,7 +240,7 @@ function detailScreens(m: MessageResolver) {
       <TabStack.Screen
         name="GitOverview"
         component={GitOverviewScreen}
-        options={{ title: m(msg("Git", { $context: "screen title" })) }}
+        options={{ title: m(msg({ context: "screen title" })`Git`) }}
       />
       <TabStack.Screen
         name="GitCommit"
@@ -291,7 +291,7 @@ function detailScreens(m: MessageResolver) {
         name="LinkedThread"
         component={LinkedThreadScreen}
         options={({ route }) => ({
-          title: route.params.title ?? m(msg("Thread on {label}", { label: route.params.label })),
+          title: route.params.title ?? m(msg`Thread on ${{ label: route.params.label }}`),
         })}
       />
       <TabStack.Screen
@@ -345,7 +345,7 @@ function ChatsTab() {
       <TabStack.Screen
         name="Chats"
         component={HomeScreen}
-        options={{ title: m(msg("Chats", { $context: "navigation tab, list of chat threads" })) }}
+        options={{ title: m(msg({ context: "navigation tab, list of chat threads" })`Chats`) }}
       />
       {detailScreens(m)}
     </TabStack.Navigator>
@@ -373,12 +373,12 @@ function UsageTab() {
       <UsageStack.Screen
         name="Usage"
         component={UsageScreen}
-        options={{ title: m(msg("Usage", { $context: "navigation tab, provider usage limits" })) }}
+        options={{ title: m(msg({ context: "navigation tab, provider usage limits" })`Usage`) }}
       />
       <UsageStack.Screen
         name="UsageAccount"
         component={UsageAccountScreen}
-        options={{ title: m(msg("Account", { $context: "screen title" })) }}
+        options={{ title: m(msg({ context: "screen title" })`Account`) }}
       />
     </UsageStack.Navigator>
   );
@@ -438,7 +438,7 @@ function TabsScreen() {
         name="Chats"
         component={ChatsTab}
         options={{
-          title: m(msg("Chats", { $context: "navigation tab, list of chat threads" })),
+          title: m(msg({ context: "navigation tab, list of chat threads" })`Chats`),
           tabBarIcon: Platform.select({
             ios: { sfSymbol: "text.bubble" },
             android: androidSymbolIcons["text.bubble"],
@@ -449,7 +449,7 @@ function TabsScreen() {
         name="PullRequests"
         component={PullRequestsTab}
         options={{
-          title: m(msg("PRs", { $context: "navigation tab, pull requests" })),
+          title: m(msg({ context: "navigation tab, pull requests" })`PRs`),
           tabBarIcon: pullRequestIcon,
         }}
       />
@@ -457,7 +457,7 @@ function TabsScreen() {
         name="UsageTab"
         component={UsageTab}
         options={{
-          title: m(msg("Usage", { $context: "navigation tab, provider usage limits" })),
+          title: m(msg({ context: "navigation tab, provider usage limits" })`Usage`),
           tabBarIcon: Platform.select({
             ios: { sfSymbol: "chart.bar.xaxis" },
             android: androidSymbolIcons["chart.bar.xaxis"],

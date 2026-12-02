@@ -114,9 +114,9 @@ function StopButton(props: { readonly environmentId: EnvironmentId; readonly sub
     const confirmed = await confirmAction({
       title: workflow ? m(msg("Stop workflow?")) : m(msg("Stop agent?")),
       message: workflow
-        ? m(msg("Every running agent in {label} stops.", { label }))
-        : m(msg("Stop {label}?", { label })),
-      actionTitle: m(msg("Stop", { $context: "verb, confirm button" })),
+        ? m(msg`Every running agent in ${{ label }} stops.`)
+        : m(msg`Stop ${{ label }}?`),
+      actionTitle: m(msg({ context: "verb, confirm button" })`Stop`),
       destructive: true,
     });
     if (!confirmed) return;
@@ -189,7 +189,7 @@ function AgentRow(props: {
           </Text>
           {subagent.remoteChild === undefined ? null : (
             <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flexShrink: 1 }}>
-              {m(msg("on {label}", { label: subagent.remoteChild.label }))}
+              {m(msg`on ${{ label: subagent.remoteChild.label }}`)}
             </Text>
           )}
           <View layout={{ flex: 1 }} />

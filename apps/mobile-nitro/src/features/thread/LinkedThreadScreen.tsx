@@ -161,7 +161,7 @@ export function LinkedThreadScreen() {
             >
               <ActivityIndicator />
               <Text fontSize={14} color={theme.muted}>
-                {m(msg("Reading from {label}…", { label: target.label }))}
+                {m(msg`Reading from ${{ label: target.label }}…`)}
               </Text>
             </View>
           ) : (
@@ -218,8 +218,8 @@ export function LinkedThreadScreen() {
         </Text>
         <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
           {working
-            ? m(msg("On {label} via {via} · Working", { label: target.label, via }))
-            : m(msg("On {label} via {via}", { label: target.label, via }))}
+            ? m(msg`On ${{ label: target.label }} via ${{ via }} · Working`)
+            : m(msg`On ${{ label: target.label }} via ${{ via }}`)}
         </Text>
       </View>
     </View>

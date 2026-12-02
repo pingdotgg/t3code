@@ -233,8 +233,7 @@ export function ServerUpdateSection(props: {
           input: { targetVersion },
         });
     setBusy(null);
-    if (result._tag === "Success")
-      setNotice(mNow(msg("Updated to {version}.", { version: targetVersion })));
+    if (result._tag === "Success") setNotice(mNow(msg`Updated to ${{ version: targetVersion }}.`));
     else setError(failureText(result, mNow));
   };
 
@@ -245,27 +244,21 @@ export function ServerUpdateSection(props: {
         ? m(msg("Installing update…"))
         : m(msg("Downloading update…"))
     : props.outdated && release === null
-      ? m(
-          msg("This app needs a newer version of {product} on this machine.", {
-            product: "T3 Code",
-          }),
-        )
+      ? m(msg`This app needs a newer version of ${{ product: "T3 Code" }} on this machine.`)
       : release === null
         ? null
         : release.targetVersion === null
           ? m(msg("You are up to date."))
-          : m(msg("Version {version} is available.", { version: release.targetVersion }));
+          : m(msg`Version ${{ version: release.targetVersion }} is available.`);
 
   return (
     <GroupedSection title="T3 Code">
       <TextBlock
-        title={
-          version === null ? m(msg("Update required")) : m(msg("Version {version}", { version }))
-        }
+        title={version === null ? m(msg("Update required")) : m(msg`Version ${{ version }}`)}
         lines={[
           managedPolicy === undefined
             ? undefined
-            : m(msg("Managed by {organization}.", { organization: managedPolicy.organization })),
+            : m(msg`Managed by ${{ organization: managedPolicy.organization }}.`),
           updatesDenial,
           updatesDenial === undefined ? status : undefined,
           notice,
@@ -277,11 +270,7 @@ export function ServerUpdateSection(props: {
       {supportUrl === undefined ? null : (
         <ActionRow
           icon="questionmark.bubble"
-          title={m(
-            msg("Get help from {organization}", {
-              organization: managedPolicy?.organization ?? "",
-            }),
-          )}
+          title={m(msg`Get help from ${{ organization: managedPolicy?.organization ?? "" }}`)}
           onPress={() => openUrl(supportUrl)}
         />
       )}
@@ -307,7 +296,7 @@ export function ServerUpdateSection(props: {
           title={
             state.status === "failed"
               ? m(msg("Retry update"))
-              : m(msg("Update to {version}", { version: release.targetVersion }))
+              : m(msg`Update to ${{ version: release.targetVersion }}`)
           }
           confirmTitle={m(
             msg("Tap again to update and restart. Running threads may be interrupted."),
@@ -399,7 +388,7 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
                 lines={[
                   latest == null
                     ? installed
-                    : m(msg("{version} · Latest {latest}", { version: installed, latest })),
+                    : m(msg`${{ version: installed }} · Latest ${{ latest }}`),
                   update === undefined || update.status === "idle"
                     ? undefined
                     : (update.message ?? m(PROVIDER_UPDATE_LABELS[update.status])),
@@ -414,7 +403,7 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
               {canUpdateProvider(provider) ? (
                 <ActionRow
                   icon="arrow.up.circle"
-                  title={m(msg("Update {provider}", { provider: name }))}
+                  title={m(msg`Update ${{ provider: name }}`)}
                   busy={pending === provider.instanceId}
                   disabled={!canManage || providerBusy}
                   onPress={() =>

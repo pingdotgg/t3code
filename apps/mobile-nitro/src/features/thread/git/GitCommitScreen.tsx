@@ -116,12 +116,7 @@ export function GitCommitScreen() {
               </Text>
               <Text fontSize={12} color={theme.secondary}>
                 {m(
-                  msg("{selected} of {total} selected · +{insertions} −{deletions}", {
-                    selected: selected.length,
-                    total: files.length,
-                    insertions: formatDiffCount(insertions),
-                    deletions: formatDiffCount(deletions),
-                  }),
+                  msg`${{ selected: selected.length }} of ${{ total: files.length }} selected · +${{ insertions: formatDiffCount(insertions) }} −${{ deletions: formatDiffCount(deletions) }}`,
                 )}
               </Text>
             </View>
@@ -130,7 +125,7 @@ export function GitCommitScreen() {
                 label={
                   allSelected
                     ? m(msg("Deselect all"))
-                    : m(msg("Select all", { $context: "selects every changed file to commit" }))
+                    : m(msg({ context: "selects every changed file to commit" })`Select all`)
                 }
                 tone="text"
                 compact

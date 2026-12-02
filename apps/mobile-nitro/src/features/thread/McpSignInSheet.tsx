@@ -89,7 +89,7 @@ function openMcpSignInSheet(target: SheetTarget) {
   }
   uikit().presentSheet(
     sheet,
-    mNow(msg("Sign in to {server}", { server: target.target.server })),
+    mNow(msg`Sign in to ${{ server: target.target.server }}`),
     "",
     [],
     () => {},

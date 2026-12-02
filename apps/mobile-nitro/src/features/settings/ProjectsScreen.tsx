@@ -12,7 +12,7 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { msg } from "gt-i18n";
+import { msg, plural, part } from "gt-i18n";
 import { useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -38,7 +38,9 @@ import { ProjectRepositoriesSection } from "./ProjectRepositoriesSection.tsx";
 type Navigation = StackNavigationProp<SettingsRoutes & AddProjectRoutes>;
 
 const checkoutCount = (count: number, m: MessageResolver) =>
-  m(msg("{count, plural, one {{count} checkout} other {{count} checkouts}}", { count }));
+  m(
+    msg`${plural({ count }, { one: part`${{ count }} checkout`, other: part`${{ count }} checkouts` })}`,
+  );
 
 export function ProjectsScreen() {
   const navigation = useNavigation<Navigation>();
@@ -77,7 +79,7 @@ export function ProjectsScreen() {
       ) : null}
       {archived.length > 0 ? (
         <GroupedSection
-          title={m(msg("Archived", { $context: "section heading for archived projects" }))}
+          title={m(msg({ context: "section heading for archived projects" })`Archived`)}
         >
           {archived.map(row)}
         </GroupedSection>
@@ -207,7 +209,7 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
           : { footer: m(msg("Connect every machine with this project to change this.")) })}
       >
         <ToggleRow
-          title={m(msg("Pin", { $context: "verb, keep the project at the top" }))}
+          title={m(msg({ context: "verb, keep the project at the top" })`Pin`)}
           description={m(msg("Pinned projects come first in project pickers."))}
           value={props.group.pinned}
           disabled={!canOrganize || pending}
@@ -250,11 +252,7 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
           title={
             members.length === 1
               ? m(msg("Repositories"))
-              : m(
-                  msg("Repositories · {environment}", {
-                    environment: labelOf(member) ?? m(msg("Environment")),
-                  }),
-                )
+              : m(msg`Repositories · ${{ environment: labelOf(member) ?? m(msg("Environment")) }}`)
           }
         />
       ))}

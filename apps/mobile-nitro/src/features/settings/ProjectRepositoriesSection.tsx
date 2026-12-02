@@ -17,7 +17,7 @@ import {
   type WorkspaceFolderState,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { msg } from "gt-i18n";
+import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";
 import { Text } from "nitro-ui-renderer";
 
@@ -32,10 +32,10 @@ import { useTheme } from "../../ui/theme.ts";
 import { alert, confirmAlert } from "../../ui/uikit.ts";
 import { TextBlock } from "./controls.tsx";
 
-const FOLDER_STATE_LABELS: Record<WorkspaceFolderState, string> = {
+const FOLDER_STATE_LABELS: Record<WorkspaceFolderState, string | Msg> = {
   git: msg("Git repository"),
-  plain: msg("Folder", { $context: "a plain folder that is not a Git repository" }),
-  missing: msg("Missing", { $context: "folder state: not found on disk" }),
+  plain: msg({ context: "a plain folder that is not a Git repository" })`Folder`,
+  missing: msg({ context: "folder state: not found on disk" })`Missing`,
 };
 
 const NO_RESULT = Atom.make(AsyncResult.initial<never, never>(false)).pipe(
@@ -120,11 +120,9 @@ export function ProjectRepositoriesSection(props: {
     void confirmAlert({
       title: m(msg("Remove folder")),
       message: m(
-        msg("Agents in this project stop working in {name}. Files on disk are not touched.", {
-          name: folder.name,
-        }),
+        msg`Agents in this project stop working in ${{ name: folder.name }}. Files on disk are not touched.`,
       ),
-      confirmTitle: m(msg("Remove", { $context: "verb, removes a folder from the project" })),
+      confirmTitle: m(msg({ context: "verb, removes a folder from the project" })`Remove`),
       destructive: true,
     }).then((confirmed) => {
       if (confirmed) void save({ untrack: folder.path });
@@ -134,7 +132,7 @@ export function ProjectRepositoriesSection(props: {
     if (appendTrackedFolders(added, [folder]) === null) {
       alert(
         m(msg("Too many folders")),
-        m(msg("A project can cover up to {max} folders.", { max: PROJECT_TRACKED_FOLDERS_MAX })),
+        m(msg`A project can cover up to ${{ max: PROJECT_TRACKED_FOLDERS_MAX }} folders.`),
       );
       return;
     }
@@ -187,7 +185,7 @@ export function ProjectRepositoriesSection(props: {
                   }}
                 >
                   <Text fontSize={12} fontWeight="medium" color={theme.danger}>
-                    {m(msg("Remove", { $context: "verb, removes a folder from the project" }))}
+                    {m(msg({ context: "verb, removes a folder from the project" })`Remove`)}
                   </Text>
                 </Pressable>
               )
@@ -198,8 +196,8 @@ export function ProjectRepositoriesSection(props: {
           <GroupedRow
             key={folder.path}
             icon="plus"
-            title={m(msg("Add {name}", { name: folder.name }))}
-            subtitle={m(msg("Listed in the workspace file · {path}", { path: folder.path }))}
+            title={m(msg`Add ${{ name: folder.name }}`)}
+            subtitle={m(msg`Listed in the workspace file · ${{ path: folder.path }}`)}
             {...(inert
               ? { tint: theme.tertiary }
               : { tint: theme.primary, onPress: () => add(folder) })}

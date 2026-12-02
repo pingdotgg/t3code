@@ -19,7 +19,7 @@ import {
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { msg } from "gt-i18n";
+import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
@@ -89,16 +89,10 @@ export function setEnvironmentEnabled(environmentId: EnvironmentId, enabled: boo
   void runAtomCommand(appAtomRegistry, environmentCatalog.setEnabled, { environmentId, enabled });
 }
 
-const RELAY_REMOVAL_ACCOUNT_NOTE: Record<Discovery.RelayEnvironmentRegistration, string> = {
-  registered: msg(
-    "It stays on your {connect} account and keeps its host space. Deregister it under {account} → {connect} to free it.",
-    { connect: "T3 Connect", account: "T3 Account" },
-  ),
-  unregistered: msg("It's no longer on your {connect} account.", { connect: "T3 Connect" }),
-  unknown: msg(
-    "This doesn't change your {connect} account. To deregister it there, use {account} → {connect}.",
-    { connect: "T3 Connect", account: "T3 Account" },
-  ),
+const RELAY_REMOVAL_ACCOUNT_NOTE: Record<Discovery.RelayEnvironmentRegistration, string | Msg> = {
+  registered: msg`It stays on your ${{ connect: "T3 Connect" }} account and keeps its host space. Deregister it under ${{ account: "T3 Account" }} → ${{ connect: "T3 Connect" }} to free it.`,
+  unregistered: msg`It's no longer on your ${{ connect: "T3 Connect" }} account.`,
+  unknown: msg`This doesn't change your ${{ connect: "T3 Connect" }} account. To deregister it there, use ${{ account: "T3 Account" }} → ${{ connect: "T3 Connect" }}.`,
 };
 
 /** apps/mobile's onRemoveEnvironmentPress: confirms, and resolves whether it removed. */
@@ -119,10 +113,10 @@ export async function removeEnvironment(environmentId: EnvironmentId): Promise<b
     removeIndex = withAccount ? 2 : 1;
     choice = await showAlert(
       mNow(msg("Remove from this device?")),
-      `${mNow(msg("Forget {name} and its cached threads on this device.", { name }))}\n\n${mNow(RELAY_REMOVAL_ACCOUNT_NOTE[registration])}`,
+      `${mNow(msg`Forget ${{ name }} and its cached threads on this device.`)}\n\n${mNow(RELAY_REMOVAL_ACCOUNT_NOTE[registration])}`,
       [
         { title: mNow(msg("Cancel")), style: "cancel" },
-        ...(withAccount ? [{ title: mNow(msg("Open {account}", { account: "T3 Account" })) }] : []),
+        ...(withAccount ? [{ title: mNow(msg`Open ${{ account: "T3 Account" }}`) }] : []),
         { title: mNow(msg("Remove")), style: "destructive" },
       ],
     );
@@ -134,10 +128,7 @@ export async function removeEnvironment(environmentId: EnvironmentId): Promise<b
     choice = await showAlert(
       mNow(msg("Remove from this device?")),
       mNow(
-        msg(
-          "Forget {name} and its cached threads on this device. Switch it off instead to keep it saved.",
-          { name },
-        ),
+        msg`Forget ${{ name }} and its cached threads on this device. Switch it off instead to keep it saved.`,
       ),
       [
         { title: mNow(msg("Cancel")), style: "cancel" },
@@ -169,9 +160,9 @@ export function ConnectionDiagnosisDetails(props: {
             color={hop.result === "failed" ? theme.danger : theme.secondary}
           >
             {hop.result === "failed"
-              ? m(msg("{mark}  {hop} · Failed", { mark: mark[hop.result], hop: hop.label }))
+              ? m(msg`${{ mark: mark[hop.result] }}  ${{ hop: hop.label }} · Failed`)
               : hop.result === "unchecked"
-                ? m(msg("{mark}  {hop} · Not checked", { mark: mark[hop.result], hop: hop.label }))
+                ? m(msg`${{ mark: mark[hop.result] }}  ${{ hop: hop.label }} · Not checked`)
                 : `${mark[hop.result]}  ${hop.label}`}
           </Text>
         ))}
@@ -339,7 +330,7 @@ export function ConnectionEnvironmentRow(props: {
   const connection = presentation.connection;
   const statusLabel =
     !entry.enabled && !status.unsupported
-      ? m(msg("Off", { $context: "environment is switched off" }))
+      ? m(msg({ context: "environment is switched off" })`Off`)
       : environmentStatusText(connection, m);
   const traceId = status.enabled ? connection.traceId : null;
   const failed = status.enabled && connection.error !== null;
@@ -406,7 +397,7 @@ export function ConnectionEnvironmentRow(props: {
               </Text>
               {status.state.attempt > 0 ? (
                 <Text fontSize={12} color={theme.secondary}>
-                  {m(msg("Retrying · attempt {attempt}", { attempt: status.state.attempt }))}
+                  {m(msg`Retrying · attempt ${{ attempt: status.state.attempt }}`)}
                 </Text>
               ) : null}
             </>
@@ -464,15 +455,13 @@ export function ConnectionEnvironmentRow(props: {
           {relay ? (
             <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
               {m(
-                msg("Managed by {product}. Tunnel details update automatically.", {
-                  product: "T3 Connect",
-                }),
+                msg`Managed by ${{ product: "T3 Connect" }}. Tunnel details update automatically.`,
               )}
             </Text>
           ) : (
             <>
               <FormField
-                label={m(msg("Label", { $context: "noun, environment name field" }))}
+                label={m(msg({ context: "noun, environment name field" })`Label`)}
                 placeholder={m(msg("My MacBook"))}
                 defaultValue={label}
                 onChange={setLabelInput}
@@ -610,7 +599,7 @@ function ConnectedCloudRow(props: {
   const live = status.enabled || status.unsupported;
   const awaitingApproval = status.enabled && connection.awaitingApproval === true;
   const statusText = !live
-    ? m(msg("Off", { $context: "environment is switched off" }))
+    ? m(msg({ context: "environment is switched off" })`Off`)
     : status.diagnosis !== null
       ? status.diagnosis.headline
       : environmentStatusText(
@@ -802,7 +791,7 @@ export function CloudEnvironmentRows(props: {
       {discoveryError !== null && !discovery.refreshing ? (
         <Card padding={20}>
           <Text fontSize={16} fontWeight="bold" color={theme.foreground}>
-            {m(msg("Could not load {product} environments", { product: "T3 Connect" }))}
+            {m(msg`Could not load ${{ product: "T3 Connect" }} environments`)}
           </Text>
           <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
             {errorDisplayMessage(discoveryError, m) ?? discoveryError.message}

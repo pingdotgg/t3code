@@ -17,7 +17,7 @@ import type {
   PullRequestReviewerCandidateList,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { msg } from "gt-i18n";
+import { msg, select } from "gt-i18n";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
@@ -52,9 +52,7 @@ const TRUNCATED_LABELS: Record<
     resolve(msg("The provider has more reviewers than are listed here. Search to find them.")),
   "search-failed": (error, resolve) =>
     resolve(
-      msg("Only listed reviewers are matched: the provider search failed. {error}", {
-        error: error ?? "",
-      }),
+      msg`Only listed reviewers are matched: the provider search failed. ${{ error: error ?? "" }}`,
     ),
   "search-truncated": (_error, resolve) =>
     resolve(msg("More reviewers match than the provider returned. Keep typing to narrow it down.")),
@@ -149,8 +147,8 @@ export function PullRequestReviewersScreen() {
           const logins = batch.map((person) => person.login).join(", ");
           showAlert(
             requested
-              ? mNow(msg("Couldn't request a review from {logins}", { logins }))
-              : mNow(msg("Couldn't remove the review request from {logins}", { logins })),
+              ? mNow(msg`Couldn't request a review from ${{ logins }}`)
+              : mNow(msg`Couldn't remove the review request from ${{ logins }}`),
             failure,
           );
         }
@@ -196,10 +194,7 @@ export function PullRequestReviewersScreen() {
           {allowed || pr === null ? null : (
             <Text key="reason" fontSize={12} color={theme.secondary} numberOfLines={0}>
               {m(
-                msg(
-                  "Requesting reviews requires write access and an open {term, select, mr {merge request} cr {change request} other {pull request}}.",
-                  { term: changeRequestTermKind(changeRequestTerm(pr.provider)) },
-                ),
+                msg`Requesting reviews requires write access and an open ${select({ term: changeRequestTermKind(changeRequestTerm(pr.provider)) }, { mr: "merge request", cr: "change request", other: "pull request" })}.`,
               )}
             </Text>
           )}
@@ -214,7 +209,7 @@ export function PullRequestReviewersScreen() {
                     title={person.name || person.login}
                     subtitle={`${person.login}${
                       person.kind === "team"
-                        ? ` · ${m(msg("Team", { $context: "reviewer kind" }))}`
+                        ? ` · ${m(msg({ context: "reviewer kind" })`Team`)}`
                         : ""
                     }`}
                     selected={requested}
@@ -224,7 +219,7 @@ export function PullRequestReviewersScreen() {
                       requested ? (
                         <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
                           <Text fontSize={12} color={theme.secondary}>
-                            {m(msg("Requested", { $context: "reviewer state" }))}
+                            {m(msg({ context: "reviewer state" })`Requested`)}
                           </Text>
                           <Icon name="checkmark" size={14} color={theme.foreground} />
                         </View>

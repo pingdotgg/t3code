@@ -1,4 +1,5 @@
 import { foldSearchQuery, rankSearchItems, scoreSearchTerms } from "@t3tools/shared/paletteSearch";
+import type { Msg } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
 
@@ -6,7 +7,7 @@ export interface SettingsSearchRow {
   readonly id: string;
   readonly title: string;
   /** What the page holds besides its title, so search finds a setting by its own name: `msg()` keywords. */
-  readonly terms?: ReadonlyArray<string>;
+  readonly terms?: ReadonlyArray<string | Msg>;
 }
 
 export interface SettingsSearchSection<Row extends SettingsSearchRow> {

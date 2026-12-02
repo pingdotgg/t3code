@@ -226,7 +226,7 @@ function WindowRow(props: {
           {window.label}
         </Text>
         <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
-          {m(msg("{remaining}% left", { remaining }))}
+          {m(msg`${{ remaining }}% left`)}
         </Text>
       </View>
       <View layout={{ height: 12, justifyContent: "center" }}>

@@ -249,7 +249,7 @@ function buildStyleJson(theme: Theme, resolve: MessageResolver): string {
       openLink: resolve(msg("Open link")),
       copyLink: resolve(msg("Copy link")),
       shareLink: resolve(msg("Share link")),
-      copy: resolve(msg("Copy", { $context: "verb" })),
+      copy: resolve(msg({ context: "verb" })`Copy`),
       copyAsMarkdown: resolve(msg("Copy as Markdown")),
       copyImageUrl: resolve(msg("Copy Image URL")),
       copyImageUrls: resolve(msg("Copy Image URLs")),

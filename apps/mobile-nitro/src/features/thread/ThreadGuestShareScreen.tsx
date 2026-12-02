@@ -209,9 +209,7 @@ export function ThreadGuestShareScreen() {
                   : activeShare !== null
                     ? activeShare.guestName !== null
                       ? m(
-                          msg("{name} is a guest. A new link ends their access.", {
-                            name: activeShare.guestName,
-                          }),
+                          msg`${{ name: activeShare.guestName }} is a guest. A new link ends their access.`,
                         )
                       : m(msg("A guest link is active. A new link ends the current one."))
                     : m(msg("The link works once and expires in 24 hours."))}

@@ -112,7 +112,7 @@ export function SettingsTab() {
         options={({ route }) => ({
           title:
             sourceControlClients.find(route.params.kind)?.label ??
-            m(msg("Provider", { $context: "settings page of one source control provider" })),
+            m(msg({ context: "settings page of one source control provider" })`Provider`),
         })}
       />
       <SettingsStack.Screen
@@ -166,12 +166,12 @@ export function SettingsTab() {
       <SettingsStack.Screen
         name="Legal"
         component={LegalScreen}
-        options={{ title: m(msg("Legal", { $context: "legal documents page title" })) }}
+        options={{ title: m(msg({ context: "legal documents page title" })`Legal`) }}
       />
       <SettingsStack.Screen
         name="ConnectOnboarding"
         component={ConnectOnboardingScreen}
-        options={{ title: m(msg("Set up {product}", { product: "T3 Connect" })) }}
+        options={{ title: m(msg`Set up ${{ product: "T3 Connect" }}`) }}
       />
       <SettingsStack.Screen
         name="Labs"

@@ -5,7 +5,7 @@ import type {
   PullRequestDetail,
   PullRequestUpdateMethod,
 } from "@t3tools/contracts";
-import { msg } from "gt-i18n";
+import { msg, select } from "gt-i18n";
 import { useCallback, useMemo, useRef, useState } from "react";
 
 import { m as mNow, type MessageResolver } from "../../i18n/messages.ts";
@@ -35,9 +35,7 @@ export function pullRequestActionLabel(
   switch (action) {
     case "merge":
       return resolve(
-        msg("Merge {term, select, mr {merge request} cr {change request} other {pull request}}", {
-          term,
-        }),
+        msg`Merge ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
       );
     case "ready":
       return resolve(msg("Mark ready for review"));
@@ -45,15 +43,11 @@ export function pullRequestActionLabel(
       return resolve(msg("Convert to draft"));
     case "close":
       return resolve(
-        msg("Close {term, select, mr {merge request} cr {change request} other {pull request}}", {
-          term,
-        }),
+        msg`Close ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
       );
     case "reopen":
       return resolve(
-        msg("Reopen {term, select, mr {merge request} cr {change request} other {pull request}}", {
-          term,
-        }),
+        msg`Reopen ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
       );
     case "update-branch":
       return resolve(msg("Update branch"));
@@ -63,10 +57,7 @@ export function pullRequestActionLabel(
       return resolve(msg("Disable auto-merge"));
     case "revert":
       return resolve(
-        msg(
-          "Create revert {term, select, mr {merge request} cr {change request} other {pull request}}",
-          { term },
-        ),
+        msg`Create revert ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
       );
     case "delete-branch":
       return resolve(msg("Delete branch"));
@@ -133,10 +124,7 @@ export function usePullRequestAction(
       if (failure !== null) {
         showAlert(
           mNow(
-            msg(
-              "Couldn't update this {term, select, mr {merge request} cr {change request} other {pull request}}",
-              { term: changeRequestTermKind(term) },
-            ),
+            msg`Couldn't update this ${select({ term: changeRequestTermKind(term) }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
           ),
           failure,
         );
@@ -164,10 +152,7 @@ export function usePullRequestAction(
         "close",
         pullRequestActionLabel("close", term, mNow),
         mNow(
-          msg(
-            "Close this {term, select, mr {merge request} cr {change request} other {pull request}} without merging its changes?",
-            { term: changeRequestTermKind(term) },
-          ),
+          msg`Close this ${select({ term: changeRequestTermKind(term) }, { mr: "merge request", cr: "change request", other: "pull request" })} without merging its changes?`,
         ),
       ),
     [confirm, term],

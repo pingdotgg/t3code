@@ -3,7 +3,7 @@ import {
   getReviewUnifiedLineNumber,
   getSelectedReviewCommentLines,
 } from "@t3tools/shared/reviewCommentFormat";
-import { msg } from "gt-i18n";
+import { msg, plural, part } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
@@ -59,14 +59,12 @@ export function ReviewCommentScreen() {
   const selectionLabel =
     lines.length === 1
       ? first !== null
-        ? m(msg("Line {line}", { line: first }))
+        ? m(msg`Line ${{ line: first }}`)
         : m(msg("File comment"))
       : first !== null && last !== null && first < last
-        ? m(msg("Lines {first}-{last}", { first, last }))
+        ? m(msg`Lines ${{ first }}-${{ last }}`)
         : m(
-            msg("{count, plural, one {{count} lines selected} other {{count} lines selected}}", {
-              count: lines.length,
-            }),
+            msg`${plural({ count: lines.length }, { one: part`${{ count: lines.length }} lines selected`, other: part`${{ count: lines.length }} lines selected` })}`,
           );
   const canSubmit = comment.trim().length > 0;
 
@@ -140,15 +138,13 @@ export function ReviewCommentScreen() {
               layout={{ paddingLeft: 54, paddingTop: 4 }}
             >
               {m(
-                msg("{count, plural, one {{count} more line} other {{count} more lines}}", {
-                  count: lines.length - PREVIEW_MAX_LINES,
-                }),
+                msg`${plural({ count: lines.length - PREVIEW_MAX_LINES }, { one: part`${{ count: lines.length - PREVIEW_MAX_LINES }} more line`, other: part`${{ count: lines.length - PREVIEW_MAX_LINES }} more lines` })}`,
               )}
             </Text>
           ) : null}
         </View>
         <Text key="label" fontSize={12} color={theme.secondary} layout={{ paddingLeft: 16 }}>
-          {m(msg("Comment", { $context: "noun, field label" }))}
+          {m(msg({ context: "noun, field label" })`Comment`)}
         </Text>
         <View
           key="input"
@@ -165,7 +161,7 @@ export function ReviewCommentScreen() {
         </View>
         <PrimaryButton
           key="submit"
-          label={m(msg("Comment", { $context: "verb, submit button" }))}
+          label={m(msg({ context: "verb, submit button" })`Comment`)}
           enabled={canSubmit}
           onPress={submit}
         />

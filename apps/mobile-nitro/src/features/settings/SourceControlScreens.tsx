@@ -429,7 +429,7 @@ export function SourceControlProviderScreen() {
       ) : null}
       {appSignIn ? (
         <GroupedSection
-          title={m(msg("Sign in", { $context: "settings section title" }))}
+          title={m(msg({ context: "settings section title" })`Sign in`)}
           footer={m(msg("A far higher API rate limit than a personal token or CLI login."))}
         >
           <AppSignInRow
@@ -454,7 +454,7 @@ export function SourceControlProviderScreen() {
           title={
             appSignIn
               ? m(msg("Or use your own credentials"))
-              : m(msg("Token", { $context: "access token field" }))
+              : m(msg({ context: "access token field" })`Token`)
           }
           environment={environment}
           definition={definition}
@@ -494,14 +494,11 @@ function AppSignInRow(props: {
     void showAlert(
       prompt.userCode,
       mNow(
-        msg(
-          "Enter this code on {host}, then approve {app}. It is copied. The server finishes signing in even if you leave the app.",
-          { host: "GitHub", app: appSignIn.appName },
-        ),
+        msg`Enter this code on ${{ host: "GitHub" }}, then approve ${{ app: appSignIn.appName }}. It is copied. The server finishes signing in even if you leave the app.`,
       ),
       [
         { title: mNow(msg("Cancel")), style: "cancel" },
-        { title: mNow(msg("Open {host}", { host: "GitHub" })) },
+        { title: mNow(msg`Open ${{ host: "GitHub" }}`) },
       ],
     ).then((index) => {
       if (index === 1) openUrl(prompt.verificationUri);
@@ -570,10 +567,7 @@ function AppSignInRow(props: {
       void showAlert(
         appSignIn.appName,
         m(
-          msg(
-            "Signed in. {host} requests use the app's higher rate limit, in repositories where the app is installed.",
-            { host: "GitHub" },
-          ),
+          msg`Signed in. ${{ host: "GitHub" }} requests use the app's higher rate limit, in repositories where the app is installed.`,
         ),
         [
           { title: m(msg("Install on an organization")) },
@@ -601,7 +595,7 @@ function AppSignInRow(props: {
           : pending === "starting"
             ? m(msg("Starting…"))
             : pending !== null
-              ? m(msg("Enter {code}", { code: pending.userCode }))
+              ? m(msg`Enter ${{ code: pending.userCode }}`)
               : m(msg("Sign in"))
       }
       chevron
@@ -672,29 +666,20 @@ function SourceControlTokenForm(props: {
         <TextBlock
           lines={[
             m(
-              msg(
-                "A token saved here is used before {envVar} and the {cliName} login, so {provider} works without the {cliLabel}. Give it {access}.",
-                {
-                  envVar: credentials.tokenEnvVar,
-                  cliName: credentials.cliName,
-                  provider: definition.label,
-                  cliLabel: credentials.cliLabel,
-                  access: tokenAccess,
-                },
-              ),
+              msg`A token saved here is used before ${{ envVar: credentials.tokenEnvVar }} and the ${{ cliName: credentials.cliName }} login, so ${{ provider: definition.label }} works without the ${{ cliLabel: credentials.cliLabel }}. Give it ${{ access: tokenAccess }}.`,
             ),
           ]}
         />
         <LabeledField
-          label={m(msg("Host", { $context: "source control host name field" }))}
+          label={m(msg({ context: "source control host name field" })`Host`)}
           placeholder={defaultHost}
           defaultValue={defaultHost}
           onChange={setHost}
         />
         <SecretRow
-          title={m(msg("{provider} token", { provider: definition.label }))}
+          title={m(msg`${{ provider: definition.label }} token`)}
           {...(saved ? { subtitle: m(msg("Saved. Enter a new token to replace it")) } : {})}
-          placeholder={m(msg("Token", { $context: "access token field" }))}
+          placeholder={m(msg({ context: "access token field" })`Token`)}
           confirmText={m(msg("Save"))}
           disabled={locked || !target}
           onEntered={(token) => void save(token)}
@@ -709,7 +694,7 @@ function SourceControlTokenForm(props: {
         {saved ? (
           <ActionLine
             icon="trash"
-            title={m(msg("Remove", { $context: "verb, removes a saved token" }))}
+            title={m(msg({ context: "verb, removes a saved token" })`Remove`)}
             destructive
             disabled={locked}
             onPress={() => void save("")}
@@ -721,12 +706,9 @@ function SourceControlTokenForm(props: {
           ? m(msg("Saving…"))
           : savedHosts.length === 0
             ? m(
-                msg("No token saved; the server uses {envVar} or the {cliName} login.", {
-                  envVar: credentials.tokenEnvVar,
-                  cliName: credentials.cliName,
-                }),
+                msg`No token saved; the server uses ${{ envVar: credentials.tokenEnvVar }} or the ${{ cliName: credentials.cliName }} login.`,
               )
-            : m(msg("Saved for {hosts}.", { hosts: savedHosts.join(", ") }))}
+            : m(msg`Saved for ${{ hosts: savedHosts.join(", ") }}.`)}
       </Note>
       {failure ? <Note tone="danger">{failure}</Note> : null}
     </>
@@ -818,7 +800,7 @@ function SourceControlHostFieldsForm(props: {
         {fields.some((field) => isSet(field.key)) ? (
           <ActionLine
             icon="trash"
-            title={m(msg("Remove", { $context: "verb, removes saved credentials" }))}
+            title={m(msg({ context: "verb, removes saved credentials" })`Remove`)}
             destructive
             disabled={locked}
             onPress={() => void save(Object.fromEntries(fields.map((field) => [field.key, ""])))}
@@ -877,9 +859,7 @@ export function IssueTrackerScreen() {
       {canAddAccount ? (
         <IssueTrackerCredentialForm
           title={m(msg("Another account"))}
-          footer={m(
-            msg("Connect a second {tracker} workspace or user.", { tracker: tracker.displayName }),
-          )}
+          footer={m(msg`Connect a second ${{ tracker: tracker.displayName }} workspace or user.`)}
           environmentId={environmentId}
           tracker={tracker}
           disabled={disabled}
@@ -966,16 +946,16 @@ function IssueTrackerCredentialForm(props: {
                 ? m(msg("Replacing…"))
                 : m(msg("Connecting…"))
               : replacing
-                ? m(msg("Replace", { $context: "verb, replaces a saved credential" }))
-                : m(msg("Connect", { $context: "verb, connects an issue tracker" }))
+                ? m(msg({ context: "verb, replaces a saved credential" })`Replace`)
+                : m(msg({ context: "verb, connects an issue tracker" })`Connect`)
           }
           {...(replacing ? { subtitle: m(msg("Saved. Enter a new value to replace it")) } : {})}
           promptTitle={tracker.credential.label}
           placeholder={tracker.credential.label}
           confirmText={
             replacing
-              ? m(msg("Replace", { $context: "verb, replaces a saved credential" }))
-              : m(msg("Connect", { $context: "verb, connects an issue tracker" }))
+              ? m(msg({ context: "verb, replaces a saved credential" })`Replace`)
+              : m(msg({ context: "verb, connects an issue tracker" })`Connect`)
           }
           disabled={locked || !complete}
           onEntered={(token) => void submit(token)}
@@ -1061,11 +1041,7 @@ function IssueTrackerProjectsSection(props: {
     const pick = () =>
       void chooseOption(
         m(
-          msg("{tracker} {scope} for {project}", {
-            tracker: tracker.displayName,
-            scope: tracker.scopeNoun,
-            project: project.title,
-          }),
+          msg`${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} for ${{ project: project.title }}`,
         ),
         options,
       ).then((index) => {
@@ -1100,10 +1076,7 @@ function IssueTrackerProjectsSection(props: {
     <GroupedSection
       title={m(msg("Projects"))}
       footer={m(
-        msg(
-          "Pick one or more {tracker} {scope}s for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.",
-          { tracker: tracker.displayName, scope: tracker.scopeNoun },
-        ),
+        msg`Pick one or more ${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }}s for each project. Their issues list beside the repository's own, and agents file new issues in the first one unless asked for another.`,
       )}
     >
       {rows}

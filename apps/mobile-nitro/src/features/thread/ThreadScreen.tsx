@@ -21,7 +21,7 @@ import {
   type RunId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { msg } from "gt-i18n";
+import { msg, plural, part } from "gt-i18n";
 import { useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { createListDataSource, List, type ListItem, type ListRenderers } from "nitro-ui-renderer";
@@ -235,7 +235,7 @@ export function ThreadScreen() {
             title: m(msg("Linked pull requests")),
             icon: "arrow.triangle.pull",
             subtitle: m(
-              msg("{count, plural, other {{count} linked}}", { count: linkedPullRequests }),
+              msg`${plural({ count: linkedPullRequests }, { other: part`${{ count: linkedPullRequests }} linked` })}`,
             ),
             onPress: () => navigation.push("ThreadPullRequests", threadRef),
           },
@@ -267,9 +267,7 @@ export function ThreadScreen() {
           {
             id: "browser",
             title: m(
-              msg("{count, plural, =1 {View browser} other {View {count} browser tabs}}", {
-                count: browserTabCount,
-              }),
+              msg`${plural({ count: browserTabCount }, { "=1": "View browser", other: part`View ${{ count: browserTabCount }} browser tabs` })}`,
             ),
             systemImage: "globe",
           },

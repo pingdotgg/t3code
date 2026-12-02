@@ -4,7 +4,7 @@ import {
   MOBILE_THEME_OPTIONS,
   type MobileThemeAppearance,
 } from "@t3tools/shared/mobileTheme";
-import { msg } from "gt-i18n";
+import { msg, type Msg } from "gt-i18n";
 import { mixThemePreviewBase } from "@t3tools/shared/themePreview";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -19,18 +19,18 @@ import { type Theme, themeFor, useTheme } from "../../ui/theme.ts";
 // apps/mobile's ThemeAppearanceSection: a color-scheme picker with live previews, then a grid of
 // color themes whose light and dark halves can be chosen separately.
 
-const MODES: ReadonlyArray<{ readonly id: ThemePreference; readonly label: string }> = [
-  { id: "auto", label: msg("System", { $context: "appearance follows the system" }) },
-  { id: "light", label: msg("Light", { $context: "light appearance" }) },
-  { id: "dark", label: msg("Dark", { $context: "dark appearance" }) },
+const MODES: ReadonlyArray<{ readonly id: ThemePreference; readonly label: string | Msg }> = [
+  { id: "auto", label: msg({ context: "appearance follows the system" })`System` },
+  { id: "light", label: msg({ context: "light appearance" })`Light` },
+  { id: "dark", label: msg({ context: "dark appearance" })`Dark` },
 ];
 
 // apps/mobile's THEME_NAMES: built-in theme names that translate; the rest are proper names.
-const THEME_NAMES: Readonly<Record<string, string>> = {
-  grove: msg("Grove", { $context: "color theme name" }),
-  ocean: msg("Ocean", { $context: "color theme name" }),
-  ember: msg("Ember", { $context: "color theme name" }),
-  iris: msg("Iris", { $context: "color theme name" }),
+const THEME_NAMES: Readonly<Record<string, string | Msg>> = {
+  grove: msg({ context: "color theme name" })`Grove`,
+  ocean: msg({ context: "color theme name" })`Ocean`,
+  ember: msg({ context: "color theme name" })`Ember`,
+  iris: msg({ context: "color theme name" })`Iris`,
 };
 
 function themeName(

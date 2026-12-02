@@ -12,7 +12,7 @@ import {
   type ScheduledTaskUpsertSchedule,
   type ScheduledTaskWebhookSignature,
 } from "@t3tools/contracts";
-import { msg } from "gt-i18n";
+import { msg, part, plural, select } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
 
@@ -233,7 +233,7 @@ export function describeSchedule(
   if (task.schedule.type === "once") {
     const runAt = new Date(task.schedule.runAt);
     return resolve(
-      msg("Once, {date} at {time}", { date: formatRunAtDate(runAt), time: formatRunAtTime(runAt) }),
+      msg`Once, ${{ date: formatRunAtDate(runAt) }} at ${{ time: formatRunAtTime(runAt) }}`,
     );
   }
   if (task.schedule.type === "interval")
@@ -244,8 +244,8 @@ export function describeSchedule(
   const zone = scheduleTimeZoneLabel(timeZone, task.nextRunAt);
   const time = formatTime(task.schedule.timeOfDay);
   return zone === undefined
-    ? resolve(msg("{days} at {time}", { days, time }))
-    : resolve(msg("{days} at {time} {zone}", { days, time, zone }));
+    ? resolve(msg`${{ days }} at ${{ time }}`)
+    : resolve(msg`${{ days }} at ${{ time }} ${{ zone }}`);
 }
 
 const MINUTE = 60_000;
@@ -253,23 +253,41 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
 const INTERVAL_UNITS = [
-  [7 * DAY, msg("Every week"), msg("{count, plural, one {{count} week} other {{count} weeks}}")],
-  [DAY, msg("Every day"), msg("{count, plural, one {{count} day} other {{count} days}}")],
-  [HOUR, msg("Every hour"), msg("{count, plural, one {{count} hour} other {{count} hours}}")],
+  [
+    7 * DAY,
+    msg("Every week"),
+    (count: number) =>
+      msg`${plural({ count }, { one: part`${{ count }} week`, other: part`${{ count }} weeks` })}`,
+  ],
+  [
+    DAY,
+    msg("Every day"),
+    (count: number) =>
+      msg`${plural({ count }, { one: part`${{ count }} day`, other: part`${{ count }} days` })}`,
+  ],
+  [
+    HOUR,
+    msg("Every hour"),
+    (count: number) =>
+      msg`${plural({ count }, { one: part`${{ count }} hour`, other: part`${{ count }} hours` })}`,
+  ],
   [
     MINUTE,
     msg("Every minute"),
-    msg("{count, plural, one {{count} minute} other {{count} minutes}}"),
+    (count: number) =>
+      msg`${plural({ count }, { one: part`${{ count }} minute`, other: part`${{ count }} minutes` })}`,
   ],
   [
     1_000,
     msg("Every second"),
-    msg("{count, plural, one {{count} second} other {{count} seconds}}"),
+    (count: number) =>
+      msg`${plural({ count }, { one: part`${{ count }} second`, other: part`${{ count }} seconds` })}`,
   ],
   [
     1,
     msg("Every millisecond"),
-    msg("{count, plural, one {{count} millisecond} other {{count} milliseconds}}"),
+    (count: number) =>
+      msg`${plural({ count }, { one: part`${{ count }} millisecond`, other: part`${{ count }} milliseconds` })}`,
   ],
 ] as const;
 
@@ -280,10 +298,10 @@ export function formatScheduledTaskInterval(everyMs: number, resolve: MessageRes
     const count = Math.floor(remaining / size);
     if (count === 0) continue;
     if (count === 1 && remaining === everyMs && remaining === size) return resolve(every);
-    parts.push(resolve(amount, { count }));
+    parts.push(resolve(amount(count)));
     remaining %= size;
   }
-  return resolve(msg("Every {duration}", { duration: parts.join(" ") }));
+  return resolve(msg`Every ${{ duration: parts.join(" ") }}`);
 }
 
 function localCalendarDay(date: Date): number {
@@ -318,27 +336,19 @@ export function formatNextScheduledTaskRun(
     const minutes = Math.round(remaining / MINUTE);
     if (minutes < 60) {
       return resolve(
-        msg(
-          "{count, plural, one {Next run in {count} minute} other {Next run in {count} minutes}}",
-          { count: minutes },
-        ),
+        msg`${plural({ count: minutes }, { one: part`Next run in ${{ count: minutes }} minute`, other: part`Next run in ${{ count: minutes }} minutes` })}`,
       );
     }
     return resolve(
-      msg("{count, plural, one {Next run in {count} hour} other {Next run in {count} hours}}", {
-        count: Math.round(remaining / HOUR),
-      }),
+      msg`${plural({ count: Math.round(remaining / HOUR) }, { one: part`Next run in ${{ count: Math.round(remaining / HOUR) }} hour`, other: part`Next run in ${{ count: Math.round(remaining / HOUR) }} hours` })}`,
     );
   }
 
   const time = next.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  if (days === 1) return resolve(msg("Next run tomorrow at {time}", { time }));
+  if (days === 1) return resolve(msg`Next run tomorrow at ${{ time }}`);
   if (days <= 7) {
     return resolve(
-      msg(
-        "{day, select, sunday {Next run next Sunday at {time}} monday {Next run next Monday at {time}} tuesday {Next run next Tuesday at {time}} wednesday {Next run next Wednesday at {time}} thursday {Next run next Thursday at {time}} friday {Next run next Friday at {time}} other {Next run next Saturday at {time}}}",
-        { day: WEEKDAY_KEYS[next.getDay()] ?? "saturday", time },
-      ),
+      msg`${select({ day: WEEKDAY_KEYS[next.getDay()] ?? "saturday" }, { sunday: part`Next run next Sunday at ${{ time }}`, monday: part`Next run next Monday at ${{ time }}`, tuesday: part`Next run next Tuesday at ${{ time }}`, wednesday: part`Next run next Wednesday at ${{ time }}`, thursday: part`Next run next Thursday at ${{ time }}`, friday: part`Next run next Friday at ${{ time }}`, other: part`Next run next Saturday at ${{ time }}` })}`,
     );
   }
   const date = next.toLocaleDateString([], {
@@ -346,5 +356,5 @@ export function formatNextScheduledTaskRun(
     day: "numeric",
     ...(next.getFullYear() !== current.getFullYear() ? { year: "numeric" as const } : {}),
   });
-  return resolve(msg("Next run {date} at {time}", { date, time }));
+  return resolve(msg`Next run ${{ date }} at ${{ time }}`);
 }

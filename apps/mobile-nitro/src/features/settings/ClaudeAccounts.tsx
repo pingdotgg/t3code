@@ -55,7 +55,7 @@ function useProviderInstanceMutation(environment: SettingsTarget) {
       setError(
         failure instanceof Error
           ? (errorDisplayMessage(failure, m) ?? failure.message)
-          : m(msg("Could not save the {provider} account.", { provider: "Claude" })),
+          : m(msg`Could not save the ${{ provider: "Claude" }} account.`),
       );
     }
     return false;
@@ -92,12 +92,9 @@ export function ClaudeAccount(props: {
     );
   const remove = async () => {
     const choice = await showAlert(
-      m(msg("Remove {account}?", { account: name })),
+      m(msg`Remove ${{ account: name }}?`),
       m(
-        msg(
-          "It leaves the model picker on {environment}. The config folder and its sign-in stay on the server.",
-          { environment: environment.label },
-        ),
+        msg`It leaves the model picker on ${{ environment: environment.label }}. The config folder and its sign-in stay on the server.`,
       ),
       [
         { title: m(msg("Cancel")), style: "cancel" },
@@ -131,7 +128,7 @@ export function ClaudeAccount(props: {
         {editing ? null : (
           <EllipsisMenu
             pill
-            accessibilityTitle={m(msg("{account} options", { account: name }))}
+            accessibilityTitle={m(msg`${{ account: name }} options`)}
             disabled={pending}
             items={[
               { id: "edit", title: m(msg("Edit")), systemImage: "pencil" },
@@ -207,13 +204,11 @@ export function AddClaudeAccount(props: { readonly environment: SettingsTarget }
       <Icon name="plus" size={22} color={theme.primary} />
       <View layout={{ flex: 1, gap: 2 }}>
         <Text fontSize={17} color={theme.primary} numberOfLines={0}>
-          {m(msg("Add {provider} account", { provider: "Claude" }))}
+          {m(msg`Add ${{ provider: "Claude" }} account`)}
         </Text>
         <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
           {m(
-            msg("Use a {provider} config folder that is already signed in on this server.", {
-              provider: "Claude",
-            }),
+            msg`Use a ${{ provider: "Claude" }} config folder that is already signed in on this server.`,
           )}
         </Text>
       </View>
@@ -273,15 +268,7 @@ function ClaudeAccountForm(props: {
     <View layout={{ gap: 8, paddingLeft: 18, paddingRight: 18, paddingTop: 12, paddingBottom: 12 }}>
       <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
         {m(
-          msg(
-            "Point at a {variable} folder on {environment} where {product} is already signed in. Sign in there with the {cli} first.",
-            {
-              variable: "CLAUDE_CONFIG_DIR",
-              environment: environment.label,
-              product: "Claude Code",
-              cli: "Claude CLI",
-            },
-          ),
+          msg`Point at a ${{ variable: "CLAUDE_CONFIG_DIR" }} folder on ${{ environment: environment.label }} where ${{ product: "Claude Code" }} is already signed in. Sign in there with the ${{ cli: "Claude CLI" }} first.`,
         )}
       </Text>
       <AccountField
@@ -291,7 +278,7 @@ function ClaudeAccountForm(props: {
         onChange={(name) => setDraft((current) => ({ ...current, name }))}
       />
       <AccountField
-        placeholder={m(msg("Config folder, e.g. {path}", { path: "~/.claude-work" }))}
+        placeholder={m(msg`Config folder, e.g. ${{ path: "~/.claude-work" }}`)}
         defaultValue={draft.configDir}
         editable={!pending}
         onChange={(configDir) => setDraft((current) => ({ ...current, configDir }))}

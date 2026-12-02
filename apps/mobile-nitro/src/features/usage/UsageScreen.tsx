@@ -16,7 +16,7 @@ import { usageSourceMessages } from "@t3tools/shared/usageFormatCopy";
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
 import { collectExternalUsageLinks } from "@t3tools/shared/usageLimitsCopy";
 import { isModelCostUnknown, type DailyTotals, type MergedUsage } from "@t3tools/shared/usageMerge";
-import { msg } from "gt-i18n";
+import { msg, part, plural, type Msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import { createListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
@@ -42,16 +42,16 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 
 type UsageView = UsageChartMetric | "limits";
 const VIEW_OPTIONS = [
-  { value: "cost", label: msg("Cost", { $context: "usage view tab" }) },
-  { value: "tokens", label: msg("Tokens", { $context: "usage view tab" }) },
-  { value: "limits", label: msg("Limits", { $context: "usage view tab, subscription limits" }) },
-] as const satisfies readonly { value: UsageView; label: string }[];
+  { value: "cost", label: msg({ context: "usage view tab" })`Cost` },
+  { value: "tokens", label: msg({ context: "usage view tab" })`Tokens` },
+  { value: "limits", label: msg({ context: "usage view tab, subscription limits" })`Limits` },
+] as const satisfies readonly { value: UsageView; label: string | Msg }[];
 
 const WINDOW_OPTIONS = [
-  { value: 1, label: msg("24h", { $context: "short label for the past 24 hours" }) },
-  { value: 7, label: msg("7d", { $context: "short label for the past 7 days" }) },
-  { value: 30, label: msg("30d", { $context: "short label for the past 30 days" }) },
-  { value: 90, label: msg("90d", { $context: "short label for the past 90 days" }) },
+  { value: 1, label: msg({ context: "short label for the past 24 hours" })`24h` },
+  { value: 7, label: msg({ context: "short label for the past 7 days" })`7d` },
+  { value: 30, label: msg({ context: "short label for the past 30 days" })`30d` },
+  { value: 90, label: msg({ context: "short label for the past 90 days" })`90d` },
 ] as const;
 
 const CHART_HEIGHT = 180;
@@ -238,9 +238,7 @@ export function UsageScreen() {
         "duplicates",
         <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
           {m(
-            msg("Counted once across environments sharing a transcript directory: {sources}", {
-              sources: merged.duplicateSources.join(", "),
-            }),
+            msg`Counted once across environments sharing a transcript directory: ${{ sources: merged.duplicateSources.join(", ") }}`,
           )}
         </Text>,
       );
@@ -320,7 +318,7 @@ export function UsageScreen() {
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-      <NavigationBar title={{ text: m(msg("Usage", { $context: "screen title" })) }} />
+      <NavigationBar title={{ text: m(msg({ context: "screen title" })`Usage`) }} />
       <List
         dataSource={rows}
         renderers={renderers}
@@ -405,9 +403,7 @@ function ChatGptUsageSummary(props: {
       </View>
       <Text fontSize={12} color={theme.secondary} numberOfLines={0}>
         {m(
-          msg("{accounts}. Open ChatGPT with the account you connected.", {
-            accounts: usage.accounts.join(", "),
-          }),
+          msg`${{ accounts: usage.accounts.join(", ") }}. Open ChatGPT with the account you connected.`,
         )}
       </Text>
     </View>
@@ -430,13 +426,7 @@ function UsageSummary(props: { readonly merged: MergedUsage; readonly metric: Us
         {metric === "cost"
           ? m(msg("* if billed at full API rate"))
           : m(
-              msg(
-                "{count, plural, one {Across {sessions} session} other {Across {sessions} sessions}}",
-                {
-                  count: merged.sessions,
-                  sessions: formatCount(merged.sessions),
-                },
-              ),
+              msg`${plural({ count: merged.sessions }, { one: part`Across ${{ sessions: formatCount(merged.sessions) }} session`, other: part`Across ${{ sessions: formatCount(merged.sessions) }} sessions` })}`,
             )}
       </Text>
     </View>
@@ -592,16 +582,10 @@ function ProviderSection(props: {
               <Text fontSize={14} color={theme.secondary}>
                 {metric === "cost"
                   ? m(
-                      msg("{share} of cost · {tokens} tokens", {
-                        share: formatPercent(share),
-                        tokens: formatTokens(provider.totalTokens),
-                      }),
+                      msg`${{ share: formatPercent(share) }} of cost · ${{ tokens: formatTokens(provider.totalTokens) }} tokens`,
                     )
                   : m(
-                      msg("{share} of tokens · {cost}", {
-                        share: formatPercent(share),
-                        cost: formatUsd(provider.costUsd),
-                      }),
+                      msg`${{ share: formatPercent(share) }} of tokens · ${{ cost: formatUsd(provider.costUsd) }}`,
                     )}
               </Text>
             </View>
@@ -647,8 +631,8 @@ function TotalsSection(props: { readonly merged: MergedUsage; readonly isPast24H
       label: m(msg("Processed tokens")),
       value: formatTokens(merged.totalTokens),
       detail: props.isPast24Hours
-        ? m(msg("{tokens} per active hour", { tokens: formatTokens(periodAverage) }))
-        : m(msg("{tokens} per active day", { tokens: formatTokens(periodAverage) })),
+        ? m(msg`${{ tokens: formatTokens(periodAverage) }} per active hour`)
+        : m(msg`${{ tokens: formatTokens(periodAverage) }} per active day`),
     },
     {
       label: m(msg("Cache savings")),
@@ -656,38 +640,36 @@ function TotalsSection(props: { readonly merged: MergedUsage; readonly isPast24H
       detail:
         merged.costUsd > 0
           ? m(
-              msg("{ratio}x the raw cost", {
-                ratio: (merged.costQuality.cacheSavingsUsd / merged.costUsd).toFixed(1),
-              }),
+              msg`${{ ratio: (merged.costQuality.cacheSavingsUsd / merged.costUsd).toFixed(1) }}x the raw cost`,
             )
           : m(
-              msg("vs full input rates", {
-                $context: "detail under the cache savings amount, compared with full input prices",
-              }),
+              msg({
+                context: "detail under the cache savings amount, compared with full input prices",
+              })`vs full input rates`,
             ),
     },
     {
       label: m(msg("Cached input")),
       value: formatTokens(merged.cachedInputTokens),
-      detail: m(msg("{share} of observed input", { share: formatPercent(cachedShare) })),
+      detail: m(msg`${{ share: formatPercent(cachedShare) }} of observed input`),
     },
     {
       label: m(msg("Uncached input")),
       value: formatTokens(merged.uncachedInputTokens),
-      detail: m(msg("{tokens} cache writes", { tokens: formatTokens(merged.cacheCreationTokens) })),
+      detail: m(msg`${{ tokens: formatTokens(merged.cacheCreationTokens) }} cache writes`),
     },
     {
-      label: m(msg("Output", { $context: "output tokens" })),
+      label: m(msg({ context: "output tokens" })`Output`),
       value: formatTokens(merged.outputTokens),
-      detail: m(msg("incl. {tokens} reasoning", { tokens: formatTokens(merged.reasoningTokens) })),
+      detail: m(msg`incl. ${{ tokens: formatTokens(merged.reasoningTokens) }} reasoning`),
     },
     {
-      label: m(msg("Unpriced", { $context: "share of usage records with no known price" })),
+      label: m(msg({ context: "share of usage records with no known price" })`Unpriced`),
       value: formatPercent(merged.costQuality.unpricedShare),
       detail: m(
-        msg("of records, excluded from cost", {
-          $context: "detail under a percentage of usage records that have no known price",
-        }),
+        msg({
+          context: "detail under a percentage of usage records that have no known price",
+        })`of records, excluded from cost`,
       ),
     },
   ];
@@ -756,12 +738,12 @@ function CostSection(props: { readonly merged: MergedUsage }) {
   const colors = useUsageMixColors();
   const m = useMessages();
   return (
-    <SectionCard title={m(msg("Cost", { $context: "section heading" }))}>
+    <SectionCard title={m(msg({ context: "section heading" })`Cost`)}>
       <CostShareBar
         label={m(msg("By type"))}
         segments={[
           {
-            label: m(msg("Input", { $context: "input tokens" })),
+            label: m(msg({ context: "input tokens" })`Input`),
             value: categoryCost.input,
             color: colors.input,
           },
@@ -772,13 +754,13 @@ function CostSection(props: { readonly merged: MergedUsage }) {
             color: colors.cacheWrite,
           },
           {
-            label: m(msg("Output", { $context: "output tokens" })),
+            label: m(msg({ context: "output tokens" })`Output`),
             value: categoryCost.output,
             color: colors.output,
           },
           // Reported cost with no rates to split it, or from older servers. Below a cent it is rounding.
           {
-            label: m(msg("Other", { $context: "cost category" })),
+            label: m(msg({ context: "cost category" })`Other`),
             value: categoryCost.unsplit >= 0.005 ? categoryCost.unsplit : 0,
             color: colors.other,
           },
@@ -789,20 +771,20 @@ function CostSection(props: { readonly merged: MergedUsage }) {
           <Hairline />
           <CostShareBar
             label={m(msg("By speed"))}
-            aside={m(msg("{cost} premium", { cost: formatUsd(speedCost.premium) }))}
+            aside={m(msg`${{ cost: formatUsd(speedCost.premium) }} premium`)}
             segments={[
               {
-                label: m(msg("Standard", { $context: "model speed tier" })),
+                label: m(msg({ context: "model speed tier" })`Standard`),
                 value: speedCost.standard,
                 color: colors.standard,
               },
               {
-                label: m(msg("Fast", { $context: "model speed tier" })),
+                label: m(msg({ context: "model speed tier" })`Fast`),
                 value: speedCost.fast,
                 color: colors.fast,
               },
               {
-                label: m(msg("Ultrafast", { $context: "model speed tier" })),
+                label: m(msg({ context: "model speed tier" })`Ultrafast`),
                 value: speedCost.ultrafast,
                 color: colors.ultrafast,
               },
@@ -831,28 +813,14 @@ function ModelsSection(props: { readonly merged: MergedUsage; readonly metric: U
         const detail =
           metric === "tokens"
             ? unknown
-              ? m(
-                  msg("{share} of tokens · no known rates", {
-                    share: formatPercent(model.tokenShare),
-                  }),
-                )
+              ? m(msg`${{ share: formatPercent(model.tokenShare) }} of tokens · no known rates`)
               : m(
-                  msg("{share} of tokens · {cost}", {
-                    share: formatPercent(model.tokenShare),
-                    cost: formatUsd(model.costUsd),
-                  }),
+                  msg`${{ share: formatPercent(model.tokenShare) }} of tokens · ${{ cost: formatUsd(model.costUsd) }}`,
                 )
             : unknown
-              ? m(
-                  msg("no known rates · {tokens} tokens", {
-                    tokens: formatTokens(model.totalTokens),
-                  }),
-                )
+              ? m(msg`no known rates · ${{ tokens: formatTokens(model.totalTokens) }} tokens`)
               : m(
-                  msg("{share} of cost · {tokens} tokens", {
-                    share: formatPercent(model.costShare),
-                    tokens: formatTokens(model.totalTokens),
-                  }),
+                  msg`${{ share: formatPercent(model.costShare) }} of cost · ${{ tokens: formatTokens(model.totalTokens) }} tokens`,
                 );
         return (
           <View key={`${model.provider}:${model.model}`}>
@@ -871,7 +839,7 @@ function ModelsSection(props: { readonly merged: MergedUsage; readonly metric: U
                 {metric === "tokens"
                   ? formatTokens(model.totalTokens)
                   : unknown
-                    ? m(msg("Unpriced", { $context: "model with no known price" }))
+                    ? m(msg({ context: "model with no known price" })`Unpriced`)
                     : formatUsd(model.costUsd)}
               </Text>
             </View>

@@ -81,10 +81,7 @@ function EnvironmentProviders(props: {
           title={m(msg("Limited permissions"))}
           lines={[
             m(
-              msg(
-                "This session can view {environment}''s providers but can't change their settings.",
-                { environment: props.target.label },
-              ),
+              msg`This session can view ${{ environment: props.target.label }}'s providers but can't change their settings.`,
             ),
           ]}
         />
@@ -228,10 +225,7 @@ function ProviderAccount(props: {
     const choice = await showAlert(
       m(msg("Sign out?")),
       m(
-        msg(
-          "Running threads sharing this sign-in on {environment} will stop. Thread history is kept.",
-          { environment: props.environmentLabel },
-        ),
+        msg`Running threads sharing this sign-in on ${{ environment: props.environmentLabel }} will stop. Thread history is kept.`,
       ),
       [
         { title: m(msg("Cancel")), style: "cancel" },
@@ -252,7 +246,7 @@ function ProviderAccount(props: {
       ) : null}
       {interaction?.type === "deviceCode" ? (
         <TextBlock
-          lines={[m(msg("Enter code {code} on the sign-in page.", { code: interaction.userCode }))]}
+          lines={[m(msg`Enter code ${{ code: interaction.userCode }} on the sign-in page.`)]}
         />
       ) : null}
       {url !== null && !needsConsent ? (
@@ -347,7 +341,7 @@ function ProviderAccount(props: {
       {active && state.flowId ? (
         <ActionRow
           icon="xmark.circle"
-          title={m(msg("Cancel {provider} sign-in", { provider: name }))}
+          title={m(msg`Cancel ${{ provider: name }} sign-in`)}
           disabled={pending}
           onPress={() => {
             const flowId = state.flowId!;
@@ -367,8 +361,8 @@ function ProviderAccount(props: {
             icon="person.crop.circle"
             title={
               signedIn
-                ? m(msg("Change account: {method}", { method: method.name }))
-                : m(msg("Sign in with {method}", { method: method.name }))
+                ? m(msg`Change account: ${{ method: method.name }}`)
+                : m(msg`Sign in with ${{ method: method.name }}`)
             }
             disabled={disabled}
             onPress={() => start(method.id)}

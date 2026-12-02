@@ -13,7 +13,7 @@ import {
 } from "@t3tools/client-runtime/workflows";
 import type { WorkflowQuestion } from "@t3tools/contracts";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
-import { msg } from "gt-i18n";
+import { msg, plural, part } from "gt-i18n";
 import type { ReactNode } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -282,7 +282,7 @@ export function WorkflowTimeline(props: {
   const { run } = node;
   const m = useMessages();
   const needsYou = () =>
-    m(msg("Needs you", { $context: "workflow run status: it waits on a person" }));
+    m(msg({ context: "workflow run status: it waits on a person" })`Needs you`);
   const asks = (beat: WorkflowBeat) =>
     beat.status === "running" && (beat.kind === "ask" || props.question(beat) !== null);
 
@@ -308,11 +308,9 @@ export function WorkflowTimeline(props: {
         return m(msg("waiting"));
       case "queue":
         return beat.ahead === undefined || beat.ahead === 0
-          ? m(msg("queued, next in line", { $context: "a workflow step waits for a free place" }))
+          ? m(msg({ context: "a workflow step waits for a free place" })`queued, next in line`)
           : m(
-              msg("{count, plural, one {queued, {count} ahead} other {queued, {count} ahead}}", {
-                count: beat.ahead,
-              }),
+              msg`${plural({ count: beat.ahead }, { one: part`queued, ${{ count: beat.ahead }} ahead`, other: part`queued, ${{ count: beat.ahead }} ahead` })}`,
             );
       default:
         return m(msg("under way"));
@@ -330,19 +328,14 @@ export function WorkflowTimeline(props: {
         const answer = workflowAnswer(beat.result);
         if (answer !== null)
           return isOwnWorkflowAnswer(answer, props.sessionId)
-            ? m(msg("You answered {choice}", { choice: answer.choice }))
+            ? m(msg`You answered ${{ choice: answer.choice }}`)
             : answer.answeredBy === null
-              ? m(msg("Answered {choice}", { choice: answer.choice }))
-              : m(
-                  msg("{who} answered {choice}", {
-                    who: answer.answeredBy,
-                    choice: answer.choice,
-                  }),
-                );
+              ? m(msg`Answered ${{ choice: answer.choice }}`)
+              : m(msg`${{ who: answer.answeredBy }} answered ${{ choice: answer.choice }}`);
         const withdrawal = workflowWithdrawal(beat.result);
         return withdrawal === null
           ? m(msg("nobody answered"))
-          : m(msg("withdrawn by {by}", { by: withdrawal.by }));
+          : m(msg`withdrawn by ${{ by: withdrawal.by }}`);
       }
       case "run": {
         const child = node.children.find(
@@ -417,10 +410,7 @@ export function WorkflowTimeline(props: {
               names.length <= 2
                 ? names.join(" · ")
                 : m(
-                    msg("{names} and {count} more", {
-                      names: names.slice(0, 2).join(" · "),
-                      count: names.length - 2,
-                    }),
+                    msg`${{ names: names.slice(0, 2).join(" · ") }} and ${{ count: names.length - 2 }} more`,
                   )
             }
             aside={null}
@@ -466,9 +456,9 @@ export function WorkflowTimeline(props: {
                         ? "failed"
                         : "done"
               }
-              name={m(msg("{count} in parallel", { count: row.beats.length }))}
+              name={m(msg`${{ count: row.beats.length }} in parallel`)}
               aside={null}
-              verb={working ? m(msg("{count} running", { count: running })) : null}
+              verb={working ? m(msg`${{ count: running }} running`) : null}
               time={running > 0 ? null : workflowStepTime(endMs - startMs, m)}
             />
             <View>
@@ -529,7 +519,7 @@ export function WorkflowTimeline(props: {
         <>
           <TimelineRow
             tone="failed"
-            name={m(msg("Paused", { $context: "workflow run status" }))}
+            name={m(msg({ context: "workflow run status" })`Paused`)}
             aside={null}
             verb={null}
             time={null}
@@ -549,10 +539,10 @@ export function WorkflowTimeline(props: {
           tone="ended"
           name={
             run.status === "stopped"
-              ? m(msg("Stopped", { $context: "how a workflow run ended" }))
+              ? m(msg({ context: "how a workflow run ended" })`Stopped`)
               : run.status === "skipped"
-                ? m(msg("Skipped", { $context: "how a workflow run ended" }))
-                : m(msg("Cancelled", { $context: "how a workflow run ended" }))
+                ? m(msg({ context: "how a workflow run ended" })`Skipped`)
+                : m(msg({ context: "how a workflow run ended" })`Cancelled`)
           }
           aside={run.detail}
           verb={null}

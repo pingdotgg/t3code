@@ -38,16 +38,16 @@ const decodeCatalog = Schema.decodeEffect(CatalogJson);
 const encodeCatalog = Schema.encodeEffect(CatalogJson);
 
 const CATALOG_ERROR_MESSAGES = {
-  decode: msg("Could not decode the local connection catalog: {cause}"),
-  encode: msg("Could not encode the local connection catalog: {cause}"),
-  load: msg("Could not load the local connection catalog: {cause}"),
-  save: msg("Could not save the local connection catalog: {cause}"),
+  decode: (cause: string) => msg`Could not decode the local connection catalog: ${{ cause }}`,
+  encode: (cause: string) => msg`Could not encode the local connection catalog: ${{ cause }}`,
+  load: (cause: string) => msg`Could not load the local connection catalog: ${{ cause }}`,
+  save: (cause: string) => msg`Could not save the local connection catalog: ${{ cause }}`,
 };
 
 const catalogError = (action: keyof typeof CATALOG_ERROR_MESSAGES) => (cause: unknown) =>
   new ConnectionTransientError({
     reason: "remote-unavailable",
-    detail: mNow(CATALOG_ERROR_MESSAGES[action], { cause: String(cause) }),
+    detail: mNow(CATALOG_ERROR_MESSAGES[action](String(cause))),
   });
 
 /** The whole catalog is one Keychain item, cached in memory and written under a lock. */

@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { type SavedViewIdentity, savedViewNameError } from "@t3tools/client-runtime/saved-views";
-import { msg } from "gt-i18n";
+import { msg, select } from "gt-i18n";
 import { useState } from "react";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
@@ -52,8 +52,8 @@ export function SavedViewsChip<Scope extends object>(props: {
     const list = props.list;
     const value = await prompt({
       title: view
-        ? m(msg("{list, select, pullRequest {Rename PR view} other {Rename issue view}}", { list }))
-        : m(msg("{list, select, pullRequest {Save PR view} other {Save issue view}}", { list })),
+        ? m(msg`${select({ list }, { pullRequest: "Rename PR view", other: "Rename issue view" })}`)
+        : m(msg`${select({ list }, { pullRequest: "Save PR view", other: "Save issue view" })}`),
       initialValue: view?.name ?? props.suggestedName,
       confirmText: m(msg("Save")),
     });
@@ -76,7 +76,7 @@ export function SavedViewsChip<Scope extends object>(props: {
     ...views.map((view) => ({
       id: `apply:${view.id}`,
       title: view.name,
-      group: m(msg("Views", { $context: "saved filter views menu" })),
+      group: m(msg({ context: "saved filter views menu" })`Views`),
       on: selectedView?.id === view.id && !modified,
     })),
     { id: "save", title: m(msg("Save current view…")), group: "", on: false },
@@ -95,13 +95,11 @@ export function SavedViewsChip<Scope extends object>(props: {
       label={
         selectedView
           ? `${selectedView.name}${modified ? " *" : ""}`
-          : m(msg("Views", { $context: "saved filter views menu" }))
+          : m(msg({ context: "saved filter views menu" })`Views`)
       }
       active={selectedView !== undefined}
       accessibilityTitle={m(
-        msg("{list, select, pullRequest {Saved pull request views} other {Saved issue views}}", {
-          list: props.list,
-        }),
+        msg`${select({ list: props.list }, { pullRequest: "Saved pull request views", other: "Saved issue views" })}`,
       )}
       items={items}
       onSelect={(id) => {

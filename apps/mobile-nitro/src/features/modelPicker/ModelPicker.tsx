@@ -300,7 +300,7 @@ function ModelRowView(props: MainRowMap["model"]) {
             }}
           >
             <Text fontSize={11} fontWeight="semibold" color={theme.secondary}>
-              {m(msg("Default", { $context: "badge on the default model" }))}
+              {m(msg({ context: "badge on the default model" })`Default`)}
             </Text>
           </View>
         ) : null}
@@ -316,7 +316,7 @@ function ModelRowView(props: MainRowMap["model"]) {
             }}
           >
             <Text fontSize={11} fontWeight="medium" color={theme.secondary}>
-              {m(msg("Legacy", { $context: "badge on an older model" }))}
+              {m(msg({ context: "badge on an older model" })`Legacy`)}
             </Text>
           </View>
         ) : null}
@@ -422,7 +422,7 @@ function OptionsCardView() {
 
   const hairline = themeColorWithAlpha(theme.foreground, theme.appearance === "dark" ? 0.1 : 0.08);
   const runtimeLabel = RUNTIME_MODES.find((choice) => choice.mode === state.runtimeMode)?.label;
-  const runtimeTitle = m(msg("Runtime", { $context: "agent permission mode setting" }));
+  const runtimeTitle = m(msg({ context: "agent permission mode setting" })`Runtime`);
 
   const rows: Array<{ readonly key: string; readonly node: ReactNode }> = [];
   for (const item of state.descriptors) {
@@ -731,7 +731,7 @@ function ModelPickerContent() {
         type: "header",
         key: "header:favorites",
         data: {
-          title: m(msg("Favorites", { $context: "section heading for favorite models" })),
+          title: m(msg({ context: "section heading for favorite models" })`Favorites`),
           driver: null,
           icon: "star.fill",
         },

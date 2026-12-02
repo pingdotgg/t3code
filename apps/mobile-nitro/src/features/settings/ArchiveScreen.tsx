@@ -165,11 +165,9 @@ async function confirmDelete(thread: EnvironmentThreadShell): Promise<boolean> {
   const confirmed = await confirmAlert({
     title: mNow(msg("Delete thread?")),
     message: mNow(
-      msg("“{title}” will be permanently deleted, including its terminal history.", {
-        title: thread.title,
-      }),
+      msg`“${{ title: thread.title }}” will be permanently deleted, including its terminal history.`,
     ),
-    confirmTitle: mNow(msg("Delete", { $context: "verb, confirms deleting a thread" })),
+    confirmTitle: mNow(msg({ context: "verb, confirms deleting a thread" })`Delete`),
     destructive: true,
   });
   return confirmed && (await runThreadAction("delete", thread));
@@ -177,8 +175,8 @@ async function confirmDelete(thread: EnvironmentThreadShell): Promise<boolean> {
 
 async function openThreadActions(thread: EnvironmentThreadShell): Promise<void> {
   const index = await chooseOption(thread.title, [
-    { title: mNow(msg("Unarchive", { $context: "verb, swipe action" })), selected: false },
-    { title: mNow(msg("Delete", { $context: "verb, thread action" })), selected: false },
+    { title: mNow(msg({ context: "verb, swipe action" })`Unarchive`), selected: false },
+    { title: mNow(msg({ context: "verb, thread action" })`Delete`), selected: false },
   ]);
   if (index === 0) await runThreadAction("unarchive", thread);
   else if (index === 1) await confirmDelete(thread);
@@ -191,15 +189,15 @@ function swipeActions(
   return [
     {
       id: "unarchive",
-      title: m(msg("Unarchive", { $context: "verb, swipe action" })),
-      accessibilityLabel: m(msg("Unarchive {title}", { title: thread.title })),
+      title: m(msg({ context: "verb, swipe action" })`Unarchive`),
+      accessibilityLabel: m(msg`Unarchive ${{ title: thread.title }}`),
       systemImage: "arrow.uturn.backward",
       tone: "primary",
     },
     {
       id: "delete",
-      title: m(msg("Delete", { $context: "verb, swipe action that deletes a thread" })),
-      accessibilityLabel: m(msg("Delete {title}", { title: thread.title })),
+      title: m(msg({ context: "verb, swipe action that deletes a thread" })`Delete`),
+      accessibilityLabel: m(msg`Delete ${{ title: thread.title }}`),
       systemImage: "trash",
       tone: "danger",
     },
@@ -247,7 +245,7 @@ export function ArchiveScreen() {
 
   const menu = filterMenu([
     filterGroup(
-      m(msg("Environment", { $context: "filter menu heading" })),
+      m(msg({ context: "filter menu heading" })`Environment`),
       [
         { value: "all", label: m(msg("All environments")) },
         ...environments.map((entry) => ({ value: entry.environmentId, label: entry.label })),

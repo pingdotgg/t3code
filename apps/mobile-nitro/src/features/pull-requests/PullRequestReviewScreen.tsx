@@ -4,7 +4,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { PullRequestReviewVerdict } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-i18n";
+import { msg, part, plural, select, type Msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
@@ -31,10 +31,10 @@ import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
 import { ErrorText, PrimaryButton } from "./PullRequestUI.tsx";
 
 const VERDICTS = [
-  { value: "comment", label: msg("Comment", { $context: "review verdict" }) },
-  { value: "approve", label: msg("Approve", { $context: "review verdict" }) },
+  { value: "comment", label: msg({ context: "review verdict" })`Comment` },
+  { value: "approve", label: msg({ context: "review verdict" })`Approve` },
   { value: "request-changes", label: msg("Request changes") },
-] as const satisfies ReadonlyArray<{ value: PullRequestReviewVerdict; label: string }>;
+] as const satisfies ReadonlyArray<{ value: PullRequestReviewVerdict; label: string | Msg }>;
 
 /** apps/mobile's PullRequestReviewSheet: submit a review with a verdict, or post one comment. */
 export function PullRequestReviewScreen() {
@@ -147,7 +147,7 @@ export function PullRequestReviewScreen() {
     ? m(msg("Submitting…"))
     : reviewing
       ? verdict?.value === "approve"
-        ? m(msg("Approve", { $context: "review verdict" }))
+        ? m(msg({ context: "review verdict" })`Approve`)
         : verdict?.value === "request-changes"
           ? m(msg("Request changes"))
           : m(msg("Submit review"))
@@ -159,7 +159,7 @@ export function PullRequestReviewScreen() {
           text: reviewing ? m(msg("Submit review")) : m(msg("Add comment")),
           subtitle: `#${params.number} · ${
             reviewing && reviewedHeadSha
-              ? m(msg("reviewing {sha}", { sha: reviewedHeadSha.slice(0, 7) }))
+              ? m(msg`reviewing ${{ sha: reviewedHeadSha.slice(0, 7) }}`)
               : params.repository
           }`,
         }}
@@ -183,7 +183,7 @@ export function PullRequestReviewScreen() {
           />
         ) : null}
         <Text key="label" fontSize={12} color={theme.secondary} layout={{ paddingLeft: 16 }}>
-          {reviewing ? m(msg("Summary")) : m(msg("Comment", { $context: "noun, field label" }))}
+          {reviewing ? m(msg("Summary")) : m(msg({ context: "noun, field label" })`Comment`)}
         </Text>
         <PullRequestCompletionSuggestions key="completions" completions={completions} />
         <View
@@ -211,10 +211,7 @@ export function PullRequestReviewScreen() {
           <View key="comments" layout={{ gap: 8 }}>
             <Text fontSize={15} fontWeight="medium" color={theme.foreground}>
               {m(
-                msg(
-                  "{count, plural, one {{count} pending line comment} other {{count} pending line comments}}",
-                  { count: lineComments.length },
-                ),
+                msg`${plural({ count: lineComments.length }, { one: part`${{ count: lineComments.length }} pending line comment`, other: part`${{ count: lineComments.length }} pending line comments` })}`,
               )}
             </Text>
             {lineComments.map((draft) => {
@@ -274,10 +271,7 @@ export function PullRequestReviewScreen() {
                 )
               : reviewing && !canSubmitComments
                 ? m(
-                    msg(
-                      "You can no longer submit line comments on this {term, select, mr {merge request} cr {change request} other {pull request}}. Your drafts are kept here.",
-                      { term: changeRequestTermKind(changeRequestTerm(pr?.provider)) },
-                    ),
+                    msg`You can no longer submit line comments on this ${select({ term: changeRequestTermKind(changeRequestTerm(pr?.provider)) }, { mr: "merge request", cr: "change request", other: "pull request" })}. Your drafts are kept here.`,
                   )
                 : (loadError ?? store.error))
           }

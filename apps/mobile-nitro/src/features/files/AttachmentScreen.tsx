@@ -76,7 +76,7 @@ export function ThreadAttachmentScreen() {
   const textual = kind === "text" || kind === "markdown";
   const subtitle =
     attachment.sizeBytes > 0
-      ? m(msg("Attachment · {size}", { size: formatAttachmentSize(attachment.sizeBytes) }))
+      ? m(msg`Attachment · ${{ size: formatAttachmentSize(attachment.sizeBytes) }}`)
       : m(msg("Attachment"));
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
@@ -137,14 +137,14 @@ function AttachmentText(props: {
       ? [
           {
             id: "preview",
-            title: m(msg("Preview", { $context: "file view mode" })),
+            title: m(msg({ context: "file view mode" })`Preview`),
             icon: "eye",
             selected: rendered,
             onPress: () => setRendered(true),
           },
           {
             id: "source",
-            title: m(msg("Source", { $context: "file view mode, raw source text" })),
+            title: m(msg({ context: "file view mode, raw source text" })`Source`),
             icon: "doc.text",
             selected: !rendered,
             onPress: () => setRendered(false),

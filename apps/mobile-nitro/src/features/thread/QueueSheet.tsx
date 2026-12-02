@@ -11,7 +11,7 @@ import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineToke
 import { T3UIKit } from "app-t3uikit";
 import * as Cause from "effect/Cause";
 import { Atom } from "effect/reactivity";
-import { msg } from "gt-i18n";
+import { msg, plural, part } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
@@ -135,7 +135,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
       ) : null}
       {failure === null ? null : (
         <Text key="failure" fontSize={14} color={theme.danger} layout={{ paddingTop: 12 }}>
-          {m(msg("Could not send queued message. {reason}", { reason: failure }))}
+          {m(msg`Could not send queued message. ${{ reason: failure }}`)}
         </Text>
       )}
       {editBlockedReason !== null && queuedRuns.length > 0 ? (
@@ -205,16 +205,12 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                 {isEditing ? (
                   <Text fontSize={11} color={theme.primary}>
                     {m(
-                      msg("Editing", {
-                        $context: "status badge on the queued message being edited",
-                      }),
+                      msg({ context: "status badge on the queued message being edited" })`Editing`,
                     ).toLocaleUpperCase()}
                   </Text>
                 ) : null}
                 <MenuOverlay
-                  accessibilityTitle={m(
-                    msg("Actions for queued message {number}", { number: index + 1 }),
-                  )}
+                  accessibilityTitle={m(msg`Actions for queued message ${{ number: index + 1 }}`)}
                   items={[
                     ...(offersSend
                       ? [
@@ -230,7 +226,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                       : []),
                     {
                       id: "edit",
-                      title: m(msg("Edit", { $context: "verb, menu action" })),
+                      title: m(msg({ context: "verb, menu action" })`Edit`),
                       systemImage: "pencil",
                       disabled: !canEdit,
                       group: "",
@@ -238,7 +234,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                     },
                     {
                       id: "remove",
-                      title: m(msg("Remove", { $context: "verb, menu action" })),
+                      title: m(msg({ context: "verb, menu action" })`Remove`),
                       destructive: true,
                       disabled: busy,
                       group: "",
@@ -305,7 +301,7 @@ export function openQueueSheet(target: QueueTarget): void {
   }
   uikit().presentSheet(
     sheet,
-    mNow(msg("Queued", { $context: "title of the queued messages sheet" })),
+    mNow(msg({ context: "title of the queued messages sheet" })`Queued`),
     "",
     [],
     () => {},
@@ -336,7 +332,9 @@ export function QueuedPill(props: { readonly target: QueueTarget; readonly count
       >
         <Icon name="list.number" size={13} color={theme.foreground} />
         <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
-          {m(msg("{count, plural, other {{count} queued}}", { count: props.count }))}
+          {m(
+            msg`${plural({ count: props.count }, { other: part`${{ count: props.count }} queued` })}`,
+          )}
         </Text>
       </Pressable>
     </View>

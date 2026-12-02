@@ -308,12 +308,11 @@ export function usePullRequestList(
         if (result._tag !== "Failure") return [];
         return [
           m(
-            msg("{environment}: {error}", {
+            msg`${{
               environment:
                 environments.find((env) => env.environmentId === target.environmentId)?.label ??
                 m(msg("Environment")),
-              error: formatQueryError(result.cause, m),
-            }),
+            }}: ${{ error: formatQueryError(result.cause, m) }}`,
           ),
         ];
       }),

@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
-import { msg } from "gt-i18n";
+import { msg, type Msg } from "gt-i18n";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -11,9 +11,9 @@ type ForgeList = "pulls" | "issues";
 
 const forgeListAtom = Atom.make<ForgeList>("pulls").pipe(Atom.keepAlive);
 
-const LABELS: Record<ForgeList, string> = {
+const LABELS: Record<ForgeList, string | Msg> = {
   pulls: msg("Pull requests"),
-  issues: msg("Issues", { $context: "screen title, list of issues" }),
+  issues: msg({ context: "screen title, list of issues" })`Issues`,
 };
 
 /** The forge tab's leading title, a dropdown between pull requests and issues like apps/mobile's. */
@@ -25,7 +25,7 @@ export function useForgeListTitle(list: ForgeList) {
       items: (Object.keys(LABELS) as ForgeList[]).map((id) => ({
         id,
         title: m(LABELS[id]),
-        group: m(msg("List", { $context: "menu section, pull requests or issues" })),
+        group: m(msg({ context: "menu section, pull requests or issues" })`List`),
         on: id === list,
       })),
       onSelect: (id: string) => appAtomRegistry.set(forgeListAtom, id as ForgeList),

@@ -1,6 +1,6 @@
 import type { PendingReviewComment } from "@t3tools/client-runtime/pull-request-review-drafts";
 import type { PullRequestReviewPosition, PullRequestReviewThread } from "@t3tools/contracts";
-import { msg } from "gt-i18n";
+import { msg, plural, part } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
 import type { NativeReviewDiffData } from "../review/nativeReviewDiffAdapter.ts";
@@ -36,9 +36,7 @@ function reviewLine(position: PullRequestReviewPosition) {
 
 export function reviewPositionLabel(position: PullRequestReviewPosition, resolve: MessageResolver) {
   const line = reviewLine(position);
-  return oldSide(position)
-    ? resolve(msg("Old line {line}", { line }))
-    : resolve(msg("Line {line}", { line }));
+  return oldSide(position) ? resolve(msg`Old line ${{ line }}`) : resolve(msg`Line ${{ line }}`);
 }
 
 /** Puts the review threads and this head's draft comments under the lines they are on. */
@@ -93,14 +91,9 @@ export function annotatePullRequestDiff(
       anchor,
       `discussion:${thread.id}`,
       `${first?.author?.login ?? resolve(msg("Discussion"))}${
-        thread.isResolved
-          ? ` · ${resolve(msg("Resolved", { $context: "review thread state" }))}`
-          : ""
+        thread.isResolved ? ` · ${resolve(msg({ context: "review thread state" })`Resolved`)}` : ""
       }\n${first?.body ?? ""}\n${resolve(
-        msg(
-          "{count, plural, one {{count} comment · Tap to open} other {{count} comments · Tap to open}}",
-          { count },
-        ),
+        msg`${plural({ count }, { one: part`${{ count }} comment · Tap to open`, other: part`${{ count }} comments · Tap to open` })}`,
       )}`,
       thread.line === null ? "file" : String(thread.line),
     );

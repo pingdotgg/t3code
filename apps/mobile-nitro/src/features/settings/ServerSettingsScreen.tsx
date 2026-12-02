@@ -10,7 +10,7 @@ import {
   type ThreadEnvMode,
   type WorktreeSubmodules,
 } from "@t3tools/contracts";
-import { msg } from "gt-i18n";
+import { msg, part, plural, type Msg } from "gt-i18n";
 import { type ReactNode, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -24,8 +24,8 @@ import { ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 import { EnvironmentPicker, type SettingsTarget, useSettingsTarget } from "./EnvironmentPicker.tsx";
 import { SourceControlSections } from "./SourceControlScreens.tsx";
 
-export const SERVER_SETTINGS_TITLES: Record<ServerSettingsPage, string> = {
-  threads: msg("Threads", { $context: "settings page title" }),
+export const SERVER_SETTINGS_TITLES: Record<ServerSettingsPage, string | Msg> = {
+  threads: msg({ context: "settings page title" })`Threads`,
   "source-control": msg("Source control & issues"),
   worktrees: msg("Worktrees"),
   maintenance: msg("Maintenance"),
@@ -33,14 +33,14 @@ export const SERVER_SETTINGS_TITLES: Record<ServerSettingsPage, string> = {
 
 interface Choice<T> {
   readonly value: T;
-  readonly title: string;
-  readonly description: string;
+  readonly title: string | Msg;
+  readonly description: string | Msg;
 }
 
 const WORKSPACE_CHOICES: ReadonlyArray<Choice<ThreadEnvMode | null>> = [
   {
     value: null,
-    title: msg("Inherit", { $context: "use the inherited value" }),
+    title: msg({ context: "use the inherited value" })`Inherit`,
     description: msg("Use the repository's t3.json, or the current checkout."),
   },
   {
@@ -94,12 +94,12 @@ const STREAMING_CHOICES: ReadonlyArray<Choice<ResponseStreamingMode>> = [
 const SUBMODULE_CHOICES: ReadonlyArray<Choice<WorktreeSubmodules | null>> = [
   {
     value: null,
-    title: msg("Inherit", { $context: "use the inherited value" }),
+    title: msg({ context: "use the inherited value" })`Inherit`,
     description: msg("Use the repository's t3.json, or initialize recursively."),
   },
   {
     value: "recursive",
-    title: msg("Recursive", { $context: "initialize submodules recursively" }),
+    title: msg({ context: "initialize submodules recursively" })`Recursive`,
     description: msg("Initialize nested submodules too."),
   },
   {
@@ -109,7 +109,7 @@ const SUBMODULE_CHOICES: ReadonlyArray<Choice<WorktreeSubmodules | null>> = [
   },
   {
     value: "none",
-    title: msg("Skip", { $context: "do not initialize submodules" }),
+    title: msg({ context: "do not initialize submodules" })`Skip`,
     description: msg("Leave submodules empty for a setup script."),
   },
 ];
@@ -123,9 +123,7 @@ const BRANCH_NAMING_CHOICES: ReadonlyArray<Choice<BranchNamingMode>> = [
   {
     value: "semantic",
     title: msg("Semantic prefix"),
-    description: msg("Let the model choose {examples}, or another prefix.", {
-      examples: "feat/, fix/, refactor/",
-    }),
+    description: msg`Let the model choose ${{ examples: "feat/, fix/, refactor/" }}, or another prefix.`,
   },
   {
     value: "custom",
@@ -163,7 +161,7 @@ export function ServerSettingsScreen() {
   const disabledFor = (key: keyof ServerSettings) => !canWrite || pending || locked(key);
   const managedNote = (...keys: ReadonlyArray<keyof ServerSettings>) =>
     policy !== undefined && keys.some(locked)
-      ? m(msg("Managed by {organization}.", { organization: policy.organization }))
+      ? m(msg`Managed by ${{ organization: policy.organization }}.`)
       : undefined;
 
   const write = (patch: ServerSettingsPatch) => {
@@ -216,9 +214,7 @@ export function ServerSettingsScreen() {
       {canWrite ? null : (
         <Note>
           {m(
-            msg("This connection can view {environment}''s settings but can't change them.", {
-              environment: target.label,
-            }),
+            msg`This connection can view ${{ environment: target.label }}'s settings but can't change them.`,
           )}
         </Note>
       )}
@@ -262,10 +258,7 @@ export function ServerSettingsScreen() {
                 settings.sidebarAutoSettleAfterDays === null
                   ? m(msg("Off"))
                   : m(
-                      msg(
-                        "{count, plural, one {After {count} day without activity.} other {After {count} days without activity.}}",
-                        { count: settings.sidebarAutoSettleAfterDays },
-                      ),
+                      msg`${plural({ count: settings.sidebarAutoSettleAfterDays }, { one: part`After ${{ count: settings.sidebarAutoSettleAfterDays }} day without activity.`, other: part`After ${{ count: settings.sidebarAutoSettleAfterDays }} days without activity.` })}`,
                     )
               }
               value={settings.sidebarAutoSettleAfterDays !== null}
@@ -303,10 +296,7 @@ export function ServerSettingsScreen() {
               "ghqCloneLayout",
               m(msg("Clone into host folders")),
               m(
-                msg("Clones go to {path} under the Add project folder, like {tool}.", {
-                  path: "github.com/owner/repo",
-                  tool: "ghq",
-                }),
+                msg`Clones go to ${{ path: "github.com/owner/repo" }} under the Add project folder, like ${{ tool: "ghq" }}.`,
               ),
             )}
           </GroupedSection>
@@ -330,10 +320,7 @@ export function ServerSettingsScreen() {
           <Note>
             {settings.branchNamePrefix
               ? m(
-                  msg(
-                    "Prefix: {prefix}. Edit the prefix and instructions in web or desktop Settings.",
-                    { prefix: settings.branchNamePrefix },
-                  ),
+                  msg`Prefix: ${{ prefix: settings.branchNamePrefix }}. Edit the prefix and instructions in web or desktop Settings.`,
                 )
               : m(msg("No prefix. Edit the prefix and instructions in web or desktop Settings."))}
           </Note>

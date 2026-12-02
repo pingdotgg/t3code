@@ -2,7 +2,7 @@ import {
   type ActiveTurnComposerAction,
   alternateComposerDispatchAction,
 } from "@t3tools/client-runtime/state/composer-dispatch";
-import { msg } from "gt-i18n";
+import { msg, type Msg } from "gt-i18n";
 
 import { m as mNow, type MessageResolver } from "../../i18n/messages.ts";
 
@@ -14,14 +14,14 @@ export interface ComposerSendPresentation {
   readonly alternate: ActiveTurnComposerAction | null;
 }
 
-const ACTION_LABEL: Record<ActiveTurnComposerAction, string> = {
-  queue: msg("Queue", { $context: "verb, sends the message after the current turn" }),
-  steer: msg("Steer", { $context: "verb, sends the message into the running turn" }),
-  restart: msg("Restart", { $context: "verb, restarts the turn with the message" }),
+const ACTION_LABEL: Record<ActiveTurnComposerAction, string | Msg> = {
+  queue: msg({ context: "verb, sends the message after the current turn" })`Queue`,
+  steer: msg({ context: "verb, sends the message into the running turn" })`Steer`,
+  restart: msg({ context: "verb, restarts the turn with the message" })`Restart`,
 };
 
-export const FOLLOW_UP_ACTION_LABEL: Record<ActiveTurnComposerAction, string> = {
-  queue: msg("Queue", { $context: "verb, send after the current turn" }),
+export const FOLLOW_UP_ACTION_LABEL: Record<ActiveTurnComposerAction, string | Msg> = {
+  queue: msg({ context: "verb, send after the current turn" })`Queue`,
   steer: msg("Steer now"),
   restart: msg("Restart turn"),
 };
@@ -60,7 +60,7 @@ export function resolveComposerSendPresentation(
           alternate: null,
         }
       : {
-          label: resolve(msg("Send", { $context: "verb, sends the message" })),
+          label: resolve(msg({ context: "verb, sends the message" })`Send`),
           icon: "arrow.up",
           action: null,
           alternate: null,

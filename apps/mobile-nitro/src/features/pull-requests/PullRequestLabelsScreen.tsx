@@ -132,8 +132,8 @@ export function PullRequestLabelsScreen() {
           if (failure !== null)
             showAlert(
               applied
-                ? mNow(msg("Couldn't add {labels}", { labels: names.join(", ") }))
-                : mNow(msg("Couldn't remove {labels}", { labels: names.join(", ") })),
+                ? mNow(msg`Couldn't add ${{ labels: names.join(", ") }}`)
+                : mNow(msg`Couldn't remove ${{ labels: names.join(", ") }}`),
               failure,
             );
         }
@@ -151,7 +151,7 @@ export function PullRequestLabelsScreen() {
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{
-          text: m(msg("Labels", { $context: "pull request labels sheet title" })),
+          text: m(msg({ context: "pull request labels sheet title" })`Labels`),
           subtitle: `#${params.number} · ${params.repository}`,
         }}
         search={{ placeholder: m(msg("Search labels")), onChange: setQuery }}

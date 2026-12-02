@@ -8,7 +8,7 @@ import {
 import { AuthSettingsWriteScope, type EnvironmentSpeechModel } from "@t3tools/contracts";
 import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-i18n";
+import { msg, plural, part } from "gt-i18n";
 import { useEffect, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -184,9 +184,7 @@ export function VoiceModelsScreen() {
             megabytes(model.size),
             model.languages.length > 3
               ? m(
-                  msg("{count, plural, one {{count} language} other {{count} languages}}", {
-                    count: model.languages.length,
-                  }),
+                  msg`${plural({ count: model.languages.length }, { one: part`${{ count: model.languages.length }} language`, other: part`${{ count: model.languages.length }} languages` })}`,
                 )
               : model.languages.join(", ").toUpperCase(),
             model.recommended ? m(msg("Recommended")) : undefined,
@@ -196,9 +194,7 @@ export function VoiceModelsScreen() {
           return (
             <View key={model.id}>
               <TextBlock
-                title={
-                  model.active ? m(msg("{model} (in use)", { model: model.name })) : model.name
-                }
+                title={model.active ? m(msg`${{ model: model.name }} (in use)`) : model.name}
                 lines={[
                   model.description,
                   detail,
@@ -206,17 +202,15 @@ export function VoiceModelsScreen() {
                     ? undefined
                     : model.state === "verifying"
                       ? m(msg("Verifying…"))
-                      : m(msg("Downloading {percent}%", { percent })),
+                      : m(msg`Downloading ${{ percent }}%`),
                 ]}
               />
               {model.state === "downloadable" ? (
                 <ConfirmRow
                   icon="arrow.down.circle"
-                  title={m(msg("Download", { $context: "verb" }))}
+                  title={m(msg({ context: "verb" })`Download`)}
                   confirmTitle={m(
-                    msg("Download {size} and use it for transcription?", {
-                      size: megabytes(model.size),
-                    }),
+                    msg`Download ${{ size: megabytes(model.size) }} and use it for transcription?`,
                   )}
                   disabled={!ready || busy !== null}
                   onConfirm={() => void run(model.id, installVoiceModel, model.id)}

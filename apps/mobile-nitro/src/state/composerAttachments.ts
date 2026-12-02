@@ -334,9 +334,7 @@ export function attachmentSendBlockReason(
 ): string | null {
   if (attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
     return resolve(
-      msg("Remove attachments until there are at most {max}.", {
-        max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-      }),
+      msg`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
     );
   }
   return attachments.some(
@@ -421,9 +419,7 @@ function pickerOptions(selectionLimit: number, includeVideos: boolean) {
   };
 }
 
-const ATTACHMENT_LIMIT_MESSAGE = msg("You can attach up to {max} attachments per message.", {
-  max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-});
+const ATTACHMENT_LIMIT_MESSAGE = msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments per message.`;
 
 /** apps/mobile's onNativePasteImages: pasted or dropped images join the draft, fitted like picks. */
 export async function addPastedImages(input: {
@@ -572,9 +568,7 @@ export async function pickDraftAttachments(input: {
   const fileLimit = clampFileAttachmentUploadBytes(
     maxUploadBytes ?? PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   );
-  const problems = result.failedNames.map((name) =>
-    mNow(msg("Could not read ''{name}''.", { name })),
-  );
+  const problems = result.failedNames.map((name) => mNow(msg`Could not read '${{ name }}'.`));
   const accepted: DraftAttachment[] = [];
   const rejected: PickedAttachment[] = [];
   for (const picked of result.attachments) {

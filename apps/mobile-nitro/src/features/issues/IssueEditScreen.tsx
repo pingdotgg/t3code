@@ -98,7 +98,7 @@ export function IssueEditScreen() {
               multiline={!isTitle}
               placeholder={
                 isTitle
-                  ? m(msg("Title", { $context: "issue title field" }))
+                  ? m(msg({ context: "issue title field" })`Title`)
                   : m(msg("Write in Markdown…"))
               }
               onTextChanged={(change) => setDraft(change.text)}

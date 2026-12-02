@@ -1,6 +1,6 @@
 import type { DiffRow } from "@t3tools/client-runtime/review-guide-tour";
 import type { PullRequestReviewGuideStop } from "@t3tools/contracts";
-import { msg } from "gt-i18n";
+import { msg, plural, part } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../../i18n/messages.ts";
@@ -77,12 +77,12 @@ export function GuideNoticeCard(props: {
         {notice.kind === "writing" && props.startedAt !== null ? (
           <Text fontSize={12} color={theme.muted}>
             {m(
-              msg("Started {time}", {
+              msg`Started ${{
                 time: new Date(props.startedAt).toLocaleTimeString([], {
                   hour: "2-digit",
                   minute: "2-digit",
                 }),
-              }),
+              }}`,
             )}
           </Text>
         ) : null}
@@ -104,16 +104,12 @@ export function GuideOutlineHeader(props: {
       <View layout={{ flexDirection: "row", alignItems: "flex-end", gap: 8 }}>
         <Text fontSize={16} fontWeight="semibold" color={theme.foreground}>
           {m(
-            msg("{count, plural, one {{count} stop} other {{count} stops}}", {
-              count: props.stopCount,
-            }),
+            msg`${plural({ count: props.stopCount }, { one: part`${{ count: props.stopCount }} stop`, other: part`${{ count: props.stopCount }} stops` })}`,
           )}
         </Text>
         <Text fontSize={14} color={theme.muted}>
           {m(
-            msg("{count, plural, one {through {count} file} other {through {count} files}}", {
-              count: props.fileCount,
-            }),
+            msg`${plural({ count: props.fileCount }, { one: part`through ${{ count: props.fileCount }} file`, other: part`through ${{ count: props.fileCount }} files` })}`,
           )}
         </Text>
       </View>
@@ -168,7 +164,7 @@ export function GuideStopRow(props: {
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           {stop.attention ? <Icon name="eye" size={14} color={theme.warningForeground} /> : null}
           <Text fontSize={12} color={theme.muted} numberOfLines={1} layout={{ flexShrink: 1 }}>
-            {`${filename ?? m(msg("Context", { $context: "guide stop with no file" }))}${paths.length > 1 ? ` +${paths.length - 1}` : ""}`}
+            {`${filename ?? m(msg({ context: "guide stop with no file" })`Context`)}${paths.length > 1 ? ` +${paths.length - 1}` : ""}`}
           </Text>
         </View>
       </View>
@@ -293,9 +289,7 @@ export function CodeExcerpt(props: {
               layout={{ paddingLeft: 52, paddingTop: 4 }}
             >
               {m(
-                msg("{count, plural, one {{count} more line} other {{count} more lines}}", {
-                  count: props.rows.length - shown.length,
-                }),
+                msg`${plural({ count: props.rows.length - shown.length }, { one: part`${{ count: props.rows.length - shown.length }} more line`, other: part`${{ count: props.rows.length - shown.length }} more lines` })}`,
               )}
             </Text>
           ) : null}

@@ -16,7 +16,7 @@ import {
   type PullRequestLinkedThreadsResult,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { msg } from "gt-i18n";
+import { msg, select } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
@@ -54,7 +54,7 @@ export function pullRequestAgentActions(
     {
       task: "explain",
       title: resolve(
-        msg("Explain this {term, select, mr {MR} cr {change request} other {PR}}", { term }),
+        msg`Explain this ${select({ term }, { mr: "MR", cr: "change request", other: "PR" })}`,
       ),
       icon: "book",
       disabled: false,
@@ -73,7 +73,9 @@ export function pullRequestAgentActions(
     },
     {
       task: "watch",
-      title: resolve(msg("Watch {term, select, mr {MR} cr {change request} other {PR}}", { term })),
+      title: resolve(
+        msg`Watch ${select({ term }, { mr: "MR", cr: "change request", other: "PR" })}`,
+      ),
       icon: "eye",
       disabled: pr.state !== "open" || !canWatch,
     },
@@ -142,10 +144,7 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
       alert(
         mNow(msg("Couldn't open a thread")),
         mNow(
-          msg(
-            "Starting work from this {term, select, mr {MR} cr {change request} other {PR}} requires source control write access.",
-            { term: changeRequestTermKind(changeRequestTerm(pr.provider)) },
-          ),
+          msg`Starting work from this ${select({ term: changeRequestTermKind(changeRequestTerm(pr.provider)) }, { mr: "MR", cr: "change request", other: "PR" })} requires source control write access.`,
         ),
       );
       return;
@@ -218,9 +217,9 @@ export function usePullRequestAgent(params: PullRequestParams, pr: PullRequestDe
           return {
             id: thread.id as string,
             title: thread.archivedAt
-              ? mNow(msg("{title} · Archived", { title }))
+              ? mNow(msg`${{ title }} · Archived`)
               : thread.settled
-                ? mNow(msg("{title} · Settled", { title }))
+                ? mNow(msg`${{ title }} · Settled`)
                 : title,
           };
         }),

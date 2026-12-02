@@ -242,7 +242,7 @@ export function ThreadFilesScreen() {
           title={{
             text:
               directory === ""
-                ? m(msg("Files", { $context: "screen title, workspace files" }))
+                ? m(msg({ context: "screen title, workspace files" })`Files`)
                 : fileBasename(directory),
             subtitle: directory === "" ? projectName : `${projectName} · ${directory}`,
           }}

@@ -12,7 +12,7 @@ import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { memo, type ReactNode } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
-import { msg } from "gt-i18n";
+import { msg, plural, part } from "gt-i18n";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -210,7 +210,7 @@ export function CommentFooter(props: {
         >
           <Icon name="pencil" size={13} color={theme.iconMuted} />
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-            {m(msg("Edit", { $context: "verb, edit a comment" }))}
+            {m(msg({ context: "verb, edit a comment" })`Edit`)}
           </Text>
         </Pressable>
       ) : null}
@@ -316,14 +316,10 @@ const TimelineComment = memo(function TimelineComment(props: {
         author={comment.author}
         verb={
           approved
-            ? m(msg("approved", { $context: "timeline event, follows the author's name" }))
+            ? m(msg({ context: "timeline event, follows the author's name" })`approved`)
             : changes
-              ? m(
-                  msg("requested changes", {
-                    $context: "timeline event, follows the author's name",
-                  }),
-                )
-              : m(msg("commented", { $context: "timeline event, follows the author's name" }))
+              ? m(msg({ context: "timeline event, follows the author's name" })`requested changes`)
+              : m(msg({ context: "timeline event, follows the author's name" })`commented`)
         }
         date={comment.createdAt}
         nowMs={props.nowMs}
@@ -376,7 +372,7 @@ export const TimelineDiscussionRow = memo(function TimelineDiscussionRow(props: 
       <EventHeader
         author={first?.author ?? null}
         verb={m(
-          msg("started a discussion", { $context: "timeline event, follows the author's name" }),
+          msg({ context: "timeline event, follows the author's name" })`started a discussion`,
         )}
         date={first?.createdAt ?? ""}
         nowMs={props.nowMs}
@@ -406,10 +402,12 @@ export const TimelineDiscussionRow = memo(function TimelineDiscussionRow(props: 
         <Text fontSize={12} color={theme.secondary}>
           {[
             thread.isResolved
-              ? m(msg("Resolved", { $context: "review thread state" }))
-              : m(msg("Unresolved", { $context: "review thread state" })),
-            thread.isOutdated ? m(msg("Outdated", { $context: "review thread state" })) : null,
-            m(msg("{count, plural, one {{count} comment} other {{count} comments}}", { count })),
+              ? m(msg({ context: "review thread state" })`Resolved`)
+              : m(msg({ context: "review thread state" })`Unresolved`),
+            thread.isOutdated ? m(msg({ context: "review thread state" })`Outdated`) : null,
+            m(
+              msg`${plural({ count }, { one: part`${{ count }} comment`, other: part`${{ count }} comments` })}`,
+            ),
           ]
             .filter(Boolean)
             .join(" · ")}
@@ -501,8 +499,8 @@ export function ActivityEventRow(props: {
 
 const KINDS = [
   { id: "all", title: msg("All activity") },
-  { id: "comments", title: msg("Comments", { $context: "activity filter" }) },
-  { id: "commits", title: msg("Commits", { $context: "activity filter" }) },
+  { id: "comments", title: msg({ context: "activity filter" })`Comments` },
+  { id: "commits", title: msg({ context: "activity filter" })`Commits` },
 ] as const;
 
 /** apps/mobile's PullRequestActivityFilters: kind, bot and resolved visibility, and sort order. */
@@ -534,7 +532,7 @@ export function ActivityFilters(props: {
         </Text>
         <Icon name="chevron.down" size={11} color={theme.iconMuted} />
         <MenuOverlay
-          accessibilityTitle={m(msg("Activity type, {kind}", { kind }))}
+          accessibilityTitle={m(msg`Activity type, ${{ kind }}`)}
           items={KINDS.map((entry) => ({
             id: entry.id,
             title: m(entry.title),
@@ -552,19 +550,14 @@ export function ActivityFilters(props: {
           {props.hiddenCount > 0 ? (
             <Text fontSize={12} color={theme.secondary}>
               {m(
-                msg("{count, plural, one {{count} hidden} other {{count} hidden}}", {
-                  count: props.hiddenCount,
-                }),
+                msg`${plural({ count: props.hiddenCount }, { one: part`${{ count: props.hiddenCount }} hidden`, other: part`${{ count: props.hiddenCount }} hidden` })}`,
               )}
             </Text>
           ) : null}
           <Icon name="line.3.horizontal.decrease" size={18} color={theme.iconMuted} />
           <MenuOverlay
             accessibilityTitle={m(
-              msg(
-                "{count, plural, one {Filter activity, {count} hidden} other {Filter activity, {count} hidden}}",
-                { count: props.hiddenCount },
-              ),
+              msg`${plural({ count: props.hiddenCount }, { one: part`Filter activity, ${{ count: props.hiddenCount }} hidden`, other: part`Filter activity, ${{ count: props.hiddenCount }} hidden` })}`,
             )}
             items={[
               {
@@ -597,8 +590,8 @@ export function ActivityFilters(props: {
           />
           <Text fontSize={12} color={theme.secondary}>
             {value.newestFirst
-              ? m(msg("Newest", { $context: "sort order" }))
-              : m(msg("Oldest", { $context: "sort order" }))}
+              ? m(msg({ context: "sort order" })`Newest`)
+              : m(msg({ context: "sort order" })`Oldest`)}
           </Text>
         </Pressable>
       </View>

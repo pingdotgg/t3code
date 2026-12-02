@@ -11,7 +11,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-requests";
 import { buildPendingUserInputAnswers } from "@t3tools/client-runtime/state/pending-user-input";
 import type { ProviderApprovalOption, ScopedThreadRef } from "@t3tools/contracts";
-import { msg } from "gt-i18n";
+import { msg, plural, part as gtPart } from "gt-i18n";
 import { useState } from "react";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
@@ -164,7 +164,7 @@ export function PendingApprovalCard(props: {
     { decision: "acceptForSession", label: m(msg("Allow session")) },
     {
       decision: "decline",
-      label: m(msg("Decline", { $context: "verb, rejects the approval request" })),
+      label: m(msg({ context: "verb, rejects the approval request" })`Decline`),
     },
   ];
   const warning = options.find((option) => option.warning)?.warning;
@@ -201,10 +201,7 @@ export function PendingApprovalCard(props: {
             <>
               <Text fontSize={12} lineHeight={18} color={theme.warningForeground}>
                 {m(
-                  msg(
-                    "{count, plural, one {… {hidden} character in the middle is not shown.} other {… {hidden} characters in the middle are not shown.}} The text ends with:",
-                    { count: detail.hiddenLength, hidden: detail.hiddenLength.toLocaleString() },
-                  ),
+                  msg`${plural({ count: detail.hiddenLength }, { one: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString() }} character in the middle is not shown.`, other: gtPart`… ${{ hidden: detail.hiddenLength.toLocaleString() }} characters in the middle are not shown.` })} The text ends with:`,
                 )}
               </Text>
               <Text fontSize={14} lineHeight={20} color={theme.secondary} numberOfLines={12}>
@@ -326,7 +323,9 @@ export function PendingUserInputCard(props: {
         >
           <Eyebrow>{m(msg("User input needed"))}</Eyebrow>
           <Text fontSize={12} color={theme.muted}>
-            {m(msg("{count, plural, one {{count} question} other {{count} questions}}", { count }))}
+            {m(
+              msg`${plural({ count }, { one: gtPart`${{ count }} question`, other: gtPart`${{ count }} questions` })}`,
+            )}
           </Text>
           <View layout={{ flex: 1 }} />
           <Icon name="chevron.up" size={12} color={theme.iconSubtle} />

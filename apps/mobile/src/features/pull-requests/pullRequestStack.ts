@@ -4,7 +4,7 @@ import {
 } from "@t3tools/client-runtime/pull-request-stack";
 import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-control-clients";
 import type { PullRequestStack } from "@t3tools/contracts";
-import { msg } from "gt-react-native";
+import { msg, select } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
@@ -26,17 +26,11 @@ export function pullRequestStackMerge(
   const reason =
     blocker === "not-in-stack"
       ? resolve(
-          msg(
-            "This {term, select, mr {merge request} cr {change request} other {pull request}} is no longer in the stack. Refresh it.",
-            { term },
-          ),
+          msg`This ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })} is no longer in the stack. Refresh it.`,
         )
       : blocker === "no-open-layers"
         ? resolve(
-            msg(
-              "There are no open layers to merge through this {term, select, mr {merge request} cr {change request} other {pull request}}.",
-              { term },
-            ),
+            msg`There are no open layers to merge through this ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}.`,
           )
         : blocker === "closed-layers"
           ? resolve(msg("Reopen the closed layers before merging this stack."))

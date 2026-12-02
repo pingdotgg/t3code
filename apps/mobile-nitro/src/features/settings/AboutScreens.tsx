@@ -33,12 +33,9 @@ export function AboutScreen() {
   return (
     <SettingsPage>
       <GroupedSection
-        title={m(msg("App", { $context: "settings section about this mobile app" }))}
+        title={m(msg({ context: "settings section about this mobile app" })`App`)}
         footer={m(
-          msg("{product} for iOS, built on NitroUI. It shares {package} with the other clients.", {
-            product: "T3 Code",
-            package: "@t3tools/client-runtime",
-          }),
+          msg`${{ product: "T3 Code" }} for iOS, built on NitroUI. It shares ${{ package: "@t3tools/client-runtime" }} with the other clients.`,
         )}
       >
         <GroupedRow
@@ -159,10 +156,7 @@ export function ClientStorageScreen() {
     <SettingsPage>
       <Note>
         {m(
-          msg(
-            "This device caches each environment's thread list, opened threads and server config under {path} so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. iOS may also clear it when storage runs low.",
-            { path: "Library/Caches/t3code" },
-          ),
+          msg`This device caches each environment's thread list, opened threads and server config under ${{ path: "Library/Caches/t3code" }} so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. iOS may also clear it when storage runs low.`,
         )}
       </Note>
       <GroupedSection title={m(msg("Cached environments"))}>
@@ -173,13 +167,11 @@ export function ClientStorageScreen() {
           <ConfirmRow
             key={environmentId}
             icon="internaldrive"
-            title={m(msg("Clear {environment}", { environment: entry.target.label }))}
+            title={m(msg`Clear ${{ environment: entry.target.label }}`)}
             {...(sizes?.has(environmentId)
               ? { detail: formatBytes(sizes.get(environmentId) ?? 0) }
               : {})}
-            confirmTitle={m(
-              msg("Tap again to clear {environment}'s cache", { environment: entry.target.label }),
-            )}
+            confirmTitle={m(msg`Tap again to clear ${{ environment: entry.target.label }}'s cache`)}
             destructive
             disabled={state.busy}
             onConfirm={() => clear([environmentId])}
@@ -279,7 +271,7 @@ export function LegalScreen() {
           onLoadError={(status, description) =>
             setError(
               status > 0
-                ? m(msg("The server returned status {status}.", { status }))
+                ? m(msg`The server returned status ${{ status }}.`)
                 : description || m(msg("The page could not be loaded.")),
             )
           }
@@ -391,7 +383,7 @@ export function DiagnosticsScreen() {
       </GroupedSection>
       <GroupedSection
         key="report"
-        title={m(msg("Report", { $context: "noun, the frame hitch report" }))}
+        title={m(msg({ context: "noun, the frame hitch report" })`Report`)}
       >
         <TextBlock lines={report.split("\n").slice(0, 40)} />
       </GroupedSection>

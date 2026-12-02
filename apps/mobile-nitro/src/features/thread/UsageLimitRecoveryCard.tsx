@@ -82,10 +82,10 @@ export function UsageLimitRecoveryCard(props: {
     resetDate === null
       ? null
       : resumesUpcoming
-        ? m(msg("Resumes {date}.", { date: resetDate }))
+        ? m(msg`Resumes ${{ date: resetDate }}.`)
         : resetPassed
-          ? m(msg("Reset {date}.", { date: resetDate }))
-          : m(msg("Resets {date}.", { date: resetDate }));
+          ? m(msg`Reset ${{ date: resetDate }}.`)
+          : m(msg`Resets ${{ date: resetDate }}.`);
   const snoozed =
     limitRecoveryOwnsSnooze({ runId, resetAt, recovery, snoozedUntil: thread.snoozedUntil }) &&
     !resetPassed;
@@ -155,10 +155,10 @@ export function UsageLimitRecoveryCard(props: {
       ? (resetText ?? m(msg("Review your usage settings in ChatGPT.")))
       : resetDate !== null
         ? resumesUpcoming
-          ? m(msg("Usage limit reached. Resumes {date}.", { date: resetDate }))
+          ? m(msg`Usage limit reached. Resumes ${{ date: resetDate }}.`)
           : resetPassed
-            ? m(msg("Usage limit reached. Reset {date}.", { date: resetDate }))
-            : m(msg("Usage limit reached. Resets {date}.", { date: resetDate }))
+            ? m(msg`Usage limit reached. Reset ${{ date: resetDate }}.`)
+            : m(msg`Usage limit reached. Resets ${{ date: resetDate }}.`)
         : m(
             msg(
               "Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.",

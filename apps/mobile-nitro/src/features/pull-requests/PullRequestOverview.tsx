@@ -13,7 +13,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { createContext, memo, useContext, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
-import { msg } from "gt-i18n";
+import { msg, select, plural, part } from "gt-i18n";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -124,10 +124,7 @@ function StatusMenu(props: { readonly pr: PullRequestDetail }) {
           <Icon name="chevron.down" size={9} color={theme.iconMuted} />
           <MenuOverlay
             accessibilityTitle={m(
-              msg(
-                "{term, select, mr {Merge request} cr {Change request} other {Pull request}} status, {status}",
-                { term, status: statusLabel },
-              ),
+              msg`${select({ term }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} status, ${{ status: statusLabel }}`,
             )}
             items={actions.map((id) => ({
               id,
@@ -144,10 +141,7 @@ function StatusMenu(props: { readonly pr: PullRequestDetail }) {
                   selected,
                   pullRequestActionLabel("revert", action.term, m),
                   m(
-                    msg(
-                      "Open a new {term, select, mr {merge request} cr {change request} other {pull request}} that reverses these changes?",
-                      { term },
-                    ),
+                    msg`Open a new ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })} that reverses these changes?`,
                   ),
                 );
               else void action.perform(selected);
@@ -225,9 +219,7 @@ export const PullRequestHeader = memo(function PullRequestHeader(props: {
           {changedFiles !== undefined ? (
             <Text fontSize={11} color={theme.secondary}>
               {m(
-                msg("{count, plural, one {{count} file} other {{count} files}}", {
-                  count: changedFiles,
-                }),
+                msg`${plural({ count: changedFiles }, { one: part`${{ count: changedFiles }} file`, other: part`${{ count: changedFiles }} files` })}`,
               )}
             </Text>
           ) : (
@@ -249,7 +241,7 @@ export const PullRequestHeader = memo(function PullRequestHeader(props: {
             {pr.author?.login ?? m(msg("Unknown author"))}
           </Text>
           <Text fontSize={11} color={theme.secondary} numberOfLines={1}>
-            {m(msg("Updated {time} ago", { time: relativeTime(pr.updatedAt, props.nowMs) }))}
+            {m(msg`Updated ${{ time: relativeTime(pr.updatedAt, props.nowMs) }} ago`)}
           </Text>
         </View>
         <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 6 }}>
@@ -268,7 +260,7 @@ export const PullRequestHeader = memo(function PullRequestHeader(props: {
             ? [
                 {
                   value: "guide" as const,
-                  label: m(msg("Guide", { $context: "review guide tab" })),
+                  label: m(msg({ context: "review guide tab" })`Guide`),
                 },
               ]
             : []),
@@ -308,20 +300,14 @@ function ChecksRow(props: { readonly pr: PullRequestDetail }) {
               title={m(msg("Approve workflows"))}
               icon="checkmark"
               detail={m(
-                msg(
-                  "{count, plural, one {{count} waiting for approval} other {{count} waiting for approval}}",
-                  { count: pr.workflowApprovalsRequired ?? 0 },
-                ),
+                msg`${plural({ count: pr.workflowApprovalsRequired ?? 0 }, { one: part`${{ count: pr.workflowApprovalsRequired ?? 0 }} waiting for approval`, other: part`${{ count: pr.workflowApprovalsRequired ?? 0 }} waiting for approval` })}`,
               )}
               onPress={() =>
                 action.confirm(
                   "approve-workflows",
                   m(msg("Approve workflows")),
                   m(
-                    msg(
-                      "Allow this {term, select, mr {merge request} cr {change request} other {pull request}}''s workflows to run? Review the workflow changes first.",
-                      { term: changeRequestTermKind(action.term) },
-                    ),
+                    msg`Allow this ${select({ term: changeRequestTermKind(action.term) }, { mr: "merge request", cr: "change request", other: "pull request" })}'s workflows to run? Review the workflow changes first.`,
                   ),
                 )
               }
@@ -503,10 +489,10 @@ function BranchRow(props: { readonly pr: PullRequestDetail }) {
       <CardRow
         title={
           conflicting
-            ? m(msg("Conflicts with {branch}", { branch: pr.baseBranch }))
+            ? m(msg`Conflicts with ${{ branch: pr.baseBranch }}`)
             : clean
-              ? m(msg("No conflicts with {branch}", { branch: pr.baseBranch }))
-              : m(msg("Branch", { $context: "git branch" }))
+              ? m(msg`No conflicts with ${{ branch: pr.baseBranch }}`)
+              : m(msg({ context: "git branch" })`Branch`)
         }
         icon={
           conflicting ? "exclamationmark.triangle" : clean ? "checkmark.circle" : "arrow.branch"
@@ -519,15 +505,13 @@ function BranchRow(props: { readonly pr: PullRequestDetail }) {
       />
       {methods.length > 0 ? (
         <MenuOverlay
-          accessibilityTitle={m(msg("Branch, {summary}", { summary }))}
+          accessibilityTitle={m(msg`Branch, ${{ summary }}`)}
           items={methods.map((method) => ({
             id: method,
             title: m(
-              msg("Update with {method, select, merge {merge} rebase {rebase} other {{method}}}", {
-                method,
-              }),
+              msg`Update with ${select({ method }, { merge: "merge", rebase: "rebase", other: part`${{ method }}` })}`,
             ),
-            group: m(msg("Branch", { $context: "git branch" })),
+            group: m(msg({ context: "git branch" })`Branch`),
             on: false,
           }))}
           onSelect={(id) => {
@@ -592,10 +576,7 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
   const label = method
     ? scope && scope.layers.length > 1
       ? m(
-          msg(
-            "{kind, select, squash {Squash and merge stack ({count})} merge {Create a merge commit stack ({count})} rebase {Rebase and merge stack ({count})} other {Fast-forward merge stack ({count})}}",
-            { kind: mergeMethodKind(method), count: scope.layers.length },
-          ),
+          msg`${select({ kind: mergeMethodKind(method) }, { squash: part`Squash and merge stack (${{ count: scope.layers.length }})`, merge: part`Create a merge commit stack (${{ count: scope.layers.length }})`, rebase: part`Rebase and merge stack (${{ count: scope.layers.length }})`, other: part`Fast-forward merge stack (${{ count: scope.layers.length }})` })}`,
         )
       : m(MERGE_METHOD_LABELS[method])
     : m(msg("Merge unavailable"));
@@ -617,19 +598,19 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
         }
       : pr.state === "merged"
         ? {
-            label: m(msg("Merged", { $context: "pull request state" })),
+            label: m(msg({ context: "pull request state" })`Merged`),
             icon: "arrow.triangle.merge",
             final: true,
           }
         : pr.state === "closed"
           ? {
-              label: m(msg("Closed", { $context: "pull request state" })),
+              label: m(msg({ context: "pull request state" })`Closed`),
               icon: "git.pull-request.closed",
               final: true,
             }
           : pr.isDraft
             ? {
-                label: m(msg("Draft", { $context: "pull request state" })),
+                label: m(msg({ context: "pull request state" })`Draft`),
                 icon: "git.pull-request.draft",
               }
             : pr.mergeability === "conflicting"
@@ -638,13 +619,7 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
                 ? {
                     label: pr.autoMergeMethod
                       ? m(
-                          msg(
-                            "Auto-merge pending ({kind, select, squash {squash} merge {merge} rebase {rebase} fastForward {fast-forward} other {{method}}})",
-                            {
-                              kind: mergeMethodKind(pr.autoMergeMethod),
-                              method: pr.autoMergeMethod,
-                            },
-                          ),
+                          msg`Auto-merge pending (${select({ kind: mergeMethodKind(pr.autoMergeMethod) }, { squash: "squash", merge: "merge", rebase: "rebase", fastForward: "fast-forward", other: part`${{ method: pr.autoMergeMethod }}` })})`,
                         )
                       : m(msg("Auto-merge pending")),
                     icon: "clock",
@@ -717,10 +692,7 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
                       )
                         throw new Error(
                           mNow(
-                            msg(
-                              "The {term, select, mr {merge request} cr {change request} other {pull request}} changed. Refresh before merging.",
-                              { term: termKind },
-                            ),
+                            msg`The ${select({ term: termKind }, { mr: "merge request", cr: "change request", other: "pull request" })} changed. Refresh before merging.`,
                           ),
                         );
                       return method;
@@ -750,16 +722,10 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
       action === "merge"
         ? scope && scope.layers.length > 1
           ? m(
-              msg(
-                "{count, plural, one {Merge {count} stack layers?} other {Merge {count} stack layers?}}",
-                { count: scope.layers.length },
-              ),
+              msg`${plural({ count: scope.layers.length }, { one: part`Merge ${{ count: scope.layers.length }} stack layers?`, other: part`Merge ${{ count: scope.layers.length }} stack layers?` })}`,
             )
           : m(
-              msg(
-                "Merge {term, select, mr {merge request} cr {change request} other {pull request}}?",
-                { term: termKind },
-              ),
+              msg`Merge ${select({ term: termKind }, { mr: "merge request", cr: "change request", other: "pull request" })}?`,
             )
         : action === "enable-auto-merge"
           ? m(msg("Enable auto-merge?"))
@@ -767,43 +733,22 @@ function MergeControls(props: { readonly pr: PullRequestDetail }) {
     const message =
       action === "merge" && scope
         ? m(
-            msg(
-              "Merge {layers} into {base} using {kind, select, squash {squash} merge {merge} rebase {rebase} fastForward {fast-forward} other {{method}}}. Layers above #{number} stay open.",
-              {
-                layers,
-                base: stack.stack?.base ?? "",
-                kind,
-                method: method ?? "",
-                number: pr.number,
-              },
-            ),
+            msg`Merge ${{ layers }} into ${{ base: stack.stack?.base ?? "" }} using ${select({ kind }, { squash: "squash", merge: "merge", rebase: "rebase", fastForward: "fast-forward", other: part`${{ method: method ?? "" }}` })}. Layers above #${{ number: pr.number }} stay open.`,
           )
         : action === "enable-auto-merge" && stackAutoMerge && scope
           ? m(
-              msg(
-                "Merge {layers} into {base} using {kind, select, squash {squash} merge {merge} rebase {rebase} fastForward {fast-forward} other {{method}}} once their requirements are met. This may happen immediately.",
-                { layers, base: stack.stack?.base ?? "", kind, method: method ?? "" },
-              ),
+              msg`Merge ${{ layers }} into ${{ base: stack.stack?.base ?? "" }} using ${select({ kind }, { squash: "squash", merge: "merge", rebase: "rebase", fastForward: "fast-forward", other: part`${{ method: method ?? "" }}` })} once their requirements are met. This may happen immediately.`,
             )
           : action === "enable-auto-merge"
             ? m(
-                msg(
-                  "Merge #{number} using {kind, select, squash {squash} merge {merge} rebase {rebase} fastForward {fast-forward} other {{method}}} when its requirements are met. This may happen immediately.",
-                  { number: pr.number, kind, method: method ?? "" },
-                ),
+                msg`Merge #${{ number: pr.number }} using ${select({ kind }, { squash: "squash", merge: "merge", rebase: "rebase", fastForward: "fast-forward", other: part`${{ method: method ?? "" }}` })} when its requirements are met. This may happen immediately.`,
               )
             : action === "disable-auto-merge"
               ? m(
-                  msg(
-                    "Stop the provider from automatically merging this {term, select, mr {merge request} cr {change request} other {pull request}}.",
-                    { term: termKind },
-                  ),
+                  msg`Stop the provider from automatically merging this ${select({ term: termKind }, { mr: "merge request", cr: "change request", other: "pull request" })}.`,
                 )
               : m(
-                  msg(
-                    "Merge #{number} into {branch} using {kind, select, squash {squash} merge {merge} rebase {rebase} fastForward {fast-forward} other {{method}}}.",
-                    { number: pr.number, branch: pr.baseBranch, kind, method: method ?? "" },
-                  ),
+                  msg`Merge #${{ number: pr.number }} into ${{ branch: pr.baseBranch }} using ${select({ kind }, { squash: "squash", merge: "merge", rebase: "rebase", fastForward: "fast-forward", other: part`${{ method: method ?? "" }}` })}.`,
                 );
     void confirmAction({
       title,
@@ -956,12 +901,12 @@ export function PullRequestStackCard(props: { readonly number: number }) {
       <CardGroup>
         <CardRow
           key="stack"
-          title={m(msg("Stack", { $context: "stacked pull requests" }))}
+          title={m(msg({ context: "stacked pull requests" })`Stack`)}
           icon="square.stack.3d.up"
           value={
             state.isFresh
-              ? m(msg("{position} of {total}", { position, total: stack.layers.length }))
-              : m(msg("{position} of {total} · saved", { position, total: stack.layers.length }))
+              ? m(msg`${{ position }} of ${{ total: stack.layers.length }}`)
+              : m(msg`${{ position }} of ${{ total: stack.layers.length }} · saved`)
           }
           expanded={open}
           onPress={() => toggleExpanded("stack")}
@@ -980,15 +925,10 @@ export function PullRequestStackCard(props: { readonly number: number }) {
                   icon={status.icon}
                   tint={toneColor(theme, status.tone)}
                   value={
-                    selected
-                      ? m(msg("Current", { $context: "current stack layer" }))
-                      : m(status.label)
+                    selected ? m(msg({ context: "current stack layer" })`Current`) : m(status.label)
                   }
                   detail={`#${layer.number} · ${m(
-                    msg("{position} of {total}", {
-                      position: index + 1,
-                      total: stack.layers.length,
-                    }),
+                    msg`${{ position: index + 1 }} of ${{ total: stack.layers.length }}`,
                   )}`}
                   {...(selected
                     ? {}
@@ -1016,10 +956,7 @@ export function PullRequestStackCard(props: { readonly number: number }) {
             layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 12 }}
           >
             {m(
-              msg(
-                "Base: {base}. Open a layer to review it or merge the stack through that layer.",
-                { base: stack.base },
-              ),
+              msg`Base: ${{ base: stack.base }}. Open a layer to review it or merge the stack through that layer.`,
             )}
           </Text>
         ) : null}
@@ -1108,7 +1045,7 @@ export function PullRequestLabels(props: { readonly pr: PullRequestDetail }) {
           <Icon name="tag" size={12} color={theme.foreground} />
           <Text fontSize={12} fontWeight="medium" color={theme.foreground}>
             {props.pr.labels.length > 0
-              ? m(msg("Edit", { $context: "verb, edit labels" }))
+              ? m(msg({ context: "verb, edit labels" })`Edit`)
               : m(msg("Add labels"))}
           </Text>
         </Pressable>
@@ -1239,7 +1176,7 @@ export function PullRequestOverviewLoading(props: {
                     ? m(msg("Checks failing"))
                     : summary.checksState === "pending"
                       ? m(msg("Checks running"))
-                      : m(msg("Checks", { $context: "CI checks row" }))
+                      : m(msg({ context: "CI checks row" })`Checks`)
               }
               icon={
                 summary.checksState === "passing"
@@ -1270,10 +1207,10 @@ export function PullRequestOverviewLoading(props: {
               key="branch"
               title={
                 conflicting
-                  ? m(msg("Conflicts with {branch}", { branch: summary.baseBranch }))
+                  ? m(msg`Conflicts with ${{ branch: summary.baseBranch }}`)
                   : clean
-                    ? m(msg("No conflicts with {branch}", { branch: summary.baseBranch }))
-                    : m(msg("Branch", { $context: "git branch" }))
+                    ? m(msg`No conflicts with ${{ branch: summary.baseBranch }}`)
+                    : m(msg({ context: "git branch" })`Branch`)
               }
               icon={
                 conflicting
@@ -1349,7 +1286,7 @@ export function PullRequestOverviewLoading(props: {
       </View>
       <SkeletonBar flex height={32} />
       <CardGroup>
-        <CardRow key="checks" title={m(msg("Checks", { $context: "CI checks row" }))} icon="clock">
+        <CardRow key="checks" title={m(msg({ context: "CI checks row" })`Checks`)} icon="clock">
           <SkeletonBar width={64} height={12} />
         </CardRow>
         <CardRow key="reviews" title={m(msg("Reviews"))} icon="bubble.left">
@@ -1357,7 +1294,7 @@ export function PullRequestOverviewLoading(props: {
         </CardRow>
         <CardRow
           key="branch"
-          title={m(msg("Branch", { $context: "git branch" }))}
+          title={m(msg({ context: "git branch" })`Branch`)}
           icon="arrow.branch"
         />
         <View key="merge" layout={{ padding: 12 }}>

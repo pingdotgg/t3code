@@ -7,7 +7,7 @@ import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-
 import { resolveQuickAction } from "@t3tools/client-runtime/state/vcs";
 import type { ScopedThreadRef, VcsStatusResult } from "@t3tools/contracts";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
-import { msg } from "gt-i18n";
+import { msg, plural, part, select } from "gt-i18n";
 import { useRef } from "react";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 
@@ -47,28 +47,22 @@ function compactStatus(status: VcsStatusResult | null, resolve: MessageResolver)
   if (status.hasWorkingTreeChanges) {
     parts.push(
       resolve(
-        msg("{count, plural, one {{count} changed} other {{count} changed}}", {
-          count: status.workingTree.files.length,
-        }),
+        msg`${plural({ count: status.workingTree.files.length }, { one: part`${{ count: status.workingTree.files.length }} changed`, other: part`${{ count: status.workingTree.files.length }} changed` })}`,
       ),
     );
   } else if (status.aheadCount === 0 && status.behindCount === 0) {
-    parts.push(resolve(msg("Clean", { $context: "git working tree has no changes" })));
+    parts.push(resolve(msg({ context: "git working tree has no changes" })`Clean`));
   }
   if (status.aheadCount > 0)
     parts.push(
       resolve(
-        msg("{count, plural, one {{count} ahead} other {{count} ahead}}", {
-          count: status.aheadCount,
-        }),
+        msg`${plural({ count: status.aheadCount }, { one: part`${{ count: status.aheadCount }} ahead`, other: part`${{ count: status.aheadCount }} ahead` })}`,
       ),
     );
   if (status.behindCount > 0)
     parts.push(
       resolve(
-        msg("{count, plural, one {{count} behind} other {{count} behind}}", {
-          count: status.behindCount,
-        }),
+        msg`${plural({ count: status.behindCount }, { one: part`${{ count: status.behindCount }} behind`, other: part`${{ count: status.behindCount }} behind` })}`,
       ),
     );
   if (status.pr?.state === "open") {
@@ -87,35 +81,26 @@ export function statusSummary(status: VcsStatusResult | null, resolve: MessageRe
   const parts = [
     status.hasWorkingTreeChanges
       ? resolve(
-          msg("{count, plural, one {{count} file changed} other {{count} files changed}}", {
-            count: status.workingTree.files.length,
-          }),
+          msg`${plural({ count: status.workingTree.files.length }, { one: part`${{ count: status.workingTree.files.length }} file changed`, other: part`${{ count: status.workingTree.files.length }} files changed` })}`,
         )
-      : resolve(msg("Clean", { $context: "git working tree has no changes" })),
+      : resolve(msg({ context: "git working tree has no changes" })`Clean`),
   ];
   if (status.aheadCount > 0)
     parts.push(
       resolve(
-        msg("{count, plural, one {{count} ahead} other {{count} ahead}}", {
-          count: status.aheadCount,
-        }),
+        msg`${plural({ count: status.aheadCount }, { one: part`${{ count: status.aheadCount }} ahead`, other: part`${{ count: status.aheadCount }} ahead` })}`,
       ),
     );
   if (status.behindCount > 0)
     parts.push(
       resolve(
-        msg("{count, plural, one {{count} behind} other {{count} behind}}", {
-          count: status.behindCount,
-        }),
+        msg`${plural({ count: status.behindCount }, { one: part`${{ count: status.behindCount }} behind`, other: part`${{ count: status.behindCount }} behind` })}`,
       ),
     );
   if (status.pr?.state === "open") {
     parts.push(
       resolve(
-        msg(
-          "{term, select, mr {MR #{number} open} cr {change request #{number} open} other {PR #{number} open}}",
-          { term: termKind(status), number: status.pr.number },
-        ),
+        msg`${select({ term: termKind(status) }, { mr: part`MR #${{ number: status.pr.number }} open`, cr: part`change request #${{ number: status.pr.number }} open`, other: part`PR #${{ number: status.pr.number }} open` })}`,
       ),
     );
   }
@@ -284,7 +269,7 @@ export function useThreadGitMenu(input: {
       : []),
     {
       id: "git-more",
-      title: m(msg("More", { $context: "menu item that opens more git actions" })),
+      title: m(msg({ context: "menu item that opens more git actions" })`More`),
       icon: "ellipsis",
       subtitle: repositoriesOnly
         ? m(msg("Repositories"))

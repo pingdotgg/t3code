@@ -48,7 +48,7 @@ import {
   Text,
   View,
 } from "nitro-ui-renderer";
-import { msg } from "gt-i18n";
+import { msg, plural, part, select } from "gt-i18n";
 
 import { type MessageResolver, m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openUrl } from "../../platform/native.ts";
@@ -253,7 +253,7 @@ const FileRow = memo(function FileRow(props: Rows["file"]) {
           )}
           {file.previousPath ? (
             <Text fontSize={11} color={theme.secondary} numberOfLines={1}>
-              {m(msg("Renamed from {path}", { path: file.previousPath }))}
+              {m(msg`Renamed from ${{ path: file.previousPath }}`)}
             </Text>
           ) : null}
         </View>
@@ -735,15 +735,11 @@ export function PullRequestScreen() {
           data: {
             summary: [
               m(
-                msg("{count, plural, one {{count} changed file} other {{count} changed files}}", {
-                  count: parsed.fileCount,
-                }),
+                msg`${plural({ count: parsed.fileCount }, { one: part`${{ count: parsed.fileCount }} changed file`, other: part`${{ count: parsed.fileCount }} changed files` })}`,
               ),
               viewed.supported
                 ? m(
-                    msg("{count, plural, one {{count} viewed} other {{count} viewed}}", {
-                      count: viewedCount,
-                    }),
+                    msg`${plural({ count: viewedCount }, { one: part`${{ count: viewedCount }} viewed`, other: part`${{ count: viewedCount }} viewed` })}`,
                   )
                 : null,
             ]
@@ -769,9 +765,7 @@ export function PullRequestScreen() {
               : diff.pending
                 ? changedFilesCount !== undefined
                   ? `${m(
-                      msg("{count, plural, one {{count} file} other {{count} files}}", {
-                        count: changedFilesCount,
-                      }),
+                      msg`${plural({ count: changedFilesCount }, { one: part`${{ count: changedFilesCount }} file`, other: part`${{ count: changedFilesCount }} files` })}`,
                     )} · ${m(msg("Loading…"))}`
                   : m(msg("Loading…"))
                 : m(msg("No text changes available.")),
@@ -790,10 +784,7 @@ export function PullRequestScreen() {
                 data: {
                   icon: "exclamationmark.triangle",
                   title: m(
-                    msg(
-                      "Couldn't load this {term, select, mr {merge request} cr {change request} other {pull request}}",
-                      { term: changeRequestTermKind(term) },
-                    ),
+                    msg`Couldn't load this ${select({ term: changeRequestTermKind(term) }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
                   ),
                   detail: detailError,
                 },
@@ -811,10 +802,7 @@ export function PullRequestScreen() {
           data: {
             icon: "exclamationmark.triangle",
             title: m(
-              msg(
-                "Couldn't load this {term, select, mr {merge request} cr {change request} other {pull request}}",
-                { term: changeRequestTermKind(term) },
-              ),
+              msg`Couldn't load this ${select({ term: changeRequestTermKind(term) }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
             ),
             detail: detailError,
           },
@@ -1041,7 +1029,7 @@ export function PullRequestScreen() {
       ? [
           {
             id: "open-on-provider",
-            title: m(msg("Open on {provider}", { provider: definition.label })),
+            title: m(msg`Open on ${{ provider: definition.label }}`),
             icon: "arrow.up.right",
             onPress: () => openUrl(identity.url),
           },
@@ -1089,13 +1077,7 @@ export function PullRequestScreen() {
                 "delete-branch",
                 pullRequestActionLabel("delete-branch", term, m),
                 m(
-                  msg(
-                    "Delete {branch} from {repository}? Local branches and worktrees are not changed.",
-                    {
-                      branch: pr.headBranch,
-                      repository: pr.headRepositoryNameWithOwner ?? pr.repository,
-                    },
-                  ),
+                  msg`Delete ${{ branch: pr.headBranch }} from ${{ repository: pr.headRepositoryNameWithOwner ?? pr.repository }}? Local branches and worktrees are not changed.`,
                 ),
               ),
           },
@@ -1199,14 +1181,11 @@ export function PullRequestScreen() {
                 text: `#${params.number}`,
                 subtitle: connected
                   ? params.repository
-                  : m(msg("{repository} · Offline", { repository: params.repository })),
+                  : m(msg`${{ repository: params.repository }} · Offline`),
               }}
               menu={{
                 title: m(
-                  msg(
-                    "{term, select, mr {Merge request} cr {Change request} other {Pull request}} actions",
-                    { term: changeRequestTermKind(term) },
-                  ),
+                  msg`${select({ term: changeRequestTermKind(term) }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} actions`,
                 ),
                 items: menuItems,
               }}

@@ -187,7 +187,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   };
 
   const [headingBefore = "", headingAfter = ""] = m(
-    msg("What should we build in {project}?", { project: HEADING_PROJECT_SLOT }),
+    msg`What should we build in ${{ project: HEADING_PROJECT_SLOT }}?`,
   ).split(HEADING_PROJECT_SLOT);
 
   const accessory =
@@ -226,7 +226,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
                 icon="arrow.triangle.branch"
                 label={
                   workspaceMode === "worktree"
-                    ? m(msg("From {branchName}", { branchName: baseBranch ?? "HEAD" }))
+                    ? m(msg`From ${{ branchName: baseBranch ?? "HEAD" }}`)
                     : (currentBranch ?? m(msg("Detached HEAD")))
                 }
                 onPress={() => openPicker("NewChatBranch")}
@@ -274,7 +274,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         ) : project === null ? (
           <View layout={{ alignItems: "center", gap: 16 }}>
             <Text fontSize={17} color={theme.secondary} numberOfLines={0}>
-              {m(msg("{environment} has no projects yet.", { environment: target.label }))}
+              {m(msg`${{ environment: target.label }} has no projects yet.`)}
             </Text>
             <Button label={m(msg("Add project"))} icon="plus" tone="primary" onPress={addProject} />
           </View>

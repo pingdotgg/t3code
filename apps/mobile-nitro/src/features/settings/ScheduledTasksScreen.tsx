@@ -106,13 +106,10 @@ function taskSummary(
   locale: string,
 ): string {
   const schedule = describeSchedule(task, timeZone, resolve, locale);
-  if (!task.enabled) return resolve(msg("{schedule} · Paused", { schedule }));
+  if (!task.enabled) return resolve(msg`${{ schedule }} · Paused`);
   return task.nextRunAt
     ? resolve(
-        msg("{schedule} · {nextRun}", {
-          schedule,
-          nextRun: formatNextScheduledTaskRun(task.nextRunAt, now, resolve),
-        }),
+        msg`${{ schedule }} · ${{ nextRun: formatNextScheduledTaskRun(task.nextRunAt, now, resolve) }}`,
       )
     : schedule;
 }
@@ -203,12 +200,12 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
             ) : null}
             {task.lastRunError ? (
               <Text fontSize={14} color={theme.danger} numberOfLines={2}>
-                {m(msg("Last run failed: {error}", { error: task.lastRunError }))}
+                {m(msg`Last run failed: ${{ error: task.lastRunError }}`)}
               </Text>
             ) : null}
           </Pressable>
           <EllipsisMenu
-            accessibilityTitle={m(msg("Actions for {title}", { title: task.title }))}
+            accessibilityTitle={m(msg`Actions for ${{ title: task.title }}`)}
             items={[
               { id: "edit", title: m(msg("Edit")) },
               {
@@ -429,9 +426,7 @@ function ScheduledTaskEditor(props: {
       void showAlert(
         m(msg("Invalid age limit")),
         m(
-          msg("Enter whole minutes from 1 to {max}, or leave it blank.", {
-            max: MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
-          }),
+          msg`Enter whole minutes from 1 to ${{ max: MAX_WEBHOOK_DELIVERY_AGE_MINUTES }}, or leave it blank.`,
         ),
       );
       return;
@@ -440,10 +435,7 @@ function ScheduledTaskEditor(props: {
       void showAlert(
         m(msg("Once is not available here")),
         m(
-          msg(
-            "This environment runs an older {product}. Update it to schedule a one-time task, or pick another schedule.",
-            { product: "T3 Code" },
-          ),
+          msg`This environment runs an older ${{ product: "T3 Code" }}. Update it to schedule a one-time task, or pick another schedule.`,
         ),
       );
       return;
@@ -520,7 +512,7 @@ function ScheduledTaskEditor(props: {
       ? [
           {
             value: "once" as const,
-            label: m(msg("Once", { $context: "one-time schedule option" })),
+            label: m(msg({ context: "one-time schedule option" })`Once`),
           },
         ]
       : []),
@@ -537,7 +529,7 @@ function ScheduledTaskEditor(props: {
       {canOperate ? null : (
         <Note>{m(msg("This connection can view scheduled tasks but can't change them."))}</Note>
       )}
-      <GroupedSection title={m(msg("Task", { $context: "section heading for a scheduled task" }))}>
+      <GroupedSection title={m(msg({ context: "section heading for a scheduled task" })`Task`)}>
         <FormField
           label={m(msg("Name"))}
           placeholder={m(msg("Check for issues"))}
@@ -569,7 +561,7 @@ function ScheduledTaskEditor(props: {
         ))}
       </GroupedSection>
       <GroupedSection
-        title={m(msg("Schedule", { $context: "noun, section heading" }))}
+        title={m(msg({ context: "noun, section heading" })`Schedule`)}
         {...(schedule.mode === "fixed_time"
           ? {
               footer: m(
@@ -605,7 +597,7 @@ function ScheduledTaskEditor(props: {
           <>
             <FormField
               key="time"
-              label={m(msg("Time", { $context: "time of day" }))}
+              label={m(msg({ context: "time of day" })`Time`)}
               placeholder="09:00"
               defaultValue={schedule.timeOfDay}
               disabled={disabled}
@@ -699,9 +691,7 @@ function ScheduledTaskEditor(props: {
         ) : webhookDenial !== undefined && enabled ? (
           <Caption key="webhook-denied">
             {m(
-              msg("{reason} Switch the task to a timer, or turn it off, to save it.", {
-                reason: webhookDenial,
-              }),
+              msg`${{ reason: webhookDenial }} Switch the task to a timer, or turn it off, to save it.`,
             )}
           </Caption>
         ) : (
@@ -781,7 +771,7 @@ function ScheduledTaskEditor(props: {
           }}
         >
           <Text fontSize={17} color={theme.foreground} layout={{ flex: 1 }}>
-            {m(msg("Enabled", { $context: "switch label, whether the task runs" }))}
+            {m(msg({ context: "switch label, whether the task runs" })`Enabled`)}
           </Text>
           <Switch value={enabled} disabled={disabled} onChange={setEnabled} />
         </View>
@@ -831,7 +821,7 @@ function WebhookScheduleDetails(props: {
       [
         { title: m(msg("Cancel")), style: "cancel" },
         {
-          title: m(msg("Rotate", { $context: "verb, replace the webhook URL" })),
+          title: m(msg({ context: "verb, replace the webhook URL" })`Rotate`),
           style: "destructive",
         },
       ],
@@ -851,16 +841,7 @@ function WebhookScheduleDetails(props: {
     <View layout={{ gap: 8, paddingLeft: 18, paddingRight: 18, paddingTop: 12, paddingBottom: 12 }}>
       <Text fontSize={14} color={theme.secondary} numberOfLines={0}>
         {m(
-          msg(
-            "The prompt can use {body}, {headers}, {query}, {wholeBody} and {request}. The filled-in prompt is all the agent sees.",
-            {
-              body: "{{body.a.b}}",
-              headers: "{{headers.name}}",
-              query: "{{query.name}}",
-              wholeBody: "{{body}}",
-              request: "{{request}}",
-            },
-          ),
+          msg`The prompt can use ${{ body: "{{body.a.b}}" }}, ${{ headers: "{{headers.name}}" }}, ${{ query: "{{query.name}}" }}, ${{ wholeBody: "{{body}}" }} and ${{ request: "{{request}}" }}. The filled-in prompt is all the agent sees.`,
         )}
       </Text>
       {task === null || resolved === null ? (
@@ -940,7 +921,7 @@ function WebhookFilterRows(props: {
             }}
           >
             <Text fontSize={14} color={theme.secondary} layout={{ flex: 1 }}>
-              {m(msg("Filter {number}", { number: index + 1 }))}
+              {m(msg`Filter ${{ number: index + 1 }}`)}
             </Text>
             <Pressable
               onPress={() => {
@@ -952,14 +933,14 @@ function WebhookFilterRows(props: {
             </Pressable>
           </View>
           <FormField
-            label={m(msg("Path", { $context: "webhook payload field path" }))}
+            label={m(msg({ context: "webhook payload field path" })`Path`)}
             placeholder="body.action"
             defaultValue={filter.path}
             disabled={props.disabled}
             onChange={(path) => update(filter.id, { path })}
           />
           <ValueRow
-            label={m(msg("Test", { $context: "noun, the comparison a webhook filter applies" }))}
+            label={m(msg({ context: "noun, the comparison a webhook filter applies" })`Test`)}
             value={m(WEBHOOK_FILTER_OPS.find((option) => option.op === filter.op)?.label ?? "")}
             chevron="down"
             disabled={props.disabled}

@@ -224,9 +224,7 @@ export async function saveQueuedRunEdit(
   }
   if (attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
     return mNow(
-      msg("Remove attachments until there are at most {max}.", {
-        max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-      }),
+      msg`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
     );
   }
   const finish = queuedRunEdits.startSave(key);

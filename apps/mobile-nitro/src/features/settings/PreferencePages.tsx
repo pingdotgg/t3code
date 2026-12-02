@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
 import type { SidebarProjectGroupingMode } from "@t3tools/contracts";
-import { msg } from "gt-i18n";
+import { msg, type Msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 
 import { SUPPORTED_LOCALES, useMessages } from "../../i18n/messages.ts";
@@ -13,24 +13,18 @@ import { ChoiceRow, Note, SettingsPage } from "./controls.tsx";
 
 const ENTER_BEHAVIOR_OPTIONS: ReadonlyArray<{
   readonly behavior: ComposerEnterBehavior;
-  readonly title: string;
-  readonly description: string;
+  readonly title: string | Msg;
+  readonly description: string | Msg;
 }> = [
   {
     behavior: "send",
     title: msg("Send message"),
-    description: msg("{returnKey} sends the message. {shiftReturn} inserts a new line.", {
-      returnKey: "Return",
-      shiftReturn: "Shift-Return",
-    }),
+    description: msg`${{ returnKey: "Return" }} sends the message. ${{ shiftReturn: "Shift-Return" }} inserts a new line.`,
   },
   {
     behavior: "newline",
     title: msg("Insert new line"),
-    description: msg("{returnKey} inserts a new line. {sendKeys} sends the message.", {
-      returnKey: "Return",
-      sendKeys: "Command-Return",
-    }),
+    description: msg`${{ returnKey: "Return" }} inserts a new line. ${{ sendKeys: "Command-Return" }} sends the message.`,
   },
 ];
 
@@ -141,17 +135,17 @@ export function LanguageScreen() {
 
 const FOLLOW_UP_OPTIONS: ReadonlyArray<{
   readonly behavior: FollowUpBehavior;
-  readonly title: string;
-  readonly description: string;
+  readonly title: string | Msg;
+  readonly description: string | Msg;
 }> = [
   {
     behavior: "queue",
-    title: msg("Queue", { $context: "verb, follow-up behavior" }),
+    title: msg({ context: "verb, follow-up behavior" })`Queue`,
     description: msg("Your message waits and runs after the current turn finishes."),
   },
   {
     behavior: "steer",
-    title: msg("Steer", { $context: "verb, follow-up behavior" }),
+    title: msg({ context: "verb, follow-up behavior" })`Steer`,
     description: msg("Your message reaches the agent right away, changing what it is working on."),
   },
 ];

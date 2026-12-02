@@ -5,7 +5,7 @@ import {
   toggledPullRequestLabels,
   type PullRequestListControls,
 } from "@t3tools/client-runtime/pull-request-list";
-import { msg } from "gt-i18n";
+import { msg, part, plural, type Msg } from "gt-i18n";
 import type { ReactNode } from "react";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
@@ -14,9 +14,9 @@ import type { NavigationFilter } from "../../ui/NavigationBar.tsx";
 
 // apps/mobile's PullRequestListFilters copy and order.
 const STATES = {
-  open: msg("Open", { $context: "pull request state filter" }),
-  closed: msg("Closed", { $context: "pull request state filter" }),
-  merged: msg("Merged", { $context: "pull request state filter" }),
+  open: msg({ context: "pull request state filter" })`Open`,
+  closed: msg({ context: "pull request state filter" })`Closed`,
+  merged: msg({ context: "pull request state filter" })`Merged`,
   all: msg("All states"),
 };
 const INVOLVEMENT = {
@@ -27,15 +27,15 @@ const INVOLVEMENT = {
 const DRAFTS = { all: msg("All drafts"), only: msg("Drafts only"), hide: msg("Hide drafts") };
 const REVIEWS = {
   all: msg("All reviews"),
-  approved: msg("Approved", { $context: "review status filter" }),
+  approved: msg({ context: "review status filter" })`Approved`,
   "changes-requested": msg("Changes requested"),
   "review-required": msg("Review required"),
   none: msg("No reviews"),
 };
 const CHECKS = {
   all: msg("All checks"),
-  passing: msg("Passing", { $context: "CI checks filter" }),
-  failing: msg("Failing", { $context: "CI checks filter" }),
+  passing: msg({ context: "CI checks filter" })`Passing`,
+  failing: msg({ context: "CI checks filter" })`Failing`,
 };
 const SORTS = {
   updated: msg("Recently updated"),
@@ -43,8 +43,10 @@ const SORTS = {
   oldest: msg("Oldest updated"),
 };
 
-const resolveOptions = (options: Readonly<Record<string, string>>, resolve: MessageResolver) =>
-  Object.fromEntries(Object.entries(options).map(([key, title]) => [key, resolve(title)]));
+const resolveOptions = (
+  options: Readonly<Record<string, string | Msg>>,
+  resolve: MessageResolver,
+) => Object.fromEntries(Object.entries(options).map(([key, title]) => [key, resolve(title)]));
 
 const id = (field: string, value: string) => JSON.stringify([field, value]);
 
@@ -187,25 +189,25 @@ export function usePullRequestListFilters(props: {
   // UIKit menus here have no submenus, so each of apps/mobile's submenus is a titled section.
   const more: NavigationFilter[] = [
     ...choices(
-      m(msg("Drafts", { $context: "filter menu" })),
+      m(msg({ context: "filter menu" })`Drafts`),
       "draft",
       resolveOptions(DRAFTS, m),
       value.filters.draft ?? "all",
     ),
     ...choices(
-      m(msg("Reviews", { $context: "filter menu" })),
+      m(msg({ context: "filter menu" })`Reviews`),
       "review",
       resolveOptions(REVIEWS, m),
       value.filters.review ?? "all",
     ),
     ...choices(
-      m(msg("Checks", { $context: "filter menu" })),
+      m(msg({ context: "filter menu" })`Checks`),
       "checks",
       resolveOptions(CHECKS, m),
       value.filters.checks ?? "all",
     ),
     ...choices(
-      m(msg("Project", { $context: "filter menu" })),
+      m(msg({ context: "filter menu" })`Project`),
       "project",
       Object.fromEntries([
         ["", m(msg("All projects"))],
@@ -217,7 +219,7 @@ export function usePullRequestListFilters(props: {
       value.projectId ? JSON.stringify([value.projectEnvironmentId, value.projectId]) : "",
     ),
     ...choices(
-      m(msg("Sort", { $context: "noun, sort order menu" })),
+      m(msg({ context: "noun, sort order menu" })`Sort`),
       "sort",
       resolveOptions(SORTS, m),
       value.sort,
@@ -237,24 +239,24 @@ export function usePullRequestListFilters(props: {
     {
       id: id("labels", ""),
       title: m(msg("All labels")),
-      group: m(msg("Labels", { $context: "filter menu" })),
+      group: m(msg({ context: "filter menu" })`Labels`),
       on: !selectedLabels.length,
     },
     ...labels.map((label) => ({
       id: id("label", label),
       title: label,
-      group: m(msg("Labels", { $context: "filter menu" })),
+      group: m(msg({ context: "filter menu" })`Labels`),
       on: includesIgnoringCase(selectedLabels, label),
     })),
   ];
   const authorItems: NavigationFilter[] = [
     { id: id("search", "authors"), title: m(msg("Search authors…")), group: "", on: false },
     ...choices(
-      m(msg("Author", { $context: "filter menu" })),
+      m(msg({ context: "filter menu" })`Author`),
       "author",
       Object.fromEntries([
         ["", m(msg("All authors"))],
-        ["me", m(msg("Me", { $context: "author filter, the current user" }))],
+        ["me", m(msg({ context: "author filter, the current user" })`Me`)],
         ...authors.map((login) => [login, login]),
       ]),
       author ?? "",
@@ -270,7 +272,7 @@ export function usePullRequestListFilters(props: {
             ?.label ?? m(msg("All environments")))
         : null,
     environmentItems: choices(
-      m(msg("Environment", { $context: "filter menu" })),
+      m(msg({ context: "filter menu" })`Environment`),
       "environment",
       Object.fromEntries([
         ["", m(msg("All environments"))],
@@ -280,14 +282,14 @@ export function usePullRequestListFilters(props: {
     ),
     state: value.state,
     stateItems: choices(
-      m(msg("State", { $context: "filter menu" })),
+      m(msg({ context: "filter menu" })`State`),
       "state",
       resolveOptions(STATES, m),
       value.state,
     ),
     involvement: value.involvement,
     involvementItems: choices(
-      m(msg("Involvement", { $context: "filter menu" })),
+      m(msg({ context: "filter menu" })`Involvement`),
       "involvement",
       resolveOptions(INVOLVEMENT, m),
       value.involvement,
@@ -318,10 +320,7 @@ export function PullRequestListFilters(props: {
         accessibilityTitle={
           count
             ? m(
-                msg(
-                  "{count, plural, one {Filters, {count} active} other {Filters, {count} active}}",
-                  { count },
-                ),
+                msg`${plural({ count }, { one: part`Filters, ${{ count }} active`, other: part`Filters, ${{ count }} active` })}`,
               )
             : m(msg("More filters"))
         }
@@ -357,8 +356,8 @@ export function PullRequestListFilters(props: {
         key="labels"
         label={
           selectedLabelCount
-            ? m(msg("Labels {count}", { count: selectedLabelCount }))
-            : m(msg("Labels", { $context: "filter menu" }))
+            ? m(msg`Labels ${{ count: selectedLabelCount }}`)
+            : m(msg({ context: "filter menu" })`Labels`)
         }
         active={selectedLabelCount > 0}
         accessibilityTitle={m(msg("Filter by label"))}
@@ -370,7 +369,7 @@ export function PullRequestListFilters(props: {
         label={
           author === "me"
             ? m(msg("By you"))
-            : (author ?? m(msg("Author", { $context: "filter menu" })))
+            : (author ?? m(msg({ context: "filter menu" })`Author`))
         }
         active={Boolean(author)}
         accessibilityTitle={m(msg("Filter by author"))}

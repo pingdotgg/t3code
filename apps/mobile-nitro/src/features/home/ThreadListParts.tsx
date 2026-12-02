@@ -1,5 +1,5 @@
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
-import { msg } from "gt-i18n";
+import { msg, plural, part } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
@@ -10,9 +10,9 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 
 const SHELF_LABELS = {
-  working: msg("Working", { $context: "thread list section" }),
-  snoozed: msg("Snoozed", { $context: "thread list section" }),
-  settled: msg("Settled", { $context: "thread list section" }),
+  working: msg({ context: "thread list section" })`Working`,
+  snoozed: msg({ context: "thread list section" })`Snoozed`,
+  settled: msg({ context: "thread list section" })`Settled`,
 } as const;
 
 /** apps/mobile's ThreadListV2ShelfHeader: a label, a rule, and a disclosure chevron. */
@@ -40,7 +40,7 @@ export function ShelfHeader(props: {
       }}
     >
       <Text fontSize={13} fontWeight="medium" color={snoozed ? theme.secondary : theme.tertiary}>
-        {props.expanded ? label : m(msg("{label} ({count})", { label, count: props.count }))}
+        {props.expanded ? label : m(msg`${{ label }} (${{ count: props.count }})`)}
       </Text>
       <View
         layout={{ flex: 1, height: 1 }}
@@ -74,10 +74,7 @@ export function ShowMoreRow(props: { readonly hiddenCount: number; readonly onPr
     >
       <Text fontSize={13} fontWeight="medium" color={theme.muted}>
         {m(
-          msg(
-            "{count, plural, one {Show more ({count} settled hidden)} other {Show more ({count} settled hidden)}}",
-            { count: props.hiddenCount },
-          ),
+          msg`${plural({ count: props.hiddenCount }, { one: part`Show more (${{ count: props.hiddenCount }} settled hidden)`, other: part`Show more (${{ count: props.hiddenCount }} settled hidden)` })}`,
         )}
       </Text>
     </Pressable>

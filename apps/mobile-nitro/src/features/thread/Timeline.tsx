@@ -35,7 +35,7 @@ import { replaceComposerContextReferences } from "@t3tools/shared/composerContex
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { msg } from "gt-i18n";
+import { msg, plural, part } from "gt-i18n";
 import { createContext, memo, useContext, useState } from "react";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -545,9 +545,7 @@ const RunFold = memo(function RunFold(props: {
   const nowMs = useSecondClock(working);
   const label = working
     ? m(
-        msg("Working for {duration}", {
-          duration: formatDuration(Math.max(0, nowMs - Date.parse(workingSince)), m),
-        }),
+        msg`Working for ${{ duration: formatDuration(Math.max(0, nowMs - Date.parse(workingSince)), m) }}`,
       )
     : entry.label;
   return (
@@ -773,7 +771,7 @@ function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
     : null;
   const label = warning
     ? resetTime
-      ? m(msg("Usage limit reached. Retry after {resetTime}.", { resetTime }))
+      ? m(msg`Usage limit reached. Retry after ${{ resetTime }}.`)
       : m(msg("Usage limit reached."))
     : props.row.summary;
   const color = warning ? theme.warningForeground : theme.danger;
@@ -942,9 +940,7 @@ function Subagents(props: {
           <View layout={{ flex: 1, gap: 2 }}>
             <Text fontSize={14} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
               {m(
-                msg("{count, plural, one {{count} subagent} other {{count} subagents}}", {
-                  count: agents.length,
-                }),
+                msg`${plural({ count: agents.length }, { one: part`${{ count: agents.length }} subagent`, other: part`${{ count: agents.length }} subagents` })}`,
               )}
             </Text>
             <Text

@@ -157,7 +157,7 @@ export async function openExistingProject(
     m(msg("Project already exists")),
     unarchived
       ? existing.title
-      : m(msg("{title} is still archived. Try again later.", { title: existing.title })),
+      : m(msg`${{ title: existing.title }} is still archived. Try again later.`),
   );
   openNewChatOnProject(navigation, {
     environmentId: existing.environmentId,
@@ -185,16 +185,13 @@ export async function suggestAppAccessForRemote(
   if (result._tag !== "Success" || result.value.status !== "not-covered") return;
   const owner = target.input.repository.split("/")[0] ?? target.input.repository;
   const index = await showAlert(
-    m(msg("Give {app} access to {owner}", { app: target.appSignIn.appName, owner })),
+    m(msg`Give ${{ app: target.appSignIn.appName }} access to ${{ owner }}`),
     m(
-      msg(
-        "It isn't installed there, so GitHub requests for {repository} use your own login and its lower rate limit.",
-        { repository: target.input.repository },
-      ),
+      msg`It isn't installed there, so GitHub requests for ${{ repository: target.input.repository }} use your own login and its lower rate limit.`,
     ),
     [
       { title: m(msg("Not now")), style: "cancel" },
-      { title: m(msg("Install", { $context: "verb, installs the GitHub app" })) },
+      { title: m(msg({ context: "verb, installs the GitHub app" })`Install`) },
     ],
   );
   if (index === 1) openUrl(target.appSignIn.installUrl);

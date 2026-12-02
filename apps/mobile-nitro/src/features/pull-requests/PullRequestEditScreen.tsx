@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-i18n";
+import { msg, select } from "gt-i18n";
 import { useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
@@ -71,10 +71,7 @@ export function PullRequestEditScreen() {
           : params.field === "comment"
             ? m(msg("You can't edit this comment."))
             : m(
-                msg(
-                  "You can't edit this {term, select, mr {merge request} cr {change request} other {pull request}}.",
-                  { term: changeRequestTermKind(changeRequestTerm(pr.provider)) },
-                ),
+                msg`You can't edit this ${select({ term: changeRequestTermKind(changeRequestTerm(pr.provider)) }, { mr: "merge request", cr: "change request", other: "pull request" })}.`,
               );
   const unchanged = draft === null || draft === original;
   const invalid = params.field === "title" && value.trim() === "";
@@ -162,7 +159,7 @@ export function PullRequestEditScreen() {
               defaultValue={value}
               placeholder={
                 params.field === "title"
-                  ? m(msg("Title", { $context: "field placeholder" }))
+                  ? m(msg({ context: "field placeholder" })`Title`)
                   : m(msg("Write in Markdown…"))
               }
               layout={

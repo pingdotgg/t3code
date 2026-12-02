@@ -169,11 +169,9 @@ export function PullRequestGuideStopScreen() {
                 rows={file ? excerptRows(fileDiffRows(file), excerpt) : []}
                 placeholder={
                   diff.pending || (missing && diff.nextCursor !== null)
-                    ? m(msg("Loading {path}…", { path: excerpt.path }))
+                    ? m(msg`Loading ${{ path: excerpt.path }}…`)
                     : m(
-                        msg("{location} is not in the loaded diff.", {
-                          location: `${excerpt.path}:${excerpt.start}–${excerpt.end}`,
-                        }),
+                        msg`${{ location: `${excerpt.path}:${excerpt.start}–${excerpt.end}` }} is not in the loaded diff.`,
                       )
                 }
                 onOpen={() =>
@@ -258,7 +256,7 @@ export function PullRequestGuideStopScreen() {
         <View layout={{ flex: 1, gap: 4 }}>
           <Text fontSize={12} color={theme.muted}>
             {hasNext
-              ? m(msg("Next · {position} of {total}", { position: position + 2, total: stopCount }))
+              ? m(msg`Next · ${{ position: position + 2 }} of ${{ total: stopCount }}`)
               : m(msg("End of guide"))}
           </Text>
           <Text fontSize={16} fontWeight="semibold" color={theme.foreground} numberOfLines={2}>
@@ -284,10 +282,7 @@ export function PullRequestGuideStopScreen() {
       <NavigationBar
         title={{
           text: m(
-            msg("Stop {position} of {total}", {
-              position: params.position + 1,
-              total: guide?.stops.length ?? "…",
-            }),
+            msg`Stop ${{ position: params.position + 1 }} of ${{ total: guide?.stops.length ?? "…" }}`,
           ),
           subtitle: `#${params.number} · ${params.repository}`,
         }}

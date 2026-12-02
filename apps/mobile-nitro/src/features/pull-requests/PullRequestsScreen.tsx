@@ -425,7 +425,7 @@ export function PullRequestsScreen() {
             title={forgeTitle}
             search={{
               debounceMs: 180,
-              placeholder: m(msg("Search, or {example}", { example: "author:me label:bug" })),
+              placeholder: m(msg`Search, or ${{ example: "author:me label:bug" }}`),
               onChange: (text) => {
                 setQuery(text.trim());
               },

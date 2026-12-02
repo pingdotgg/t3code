@@ -179,7 +179,7 @@ export function PullRequestDiffScreen() {
         {...(staleDiff || replacingDraftId
           ? {
               title: {
-                text: m(msg("#{number} changes", { number: params.number })),
+                text: m(msg`#${{ number: params.number }} changes`),
                 subtitle: staleDiff
                   ? m(msg("Branch changed · Reload to comment"))
                   : m(msg("Tap a line to move the draft")),
@@ -206,7 +206,7 @@ export function PullRequestDiffScreen() {
             {
               id: "word-wrap",
               title: m(msg("Word wrap")),
-              group: m(msg("View", { $context: "menu section, display options" })),
+              group: m(msg({ context: "menu section, display options" })`View`),
               on: wordWrap,
             },
           ],

@@ -7,7 +7,7 @@ import type {
   PullRequestListEntry,
   PullRequestMergeMethod,
 } from "@t3tools/contracts";
-import { msg } from "gt-i18n";
+import { msg, plural, part, select } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
 import type { Theme } from "../../ui/theme.ts";
@@ -45,24 +45,24 @@ export function toneColor(theme: Theme, tone: Tone): string {
 export function pullRequestStatus(pr: Pick<PullRequestListEntry, "state" | "isDraft">) {
   if (pr.state === "merged")
     return {
-      label: msg("Merged", { $context: "pull request state" }),
+      label: msg({ context: "pull request state" })`Merged`,
       icon: "arrow.triangle.merge",
       tone: "merged",
     } as const;
   if (pr.state === "closed")
     return {
-      label: msg("Closed", { $context: "pull request state" }),
+      label: msg({ context: "pull request state" })`Closed`,
       icon: "git.pull-request.closed",
       tone: "danger",
     } as const;
   if (pr.isDraft)
     return {
-      label: msg("Draft", { $context: "pull request state" }),
+      label: msg({ context: "pull request state" })`Draft`,
       icon: "git.pull-request.draft",
       tone: "muted",
     } as const;
   return {
-    label: msg("Open", { $context: "pull request state" }),
+    label: msg({ context: "pull request state" })`Open`,
     icon: "arrow.triangle.pull",
     tone: "success",
   } as const;
@@ -72,43 +72,43 @@ export function checkStatus(check: PullRequestCheck, resolve: MessageResolver) {
   switch (check.status) {
     case "success":
       return {
-        label: resolve(msg("Passed", { $context: "CI check status" })),
+        label: resolve(msg({ context: "CI check status" })`Passed`),
         icon: "checkmark.circle",
         tone: "success",
       } as const;
     case "failure":
       return {
-        label: resolve(msg("Failed", { $context: "CI check status" })),
+        label: resolve(msg({ context: "CI check status" })`Failed`),
         icon: "exclamationmark.circle",
         tone: "danger",
       } as const;
     case "action-required":
       return {
-        label: resolve(msg("Action required", { $context: "CI check status" })),
+        label: resolve(msg({ context: "CI check status" })`Action required`),
         icon: "exclamationmark.circle",
         tone: "warning",
       } as const;
     case "pending":
       return {
-        label: resolve(msg("Pending", { $context: "CI check status" })),
+        label: resolve(msg({ context: "CI check status" })`Pending`),
         icon: "clock",
         tone: "warning",
       } as const;
     case "cancelled":
       return {
-        label: resolve(msg("Cancelled", { $context: "CI check status" })),
+        label: resolve(msg({ context: "CI check status" })`Cancelled`),
         icon: "minus",
         tone: "muted",
       } as const;
     case "skipped":
       return {
-        label: resolve(msg("Skipped", { $context: "CI check status" })),
+        label: resolve(msg({ context: "CI check status" })`Skipped`),
         icon: "slash.circle",
         tone: "muted",
       } as const;
     case "neutral":
       return {
-        label: resolve(msg("Neutral", { $context: "CI check status" })),
+        label: resolve(msg({ context: "CI check status" })`Neutral`),
         icon: "minus",
         tone: "muted",
       } as const;
@@ -139,13 +139,11 @@ export function pullRequestChecksSummary(
   const pending = checks.filter((c) => c.status === "pending").length;
   const passed = checks.filter((c) => c.status === "success").length;
   const total = checks.length;
-  const count = total ? resolve(msg("{passed} of {total}", { passed, total })) : undefined;
+  const count = total ? resolve(msg`${{ passed }} of ${{ total }}`) : undefined;
   if (failed)
     return {
       title: resolve(
-        msg("{count, plural, one {{count} check failing} other {{count} checks failing}}", {
-          count: failed,
-        }),
+        msg`${plural({ count: failed }, { one: part`${{ count: failed }} check failing`, other: part`${{ count: failed }} checks failing` })}`,
       ),
       count,
       icon: "exclamationmark.circle",
@@ -155,9 +153,7 @@ export function pullRequestChecksSummary(
     return {
       title: resolve(msg("Checks need attention")),
       count: resolve(
-        msg("{count, plural, one {{count} awaiting action} other {{count} awaiting action}}", {
-          count: required,
-        }),
+        msg`${plural({ count: required }, { one: part`${{ count: required }} awaiting action`, other: part`${{ count: required }} awaiting action` })}`,
       ),
       icon: "exclamationmark.circle",
       tone: "warning",
@@ -166,7 +162,7 @@ export function pullRequestChecksSummary(
     return {
       title: resolve(msg("Checks running")),
       count: resolve(
-        msg("{count, plural, one {{count} pending} other {{count} pending}}", { count: pending }),
+        msg`${plural({ count: pending }, { one: part`${{ count: pending }} pending`, other: part`${{ count: pending }} pending` })}`,
       ),
       icon: "clock",
       tone: "warning",
@@ -234,9 +230,7 @@ export function pullRequestReviewSummary(
     return {
       title: resolve(msg("Changes requested")),
       count: resolve(
-        msg("{count, plural, one {{count} reviewer} other {{count} reviewers}}", {
-          count: requested.length,
-        }),
+        msg`${plural({ count: requested.length }, { one: part`${{ count: requested.length }} reviewer`, other: part`${{ count: requested.length }} reviewers` })}`,
       ),
       icon: "xmark.circle.fill",
       tone: "danger",
@@ -246,12 +240,10 @@ export function pullRequestReviewSummary(
     return {
       title:
         approved.length === 1 && approved[0]?.author
-          ? resolve(msg("Approved by {login}", { login: approved[0].author.login }))
+          ? resolve(msg`Approved by ${{ login: approved[0].author.login }}`)
           : resolve(msg("Reviews approved")),
       count: resolve(
-        msg("{count, plural, one {{count} approved} other {{count} approved}}", {
-          count: approved.length,
-        }),
+        msg`${plural({ count: approved.length }, { one: part`${{ count: approved.length }} approved`, other: part`${{ count: approved.length }} approved` })}`,
       ),
       icon: "checkmark.circle",
       tone: "success",
@@ -262,9 +254,7 @@ export function pullRequestReviewSummary(
     return {
       title: resolve(msg("Reviews")),
       count: resolve(
-        msg("{count, plural, one {{count} commented} other {{count} commented}}", {
-          count: commented.length,
-        }),
+        msg`${plural({ count: commented.length }, { one: part`${{ count: commented.length }} commented`, other: part`${{ count: commented.length }} commented` })}`,
       ),
       icon: "bubble.left",
       tone: "muted",
@@ -274,9 +264,7 @@ export function pullRequestReviewSummary(
     title: pr.reviewers.length ? resolve(msg("Awaiting review")) : resolve(msg("Request a review")),
     count: pr.reviewers.length
       ? resolve(
-          msg("{count, plural, one {{count} requested} other {{count} requested}}", {
-            count: pr.reviewers.length,
-          }),
+          msg`${plural({ count: pr.reviewers.length }, { one: part`${{ count: pr.reviewers.length }} requested`, other: part`${{ count: pr.reviewers.length }} requested` })}`,
         )
       : resolve(msg("None assigned")),
     icon: "person.2",
@@ -293,12 +281,9 @@ export function pullRequestBranchSummary(
   if (pr.mergeability === "conflicting") return resolve(msg("Has conflicts"));
   if (pr.baseComparison === "behind")
     return pr.behindBy == null
-      ? resolve(msg("behind {branch}", { branch: pr.baseBranch }))
+      ? resolve(msg`behind ${{ branch: pr.baseBranch }}`)
       : resolve(
-          msg("{count, plural, one {{count} behind {branch}} other {{count} behind {branch}}}", {
-            count: pr.behindBy,
-            branch: pr.baseBranch,
-          }),
+          msg`${plural({ count: pr.behindBy }, { one: part`${{ count: pr.behindBy }} behind ${{ branch: pr.baseBranch }}`, other: part`${{ count: pr.behindBy }} behind ${{ branch: pr.baseBranch }}` })}`,
         );
   if (pr.baseComparison === "up-to-date") return resolve(msg("Up to date"));
   return pr.mergeability === "mergeable"
@@ -392,27 +377,18 @@ export function mergeUnavailableReason(
 ) {
   if (pr.state === "merged")
     return resolve(
-      msg(
-        "This {term, select, mr {merge request} cr {change request} other {pull request}} has been merged.",
-        { term: kind },
-      ),
+      msg`This ${select({ term: kind }, { mr: "merge request", cr: "change request", other: "pull request" })} has been merged.`,
     );
   if (pr.state === "closed")
     return resolve(
-      msg(
-        "Reopen this {term, select, mr {merge request} cr {change request} other {pull request}} before merging.",
-        { term: kind },
-      ),
+      msg`Reopen this ${select({ term: kind }, { mr: "merge request", cr: "change request", other: "pull request" })} before merging.`,
     );
   if (!canWrite) return resolve(msg("This environment connection is read-only."));
   if (!pr.capabilities.actions.includes("merge"))
     return resolve(msg("This provider does not support merging here."));
   if (!pr.viewerPermissions.actions.includes("merge"))
     return resolve(
-      msg(
-        "Your account cannot merge this {term, select, mr {merge request} cr {change request} other {pull request}}.",
-        { term: kind },
-      ),
+      msg`Your account cannot merge this ${select({ term: kind }, { mr: "merge request", cr: "change request", other: "pull request" })}.`,
     );
   if (pr.isDraft) return resolve(msg("Mark this draft ready for review before merging."));
   if (pr.mergeability === "conflicting")

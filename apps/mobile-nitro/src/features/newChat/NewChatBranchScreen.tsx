@@ -42,16 +42,16 @@ function branchBadge(
   m: MessageResolver,
 ): string | undefined {
   if (branch.current) {
-    return m(msg("current", { $context: "branch badge, the checked-out branch" }));
+    return m(msg({ context: "branch badge, the checked-out branch" })`current`);
   }
   if (branch.worktreePath && branch.worktreePath !== project?.workspaceRoot) {
-    return m(msg("worktree", { $context: "branch badge, checked out in another worktree" }));
+    return m(msg({ context: "branch badge, checked out in another worktree" })`worktree`);
   }
   if (branch.isRemote) {
-    return m(msg("remote", { $context: "branch badge, a remote-tracking branch" }));
+    return m(msg({ context: "branch badge, a remote-tracking branch" })`remote`);
   }
   if (branch.isDefault) {
-    return m(msg("default", { $context: "branch badge, the repository default branch" }));
+    return m(msg({ context: "branch badge, the repository default branch" })`default`);
   }
   return undefined;
 }

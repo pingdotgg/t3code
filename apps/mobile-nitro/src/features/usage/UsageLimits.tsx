@@ -112,7 +112,7 @@ export function accountName(account: LimitAccount, resolve: MessageResolver): st
   if (account.displayName) return account.displayName;
   if (!account.email) return providerClients.get(account.driver)?.label ?? account.driver;
   return (
-    emailInitials(account.email) || resolve(msg("Account", { $context: "fallback account name" }))
+    emailInitials(account.email) || resolve(msg({ context: "fallback account name" })`Account`)
   );
 }
 
@@ -195,7 +195,7 @@ function PoolWindowCard(props: {
               {`${pool.remainingPercent}%`}
             </Text>
             <Text fontSize={14} color={theme.secondary}>
-              {m(msg("left", { $context: "follows a bold percentage, as in 40% left" }))}
+              {m(msg({ context: "follows a bold percentage, as in 40% left" })`left`)}
             </Text>
           </View>
         </View>
@@ -395,7 +395,7 @@ export function UsageLimitsSection(props: {
                       {window.label}
                     </Text>
                     <Text fontSize={14} color={theme.secondary}>
-                      {`${m(msg("{remaining}% left", { remaining: remainingPercent(window) }))}${reset ? ` · ${reset.compact}` : ""}`}
+                      {`${m(msg`${{ remaining: remainingPercent(window) }}% left`)}${reset ? ` · ${reset.compact}` : ""}`}
                     </Text>
                   </View>
                 );
@@ -490,9 +490,7 @@ export function UsageLimitsSection(props: {
                 numberOfLines={0}
               >
                 {m(
-                  msg("{labels} could not refresh limits. Showing the last known values.", {
-                    labels: failedLabels.join(", "),
-                  }),
+                  msg`${{ labels: failedLabels.join(", ") }} could not refresh limits. Showing the last known values.`,
                 )}
               </Text>
             ) : null}
@@ -506,5 +504,5 @@ export function UsageLimitsSection(props: {
 export function ManageUsage(props: { readonly url: string }) {
   const m = useMessages();
   const host = URL.canParse(props.url) ? new URL(props.url).host : props.url;
-  return <OpenLink url={props.url} label={m(msg("Manage usage at {host}", { host }))} />;
+  return <OpenLink url={props.url} label={m(msg`Manage usage at ${{ host }}`)} />;
 }

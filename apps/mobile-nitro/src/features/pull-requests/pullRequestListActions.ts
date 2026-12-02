@@ -2,7 +2,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
-import { msg } from "gt-i18n";
+import { msg, select } from "gt-i18n";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 
 import { m as mNow, type MessageResolver } from "../../i18n/messages.ts";
@@ -55,9 +55,7 @@ export function pullRequestRowMenu(
     {
       id: "open",
       title: resolve(
-        msg("Open {term, select, mr {merge request} cr {change request} other {pull request}}", {
-          term: changeRequestTermKind(term),
-        }),
+        msg`Open ${select({ term: changeRequestTermKind(term) }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
       ),
       systemImage: "arrow.up.right",
     },
@@ -95,9 +93,7 @@ export function pullRequestRowMenu(
     { id: "copy", title: resolve(msg("Copy link")), systemImage: "link" },
     {
       id: "provider",
-      title: resolve(
-        msg("Open on {provider}", { provider: sourceControlClients.get(entry.provider).label }),
-      ),
+      title: resolve(msg`Open on ${{ provider: sourceControlClients.get(entry.provider).label }}`),
       systemImage: "safari",
     },
   ];
@@ -130,10 +126,7 @@ async function act(
         !pr.viewerPermissions.requestReviewers
       )
         return mNow(
-          msg(
-            "Review requests aren't available for this {term, select, mr {merge request} cr {change request} other {pull request}}.",
-            { term },
-          ),
+          msg`Review requests aren't available for this ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}.`,
         );
       navigation.push("PullRequest", entryParams(entry));
       navigation.push("PullRequestReviewers", entryParams(entry));
@@ -144,10 +137,7 @@ async function act(
       !canPerformPullRequestAction(pr, action)
     )
       return mNow(
-        msg(
-          "This action isn't available for this {term, select, mr {merge request} cr {change request} other {pull request}}.",
-          { term },
-        ),
+        msg`This action isn't available for this ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}.`,
       );
     return commandError(
       await runAtomCommand(
@@ -162,10 +152,7 @@ async function act(
   if (failure !== null)
     void showAlert(
       mNow(
-        msg(
-          "Couldn't update this {term, select, mr {merge request} cr {change request} other {pull request}}",
-          { term },
-        ),
+        msg`Couldn't update this ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}`,
       ),
       failure,
     );
@@ -198,7 +185,7 @@ export function selectPullRequestRowAction(
     case "draft": {
       const label = pullRequestActionLabel(id, changeRequestTerm(entry.provider), mNow);
       void confirmAlert({
-        title: mNow(msg("{action}?", { action: label })),
+        title: mNow(msg`${{ action: label }}?`),
         message: `#${entry.number} · ${entry.title}`,
         confirmTitle: label,
         destructive: id === "close",

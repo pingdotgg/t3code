@@ -1,7 +1,4 @@
-import type {
-  ThreadPendingApproval,
-  ThreadPendingUserInput,
-} from "../state/threadRequests.ts";
+import type { ThreadPendingApproval, ThreadPendingUserInput } from "../state/threadRequests.ts";
 import { linkRequestTargetName } from "../linkRequest.ts";
 import {
   selectRetainedTurnFoldAssistantIds,
@@ -13,20 +10,14 @@ import {
   turnItemIsWorkspacePreparation,
 } from "../state/turnItemPresentation.ts";
 import { formatSubagentDisplayTitle } from "../state/subagentDisplay.ts";
-import {
-  isLiveSubagentTurnItem,
-  waitingOnSubagentsLabel,
-} from "../state/subagentRuntime.ts";
+import { isLiveSubagentTurnItem, waitingOnSubagentsLabel } from "../state/subagentRuntime.ts";
 import { extractToolActivityPresentation } from "./toolPresentation.ts";
 import {
   turnItemDetailRevision,
   turnItemHasDetail,
   turnItemNeedsDetailFetch,
 } from "./itemDetail.ts";
-import {
-  commandDisplayText,
-  commandProgramName,
-} from "./commandLabel.ts";
+import { commandDisplayText, commandProgramName } from "./commandLabel.ts";
 import {
   commandlessCommandLabel,
   contextCompactionLabel,
@@ -93,10 +84,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { mFallback, msg, plural, part, type M, type Msg } from "gt-i18n";
 import { runStopReasonLabel } from "../contractLabels.ts";
-import {
-  IDLE_COMPACTION_TITLES,
-  IDLE_COMPACTING_LABELS,
-} from "../userMessage.ts";
+import { IDLE_COMPACTION_TITLES, IDLE_COMPACTING_LABELS } from "../userMessage.ts";
 
 export type PendingApproval = ThreadPendingApproval;
 export type PendingUserInput = ThreadPendingUserInput;
@@ -994,11 +982,7 @@ function toFeedActivity(
   };
 }
 
-function singleToolCallLabel(
-  activity: ThreadFeedActivity,
-  expanded: boolean,
-  resolve: M,
-): string {
+function singleToolCallLabel(activity: ThreadFeedActivity, expanded: boolean, resolve: M): string {
   if (activity.workEntry.itemType === "reasoning")
     return expanded
       ? resolve(msg("Thought"))

@@ -63,7 +63,7 @@ export function GitConfirmScreen() {
         >
           <Text fontSize={12} fontWeight="bold" color={theme.muted}>
             {m(
-              msg("Confirm", { $context: "eyebrow label above a confirmation title" }),
+              msg({ context: "eyebrow label above a confirmation title" })`Confirm`,
             ).toLocaleUpperCase()}
           </Text>
           <Text

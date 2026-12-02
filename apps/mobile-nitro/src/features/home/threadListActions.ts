@@ -262,11 +262,9 @@ export async function confirmDeleteThread(thread: Thread) {
   const confirmed = await confirm({
     title: m(msg("Delete thread?")),
     message: m(
-      msg("“{title}” will be permanently deleted, including its terminal history.", {
-        title: live.title,
-      }),
+      msg`“${{ title: live.title }}” will be permanently deleted, including its terminal history.`,
     ),
-    confirmText: m(msg("Delete", { $context: "verb, confirms deleting a thread" })),
+    confirmText: m(msg({ context: "verb, confirms deleting a thread" })`Delete`),
     destructive: true,
   });
   return confirmed && executeAction("delete", live);
@@ -314,7 +312,7 @@ export async function chooseCustomSnooze(): Promise<string | undefined> {
     const now = new Date();
     return pickDate({
       title: m(msg("Snooze until")),
-      confirmText: m(msg("Snooze", { $context: "verb, confirm button" })),
+      confirmText: m(msg({ context: "verb, confirm button" })`Snooze`),
       initial: new Date(now.getTime() + 3_600_000),
       minimum: now,
     });
@@ -323,7 +321,7 @@ export async function chooseCustomSnooze(): Promise<string | undefined> {
   const unit =
     SNOOZE_UNITS[
       await chooseOption(
-        m(msg("Snooze for", { $context: "title of a list of duration units" })),
+        m(msg({ context: "title of a list of duration units" })`Snooze for`),
         SNOOZE_UNITS.map(({ title }) => ({ title: m(title), selected: false })),
       )
     ];
@@ -331,7 +329,7 @@ export async function chooseCustomSnooze(): Promise<string | undefined> {
   const amount = await prompt({
     title: m(unit.prompt),
     initialValue: "2",
-    confirmText: m(msg("Snooze", { $context: "verb, confirm button" })),
+    confirmText: m(msg({ context: "verb, confirm button" })`Snooze`),
   });
   if (amount === undefined) return undefined;
   const snoozedUntil = resolveCustomSnooze(
@@ -587,7 +585,7 @@ export async function renameThread(input: Thread) {
   const entered = await prompt({
     title: m(msg("Rename thread")),
     initialValue: thread.title,
-    confirmText: m(msg("Rename", { $context: "verb, confirms renaming a thread" })),
+    confirmText: m(msg({ context: "verb, confirms renaming a thread" })`Rename`),
   });
   if (entered === undefined) return;
   const title = entered.trim();

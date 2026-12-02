@@ -81,7 +81,7 @@ export function LabsScreen() {
       {peerLinks.length === 0 ? null : (
         <GroupedSection
           key="links"
-          title={m(msg("Beta: {feature}", { feature: m(msg("Linked environments")) }))}
+          title={m(msg`Beta: ${{ feature: m(msg("Linked environments")) }}`)}
           footer={m(
             msg(
               "Let agents on a machine work on your other machines, and theirs on it. Turn it on for each machine. While off, nothing new starts over a link; running tasks finish.",
@@ -100,7 +100,7 @@ export function LabsScreen() {
       {fastCheckout.length === 0 ? null : (
         <GroupedSection
           key="checkout"
-          title={m(msg("Beta: {feature}", { feature: m(msg("Fast worktree checkout")) }))}
+          title={m(msg`Beta: ${{ feature: m(msg("Fast worktree checkout")) }}`)}
           footer={m(
             msg(
               "On a Mac, clone new worktrees from a checkout cached in the T3 home folder instead of writing every file. Uses Git’s normal checkout when it can’t. Turning it off deletes the cache.",
@@ -153,9 +153,7 @@ function MachineBetaRow(props: {
       title={environment.label}
       {...(managed
         ? {
-            description: m(
-              msg("Managed by {organization}.", { organization: policy?.organization }),
-            ),
+            description: m(msg`Managed by ${{ organization: policy?.organization }}.`),
           }
         : {})}
       value={environment.config.settings[setting] === true}
@@ -187,10 +185,10 @@ function AgentFeedbackSection(props: {
       title={
         props.single
           ? m(msg("Beta: Agent feedback"))
-          : m(msg("Beta: Agent feedback · {label}", { label: environment.label }))
+          : m(msg`Beta: Agent feedback · ${{ label: environment.label }}`)
       }
       {...(managed
-        ? { footer: m(msg("Managed by {organization}.", { organization: policy?.organization })) }
+        ? { footer: m(msg`Managed by ${{ organization: policy?.organization }}.`) }
         : {})}
     >
       {AGENT_FEEDBACK_CHOICES.map((choice) => (

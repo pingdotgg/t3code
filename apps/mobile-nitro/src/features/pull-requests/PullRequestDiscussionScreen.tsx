@@ -127,8 +127,8 @@ export function PullRequestDiscussionScreen() {
       ? formatQueryError(activityResult.cause)
       : null;
   const resolveLabel = thread?.isResolved
-    ? m(msg("Unresolve", { $context: "review thread" }))
-    : m(msg("Resolve", { $context: "review thread" }));
+    ? m(msg({ context: "review thread" })`Unresolve`)
+    : m(msg({ context: "review thread" })`Resolve`);
 
   const [rows] = useState(() =>
     createListDataSource<DiscussionRows>({
@@ -156,9 +156,9 @@ export function PullRequestDiscussionScreen() {
           <Text fontSize={12} color={theme.secondary}>
             {`${
               thread.isResolved
-                ? m(msg("Resolved", { $context: "review thread state" }))
-                : m(msg("Unresolved", { $context: "review thread state" }))
-            }${thread.isOutdated ? ` · ${m(msg("Outdated", { $context: "review thread state" }))}` : ""}`}
+                ? m(msg({ context: "review thread state" })`Resolved`)
+                : m(msg({ context: "review thread state" })`Unresolved`)
+            }${thread.isOutdated ? ` · ${m(msg({ context: "review thread state" })`Outdated`)}` : ""}`}
           </Text>
           {thread.path === null ? null : (
             <PrimaryButton

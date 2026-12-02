@@ -163,7 +163,7 @@ function PendingLinkRequest(props: {
         title={
           item.url === undefined
             ? m(msg("Link a machine to this environment"))
-            : m(msg("Link {target} to this environment", { target: linkDestination(item.url) }))
+            : m(msg`Link ${{ target: linkDestination(item.url) }} to this environment`)
         }
         detail={item.reason}
       />
@@ -186,7 +186,7 @@ function PendingLinkRequest(props: {
               style={{ opacity: declining ? 0.5 : 1 }}
             >
               <Text fontSize={12} color={theme.muted}>
-                {m(msg("Decline", { $context: "verb, refuses the link request" }))}
+                {m(msg({ context: "verb, refuses the link request" })`Decline`)}
               </Text>
             </Pressable>
           </View>
@@ -233,7 +233,7 @@ function openLinkRequestSheet(target: SheetTarget) {
   const title =
     picksMachine(target.item) || target.item.url === undefined
       ? mNow(msg("Link a machine"))
-      : mNow(msg("Link {targetName}", { targetName: linkDestination(target.item.url) }));
+      : mNow(msg`Link ${{ targetName: linkDestination(target.item.url) }}`);
   uikit().presentSheet(
     sheet,
     title,
@@ -480,10 +480,7 @@ function LinkRequestSheet(props: {
           {target.kind === "machine" ? (
             <RequestNote>
               {m(
-                msg(
-                  "This app has no address for {label} that another machine can reach. Enter its https or Tailscale address.",
-                  { label: target.label },
-                ),
+                msg`This app has no address for ${{ label: target.label }} that another machine can reach. Enter its https or Tailscale address.`,
               )}
             </RequestNote>
           ) : null}
@@ -492,10 +489,7 @@ function LinkRequestSheet(props: {
       {useExisting ? (
         <Text fontSize={14} lineHeight={20} color={theme.muted}>
           {m(
-            msg(
-              "This environment is already linked to {targetName}. The agent can use that link as it is; change its access in Settings → Environments.",
-              { targetName },
-            ),
+            msg`This environment is already linked to ${{ targetName }}. The agent can use that link as it is; change its access in Settings → Environments.`,
           )}
         </Text>
       ) : target.kind === "none" ? null : (
@@ -518,10 +512,7 @@ function LinkRequestSheet(props: {
                       ),
                     )
                   : m(
-                      msg(
-                        "Create a link on {targetName}: Settings → Sharing & access → Authorized clients → Create link, then paste its code here.",
-                        { targetName },
-                      ),
+                      msg`Create a link on ${{ targetName }}: Settings → Sharing & access → Authorized clients → Create link, then paste its code here.`,
                     )}
               </RequestNote>
             </View>
@@ -555,7 +546,7 @@ function LinkRequestSheet(props: {
               ? m(msg("Linking…"))
               : useExisting
                 ? m(msg("Use this link"))
-                : m(msg("Link", { $context: "verb, confirms linking the machine" }))
+                : m(msg({ context: "verb, confirms linking the machine" })`Link`)
           }
           tone="primary"
           fullWidth

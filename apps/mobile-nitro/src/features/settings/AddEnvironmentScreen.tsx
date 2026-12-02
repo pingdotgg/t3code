@@ -137,7 +137,7 @@ export function AddEnvironmentScreen() {
             {
               id: "add",
               title: connecting
-                ? m(msg("Connecting", { $context: "connection status" }))
+                ? m(msg({ context: "connection status" })`Connecting`)
                 : m(msg("Add environment")),
               systemImage: "checkmark",
             },
@@ -196,11 +196,7 @@ export function AddEnvironmentScreen() {
               )}
             </View>
             <Text fontSize={14} color={overlay} numberOfLines={0}>
-              {m(
-                msg("Scan the code from {command} or desktop Connections settings", {
-                  command: "t3 pair",
-                }),
-              )}
+              {m(msg`Scan the code from ${{ command: "t3 pair" }} or desktop Connections settings`)}
             </Text>
           </View>
         </Pressable>
@@ -232,7 +228,7 @@ export function AddEnvironmentScreen() {
             <View layout={{ height: 1, marginLeft: 16 }} style={{ background: theme.separator }} />
             <PairingInputRow
               key={`code:${fieldsKey}`}
-              label={m(msg("Code", { $context: "pairing code field" }))}
+              label={m(msg({ context: "pairing code field" })`Code`)}
               placeholder={m(msg("Pairing code"))}
               defaultValue={code}
               onChange={(value) => {
@@ -314,7 +310,7 @@ function T3ConnectSection() {
       ) : (
         <GroupedSection>
           <GroupedRow
-            title={m(msg("Sign in to {product}", { product: "T3 Connect" }))}
+            title={m(msg`Sign in to ${{ product: "T3 Connect" }}`)}
             subtitle={m(msg("Reach your machines from anywhere, no network setup."))}
             {...(loaded ? { onPress: openAccount, chevron: true } : { tint: theme.tertiary })}
           />

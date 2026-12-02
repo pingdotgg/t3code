@@ -96,7 +96,7 @@ export function ReactionPills(props: {
             items={PULL_REQUEST_REACTION_ORDER.map((content) => ({
               id: content,
               title: `${pullRequestReactionEmoji(content)}  ${pullRequestReactionName(content, m)}`,
-              group: m(msg("Reactions", { $context: "menu section, reaction choices" })),
+              group: m(msg({ context: "menu section, reaction choices" })`Reactions`),
               on: shown.some(
                 (reaction) => reaction.content === content && reaction.viewerHasReacted,
               ),

@@ -254,7 +254,7 @@ function PendingSecretRequest(props: {
       {link !== null ? (
         <View layout={{ gap: 6 }}>
           <Button
-            label={m(msg("Open {host}", { host: link.host }))}
+            label={m(msg`Open ${{ host: link.host }}`)}
             tone="secondary"
             fullWidth
             onPress={() => openUrl(link.href)}
@@ -270,7 +270,7 @@ function PendingSecretRequest(props: {
       {sources.length > 0 ? (
         <View layout={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
           <Chip
-            label={m(msg("Value", { $context: "noun, enter the secret value directly" }))}
+            label={m(msg({ context: "noun, enter the secret value directly" })`Value`)}
             selected={source === null}
             disabled={submitting}
             onPress={() => {
@@ -330,7 +330,7 @@ function PendingSecretRequest(props: {
           </Text>
         </View>
         <Button
-          label={m(msg("Decline", { $context: "verb, refuses the secret request" }))}
+          label={m(msg({ context: "verb, refuses the secret request" })`Decline`)}
           tone="text"
           compact
           disabled={submitting}

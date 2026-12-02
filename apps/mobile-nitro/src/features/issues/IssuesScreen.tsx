@@ -18,7 +18,7 @@ import type {
   IssueListSort,
   IssueListState,
 } from "@t3tools/contracts";
-import { msg } from "gt-i18n";
+import { msg, type Msg } from "gt-i18n";
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { createListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
@@ -63,20 +63,20 @@ type Rows = {
   more: { readonly loading: boolean; readonly failure: string | null };
 };
 
-const STATES: ReadonlyArray<{ value: IssueListState; label: string }> = [
-  { value: "open", label: msg("Open", { $context: "issue state" }) },
-  { value: "closed", label: msg("Closed", { $context: "issue state" }) },
+const STATES: ReadonlyArray<{ value: IssueListState; label: string | Msg }> = [
+  { value: "open", label: msg({ context: "issue state" })`Open` },
+  { value: "closed", label: msg({ context: "issue state" })`Closed` },
   { value: "all", label: msg("All states") },
 ];
-const INVOLVEMENT: ReadonlyArray<{ value: IssueInvolvement; label: string }> = [
-  { value: "all", label: msg("Everyone", { $context: "issue filter" }) },
+const INVOLVEMENT: ReadonlyArray<{ value: IssueInvolvement; label: string | Msg }> = [
+  { value: "all", label: msg({ context: "issue filter" })`Everyone` },
   { value: "assigned", label: msg("Assigned to you") },
   { value: "authored", label: msg("Opened by you") },
   { value: "mentioned", label: msg("Mentioning you") },
 ];
-const SORTS: ReadonlyArray<{ value: IssueListSort; label: string }> = [
+const SORTS: ReadonlyArray<{ value: IssueListSort; label: string | Msg }> = [
   { value: "updated", label: msg("Recently updated") },
-  { value: "created", label: msg("Newest", { $context: "sort order" }) },
+  { value: "created", label: msg({ context: "sort order" })`Newest` },
 ];
 
 const rowKey = (entry: EnvironmentIssueEntry) =>
@@ -229,7 +229,7 @@ function issueListModel(input: {
 }
 
 const resolveOptions = <Value extends string>(
-  options: ReadonlyArray<{ readonly value: Value; readonly label: string }>,
+  options: ReadonlyArray<{ readonly value: Value; readonly label: string | Msg }>,
   m: MessageResolver,
 ) => options.map((option) => ({ value: option.value, label: m(option.label) }));
 
@@ -322,7 +322,7 @@ export function IssuesScreen() {
   const involvements = resolveOptions(INVOLVEMENT, m);
   const sorts = resolveOptions(SORTS, m);
   const stateGroup = filterGroup(
-    m(msg("State", { $context: "issue state filter" })),
+    m(msg({ context: "issue state filter" })`State`),
     states,
     state,
     (value) => {
@@ -340,7 +340,7 @@ export function IssuesScreen() {
     },
   );
   const sortGroup = filterGroup(
-    m(msg("Sort", { $context: "noun, sort order menu" })),
+    m(msg({ context: "noun, sort order menu" })`Sort`),
     sorts,
     sort,
     (value) => {
@@ -388,7 +388,7 @@ export function IssuesScreen() {
               ? m(msg("Labels"))
               : labels.length === 1
                 ? labels[0]!
-                : m(msg("Labels {count}", { count: labels.length })),
+                : m(msg`Labels ${{ count: labels.length }}`),
           active: labels.length > 0,
           onPress: () =>
             navigation.push("IssueFilterSearch", { kind: "labels", scopes: filterScopes }),

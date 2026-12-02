@@ -231,9 +231,9 @@ function skillItem(skill: ServerProviderSkill, label: string): CommandItem {
 type LocalCommands = ReturnType<typeof useComposerLocalCommands>;
 
 const PULL_REQUEST_STATE_LABELS = {
-  open: msg("open", { $context: "pull request state" }),
-  closed: msg("closed", { $context: "pull request state" }),
-  merged: msg("merged", { $context: "pull request state" }),
+  open: msg({ context: "pull request state" })`open`,
+  closed: msg({ context: "pull request state" })`closed`,
+  merged: msg({ context: "pull request state" })`merged`,
 } as const;
 
 /** `/`: apps/mobile's T3 and provider commands, then skills. */
@@ -734,7 +734,7 @@ function MenuPopover(props: {
                 isDraft: entry.isDraft,
               },
               label: `#${entry.number}`,
-              description: `${entry.isDraft ? m(msg("Draft", { $context: "pull request state" })) : m(PULL_REQUEST_STATE_LABELS[entry.state])} · ${
+              description: `${entry.isDraft ? m(msg({ context: "pull request state" })`Draft`) : m(PULL_REQUEST_STATE_LABELS[entry.state])} · ${
                 entry.repository.toLowerCase() === props.repository?.toLowerCase()
                   ? ""
                   : `${entry.repository} · `

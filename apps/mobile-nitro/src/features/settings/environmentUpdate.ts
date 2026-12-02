@@ -18,7 +18,7 @@ export class ReleaseNotFoundError extends Schema.TaggedError<ReleaseNotFoundErro
   { channel: Schema.String },
 ) {
   override get message() {
-    return m(msg("No {channel} release was found.", { channel: this.channel }));
+    return m(msg`No ${{ channel: this.channel }} release was found.`);
   }
 }
 

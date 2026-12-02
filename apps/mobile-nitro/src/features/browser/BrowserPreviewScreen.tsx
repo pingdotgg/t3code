@@ -107,7 +107,7 @@ export function BrowserPreviewScreen() {
             {tabs.length > 1 ? (
               <RoundButton icon="square.on.square" ink={ink} scheme={scheme}>
                 <MenuOverlay
-                  accessibilityTitle={m(msg("Tabs", { $context: "browser tabs menu" }))}
+                  accessibilityTitle={m(msg({ context: "browser tabs menu" })`Tabs`)}
                   items={tabs.map((entry) => ({
                     id: entry.tabId,
                     title: browserTabTitle(entry, m),

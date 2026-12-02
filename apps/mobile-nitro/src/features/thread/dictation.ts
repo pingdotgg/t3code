@@ -74,9 +74,7 @@ const appleTranscriber: VoiceTranscriber = {
       throw new VoiceTranscriptionError({
         code: "unavailable",
         message: mNow(
-          msg("Voice transcription requires a supported device with {platform} or later.", {
-            platform: "iOS 26",
-          }),
+          msg`Voice transcription requires a supported device with ${{ platform: "iOS 26" }} or later.`,
         ),
       });
     }

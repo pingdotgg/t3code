@@ -28,8 +28,8 @@ import { showAlert } from "../../ui/uikit.ts";
 
 const KIND_LABELS = {
   subagent: msg("Subagent"),
-  command: msg("Command", { $context: "noun, a running shell command" }),
-  monitor: msg("Monitor", { $context: "noun, a background watcher task" }),
+  command: msg({ context: "noun, a running shell command" })`Command`,
+  monitor: msg({ context: "noun, a background watcher task" })`Monitor`,
   background_task: msg("Background task"),
 } as const;
 
@@ -232,7 +232,7 @@ export function BackgroundWorkLine(props: {
         }}
       >
         <Text fontSize={13} fontWeight="medium" color={theme.secondaryButtonForeground}>
-          {pending ? m(msg("Stopping...")) : m(msg("Stop", { $context: "verb, button" }))}
+          {pending ? m(msg("Stopping...")) : m(msg({ context: "verb, button" })`Stop`)}
         </Text>
       </Pressable>
     </View>

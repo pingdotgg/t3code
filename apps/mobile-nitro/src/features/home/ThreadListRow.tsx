@@ -36,7 +36,7 @@ import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { type EnvironmentId, type EnvironmentMachineKind } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { findSearchTokenRanges, splitSearchText } from "@t3tools/shared/paletteSearch";
-import { msg } from "gt-i18n";
+import { msg, type Msg } from "gt-i18n";
 import { memo } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -228,7 +228,7 @@ function rowSnoozeMenu(
   }));
   entries.push({
     id: "snooze:custom",
-    title: resolve(msg("Custom…", { $context: "custom snooze time" })),
+    title: resolve(msg({ context: "custom snooze time" })`Custom…`),
   });
   const result = { minute, resolve, presets, entries };
   snoozePresetsBySettings.set(key, result);
@@ -236,42 +236,42 @@ function rowSnoozeMenu(
 }
 
 type StatusEntry = {
-  readonly label: string | null;
+  readonly label: string | Msg | null;
   readonly icon: string;
   readonly color: (theme: Theme) => string;
 };
 
 const STATUS_BY_STATUS: Partial<Record<ThreadListV2Status, StatusEntry>> = {
   approval: {
-    label: msg("Approval", { $context: "thread status, waiting for approval" }),
+    label: msg({ context: "thread status, waiting for approval" })`Approval`,
     icon: "exclamationmark.shield",
     color: (theme) => theme.warningForeground,
   },
   input: {
-    label: msg("Input", { $context: "thread status, waiting for user input" }),
+    label: msg({ context: "thread status, waiting for user input" })`Input`,
     icon: "questionmark.bubble",
     color: (theme) => theme.input,
   },
   request: {
-    label: msg("Request", { $context: "thread status, a guest request is waiting" }),
+    label: msg({ context: "thread status, a guest request is waiting" })`Request`,
     icon: "person.crop.circle",
     color: (theme) => theme.request,
   },
   working: { label: null, icon: "circle.dashed", color: (theme) => theme.working },
   waiting: { label: null, icon: "circle.dashed.inset.filled", color: (theme) => theme.muted },
   failed: {
-    label: msg("Failed", { $context: "thread status" }),
+    label: msg({ context: "thread status" })`Failed`,
     icon: "exclamationmark.circle",
     color: (theme) => theme.danger,
   },
   limited: {
-    label: msg("Limited", { $context: "thread status, usage limit reached" }),
+    label: msg({ context: "thread status, usage limit reached" })`Limited`,
     icon: "exclamationmark.circle",
     color: (theme) => theme.warningForeground,
   },
 };
 const DONE_STATUS: StatusEntry = {
-  label: msg("Done", { $context: "thread status, turn finished" }),
+  label: msg({ context: "thread status, turn finished" })`Done`,
   icon: "checkmark.circle",
   color: (theme) => theme.done,
 };
@@ -318,8 +318,8 @@ function SearchMatchExcerpt(props: {
         style={props.style}
       >
         {isUser
-          ? m(msg("You:", { $context: "label before a search snippet the user wrote" }))
-          : m(msg("Agent:", { $context: "label before a search snippet the agent wrote" }))}{" "}
+          ? m(msg({ context: "label before a search snippet the user wrote" })`You:`)
+          : m(msg({ context: "label before a search snippet the agent wrote" })`Agent:`)}{" "}
       </Text>
       {parts.map((part) => (
         <Text
@@ -397,7 +397,7 @@ function ThreadListRowView(props: ThreadRowData) {
   const baseStatus = STATUS_BY_STATUS[status];
   const statusEntry =
     (status === "working" && baseStatus !== undefined && thread.goal?.status === "active"
-      ? { ...baseStatus, label: msg("Goal", { $context: "thread status, working toward a goal" }) }
+      ? { ...baseStatus, label: msg({ context: "thread status, working toward a goal" })`Goal` }
       : baseStatus) ?? (isUnread ? DONE_STATUS : undefined);
   const recede = status === "working" || status === "waiting";
   const regenerating = thread.titleRegeneration != null;
@@ -581,7 +581,7 @@ function ThreadListRowView(props: ThreadRowData) {
       {
         id: swipeActions.primary,
         title: m(primary.label),
-        accessibilityLabel: m(primary.accessibilityLabel, { title: thread.title }),
+        accessibilityLabel: m(primary.accessibilityLabel(thread.title)),
         systemImage: primary.icon,
         tone: "primary",
       },
@@ -589,8 +589,8 @@ function ThreadListRowView(props: ThreadRowData) {
         ? [
             {
               id: "snooze",
-              title: m(msg("Snooze", { $context: "verb, thread action" })),
-              accessibilityLabel: m(msg("Choose when to snooze {title}", { title: thread.title })),
+              title: m(msg({ context: "verb, thread action" })`Snooze`),
+              accessibilityLabel: m(msg`Choose when to snooze ${{ title: thread.title }}`),
               systemImage: "clock",
               tone: "secondary" as const,
               menu: { title: m(msg("Snooze until")), items: snoozeEntries },
@@ -677,7 +677,7 @@ function ThreadListRowView(props: ThreadRowData) {
                   style={recedeStyle}
                 >
                   {showsWoke
-                    ? m(msg("Woke", { $context: "thread came back from snooze" }))
+                    ? m(msg({ context: "thread came back from snooze" })`Woke`)
                     : statusEntry === undefined
                       ? item.timeLabel
                       : m(statusEntry.label!)}
@@ -907,24 +907,24 @@ export const ThreadListRow = memo(ThreadListRowView, threadRowsEqual);
 
 const PRIMARY_SWIPE = {
   archive: {
-    label: msg("Archive", { $context: "verb, thread action" }),
+    label: msg({ context: "verb, thread action" })`Archive`,
     icon: "archivebox",
-    accessibilityLabel: msg("Archive {title}"),
+    accessibilityLabel: (title: string) => msg`Archive ${{ title }}`,
   },
   unsnooze: {
-    label: msg("Wake", { $context: "verb, thread action" }),
+    label: msg({ context: "verb, thread action" })`Wake`,
     icon: "clock",
-    accessibilityLabel: msg("Wake {title} now"),
+    accessibilityLabel: (title: string) => msg`Wake ${{ title }} now`,
   },
   unsettle: {
-    label: msg("Un-settle", { $context: "verb, thread action" }),
+    label: msg({ context: "verb, thread action" })`Un-settle`,
     icon: "arrow.uturn.backward",
-    accessibilityLabel: msg("Un-settle {title}"),
+    accessibilityLabel: (title: string) => msg`Un-settle ${{ title }}`,
   },
   settle: {
-    label: msg("Settle", { $context: "verb, thread action" }),
+    label: msg({ context: "verb, thread action" })`Settle`,
     icon: "checkmark",
-    accessibilityLabel: msg("Settle {title}"),
+    accessibilityLabel: (title: string) => msg`Settle ${{ title }}`,
   },
 } as const;
 
@@ -951,13 +951,13 @@ function threadRowMenu(input: {
   const { thread, context, resolve: m } = input;
   const DELETE: RowMenuAction = {
     id: "delete",
-    title: m(msg("Delete", { $context: "verb, thread action" })),
+    title: m(msg({ context: "verb, thread action" })`Delete`),
     image: "trash",
     destructive: true,
   };
   const ARCHIVE: RowMenuAction = {
     id: "archive",
-    title: m(msg("Archive", { $context: "verb, thread action" })),
+    title: m(msg({ context: "verb, thread action" })`Archive`),
     image: "archivebox",
   };
   const direct: RowMenuAction[] = [
@@ -992,10 +992,10 @@ function threadRowMenu(input: {
         thread.pinnedAt != null
           ? {
               id: "unpin",
-              title: m(msg("Unpin", { $context: "verb, thread action" })),
+              title: m(msg({ context: "verb, thread action" })`Unpin`),
               image: "pin.slash",
             }
-          : { id: "pin", title: m(msg("Pin", { $context: "verb, thread action" })), image: "pin" },
+          : { id: "pin", title: m(msg({ context: "verb, thread action" })`Pin`), image: "pin" },
       ]
     : [];
   const autoSettle: RowMenuAction[] = context.autoSettleOptOutSupported
@@ -1012,7 +1012,7 @@ function threadRowMenu(input: {
             },
             {
               id: "auto-settle:disabled",
-              title: m(msg("Never", { $context: "never auto-settle this thread" })),
+              title: m(msg({ context: "never auto-settle this thread" })`Never`),
               on: thread.autoSettleDisabledAt != null,
             },
           ],
@@ -1022,7 +1022,7 @@ function threadRowMenu(input: {
   const title: RowMenuAction[] = [
     {
       id: "rename",
-      title: m(msg("Rename", { $context: "verb, thread action" })),
+      title: m(msg({ context: "verb, thread action" })`Rename`),
       image: "square.and.pencil",
     },
     ...(context.titleRegenerationSupported
@@ -1070,7 +1070,7 @@ function threadRowMenu(input: {
         ...direct,
         {
           id: "unsettle",
-          title: m(msg("Un-settle", { $context: "verb, thread action" })),
+          title: m(msg({ context: "verb, thread action" })`Un-settle`),
           image: "arrow.uturn.backward",
         },
       ],
@@ -1083,7 +1083,7 @@ function threadRowMenu(input: {
     ? [
         {
           id: "snooze",
-          title: m(msg("Snooze", { $context: "verb, thread action" })),
+          title: m(msg({ context: "verb, thread action" })`Snooze`),
           image: "clock",
         } satisfies RowMenuAction,
       ]
@@ -1093,7 +1093,7 @@ function threadRowMenu(input: {
       ...direct,
       {
         id: "settle",
-        title: m(msg("Settle", { $context: "verb, thread action" })),
+        title: m(msg({ context: "verb, thread action" })`Settle`),
         image: "checkmark",
       },
       ...snooze,

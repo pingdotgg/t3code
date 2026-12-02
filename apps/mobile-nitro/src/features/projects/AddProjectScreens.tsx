@@ -242,15 +242,13 @@ export function AddProjectScreen() {
               <GroupedRow
                 key={source}
                 icon={source === "url" ? "link" : `sourcecontrol.${source}`}
-                title={
-                  source === "url" ? label : m(msg("{provider} repository", { provider: label }))
-                }
+                title={source === "url" ? label : m(msg`${{ provider: label }} repository`)}
                 subtitle={
                   !ready
                     ? hint
                     : source === "url"
                       ? m(msg("Clone from a remote URL"))
-                      : m(msg("Clone {provider} {hint}", { provider: label, hint }))
+                      : m(msg`Clone ${{ provider: label }} ${{ hint }}`)
                 }
                 chevron
                 disabled={!ready}
@@ -541,10 +539,7 @@ export function AddProjectLocalScreen() {
     if (!readEnvironmentScope(environment.environmentId, AuthOrchestrationOperateScope)) {
       setError(
         mNow(
-          msg(
-            "This connection cannot add projects right now. Any existing files remain at {path}.",
-            { path: resolved.path },
-          ),
+          msg`This connection cannot add projects right now. Any existing files remain at ${{ path: resolved.path }}.`,
         ),
       );
       return;
@@ -841,9 +836,7 @@ export function AddProjectNewScreen() {
         if (published._tag === "Failure") {
           alert(
             mNow(
-              msg("Could not create the {provider} repository", {
-                provider: publishTarget.definition.label,
-              }),
+              msg`Could not create the ${{ provider: publishTarget.definition.label }} repository`,
             ),
             failureMessage(published) ?? mNow(msg("An error occurred.")),
           );
@@ -895,20 +888,14 @@ export function AddProjectNewScreen() {
                 {trimmed.length > 0
                   ? showMachines
                     ? m(
-                        msg("Creates {path} on {environment}", {
-                          path: pathPreview,
-                          environment: environment.label,
-                        }),
+                        msg`Creates ${{ path: pathPreview }} on ${{ environment: environment.label }}`,
                       )
-                    : m(msg("Creates {path}", { path: pathPreview }))
+                    : m(msg`Creates ${{ path: pathPreview }}`)
                   : showMachines
                     ? m(
-                        msg("Goes in {path} on {environment}", {
-                          path: environment.newProjectsRoot,
-                          environment: environment.label,
-                        }),
+                        msg`Goes in ${{ path: environment.newProjectsRoot }} on ${{ environment: environment.label }}`,
                       )
-                    : m(msg("Goes in {path}", { path: environment.newProjectsRoot }))}
+                    : m(msg`Goes in ${{ path: environment.newProjectsRoot }}`)}
               </Text>
             )}
           </View>
@@ -919,9 +906,7 @@ export function AddProjectNewScreen() {
                 key="toggle"
                 icon={`sourcecontrol.${publishTarget.definition.kind}`}
                 title={m(
-                  msg("Create private repository on {provider}", {
-                    provider: publishTarget.definition.label,
-                  }),
+                  msg`Create private repository on ${{ provider: publishTarget.definition.label }}`,
                 )}
                 subtitle={
                   trimmed.length > 0 && pathPreview !== null

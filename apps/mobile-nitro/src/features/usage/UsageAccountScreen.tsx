@@ -130,7 +130,7 @@ export function ResetCredits(props: {
               <PillButton
                 label={
                   busy
-                    ? m(msg("Using…", { $context: "reset credit is being used" }))
+                    ? m(msg({ context: "reset credit is being used" })`Using…`)
                     : choice.actionLabel
                 }
                 disabled={busy || !canManage}
@@ -228,28 +228,28 @@ export function UsageAccountScreen() {
               {window.label}
             </Text>
             <Text fontSize={30} fontWeight="bold" color={theme.foreground}>
-              {m(msg("{remaining}% left", { remaining: remainingPercent(window) }))}
+              {m(msg`${{ remaining: remainingPercent(window) }}% left`)}
             </Text>
             {window.resetsAt ? (
               <Text fontSize={14} color={theme.secondary}>
                 {m(
-                  msg("Resets {time}", {
+                  msg`Resets ${{
                     time: new Date(window.resetsAt).toLocaleString(undefined, {
                       dateStyle: "medium",
                       timeStyle: "short",
                     }),
-                  }),
+                  }}`,
                 )}
               </Text>
             ) : null}
             {evenPace === null ? null : (
               <Text fontSize={14} color={theme.secondary}>
-                {m(msg("Even pace: {evenPace}% left by now", { evenPace }))}
+                {m(msg`Even pace: ${{ evenPace }}% left by now`)}
               </Text>
             )}
             {reset && reset.restoresPercent > 0 ? (
               <Text fontSize={14} color={theme.secondary}>
-                {m(msg("Restores {percent}% of the pool", { percent: reset.restoresPercent }))}
+                {m(msg`Restores ${{ percent: reset.restoresPercent }}% of the pool`)}
               </Text>
             ) : null}
           </Card>
@@ -257,11 +257,11 @@ export function UsageAccountScreen() {
             <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
               {account.environments.length
                 ? m(
-                    msg("Signed in", {
-                      $context: "heading for environments signed in to the account",
-                    }),
+                    msg({
+                      context: "heading for environments signed in to the account",
+                    })`Signed in`,
                   )
-                : m(msg("Source", { $context: "heading for where account limits come from" }))}
+                : m(msg({ context: "heading for where account limits come from" })`Source`)}
             </Text>
             {account.environments.length ? (
               account.environments.map((environment) => (

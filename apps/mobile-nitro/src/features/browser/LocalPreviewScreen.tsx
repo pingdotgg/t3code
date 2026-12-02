@@ -33,7 +33,7 @@ export function LocalPreviewScreen() {
   const environmentLabel =
     useAtomValue(settingsTargetsAtom).find((entry) => entry.environmentId === environmentId)
       ?.label ??
-    m(msg("the environment", { $context: "stands in for an environment name in a sentence" }));
+    m(msg({ context: "stands in for an environment name in a sentence" })`the environment`);
   const tunnelOff = useEnvironmentPreviewTunnelOff(environmentId);
   const webView = useRef<TunnelWebViewRef>(null);
   const [requested, setRequested] = useState(initialUrl);
@@ -68,9 +68,7 @@ export function LocalPreviewScreen() {
 
   const notice = tunnelOff
     ? {
-        title: m(
-          msg("{environment} doesn't share its localhost", { environment: environmentLabel }),
-        ),
+        title: m(msg`${{ environment: environmentLabel }} doesn't share its localhost`),
         detail: m(
           msg(
             "The preview tunnel is off there, so its local servers only open in the streamed browser.",
@@ -81,37 +79,26 @@ export function LocalPreviewScreen() {
       ? {
           title: m(msg("This device can't open localhost pages")),
           detail: m(
-            msg("{reason} You can still use the streamed browser for this tab.", {
-              reason: unsupported,
-            }),
+            msg`${{ reason: unsupported }} You can still use the streamed browser for this tab.`,
           ),
         }
       : failed
         ? {
             title: outdated
-              ? m(msg("Update T3 Code on {environment}", { environment: environmentLabel }))
+              ? m(msg`Update T3 Code on ${{ environment: environmentLabel }}`)
               : disconnected
-                ? m(msg("Not connected to {environment}", { environment: environmentLabel }))
-                : m(msg("Can't reach {host}", { host: hostOf(current) })),
+                ? m(msg`Not connected to ${{ environment: environmentLabel }}`)
+                : m(msg`Can't reach ${{ host: hostOf(current) }}`),
             detail: outdated
               ? m(
-                  msg(
-                    "{environment} runs a version of T3 Code that can't open its localhost pages on this device. Update it there, then try again.",
-                    { environment: environmentLabel },
-                  ),
+                  msg`${{ environment: environmentLabel }} runs a version of T3 Code that can't open its localhost pages on this device. Update it there, then try again.`,
                 )
               : disconnected
                 ? m(
-                    msg(
-                      "Pages on {environment}’s localhost load through its connection. Try again once it reconnects.",
-                      { environment: environmentLabel },
-                    ),
+                    msg`Pages on ${{ environment: environmentLabel }}’s localhost load through its connection. Try again once it reconnects.`,
                   )
                 : m(
-                    msg(
-                      "Nothing is listening on port {port} on {environment}. Start the server there, then try again.",
-                      { port: portOf(current), environment: environmentLabel },
-                    ),
+                    msg`Nothing is listening on port ${{ port: portOf(current) }} on ${{ environment: environmentLabel }}. Start the server there, then try again.`,
                   ),
             retry: true,
           }

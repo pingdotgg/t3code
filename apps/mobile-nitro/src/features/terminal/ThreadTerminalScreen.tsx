@@ -377,7 +377,7 @@ function ThreadTerminal(props: {
         {
           key: "paste",
           systemImage: "doc.on.clipboard",
-          accessibilityLabel: m(msg("Paste", { $context: "verb" })),
+          accessibilityLabel: m(msg({ context: "verb" })`Paste`),
           trailing: true,
         },
         {
@@ -473,7 +473,7 @@ function ThreadTerminal(props: {
 
   const closeTerminal = async () => {
     const confirmed = await confirm({
-      title: m(msg('Close terminal "{label}"?', { label: terminalLabel })),
+      title: m(msg`Close terminal "${{ label: terminalLabel }}"?`),
       message: m(msg("This stops the running process and clears its history.")),
       confirmText: m(msg("Confirm")),
       destructive: true,
@@ -545,9 +545,7 @@ function ThreadTerminal(props: {
         {
           id: "terminal-font-decrease",
           title: m(
-            msg("A- {size} pt", {
-              size: Math.max(MIN_TERMINAL_FONT_SIZE, fontSize - TERMINAL_FONT_SIZE_STEP).toFixed(1),
-            }),
+            msg`A- ${{ size: Math.max(MIN_TERMINAL_FONT_SIZE, fontSize - TERMINAL_FONT_SIZE_STEP).toFixed(1) }} pt`,
           ),
           icon: "textformat.size.smaller",
           disabled: fontSize <= MIN_TERMINAL_FONT_SIZE,
@@ -556,9 +554,7 @@ function ThreadTerminal(props: {
         {
           id: "terminal-font-increase",
           title: m(
-            msg("A+ {size} pt", {
-              size: Math.min(MAX_TERMINAL_FONT_SIZE, fontSize + TERMINAL_FONT_SIZE_STEP).toFixed(1),
-            }),
+            msg`A+ ${{ size: Math.min(MAX_TERMINAL_FONT_SIZE, fontSize + TERMINAL_FONT_SIZE_STEP).toFixed(1) }} pt`,
           ),
           icon: "textformat.size.larger",
           disabled: fontSize >= MAX_TERMINAL_FONT_SIZE,
@@ -585,7 +581,7 @@ function ThreadTerminal(props: {
           title: m(msg("Open new terminal")),
           icon: "plus",
           subtitle: basename(workspaceRoot)
-            ? m(msg("Start another shell in {folder}", { folder: basename(workspaceRoot) }))
+            ? m(msg`Start another shell in ${{ folder: basename(workspaceRoot) }}`)
             : m(msg("Start another shell in this workspace")),
           disabled: !canOperate,
           onPress: openNewTerminal,
@@ -737,7 +733,7 @@ function ThreadTerminal(props: {
     >
       <NavigationBar
         title={{
-          text: m(msg("Terminal", { $context: "screen title" })),
+          text: m(msg({ context: "screen title" })`Terminal`),
           subtitle: isEnvironmentReady
             ? `${getTerminalStatusLabel(
                 { status: terminal.status, hasRunningSubprocess: terminal.hasRunningSubprocess },

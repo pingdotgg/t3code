@@ -9,7 +9,7 @@ import {
   getSelectedReviewCommentLines,
 } from "@t3tools/shared/reviewCommentFormat";
 import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-i18n";
+import { msg, plural, part } from "gt-i18n";
 import { useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
@@ -316,16 +316,14 @@ export function ThreadReviewScreen() {
     section?.subtitle,
     commentCount > 0
       ? m(
-          msg("{count, plural, one {{count} comment} other {{count} comments}}", {
-            count: commentCount,
-          }),
+          msg`${plural({ count: commentCount }, { one: part`${{ count: commentCount }} comment`, other: part`${{ count: commentCount }} comments` })}`,
         )
       : null,
   ]
     .filter(Boolean)
     .join(" · ");
   const selectionTitle = rangeTarget
-    ? m(msg("Comment on {range}", { range: formatReviewSelectedRangeLabel(rangeTarget) }))
+    ? m(msg`Comment on ${{ range: formatReviewSelectedRangeLabel(rangeTarget) }}`)
     : selection.pending
       ? m(msg("Select range end"))
       : null;
@@ -347,13 +345,13 @@ export function ThreadReviewScreen() {
               id: option.id,
               title: option.title,
               ...(option.subtitle ? { subtitle: option.subtitle } : {}),
-              group: m(msg("Diff", { $context: "menu section, diff selection" })),
+              group: m(msg({ context: "menu section, diff selection" })`Diff`),
               on: option.id === selectedId,
             })),
             {
               id: "word-wrap",
               title: m(msg("Word wrap")),
-              group: m(msg("View", { $context: "menu section, display options" })),
+              group: m(msg({ context: "menu section, display options" })`View`),
               on: wordWrap,
             },
           ],
@@ -423,7 +421,7 @@ export function ThreadReviewScreen() {
           </Text>
           {rangeTarget ? (
             <Button
-              label={m(msg("Comment", { $context: "verb, submit button" }))}
+              label={m(msg({ context: "verb, submit button" })`Comment`)}
               icon="text.bubble"
               tone="primary"
               compact

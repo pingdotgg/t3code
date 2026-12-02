@@ -38,7 +38,7 @@ function linkedAtLabel(value: string, resolve: MessageResolver): string {
   const linkedAt = new Date(value);
   return Number.isNaN(linkedAt.getTime())
     ? resolve(msg("Link date unavailable"))
-    : resolve(msg("Linked {date}", { date: linkedAtFormatter.format(linkedAt) }));
+    : resolve(msg`Linked ${{ date: linkedAtFormatter.format(linkedAt) }}`);
 }
 
 function endpointLabel(
@@ -116,7 +116,11 @@ function T3ConnectProfilePage() {
     const ok = { title: mNow(msg("OK")), style: "cancel" as const };
     const choice = await showAlert(
       mNow(msg("Could not deregister server")),
-      traceId ? mNow(msg("{message}\n\nTrace ID: {traceId}", { message, traceId })) : message,
+      traceId
+        ? mNow(msg`${{ message }}
+
+Trace ID: ${{ traceId }}`)
+        : message,
       traceId ? [{ title: mNow(msg("Copy trace ID")) }, ok] : [ok],
     );
     if (traceId && choice === 0) copyText(traceId);
@@ -131,10 +135,7 @@ function T3ConnectProfilePage() {
     const confirmed = await confirmAlert({
       title: mNow(msg("Deregister server?")),
       message: mNow(
-        msg(
-          "“{environment}” will be removed from this account. {product} access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.",
-          { environment: environment.label, product: "T3 Connect" },
-        ),
+        msg`“${{ environment: environment.label }}” will be removed from this account. ${{ product: "T3 Connect" }} access will be revoked, any managed tunnel will be removed, and a host space will become available. Local connections on your devices are not changed.`,
       ),
       confirmTitle: mNow(msg("Deregister")),
       destructive: true,
@@ -159,7 +160,7 @@ function T3ConnectProfilePage() {
     rows.push(
       <ClerkRow
         key="error"
-        title={m(msg("Could not load {product} environments", { product: "T3 Connect" }))}
+        title={m(msg`Could not load ${{ product: "T3 Connect" }} environments`)}
         subtitle={environmentsState.error}
       />,
     );
@@ -188,9 +189,7 @@ function T3ConnectProfilePage() {
         key="empty"
         title={m(msg("No servers registered"))}
         subtitle={m(
-          msg("Link a server from its local Settings to reach it through {product}.", {
-            product: "T3 Connect",
-          }),
+          msg`Link a server from its local Settings to reach it through ${{ product: "T3 Connect" }}.`,
         )}
       />,
     );

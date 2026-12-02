@@ -1,6 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-i18n";
+import { msg, plural, part } from "gt-i18n";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
@@ -80,7 +80,7 @@ function FileRow(props: Rows["file"]) {
         </Text>
         {file.previousPath ? (
           <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
-            {m(msg("Renamed from {path}", { path: file.previousPath }))}
+            {m(msg`Renamed from ${{ path: file.previousPath }}`)}
           </Text>
         ) : null}
       </View>
@@ -222,16 +222,12 @@ export function PullRequestFilesScreen() {
     const viewedCount = parsed.files.filter((file) => viewed.isViewed(file.path)).length;
     const summary = [
       m(
-        msg("{count, plural, one {{count} file} other {{count} files}}", {
-          count: parsed.fileCount,
-        }),
+        msg`${plural({ count: parsed.fileCount }, { one: part`${{ count: parsed.fileCount }} file`, other: part`${{ count: parsed.fileCount }} files` })}`,
       ),
       `+${parsed.additions} −${parsed.deletions}`,
       viewed.supported
         ? m(
-            msg("{count, plural, one {{count} viewed} other {{count} viewed}}", {
-              count: viewedCount,
-            }),
+            msg`${plural({ count: viewedCount }, { one: part`${{ count: viewedCount }} viewed`, other: part`${{ count: viewedCount }} viewed` })}`,
           )
         : null,
       hideTests ? m(msg("test files hidden")) : null,

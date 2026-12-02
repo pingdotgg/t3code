@@ -85,11 +85,10 @@ async function answerFileChooser(chooser: PreviewStreamFileChooser) {
 }
 
 async function offerDownload(download: PreviewStreamDownload) {
-  const index = await showAlert(
-    m(msg("Downloaded {fileName}", { fileName: download.fileName })),
-    "",
-    [{ title: m(msg("Not now")), style: "cancel" }, { title: m(msg("Save or share")) }],
-  );
+  const index = await showAlert(m(msg`Downloaded ${{ fileName: download.fileName }}`), "", [
+    { title: m(msg("Not now")), style: "cancel" },
+    { title: m(msg("Save or share")) },
+  ]);
   if (index === 1) shareUrl(download.url);
 }
 
@@ -296,7 +295,7 @@ function PreviewStreamDocumentView(
       const text = await prompt({
         title: dialog.message,
         initialValue: promptDraft.current,
-        confirmText: m(msg("Accept", { $context: "accepts a page dialog" })),
+        confirmText: m(msg({ context: "accepts a page dialog" })`Accept`),
       });
       if (text === undefined) dismiss();
       else command({ type: "dialog", accept: true, promptText: text });
@@ -310,7 +309,7 @@ function PreviewStreamDocumentView(
           { label: m(msg("Username")), placeholder: m(msg("Username")), secure: false },
           { label: m(msg("Password")), placeholder: m(msg("Password")), secure: true },
         ],
-        confirmText: m(msg("Accept", { $context: "accepts a page dialog" })),
+        confirmText: m(msg({ context: "accepts a page dialog" })`Accept`),
       });
       if (values === undefined) dismiss();
       else
@@ -324,8 +323,8 @@ function PreviewStreamDocumentView(
       return;
     }
     const index = await showAlert(dialog.message, "", [
-      { title: m(msg("Dismiss", { $context: "rejects a page dialog" })), style: "cancel" },
-      { title: m(msg("Accept", { $context: "accepts a page dialog" })) },
+      { title: m(msg({ context: "rejects a page dialog" })`Dismiss`), style: "cancel" },
+      { title: m(msg({ context: "accepts a page dialog" })`Accept`) },
     ]);
     if (index === 1) command({ type: "dialog", accept: true });
     else dismiss();
@@ -523,7 +522,7 @@ function PreviewStreamDocumentView(
                 {hostSetup.command}
               </Text>
               <Text fontSize={12} color={theme.muted}>
-                {m(msg("Copy", { $context: "verb" }))}
+                {m(msg({ context: "verb" })`Copy`)}
               </Text>
             </Pressable>
           ) : null}

@@ -241,48 +241,33 @@ export function BeatCard(props: {
         <View layout={{ flex: 1 }} />
         <Text fontSize={12} color={beat.status === "failed" ? theme.danger : theme.muted}>
           {running
-            ? m(msg("Working", { $context: "workflow step status" }))
+            ? m(msg({ context: "workflow step status" })`Working`)
             : beat.status === "failed"
-              ? m(msg("Failed", { $context: "workflow step status" }))
-              : m(msg("Done", { $context: "workflow step status" }))}
+              ? m(msg({ context: "workflow step status" })`Failed`)
+              : m(msg({ context: "workflow step status" })`Done`)}
         </Text>
       </View>
       {answer === null ? null : (
         <Text fontSize={14} color={theme.foreground}>
           {answer.reason === null
-            ? m(msg("Answered {choice}", { choice: answer.choice }))
-            : m(
-                msg("Answered {choice}: {reason}", {
-                  choice: answer.choice,
-                  reason: answer.reason,
-                }),
-              )}
+            ? m(msg`Answered ${{ choice: answer.choice }}`)
+            : m(msg`Answered ${{ choice: answer.choice }}: ${{ reason: answer.reason }}`)}
         </Text>
       )}
       {answer === null || answeredAt === null ? null : (
         <Text fontSize={12} color={theme.muted}>
           {isOwnWorkflowAnswer(answer, props.sessionId)
-            ? m(msg("by you, {time}", { time: timeAgo(answeredAt, m) }))
+            ? m(msg`by you, ${{ time: timeAgo(answeredAt, m) }}`)
             : answer.answeredBy === null
-              ? m(msg("answered {time}", { time: timeAgo(answeredAt, m) }))
-              : m(
-                  msg("by {who}, {time}", {
-                    who: answer.answeredBy,
-                    time: timeAgo(answeredAt, m),
-                  }),
-                )}
+              ? m(msg`answered ${{ time: timeAgo(answeredAt, m) }}`)
+              : m(msg`by ${{ who: answer.answeredBy }}, ${{ time: timeAgo(answeredAt, m) }}`)}
         </Text>
       )}
       {withdrawal === null ? null : (
         <Text fontSize={14} color={theme.foreground}>
           {withdrawal.reason === null
-            ? m(msg("Withdrawn by {by}.", { by: withdrawal.by }))
-            : m(
-                msg("Withdrawn by {by}: {reason}", {
-                  by: withdrawal.by,
-                  reason: withdrawal.reason,
-                }),
-              )}
+            ? m(msg`Withdrawn by ${{ by: withdrawal.by }}.`)
+            : m(msg`Withdrawn by ${{ by: withdrawal.by }}: ${{ reason: withdrawal.reason }}`)}
         </Text>
       )}
       {child === null ? null : (
@@ -309,7 +294,7 @@ export function BeatCard(props: {
               label={
                 running
                   ? m(msg("Watch live"))
-                  : m(msg("Transcript", { $context: "button, opens the agent's conversation" }))
+                  : m(msg({ context: "button, opens the agent's conversation" })`Transcript`)
               }
               onPress={opener}
             />
@@ -343,4 +328,4 @@ export const workflowRunFeedOf = (node: WorkflowRunNode, steps: ReadonlyArray<Wo
 
 /** The page title for a run: its workflow's name, else "Run". */
 export const workflowRunTitle = (workflow: string | undefined, resolve: MessageResolver) =>
-  workflow ?? resolve(msg("Run", { $context: "noun, page title for one workflow run" }));
+  workflow ?? resolve(msg({ context: "noun, page title for one workflow run" })`Run`);

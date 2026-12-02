@@ -72,7 +72,7 @@ export function useSettingsEnvironmentMenu(): {
             items: targets.map((entry) => ({
               id: entry.environmentId,
               title: entry.label,
-              group: m(msg("Environment", { $context: "filter menu heading" })),
+              group: m(msg({ context: "filter menu heading" })`Environment`),
               on: entry.environmentId === target?.environmentId,
             })),
             onSelect: (id) => {

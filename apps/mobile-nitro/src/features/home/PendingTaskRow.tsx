@@ -30,11 +30,9 @@ async function confirmDelete(task: PendingTask): Promise<boolean> {
     const confirmed = await confirmAlert({
       title: mNow(msg("Delete pending task?")),
       message: mNow(
-        msg("“{title}” has not been sent yet and will be removed from the outbox.", {
-          title: task.title,
-        }),
+        msg`“${{ title: task.title }}” has not been sent yet and will be removed from the outbox.`,
       ),
-      confirmTitle: mNow(msg("Delete", { $context: "verb, deletes a pending task" })),
+      confirmTitle: mNow(msg({ context: "verb, deletes a pending task" })`Delete`),
       destructive: true,
     });
     if (!confirmed) return false;
@@ -51,7 +49,7 @@ async function openTask(task: PendingTask, environmentLabel: string | null) {
     const index = await showAlert(mNow(msg("Could not start thread")), task.failure, [
       { title: mNow(msg("Cancel")), style: "cancel" },
       {
-        title: mNow(msg("Delete", { $context: "verb, deletes a pending task" })),
+        title: mNow(msg({ context: "verb, deletes a pending task" })`Delete`),
         style: "destructive",
       },
       { title: mNow(msg("Retry")) },
@@ -64,11 +62,11 @@ async function openTask(task: PendingTask, environmentLabel: string | null) {
     task.title,
     environmentLabel === null
       ? mNow(msg("Sends when its environment reconnects."))
-      : mNow(msg("Sends when {environment} reconnects.", { environment: environmentLabel })),
+      : mNow(msg`Sends when ${{ environment: environmentLabel }} reconnects.`),
     [
       { title: mNow(msg("OK")), style: "cancel" },
       {
-        title: mNow(msg("Delete", { $context: "verb, deletes a pending task" })),
+        title: mNow(msg({ context: "verb, deletes a pending task" })`Delete`),
         style: "destructive",
       },
     ],
@@ -93,7 +91,7 @@ function UnsentDivider() {
       }}
     >
       <Text fontSize={13} fontWeight="medium" color={theme.tertiary}>
-        {m(msg("Unsent", { $context: "section of tasks not yet sent" }))}
+        {m(msg({ context: "section of tasks not yet sent" })`Unsent`)}
       </Text>
       <View layout={{ flex: 1, height: 1 }} style={{ background: theme.border }} />
     </View>
@@ -124,7 +122,7 @@ export function PendingTaskRow(props: {
     ...(failed ? [{ id: "retry", title: m(msg("Retry")), systemImage: "arrow.clockwise" }] : []),
     {
       id: "delete",
-      title: m(msg("Delete", { $context: "verb, thread action" })),
+      title: m(msg({ context: "verb, thread action" })`Delete`),
       systemImage: "trash",
       destructive: true,
     },
@@ -173,7 +171,7 @@ export function PendingTaskRow(props: {
             >
               <Icon name="exclamationmark.circle" size={13} color={theme.danger} />
               <Text fontSize={13} fontWeight="bold" color={theme.danger}>
-                {m(msg("Failed", { $context: "thread status" }))}
+                {m(msg({ context: "thread status" })`Failed`)}
               </Text>
             </View>
           ) : null}
@@ -219,8 +217,8 @@ export function PendingTaskRow(props: {
         actions={[
           {
             id: "delete",
-            title: m(msg("Delete", { $context: "verb, thread action" })),
-            accessibilityLabel: m(msg("Delete {title}", { title: task.title })),
+            title: m(msg({ context: "verb, thread action" })`Delete`),
+            accessibilityLabel: m(msg`Delete ${{ title: task.title }}`),
             systemImage: "trash",
             tone: "danger",
           },

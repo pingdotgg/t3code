@@ -3,7 +3,7 @@ import {
   type GitActionMenuItem,
   getGitActionDisabledReason,
 } from "@t3tools/client-runtime/state/vcs";
-import { msg } from "gt-i18n";
+import { msg, plural, part, select } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
@@ -72,24 +72,17 @@ export function GitOverviewScreen() {
     if (status === null) return undefined;
     if (item.dialogAction === "commit" && status.hasWorkingTreeChanges) {
       return m(
-        msg("{count, plural, one {{count} file changed} other {{count} files changed}}", {
-          count: status.workingTree.files.length,
-        }),
+        msg`${plural({ count: status.workingTree.files.length }, { one: part`${{ count: status.workingTree.files.length }} file changed`, other: part`${{ count: status.workingTree.files.length }} files changed` })}`,
       );
     }
     if (item.dialogAction === "push" && status.aheadCount > 0) {
       return m(
-        msg("{count, plural, one {{count} commit ahead} other {{count} commits ahead}}", {
-          count: status.aheadCount,
-        }),
+        msg`${plural({ count: status.aheadCount }, { one: part`${{ count: status.aheadCount }} commit ahead`, other: part`${{ count: status.aheadCount }} commits ahead` })}`,
       );
     }
     if (item.kind === "open_pr" && status.pr?.number != null) {
       return m(
-        msg(
-          "{term, select, mr {MR #{number} {state, select, open {open} closed {closed} merged {merged} other {{state}}}} cr {change request #{number} {state, select, open {open} closed {closed} merged {merged} other {{state}}}} other {PR #{number} {state, select, open {open} closed {closed} merged {merged} other {{state}}}}}",
-          { term: termKind(status), number: status.pr.number, state: status.pr.state ?? "open" },
-        ),
+        msg`${select({ term: termKind(status) }, { mr: part`MR #${{ number: status.pr.number }} ${select({ state: status.pr.state ?? "open" }, { open: "open", closed: "closed", merged: "merged", other: part`${{ state: status.pr.state ?? "open" }}` })}`, cr: part`change request #${{ number: status.pr.number }} ${select({ state: status.pr.state ?? "open" }, { open: "open", closed: "closed", merged: "merged", other: part`${{ state: status.pr.state ?? "open" }}` })}`, other: part`PR #${{ number: status.pr.number }} ${select({ state: status.pr.state ?? "open" }, { open: "open", closed: "closed", merged: "merged", other: part`${{ state: status.pr.state ?? "open" }}` })}` })}`,
       );
     }
     return undefined;
@@ -172,10 +165,7 @@ export function GitOverviewScreen() {
                       subtitle={
                         git.canWrite
                           ? m(
-                              msg(
-                                "{count, plural, one {{count} commit behind upstream} other {{count} commits behind upstream}}",
-                                { count: behind },
-                              ),
+                              msg`${plural({ count: behind }, { one: part`${{ count: behind }} commit behind upstream`, other: part`${{ count: behind }} commits behind upstream` })}`,
                             )
                           : noWrite
                       }

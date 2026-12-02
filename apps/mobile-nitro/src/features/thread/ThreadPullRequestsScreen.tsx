@@ -26,7 +26,7 @@ import {
   type ScopedThreadRef,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
-import { msg } from "gt-i18n";
+import { msg, select } from "gt-i18n";
 import { useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
@@ -177,16 +177,10 @@ export function ThreadPullRequestsScreen() {
     void report(
       linked
         ? mNow(
-            msg(
-              "{term, select, mr {Couldn't link this merge request} cr {Couldn't link this change request} other {Couldn't link this pull request}}",
-              { term },
-            ),
+            msg`${select({ term }, { mr: "Couldn't link this merge request", cr: "Couldn't link this change request", other: "Couldn't link this pull request" })}`,
           )
         : mNow(
-            msg(
-              "{term, select, mr {Couldn't unlink this merge request} cr {Couldn't unlink this change request} other {Couldn't unlink this pull request}}",
-              { term },
-            ),
+            msg`${select({ term }, { mr: "Couldn't unlink this merge request", cr: "Couldn't unlink this change request", other: "Couldn't unlink this pull request" })}`,
           ),
       mutation.type === "thread.pull-request.link"
         ? runAtomCommand(
@@ -207,13 +201,10 @@ export function ThreadPullRequestsScreen() {
   const promptLink = async () => {
     const reference = await prompt({
       title: m(
-        msg(
-          "{term, select, mr {Link merge request (URL or #123)} cr {Link change request (URL or #123)} other {Link pull request (URL or #123)}}",
-          { term },
-        ),
+        msg`${select({ term }, { mr: "Link merge request (URL or #123)", cr: "Link change request (URL or #123)", other: "Link pull request (URL or #123)" })}`,
       ),
       initialValue: "",
-      confirmText: m(msg("Link", { $context: "verb, confirms linking a pull request" })),
+      confirmText: m(msg({ context: "verb, confirms linking a pull request" })`Link`),
     });
     if (reference === undefined || reference.trim() === "") return;
     const resolved = resolveLinkPullRequestInput(
@@ -225,19 +216,13 @@ export function ThreadPullRequestsScreen() {
       mNow,
     );
     const failure = mNow(
-      msg(
-        "{term, select, mr {Couldn't link this merge request} cr {Couldn't link this change request} other {Couldn't link this pull request}}",
-        { term },
-      ),
+      msg`${select({ term }, { mr: "Couldn't link this merge request", cr: "Couldn't link this change request", other: "Couldn't link this pull request" })}`,
     );
     if (resolved === null) {
       void showAlert(
         failure,
         mNow(
-          msg(
-            "{term, select, mr {Use a merge request URL, 123, or #123.} cr {Use a change request URL, 123, or #123.} other {Use a pull request URL, 123, or #123.}}",
-            { term },
-          ),
+          msg`${select({ term }, { mr: "Use a merge request URL, 123, or #123.", cr: "Use a change request URL, 123, or #123.", other: "Use a pull request URL, 123, or #123." })}`,
         ),
       );
       return;
@@ -321,10 +306,7 @@ export function ThreadPullRequestsScreen() {
       <NavigationBar
         title={{
           text: m(
-            msg(
-              "{term, select, mr {Linked merge requests} cr {Linked change requests} other {Linked pull requests}}",
-              { term },
-            ),
+            msg`${select({ term }, { mr: "Linked merge requests", cr: "Linked change requests", other: "Linked pull requests" })}`,
           ),
         }}
         {...(canEdit
@@ -334,10 +316,7 @@ export function ThreadPullRequestsScreen() {
                   {
                     id: "link",
                     title: m(
-                      msg(
-                        "{term, select, mr {Link merge request} cr {Link change request} other {Link pull request}}",
-                        { term },
-                      ),
+                      msg`${select({ term }, { mr: "Link merge request", cr: "Link change request", other: "Link pull request" })}`,
                     ),
                     systemImage: "plus",
                   },
@@ -357,10 +336,7 @@ export function ThreadPullRequestsScreen() {
             layout={{ paddingTop: 24 }}
           >
             {m(
-              msg(
-                "{term, select, mr {No linked merge requests.} cr {No linked change requests.} other {No linked pull requests.}}",
-                { term },
-              ),
+              msg`${select({ term }, { mr: "No linked merge requests.", cr: "No linked change requests.", other: "No linked pull requests." })}`,
             )}
           </Text>
         ) : (
@@ -371,7 +347,7 @@ export function ThreadPullRequestsScreen() {
               color={theme.muted}
               layout={{ paddingLeft: 16, paddingTop: 8, paddingBottom: 4 }}
             >
-              {m(msg("{open} open · {linked} linked", { open: openCount, linked: lines.length }))}
+              {m(msg`${{ open: openCount }} open · ${{ linked: lines.length }} linked`)}
             </Text>
             {lines.map((line) => (
               <LinkedPullRequestRow

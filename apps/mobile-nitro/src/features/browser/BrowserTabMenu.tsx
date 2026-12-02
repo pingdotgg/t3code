@@ -23,10 +23,10 @@ import { browserTabUrl, loopbackUrlForDevice } from "./browserTabs.ts";
 const APPEARANCES = [
   {
     id: "system",
-    title: msg("System", { $context: "appearance option, follow the system theme" }),
+    title: msg({ context: "appearance option, follow the system theme" })`System`,
   },
-  { id: "light", title: msg("Light", { $context: "appearance option" }) },
-  { id: "dark", title: msg("Dark", { $context: "appearance option" }) },
+  { id: "light", title: msg({ context: "appearance option" })`Light` },
+  { id: "dark", title: msg({ context: "appearance option" })`Dark` },
 ] as const;
 
 const VIEWPORTS = [
@@ -42,10 +42,10 @@ const VIEWPORTS = [
     };
     const title =
       category === "Phone"
-        ? msg("Phone ({device})", { device: preset.label })
+        ? msg`Phone (${{ device: preset.label }})`
         : category === "Tablet"
-          ? msg("Tablet ({device})", { device: preset.label })
-          : msg("Desktop ({device})", { device: preset.label });
+          ? msg`Tablet (${{ device: preset.label }})`
+          : msg`Desktop (${{ device: preset.label }})`;
     return [{ id: `preset:${preset.id}`, title, setting }];
   }),
 ];
@@ -100,7 +100,7 @@ export function BrowserTabMenu(props: {
     ? [item("", "open-on-device", m(msg("Open on this device")), { systemImage: "iphone" })]
     : [];
   const appearanceGroup = m(msg("Appearance"));
-  const zoomGroup = m(msg("Zoom ({percent}%)", { percent: Math.round(zoomFactor * 100) }));
+  const zoomGroup = m(msg`Zoom (${{ percent: Math.round(zoomFactor * 100) }}%)`);
   const viewportGroup = m(msg("Viewport"));
   const siteDataGroup = m(msg("Site data"));
   const items: MenuItem[] = streaming
@@ -108,7 +108,7 @@ export function BrowserTabMenu(props: {
         ...openOnDevice,
         ...(onPaste
           ? [
-              item("", "paste", m(msg("Paste", { $context: "verb" })), {
+              item("", "paste", m(msg({ context: "verb" })`Paste`), {
                 systemImage: "doc.on.clipboard",
               }),
             ]

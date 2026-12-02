@@ -213,14 +213,14 @@ function TextFile(props: FileProps & { readonly markdown: boolean; readonly line
       ? [
           {
             id: "preview",
-            title: m(msg("Preview", { $context: "file view mode" })),
+            title: m(msg({ context: "file view mode" })`Preview`),
             icon: "eye",
             selected: rendered,
             onPress: () => setRendered(true),
           },
           {
             id: "source",
-            title: m(msg("Source", { $context: "file view mode, raw source text" })),
+            title: m(msg({ context: "file view mode, raw source text" })`Source`),
             icon: "doc.text",
             selected: !rendered,
             onPress: () => setRendered(false),

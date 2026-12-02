@@ -332,14 +332,9 @@ export function McpAppFrame(props: {
         if (
           !info.readOnly &&
           !(await confirm(
-            mNow(
-              msg("Allow {server} to run {tool}?", {
-                server: app.server,
-                tool: info.title ?? name,
-              }),
-            ),
+            mNow(msg`Allow ${{ server: app.server }} to run ${{ tool: info.title ?? name }}?`),
             JSON.stringify(args, null, 2),
-            mNow(msg("Allow", { $context: "verb, confirm button" })),
+            mNow(msg({ context: "verb, confirm button" })`Allow`),
           ))
         ) {
           throw declined();
@@ -360,9 +355,9 @@ export function McpAppFrame(props: {
         // WebViews cannot prove user activation; confirm links so a timer cannot leave T3.
         if (
           !(await confirm(
-            mNow(msg("Open a link from {server}?", { server: app.server })),
+            mNow(msg`Open a link from ${{ server: app.server }}?`),
             url,
-            mNow(msg("Open", { $context: "verb, opens a link" })),
+            mNow(msg({ context: "verb, opens a link" })`Open`),
           ))
         ) {
           throw declined();
@@ -374,9 +369,9 @@ export function McpAppFrame(props: {
       sendMessage: async (text) => {
         if (
           !(await confirm(
-            mNow(msg("Send this message from {server}?", { server: app.server })),
+            mNow(msg`Send this message from ${{ server: app.server }}?`),
             text,
-            mNow(msg("Send", { $context: "verb, sends the message" })),
+            mNow(msg({ context: "verb, sends the message" })`Send`),
           ))
         ) {
           throw declined();
@@ -443,9 +438,9 @@ export function McpAppFrame(props: {
         const names = files.map((file) => file.name).join(", ");
         if (
           !(await confirm(
-            mNow(msg("Save a file from {server}?", { server: app.server })),
+            mNow(msg`Save a file from ${{ server: app.server }}?`),
             names,
-            mNow(msg("Save", { $context: "verb, confirm button" })),
+            mNow(msg({ context: "verb, confirm button" })`Save`),
           ))
         ) {
           throw declined();
@@ -506,7 +501,7 @@ export function McpAppFrame(props: {
       <View layout={frame}>
         <CenteredNote
           bordered
-          text={m(msg("The {server} app is open full screen", { server: app.server }))}
+          text={m(msg`The ${{ server: app.server }} app is open full screen`)}
         />
       </View>
     );
@@ -525,7 +520,7 @@ export function McpAppFrame(props: {
         style={{ borderColor: theme.border, cornerRadius: 8 }}
       >
         <Text fontSize={14} color={theme.muted}>
-          {m(msg("The {server} app was closed", { server: app.server }))}
+          {m(msg`The ${{ server: app.server }} app was closed`)}
         </Text>
         <Button
           label={m(msg("Show app"))}
@@ -545,15 +540,12 @@ export function McpAppFrame(props: {
         <CenteredNote
           bordered
           text={m(
-            msg(
-              "The {server} app needs a newer {product} server on this environment. Update the server to use it.",
-              { server: app.server, product: PRODUCT_NAME },
-            ),
+            msg`The ${{ server: app.server }} app needs a newer ${{ product: PRODUCT_NAME }} server on this environment. Update the server to use it.`,
           )}
         />
       ) : navigatedAway ? (
         <CenteredNote
-          text={m(msg("The {server} app left its page and was stopped", { server: app.server }))}
+          text={m(msg`The ${{ server: app.server }} app left its page and was stopped`)}
         />
       ) : uri !== null && !crashed ? (
         <WebView
@@ -591,7 +583,7 @@ export function McpAppFrame(props: {
           }}
         />
       ) : asset._tag === "Failure" || crashed ? (
-        <CenteredNote text={m(msg("Unable to load the {server} app", { server: app.server }))} />
+        <CenteredNote text={m(msg`Unable to load the ${{ server: app.server }} app`)} />
       ) : null}
       {uri !== null && !loaded && !crashed && !navigatedAway && !bridgeMissing ? (
         <View

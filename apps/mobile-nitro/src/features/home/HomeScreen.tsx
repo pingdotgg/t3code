@@ -353,7 +353,7 @@ function ChatsContent() {
   const { chipGroups, chipsKey } = useMemo(() => {
     const chipGroups = [
       filterGroup(
-        m(msg("Environment", { $context: "filter menu heading" })),
+        m(msg({ context: "filter menu heading" })`Environment`),
         [
           { value: "all" as const, label: m(msg("All environments")) },
           ...filterEnvironments.map((environment) => ({
@@ -365,7 +365,7 @@ function ChatsContent() {
         (value) => saveFilters({ environmentId: value === "all" ? null : value }),
       ),
       filterGroup(
-        m(msg("Project", { $context: "filter menu heading" })),
+        m(msg({ context: "filter menu heading" })`Project`),
         [
           { value: "all", label: m(msg("All projects")) },
           ...projectOptions.map((scope) => ({ value: scope.key, label: scope.title })),
@@ -621,25 +621,23 @@ function ChatsContent() {
     searchQuery !== "" && threadSearch.isPending
       ? {
           title: m(msg("Searching thread messages…")),
-          detail: m(msg('Looking for "{query}" in messages.', { query: searchQuery })),
+          detail: m(msg`Looking for "${{ query: searchQuery }}" in messages.`),
         }
       : searchQuery !== "" && threadSearch.failed
         ? {
             title: m(msg("Search failed")),
             detail: m(
-              msg('Couldn\'t search messages for "{query}". Change the search to try again.', {
-                query: searchQuery,
-              }),
+              msg`Couldn't search messages for "${{ query: searchQuery }}". Change the search to try again.`,
             ),
           }
         : searchQuery !== ""
           ? {
               title: m(msg("No results")),
-              detail: m(msg('No threads matching "{query}".', { query: searchQuery })),
+              detail: m(msg`No threads matching "${{ query: searchQuery }}".`),
             }
           : projectScope !== null
             ? {
-                title: m(msg("No threads in {name}", { name: projectScope.title })),
+                title: m(msg`No threads in ${{ name: projectScope.title }}`),
                 detail: m(msg("Choose another project or create a new task.")),
               }
             : environmentFilter !== "all"
@@ -647,7 +645,7 @@ function ChatsContent() {
                   title:
                     selectedEnvironmentLabel === null
                       ? m(msg("No threads in this environment"))
-                      : m(msg("No threads in {name}", { name: selectedEnvironmentLabel })),
+                      : m(msg`No threads in ${{ name: selectedEnvironmentLabel }}`),
                   detail: m(msg("Choose another environment or create a new task.")),
                 }
               : {
@@ -802,7 +800,7 @@ function ChatsContent() {
               }),
         }}
         search={{
-          placeholder: m(msg("Search", { $context: "search field placeholder" })),
+          placeholder: m(msg({ context: "search field placeholder" })`Search`),
           onChange: setQuery,
         }}
         railCompose

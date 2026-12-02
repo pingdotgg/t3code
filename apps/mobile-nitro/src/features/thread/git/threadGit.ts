@@ -25,7 +25,7 @@ import {
   sanitizeFeatureBranchName,
 } from "@t3tools/shared/git";
 import { Atom, AsyncResult } from "effect/reactivity";
-import { msg } from "gt-i18n";
+import { msg, select } from "gt-i18n";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 
 import { m, useMessages } from "../../../i18n/messages.ts";
@@ -133,7 +133,7 @@ function showResult(title: string, description?: string, prUrl?: string, onOpen?
   clearTimeout(toastTimer);
   showToast({
     message: description ? `${title}\n${description}` : title,
-    actionTitle: prUrl ? m(msg("View", { $context: "verb, opens the pull request" })) : "",
+    actionTitle: prUrl ? m(msg({ context: "verb, opens the pull request" })`View`) : "",
     onAction: () => onOpen?.(),
     onDismiss: () => clearTimeout(toastTimer),
   });
@@ -336,7 +336,7 @@ export async function pullThreadBranch(target: ThreadGitTarget): Promise<void> {
     showResult(
       result.value.status === "skipped_up_to_date"
         ? m(msg("Already up to date"))
-        : m(msg("Pulled latest on {branch}", { branch: result.value.refName })),
+        : m(msg`Pulled latest on ${{ branch: result.value.refName }}`),
     );
     return result;
   });
@@ -469,15 +469,10 @@ export function openExistingPullRequest(
   if (url === null) {
     void showAlert(
       m(
-        msg("{term, select, mr {No open MR} cr {No open change request} other {No open PR}}", {
-          term,
-        }),
+        msg`${select({ term }, { mr: "No open MR", cr: "No open change request", other: "No open PR" })}`,
       ),
       m(
-        msg(
-          "{term, select, mr {This branch does not have an open merge request.} cr {This branch does not have an open change request.} other {This branch does not have an open pull request.}}",
-          { term },
-        ),
+        msg`${select({ term }, { mr: "This branch does not have an open merge request.", cr: "This branch does not have an open change request.", other: "This branch does not have an open pull request." })}`,
       ),
     );
     return;

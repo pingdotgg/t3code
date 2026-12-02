@@ -12,7 +12,7 @@ import type {
   IssueState,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { msg } from "gt-i18n";
+import { msg, plural, part } from "gt-i18n";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { createListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
@@ -162,7 +162,7 @@ function StateControl(props: {
       {moves.length > 0 ? <Icon name="chevron.down" size={9} color={theme.iconMuted} /> : null}
       {moves.length > 0 ? (
         <MenuOverlay
-          accessibilityTitle={m(msg("Issue state, {state}", { state: status.label }))}
+          accessibilityTitle={m(msg`Issue state, ${{ state: status.label }}`)}
           // The name is the id: unique within a workflow.
           items={moves.map((move) => ({
             id: move.name,
@@ -209,8 +209,8 @@ function Identity(props: Rows["identity"]) {
         </Text>
         <Text fontSize={11} color={theme.secondary} numberOfLines={1}>
           {detail.closedAt
-            ? m(msg("Closed {time} ago", { time: relativeTime(detail.closedAt, nowMs) }))
-            : m(msg("Opened {time} ago", { time: relativeTime(detail.createdAt, nowMs) }))}
+            ? m(msg`Closed ${{ time: relativeTime(detail.closedAt, nowMs) }} ago`)
+            : m(msg`Opened ${{ time: relativeTime(detail.createdAt, nowMs) }} ago`)}
         </Text>
       </View>
       {detail.labels.length > 0 || access?.labels === true ? (
@@ -220,7 +220,7 @@ function Identity(props: Rows["identity"]) {
             <SmallChip
               label={
                 detail.labels.length
-                  ? m(msg("Edit", { $context: "verb, edits labels" }))
+                  ? m(msg({ context: "verb, edits labels" })`Edit`)
                   : m(msg("Add labels"))
               }
               icon="tag"
@@ -235,7 +235,7 @@ function Identity(props: Rows["identity"]) {
         </Text>
         {detail.assignees.length === 0 ? (
           <Text fontSize={12} color={theme.secondary}>
-            {m(msg("none", { $context: "no assignees" }))}
+            {m(msg({ context: "no assignees" })`none`)}
           </Text>
         ) : null}
         {detail.assignees.map((actor) => (
@@ -250,8 +250,8 @@ function Identity(props: Rows["identity"]) {
           <SmallChip
             label={
               detail.assignees.length
-                ? m(msg("Edit", { $context: "verb, edits assignees" }))
-                : m(msg("Assign", { $context: "verb, assigns people to an issue" }))
+                ? m(msg({ context: "verb, edits assignees" })`Edit`)
+                : m(msg({ context: "verb, assigns people to an issue" })`Assign`)
             }
             icon="person.badge.plus"
             onPress={() => navigation.push("IssueAssignees", params)}
@@ -429,7 +429,7 @@ function LinkedPullRequests(props: Rows["linkedPullRequests"]) {
             icon={status.icon}
             iconColor={toneColor(theme, status.tone)}
             title={link.title}
-            subtitle={`${link.repository}#${link.number}${link.closesIssue ? ` · ${m(msg("closes", { $context: "the pull request closes this issue" }))}` : ""}`}
+            subtitle={`${link.repository}#${link.number}${link.closesIssue ? ` · ${m(msg({ context: "the pull request closes this issue" })`closes`)}` : ""}`}
             onPress={() =>
               sameHost
                 ? navigation.push("PullRequest", {
@@ -644,7 +644,7 @@ function EventRow(props: Rows["event"]) {
     >
       <Avatar actor={event.actor} size={18} />
       <Text fontSize={12} color={theme.secondary} numberOfLines={0} layout={{ flex: 1 }}>
-        {`${event.actor?.login ?? m(msg("Someone", { $context: "an unknown person" }))} ${props.sentence}`}
+        {`${event.actor?.login ?? m(msg({ context: "an unknown person" })`Someone`)} ${props.sentence}`}
       </Text>
       {source === undefined ? null : <Icon name="arrow.up.right" size={10} color={theme.primary} />}
       <Text fontSize={11} color={theme.tertiary}>
@@ -799,10 +799,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
           title:
             detail.commentCount > 0
               ? m(
-                  msg(
-                    "{count, plural, one {Activity · {count} comment} other {Activity · {count} comments}}",
-                    { count: detail.commentCount },
-                  ),
+                  msg`${plural({ count: detail.commentCount }, { one: part`Activity · ${{ count: detail.commentCount }} comment`, other: part`Activity · ${{ count: detail.commentCount }} comments` })}`,
                 )
               : m(msg("Activity")),
         },
@@ -943,9 +940,7 @@ function IssueRoute(props: { readonly params: IssueParams }) {
         <NavigationBar
           title={{
             text: detail?.displayKey ?? params.issueKey,
-            subtitle: connected
-              ? params.scope
-              : m(msg("{scope} · Offline", { scope: params.scope })),
+            subtitle: connected ? params.scope : m(msg`${{ scope: params.scope }} · Offline`),
           }}
           menu={{ title: m(msg("Issue actions")), items: menuItems }}
         />
