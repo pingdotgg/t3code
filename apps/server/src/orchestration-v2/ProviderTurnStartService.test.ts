@@ -486,9 +486,8 @@ effectIt.effect("restores into a leftover worktree folder that cannot itself be 
 
 effectIt.effect("hands a checkout left by a failed recreate to the next restore for setup", () => {
   const worktreePath = `${managedWorktreesDir}/project/feature-restore`;
-  const projectId = ProjectId.make("project_failed_hook_restore");
-  const markers = new Set<string>();
   let checkedOut = false;
+  const pendingSetupMarkers = new Set<string>();
   const createWorktree = vi.fn(() => {
     checkedOut = true;
     return Effect.fail(
@@ -501,7 +500,8 @@ effectIt.effect("hands a checkout left by a failed recreate to the next restore 
     );
   });
   return Effect.gen(function* () {
-    const { restore, pendingSetup } = yield* ThreadWorktreeRestore;
+    const { restore, pendingSetup, setupDone } = yield* ThreadWorktreeRestore;
+    const projectId = ProjectId.make("project_failed_hook_restore");
     const retry = {
       id: ThreadId.make("thread_failed_hook_restore"),
       projectId,
@@ -515,6 +515,9 @@ effectIt.effect("hands a checkout left by a failed recreate to the next restore 
     yield* restore(retry);
     expect(createWorktree).toHaveBeenCalledTimes(1);
     expect(yield* pendingSetup({ projectId, worktreePath })).toMatchObject({ worktreePath });
+    yield* setupDone(worktreePath);
+    yield* restore(retry);
+    expect(yield* pendingSetup({ projectId, worktreePath })).toBeUndefined();
   }).pipe(
     Effect.provide(
       layerThreadWorktreeRestore.pipe(
@@ -524,11 +527,13 @@ effectIt.effect("hands a checkout left by a failed recreate to the next restore 
             Layer.succeed(FileSystem.FileSystem, {
               exists: (target: string) =>
                 Effect.sync(() =>
-                  target.startsWith(worktreePath) ? checkedOut : markers.has(target),
+                  target.startsWith(worktreePath) ? checkedOut : pendingSetupMarkers.has(target),
                 ),
               realPath: (target: string) => Effect.succeed(normalize(target)),
               makeDirectory: () => Effect.void,
-              writeFileString: (target: string) => Effect.sync(() => markers.add(target)),
+              writeFileString: (target: string) =>
+                Effect.sync(() => pendingSetupMarkers.add(target)),
+              remove: (target: string) => Effect.sync(() => pendingSetupMarkers.delete(target)),
             } as never),
             layerWorktreeLocation(),
             Layer.mock(GitWorkflow.GitWorkflowService)({
