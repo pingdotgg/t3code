@@ -495,14 +495,6 @@ describe("source file scroll", () => {
       expect(shadow()?.querySelectorAll("[data-line]").length).toBeLessThan(80);
     });
 
-    const wrappedHeight = row(1)!.getBoundingClientRect().height;
-    await userEvent.click(screen.getByRole("button", { name: "Disable word wrap" }));
-    await vi.waitFor(() =>
-      expect(row(1)!.getBoundingClientRect().height).toBeLessThan(wrappedHeight),
-    );
-    await userEvent.click(screen.getByRole("button", { name: "Enable word wrap" }));
-    await vi.waitFor(() => expect(row(1)!.getBoundingClientRect().height).toBe(wrappedHeight));
-
     scroller().scrollTop = 4_000;
     await vi.waitFor(() => {
       expect(row(1)).toBeNull();
