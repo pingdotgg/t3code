@@ -1315,10 +1315,17 @@ export const make = Effect.gen(function* () {
             detailedSubscribers.set(cwd, previous + 1);
           }),
           () =>
-            Effect.sync(() => {
+            Ref.update(cacheRef, (cache) => {
               const remaining = (detailedSubscribers.get(cwd) ?? 1) - 1;
-              if (remaining === 0) detailedSubscribers.delete(cwd);
-              else detailedSubscribers.set(cwd, remaining);
+              if (remaining > 0) {
+                detailedSubscribers.set(cwd, remaining);
+                return cache;
+              }
+              detailedSubscribers.delete(cwd);
+              // Without a subscriber nothing reconciles index or worktree edits into these totals.
+              localRefreshResults.delete(cwd);
+              const previous = cache.get(cwd);
+              return previous ? new Map(cache).set(cwd, { ...previous, local: null }) : cache;
             }).pipe(Effect.andThen(trimCachedStatuses)),
         );
         if (input.includeRemote !== false) yield* acquireBranchChangesDemand(cwd);

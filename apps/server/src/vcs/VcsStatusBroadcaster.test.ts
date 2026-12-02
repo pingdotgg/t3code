@@ -310,11 +310,13 @@ describe("VcsStatusBroadcaster", () => {
         yield* Stream.runHead(
           broadcaster.streamStatus({ cwd: "/visited-repo-999", includeRemote: false }),
         );
-        assert.equal(state.localStatusCalls, localCalls);
+        // Totals no subscriber kept current are read again.
+        const reread = source === "passive subscriptions" ? 1 : 0;
+        assert.equal(state.localStatusCalls, localCalls + reread);
         yield* Stream.runHead(
           broadcaster.streamStatus({ cwd: "/visited-repo-0", includeRemote: false }),
         );
-        assert.equal(state.localStatusCalls, localCalls + 1);
+        assert.equal(state.localStatusCalls, localCalls + reread + 1);
       }).pipe(Effect.provide(layerTestFor(state)));
     },
   );
@@ -369,6 +371,33 @@ describe("VcsStatusBroadcaster", () => {
       const releasedCalls = state.localStatusCalls;
       yield* broadcaster.getStatus({ cwd: "/active-repo" });
       assert.equal(state.localStatusCalls, releasedCalls + 1);
+    }).pipe(Effect.provide(layerTestFor(state)));
+  });
+
+  it.effect("a reopened subscription reads totals changed while none was open", () => {
+    const state: Parameters<typeof layerTestFor>[0] = {
+      currentLocalStatus: baseLocalStatus,
+      currentRemoteStatus: baseRemoteStatus,
+      localStatusCalls: 0,
+      remoteStatusCalls: 0,
+      localInvalidationCalls: 0,
+      remoteInvalidationCalls: 0,
+      backgroundWorkEnabled: false,
+    };
+    return Effect.gen(function* () {
+      const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+      const open = Stream.runHead(broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }));
+      yield* open;
+      state.currentLocalStatus = {
+        ...baseLocalStatus,
+        hasWorkingTreeChanges: true,
+        workingTree: { files: [], insertions: 2, deletions: 0 },
+      };
+      assert.deepStrictEqual(Option.getOrThrow(yield* open), {
+        _tag: "snapshot",
+        local: state.currentLocalStatus,
+        remote: null,
+      });
     }).pipe(Effect.provide(layerTestFor(state)));
   });
 
@@ -1665,13 +1694,15 @@ describe("VcsStatusBroadcaster", () => {
     return Effect.gen(function* () {
       const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
       const subscribed = yield* Deferred.make<void>();
-      const events = yield* broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }).pipe(
-        Stream.tap((event) =>
-          event._tag === "snapshot" ? Deferred.succeed(subscribed, undefined) : Effect.void,
-        ),
-        Stream.filter((event) => event._tag !== "snapshot"),
-        Stream.take(4),
-        Stream.runCollect,
+      const updates: Array<VcsStatusStreamEvent["_tag"]> = [];
+      const receivedUpdates = yield* Deferred.make<void>();
+      // The subscription stays open so every refresh below runs while totals are watched.
+      yield* broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }).pipe(
+        Stream.runForEach((event) => {
+          if (event._tag === "snapshot") return Deferred.succeed(subscribed, undefined);
+          updates.push(event._tag);
+          return updates.length === 4 ? Deferred.succeed(receivedUpdates, undefined) : Effect.void;
+        }),
         Effect.forkScoped,
       );
       yield* Deferred.await(subscribed);
@@ -1710,8 +1741,9 @@ describe("VcsStatusBroadcaster", () => {
       assert.deepStrictEqual(moved.branchChanges, totals(0).branchChanges);
       assert.isString(moved.refsDigest);
       assert.notEqual(moved.refsDigest, unmoved.refsDigest);
+      yield* Deferred.await(receivedUpdates);
       assert.deepStrictEqual(
-        [...(yield* Fiber.join(events))].map((event) => event._tag),
+        updates,
         // The first refresh adds the totals this palette-style subscription skipped.
         ["localUpdated", "remoteUpdated", "remoteUpdated", "localUpdated"],
       );
@@ -2533,10 +2565,13 @@ describe("VcsStatusBroadcaster", () => {
 
         yield* Fiber.interrupt(first);
         yield* Fiber.interrupt(second);
+        const localCalls = state.localStatusCalls;
         yield* subscribe;
         yield* subscribe;
         assert.strictEqual(state.headPathCalls, 2);
-        assert.strictEqual(branchReads, 1);
+        // Nothing watched the index in between, so the first subscriber reads status again.
+        assert.strictEqual(state.localStatusCalls, localCalls + 1);
+        assert.strictEqual(branchReads, 0);
       }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
