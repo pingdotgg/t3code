@@ -3373,7 +3373,8 @@ export const make = Effect.gen(function* () {
       // A continuation that failed somewhere is retried with the same cursors, so it must read again.
       timeToLive: (exit, key) =>
         Exit.isSuccess(exit) &&
-        (exit.value.errors.length === 0 || (JSON.parse(key) as ReadonlyArray<unknown>).at(-1) === null)
+        (exit.value.errors.length === 0 ||
+          (JSON.parse(key) as ReadonlyArray<unknown>).at(-1) === null)
           ? LIST_CACHE_TTL
           : Duration.zero,
     },
