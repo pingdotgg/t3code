@@ -108,11 +108,7 @@ export function SettingsProjectOverviewRouteScreen() {
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         <SettingsSection>
-          <SettingsActionRow
-            icon="chevron.left"
-            label={gt`All projects`}
-            onPress={showProjects}
-          />
+          <SettingsActionRow icon="chevron.left" label={gt`All projects`} onPress={showProjects} />
         </SettingsSection>
         {!group || members.length === 0 ? (
           <Text className="px-2 text-base text-foreground-muted">
@@ -187,9 +183,7 @@ function ProjectSettingsList() {
           </View>
         }
         ListEmptyComponent={
-          <Text className="px-7 text-base text-foreground-muted">
-            {gt`No projects available`}
-          </Text>
+          <Text className="px-7 text-base text-foreground-muted">{gt`No projects available`}</Text>
         }
         renderItem={({ item }) => {
           const representative = item.members.find((member) =>
