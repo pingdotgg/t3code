@@ -1176,6 +1176,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                 key={detail.url}
                 variant="description"
                 revealCount={descriptionReveals}
+                expandedKey={`${environmentId}:${detail.url}:description`}
                 className="min-w-0 flex-1"
                 text={description.trim().length > 0 ? description : gt`_No description provided._`}
                 cwd={detail.workspaceRoot}

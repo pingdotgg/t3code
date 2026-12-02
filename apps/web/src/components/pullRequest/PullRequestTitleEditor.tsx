@@ -40,7 +40,7 @@ export function PullRequestTitleEditor({
   const [titleSaving, setTitleSaving] = useState(false);
   const editButtonRef = useRef<HTMLButtonElement>(null);
   const cancelTitle = () => {
-    flushSync(() => setTitleScope(null));
+    flushSync(() => onValueChange(null));
     editButtonRef.current?.focus({ preventScroll: true });
   };
 
