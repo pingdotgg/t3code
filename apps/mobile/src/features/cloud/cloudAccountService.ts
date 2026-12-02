@@ -46,15 +46,18 @@ export function activateCloudRelayAccount(
 }
 
 function clerkTokenReader(clerk: ClerkInstance): () => Promise<string | null> {
-  return async () =>
-    clerk.session ? await clerk.session.getToken(resolveRelayClerkTokenOptions()) : null;
+  let session = clerk.session;
+  return async () => {
+    session ??= clerk.session;
+    return session ? await session.getToken(resolveRelayClerkTokenOptions()) : null;
+  };
 }
 
-const cleanUpCloudAccount = async (
-  clerk: ClerkInstance,
-  accountId: string | null,
-  wasActive: boolean,
-) => {
+let activeClerkTokenProvider: (() => Promise<string | null>) | null = null;
+
+const cleanUpCloudAccount = async (accountId: string | null, wasActive: boolean) => {
+  const tokenProvider = wasActive ? activeClerkTokenProvider : null;
+  const clerkToken = tokenProvider ? tokenProvider() : Promise.resolve(null);
   const removal = await runAtomCommand(appAtomRegistry, removeCloudEnvironments, accountId, {
     reportFailure: false,
     reportDefect: false,
@@ -69,9 +72,7 @@ const cleanUpCloudAccount = async (
     ...(wasActive
       ? [
           settleAsyncResult(() =>
-            runtime.runPromiseExit(
-              unregisterAgentAwarenessDeviceForCurrentUser(clerkTokenReader(clerk)),
-            ),
+            runtime.runPromiseExit(unregisterAgentAwarenessDeviceForCurrentUser(() => clerkToken)),
           ),
         ]
       : []),
@@ -79,6 +80,7 @@ const cleanUpCloudAccount = async (
   for (const result of results) {
     reportAtomCommandResult(result, { label: "cloud account cleanup" });
   }
+  if (activeClerkTokenProvider === tokenProvider) activeClerkTokenProvider = null;
 };
 
 export const cloudAccountService = createCloudAccountService<ClerkInstance>({
@@ -91,17 +93,20 @@ export const cloudAccountService = createCloudAccountService<ClerkInstance>({
   },
   // A not-yet-presented onboarding request belongs to the account that left.
   onSignOutTransition: clearConnectOnboardingRequest,
-  cleanUp: ({ source, accountId, wasActive }) => cleanUpCloudAccount(source, accountId, wasActive),
+  cleanUp: ({ accountId, wasActive }) => cleanUpCloudAccount(accountId, wasActive),
   prepare: async ({ source, accountId, isCurrent }) => {
     const storedAccount = await getComposerCloudAccountId();
     if (storedAccount !== null && storedAccount !== accountId) {
-      await cleanUpCloudAccount(source, storedAccount, false);
+      await cleanUpCloudAccount(storedAccount, false);
     }
     if (!isCurrent()) return;
     await restoreCloudComposerDrafts(accountId);
   },
   activate: ({ source, accountId, isAccountTransition }) => {
-    activateCloudRelayAccount(accountId, clerkTokenReader(source));
+    const tokenProvider = clerkTokenReader(source);
+    activeClerkTokenProvider = tokenProvider;
+    void tokenProvider().catch(() => null);
+    activateCloudRelayAccount(accountId, tokenProvider);
     // Issued after cleanup so the sheet never lists the previous account's environments.
     if (isAccountTransition) requestConnectOnboarding(accountId);
   },

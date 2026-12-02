@@ -1,4 +1,5 @@
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -7,9 +8,19 @@ import {
   cloudAccountService,
   deactivateCloudRelayAccount,
 } from "./cloudAccountService";
-import { setAgentAwarenessRelayTokenProvider } from "../agent-awareness/remoteRegistration";
+import {
+  setAgentAwarenessRelayTokenProvider,
+  unregisterAgentAwarenessDeviceForCurrentUser,
+} from "../agent-awareness/remoteRegistration";
 import { requestConnectOnboarding } from "./connectOnboarding";
 import { restoreCloudComposerDrafts } from "../../state/use-composer-drafts";
+
+vi.mock("@t3tools/client-runtime/state/runtime", async () => {
+  const actual = await vi.importActual<typeof import("@t3tools/client-runtime/state/runtime")>(
+    "@t3tools/client-runtime/state/runtime",
+  );
+  return { ...actual, runAtomCommand: vi.fn(async () => ({ _tag: "Success" })) };
+});
 
 vi.mock("@clerk/expo", () => ({
   ClerkProvider: vi.fn(),
@@ -22,7 +33,7 @@ vi.mock("@clerk/expo/token-cache", () => ({
 
 vi.mock("../../lib/runtime", () => ({
   runtime: {
-    runPromiseExit: vi.fn(),
+    runPromiseExit: vi.fn(async () => ({ _tag: "Success", value: undefined })),
   },
 }));
 
@@ -70,7 +81,11 @@ function fakeClerk() {
   const emit = (userId: string | null) => {
     for (const listener of listeners) listener({ user: userId === null ? null : { id: userId } });
   };
-  return { clerk, emit };
+  return {
+    clerk,
+    emit,
+    setSession: (session: unknown) => ((clerk as { session: unknown }).session = session),
+  };
 }
 
 afterEach(() => {
@@ -94,6 +109,29 @@ describe("CloudAuthProvider relay account isolation", () => {
 });
 
 describe("cloudAccountService", () => {
+  it("uses the leaving account token after Clerk signs out during cleanup", async () => {
+    const { clerk, emit, setSession } = fakeClerk();
+    using _detach = { [Symbol.dispose]: cloudAccountService.attach(clerk) };
+    const removalFinished = Promise.withResolvers<void>();
+    vi.mocked(runAtomCommand).mockImplementationOnce(async () => {
+      await removalFinished.promise;
+      return { _tag: "Success" } as never;
+    });
+    setSession({ getToken: vi.fn(async () => "account-1-token") });
+
+    emit("account-1");
+    await vi.waitFor(() => expect(cloudAccountService.getState()._tag).toBe("Active"));
+    emit(null);
+    setSession(null);
+    removalFinished.resolve();
+
+    await vi.waitFor(() =>
+      expect(vi.mocked(unregisterAgentAwarenessDeviceForCurrentUser)).toHaveBeenCalled(),
+    );
+    const tokenProvider = vi.mocked(unregisterAgentAwarenessDeviceForCurrentUser).mock.calls[0]![0];
+    await expect(tokenProvider()).resolves.toBe("account-1-token");
+  });
+
   it("activates the signed-in account once its drafts are restored", async () => {
     const { clerk, emit } = fakeClerk();
     using _detach = { [Symbol.dispose]: cloudAccountService.attach(clerk) };
