@@ -22935,5 +22935,7 @@
   "85d5e261e96d9d94": "Aktueller Thread",
   "771498d98b72af60": "Dieser Thread wird in einem leeren Ordner fortgesetzt. Der Gesprächsverlauf bleibt erhalten.",
   "c2998382ff71411f": "Der Gesprächsverlauf bleibt im Thread. Die Dateien bleiben in ihrem aktuellen Ordner.",
-  "e9500a8df9584e76": "Aktueller Ordner"
+  "e9500a8df9584e76": "Aktueller Ordner",
+  "7483448e11e2217a": "Workflow-Ausführung auswählen",
+  "b6f2c11f3498c3cd": "Wähle eine Workflow-Ausführung in der Seitenleiste aus, um sie zu prüfen."
 }

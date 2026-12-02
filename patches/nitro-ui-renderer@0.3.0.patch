@@ -2714,7 +2714,7 @@ index 3fa6ee8..6a9e75c 100644
    }
  
    const reconciler = createReconciler(HostConfig);
-@@ -323,11 +342,16 @@ export function createNitroRenderer(rootView: View) {
+@@ -323,26 +342,36 @@ export function createNitroRenderer(rootView: View) {
      return reconciler.createPortal(children, container, null, key);
    }
  
@@ -2730,10 +2730,33 @@ index 3fa6ee8..6a9e75c 100644
 +    } finally {
 +      activePortalFlush = null;
 +    }
++  }
++
++  function layoutPortal(container: ReactRoot) {
++    if (portalRoots.has(container)) {
++      performPortalLayout(container);
++    }
    }
  
    function requestPortalLayout(container: ReactRoot) {
-@@ -376,6 +400,7 @@ const updatePropsOnView = ((
+     queueMicrotask(() => {
+-      if (portalRoots.has(container)) {
+-        performPortalLayout(container);
+-      }
++      layoutPortal(container);
+     });
+   }
+ 
+   return {
+     reconciler: reconciler,
+     requestLayout: requestLayout,
+     createPortal: createPortal,
+     flushSync: flushSync,
++    layoutPortal: layoutPortal,
+     requestPortalLayout: requestPortalLayout,
+   };
+ }
+@@ -376,6 +405,7 @@ const updatePropsOnView = ((
    prevProps?: ReconcilerProps,
  ) => {
    const propSetters = reconcilerViewRegistry.propSetters[type]
@@ -2837,13 +2860,14 @@ index 9bc7e81..14e56a8 100644
  /** A recycling native list driven by stable, typed data-source snapshots. */
  export function List<Types>(props: ListProps<Types>) {
    const estimate = props.estimatedItemSize
-@@ -151,25 +181,22 @@ function ListInstance<Types>(props: ListProps<Types>) {
+@@ -151,25 +181,23 @@ function ListInstance<Types>(props: ListProps<Types>) {
          if (entry === undefined) {
            throw new Error(`Native List requested an item outside its snapshot: ${itemId}`)
          }
 +        const existing = slots.get(cellId)
 +        const previous = existing?.getBinding()
-+        if (previous?.entry === entry && previous.index === index) {
++        if (existing !== undefined && previous?.entry === entry && previous.index === index) {
++          renderer.layoutPortal(existing.container)
 +          return
 +        }
 +        const targetContainer: ReactRoot = existing?.container ?? { rootView: content }

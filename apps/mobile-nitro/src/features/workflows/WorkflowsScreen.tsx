@@ -20,6 +20,8 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { useSelectedSplitDetail } from "../../navigation/rootNavigation.ts";
+import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { forgeEnvironmentsAtom } from "../../state/forge.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
@@ -107,6 +109,7 @@ function FilterChip(props: {
 
 function RunRow(props: {
   readonly node: WorkflowRunNode;
+  readonly selected?: boolean;
   readonly onOpen: () => void;
   readonly onOpenSubject: (() => void) | null;
 }) {
@@ -119,6 +122,7 @@ function RunRow(props: {
       <Pressable
         onPress={props.onOpen}
         layout={{ gap: 4, paddingLeft: 20, paddingRight: 20, paddingTop: 12, paddingBottom: 12 }}
+        style={props.selected === true ? { background: theme.subtle } : undefined}
       >
         <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <WorkflowChip name={run.workflow} />
@@ -168,6 +172,15 @@ function EnvironmentRuns(props: {
   readonly kind: string | null;
 }) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const splitRole = useSplitRole();
+  const selectedSplitDetail = useSelectedSplitDetail("PullRequests");
+  const selectedRunKey =
+    splitRole === "sidebar" &&
+    selectedSplitDetail?.name === "WorkflowRun" &&
+    typeof selectedSplitDetail.params.environmentId === "string" &&
+    typeof selectedSplitDetail.params.runId === "string"
+      ? `${selectedSplitDetail.params.environmentId}:${selectedSplitDetail.params.runId}`
+      : null;
   const theme = useTheme();
   const m = useMessages();
   const subjectOpener = useWorkflowSubjectOpener(props.environmentId);
@@ -208,9 +221,10 @@ function EnvironmentRuns(props: {
           <RunRow
             key={node.run.runId}
             node={node}
+            selected={selectedRunKey === `${props.environmentId}:${node.run.runId}`}
             onOpenSubject={node.run.subject === undefined ? null : subjectOpener(node.run.subject)}
             onOpen={() =>
-              navigation.push("WorkflowRun", {
+              selectSplitDetail<DetailRoutes, "WorkflowRun">(navigation, splitRole, "WorkflowRun", {
                 environmentId: props.environmentId,
                 runId: node.run.runId,
                 title: node.run.workflow,

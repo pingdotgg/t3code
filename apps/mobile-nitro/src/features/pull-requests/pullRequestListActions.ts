@@ -6,6 +6,7 @@ import { msg, select } from "gt-i18n";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 
 import { m as mNow, type MessageResolver } from "../../i18n/messages.ts";
+import { selectSplitDetail, type SplitRole } from "../../navigation/splitView.ts";
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { commandError, forgeEnvironmentsAtom, pullRequests } from "../../state/forge.ts";
@@ -106,6 +107,7 @@ async function act(
   navigation: StackNavigationProp<DetailRoutes>,
   entry: EnvironmentPullRequestListEntry,
   action: "request-review" | "ready" | "draft" | "close" | "reopen",
+  splitRole: SplitRole | null = null,
 ) {
   if (pending) return;
   pending = true;
@@ -128,7 +130,12 @@ async function act(
         return mNow(
           msg`Review requests aren't available for this ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })}.`,
         );
-      navigation.push("PullRequest", entryParams(entry));
+      selectSplitDetail<DetailRoutes, "PullRequest">(
+        navigation,
+        splitRole,
+        "PullRequest",
+        entryParams(entry),
+      );
       navigation.push("PullRequestReviewers", entryParams(entry));
       return null;
     }
@@ -162,13 +169,19 @@ export function selectPullRequestRowAction(
   navigation: StackNavigationProp<DetailRoutes>,
   entry: EnvironmentPullRequestListEntry,
   id: string,
+  splitRole: SplitRole | null = null,
 ) {
   switch (id) {
     case "open":
-      navigation.push("PullRequest", entryParams(entry));
+      selectSplitDetail<DetailRoutes, "PullRequest">(
+        navigation,
+        splitRole,
+        "PullRequest",
+        entryParams(entry),
+      );
       return;
     case "request-review":
-      void act(navigation, entry, id);
+      void act(navigation, entry, id, splitRole);
       return;
     case "copy":
       copyText(entry.url);

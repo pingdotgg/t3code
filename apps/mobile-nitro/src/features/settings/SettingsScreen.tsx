@@ -11,6 +11,11 @@ import {
   overflowNavigationTabs,
   type NavigationTab,
 } from "../../navigation/navigationTabs.ts";
+import {
+  type SelectedSplitDetail,
+  useSelectedSplitDetail,
+} from "../../navigation/rootNavigation.ts";
+import { selectSplitDetail, type SplitRole, useSplitRole } from "../../navigation/splitView.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
 import { environmentCatalog } from "../../state/environments.ts";
@@ -36,7 +41,7 @@ interface SettingsListRow {
   /** Greyed out and inert, like apps/mobile's server pages while no environment is connected. */
   readonly disabled?: boolean;
   /** Unset for a page that needs native work the trial does not have yet. */
-  readonly open?: (navigation: Navigation) => void;
+  readonly open?: (navigation: Navigation, role: SplitRole | null) => void;
 }
 
 interface SettingsListSection {
@@ -44,8 +49,84 @@ interface SettingsListSection {
   readonly rows: ReadonlyArray<SettingsListRow>;
 }
 
-const serverPage = (page: SettingsRoutes["ServerSettings"]["page"]) => (navigation: Navigation) =>
-  navigation.push("ServerSettings", { page });
+const openPage =
+  <RouteName extends keyof SettingsRoutes & string>(
+    screen: RouteName,
+    ...params: undefined extends SettingsRoutes[RouteName]
+      ? []
+      : [params: SettingsRoutes[RouteName]]
+  ) =>
+  (navigation: Navigation, role: SplitRole | null) =>
+    selectSplitDetail<SettingsRoutes, RouteName>(
+      navigation,
+      role,
+      ...([screen, ...params] as unknown as undefined extends SettingsRoutes[RouteName]
+        ? [screen: RouteName, params?: SettingsRoutes[RouteName]]
+        : [screen: RouteName, params: SettingsRoutes[RouteName]]),
+    );
+
+const serverPage = (page: SettingsRoutes["ServerSettings"]["page"]) =>
+  openPage("ServerSettings", { page });
+
+function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | null {
+  if (detail === null) return null;
+  switch (detail.name) {
+    case "Environments":
+    case "Environment":
+    case "AddEnvironment":
+      return "environments";
+    case "Notifications":
+      return "notifications";
+    case "General":
+    case "Language":
+      return "general";
+    case "Appearance":
+      return "appearance";
+    case "ThreadRows":
+      return "thread-rows";
+    case "NavigationTabs":
+      return "navigation-tabs";
+    case "Chat":
+      return "chat";
+    case "Keyboard":
+      return "keyboard";
+    case "Voice":
+    case "VoiceModels":
+    case "CloudVoice":
+      return "voice";
+    case "Providers":
+      return "providers";
+    case "ServerSettings":
+      return typeof detail.params.page === "string" ? detail.params.page : null;
+    case "ScheduledTasks":
+    case "ScheduledTask":
+      return "scheduled-tasks";
+    case "Projects":
+    case "Project":
+      return "projects";
+    case "Labs":
+      return "labs";
+    case "About":
+    case "ClientStorage":
+    case "Diagnostics":
+    case "Licenses":
+    case "LicenseDetail":
+    case "Legal":
+      return "about";
+    case "Archive":
+      return "archive";
+    case "OverflowChats":
+      return "overflow-threads";
+    case "OverflowPullRequests":
+      return "overflow-pullRequests";
+    case "OverflowIssues":
+      return "overflow-issues";
+    case "OverflowUsage":
+      return "overflow-usage";
+    default:
+      return null;
+  }
+}
 
 const OVERFLOW_ROUTE: Readonly<
   Record<
@@ -79,7 +160,7 @@ function settingsSections(input: {
               id: `overflow-${tab}`,
               icon: NAVIGATION_TAB_ICONS[tab],
               title: m(NAVIGATION_TAB_SETTINGS_LABELS[tab]),
-              open: (navigation) => navigation.push(OVERFLOW_ROUTE[tab], undefined),
+              open: openPage(OVERFLOW_ROUTE[tab]),
             })),
           },
         ];
@@ -116,7 +197,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`remote`,
             "tailscale",
           ],
-          open: (navigation) => navigation.push("Environments", undefined),
+          open: openPage("Environments"),
         },
         {
           id: "notifications",
@@ -128,7 +209,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`live activity`,
             msg({ context: "settings search keyword" })`agent activity`,
           ],
-          open: (navigation) => navigation.push("Notifications", undefined),
+          open: openPage("Notifications"),
         },
       ],
     },
@@ -148,7 +229,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`use last project`,
             msg({ context: "settings search keyword" })`new threads`,
           ],
-          open: (navigation) => navigation.push("General", undefined),
+          open: openPage("General"),
         },
         {
           id: "appearance",
@@ -168,7 +249,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`terminal size`,
             "material you",
           ],
-          open: (navigation) => navigation.push("Appearance", undefined),
+          open: openPage("Appearance"),
         },
         {
           id: "thread-rows",
@@ -181,7 +262,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`density`,
             msg({ context: "settings search keyword" })`spacer`,
           ],
-          open: (navigation) => navigation.push("ThreadRows", undefined),
+          open: openPage("ThreadRows"),
         },
         {
           id: "navigation-tabs",
@@ -194,7 +275,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`hide tab`,
             msg({ context: "settings search keyword" })`issues tab`,
           ],
-          open: (navigation) => navigation.push("NavigationTabs", undefined),
+          open: openPage("NavigationTabs"),
         },
         {
           id: "chat",
@@ -206,7 +287,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`steer`,
             msg({ context: "settings search keyword" })`while the agent is running`,
           ],
-          open: (navigation) => navigation.push("Chat", undefined),
+          open: openPage("Chat"),
         },
         {
           id: "keyboard",
@@ -218,7 +299,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`new line`,
             msg({ context: "settings search keyword" })`hardware keyboard`,
           ],
-          open: (navigation) => navigation.push("Keyboard", undefined),
+          open: openPage("Keyboard"),
         },
         {
           id: "voice",
@@ -231,7 +312,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`transcription model`,
             msg({ context: "settings search keyword" })`on-device`,
           ],
-          open: (navigation) => navigation.push("Voice", undefined),
+          open: openPage("Voice"),
         },
       ],
     },
@@ -252,7 +333,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`sign in`,
             msg({ context: "settings search keyword" })`auth`,
           ],
-          open: (navigation) => navigation.push("Providers", undefined),
+          open: openPage("Providers"),
         },
         {
           id: "threads",
@@ -280,7 +361,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`recurring`,
             msg({ context: "settings search keyword" })`webhook`,
           ],
-          open: (navigation) => navigation.push("ScheduledTasks", undefined),
+          open: openPage("ScheduledTasks"),
         },
       ],
     },
@@ -299,7 +380,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`pin`,
             msg({ context: "settings search keyword" })`archive`,
           ],
-          open: (navigation) => navigation.push("Projects", undefined),
+          open: openPage("Projects"),
         },
         {
           id: "source-control",
@@ -357,7 +438,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`fast worktree checkout`,
             msg({ context: "settings search keyword" })`agent feedback`,
           ],
-          open: (navigation) => navigation.push("Labs", undefined),
+          open: openPage("Labs"),
         },
         {
           id: "about",
@@ -375,7 +456,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`terms`,
             msg({ context: "settings search keyword" })`open source licenses`,
           ],
-          open: (navigation) => navigation.push("About", undefined),
+          open: openPage("About"),
         },
         {
           id: "archive",
@@ -386,7 +467,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`restore`,
             msg({ context: "settings search keyword" })`unarchive`,
           ],
-          open: (navigation) => navigation.push("Archive", undefined),
+          open: openPage("Archive"),
         },
       ],
     },
@@ -396,6 +477,9 @@ function settingsSections(input: {
 export function SettingsScreen() {
   const theme = useTheme();
   const navigation = useNavigation<Navigation>();
+  const splitRole = useSplitRole();
+  const selectedSplitDetail = useSelectedSplitDetail("SettingsTab");
+  const selectedRowId = splitRole === "sidebar" ? selectedSettingsRowId(selectedSplitDetail) : null;
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const account = useAtomValue(cloudAccountAtom);
   const accountLoaded = useAtomValue(cloudAccountLoadedAtom);
@@ -470,10 +554,11 @@ export function SettingsScreen() {
                       key={row.id}
                       icon={row.icon}
                       title={row.title}
+                      selected={selectedRowId === row.id}
                       {...(disabled ? { tint: theme.tertiary, iconColor: theme.tertiary } : {})}
                       {...(row.detail === undefined ? {} : { detail: row.detail })}
                       chevron
-                      {...(disabled ? {} : { onPress: () => open(navigation) })}
+                      {...(disabled ? {} : { onPress: () => open(navigation, splitRole) })}
                     />
                   );
                 })}

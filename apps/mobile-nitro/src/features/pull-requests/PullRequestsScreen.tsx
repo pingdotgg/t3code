@@ -34,6 +34,8 @@ import {
 } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
+import { useSelectedSplitDetail } from "../../navigation/rootNavigation.ts";
+import { useSplitRole } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { forgeEnvironmentsAtom } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -69,7 +71,11 @@ import { usePullRequestListControls } from "./usePullRequestListControls.ts";
 
 type Rows = {
   filters: Record<string, never>;
-  pullRequest: { readonly entry: EnvironmentPullRequestListEntry; readonly nowMs: number };
+  pullRequest: {
+    readonly entry: EnvironmentPullRequestListEntry;
+    readonly nowMs: number;
+    readonly selected: boolean;
+  };
   notice: { readonly message: string };
   message: { readonly icon: string; readonly title: string; readonly detail: string };
   skeleton: { readonly index: number };
@@ -84,6 +90,7 @@ function FiltersRow() {
 
 const PullRequestRow = memo(function PullRequestRow(props: Rows["pullRequest"]) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const splitRole = useSplitRole();
   const { entry } = props;
   const m = useMessages();
   const menuItems = () =>
@@ -95,12 +102,13 @@ const PullRequestRow = memo(function PullRequestRow(props: Rows["pullRequest"]) 
   return (
     <ContextMenu
       items={menuItems}
-      onSelect={(id) => selectPullRequestRowAction(navigation, entry, id)}
+      onSelect={(id) => selectPullRequestRowAction(navigation, entry, id, splitRole)}
     >
       <PullRequestListRow
         entry={entry}
         nowMs={props.nowMs}
-        onPress={() => selectPullRequestRowAction(navigation, entry, "open")}
+        selected={props.selected}
+        onPress={() => selectPullRequestRowAction(navigation, entry, "open", splitRole)}
       />
     </ContextMenu>
   );
@@ -109,6 +117,7 @@ const PullRequestRow = memo(function PullRequestRow(props: Rows["pullRequest"]) 
 const rowContent: NonNullable<ListDataSourceConfig<Rows>["isContentEqualByType"]> = {
   filters: () => true,
   pullRequest: (left, right) =>
+    left.data.selected === right.data.selected &&
     pullRequestListRowsAreEqual(left.data.entry, right.data.entry) &&
     Math.floor(left.data.nowMs / 60_000) === Math.floor(right.data.nowMs / 60_000),
   notice: (left, right) => left.data.message === right.data.message,
@@ -153,7 +162,9 @@ function MoreRow(props: Rows["more"]) {
 
 const renderers: ListRenderers<Rows> = {
   filters: () => <FiltersRow />,
-  pullRequest: ({ item }) => <PullRequestRow entry={item.data.entry} nowMs={item.data.nowMs} />,
+  pullRequest: ({ item }) => (
+    <PullRequestRow entry={item.data.entry} nowMs={item.data.nowMs} selected={item.data.selected} />
+  ),
   notice: ({ item }) => <ForgeListNotice message={item.data.message} />,
   message: ({ item }) => (
     <ListMessage icon={item.data.icon} title={item.data.title} detail={item.data.detail} />
@@ -167,6 +178,16 @@ export function PullRequestsScreen() {
   const m = useMessages();
   const insets = useSafeArea("left", "right");
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const splitRole = useSplitRole();
+  const selectedSplitDetail = useSelectedSplitDetail("PullRequests");
+  const selectedPrKey =
+    splitRole === "sidebar" &&
+    selectedSplitDetail?.name === "PullRequest" &&
+    typeof selectedSplitDetail.params.environmentId === "string" &&
+    typeof selectedSplitDetail.params.repository === "string" &&
+    typeof selectedSplitDetail.params.number === "number"
+      ? `${selectedSplitDetail.params.environmentId}:${selectedSplitDetail.params.repository}:${selectedSplitDetail.params.number}`
+      : null;
   const environments = useAtomValue(forgeEnvironmentsAtom);
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
   const listControls = usePullRequestListControls();
@@ -360,7 +381,12 @@ export function PullRequestsScreen() {
         : entries.map((entry) => ({
             type: "pullRequest" as const,
             key: `${entry.environmentId}:${pullRequestListKey(entry)}`,
-            data: { entry, nowMs: nowMinuteMs },
+            data: {
+              entry,
+              nowMs: nowMinuteMs,
+              selected:
+                selectedPrKey === `${entry.environmentId}:${entry.repository}:${entry.number}`,
+            },
           }))),
       ...((list.hasMore || list.loadMoreError !== null) && entries.length > 0
         ? [
@@ -387,7 +413,16 @@ export function PullRequestsScreen() {
       };
     }
     rows.replaceData(next);
-  }, [emptyMessage, entries, list.hasMore, list.loadMoreError, list.loadingMore, notices, rows]);
+  }, [
+    emptyMessage,
+    entries,
+    list.hasMore,
+    list.loadMoreError,
+    list.loadingMore,
+    notices,
+    rows,
+    selectedPrKey,
+  ]);
 
   const { loadMore, onRefresh, refreshing } = list;
   const loadMoreContext = useMemo(

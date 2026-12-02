@@ -25,21 +25,24 @@ const CATALOGS: Readonly<Record<string, () => Promise<{ readonly default: unknow
   sv: () => import("../../../mobile/src/i18n/translations/sv.json", { with: { type: "json" } }),
 };
 
-let gtInitialized = false;
+let gtInitPromise: Promise<void> | undefined;
 
-// Defer GT setup until first translation lookup or locale change so Hermes has installed the
-// Intl.Locale / Intl.PluralRules polyfills before initializeGT() canonicalizes locales.
-function ensureGTInitialized(): void {
-  if (gtInitialized) return;
-  gtInitialized = true;
-  void initializeGT({
+// Defer GT setup until Intl.Locale / Intl.PluralRules polyfills are installed before
+// initializeGT() canonicalizes locales.
+export function ensureGTInitialized(): Promise<void> {
+  if (gtInitPromise !== undefined) return gtInitPromise;
+  gtInitPromise = initializeGT({
     defaultLocale: DEFAULT_LOCALE,
     locales: [...SUPPORTED_LOCALES],
     loadTranslations: async (locale) => {
       const load = CATALOGS[locale];
       return load ? (await load()).default : {};
     },
+  }).catch((error) => {
+    gtInitPromise = undefined;
+    throw error;
   });
+  return gtInitPromise;
 }
 
 const listeners = new Set<() => void>();
@@ -53,14 +56,14 @@ function makeResolver(locale: string): MessageResolver {
   if (locale === DEFAULT_LOCALE) {
     return ((message, values) => {
       if (message == null || typeof message === "string") return message;
-      ensureGTInitialized();
+      void ensureGTInitialized();
       return gtM(message, values);
     }) as MessageResolver;
   }
   const plainCache = new Map<string, string>();
   return ((message, values) => {
     if (message == null) return message;
-    ensureGTInitialized();
+    void ensureGTInitialized();
     if (typeof message === "string") {
       const cached = plainCache.get(message);
       if (cached !== undefined) return cached;
@@ -117,7 +120,7 @@ export async function applyLanguage(
     DEFAULT_LOCALE,
   );
   const generation = ++requestedGeneration;
-  ensureGTInitialized();
+  await ensureGTInitialized();
   await setLocale(selection.catalogLocale);
   // A later call may have asked for another language while this catalog loaded.
   if (generation !== requestedGeneration) return;

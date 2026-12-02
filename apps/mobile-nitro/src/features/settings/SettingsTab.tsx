@@ -2,9 +2,10 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { msg } from "gt-i18n";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { createSheetStackNavigator } from "../../navigation/createSheetStackNavigator.tsx";
+import { createSheetSplitNavigator } from "../../navigation/createSheetSplitNavigator.tsx";
 import { detailScreens } from "../../navigation/detailScreens.tsx";
 import { routePresentation } from "../../navigation/routePresentations.ts";
+import { SplitEmptyDetail } from "../../navigation/SplitEmptyDetail.tsx";
 import type { DetailRoutes, SettingsRoutes, UsageRoutes } from "../../routes.ts";
 import { HomeScreen } from "../home/HomeScreen.tsx";
 import { IssuesScreen } from "../issues/IssuesScreen.tsx";
@@ -39,14 +40,19 @@ import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControl
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
 import { CloudVoiceScreen, VoiceModelsScreen, VoiceScreen } from "./VoiceScreens.tsx";
 
-const SettingsStack = createSheetStackNavigator<
+const SettingsStack = createSheetSplitNavigator<
   SettingsRoutes & DetailRoutes & Pick<UsageRoutes, "UsageAccount">
 >();
 
 export function SettingsTab() {
   const m = useMessages();
   return (
-    <SettingsStack.Navigator initialRouteName="Settings" screenOptions={routePresentation}>
+    <SettingsStack.Navigator
+      tabName="SettingsTab"
+      initialRouteName="Settings"
+      screenOptions={routePresentation}
+      placeholder={<SplitEmptyDetail kind="settings" />}
+    >
       <SettingsStack.Screen
         name="Settings"
         component={SettingsScreen}
@@ -55,6 +61,7 @@ export function SettingsTab() {
       <SettingsStack.Screen
         name="Environments"
         component={EnvironmentsScreen}
+        getId={() => "Environments"}
         options={{ title: m(msg("Environments")) }}
       />
       <SettingsStack.Screen
@@ -65,16 +72,19 @@ export function SettingsTab() {
       <SettingsStack.Screen
         name="AddEnvironment"
         component={AddEnvironmentScreen}
+        getId={() => "AddEnvironment"}
         options={{ title: m(msg("Add Environment")) }}
       />
       <SettingsStack.Screen
         name="Notifications"
         component={NotificationsScreen}
+        getId={() => "Notifications"}
         options={{ title: m(msg("Notifications")) }}
       />
       <SettingsStack.Screen
         name="General"
         component={GeneralScreen}
+        getId={() => "General"}
         options={{ title: m(msg("General")) }}
       />
       <SettingsStack.Screen
@@ -85,31 +95,37 @@ export function SettingsTab() {
       <SettingsStack.Screen
         name="Appearance"
         component={AppearanceScreen}
+        getId={() => "Appearance"}
         options={{ title: m(msg("Appearance")) }}
       />
       <SettingsStack.Screen
         name="ThreadRows"
         component={ThreadRowsScreen}
+        getId={() => "ThreadRows"}
         options={{ title: m(msg("Thread rows")) }}
       />
       <SettingsStack.Screen
         name="NavigationTabs"
         component={NavigationTabsScreen}
+        getId={() => "NavigationTabs"}
         options={{ title: m(msg("Navigation tabs")) }}
       />
       <SettingsStack.Screen
         name="Chat"
         component={ChatScreen}
+        getId={() => "Chat"}
         options={{ title: m(msg("Chat")) }}
       />
       <SettingsStack.Screen
         name="Keyboard"
         component={KeyboardScreen}
+        getId={() => "Keyboard"}
         options={{ title: m(msg("Keyboard")) }}
       />
       <SettingsStack.Screen
         name="Voice"
         component={VoiceScreen}
+        getId={() => "Voice"}
         options={{ title: m(msg("Voice")) }}
       />
       <SettingsStack.Screen
@@ -125,11 +141,13 @@ export function SettingsTab() {
       <SettingsStack.Screen
         name="Providers"
         component={ProvidersScreen}
+        getId={() => "Providers"}
         options={{ title: m(msg("Providers")) }}
       />
       <SettingsStack.Screen
         name="ServerSettings"
         component={ServerSettingsScreen}
+        getId={({ params }) => params.page}
         options={({ route }) => ({ title: m(SERVER_SETTINGS_TITLES[route.params.page]) })}
       />
       <SettingsStack.Screen
@@ -149,6 +167,7 @@ export function SettingsTab() {
       <SettingsStack.Screen
         name="ScheduledTasks"
         component={ScheduledTasksScreen}
+        getId={() => "ScheduledTasks"}
         options={{ title: m(msg("Scheduled tasks")) }}
       />
       <SettingsStack.Screen
@@ -172,6 +191,7 @@ export function SettingsTab() {
       <SettingsStack.Screen
         name="Projects"
         component={ProjectsScreen}
+        getId={() => "Projects"}
         options={{ title: m(msg("Projects")) }}
       />
       <SettingsStack.Screen
@@ -182,6 +202,7 @@ export function SettingsTab() {
       <SettingsStack.Screen
         name="About"
         component={AboutScreen}
+        getId={() => "About"}
         options={{ title: m(msg("About")) }}
       />
       <SettingsStack.Screen
@@ -217,31 +238,37 @@ export function SettingsTab() {
       <SettingsStack.Screen
         name="Labs"
         component={LabsScreen}
+        getId={() => "Labs"}
         options={{ title: m(msg("Labs")) }}
       />
       <SettingsStack.Screen
         name="Archive"
         component={ArchiveScreen}
+        getId={() => "Archive"}
         options={{ title: m(msg("Archived threads")) }}
       />
       <SettingsStack.Screen
         name="OverflowChats"
         component={HomeScreen}
+        getId={() => "OverflowChats"}
         options={{ title: m(msg({ context: "navigation tab, list of chat threads" })`Chats`) }}
       />
       <SettingsStack.Screen
         name="OverflowPullRequests"
         component={PullRequestsScreen}
+        getId={() => "OverflowPullRequests"}
         options={{ title: m(msg("Pull requests")) }}
       />
       <SettingsStack.Screen
         name="OverflowIssues"
         component={IssuesScreen}
+        getId={() => "OverflowIssues"}
         options={{ title: m(msg({ context: "screen title, list of issues" })`Issues`) }}
       />
       <SettingsStack.Screen
         name="OverflowUsage"
         component={UsageScreen}
+        getId={() => "OverflowUsage"}
         options={{ title: m(msg({ context: "navigation tab, provider usage limits" })`Usage`) }}
       />
       <SettingsStack.Screen

@@ -133,6 +133,10 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
     glassSurface: v["--color-glass-surface"],
     cardAlt: v["--color-card-alt"],
     subtleStrong: v["--color-subtle-strong"],
+    splitSelection: themeColorWithAlpha(
+      v["--color-foreground"],
+      appearance === "dark" ? 0.14 : 0.08,
+    ),
     iconSubtle: v["--color-icon-subtle"],
     inputBackground: v["--color-input"],
     primaryText: v["--color-primary-text"],

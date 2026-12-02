@@ -69,6 +69,7 @@ export function detailScreens(m: MessageResolver) {
       <DetailStack.Screen
         name="NewChat"
         component={NewChatScreen}
+        getId={() => "new-chat"}
         options={{ title: m(msg("New thread")) }}
       />
       <DetailStack.Screen
@@ -85,11 +86,15 @@ export function detailScreens(m: MessageResolver) {
       <DetailStack.Screen
         name="Thread"
         component={ThreadScreen}
+        getId={({ params }) => `${params.environmentId}:${params.threadId}`}
         options={({ route }) => ({ title: route.params.title })}
       />
       <DetailStack.Screen
         name="PullRequest"
         component={PullRequestScreen}
+        getId={({ params }) =>
+          `${params.environmentId}:${params.projectId}:${params.host ?? ""}:${params.repository}:${params.number}`
+        }
         options={({ route }) => ({ title: route.params.title })}
       />
       <DetailStack.Screen
@@ -259,6 +264,7 @@ export function detailScreens(m: MessageResolver) {
       <DetailStack.Screen
         name="WorkflowRun"
         component={WorkflowRunScreen}
+        getId={({ params }) => `${params.environmentId}:${params.runId}`}
         options={({ route }) => ({ title: route.params.title })}
       />
       <DetailStack.Screen
@@ -321,6 +327,9 @@ export function detailScreens(m: MessageResolver) {
       <DetailStack.Screen
         name="Issue"
         component={IssueScreen}
+        getId={({ params }) =>
+          `${params.environmentId}:${params.projectId}:${params.tracker}:${params.host ?? ""}:${params.scope}:${params.issueKey}`
+        }
         options={({ route }) => ({ title: route.params.title })}
       />
       <DetailStack.Screen

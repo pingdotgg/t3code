@@ -7,8 +7,6 @@ import {
   createBottomTabNavigator,
   createStackNavigator,
   NavigationContainer,
-  type StackNavigationProp,
-  useNavigation,
 } from "nitro-ui-navigation";
 
 import pullRequestIcon from "./assets/pull-request.png";
@@ -25,34 +23,38 @@ import { UsageAccountScreen } from "./features/usage/UsageAccountScreen.tsx";
 import { UsageScreen } from "./features/usage/UsageScreen.tsx";
 import { WidgetSyncCoordinator } from "./widgets/WidgetSyncCoordinator.tsx";
 import { useMessages } from "./i18n/messages.ts";
-import { createSheetStackNavigator } from "./navigation/createSheetStackNavigator.tsx";
+import { createSheetSplitNavigator } from "./navigation/createSheetSplitNavigator.tsx";
 import { detailScreens } from "./navigation/detailScreens.tsx";
 import {
   NAVIGATION_TAB_LABELS,
   type NavigationTab,
   visibleNavigationTabs,
 } from "./navigation/navigationTabs.ts";
-import { isPresentedRoute, routePresentation } from "./navigation/routePresentations.ts";
+import { routePresentation } from "./navigation/routePresentations.ts";
 import {
   attachRootNavigation,
   flushRootNavigation,
   installAppLinks,
+  openNewChatWithDraft,
   recordRootNavigationState,
+  syncComposeTabVisibility,
 } from "./navigation/rootNavigation.ts";
+import { SplitEmptyDetail } from "./navigation/SplitEmptyDetail.tsx";
+import { subscribeTabSplitLayout } from "./navigation/splitView.ts";
 import type { RootRoutes, TabRoutes, TabStackRoutes, UsageRoutes } from "./routes.ts";
 import { beginNewChat } from "./state/newChat.ts";
 import { loadPreferences, preferencesAtom } from "./state/preferences.ts";
 import { appAtomRegistry } from "./state/registry.ts";
 import { startThreadOutbox } from "./state/threadOutbox.ts";
 import { androidSymbolIcons } from "./ui/icons/androidSymbols.ts";
-import { installComposeTab, setAlertButtonTitles, setComposeTabHidden } from "./ui/uikit.ts";
+import { installComposeTab, setAlertButtonTitles } from "./ui/uikit.ts";
 
 const Tabs = createBottomTabNavigator<TabRoutes>();
 const RootStack = createStackNavigator<RootRoutes>();
 const UsageStack = createStackNavigator<UsageRoutes>();
-// Tab roots sit in stacks so they get a native navigation bar (inline title, search, filters), and
-// push their details there so the tab bar stays, as in the iPhone Duo's rail.
-const TabStack = createSheetStackNavigator<TabStackRoutes>();
+// Tab roots sit in native split navigators (collapsing to a single stack on phones and expanding
+// to sidebar + detail columns on iPad, iPhone Duo, foldables, and tablets).
+const TabStack = createSheetSplitNavigator<TabStackRoutes>();
 
 /** Selector-scoped visible tab list so unrelated preference changes never re-render TabsScreen. */
 const visibleTabsKeyAtom = Atom.map(preferencesAtom, (prefs) =>
@@ -62,7 +64,12 @@ const visibleTabsKeyAtom = Atom.map(preferencesAtom, (prefs) =>
 function ChatsTab() {
   const m = useMessages();
   return (
-    <TabStack.Navigator initialRouteName="Chats" screenOptions={routePresentation}>
+    <TabStack.Navigator
+      tabName="Chats"
+      initialRouteName="Chats"
+      screenOptions={routePresentation}
+      placeholder={<SplitEmptyDetail kind="chats" />}
+    >
       <TabStack.Screen
         name="Chats"
         component={HomeScreen}
@@ -76,7 +83,12 @@ function ChatsTab() {
 function PullRequestsTab() {
   const m = useMessages();
   return (
-    <TabStack.Navigator initialRouteName="PullRequestList" screenOptions={routePresentation}>
+    <TabStack.Navigator
+      tabName="PullRequests"
+      initialRouteName="PullRequestList"
+      screenOptions={routePresentation}
+      placeholder={<SplitEmptyDetail kind="forge" />}
+    >
       <TabStack.Screen
         name="PullRequestList"
         component={ForgeListScreen}
@@ -90,7 +102,12 @@ function PullRequestsTab() {
 function IssuesTab() {
   const m = useMessages();
   return (
-    <TabStack.Navigator initialRouteName="IssueList" screenOptions={routePresentation}>
+    <TabStack.Navigator
+      tabName="IssuesTab"
+      initialRouteName="IssueList"
+      screenOptions={routePresentation}
+      placeholder={<SplitEmptyDetail kind="issues" />}
+    >
       <TabStack.Screen
         name="IssueList"
         component={IssuesScreen}
@@ -134,9 +151,11 @@ export function App() {
     void startThreadOutbox();
     const stopShortcuts = installAppShortcuts();
     const stopShares = installIncomingShareRuntime();
+    const stopSplitSync = subscribeTabSplitLayout(syncComposeTabVisibility);
     return () => {
       stopShortcuts();
       stopShares();
+      stopSplitSync();
     };
   }, []);
 
@@ -147,15 +166,10 @@ export function App() {
       <NavigationContainer
         ref={attachRootNavigation}
         onReady={flushRootNavigation}
-        // Like apps/mobile on a phone, a screen pushed in the selected tab covers the floating
-        // tab bar; a sheet leaves it under the sheet. Screens nested this deep don't re-render
-        // the tab root, so read the whole state.
-        onStateChange={(state) => {
-          const tabs = state?.routes[0]?.state;
-          const selected = tabs?.routes[tabs.index ?? 0];
-          const routes = selected?.state?.routes ?? [];
-          const presented = routes.findIndex((route) => isPresentedRoute(route.name));
-          setComposeTabHidden((presented < 0 ? routes.length : presented) > 1);
+        // Compact stacks hide the tab bar over pushed screens; expanded split views keep it beside
+        // the sidebar (hiding on iOS only when the user collapses the sidebar into detail-only).
+        onStateChange={() => {
+          syncComposeTabVisibility();
           recordRootNavigationState();
         }}
       >
@@ -170,7 +184,6 @@ export function App() {
 }
 
 function TabsScreen() {
-  const navigation = useNavigation<StackNavigationProp<RootRoutes>>();
   const m = useMessages();
   const visibleTabsKey = useAtomValue(visibleTabsKeyAtom);
   const visibleTabs = (
@@ -186,7 +199,6 @@ function TabsScreen() {
   const composeTitle = m(msg("New chat"));
   const cancelTitle = m(msg("Cancel"));
   const okTitle = m(msg("OK"));
-  const hasChatsTab = visibleTabs.includes("threads");
 
   // The compose button floats beside the native tab bar (T3UIKit), like apps/mobile's.
   useEffect(() => {
@@ -197,12 +209,9 @@ function TabsScreen() {
     const selectedSymbols = activeTabs.map((tab) => (tab === "threads" ? "text.bubble.fill" : ""));
     installComposeTab(composeTitle, "square.and.pencil", selectedSymbols, () => {
       beginNewChat();
-      navigation.navigate("Tabs", {
-        screen: hasChatsTab ? "Chats" : "SettingsTab",
-        params: { screen: "NewChat" },
-      });
+      openNewChatWithDraft();
     });
-  }, [composeTitle, hasChatsTab, navigation, visibleTabsKey]);
+  }, [composeTitle, visibleTabsKey]);
 
   useEffect(() => setAlertButtonTitles(cancelTitle, okTitle), [cancelTitle, okTitle]);
 

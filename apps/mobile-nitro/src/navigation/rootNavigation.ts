@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   EnvironmentId,
   ProjectId,
@@ -8,6 +9,7 @@ import {
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import type { ComponentRef } from "react";
+import { Platform } from "nitro-ui-core";
 import type { NavigationContainer } from "nitro-ui-navigation";
 
 import { m } from "../i18n/messages.ts";
@@ -27,8 +29,11 @@ import { environmentPresentations } from "../state/environments.ts";
 import { beginNewChat } from "../state/newChat.ts";
 import { appAtomRegistry } from "../state/registry.ts";
 import { environmentProjects, environmentThreadShells } from "../state/threads.ts";
+import { setComposeTabHidden } from "../ui/uikit.ts";
 import { type AppLink, parseAppLink } from "./appLinks.ts";
 import { notificationLinkFromBody } from "./notificationLinks.ts";
+import { isPresentedRoute } from "./routePresentations.ts";
+import { getTabSplitLayout, shouldHideComposeTabBar, useIsSplitExpanded } from "./splitView.ts";
 
 type Container = ComponentRef<typeof NavigationContainer>;
 type NavState = NonNullable<ReturnType<Container["getRootState"]>>;
@@ -39,10 +44,57 @@ export interface ActiveNavigationRoute {
   readonly threadRef: ScopedThreadRef | null;
 }
 
+export interface SelectedSplitDetail {
+  readonly name: string;
+  readonly params: Readonly<Record<string, unknown>>;
+}
+
 export const activeNavigationRouteAtom = Atom.make<ActiveNavigationRoute>({
   name: null,
   threadRef: null,
 }).pipe(Atom.keepAlive, Atom.withLabel("nitro:active-navigation-route"));
+
+const selectedSplitDetailsAtom = Atom.make<
+  Readonly<Partial<Record<keyof TabRoutes, SelectedSplitDetail>>>
+>({}).pipe(Atom.keepAlive, Atom.withLabel("nitro:selected-split-details"));
+
+const NULL_DETAIL_ATOM = Atom.make<SelectedSplitDetail | null>(null).pipe(Atom.keepAlive);
+
+function sameSelectedDetail(
+  left: SelectedSplitDetail | null,
+  right: SelectedSplitDetail | null,
+): boolean {
+  if (left === right) return true;
+  if (left === null || right === null) return false;
+  if (left.name !== right.name) return false;
+  const leftKeys = Object.keys(left.params);
+  const rightKeys = Object.keys(right.params);
+  if (leftKeys.length !== rightKeys.length) return false;
+  return leftKeys.every((key) => left.params[key] === right.params[key]);
+}
+
+const tabSelectedDetailAtoms = new Map<keyof TabRoutes, Atom.Atom<SelectedSplitDetail | null>>();
+
+function selectedDetailAtomForTab(tab: keyof TabRoutes): Atom.Atom<SelectedSplitDetail | null> {
+  let atom = tabSelectedDetailAtoms.get(tab);
+  if (atom === undefined) {
+    atom = Atom.map(selectedSplitDetailsAtom, (map) => map[tab] ?? null).pipe(
+      Atom.withEquality(sameSelectedDetail),
+      Atom.keepAlive,
+    );
+    tabSelectedDetailAtoms.set(tab, atom);
+  }
+  return atom;
+}
+
+/**
+ * Reads the root detail route currently shown beside `tab`'s sidebar.
+ * Returns `null` without subscribing to navigation changes when collapsed (zero phone overhead).
+ */
+export function useSelectedSplitDetail(tab: keyof TabRoutes): SelectedSplitDetail | null {
+  const expanded = useIsSplitExpanded();
+  return useAtomValue(expanded ? selectedDetailAtomForTab(tab) : NULL_DETAIL_ATOM);
+}
 
 let container: Container | null = null;
 let queued: AppLink | null = null;
@@ -57,48 +109,81 @@ export function flushRootNavigation(): void {
   const link = queued;
   queued = null;
   if (link !== null) openAppLink(link);
+  syncComposeTabVisibility();
   recordRootNavigationState();
 }
 
-function stackOf(tab: keyof TabRoutes): NavState | undefined {
+function tabsState(): NavState | undefined {
   const tabs = container?.getRootState()?.routes[0]?.state;
-  const stack = tabs?.routes.find((route) => route.name === tab)?.state;
+  return tabs === undefined ? undefined : (tabs as NavState);
+}
+
+function hasTab(tab: keyof TabRoutes): boolean {
+  return tabsState()?.routes.some((route) => route.name === tab) === true;
+}
+
+function stackOf(tab: keyof TabRoutes): NavState | undefined {
+  const stack = tabsState()?.routes.find((route) => route.name === tab)?.state;
   // A partial state (no key) belongs to a tab that has not mounted yet.
   return typeof stack?.key === "string" ? (stack as NavState) : undefined;
 }
 
-function activeTabStack(): NavState | undefined {
-  const tabs = container?.getRootState()?.routes[0]?.state;
+function activeTabEntry():
+  | { readonly name: keyof TabRoutes; readonly stack: NavState }
+  | undefined {
+  const tabs = tabsState();
   const selected = tabs?.routes[tabs.index ?? 0];
-  const stack = selected?.state;
-  return typeof stack?.key === "string" ? (stack as NavState) : undefined;
+  if (selected === undefined) return undefined;
+  const stack = selected.state;
+  if (typeof stack?.key !== "string") return undefined;
+  return { name: selected.name as keyof TabRoutes, stack: stack as NavState };
 }
 
 function topOf(stack: NavState): NavRoute | undefined {
   return stack.routes[stack.index] ?? stack.routes.at(-1);
 }
 
-/** Whether the active tab stack has a pushed screen to pop. */
-export function canGoBackInActiveStack(): boolean {
-  const stack = activeTabStack();
-  return stack !== undefined && stack.routes.length > 1;
+/** Synchronizes the native floating/bottom tab bar visibility with stack depth & split layout. */
+export function syncComposeTabVisibility(): void {
+  const tabs = tabsState();
+  const selected = tabs?.routes[tabs.index ?? 0];
+  const routes = selected?.state?.routes ?? [];
+  const presented = routes.findIndex((route) => isPresentedRoute(route.name));
+  const visibleBaseRouteCount = presented < 0 ? routes.length : presented;
+  const splitLayout =
+    selected === undefined ? null : getTabSplitLayout(selected.name as keyof TabRoutes);
+  const platform = Platform.OS === "android" ? "android" : "ios";
+  setComposeTabHidden(shouldHideComposeTabBar({ platform, splitLayout, visibleBaseRouteCount }));
 }
 
-/** Pops the active tab stack when a screen is pushed. */
+/** Whether the active tab stack has a poppable screen (respecting expanded split root depth). */
+export function canGoBackInActiveStack(): boolean {
+  const active = activeTabEntry();
+  if (active === undefined) return false;
+  const layout = getTabSplitLayout(active.name);
+  const top = topOf(active.stack);
+  if (top !== undefined && isPresentedRoute(top.name)) return active.stack.routes.length > 1;
+  const minDepth = layout !== null && !layout.isCollapsed ? 2 : 1;
+  return active.stack.routes.length > minDepth;
+}
+
+/** Pops the active tab stack when a poppable screen is open. */
 export function goBackInActiveStack(): void {
   if (container === null || !container.isReady()) return;
-  const stack = activeTabStack();
-  if (stack === undefined || stack.routes.length <= 1) return;
-  container.dispatch({ type: "POP", payload: { count: 1 }, target: stack.key });
+  if (!canGoBackInActiveStack()) return;
+  const active = activeTabEntry();
+  if (active === undefined) return;
+  container.dispatch({ type: "POP", payload: { count: 1 }, target: active.stack.key });
 }
 
-/** Navigates to the Chats tab's NewChat screen using the already-prepared `newChatDraftAtom`. */
+/** Navigates to NewChat using the already-prepared `newChatDraftAtom`. */
 export function openNewChatWithDraft(): void {
   if (container === null || !container.isReady()) return;
-  container.navigate("Tabs", { screen: "Chats", params: { screen: "NewChat" } });
+  const targetTab: keyof TabRoutes = hasTab("Chats") ? "Chats" : "SettingsTab";
+  showDetailInTab(targetTab, { name: "NewChat" }, [], (route) => route.name === "NewChat");
 }
 
-/** Pushes a detail screen onto `tab`'s stack (used by Command Palette and global shortcuts). */
+/** Pushes a drill-in detail screen onto `tab`'s stack (used by Command Palette and global shortcuts). */
 export function openTabDetail(tab: keyof TabRoutes, name: string, params?: object): void {
   if (container === null || !container.isReady()) return;
   pushInTab(tab, [{ name, ...(params === undefined ? {} : { params }) }], (route) => {
@@ -108,8 +193,44 @@ export function openTabDetail(tab: keyof TabRoutes, name: string, params?: objec
 }
 
 /**
- * Pushes `screen` onto `tab`'s stack and selects the tab. A plain navigate would reuse a
- * different thread already on top, and thread screens keep the thread they mounted with.
+ * Selects `primary` in `tab`'s split detail column (closing prior details cleanly, or reusing an
+ * open route with the same `getId`), then pushes any `followUps` on top of it.
+ */
+function showDetailInTab(
+  tab: keyof TabRoutes,
+  primary: { readonly name: string; readonly params?: object },
+  followUps: ReadonlyArray<{ readonly name: string; readonly params?: object }>,
+  isOpen: (route: NavRoute) => boolean,
+): void {
+  if (container === null) return;
+  const stack = stackOf(tab);
+  if (stack === undefined) {
+    const last = followUps.at(-1) ?? primary;
+    container.navigate("Tabs", {
+      screen: tab,
+      params: { screen: last.name, params: last.params, initial: false },
+    });
+    return;
+  }
+  container.navigate("Tabs", { screen: tab });
+  const top = topOf(stack);
+  if (top !== undefined && isOpen(top)) return;
+  container.dispatch({
+    type: "SHOW_DETAIL",
+    payload: primary.params === undefined ? { name: primary.name } : primary,
+    target: stack.key,
+  });
+  for (const screen of followUps) {
+    container.dispatch({
+      type: "PUSH",
+      payload: { name: screen.name, params: screen.params },
+      target: stack.key,
+    });
+  }
+}
+
+/**
+ * Pushes `screens` onto `tab`'s stack and selects the tab (for drilling in above the current page).
  */
 function pushInTab(
   tab: keyof TabRoutes,
@@ -154,7 +275,8 @@ function threadParams(environmentId: string, threadId: string) {
   return { ...ref, title: shell?.title ?? "", subtitle: project?.title ?? "" };
 }
 
-const routeParams = (route: NavRoute) => (route.params ?? {}) as Readonly<Record<string, unknown>>;
+const routeParams = (route: { readonly params?: object }) =>
+  (route.params ?? {}) as Readonly<Record<string, unknown>>;
 
 function isThreadOnActiveStack(ref: ScopedThreadRef): boolean {
   const chats = stackOf("Chats");
@@ -208,14 +330,16 @@ export function openAppLink(link: AppLink): void {
   }
   switch (link.kind) {
     case "chats":
-      container.navigate("Tabs", { screen: "Chats" });
+      container.navigate("Tabs", { screen: hasTab("Chats") ? "Chats" : "SettingsTab" });
       return;
     case "usage":
-      container.navigate("Tabs", { screen: "UsageTab" });
+      container.navigate("Tabs", { screen: hasTab("UsageTab") ? "UsageTab" : "SettingsTab" });
       return;
     case "workflows":
       selectForgeList("workflows");
-      container.navigate("Tabs", { screen: "PullRequests" });
+      container.navigate("Tabs", {
+        screen: hasTab("PullRequests") ? "PullRequests" : "SettingsTab",
+      });
       return;
     case "workflow-run": {
       const params = {
@@ -223,9 +347,10 @@ export function openAppLink(link: AppLink): void {
         runId: link.runId,
         title: m(msg("Workflow")),
       };
-      pushInTab(
-        "PullRequests",
-        [{ name: "WorkflowRun", params }],
+      showDetailInTab(
+        hasTab("PullRequests") ? "PullRequests" : "SettingsTab",
+        { name: "WorkflowRun", params },
+        [],
         (route) =>
           route.name === "WorkflowRun" &&
           routeParams(route).environmentId === link.environmentId &&
@@ -238,7 +363,7 @@ export function openAppLink(link: AppLink): void {
       if (link.promptSearch) {
         takeNewTaskPromptLink(link.promptSearch);
       }
-      container.navigate("Tabs", { screen: "Chats", params: { screen: "NewChat" } });
+      openNewChatWithDraft();
       if (link.promptSearch) {
         resolvePendingNewTaskPromptLink(promptLinkNav);
       }
@@ -308,11 +433,10 @@ export function openAppLink(link: AppLink): void {
       const isThread = (route: NavRoute) =>
         routeParams(route).environmentId === link.environmentId &&
         routeParams(route).threadId === link.threadId;
-      pushInTab(
-        "Chats",
-        detail === null
-          ? [{ name: "Thread", params: thread }]
-          : [{ name: "Thread", params: thread }, detail],
+      showDetailInTab(
+        hasTab("Chats") ? "Chats" : "SettingsTab",
+        { name: "Thread", params: thread },
+        detail === null ? [] : [detail],
         (route) =>
           route.name === (detail === null ? "Thread" : detail.name) &&
           isThread(route) &&
@@ -333,9 +457,10 @@ export function openAppLink(link: AppLink): void {
         number: link.number,
         title: `#${link.number}`,
       };
-      pushInTab(
-        "PullRequests",
-        [{ name: "PullRequest", params }],
+      showDetailInTab(
+        hasTab("PullRequests") ? "PullRequests" : "SettingsTab",
+        { name: "PullRequest", params },
+        [],
         (route) =>
           route.name === "PullRequest" &&
           routeParams(route).environmentId === link.environmentId &&
@@ -354,9 +479,15 @@ export function openAppLink(link: AppLink): void {
         issueKey: link.issueKey,
         title: `#${link.issueKey}`,
       };
-      pushInTab(
-        "PullRequests",
-        [{ name: "Issue", params }],
+      const targetTab: keyof TabRoutes = hasTab("IssuesTab")
+        ? "IssuesTab"
+        : hasTab("PullRequests")
+          ? "PullRequests"
+          : "SettingsTab";
+      showDetailInTab(
+        targetTab,
+        { name: "Issue", params },
+        [],
         (route) =>
           route.name === "Issue" &&
           routeParams(route).environmentId === link.environmentId &&
@@ -369,16 +500,18 @@ export function openAppLink(link: AppLink): void {
       if (link.screen.name === "ScheduledTaskNew") {
         const environmentId = resolveScheduledTaskEnvironmentId(link.screen.environmentId);
         if (environmentId === null) {
-          pushInTab(
+          showDetailInTab(
             "SettingsTab",
-            [{ name: "ScheduledTasks" }],
+            { name: "ScheduledTasks" },
+            [],
             (route) => route.name === "ScheduledTasks",
           );
           return;
         }
         const taskParams = { environmentId, taskId: null };
-        pushInTab(
+        showDetailInTab(
           "SettingsTab",
+          { name: "ScheduledTasks" },
           [{ name: "ScheduledTask", params: taskParams }],
           (route) =>
             route.name === "ScheduledTask" &&
@@ -409,14 +542,13 @@ export function openAppLink(link: AppLink): void {
         "environmentId" in params
           ? { environmentId: EnvironmentId.make(params.environmentId) }
           : params;
-      pushInTab(
+      showDetailInTab(
         "SettingsTab",
-        [
-          {
-            name,
-            params: Object.keys(environmentParams).length > 0 ? environmentParams : undefined,
-          },
-        ],
+        {
+          name,
+          ...(Object.keys(environmentParams).length > 0 ? { params: environmentParams } : {}),
+        },
+        [],
         (route) =>
           route.name === name &&
           JSON.stringify(route.params ?? {}) === JSON.stringify(environmentParams),
@@ -426,7 +558,7 @@ export function openAppLink(link: AppLink): void {
   }
 }
 
-/** App's NavigationContainer `onStateChange`: suppresses foreground banners & resolves prompt links. */
+/** App's NavigationContainer `onStateChange`: suppresses foreground banners, tracks split selection & resolves prompt links. */
 export function recordRootNavigationState(): void {
   const route = container?.getCurrentRoute();
   const params = route ? routeParams(route) : {};
@@ -446,6 +578,27 @@ export function recordRootNavigationState(): void {
     current.threadRef?.threadId !== threadRef?.threadId
   ) {
     appAtomRegistry.set(activeNavigationRouteAtom, { name: nextName, threadRef });
+  }
+
+  // Record each tab's root detail route (route index 1) for expanded split sidebar highlighting.
+  const tabs = tabsState();
+  if (tabs !== undefined) {
+    const prevMap = appAtomRegistry.get(selectedSplitDetailsAtom);
+    let changed = false;
+    const nextMap: Partial<Record<keyof TabRoutes, SelectedSplitDetail>> = {};
+    for (const tabRoute of tabs.routes) {
+      const tabName = tabRoute.name as keyof TabRoutes;
+      const tabStackRoutes = tabRoute.state?.routes ?? [];
+      const firstDetail = tabStackRoutes[1];
+      const nextDetail =
+        firstDetail !== undefined && !isPresentedRoute(firstDetail.name)
+          ? { name: firstDetail.name, params: routeParams(firstDetail) }
+          : null;
+      if (nextDetail !== null) nextMap[tabName] = nextDetail;
+      if (!sameSelectedDetail(prevMap[tabName] ?? null, nextDetail)) changed = true;
+    }
+    if (!changed && Object.keys(prevMap).length !== Object.keys(nextMap).length) changed = true;
+    if (changed) appAtomRegistry.set(selectedSplitDetailsAtom, nextMap);
   }
 
   const onScreen =

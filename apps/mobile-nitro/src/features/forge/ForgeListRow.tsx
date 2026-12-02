@@ -77,6 +77,7 @@ const themeRowStylesCache = new WeakMap<
   Theme,
   {
     readonly screenBg: { readonly background: string };
+    readonly selectedBg: { readonly background: string };
     readonly separatorBg: { readonly background: string };
     readonly fallbackLabelBg: { readonly background: string; readonly cornerRadius: 6 };
   }
@@ -87,6 +88,7 @@ function themeRowStyles(theme: Theme) {
   if (styles === undefined) {
     styles = {
       screenBg: { background: theme.screen },
+      selectedBg: { background: theme.splitSelection },
       separatorBg: { background: theme.separator },
       fallbackLabelBg: { background: theme.subtle, cornerRadius: 6 },
     };
@@ -214,6 +216,7 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
   readonly trailing?: ReactNode;
   /** Allows callers with an always-mounted trailing slot to signal when it has visible content. */
   readonly hasTrailing?: boolean;
+  readonly selected?: boolean;
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
@@ -221,7 +224,11 @@ export const ForgeListRow = memo(function ForgeListRow(props: {
   const { labels } = props;
   const hasFooter = labels.length > 0 || (props.hasTrailing ?? Boolean(props.trailing));
   return (
-    <Pressable onPress={props.onPress} layout={ROW_PRESSABLE_LAYOUT} style={rowStyles.screenBg}>
+    <Pressable
+      onPress={props.onPress}
+      layout={ROW_PRESSABLE_LAYOUT}
+      style={props.selected === true ? rowStyles.selectedBg : rowStyles.screenBg}
+    >
       <View layout={ICON_WRAP_LAYOUT}>
         <Icon name={props.icon} size={20} color={props.iconColor} />
         {props.iconBadge}

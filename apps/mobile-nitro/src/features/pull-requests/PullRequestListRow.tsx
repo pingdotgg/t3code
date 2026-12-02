@@ -71,6 +71,7 @@ const DiffStats = memo(function DiffStats(props: {
 export const PullRequestListRow = memo(function PullRequestListRow(props: {
   readonly entry: EnvironmentPullRequestListEntry;
   readonly nowMs: number;
+  readonly selected?: boolean;
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
@@ -143,6 +144,7 @@ export const PullRequestListRow = memo(function PullRequestListRow(props: {
           <DiffStats additions={entry.additions} deletions={entry.deletions} />
         </View>
       }
+      selected={props.selected}
       onPress={props.onPress}
     />
   );

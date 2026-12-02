@@ -51,6 +51,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { beginNewChat, updateNewChat } from "../../state/newChat.ts";
 import { threadHandoffEnvironment } from "../../state/peerLinks.ts";
@@ -157,6 +158,7 @@ const themeRowStylesCache = new WeakMap<
   Theme,
   {
     readonly screenBg: { readonly background: string };
+    readonly selectedBg: { readonly background: string };
     readonly dividerBg: { readonly background: string };
   }
 >();
@@ -166,6 +168,7 @@ function themeRowStyles(theme: Theme) {
   if (styles === undefined) {
     styles = {
       screenBg: { background: theme.screen },
+      selectedBg: { background: theme.splitSelection },
       dividerBg: { background: theme.borderSubtle },
     };
     themeRowStylesCache.set(theme, styles);
@@ -193,6 +196,7 @@ export interface ThreadRowContext {
   readonly searchMatch: EnvironmentThreadSearchMatch | undefined;
   readonly searchQuery: string;
   readonly rowLayout: SidebarRowLayout;
+  readonly selected: boolean;
 }
 
 function threadRowContextsEqual(left: ThreadRowContext, right: ThreadRowContext) {
@@ -396,6 +400,7 @@ function ThreadListRowView(props: ThreadRowData) {
   const rowStyles = themeRowStyles(theme);
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const splitRole = useSplitRole();
   const { item, context } = props;
   const { thread, variant } = item.item;
   const snoozedRow = item.item.snoozed;
@@ -473,7 +478,7 @@ function ThreadListRowView(props: ThreadRowData) {
           workspaceMode: thread.worktreePath == null ? "local" : "worktree",
           baseBranch: thread.branch,
         });
-        navigation.push("NewChat", undefined);
+        selectSplitDetail<DetailRoutes, "NewChat">(navigation, splitRole, "NewChat", undefined);
         return;
       case "copy-thread":
         copyText(
@@ -1073,7 +1078,7 @@ function ThreadListRowView(props: ThreadRowData) {
     <Pressable
       onPress={() => {
         const release = warmThread({ environmentId: thread.environmentId, threadId: thread.id });
-        navigation.push("Thread", {
+        selectSplitDetail<DetailRoutes, "Thread">(navigation, splitRole, "Thread", {
           environmentId: thread.environmentId,
           threadId: thread.id,
           title: thread.title,
@@ -1082,7 +1087,7 @@ function ThreadListRowView(props: ThreadRowData) {
         // The thread screen's readers hold the subscription by then.
         setTimeout(release, 1000);
       }}
-      style={rowStyles.screenBg}
+      style={context.selected ? rowStyles.selectedBg : rowStyles.screenBg}
     >
       {body}
       {variant === "card" && item.showTrailingDivider ? (
@@ -1103,7 +1108,7 @@ function ThreadListRowView(props: ThreadRowData) {
       hasActions={canSwipe}
       compact={variant === "slim"}
       resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}`}
-      background={theme.screen}
+      background={context.selected ? theme.splitSelection : theme.screen}
       onAction={handleAction}
     >
       {withMenu}

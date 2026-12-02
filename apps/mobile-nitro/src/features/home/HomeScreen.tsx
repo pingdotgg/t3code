@@ -60,7 +60,7 @@ import {
   markFirstThreadRowsSubmitted,
   markLiveThreadShellSubmitted,
 } from "../../platform/startupTrace.ts";
-import type { DetailRoutes, RootRoutes } from "../../routes.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import {
   environmentOperateScopesAtom,
@@ -85,7 +85,8 @@ import { type FilterGroup, filterGroup, NavigationBar } from "../../ui/Navigatio
 import { useTheme } from "../../ui/theme.ts";
 import { isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
 import { HostPressurePill } from "./HostPressurePill.tsx";
-import { openAppLink } from "../../navigation/rootNavigation.ts";
+import { openAppLink, useSelectedSplitDetail } from "../../navigation/rootNavigation.ts";
+import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
 import {
   nextEnvironmentId,
   threadJumpIndex,
@@ -291,8 +292,16 @@ function ChatsContent() {
   const theme = useTheme();
   const m = useMessages();
   const insets = useSafeArea("left", "right");
-  const rootNavigation = useNavigation<StackNavigationProp<RootRoutes>>();
   const stackNavigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const splitRole = useSplitRole();
+  const selectedSplitDetail = useSelectedSplitDetail("Chats");
+  const selectedThreadKey =
+    splitRole === "sidebar" &&
+    selectedSplitDetail?.name === "Thread" &&
+    typeof selectedSplitDetail.params.environmentId === "string" &&
+    typeof selectedSplitDetail.params.threadId === "string"
+      ? `${selectedSplitDetail.params.environmentId}:${selectedSplitDetail.params.threadId}`
+      : null;
   const shells = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
   const launching = useAtomValue(launchingChatsAtom);
   const threads = useMemo(() => withLaunchingThreads(shells, launching), [shells, launching]);
@@ -613,6 +622,7 @@ function ChatsContent() {
           : undefined,
         searchQuery: rowSearchQuery,
         rowLayout: threadRowLayout,
+        selected: selectedThreadKey === `${environmentId}:${thread.id}`,
       };
     },
     [
@@ -631,6 +641,7 @@ function ChatsContent() {
       searchMatches,
       rowSearchQuery,
       threadRowLayout,
+      selectedThreadKey,
     ],
   );
   const toggleShelf = useCallback((kind: ShelfKind) => {
@@ -807,7 +818,7 @@ function ChatsContent() {
   ]);
 
   const openEnvironments = () =>
-    rootNavigation.navigate("Tabs", { screen: "SettingsTab", params: { screen: "Environments" } });
+    openAppLink({ kind: "settings", screen: { name: "Environments" } });
   const emptyState = deriveHomeEmptyState(workspaceState, projects.length, m);
 
   useHardwareKeyboardCommand(THREAD_JUMP_KEYBINDING_COMMANDS, (command) => {
@@ -873,7 +884,7 @@ function ChatsContent() {
       )}
       <HostPressurePill
         onOpenThread={(target) =>
-          stackNavigation.push("Thread", {
+          selectSplitDetail<DetailRoutes, "Thread">(stackNavigation, splitRole, "Thread", {
             environmentId: target.environmentId,
             threadId: target.threadId,
             title: target.title ?? "",

@@ -89,7 +89,7 @@ const ModalHost = registerView("ModalScreen", (props) => props.modal, {
   },
 });
 
-const isPresented = (options: SheetStackNavigationOptions) =>
+export const isPresentedOptions = (options: SheetStackNavigationOptions) =>
   options.presentation !== undefined && options.presentation !== "card";
 
 /**
@@ -109,7 +109,7 @@ function SheetStackNavigator(props: NavigatorProps) {
   const groups: Route[][] = [];
   for (const route of state.routes) {
     const options = descriptors[route.key]?.options ?? {};
-    if (groups.length === 0 || isPresented(options)) groups.push([]);
+    if (groups.length === 0 || isPresentedOptions(options)) groups.push([]);
     groups.at(-1)?.push(route);
   }
   // A swipe can report after JS already removed the group, so count from the latest state.
@@ -134,6 +134,7 @@ function SheetStackNavigator(props: NavigatorProps) {
             headerShown={descriptor.options.headerShown ?? true}
             headerTintColor={descriptor.options.headerTintColor}
             presentation="card"
+            onAndroidBackPress={descriptor.options.onAndroidBackPress}
             sharedElementId={descriptor.options.sharedElementId}
             sheetAllowedDetents={undefined}
             sheetInitialDetentIndex={undefined}
@@ -174,8 +175,8 @@ function SheetStackNavigator(props: NavigatorProps) {
 }
 
 /** One group's native stack, embedded in the controller it renders in. */
-function GroupStack(props: {
-  readonly navigation: Builder["navigation"];
+export function GroupStack(props: {
+  readonly navigation: { readonly dispatch: (action: never) => void };
   readonly stateKey: string;
   readonly children: ReactNode;
 }) {
@@ -185,7 +186,7 @@ function GroupStack(props: {
   useLayoutEffect(() => {
     stack.attachTo(parent);
     const subscription = stack.addOnPopListener((count) => {
-      navigation.dispatch({ ...StackActions.pop(count), target: stateKey });
+      navigation.dispatch({ ...StackActions.pop(count), target: stateKey } as never);
     });
     return () => {
       subscription.remove();
@@ -199,7 +200,7 @@ function GroupStack(props: {
   );
 }
 
-function PresentedGroup(props: {
+export function PresentedGroup(props: {
   readonly presentation: Presentation;
   readonly detents: readonly number[];
   readonly onDismiss: () => void;

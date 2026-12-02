@@ -20,10 +20,12 @@ import type {
 } from "@t3tools/contracts";
 import { msg, type Msg } from "gt-i18n";
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
-import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
+import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { createListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useSelectedSplitDetail } from "../../navigation/rootNavigation.ts";
+import { selectSplitDetail, useSplitRole } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import {
   commandError,
@@ -56,7 +58,11 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 
 type Rows = {
   filters: { readonly node: ReactNode };
-  issue: { readonly entry: EnvironmentIssueEntry; readonly nowMs: number };
+  issue: {
+    readonly entry: EnvironmentIssueEntry;
+    readonly nowMs: number;
+    readonly selected: boolean;
+  };
   skeleton: { readonly index: number };
   notice: { readonly message: string };
   message: { readonly icon: string; readonly title: string; readonly detail: string };
@@ -88,6 +94,7 @@ const rowKey = (entry: EnvironmentIssueEntry) =>
 function IssueRow(props: Rows["issue"]) {
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const splitRole = useSplitRole();
   const { entry } = props;
   const status = issueStatus(entry.state);
   // A Linear key already names its team; a git host's number needs the repository.
@@ -103,6 +110,7 @@ function IssueRow(props: Rows["issue"]) {
       nowMs={props.nowMs}
       title={entry.title}
       labels={entry.labels}
+      selected={props.selected}
       trailing={
         entry.commentCount > 0 ? (
           <View
@@ -122,7 +130,7 @@ function IssueRow(props: Rows["issue"]) {
         ) : undefined
       }
       onPress={() =>
-        navigation.push("Issue", {
+        selectSplitDetail<DetailRoutes, "Issue">(navigation, splitRole, "Issue", {
           environmentId: entry.environmentId,
           projectId: entry.projectId,
           tracker: entry.tracker,
@@ -152,7 +160,9 @@ function MoreRow(props: Rows["more"]) {
 
 const renderers: ListRenderers<Rows> = {
   filters: ({ item }) => item.data.node,
-  issue: ({ item }) => <IssueRow entry={item.data.entry} nowMs={item.data.nowMs} />,
+  issue: ({ item }) => (
+    <IssueRow entry={item.data.entry} nowMs={item.data.nowMs} selected={item.data.selected} />
+  ),
   skeleton: ({ item }) => <ForgeListRowSkeleton index={item.data.index} />,
   notice: ({ item }) => <ForgeListNotice message={item.data.message} />,
   message: ({ item }) => (
@@ -417,6 +427,7 @@ export function IssuesScreen() {
     createListDataSource<Rows>({
       isContentEqualByType: {
         issue: (left, right) =>
+          left.data.selected === right.data.selected &&
           left.data.entry.url === right.data.entry.url &&
           left.data.entry.updatedAt === right.data.entry.updatedAt &&
           left.data.entry.state.name === right.data.entry.state.name &&
@@ -427,6 +438,20 @@ export function IssuesScreen() {
       },
     }),
   );
+
+  const splitRole = useSplitRole();
+  const route = useRoute();
+  const selectedSplitDetail = useSelectedSplitDetail(
+    route.name === "IssueList" ? "IssuesTab" : "PullRequests",
+  );
+  const selectedIssueKey =
+    splitRole === "sidebar" &&
+    selectedSplitDetail?.name === "Issue" &&
+    typeof selectedSplitDetail.params.environmentId === "string" &&
+    typeof selectedSplitDetail.params.scope === "string" &&
+    typeof selectedSplitDetail.params.issueKey === "string"
+      ? `${selectedSplitDetail.params.environmentId}:${selectedSplitDetail.params.scope}:${selectedSplitDetail.params.issueKey}`
+      : null;
 
   // The native List owns its rows outside React.
   useEffect(() => {
@@ -442,7 +467,11 @@ export function IssuesScreen() {
         ? model.entries.map((entry) => ({
             type: "issue" as const,
             key: rowKey(entry),
-            data: { entry, nowMs },
+            data: {
+              entry,
+              nowMs,
+              selected: selectedIssueKey === `${entry.environmentId}:${entry.scope}:${entry.key}`,
+            },
           }))
         : model.loadingFirst
           ? FORGE_LIST_SKELETON_ROWS

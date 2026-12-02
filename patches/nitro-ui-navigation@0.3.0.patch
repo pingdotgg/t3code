@@ -49,6 +49,18 @@ index 4f57d30..5b74eca 100644
        } catch {
          UIErrorHandler.report(error)
        }
+diff --git a/Sources/NitroUINavigation/HybridNavigationSplit.swift b/Sources/NitroUINavigation/HybridNavigationSplit.swift
+index 59c0354..5c28e20 100644
+--- a/Sources/NitroUINavigation/HybridNavigationSplit.swift
++++ b/Sources/NitroUINavigation/HybridNavigationSplit.swift
+@@ -120,6 +120,7 @@ final class HybridNavigationSplit: HybridNavigationSplitSpec {
+     isCollapsed = splitController.traitCollection.horizontalSizeClass == .compact
+     try super.init()
+     splitController.delegate = delegate
++    splitController.primaryBackgroundStyle = .none
+     splitController.setViewController(primary.navigation, for: .primary)
+     splitController.setViewController(secondary.navigation, for: .secondary)
+     splitController.setViewController(compact.navigation, for: .compact)
 diff --git a/Sources/NitroUINavigation/HybridNavigationStack.swift b/Sources/NitroUINavigation/HybridNavigationStack.swift
 index 51580e6..607eb8b 100644
 --- a/Sources/NitroUINavigation/HybridNavigationStack.swift
@@ -113,6 +125,58 @@ index 51580e6..607eb8b 100644
      guard removedCount > 0 else { return }
      notifyPop(removedCount)
    }
+diff --git a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationSplit.kt b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationSplit.kt
+index 966099e..a758844 100644
+--- a/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationSplit.kt
++++ b/android/src/main/java/com/margelo/nitro/navigation/HybridNavigationSplit.kt
+@@ -1,5 +1,6 @@
+ package com.margelo.nitro.navigation
+ 
++import android.content.res.Configuration
+ import android.view.View
+ import android.view.ViewGroup
+ import android.view.animation.AnimationUtils
+@@ -43,6 +44,7 @@ class HybridNavigationSplit
+ private constructor(
+   private val container: LinearLayout,
+   private val sidebar: SplitColumn,
++  private val divider: View,
+   private val detail: SplitColumn,
+   private val inspector: SplitColumn,
+   override val nativeState: ViewState,
+@@ -294,6 +296,10 @@ private constructor(
+     // In one column, going between the sidebar and its details fades like a push.
+     val fades = collapsed && !changed && container.isAttachedToWindow
+     show(sidebar.view, showsSidebar, fades)
++    val dark =
++      (configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
++    divider.setBackgroundColor(if (dark) 0xFF27272A.toInt() else 0xFFE4E4E7.toInt())
++    show(divider, !collapsed && showsSidebar, false)
+     show(detail.view, !collapsed || hasDetails, fades)
+     show(inspector.view, showsInspector, false)
+     // Beside the screens opened from it, the sidebar leaves Back to them, like a screen under them.
+@@ -419,14 +425,16 @@ private constructor(
+       root.orientation = LinearLayout.HORIZONTAL
+       root.isBaselineAligned = false
+       val sidebar = SplitColumn(HybridNavigationStack.constructor())
++      val divider = View(context)
++      val dividerWidth = context.resources.displayMetrics.density.roundToInt().coerceAtLeast(1)
+       val detail = SplitColumn(HybridNavigationStack.constructor())
+       val inspector = SplitColumn(HybridNavigationStack.constructor())
+-      for (column in listOf(sidebar, detail, inspector)) {
+-        val layout = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+-        root.addView(column.view, layout)
+-      }
++      root.addView(sidebar.view, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
++      root.addView(divider, LinearLayout.LayoutParams(dividerWidth, ViewGroup.LayoutParams.MATCH_PARENT, 0f))
++      root.addView(detail.view, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
++      root.addView(inspector.view, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+       val state = ViewState(root)
+-      return HybridNavigationSplit(root, sidebar, detail, inspector, state)
++      return HybridNavigationSplit(root, sidebar, divider, detail, inspector, state)
+     }
+   }
+ }
 diff --git a/src/index.ts b/src/index.ts
 index 7172c64..63ed835 100644
 --- a/src/index.ts

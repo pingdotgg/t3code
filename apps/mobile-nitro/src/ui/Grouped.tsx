@@ -20,7 +20,10 @@ export function GroupedSection(props: {
           {props.title}
         </Text>
       )}
-      <View style={{ background: theme.groupedCard, cornerRadius: 24 }}>
+      <View
+        layout={{ overflow: "hidden" }}
+        style={{ background: theme.groupedCard, cornerRadius: 24 }}
+      >
         {rows.map((row, index) => (
           // Children.toArray gives each row a stable key.
           <Fragment key={isValidElement(row) ? row.key : null}>
@@ -57,6 +60,8 @@ export function GroupedRow(props: {
   readonly chevron?: boolean;
   readonly tint?: ColorValue;
   readonly accessory?: ReactNode;
+  /** Highlights the row when selected in an expanded split sidebar. */
+  readonly selected?: boolean;
   /** Dims the row and ignores presses. */
   readonly disabled?: boolean;
   readonly onPress?: () => void;
@@ -76,6 +81,7 @@ export function GroupedRow(props: {
         paddingTop: 10,
         paddingBottom: 10,
       }}
+      style={props.selected === true ? { background: theme.splitSelection } : undefined}
     >
       {props.icon === undefined ? null : (
         <Icon

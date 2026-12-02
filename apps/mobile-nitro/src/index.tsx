@@ -121,6 +121,8 @@ const appLoad = Promise.all([import("./state/environments.ts"), import("./state/
 
       try {
         await import("./platform/intlPolyfills.ts");
+        const { ensureGTInitialized } = await import("./i18n/messages.ts");
+        await ensureGTInitialized();
         markStartupPhase("App import started");
         if (!cloudStarted && stopLiveListener === undefined) {
           // Empty or still-loading catalog: ensure cloud account starts promptly if no direct target claims priority.

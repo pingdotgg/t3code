@@ -10,7 +10,7 @@ import { WorkflowsScreen } from "../workflows/WorkflowsScreen.tsx";
 
 export type ForgeList = "pulls" | "issues" | "workflows";
 
-const forgeListAtom = Atom.make<ForgeList>("pulls").pipe(Atom.keepAlive);
+export const forgeListAtom = Atom.make<ForgeList>("pulls").pipe(Atom.keepAlive);
 
 export function selectForgeList(list: ForgeList): void {
   appAtomRegistry.set(forgeListAtom, list);

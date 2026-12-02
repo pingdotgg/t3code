@@ -88,6 +88,12 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
         alert.addAction(UIAlertAction(title: Self.cancelTitle, style: .cancel) { _ in
           continuation.resume(returning: -1)
         })
+        if let popover = alert.popoverPresentationController {
+          popover.sourceView = presenter.view
+          popover.sourceRect = CGRect(
+            x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 0, height: 0)
+          popover.permittedArrowDirections = []
+        }
         presenter.present(alert, animated: true)
       }
     }
@@ -672,7 +678,11 @@ final class ComposeTab: UIView {
   private static let height: CGFloat = 62
 
   private weak var controller: UITabBarController?
+  private var leadingConstraint: NSLayoutConstraint?
+  private var trailingConstraint: NSLayoutConstraint?
+  private var widthConstraint: NSLayoutConstraint?
   private var bottomConstraint: NSLayoutConstraint?
+  private var appliedSidebarWidth: CGFloat?
   private let onPress: any Callback<(), Void>
   private let title: String
   private let systemImage: String
@@ -758,9 +768,14 @@ final class ComposeTab: UIView {
     observation = controller.observe(\.selectedViewController) { [weak self] _, _ in
       MainActor.assumeIsolated {
         self?.updateSelection(animated: true)
-        self?.syncTabRootInsets()
-        // Lazy tabs mount their navigation stack on the next tick after selection.
-        DispatchQueue.main.async { self?.syncTabRootInsets() }
+        self?.applyPlacement()
+        // Lazy tabs mount their navigation stack/split on the next tick after selection.
+        DispatchQueue.main.async { self?.applyPlacement() }
+      }
+    }
+    if #available(iOS 17.0, *) {
+      registerForTraitChanges([UITraitHorizontalSizeClass.self]) {
+        (bar: ComposeTab, _: UITraitCollection) in bar.applyPlacement()
       }
     }
     #if canImport(UIKit, _version: 9127.0.85)
@@ -804,14 +819,14 @@ final class ComposeTab: UIView {
   private static var pushed = false
 
   static func setPushed(_ next: Bool) {
-    guard pushed != next else { return }
+    let changed = pushed != next
     pushed = next
-    current?.applyPlacement(animated: true)
+    current?.applyPlacement(animated: changed)
   }
 
   /// Called when a screen attaches to a window so lazily-mounted tab roots receive their inset.
   static func refreshTabRootInsets() {
-    current?.syncTabRootInsets()
+    current?.applyPlacement()
   }
 
   private var appliedRail: Bool?
@@ -844,12 +859,27 @@ final class ComposeTab: UIView {
     return max(0, barTop - windowBottom)
   }
 
-  /// Applies the floating bar's clearance ONLY to each tab's root screen, never to pushed screens
-  /// (like ThreadScreen) or the tab bar controller itself.
+  /// Applies the floating bar's clearance ONLY to each tab's root list screen, never to pushed
+  /// screens (like ThreadScreen) or a split view's secondary detail column.
   private func syncTabRootInsets() {
     guard let controller else { return }
     let extra = usesRail ? 0 : extraTabRootBottomInset(for: controller)
     for tabChild in controller.viewControllers ?? [] {
+      if let split = Self.firstSplitViewController(in: tabChild) {
+        let primary = split.viewController(for: .primary) as? UINavigationController
+        let secondary = split.viewController(for: .secondary) as? UINavigationController
+        let compact = split.viewController(for: .compact) as? UINavigationController
+        let activeList = split.isCollapsed ? compact : primary
+        for nav in [primary, secondary, compact].compactMap({ $0 }) {
+          for (index, screen) in nav.viewControllers.enumerated() {
+            let target: CGFloat = nav === activeList && index == 0 ? extra : 0
+            if screen.additionalSafeAreaInsets.bottom != target {
+              screen.additionalSafeAreaInsets.bottom = target
+            }
+          }
+        }
+        continue
+      }
       guard let nav = Self.firstNavigationController(in: tabChild) else { continue }
       for (index, screen) in nav.viewControllers.enumerated() {
         let target: CGFloat = index == 0 ? extra : 0
@@ -860,12 +890,48 @@ final class ComposeTab: UIView {
     }
   }
 
+  private static func firstSplitViewController(in controller: UIViewController) -> UISplitViewController? {
+    if let split = controller as? UISplitViewController { return split }
+    for child in controller.children {
+      if let found = firstSplitViewController(in: child) { return found }
+    }
+    return nil
+  }
+
   private static func firstNavigationController(in controller: UIViewController) -> UINavigationController? {
     if let nav = controller as? UINavigationController { return nav }
     for child in controller.children {
       if let found = firstNavigationController(in: child) { return found }
     }
     return nil
+  }
+
+  /// Sidebar width when this floating tab bar should anchor inside a split view's sidebar column
+  /// (iPad / regular width), or `nil` on compact phones where it spans the full width.
+  private func expandedSidebarWidth(for controller: UITabBarController) -> CGFloat? {
+    guard controller.traitCollection.horizontalSizeClass == .regular,
+      controller.view.bounds.width >= 640
+    else { return nil }
+    let maxReasonable = min(440, controller.view.bounds.width * 0.5)
+    if let selected = controller.selectedViewController,
+      let split = Self.firstSplitViewController(in: selected),
+      !split.isCollapsed
+    {
+      let primaryWidth = split.primaryColumnWidth
+      let fallbackWidth = split.viewController(for: .primary)?.view.bounds.width ?? 0
+      let measured: CGFloat
+      if primaryWidth.isFinite, primaryWidth >= 240, primaryWidth <= maxReasonable {
+        measured = primaryWidth
+      } else if fallbackWidth.isFinite, fallbackWidth >= 240, fallbackWidth <= maxReasonable {
+        measured = fallbackWidth
+      } else {
+        measured = 336
+      }
+      return max(280, min(maxReasonable, measured))
+    }
+    // Keep the floating dock anchored at bottom-left on regular widths even before a lazy tab's
+    // split view finishes its first layout pass or on full-width tabs like Usage.
+    return min(maxReasonable, 336)
   }
 
   fileprivate func applyPlacement(animated: Bool = false) {
@@ -884,6 +950,21 @@ final class ComposeTab: UIView {
     }
     if controller.additionalSafeAreaInsets.bottom != 0 {
       controller.additionalSafeAreaInsets.bottom = 0
+    }
+    if let leadingConstraint, let trailingConstraint, let widthConstraint {
+      let sidebarWidth = rail ? nil : expandedSidebarWidth(for: controller)
+      appliedSidebarWidth = sidebarWidth
+      if let sidebarWidth {
+        let targetWidth = max(248, sidebarWidth - 32)
+        if trailingConstraint.isActive { trailingConstraint.isActive = false }
+        if leadingConstraint.constant != 16 { leadingConstraint.constant = 16 }
+        if widthConstraint.constant != targetWidth { widthConstraint.constant = targetWidth }
+        if !widthConstraint.isActive { widthConstraint.isActive = true }
+      } else {
+        if widthConstraint.isActive { widthConstraint.isActive = false }
+        if leadingConstraint.constant != 28 { leadingConstraint.constant = 28 }
+        if !trailingConstraint.isActive { trailingConstraint.isActive = true }
+      }
     }
     let windowBottom = windowBottomInset(for: controller)
     let bottomOffset = barBottomOffset(windowBottom: windowBottom)
@@ -948,16 +1029,18 @@ final class ComposeTab: UIView {
     }
     #endif
     let initialOffset = bar.barBottomOffset(windowBottom: bar.windowBottomInset(for: controller))
+    let leading = bar.leadingAnchor.constraint(
+      equalTo: controller.view.safeAreaLayoutGuide.leadingAnchor, constant: 28)
+    let trailing = bar.trailingAnchor.constraint(
+      equalTo: controller.view.safeAreaLayoutGuide.trailingAnchor, constant: -16)
+    let width = bar.widthAnchor.constraint(equalToConstant: 288)
     let bottom = bar.bottomAnchor.constraint(
       equalTo: controller.view.bottomAnchor, constant: -initialOffset)
+    bar.leadingConstraint = leading
+    bar.trailingConstraint = trailing
+    bar.widthConstraint = width
     bar.bottomConstraint = bottom
-    NSLayoutConstraint.activate([
-      bar.leadingAnchor.constraint(
-        equalTo: controller.view.safeAreaLayoutGuide.leadingAnchor, constant: 28),
-      bar.trailingAnchor.constraint(
-        equalTo: controller.view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
-      bottom,
-    ])
+    NSLayoutConstraint.activate([leading, trailing, bottom])
     bar.applyPlacement()
   }
 
@@ -1036,9 +1119,13 @@ final class ComposeTab: UIView {
   override func layoutSubviews() {
     super.layoutSubviews()
     let rail = usesRail
-    // A launch-time read of the rail or window safe area can be stale; layout catches both.
+    // A launch-time read of the rail, split sidebar width, or window safe area can be stale; layout catches all three.
     let expectedOffset = controller.map { -barBottomOffset(windowBottom: windowBottomInset(for: $0)) }
-    if appliedRail != rail || (!rail && expectedOffset != nil && bottomConstraint?.constant != expectedOffset) {
+    let expectedSidebar = rail ? nil : controller.flatMap { expandedSidebarWidth(for: $0) }
+    if appliedRail != rail
+      || appliedSidebarWidth != expectedSidebar
+      || (!rail && expectedOffset != nil && bottomConstraint?.constant != expectedOffset)
+    {
       applyPlacement()
     } else if !rail {
       syncTabRootInsets()
