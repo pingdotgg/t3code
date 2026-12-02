@@ -1,3 +1,4 @@
+// @effect-diagnostics globalTimers:off globalDate:off - Plain promise code driving JSZip, outside an Effect runtime.
 import JSZip from "jszip";
 import { checkZipDirectory } from "./zipDirectory.ts";
 import { ZipError } from "./zipError.ts";
@@ -28,6 +29,7 @@ export const ARCHIVE_MAX_BYTES = 50 * 1024 * 1024;
 export const ARCHIVE_ENTRY_MAX_BYTES = 10 * 1024 * 1024;
 export const ARCHIVE_MAX_ENTRIES = 2048;
 export const ARCHIVE_MAX_RATIO = 200;
+const ABORT_CHECK_INTERVAL_MS = 50;
 
 export async function boundedZip(
   bytes: ArrayBuffer,
@@ -72,11 +74,13 @@ export async function boundedZip(
   >();
   let total = 0;
   let markup = 0;
+  let lastYield = Date.now();
   for (const entry of entries) {
     if (entry.name.length > 1024) throw new ZipError({ code: "archive-path-too-long" });
     const chunks: Uint8Array<ArrayBuffer>[] = [];
     const isXmlEntry = entry.name.toLowerCase().endsWith(".xml");
     let length = 0;
+    let yielding = false;
     await new Promise<void>((resolve, reject) => {
       const stream = (
         entry as JSZip.JSZipObject & {
@@ -105,7 +109,21 @@ export async function boundedZip(
             (isXmlEntry && length > (limits.xmlLimit ?? 8 * 1024 * 1024))
           ) {
             stop(new ZipError({ code: "archive-expanded-too-large" }));
-          } else chunks.push(chunk);
+            return;
+          }
+          chunks.push(chunk);
+          // React Native runs setImmediate as a microtask, so JSZip never yields and the UI
+          // event that aborts could not run until every entry was inflated.
+          if (signal && !yielding && Date.now() - lastYield > ABORT_CHECK_INTERVAL_MS) {
+            yielding = true;
+            stream.pause();
+            setTimeout(() => {
+              yielding = false;
+              lastYield = Date.now();
+              if (signal.aborted) stop(signal.reason);
+              else stream.resume();
+            }, 0);
+          }
         })
         .on("error", reject)
         .on("end", resolve)

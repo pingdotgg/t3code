@@ -1,7 +1,8 @@
+// @effect-diagnostics globalTimers:off - Queues an abort as a separate task, as a UI event would be.
 import * as NodeZlib from "node:zlib";
 import * as DateTime from "effect/DateTime";
 import JSZip from "jszip";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { boundedZip } from "./boundedZip.ts";
 
 // Writes each name as raw bytes with no UTF-8 flag, as legacy and macOS archivers do.
@@ -63,6 +64,23 @@ describe("boundedZip", () => {
     ).rejects.toBe(reason);
     await resumed;
     expect(stream._worker.isPaused).toBe(true);
+  });
+
+  it("lets an abort from another task land when setImmediate is a microtask, as in React Native", async () => {
+    const bytes = await new JSZip()
+      .file("a.txt", "hello".repeat(10_000))
+      .generateAsync({ type: "arraybuffer", compression: "DEFLATE" });
+    vi.stubGlobal("setImmediate", (callback: () => void) => queueMicrotask(callback));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    let now = 0;
+    using _now = vi.spyOn(Date, "now").mockImplementation(() => (now += 1_000));
+    const controller = new AbortController();
+    const reason = new Error("cancelled");
+    setTimeout(() => controller.abort(reason));
+
+    await expect(
+      boundedZip(bytes, undefined, { ratioFloor: 50_000, signal: controller.signal }),
+    ).rejects.toBe(reason);
   });
 
   it("decodes unflagged names as UTF-8, else CP437, without merging entries", async () => {
