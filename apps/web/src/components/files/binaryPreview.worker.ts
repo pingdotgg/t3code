@@ -114,18 +114,17 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
     if (bytes.subarray(offset, offset + 512).every((byte) => byte === 0)) break;
     if (entries.length >= ARCHIVE_MAX_ENTRIES)
       throw new PreviewError({ code: "archive-too-many-entries" });
-    // Historic SunOS/BSD tar summed header bytes as signed chars, so accept either checksum.
-    let unsignedChecksum = 0;
+    // Historic SunOS/BSD tar summed header bytes as signed chars, so accept either sum. A blank
+    // field reads as 0, which high-bit bytes can bring the signed sum to, so 0 never matches it.
+    let checksum = 0;
     let signedChecksum = 0;
     for (let index = 0; index < 512; index++) {
       const byte = index >= 148 && index < 156 ? 32 : bytes[offset + index]!;
-      unsignedChecksum += byte;
+      checksum += byte;
       signedChecksum += byte < 128 ? byte : byte - 256;
     }
-    const checksumText = text(offset + 148, 8).trim();
-    if (!/^[0-7]*$/.test(checksumText)) throw new PreviewError({ code: "tar-numeric-format" });
-    const storedChecksum = checksumText ? Number.parseInt(checksumText, 8) : Number.NaN;
-    if (storedChecksum !== unsignedChecksum && storedChecksum !== signedChecksum)
+    const storedChecksum = number(offset + 148, 8);
+    if (storedChecksum !== checksum && (storedChecksum === 0 || storedChecksum !== signedChecksum))
       throw new PreviewError({ code: "tar-header-damaged" });
     const type = text(offset + 156, 1);
     const metadata = type === "L" || type === "K" || type === "x" || type === "g";
