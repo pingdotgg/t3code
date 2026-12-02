@@ -340,6 +340,27 @@ describe("JiraIssueTracker", () => {
     }),
   );
 
+  it.effect("does not grant write permissions when the permission lookup fails", () =>
+    Effect.gen(function* () {
+      const { tracker } = fakeJira({
+        "GET /rest/api/3/myself": () => JULIUS,
+        "GET /rest/api/3/issue/ENG-7": () => issue("ENG-7"),
+        "GET /rest/api/3/issue/ENG-7/comment": () => ({ total: 0, comments: [] }),
+        "GET /rest/api/3/mypermissions": () =>
+          Response.json({ errorMessages: ["Rate limit exceeded"] }, { status: 429 }),
+      });
+      const api = yield* tracker;
+      const detail = yield* api.getIssue({ ...target, key: "ENG-7" });
+      expect(detail.viewerPermissions).toEqual({
+        setState: false,
+        comment: false,
+        edit: false,
+        labels: false,
+        assignees: false,
+      });
+    }),
+  );
+
   it.effect("moves an issue by the transition that leads to the named status", () =>
     Effect.gen(function* () {
       const { tracker, requests } = fakeJira({

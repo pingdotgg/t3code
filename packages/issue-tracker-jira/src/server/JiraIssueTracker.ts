@@ -74,6 +74,14 @@ const EVERYTHING: IssueViewerPermissions = {
   assignees: true,
 };
 
+const NO_PERMISSIONS: IssueViewerPermissions = {
+  setState: false,
+  comment: false,
+  edit: false,
+  labels: false,
+  assignees: false,
+};
+
 const COMMENTS_PAGE = 50;
 const CATEGORY_ORDER = ["new", "indeterminate", "done"];
 
@@ -407,7 +415,10 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
                 "EDIT_ISSUES",
                 "ASSIGN_ISSUES",
               ])
-              .pipe(Effect.orElseSucceed(() => null)),
+              .pipe(
+                Effect.map((permissions) => ({ _tag: "success" as const, permissions })),
+                Effect.orElseSucceed(() => ({ _tag: "failure" as const })),
+              ),
             jira.myself().pipe(Effect.orElseSucceed(() => null)),
           ],
           { concurrency: 5 },
@@ -418,15 +429,17 @@ export const make: Effect.Effect<StandaloneIssueTrackerApi, never, JiraApi.JiraA
           body: adfToMarkdown(issue.fields.description),
           viewer: me === null ? null : toActor(me).login,
           viewerPermissions:
-            allowed === null
-              ? EVERYTHING
-              : {
-                  setState: allowed["TRANSITION_ISSUES"] === true,
-                  comment: allowed["ADD_COMMENTS"] === true,
-                  edit: allowed["EDIT_ISSUES"] === true,
-                  labels: allowed["EDIT_ISSUES"] === true,
-                  assignees: allowed["ASSIGN_ISSUES"] === true,
-                },
+            allowed._tag === "failure"
+              ? NO_PERMISSIONS
+              : Object.keys(allowed.permissions).length === 0
+                ? EVERYTHING
+                : {
+                    setState: allowed.permissions["TRANSITION_ISSUES"] === true,
+                    comment: allowed.permissions["ADD_COMMENTS"] === true,
+                    edit: allowed.permissions["EDIT_ISSUES"] === true,
+                    labels: allowed.permissions["EDIT_ISSUES"] === true,
+                    assignees: allowed.permissions["ASSIGN_ISSUES"] === true,
+                  },
           states: toStates(issue),
           comments: page.comments.map((comment) => toComment(comment, summary.url)),
           ...(issue.fields.project?.projectTypeKey === "service_desk"
