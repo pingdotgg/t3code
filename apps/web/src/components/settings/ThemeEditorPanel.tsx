@@ -50,14 +50,14 @@ import {
   showThemeInspectorHover,
   type ThemeElementInspection,
 } from "./themeInspector";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
 
 const THEME_EDITOR_SIMPLE_ROLES: ReadonlyArray<ThemeColorRole> = ["canvas", "accent"];
 
 type ThemeEditorColorFamily = Readonly<{
   id: string;
-  label: string;
+  label: string | Msg;
   role: ThemeColorRole;
   roles: ReadonlyArray<ThemeColorRole>;
 }>;
@@ -117,7 +117,7 @@ const THEME_EDITOR_ROLE_GROUPS: ReadonlyArray<{
       },
       {
         id: "input",
-        label: msg("Input", { $context: "theme color for text fields" }),
+        label: msg({ context: "theme color for text fields" })`Input`,
         role: "input",
         roles: ["input"],
       },
@@ -447,17 +447,13 @@ export function ThemeEditorPanel({
   const appearanceLockReason = (appearance: ThemeAppearance): string | null => {
     if (editableAppearances && !editableAppearances.includes(appearance)) {
       return appearance === "light"
-        ? gt("“{label}” has no light palette. Create a theme with the same name to add one.", {
-            label: editingTheme?.label,
-          })
-        : gt("“{label}” has no dark palette. Create a theme with the same name to add one.", {
-            label: editingTheme?.label,
-          });
+        ? gt`“${{ label: editingTheme?.label }}” has no light palette. Create a theme with the same name to add one.`
+        : gt`“${{ label: editingTheme?.label }}” has no dark palette. Create a theme with the same name to add one.`;
     }
     if (!isEditing && takenAppearances.includes(appearance)) {
       return appearance === "light"
-        ? gt("“{label}” already has a light palette.", { label: mergeTarget?.label })
-        : gt("“{label}” already has a dark palette.", { label: mergeTarget?.label });
+        ? gt`“${{ label: mergeTarget?.label }}” already has a light palette.`
+        : gt`“${{ label: mergeTarget?.label }}” already has a dark palette.`;
     }
     return null;
   };
@@ -792,15 +788,13 @@ export function ThemeEditorPanel({
 
   const handleSubmit = () => {
     if (!name.trim()) {
-      setError(gt("Name your theme first."));
+      setError(gt`Name your theme first.`);
       return;
     }
 
     if (mergeTarget?.css && css.trim() && mergeTarget.css !== css) {
       setError(
-        gt("“{label}” has different custom CSS. Use the same CSS or pick another name.", {
-          label: mergeTarget.label,
-        }),
+        gt`“${{ label: mergeTarget.label }}” has different custom CSS. Use the same CSS or pick another name.`,
       );
       return;
     }
@@ -827,12 +821,8 @@ export function ThemeEditorPanel({
         if (collision) {
           setError(
             collision === "light"
-              ? gt("“{label}” already has a light palette. Pick another name.", {
-                  label: mergeTarget.label,
-                })
-              : gt("“{label}” already has a dark palette. Pick another name.", {
-                  label: mergeTarget.label,
-                }),
+              ? gt`“${{ label: mergeTarget.label }}” already has a light palette. Pick another name.`
+              : gt`“${{ label: mergeTarget.label }}” already has a dark palette. Pick another name.`,
           );
           return;
         }
@@ -881,9 +871,7 @@ export function ThemeEditorPanel({
       } else if (mergeTarget) {
         if (takenAppearances.includes(activeAppearance)) {
           setError(
-            gt("“{label}” already has light and dark palettes. Pick another name.", {
-              label: mergeTarget.label,
-            }),
+            gt`“${{ label: mergeTarget.label }}” already has light and dark palettes. Pick another name.`,
           );
           return;
         }
@@ -934,7 +922,7 @@ export function ThemeEditorPanel({
             if (retiredTheme) installCustomTheme(retiredTheme);
           } catch {}
         }
-        setError(gt("Theme saved, but it could not be made active. Try again."));
+        setError(gt`Theme saved, but it could not be made active. Try again.`);
         return;
       }
       onOpenChange(false);
@@ -943,8 +931,8 @@ export function ThemeEditorPanel({
         cause instanceof Error
           ? (errorDisplayMessage(cause, m) ?? cause.message)
           : isEditing
-            ? gt("Could not save the theme.")
-            : gt("Could not create the theme."),
+            ? gt`Could not save the theme.`
+            : gt`Could not create the theme.`,
       );
     }
   };
@@ -961,7 +949,7 @@ export function ThemeEditorPanel({
           setName(event.currentTarget.value);
           setError(null);
         }}
-        placeholder={isEditing ? gt("Theme name") : gt("e.g. Aurora")}
+        placeholder={isEditing ? gt`Theme name` : gt`e.g. Aurora`}
         value={name}
       />
     </label>
@@ -972,7 +960,7 @@ export function ThemeEditorPanel({
     // Use aria-disabled so locked modes remain hoverable for explanatory tooltips.
     const button = (
       <Toggle aria-disabled={lockReason !== null} value={appearance}>
-        {appearance === "light" ? gt("Light") : gt("Dark")}
+        {appearance === "light" ? gt`Light` : gt`Dark`}
       </Toggle>
     );
     if (lockReason === null) return button;
@@ -985,7 +973,7 @@ export function ThemeEditorPanel({
         <T>Appearance</T>
       </span>
       <ToggleGroup
-        aria-label={gt("Theme appearance")}
+        aria-label={gt`Theme appearance`}
         variant="segmented"
         value={[activeAppearance]}
         onValueChange={(next) => {
@@ -1019,7 +1007,7 @@ export function ThemeEditorPanel({
       <div className="flex min-w-0 items-start gap-3">
         {isAdvanced ? (
           <Input
-            aria-label={gt("Filter colors")}
+            aria-label={gt`Filter colors`}
             className="min-w-0 flex-1"
             onChange={(event) => setRoleQuery(event.currentTarget.value)}
             onKeyDown={(event) => {
@@ -1030,7 +1018,7 @@ export function ThemeEditorPanel({
               event.stopPropagation();
               setRoleQuery("");
             }}
-            placeholder={gt("Filter colors")}
+            placeholder={gt`Filter colors`}
             size="sm"
             value={roleQuery}
           />
@@ -1040,7 +1028,7 @@ export function ThemeEditorPanel({
             <T>Advanced</T>
           </span>
           <Switch
-            aria-label={gt("Use advanced theme colors")}
+            aria-label={gt`Use advanced theme colors`}
             checked={isAdvanced}
             onCheckedChange={(checked) => handleAdvancedChange(Boolean(checked))}
           />
@@ -1109,7 +1097,7 @@ export function ThemeEditorPanel({
             onSelect={selectThemeRole}
             onToggleSelected={toggleThemeRole}
             role={role}
-            label={role === "canvas" ? gt("Background") : gt("Accent")}
+            label={role === "canvas" ? gt`Background` : gt`Accent`}
             selected={selectedRole === role}
             value={colorsByAppearance[activeAppearance][role]}
           />
@@ -1199,7 +1187,7 @@ export function ThemeEditorPanel({
 
   return (
     <div
-      aria-label={isEditing ? gt("Edit theme") : gt("Create theme")}
+      aria-label={isEditing ? gt`Edit theme` : gt`Create theme`}
       className={cn(
         "dialog-glass fixed z-[110] flex max-h-[min(42rem,calc(100dvh-6rem))] w-[min(26rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border text-popover-foreground",
         position === null && "bottom-4 right-4",
@@ -1234,20 +1222,25 @@ export function ThemeEditorPanel({
       >
         <div className="flex min-w-0 flex-1 items-baseline gap-2">
           <h2 className="shrink-0 truncate text-sm font-medium">
-            {isEditing ? gt("Edit theme") : gt("Create theme")}
+            {isEditing ? gt`Edit theme` : gt`Create theme`}
           </h2>
           {isMinimized ? null : (
             <p className="truncate text-xs text-muted-foreground">
               {isInspecting
-                ? gt("Select an element · Esc to cancel")
+                ? gt`Select an element · Esc to cancel`
                 : selectedRole
-                  ? gt("{label} · {count, plural, one {{count} use} other {{count} uses}}", {
+                  ? gt`${{
                       label: isAdvanced
                         ? themeEditorRoleLabel(selectedRole, messages)
                         : getThemeRoleLabel(selectedRole, messages),
-                      count: usageCount ?? 0,
-                    })
-                  : gt("Select a color below")}
+                    }} · ${plural(
+                      { count: usageCount ?? 0 },
+                      {
+                        one: part`${{ count: usageCount ?? 0 }} use`,
+                        other: part`${{ count: usageCount ?? 0 }} uses`,
+                      },
+                    )}`
+                  : gt`Select a color below`}
             </p>
           )}
         </div>
@@ -1256,7 +1249,7 @@ export function ThemeEditorPanel({
             render={
               <Button
                 aria-label={
-                  isInspecting ? gt("Cancel inspecting app colors") : gt("Inspect app colors")
+                  isInspecting ? gt`Cancel inspecting app colors` : gt`Inspect app colors`
                 }
                 aria-pressed={isInspecting}
                 size="xs"
@@ -1270,16 +1263,16 @@ export function ThemeEditorPanel({
                 }}
               >
                 <MousePointer2Icon />
-                {isInspecting ? gt("Cancel") : gt("Inspect")}
+                {isInspecting ? gt`Cancel` : gt`Inspect`}
               </Button>
             }
           />
           <TooltipPopup data-theme-editor-panel="">
-            {isInspecting ? gt("Cancel and clear the selection") : gt("Pick a color from the app")}
+            {isInspecting ? gt`Cancel and clear the selection` : gt`Pick a color from the app`}
           </TooltipPopup>
         </Tooltip>
         <Button
-          aria-label={isMinimized ? gt("Expand the theme editor") : gt("Minimize the theme editor")}
+          aria-label={isMinimized ? gt`Expand the theme editor` : gt`Minimize the theme editor`}
           size="icon-xs"
           variant="ghost"
           onClick={() => setIsMinimized(!isMinimized)}
@@ -1287,7 +1280,7 @@ export function ThemeEditorPanel({
           {isMinimized ? <ChevronUpIcon /> : <ChevronDownIcon />}
         </Button>
         <Button
-          aria-label={gt("Close the theme editor")}
+          aria-label={gt`Close the theme editor`}
           size="icon-xs"
           variant="ghost"
           onClick={() => onOpenChange(false)}
@@ -1340,14 +1333,14 @@ export function ThemeEditorPanel({
             <Button disabled={!name.trim()} size="sm" onClick={handleSubmit}>
               {isEditing ? (
                 mergeTarget ? (
-                  gt("Merge into “{label}”", { label: mergeTarget.label })
+                  gt`Merge into “${{ label: mergeTarget.label }}”`
                 ) : (
-                  gt("Save changes")
+                  gt`Save changes`
                 )
               ) : mergeTarget ? (
                 <>
                   <PlusIcon />
-                  {activeAppearance === "light" ? gt("Add light palette") : gt("Add dark palette")}
+                  {activeAppearance === "light" ? gt`Add light palette` : gt`Add dark palette`}
                 </>
               ) : (
                 <>
