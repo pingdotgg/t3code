@@ -208,7 +208,7 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
                 })
               : Effect.void,
           ),
-          Effect.ignore({ log: "Warning" }),
+          Effect.ignore({ log: true }),
         ),
       ),
     );
