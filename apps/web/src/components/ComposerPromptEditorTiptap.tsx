@@ -18,7 +18,7 @@ import { Paragraph } from "@tiptap/extension-paragraph";
 import StarterKit from "@tiptap/starter-kit";
 import { useGT } from "gt-react";
 import { newlineInCode, splitBlockKeepMarks } from "@tiptap/pm/commands";
-import { isHistoryTransaction } from "@tiptap/pm/history";
+import { closeHistory, isHistoryTransaction } from "@tiptap/pm/history";
 import {
   EditorState,
   NodeSelection,
@@ -1875,8 +1875,10 @@ function ComposerPromptEditorTiptapInner(
       }
       citationRequestRef.current = null;
       citationDraftRef.current = null;
+      const restoresDraft =
+        setAside?.key === draftKey && serializeEditorDoc(setAside.state.doc).value === value;
       editor.view.updateState(
-        setAside?.key === draftKey && serializeEditorDoc(setAside.state.doc).value === value
+        restoresDraft
           ? setAside.state.reconfigure({ plugins: editor.state.plugins })
           : EditorState.create({
               doc: editor.schema.nodeFromJSON(
@@ -1889,6 +1891,12 @@ function ComposerPromptEditorTiptapInner(
               plugins: editor.state.plugins,
             }),
       );
+      if (restoresDraft) {
+        // Answer edits were the last ones grouped, so the draft's next edit must start its own step.
+        editor.view.dispatch(closeHistory(editor.state.tr));
+        const replacements = skillChipReplacements(editor.state.doc, skillLabelFor, isKnownModel);
+        if (replacements.length > 0) replaceSkillChips(editor, replacements);
+      }
     } else if (previousSnapshot.value !== value) {
       saveCitationDraft(editor, previousSnapshot.value);
       editor.commands.setContent(
