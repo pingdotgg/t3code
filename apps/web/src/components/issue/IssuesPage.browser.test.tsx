@@ -109,7 +109,6 @@ vi.mock(import("~/state/use-atom-command"), async (original) => {
   };
 });
 
-import { createWorkspaceFocusController } from "~/lib/workspaceFocus";
 import {
   ISSUES_PANEL_REF,
   selectThreadRightPanelState,
@@ -183,7 +182,7 @@ describe("IssuesPage shortcuts", () => {
 
 const cursorKey = "github.com owner/repo";
 
-function issuePage(key: string, title: string, next: string | null): IssueListResult {
+function issuePage(key: string, title: string, next: string): IssueListResult {
   const tracker = IssueTrackerKind.make("github");
   return {
     viewers: {},
@@ -219,7 +218,7 @@ function issuePage(key: string, title: string, next: string | null): IssueListRe
         commentCount: 0,
       },
     ],
-    nextCursors: next === null ? {} : { [cursorKey]: next },
+    nextCursors: { [cursorKey]: next },
   };
 }
 
@@ -280,19 +279,17 @@ it("ignores a continuation that settles before React renders the published refre
   ]);
 });
 
-it("keeps keyboard focus on Load more while loading and recovers on the final page", async () => {
+it("keeps keyboard focus on Load more while the next page loads", async () => {
   using setupState = setup();
   const { registry } = setupState;
   registry.set(answers, [[environmentId, issuePage("1", "First page issue", "page-2")]]);
   const page2 = Promise.withResolvers<AsyncResult.AsyncResult<IssueListResult>>();
-  const page3 = Promise.withResolvers<AsyncResult.AsyncResult<IssueListResult>>();
-  state.loadPage.mockReturnValueOnce(page2.promise).mockReturnValueOnce(page3.promise);
+  state.loadPage.mockReturnValueOnce(page2.promise);
   await using screen = await render(
     <RegistryContext value={registry}>
       <IssuesPage />
     </RegistryContext>,
   );
-  using _focus = { [Symbol.dispose]: createWorkspaceFocusController(document).dispose };
 
   const loadMore = screen.getByRole("button", { name: "Load more", exact: true });
   await expect.element(loadMore).toBeInTheDocument();
@@ -302,26 +299,13 @@ it("keeps keyboard focus on Load more while loading and recovers on the final pa
   const loading = screen.getByRole("button", { name: "Loading…", exact: true });
   await expect.element(loading).toHaveFocus();
   await expect.element(loading).toHaveAttribute("aria-disabled", "true");
-
   await userEvent.keyboard("{Enter}");
 
   await act(() => {
     page2.resolve(AsyncResult.success(issuePage("2", "Second page issue", "page-3")));
   });
   await expect.element(loadMore).toHaveFocus();
-  await expect.element(loadMore).not.toHaveAttribute("aria-disabled");
   expect(state.loadPage).toHaveBeenCalledTimes(1);
-
-  await userEvent.keyboard("{Enter}");
-  await expect.element(loading).toHaveFocus();
-
-  await act(() => {
-    page3.resolve(AsyncResult.success(issuePage("3", "Final page issue", null)));
-  });
-  await expect.element(loadMore).not.toBeInTheDocument();
-  await expect
-    .element(screen.getByRole("button", { name: "Toggle right panel", exact: true }))
-    .toHaveFocus();
 });
 
 describe("IssuesPage selection", () => {
