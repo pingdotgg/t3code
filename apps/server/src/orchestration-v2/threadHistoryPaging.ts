@@ -29,6 +29,17 @@ export function isConversationHistoryItem(item: Pick<OrchestrationV2TurnItem, "t
 }
 export const THREAD_HISTORY_MAX_RAW_TURNS = 150;
 
+/**
+ * A jump to an entry far back loads every row on the way, and the client shows none of
+ * them until the entry arrives. Its pages are bounded by size alone, since each extra
+ * page is a round trip that reads the thread again.
+ */
+const THREAD_HISTORY_JUMP_PAGE_POLICY = {
+  maxRawTurns: Number.POSITIVE_INFINITY,
+  maxItems: 4_000,
+  maxEncodedBytes: 8 * 1_048_576,
+} as const;
+
 export const THREAD_HISTORY_SNAPSHOT_ROW_LIMIT = THREAD_HISTORY_PAGE_POLICY.maxItems + 2;
 /** The snapshot query's row limit once the history has a user turn. */
 export const THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT = THREAD_HISTORY_PAGE_POLICY.maxTurnItems + 2;
@@ -40,6 +51,8 @@ export type ThreadHistoryPagePolicy = {
   readonly maxItems: number;
   /** Defaults to `maxItems`. */
   readonly maxTurnItems?: number | undefined;
+  /** Defaults to `THREAD_HISTORY_MAX_RAW_TURNS`. */
+  readonly maxRawTurns?: number | undefined;
   readonly maxEncodedBytes: number;
 };
 
@@ -49,6 +62,7 @@ export type ThreadHistoryCursorPayload = {
   readonly st: string;
   readonly si: string;
   readonly p: number;
+  readonly o?: number;
   readonly inclusive?: boolean;
 };
 
@@ -139,6 +153,7 @@ export function encodeThreadHistoryCursor(input: {
   readonly sourceThreadId: ThreadId | string;
   readonly sourceItemId: TurnItemId | string;
   readonly position: number;
+  readonly ordinal?: number | undefined;
   readonly inclusive?: boolean;
 }): string {
   return encodeCursorPayload({
@@ -147,6 +162,7 @@ export function encodeThreadHistoryCursor(input: {
     st: String(input.sourceThreadId),
     si: String(input.sourceItemId),
     p: input.position,
+    ...(input.ordinal === undefined ? {} : { o: input.ordinal }),
     ...(input.inclusive ? { inclusive: true } : {}),
   });
 }
@@ -181,6 +197,8 @@ export function decodeThreadHistoryCursor(cursor: string): ThreadHistoryCursorPa
     typeof parsed.p !== "number" ||
     !Number.isInteger(parsed.p) ||
     parsed.p < 0 ||
+    ("o" in parsed &&
+      (typeof parsed.o !== "number" || !Number.isInteger(parsed.o) || parsed.o < 0)) ||
     ("inclusive" in parsed && typeof parsed.inclusive !== "boolean")
   ) {
     throw new InvalidThreadHistoryCursorError();
@@ -221,7 +239,11 @@ export function isFoldableWorkItem(item: HistoryRow["item"]): boolean {
   );
 }
 
-export function deferWorkHistoryRows<Row extends HistoryRow>(items: ReadonlyArray<Row>): Row[] {
+export function deferWorkHistoryRows<Row extends HistoryRow>(
+  items: ReadonlyArray<Row>,
+  inlineLimit = THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT,
+  retainEntryId?: string,
+): Row[] {
   const blocked = new Set(
     items.flatMap(({ item }) =>
       item.runId != null &&
@@ -247,10 +269,12 @@ export function deferWorkHistoryRows<Row extends HistoryRow>(items: ReadonlyArra
   const omitted = new Set<Row>();
   const anchors = new Map<Row, Row>();
   for (const group of groups.values()) {
-    if (group.length <= THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT) continue;
+    if (group.length <= inlineLimit) continue;
     const first = group[0]!;
     const last = group.at(-1)!;
-    for (const row of group.slice(1)) omitted.add(row);
+    for (const row of group.slice(1)) {
+      if (row.sourceItemId !== retainEntryId) omitted.add(row);
+    }
     anchors.set(first, {
       ...first,
       item: {
@@ -333,7 +357,7 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
   readonly rowEncodedBytes?: ((row: Row) => number) | undefined;
   readonly prefix?: ThreadHistoryPrefix | undefined;
 }): SelectTimelinePageResult<Row> {
-  const policy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;
+  const policy: ThreadHistoryPagePolicy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;
   const rowCost = input.rowEncodedBytes ?? projectedRowEncodedBytes;
   const end = Math.min(Math.max(input.exclusiveEndIndex, 0), input.items.length);
   if (end <= 0) {
@@ -362,7 +386,8 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
       selected.length > 0 &&
       (selected.length >= maxItems ||
         (turnLimit !== undefined &&
-          (userTurns >= turnLimit || rawTurns >= THREAD_HISTORY_MAX_RAW_TURNS)))
+          (userTurns >= turnLimit ||
+            rawTurns >= (policy.maxRawTurns ?? THREAD_HISTORY_MAX_RAW_TURNS))))
     ) {
       break;
     }
@@ -395,6 +420,7 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
           sourceThreadId: oldest.sourceThreadId,
           sourceItemId: oldest.sourceItemId,
           position: oldest.position,
+          ordinal: oldest.visibility === "local" ? oldest.item.ordinal : undefined,
         })
       : null;
 
@@ -431,7 +457,20 @@ export function findCursorEndIndex(
   if (byIdentity !== -1) {
     return byIdentity + (cursor.inclusive ? 1 : 0);
   }
-  // Inclusive deferred cursors carry source ordinals; ordinary cursors carry visible positions.
+  // Rollback can hide the anchor and shift every newer row's visible position.
+  const ordinal = cursor.o;
+  if (ordinal !== undefined) {
+    const boundary = items.findIndex(
+      (row) =>
+        row.visibility === "local" &&
+        String(row.sourceThreadId) === cursor.st &&
+        row.item.ordinal !== undefined &&
+        (row.item.ordinal > ordinal ||
+          (row.item.ordinal === ordinal && String(row.sourceItemId) >= cursor.si)),
+    );
+    return boundary === -1 ? items.length : boundary;
+  }
+  // Inclusive deferred cursors carry source ordinals. Older history cursors carry positions.
   const byPosition = items.findIndex((row) =>
     cursor.inclusive
       ? String(row.sourceThreadId) === cursor.st && (row.item.ordinal ?? row.position) > cursor.p
@@ -441,9 +480,9 @@ export function findCursorEndIndex(
 }
 
 /**
- * Older pages allow twice the turns, and a targeted page widens further so it
- * reaches `throughEntryId`. Callers that re-bound a page must reuse this policy
- * or they drop the target again.
+ * Older pages allow twice the turns, and a page on the way to `throughEntryId`
+ * takes the jump policy. Callers that re-bound a page must reuse this policy or
+ * they drop the target again.
  */
 export function olderHistoryPagePolicy<Row extends HistoryRow>(input: {
   readonly items: ReadonlyArray<Row>;
@@ -461,22 +500,33 @@ export function olderHistoryPagePolicy<Row extends HistoryRow>(input: {
     (row) => (row.item.messageId ?? row.item.id) === input.throughEntryId,
   );
   if (targetIndex < 0 || targetIndex >= anchorIndex) return policy;
+  // The page stops at the user turn that holds the target.
   const turns = input.items
     .slice(targetIndex, anchorIndex)
     .filter((row) => isThreadHistoryUserTurn(row.item)).length;
   return {
-    ...policy,
-    maxUserTurns: Math.min(
-      OLDER_THREAD_USER_TURN_LIMIT * 2,
-      Math.max(
-        OLDER_THREAD_USER_TURN_LIMIT,
-        turns + (isThreadHistoryUserTurn(input.items[targetIndex]!.item) ? 0 : 1),
-      ),
-    ),
-    maxItems: policy.maxItems * 2,
-    maxTurnItems: (policy.maxTurnItems ?? policy.maxItems) * 2,
+    ...THREAD_HISTORY_JUMP_PAGE_POLICY,
+    maxUserTurns: turns + (isThreadHistoryUserTurn(input.items[targetIndex]!.item) ? 0 : 1),
   };
 }
+
+/** A jump target closer to the cursor than this loads with the rows between them. */
+export const THREAD_HISTORY_DETACH_MIN_ROWS = 1_000;
+/** How far past a jump target its page runs. Under the page's row bound, so the page reaches back to it. */
+export const THREAD_HISTORY_DETACHED_LEAD_ROWS = 350;
+/** As far as turns go: the page's turn bound less the turns it keeps before the target. */
+export const THREAD_HISTORY_DETACHED_LEAD_TURNS = OLDER_THREAD_USER_TURN_LIMIT - 3;
+/** Where the page ends when the lead does not fit. Fewer than the smallest page holds. */
+export const THREAD_HISTORY_DETACHED_TRAILING_ROWS = 30;
+/**
+ * A stretch with no user turn pages by `maxItems`, which is a screenful. A page around a
+ * jump target is the only one loaded there, so it holds what a page with a turn does.
+ */
+export const THREAD_HISTORY_DETACHED_PAGE_POLICY: ThreadHistoryPagePolicy = {
+  ...THREAD_HISTORY_PAGE_POLICY,
+  maxUserTurns: OLDER_THREAD_USER_TURN_LIMIT,
+  maxItems: THREAD_HISTORY_PAGE_POLICY.maxTurnItems,
+};
 
 export function selectHistoryPageFromCursor<Row extends HistoryRow>(input: {
   readonly items: ReadonlyArray<Row>;

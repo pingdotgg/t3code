@@ -77,8 +77,7 @@ const HTML_RENDER_SHORTCUT_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
   ...MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
 ]);
 
-export const isPdfPreviewFile = (path: string): boolean =>
-  /\.pdf$/i.test(path.split(/[?#]/, 1)[0] ?? "");
+export const isPdfPreviewFile = (path: string): boolean => /\.pdf$/i.test(path);
 
 const PdfViewer = lazy(() => import("./PdfViewer"));
 
@@ -137,7 +136,7 @@ function PdfDocumentRevision(props: {
   ) : (
     <Suspense fallback={<FileSurfaceLoading />}>
       <PdfViewer
-        src={src}
+        src={props.src}
         title={props.title}
         positionKey={props.positionKey}
         initialView={props.initialView}

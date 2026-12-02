@@ -28,7 +28,7 @@ Sidebars, the right panel, and the terminal drawer open immediately by default. 
 
 ## Custom themes
 
-On web and desktop, choose **Create theme** in **Settings → Appearance** to edit a palette, import a T3 Code or VS Code theme, or export your theme as JSON.
+On web and desktop, choose **Create theme** in **Settings → Appearance** to edit a palette, import a T3 Code or VS Code theme, or export your theme as JSON. An imported VS Code theme also colors code with its syntax colors.
 
 ### Custom CSS
 

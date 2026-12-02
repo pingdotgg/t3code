@@ -52,12 +52,13 @@ export function AssistantCitationSheet(props: {
   };
   return (
     <Sheet
-      title={gt("Quote", { $context: "noun, a quoted passage" })}
+      title={gt({ context: "noun, a quoted passage" })`Quote`}
       onClose={close}
       dismissDisabled={commentTooLong}
     >
       <ScrollView
         contentInsetAdjustmentBehavior={Platform.OS === "ios" ? "automatic" : "never"}
+        automaticallyAdjustKeyboardInsets
         contentContainerStyle={{
           paddingHorizontal: 20,
           paddingTop: 12,
@@ -74,10 +75,10 @@ export function AssistantCitationSheet(props: {
           </Text>
         </View>
         {props.onCommentChange ? (
-          <ListSection title={gt("Comment", { $context: "noun" })}>
+          <ListSection title={gt({ context: "noun" })`Comment`}>
             <TextInput
-              accessibilityLabel={gt("Comment on quote")}
-              placeholder={gt("Add an optional comment…")}
+              accessibilityLabel={gt`Comment on quote`}
+              placeholder={gt`Add an optional comment…`}
               placeholderTextColorClassName="accent-foreground-muted"
               multiline
               maxLength={ASSISTANT_CITATION_MAX_COMMENT_LENGTH}
@@ -95,13 +96,14 @@ export function AssistantCitationSheet(props: {
             ) : null}
           </ListSection>
         ) : citation.comment ? (
-          <ListSection title={gt("Comment", { $context: "noun" })}>
+          <ListSection title={gt({ context: "noun" })`Comment`}>
             <Text selectable textRole="body" className="px-4 py-3 text-foreground">
               {citation.comment}
             </Text>
           </ListSection>
         ) : null}
         <ListSection>
+<<<<<<< origin/main
           {isTaskboardCitation(citation) ? null : (
             <ListActionRow
               icon="arrow.up.right"
@@ -114,15 +116,27 @@ export function AssistantCitationSheet(props: {
               }}
             />
           )}
+=======
+          <ListActionRow
+            icon="arrow.up.right"
+            label={gt`Go to message`}
+            onPress={() => {
+              if (commentTooLong) return;
+              close();
+              requestThreadMessageJump(scopedThreadKey(citation), citation.messageId);
+              openLinkedThread(citation);
+            }}
+          />
+>>>>>>> upstream/main
           <ListActionRow
             icon="doc.on.doc"
-            label={gt("Copy quote")}
+            label={gt`Copy quote`}
             onPress={() => copyTextWithHaptic(citation.text)}
           />
           {props.onRemove ? (
             <ListActionRow
               icon="trash"
-              label={gt("Remove from draft")}
+              label={gt`Remove from draft`}
               tone="danger"
               onPress={props.onRemove}
             />

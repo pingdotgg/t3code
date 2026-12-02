@@ -44,6 +44,7 @@ export * from "./fork/fileLinkPathDepth.ts";
 export * from "./fork/anytaskDashboard.ts";
 export * from "./fork/anychat.ts";
 export * from "./managedPolicy.ts";
+export * from "./agentTools.ts";
 export * from "./git.ts";
 export * from "./vcs.ts";
 export * from "./sourceControl.ts";

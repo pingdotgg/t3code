@@ -14,6 +14,16 @@ const bitbucket = "https://bitbucket.org/workspace/repo/pull-requests/7";
 const azure = "https://dev.azure.com/org/project/_git/repo/pullrequest/7";
 
 const url = "https://github.com/owner/repo/pull/7";
+it("treats note_<id> as a timeline anchor only on GitLab merge requests", () => {
+  expect(parsePullRequestAnchor(`${gitlab}#note_123`)).toEqual({
+    kind: "timeline",
+    anchor: "note_123",
+  });
+  expect(parsePullRequestAnchor(`${url}#note_123`)).toEqual({
+    kind: "summary",
+    anchor: "note_123",
+  });
+});
 it.each(["discussion_r123", "r123", "discussion-diff-123R5-L9", "discussion-diff-123"])(
   "resolves review comment alias %s",
   (hash) => {
@@ -29,7 +39,6 @@ it.each([
   "issuecomment-123",
   "commitcomment-123",
   "event-123",
-  "note_123",
   "comment-123",
 ])("preserves timeline anchor %s", (anchor) => {
   expect(parsePullRequestAnchor(`${url}#${anchor}`)).toEqual({ kind: "timeline", anchor });
@@ -39,7 +48,6 @@ it("normalizes and matches mixed-case timeline anchors", () => {
     ["ISSUECOMMENT-123", "issuecomment-123"],
     ["PullRequestReview-9", "pullrequestreview-9"],
     ["DISCUSSION_R123", "discussion_r123"],
-    ["NOTE_5", "note_5"],
   ] as const) {
     expect(parsePullRequestAnchor(`${url}#${raw}`)).toEqual({
       kind: "timeline",
@@ -141,6 +149,22 @@ it("keeps the commit scope of a PR diff permalink", () => {
   expect(pullRequestLinkCommit(`${gitlab}?commit_id=${sha}`)).toBeNull();
 });
 
+it("opens a SHA-256 commit named by a PR link", () => {
+  const sha = "a".repeat(64);
+  const commit = `${forgejo}/commits/${sha}`;
+  const digest = "fe0ea98c799ff6bd74b212310873eb13adb520aa";
+  expect(parsePullRequestAnchor(commit)).toEqual({ kind: "code" });
+  expect(pullRequestLinkCommit(commit)).toBe(sha);
+  expect(parsePullRequestAnchor(`${commit}#diff-${digest}R5`)).toEqual({
+    kind: "diff",
+    digest,
+    range: { start: 5, side: "right", end: 5, endSide: "right" },
+  });
+  expect(pullRequestLinkCommit(`${commit}#diff-${digest}R5`)).toBe(sha);
+  expect(parsePullRequestAnchor(`${forgejo}/commits/${"a".repeat(50)}`)).toBeNull();
+  expect(pullRequestLinkCommit(`${forgejo}/commits/${"a".repeat(50)}`)).toBeNull();
+});
+
 it("reads GitLab file and line anchors, letting a removed old line win", () => {
   const digest = "c".repeat(40);
   const diff = (range: object | null, at = digest) => ({ kind: "diff", digest: at, range });
@@ -153,7 +177,7 @@ it("reads GitLab file and line anchors, letting a removed old line win", () => {
   expect(parsePullRequestAnchor(`${gitlab}/diffs#${digest}`)).toEqual(diff(null));
   expect(parsePullRequestAnchor(`${gitlab}/diffs#diff-content-${digest}`)).toEqual(diff(null));
   expect(parsePullRequestAnchor(`${gitlab}/diffs?file=${digest}`)).toEqual(diff(null));
-  expect(parsePullRequestAnchor(`${gitlab}/diffs?file=${digest}#note_5`)).toEqual({
+  expect(parsePullRequestAnchor(`${gitlab}/diffs?file=${digest}#NOTE_5`)).toEqual({
     kind: "timeline",
     anchor: "note_5",
   });
@@ -172,6 +196,23 @@ it("reads GitLab file and line anchors, letting a removed old line win", () => {
   expect(parsePullRequestAnchor(`${gitlab}#${digest}_248_253`)).toEqual(code);
   expect(parsePullRequestAnchor(`${gitlab}#${digest}`)).toEqual(diff(null));
   expect(parsePullRequestAnchor(`${gitlab}?file=${digest}`)).toBeNull();
+});
+
+it("reads a SHA-like heading on a non-GitLab PR as a summary anchor", () => {
+  const heading = "0123456789abcdef0123456789abcdef01234567";
+  expect(parsePullRequestAnchor(`${url}#${heading}`)).toEqual({ kind: "summary", anchor: heading });
+  expect(parsePullRequestAnchor(`${url}#line_${heading.slice(0, 9)}_12`)).toEqual({
+    kind: "summary",
+    anchor: `line_${heading.slice(0, 9)}_12`,
+  });
+  expect(parsePullRequestAnchor(`${gitlab}/diffs#${heading}`)).toEqual({
+    kind: "diff",
+    digest: heading,
+    range: null,
+  });
+  expect(
+    parsePullRequestAnchor(`https://git.example.com/a/b/-/merge_requests/3#${heading}`),
+  ).toMatchObject({ kind: "diff" });
 });
 
 it.each([

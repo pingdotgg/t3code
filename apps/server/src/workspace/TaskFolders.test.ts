@@ -254,6 +254,28 @@ it.live("keeps a Git project and its sibling repository side by side", () =>
   ),
 );
 
+it.effect.each([
+  { projectIsRepository: false, laysOutFolder: false, refused: true },
+  { projectIsRepository: true, laysOutFolder: false, refused: false },
+  { projectIsRepository: false, laysOutFolder: true, refused: false },
+])(
+  "refuses a plan with none of nine repositories only when nothing else makes a checkout (repository: $projectIsRepository, layout: $laysOutFolder)",
+  ({ projectIsRepository, laysOutFolder, refused }) =>
+    Effect.gen(function* () {
+      const result = yield* TaskFolders.requireSomeRepository({
+        projectId,
+        projectRoot: "/work/shop",
+        projectIsRepository,
+        anchor: "/work/shop",
+        repositories: [],
+        trackedRepositories: Array.from({ length: 9 }, (_, index) => `/work/shop/r${index}`),
+        laysOutFolder,
+      }).pipe(Effect.exit);
+      // A repository's task folder holds the project's own worktree; a layout makes its own.
+      assert.equal(Exit.isFailure(result), refused);
+    }),
+);
+
 it.effect("finds no common folder for two Windows drives instead of climbing forever", () =>
   Effect.gen(function* () {
     const path = yield* Path.Path;
@@ -485,6 +507,13 @@ it.live("adopts the checkouts a project's own layout command makes, and runs its
       state.workspaceRoot = shop;
       state.trackedFolders = tracked(api, web);
       yield* approveLayoutCommands;
+      // Choosing no repository still leaves the layout its checkouts to make.
+      const unchosen = yield* (yield* TaskFolders.TaskFolders).plan({
+        projectId,
+        repositories: [],
+      });
+      assert.isTrue(unchosen?.laysOutFolder);
+      yield* TaskFolders.requireSomeRepository(unchosen);
 
       const { taskFolder } = yield* create("feature", undefined, "main");
 
@@ -932,7 +961,7 @@ it.live("removes what it created when one repository fails", () =>
 it.live("selects every tracked repository up to eight and none beyond", () =>
   withState((state) =>
     Effect.gen(function* () {
-      const { fileSystem, path, tmp, repository } = yield* fixture;
+      const { fileSystem, path, tmp, run, repository } = yield* fixture;
       const taskFolders = yield* TaskFolders.TaskFolders;
       // Outside the project folder, so the stored list alone says which are tracked.
       const folders = yield* Effect.forEach(
@@ -954,6 +983,12 @@ it.live("selects every tracked repository up to eight and none beyond", () =>
       );
 
       state.trackedFolders = tracked(...folders.slice(0, 8), plain);
+      assert.lengthOf((yield* taskFolders.plan({ projectId }))!.repositories, 8);
+      // One with no commit yet does not count toward the eight.
+      const unborn = path.join(tmp, "repos", "unborn");
+      yield* fileSystem.makeDirectory(unborn, { recursive: true });
+      yield* run(unborn, "init", "-b", "main");
+      state.trackedFolders = tracked(...folders.slice(0, 8), unborn, plain);
       assert.lengthOf((yield* taskFolders.plan({ projectId }))!.repositories, 8);
 
       state.trackedFolders = tracked(...folders, plain);
@@ -1060,7 +1095,10 @@ it.live("adds a repository to an existing task folder on the thread's branch", (
           recreate: () => Effect.die("an existing checkout is never recreated"),
         })
         .pipe(Effect.flip);
-      assert.include(refused.detail, "is not a worktree of");
+      assert.equal(
+        refused.message,
+        "The web folder holds a separate checkout instead of the thread's worktree. Move it away and try again.",
+      );
     }),
   ),
 );
@@ -1147,6 +1185,25 @@ it.live("takes back a checkout whose hook failed and restores the repository's l
       assert.equal(yield* fileSystem.readLink(path.join(root, "tools", "web")), web);
       assert.equal(yield* worktreeCount(web), 1);
       assert.notInclude(yield* run(web, "branch", "--list", "feature"), "feature");
+    }),
+  ),
+);
+
+it.live("takes back a checkout whose hook failed when creating a task folder", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, run, repository, worktreeCount } = yield* fixture;
+      const shop = path.join(tmp, "shop");
+      const api = yield* repository("shop/api");
+      state.workspaceRoot = shop;
+      // Git keeps a worktree whose post-checkout hook failed.
+      const hook = path.join(api, ".git", "hooks", "post-checkout");
+      yield* fileSystem.writeFileString(hook, "#!/bin/sh\nexit 1\n");
+      yield* fileSystem.chmod(hook, 0o755);
+
+      yield* create("feature", [{ path: api }]).pipe(Effect.flip);
+      assert.equal(yield* worktreeCount(api), 1);
+      assert.notInclude(yield* run(api, "branch", "--list", "feature"), "feature");
     }),
   ),
 );
@@ -1273,7 +1330,7 @@ it.live("resumes once an excluded dependency's worktree is replaced by a clone",
 
       // Tracked by hand, the clone is still not the thread's worktree.
       state.trackedFolders = tracked(dependency);
-      assert.include((yield* Effect.flip(restore)).detail, "is not a worktree of");
+      assert.equal((yield* Effect.flip(restore))._tag, "TaskFolderCheckoutBlockedError");
 
       state.trackedFolders = [];
       yield* restore;

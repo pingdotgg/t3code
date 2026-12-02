@@ -35,6 +35,7 @@ export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,
   threadFamilies.snapshotAtom,
   environmentShell.statusAtom,
+  environmentShell.commandHistoryAtom,
 );
 const environmentThreads = displayModeThreadStates(
   createEnvironmentThreadStateAtoms(connectionAtomRuntime),

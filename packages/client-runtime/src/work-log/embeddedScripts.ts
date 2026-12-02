@@ -66,7 +66,7 @@ const PYTHON: Interpreter = {
   // Bundles like -uc and -IBc; -W and -X take a value, so a c after them is that value.
   inline: flagIn("-c"),
   shortFlags: /^-(?!-)[bBdEiIOPqRsStuvx]*/u,
-  valueOptions: new Set(["-W", "-X"]),
+  valueOptions: new Set(["-W", "-X", "--check-hash-based-pycs"]),
   scriptFileOptions: new Set(["-m"]),
   stdin: "without-script-file",
 };
@@ -118,6 +118,8 @@ const INTERPRETERS: Record<string, Interpreter> = {
       "--env-file",
       "--env-file-if-exists",
       "--experimental-loader",
+      "--title",
+      "--inspect-port",
     ]),
     stdin: "without-script-file",
   },
@@ -205,7 +207,28 @@ function isJxa(args: ReadonlyArray<Word>): boolean {
 
 const PROGRAM_WRAPPERS: Record<string, ReadonlySet<string>> = {
   env: new Set(["-u", "--unset", "-C", "--chdir"]),
-  sudo: new Set(["-u", "--user", "-g", "--group", "-C", "-D", "--chdir"]),
+  sudo: new Set([
+    "-u",
+    "--user",
+    "-g",
+    "--group",
+    "-C",
+    "--close-from",
+    "-D",
+    "--chdir",
+    "-p",
+    "--prompt",
+    "-h",
+    "--host",
+    "-r",
+    "--role",
+    "-t",
+    "--type",
+    "-T",
+    "--command-timeout",
+    "-R",
+    "--chroot",
+  ]),
   nice: new Set(["-n", "--adjustment"]),
   nohup: new Set(),
   exec: new Set(["-a"]),
@@ -334,7 +357,11 @@ function programIndex(words: ReadonlyArray<Word>): number {
       // `env -- FOO=1 cmd` still takes assignments after the options end.
       if (isOption || /^[A-Za-z_]\w*=/u.test(value)) {
         const takesValue =
-          isOption && (valueOptions.has(value) || (isTimeout && /^-[fpv]*[ks]$/u.test(value)));
+          isOption &&
+          (valueOptions.has(value) ||
+            (isTimeout && /^-[fpv]*[ks]$/u.test(value)) ||
+            (name === "env" && /^-[i0v]+[uC]$/u.test(value)) ||
+            (name === "sudo" && /^-[ABEHKNPSVbiklnsv]+[ugCDprtTR]$/u.test(value)));
         index += takesValue ? 2 : 1;
       } else {
         break;
@@ -442,10 +469,11 @@ function interpreterArgs(
         if ((shellInline || useStdin) && name.startsWith("--") && LONG_OPTIONS_FIRST.has(program)) {
           return { scripts, scriptFromFile: true };
         }
+        // zsh and ksh attach `-o` names (`-oshwordsplit`).
+        const opts = program === "zsh" || program === "ksh" ? flag.split("o", 1)[0]! : flag;
         // `-c` makes the first operand the script, so more options may follow it.
-        if (interpreter.inline(name)) shellInline = true;
-        // `-s` reads the script from stdin even with operands; zsh and ksh attach `-o` names (`-oshwordsplit`).
-        const opts = program === "zsh" || program === "ksh" ? flag.split(/[oO]/u, 1)[0]! : flag;
+        if (interpreter.inline(opts)) shellInline = true;
+        // `-s` reads the script from stdin even with operands.
         if (/^[+-][a-zA-Z]*s[a-zA-Z]*$/u.test(opts)) useStdin = opts[0] === "-";
         if (value === undefined) index += shellOptionValues(program, flag);
         continue;
@@ -489,7 +517,9 @@ function shellOptionValues(program: string, flag: string): number {
     return (program === "bash" || program === "sh") && SHELL.valueOptions?.has(flag) ? 1 : 0;
   }
   // zsh and ksh take an `-o` value attached (`-oextendedglob`); other shells read one word per o or O in a bundle (`-oe pipefail`).
-  if (program === "zsh" || program === "ksh") return /^[-+][a-zA-Z]*[oO]$/u.test(flag) ? 1 : 0;
+  if (program === "zsh" || program === "ksh") {
+    return /^[-+][a-zA-Z]+$/u.test(flag) && flag.indexOf("o") === flag.length - 1 ? 1 : 0;
+  }
   return /^[-+][a-zA-Z]+$/u.test(flag) ? (flag.match(/[oO]/gu)?.length ?? 0) : 0;
 }
 

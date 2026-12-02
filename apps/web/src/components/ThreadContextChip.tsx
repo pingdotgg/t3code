@@ -67,7 +67,7 @@ export function ThreadContextChip(props: {
                 onDragStart={props.onDragStart}
               />
             }
-            aria-label={gt("Thread, {title}", { title })}
+            aria-label={gt`Thread, ${{ title }}`}
             data-markdown-copy={props.copyMarkdown}
             className="no-underline"
           >
