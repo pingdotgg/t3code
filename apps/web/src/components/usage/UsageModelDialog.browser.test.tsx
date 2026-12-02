@@ -121,7 +121,6 @@ function ModelDialogOnUsage({ input }: { readonly input: UsageSummaryInput }) {
         hours: [],
         resolution: "day",
         timeZone: "UTC",
-        referenceTime: undefined,
         hour12: false,
       }}
       onSetPrice={() => {}}

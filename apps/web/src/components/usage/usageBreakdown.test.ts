@@ -1,6 +1,6 @@
 import { enumerateHourStarts, formatHourShort, makeWindow } from "@t3tools/shared/usageFormat";
 import type { ModelTotals } from "@t3tools/shared/usageMerge";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { breakdownHourLabel, cacheHitRate, costPerMillionTokens } from "./usageBreakdown";
 
@@ -52,18 +52,20 @@ describe("model rates", () => {
 
 describe("breakdownHourLabel", () => {
   it("dates the repeated wall hour on either side of a spring-forward day", () => {
-    const window = {
-      ...makeWindow(1, new Date("2026-03-08T14:30:00Z"), "hour"),
-      timeZone: "America/New_York",
-    };
+    // The window follows the viewer's clock hours, so the viewer is in New York at 10:30.
+    const resolved = new Intl.DateTimeFormat().resolvedOptions();
+    using _zone = vi
+      .spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions")
+      .mockReturnValue({ ...resolved, timeZone: "America/New_York" });
+    const window = makeWindow(1, new Date("2026-03-08T14:30:00Z"), "hour");
     const hours = enumerateHourStarts(window.sinceTime ?? "", window.untilTime ?? "");
     const first = hours[0] ?? "";
     const last = hours.at(-1) ?? "";
-    expect([first, last]).toEqual(["2026-03-07T14:30:00.000Z", "2026-03-08T13:30:00.000Z"]);
+    expect([first, last]).toEqual(["2026-03-07T15:00:00.000Z", "2026-03-08T14:00:00.000Z"]);
 
-    expect(breakdownHourLabel(first, hours, window.timeZone, true)).toBe("Mar 7, 9 AM");
-    expect(breakdownHourLabel(last, hours, window.timeZone, true)).toBe("Mar 8, 9 AM");
-    expect(breakdownHourLabel(hours[1] ?? "", hours, window.timeZone, true)).toBe("10 AM");
+    expect(breakdownHourLabel(first, hours, window.timeZone, true)).toBe("Mar 7, 10 AM");
+    expect(breakdownHourLabel(last, hours, window.timeZone, true)).toBe("Mar 8, 10 AM");
+    expect(breakdownHourLabel(hours[1] ?? "", hours, window.timeZone, true)).toBe("11 AM");
   });
 
   it("keeps hour-only labels when the window's ends differ", () => {
