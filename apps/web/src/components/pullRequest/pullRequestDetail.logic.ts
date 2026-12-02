@@ -552,6 +552,8 @@ export function visibleBody(body: string): string | null {
 export function pullRequestBodyPreview(body: string): string {
   return body
     .replace(/<!--[\s\S]*?-->/gu, "")
+    .replace(/<details\b[^>]*>[\s\S]*?<\/details>/giu, " ")
+    .replace(/<\/?[a-z][^>]*>/giu, " ")
     .replace(/^\s*>?\s*\[!\w+\]\s*$/gmu, "")
     .replace(/!?(\[([^\]]+)\])\([^)]*\)/gu, "$2")
     .replace(/^[\s>#*-]+/gmu, "")
@@ -669,12 +671,225 @@ export function filterPullRequestConversationItems(
   );
 }
 
+/**
+ * Page conversation talk items; when `isQuiet` is supplied, budget slots by primary (non-quiet)
+ * conversations so folded runs never spend the page budget.
+ */
 export function pagePullRequestConversationItems(
   items: ReadonlyArray<PullRequestConversationItem>,
   count: number,
+  isQuiet?: (item: PullRequestConversationItem) => boolean,
 ): { readonly shown: ReadonlyArray<PullRequestConversationItem>; readonly hidden: number } {
-  const shown = items.slice(Math.max(0, items.length - count));
-  return { shown, hidden: items.length - shown.length };
+  if (!isQuiet) {
+    const shown = items.slice(Math.max(0, items.length - count));
+    return { shown, hidden: items.length - shown.length };
+  }
+  let totalPrimary = 0;
+  for (const item of items) {
+    if (!isQuiet(item)) totalPrimary += 1;
+  }
+  if (totalPrimary <= count) return { shown: items, hidden: 0 };
+  if (count <= 0) return { shown: [], hidden: totalPrimary };
+  let seenPrimary = 0;
+  let cutIndex = items.length;
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    if (!isQuiet(items[index]!)) {
+      seenPrimary += 1;
+      if (seenPrimary === count) {
+        cutIndex = index;
+        break;
+      }
+    }
+  }
+  return { shown: items.slice(cutIndex), hidden: totalPrimary - count };
+}
+
+export function isPullRequestThreadOutdatedBotOnly(
+  item: Extract<PullRequestConversationItem, { readonly kind: "thread" }>,
+): boolean {
+  return (
+    item.thread.isOutdated &&
+    !item.thread.isResolved &&
+    pullRequestConversationItemComments(item).every((comment) => comment.author?.isBot === true)
+  );
+}
+
+/** Review URLs that own at least one open, non-quiet thread so their review row stays visible. */
+export function pullRequestOpenThreadReviewUrls(
+  threads: ReadonlyArray<PullRequestConversationThread>,
+): ReadonlySet<string> {
+  const urls = new Set<string>();
+  for (const thread of threads) {
+    if (thread.isResolved) continue;
+    if (thread.isOutdated && thread.comments.every((comment) => comment.author?.isBot === true)) {
+      continue;
+    }
+    for (const comment of thread.comments) {
+      if (comment.reviewUrl) urls.add(comment.reviewUrl);
+    }
+  }
+  return urls;
+}
+
+/**
+ * Whether a conversation entry needs nobody's attention and should fold into a quiet run:
+ * resolved or dismissed threads, bot-only outdated threads, dismissed reviews, bot approvals,
+ * bot summary comments, and bot reviews with no open thread. Human comments and reviews stay out.
+ */
+export function isPullRequestConversationItemQuiet(
+  item: PullRequestConversationItem,
+  openThreadReviewUrls: ReadonlySet<string>,
+): boolean {
+  if (item.kind === "thread") {
+    return (
+      isPullRequestCommentFinished(item.root, item.thread) ||
+      isPullRequestThreadOutdatedBotOnly(item)
+    );
+  }
+  const outcome = pullRequestReviewOutcome(item.comment.reviewState);
+  if (outcome === "dismissed") return true;
+  if (item.comment.author?.isBot !== true) return false;
+  if (
+    item.comment.kind === "review" &&
+    outcome !== "approved" &&
+    item.comment.url !== null &&
+    openThreadReviewUrls.has(item.comment.url)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+type PullRequestConversationFoldKind =
+  | "resolved"
+  | "dismissed"
+  | "resolved-or-dismissed"
+  | "automatic"
+  | "mixed";
+
+interface PullRequestConversationFoldSummary {
+  readonly count: number;
+  readonly kind: PullRequestConversationFoldKind;
+  readonly authors: ReadonlyArray<string>;
+}
+
+export type PullRequestConversationDisplayEntry =
+  | { readonly kind: "item"; readonly item: PullRequestConversationItem }
+  | {
+      readonly kind: "fold";
+      readonly id: string;
+      readonly items: ReadonlyArray<PullRequestConversationItem>;
+      readonly summary: PullRequestConversationFoldSummary;
+    };
+
+function summarizeFoldRun(
+  run: ReadonlyArray<PullRequestConversationItem>,
+): PullRequestConversationFoldSummary {
+  let hasResolved = false;
+  let hasDismissed = false;
+  let hasAutomatic = false;
+  const authors: string[] = [];
+  const seenAuthors = new Set<string>();
+  for (const entry of run) {
+    if (entry.kind === "thread") {
+      hasResolved = true;
+      const login = entry.root.author?.login;
+      if (login && !seenAuthors.has(login)) {
+        seenAuthors.add(login);
+        authors.push(login);
+      }
+    } else {
+      const outcome = pullRequestReviewOutcome(entry.comment.reviewState);
+      if (outcome === "dismissed") hasDismissed = true;
+      else if (entry.comment.author?.isBot === true) hasAutomatic = true;
+      const login = entry.comment.author?.login;
+      if (login && !seenAuthors.has(login)) {
+        seenAuthors.add(login);
+        authors.push(login);
+      }
+    }
+  }
+  const kind: PullRequestConversationFoldKind =
+    hasAutomatic && (hasResolved || hasDismissed)
+      ? "mixed"
+      : hasAutomatic
+        ? "automatic"
+        : hasResolved && hasDismissed
+          ? "resolved-or-dismissed"
+          : hasDismissed
+            ? "dismissed"
+            : "resolved";
+  return { count: run.length, kind, authors };
+}
+
+/** Collapse contiguous quiet runs in display order into single fold rows in place. */
+export function groupPullRequestConversationEntries(
+  items: ReadonlyArray<PullRequestConversationItem>,
+  isQuiet: (item: PullRequestConversationItem) => boolean,
+): ReadonlyArray<PullRequestConversationDisplayEntry> {
+  const entries: PullRequestConversationDisplayEntry[] = [];
+  let quietRun: PullRequestConversationItem[] = [];
+  const flush = () => {
+    if (quietRun.length === 0) return;
+    const stableId = quietRun.map((entry) => entry.id).toSorted()[0] ?? quietRun[0]!.id;
+    entries.push({
+      kind: "fold",
+      id: `fold:${stableId}`,
+      items: quietRun,
+      summary: summarizeFoldRun(quietRun),
+    });
+    quietRun = [];
+  };
+  for (const item of items) {
+    if (isQuiet(item)) {
+      quietRun.push(item);
+    } else {
+      flush();
+      entries.push({ kind: "item", item });
+    }
+  }
+  flush();
+  return entries;
+}
+
+export function formatPullRequestConversationFoldLabel(
+  summary: PullRequestConversationFoldSummary,
+  resolve: MessageResolver = m,
+): string {
+  switch (summary.kind) {
+    case "resolved":
+      return resolve(
+        msg("{count, plural, one {1 resolved thread} other {{count} resolved threads}}", {
+          count: summary.count,
+        }),
+      );
+    case "dismissed":
+      return resolve(
+        msg("{count, plural, one {1 dismissed review} other {{count} dismissed reviews}}", {
+          count: summary.count,
+        }),
+      );
+    case "resolved-or-dismissed":
+      return resolve(
+        msg(
+          "{count, plural, one {1 resolved or dismissed} other {{count} resolved or dismissed}}",
+          { count: summary.count },
+        ),
+      );
+    case "automatic":
+      return resolve(
+        msg("{count, plural, one {1 automatic} other {{count} automatic}}", {
+          count: summary.count,
+        }),
+      );
+    case "mixed":
+      return resolve(
+        msg(
+          "{count, plural, one {1 resolved or automatic} other {{count} resolved or automatic}}",
+          { count: summary.count },
+        ),
+      );
+  }
 }
 
 /** One entry on the timeline rail: pushes, checks and reviews, never the conversation. */

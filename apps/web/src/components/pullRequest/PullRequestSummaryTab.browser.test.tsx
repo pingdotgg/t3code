@@ -614,6 +614,8 @@ it("opens comment timestamps through the link-target setting, not a popup", asyn
       comments: [comment("1", null), comment("2", "DISMISSED")],
       commentCount: 2,
     });
+    // The dismissed review is folded into a quiet row; expand the fold to reach its timestamp link.
+    await userEvent.click(screen.getByRole("button", { name: /^1 dismissed review/ }));
     for (const id of ["1", "2"]) {
       const href = `${detail.url}#review-${id}`;
       const link = screen.container.querySelector(`a[href="${href}"]`);
@@ -706,4 +708,113 @@ it("opens a thread's remaining replies through the link-target setting, not a po
       event: expect.anything(),
     },
   );
+});
+
+it("folds finished and automatic runs in place, counts primary comments, and reveals linked folded comments", async () => {
+  setup();
+  localStorage.setItem(
+    "t3code:pull-request-comment-filter:v1",
+    JSON.stringify({ bots: true, resolved: true }),
+  );
+  const bot = { login: "coderabbitai", name: null, avatarUrl: null, isBot: true };
+  const human = { login: "reviewer", name: null, avatarUrl: null };
+  const linkedUrl = `${detail.url}#discussion_r99`;
+  const value: PullRequestDetailView = {
+    ...detail,
+    commentCount: 4,
+    comments: [
+      {
+        id: "bot-rev",
+        kind: "review",
+        author: bot,
+        body: "**Actionable comments posted: 1**",
+        createdAt: "2026-09-01T10:00:00Z",
+        url: `${detail.url}#pullrequestreview-1`,
+        path: null,
+        reviewState: "COMMENTED",
+      },
+      {
+        id: "human-note",
+        kind: "issue-comment",
+        author: human,
+        body: "Human note stays visible",
+        createdAt: "2026-09-01T11:00:00Z",
+        url: `${detail.url}#issuecomment-1`,
+        path: null,
+        reviewState: null,
+      },
+    ],
+    reviewThreads: [
+      {
+        id: "resolved-thread",
+        path: "packages/client-runtime/src/connection/connectionManager.ts",
+        line: 42,
+        side: "right",
+        isResolved: true,
+        isOutdated: false,
+        comments: [
+          {
+            id: "rt-1",
+            author: bot,
+            body: "Resolved folded finding",
+            createdAt: "2026-09-01T10:05:00Z",
+            url: linkedUrl,
+          },
+        ],
+      },
+    ],
+  };
+  try {
+    await using screen = await render(value);
+    // Heading counts only the 1 primary (human) comment, not the folded bot review or resolved thread.
+    const heading = screen.container.querySelector('section[aria-label="Conversation"] button')!;
+    expect(heading.textContent).toContain("Conversation");
+    expect(heading.textContent).toContain("1");
+    await expect
+      .element(screen.getByText("Human note stays visible", { exact: true }))
+      .toBeVisible();
+    const foldButton = screen.getByRole("button", { name: /^2 resolved or automatic/ });
+    await expect.element(foldButton).toBeVisible();
+    expect(screen.visibleText()).not.toContain("connectionManager.ts:42");
+
+    // Expanding the fold shows the resolved thread row with the filename visible.
+    await userEvent.click(foldButton);
+    await expect
+      .element(screen.getByText("connectionManager.ts:42", { exact: true }))
+      .toBeVisible();
+  } finally {
+    localStorage.removeItem("t3code:pull-request-comment-filter:v1");
+  }
+
+  // A link targeting a comment inside a fold opens both the fold and the resolved thread automatically.
+  localStorage.setItem(
+    "t3code:pull-request-comment-filter:v1",
+    JSON.stringify({ bots: true, resolved: true }),
+  );
+  try {
+    const settled = vi.fn();
+    await using screen = await renderUi(
+      <div style={{ height: 600 }}>
+        <PullRequestSummaryTab
+          scrollerRef={() => {}}
+          environmentId={EnvironmentId.make("environment")}
+          threadRef={null}
+          reference={value}
+          detail={value}
+          observedAt={value.observedAt}
+          activityPending={false}
+          activityError={null}
+          onRefresh={() => {}}
+          revealUrl={linkedUrl}
+          onRevealSettled={settled}
+        />
+      </div>,
+    );
+    await expect
+      .element(screen.getByText("Resolved folded finding", { exact: true }))
+      .toBeVisible();
+    await vi.waitFor(() => expect(settled).toHaveBeenCalledWith(linkedUrl));
+  } finally {
+    localStorage.removeItem("t3code:pull-request-comment-filter:v1");
+  }
 });

@@ -75,7 +75,11 @@ import { ReviewThreadCard } from "./PullRequestReviewAnnotation";
 import { PullRequestActivityUnavailableState } from "./PullRequestActivityUnavailableState";
 import {
   filterPullRequestConversationItems,
+  formatPullRequestConversationFoldLabel,
+  groupPullRequestConversationEntries,
   isPullRequestCommentFinished,
+  isPullRequestConversationItemQuiet,
+  isPullRequestThreadOutdatedBotOnly,
   orderPullRequestComments,
   pagePullRequestConversationItems,
   pullRequestBodyPreview,
@@ -83,9 +87,11 @@ import {
   pullRequestConversationItems,
   pullRequestConversationSummary,
   pullRequestFindingKey,
+  pullRequestOpenThreadReviewUrls,
   pullRequestReviewOutcome,
   visibleBody,
   type PullRequestChatSubject,
+  type PullRequestConversationDisplayEntry,
   type PullRequestConversationItem,
   type PullRequestFinding,
 } from "./pullRequestDetail.logic";
@@ -105,6 +111,7 @@ import { PullRequestCommentBody } from "./PullRequestCommentBody";
 import { PullRequestMoreReplies } from "./PullRequestMoreReplies";
 import {
   PullRequestCommentTime,
+  PullRequestConversationFold,
   PullRequestResolvedThreadRow,
   PullRequestReviewEntry,
 } from "./PullRequestQuietEntries";
@@ -551,20 +558,34 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     );
   const conversation = pullRequestConversationSummary(detail);
   const pinnedIds = new Set(conversation.changeRequests.map((entry) => entry.comment.id));
-  // A dismissed root belongs with the collapsed talk even if its thread is unresolved.
+  // A dismissed root or outdated bot-only thread belongs with the folded talk, not promoted open threads.
   const openThreadIds = new Set(
     filteredItems.flatMap((item) =>
-      item.kind === "thread" && !isPullRequestCommentFinished(item.root, item.thread)
+      item.kind === "thread" &&
+      !isPullRequestCommentFinished(item.root, item.thread) &&
+      !isPullRequestThreadOutdatedBotOnly(item)
         ? [item.id]
         : [],
     ),
   );
   const openThreads = conversation.openThreads.filter((thread) => openThreadIds.has(thread.id));
+  const openThreadReviewUrls = pullRequestOpenThreadReviewUrls(openThreads);
   const promotedIds = new Set(openThreads.map((thread) => thread.id));
   const talkItems = filteredItems.filter((item) =>
     item.kind === "thread" ? !promotedIds.has(item.id) : !pinnedIds.has(item.id),
   );
-  // Open threads lead, but share the same mounting budget as the remaining conversation.
+  const isQuietItem = (item: PullRequestConversationItem) =>
+    isPullRequestConversationItemQuiet(item, openThreadReviewUrls);
+  const hasQuietItems = talkItems.some(isQuietItem);
+  const primaryCommentCount =
+    conversation.changeRequests.length +
+    openThreads.reduce((count, thread) => count + thread.comments.length, 0) +
+    talkItems.reduce(
+      (count, item) =>
+        count + (isQuietItem(item) ? 0 : pullRequestConversationItemComments(item).length),
+      0,
+    );
+  // Open threads lead, and share the mounting budget only with primary (non-folded) conversations.
   const pagedOpenThreads = openThreads.slice(0, shownConversations);
   const linkedOpenThread = openThreads.find((thread) =>
     thread.comments.some((comment) => matchesLink(comment.url)),
@@ -576,17 +597,19 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   const page = pagePullRequestConversationItems(
     talkItems,
     Math.max(0, shownConversations - pagedOpenThreads.length),
+    isQuietItem,
   );
   const linkedTalkItem = talkItems.find(itemMatchesLink);
   const extraLinkedItem =
     linkedTalkItem && !page.shown.includes(linkedTalkItem) ? linkedTalkItem : null;
   const recentItems = extraLinkedItem ? [...page.shown, extraLinkedItem] : page.shown;
-  const hiddenTalkCount = page.hidden - (extraLinkedItem ? 1 : 0);
+  const hiddenTalkCount = page.hidden - (extraLinkedItem && !isQuietItem(extraLinkedItem) ? 1 : 0);
   const hiddenConversationCount = openThreads.length - visibleOpenThreads.length + hiddenTalkCount;
   const [commentOrder, setCommentOrder] = useState(
     () => summaryViewByScopeKey.get(viewKey)?.order ?? "newest",
   );
   const visibleItems = orderPullRequestComments(recentItems, commentOrder);
+  const displayEntries = groupPullRequestConversationEntries(visibleItems, isQuietItem);
   const showOldestCommentsButton =
     hiddenConversationCount > 0 ? (
       <Button
@@ -595,13 +618,15 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         className="w-full"
         onClick={() => setShown({ url: detail.url, count: shownConversations + COMMENT_PAGE })}
       >
-        {gt(
-          "{count, plural, one {Show {shown} more conversation ({count} hidden)} other {Show {shown} more conversations ({count} hidden)}}",
-          {
-            count: hiddenConversationCount,
-            shown: Math.min(hiddenConversationCount, COMMENT_PAGE),
-          },
-        )}
+        {hiddenConversationCount <= COMMENT_PAGE
+          ? gt(
+              "{count, plural, one {Show 1 more conversation} other {Show {count} more conversations}}",
+              { count: hiddenConversationCount },
+            )
+          : gt("Show {shown} of {count} more conversations", {
+              shown: COMMENT_PAGE,
+              count: hiddenConversationCount,
+            })}
       </Button>
     ) : null;
   const replyToThread = useAtomCommand(pullRequestEnvironment.replyToThread, {
@@ -891,7 +916,13 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     );
   };
 
-  const renderReview = (comment: PullRequestComment, footer?: ReactNode) => {
+  const actionSlotCount = ((onAddToChat ? 1 : 0) + (onFixFinding ? 1 : 0)) as 0 | 1 | 2;
+
+  const renderReview = (
+    comment: PullRequestComment,
+    footer?: ReactNode,
+    { aligned = false }: { aligned?: boolean } = {},
+  ) => {
     const body = visibleBody(comment.body);
     const outcome = pullRequestReviewOutcome(comment.reviewState);
     const finding: PullRequestFinding | null =
@@ -900,6 +931,33 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     const reactions = comment.reactions ?? [];
     const hasDetail = body !== null || commentEditing.canEdit(comment) || reactions.length > 0;
     const actor = comment.author;
+    const addButton =
+      onAddToChat && chat !== null ? (
+        <AddToChatIconButton onClick={() => onAddToChat(chat)} />
+      ) : null;
+    const fixButton =
+      onFixFinding && finding ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                size="icon-xs"
+                variant="ghost-muted"
+                aria-label={fixFindingLabel}
+                disabled={pendingFinding !== null && pendingFinding !== undefined}
+                onClick={() => onFixFinding(finding)}
+              />
+            }
+          >
+            <HammerIcon className="size-3" />
+          </TooltipTrigger>
+          <TooltipPopup>
+            {pendingFinding === pullRequestFindingKey(finding)
+              ? gt("Preparing...")
+              : fixFindingLabel}
+          </TooltipPopup>
+        </Tooltip>
+      ) : null;
     return (
       <div
         key={`${detail.url}:${comment.id}:${matchesLink(comment.url) ? linked?.count : 0}`}
@@ -909,6 +967,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       >
         <PullRequestReviewEntry
           defaultOpen={matchesLink(comment.url)}
+          hideNarrowPreview={actor?.isBot === true}
+          actionSlotCount={aligned ? actionSlotCount : undefined}
           actor={actor}
           profileUrl={
             actor
@@ -926,33 +986,17 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
           }
           preview={body === null ? null : pullRequestBodyPreview(body)}
           action={
-            <>
-              {onAddToChat && chat !== null ? (
-                <AddToChatIconButton onClick={() => onAddToChat(chat)} />
-              ) : null}
-              {onFixFinding && finding ? (
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <Button
-                        size="icon-xs"
-                        variant="ghost-muted"
-                        aria-label={fixFindingLabel}
-                        disabled={pendingFinding !== null && pendingFinding !== undefined}
-                        onClick={() => onFixFinding(finding)}
-                      />
-                    }
-                  >
-                    <HammerIcon className="size-3" />
-                  </TooltipTrigger>
-                  <TooltipPopup>
-                    {pendingFinding === pullRequestFindingKey(finding)
-                      ? gt("Preparing...")
-                      : fixFindingLabel}
-                  </TooltipPopup>
-                </Tooltip>
-              ) : null}
-            </>
+            aligned ? (
+              <>
+                {fixButton}
+                {addButton}
+              </>
+            ) : (
+              <>
+                {addButton}
+                {fixButton}
+              </>
+            )
           }
         >
           {hasDetail ? (
@@ -1062,7 +1106,10 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       </span>
     );
 
-  const renderItem = (item: PullRequestConversationItem) => {
+  const renderItem = (
+    item: PullRequestConversationItem,
+    { aligned = false }: { aligned?: boolean } = {},
+  ) => {
     const comment = item.kind === "comment" ? item.comment : item.root;
     const thread = item.kind === "thread" ? item.thread : undefined;
     const replies =
@@ -1075,7 +1122,10 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       item.kind === "thread" && item.hasMoreReplies ? (
         <PullRequestMoreReplies {...item} threadRef={threadRef} />
       ) : null;
-    if (item.kind === "thread" && isPullRequestCommentFinished(comment, thread)) {
+    if (
+      item.kind === "thread" &&
+      (isPullRequestCommentFinished(comment, thread) || isPullRequestThreadOutdatedBotOnly(item))
+    ) {
       const chat = chatSubject(comment, item.thread);
       return (
         <PullRequestResolvedThreadRow
@@ -1086,6 +1136,10 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
           outdated={item.thread.isOutdated}
           dismissed={!item.thread.isResolved}
           commentCount={item.thread.commentCount ?? item.replies.length + 1 + item.moreReplies}
+          createdAt={comment.createdAt}
+          url={comment.url}
+          threadRef={threadRef}
+          actionSlotCount={aligned ? actionSlotCount : undefined}
           action={
             onAddToChat && chat !== null ? (
               <AddToChatIconButton onClick={() => onAddToChat(chat)} />
@@ -1106,7 +1160,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     }
     if (item.kind === "comment") {
       return comment.kind === "review"
-        ? renderReview(comment)
+        ? renderReview(comment, undefined, { aligned })
         : renderCommentCard(comment, undefined);
     }
     return (
@@ -1115,6 +1169,21 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         {replies}
         {moreReplies}
       </div>
+    );
+  };
+
+  const renderDisplayEntry = (entry: PullRequestConversationDisplayEntry) => {
+    if (entry.kind === "item") return renderItem(entry.item);
+    const foldRevealCount = entry.items.some(itemMatchesLink) ? (linked?.count ?? 0) : 0;
+    return (
+      <PullRequestConversationFold
+        key={`${detail.url}:${entry.id}`}
+        label={formatPullRequestConversationFoldLabel(entry.summary, resolve)}
+        authors={entry.summary.authors}
+        revealCount={foldRevealCount}
+      >
+        {entry.items.map((item) => renderItem(item, { aligned: true }))}
+      </PullRequestConversationFold>
     );
   };
 
@@ -1302,7 +1371,9 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
           count={
             activityPending || activityError
               ? undefined
-              : Math.max(detail.commentCount, commentCount)
+              : !hasQuietItems && filteredOutCount === 0
+                ? Math.max(detail.commentCount, primaryCommentCount)
+                : primaryCommentCount
           }
           meta={conversationMeta}
           actions={
@@ -1392,7 +1463,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                   <T>No comments yet.</T>
                 </p>
               ) : (
-                <div className="space-y-3">
+                <div className="@container space-y-3">
                   {conversation.changeRequests.map((entry) => (
                     <div key={`pinned:${entry.comment.id}`}>
                       {renderReview(
@@ -1436,7 +1507,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                     </p>
                   ) : null}
                   {commentOrder === "oldest" ? showOldestCommentsButton : null}
-                  {visibleItems.map(renderItem)}
+                  {displayEntries.map(renderDisplayEntry)}
                   {commentOrder === "newest" ? showOldestCommentsButton : null}
                   {shownConversations > COMMENT_PAGE ? (
                     <Button
