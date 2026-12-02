@@ -245,7 +245,7 @@ export const seedPlaybooks = Effect.fn("KinPlaybooks.seed")(function* (
         title: seed.title,
         body: seed.body,
         owner: { _tag: "person", personId: owner },
-        summary: "Kin's default playbook",
+        summary: "Avalon Flow's default playbook",
         kind: "playbook",
         company: true,
         originKey,

@@ -321,18 +321,21 @@ const rowOf = Effect.fn("KinRecommend.rowOf")(function* (ctx: RuleContext, row: 
     case "open": {
       if (ranOutAt(row, at) === undefined) return shown("Waiting in Needs you.");
       return typeof quiet === "number"
-        ? shown(`Not answered. Kin may suggest it again after ${dayOf(ctx, quiet)}.`, askAgain)
-        : shown("Not answered. Kin may suggest it again.");
+        ? shown(
+            `Not answered. Avalon Flow may suggest it again after ${dayOf(ctx, quiet)}.`,
+            askAgain,
+          )
+        : shown("Not answered. Avalon Flow may suggest it again.");
     }
     case "declined":
       if (row.rule === BANK_SENDER_RULE)
-        return shown(`No on ${decided}. Kin won't ask about this address again.`);
+        return shown(`No on ${decided}. Avalon Flow won't ask about this address again.`);
       return quiet === null
-        ? shown(`Not now on ${decided}. Kin won't suggest this again.`, askAgain)
+        ? shown(`Not now on ${decided}. Avalon Flow won't suggest this again.`, askAgain)
         : quiet === undefined
-          ? shown(`Not now on ${decided}. Kin may suggest it again.`)
+          ? shown(`Not now on ${decided}. Avalon Flow may suggest it again.`)
           : shown(
-              `Not now on ${decided}. Kin won't suggest this before ${dayOf(ctx, quiet)}.`,
+              `Not now on ${decided}. Avalon Flow won't suggest this before ${dayOf(ctx, quiet)}.`,
               askAgain,
             );
     case "stale":
@@ -459,7 +462,7 @@ export const askAgain = Effect.fn("KinRecommend.askAgain")(function* (
       if (!quieted)
         return yield* new KinChatError({
           reason: "invalid_state",
-          message: "Kin may already suggest this again.",
+          message: "Avalon Flow may already suggest this again.",
         });
       yield* sql`UPDATE kin_recommendations SET quiet_until = ${at}
         WHERE org_id = ${orgId} AND rec_id = ${row.recId}`;

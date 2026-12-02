@@ -82,7 +82,7 @@ it.effect(
       const coordinate = "A".repeat(43);
       const retired = {
         reason: "unavailable" as const,
-        message: "Approvals were removed from Kin. Nothing waits on you here.",
+        message: "Approvals were removed from Avalon Flow. Nothing waits on you here.",
       };
       const approvals = yield* Effect.all([
         ownerClient["kin.approvals.list"]({ orgId }).pipe(Stream.runDrain, Effect.flip),

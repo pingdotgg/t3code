@@ -606,7 +606,7 @@ function KinChatHeader(props: {
 
 const OFFLINE_COPY = {
   title: KIN_HOST_OFFLINE,
-  detail: "This chat loads when the Kin environment reconnects.",
+  detail: "This chat loads when the Avalon Flow environment reconnects.",
 };
 
 function KinChatStateView(props: {

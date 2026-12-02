@@ -18,7 +18,7 @@ export default defineRule({
     type: "problem",
     docs: {
       description:
-        "Kin messages to people go through KinLevelGate.postTo, never the floor's reply path.",
+        "Avalon Flow messages to people go through KinLevelGate.postTo, never the floor's reply path.",
     },
     schema: [],
   },

@@ -34,7 +34,9 @@ const WAITING_EVENTS = new Set(["waiting.updated", "widget.updated", "member.rem
 const unavailable = (cause: unknown) =>
   Effect.logWarning("Kin open list read failed", { cause }).pipe(
     Effect.andThen(
-      Effect.fail(new KinChatError({ reason: "unavailable", message: "Kin is unavailable." })),
+      Effect.fail(
+        new KinChatError({ reason: "unavailable", message: "Avalon Flow is unavailable." }),
+      ),
     ),
   );
 

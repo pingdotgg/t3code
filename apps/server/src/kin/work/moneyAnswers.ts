@@ -517,7 +517,7 @@ export const cashAnswer = (cash: CashPosition) => {
   if (!cash.known && cash.alertAccounts.length === 0)
     return {
       known: false as const,
-      note: "Kin has no balance of record: no bank statement the owner confirmed gives one, so the cash balance is unknown. The owner can send one in this chat and confirm it on its card.",
+      note: "Avalon Flow has no balance of record: no bank statement the owner confirmed gives one, so the cash balance is unknown. The owner can send one in this chat and confirm it on its card.",
       ...notOfRecord,
       ...fromAlerts,
     };
@@ -568,10 +568,10 @@ export const cashAnswer = (cash: CashPosition) => {
             ? { totalOfTheseAccounts: formatMinor(figures.balance.minor, currency) }
             : named?.withheld !== undefined
               ? {
-                  totalWithheld: `Kin can't tell whether the bank alert of ${named.unsure.join(" or ")} is of an account a statement already gives, so ${currency} has no total. A statement with that account's last four digits would tell.`,
+                  totalWithheld: `Avalon Flow can't tell whether the bank alert of ${named.unsure.join(" or ")} is of an account a statement already gives, so ${currency} has no total. A statement with that account's last four digits would tell.`,
                 }
               : {
-                  totalWithheld: `Kin can't tell apart balances that may be one account's, so ${currency} has no total. A statement that opens on another's closing balance links them.`,
+                  totalWithheld: `Avalon Flow can't tell apart balances that may be one account's, so ${currency} has no total. A statement that opens on another's closing balance links them.`,
                 }),
           ...(legacy === undefined
             ? {
@@ -643,7 +643,7 @@ export const bankFiguresShown = (
           asOf: null,
           basis: "bank" as const,
           source: "bank",
-          line: `No total: Kin can't tell whether ${figures.unsure.join(" or ")} is an account a statement already has`,
+          line: `No total: Avalon Flow can't tell whether ${figures.unsure.join(" or ")} is an account a statement already has`,
           parts: figures.withheld.map((one) => ({ label: one.label, values: values(one.minor) })),
           ...list,
           tone: "look" as const,
@@ -675,11 +675,11 @@ export const bankFiguresShown = (
         : [
             {
               name: "cash.moved_since",
-              label: `Recorded in Kin since ${since}`,
+              label: `Recorded in Avalon Flow since ${since}`,
               values: values(moved.received - moved.spent),
               asOf: iso(cash.asOf),
               basis: "recorded" as const,
-              source: "recorded in Kin",
+              source: "recorded in Avalon Flow",
               parts: movedParts,
               behind: entriesBehind(moved.entries),
             },
@@ -693,7 +693,7 @@ export const bankFiguresShown = (
               values: values(estimate),
               asOf: iso(cash.asOf),
               basis: "estimate" as const,
-              line: `The bank balance plus what Kin recorded since ${since}`,
+              line: `The bank balance plus what Avalon Flow recorded since ${since}`,
               parts: [{ label, values: values(balance.minor) }, ...movedParts],
               tone: "look" as const,
             },
@@ -740,7 +740,7 @@ export const partnerFiguresShown = (
           values,
           asOf: iso(asOf),
           basis: "recorded" as const,
-          source: "recorded in Kin",
+          source: "recorded in Avalon Flow",
           line,
           behind: entriesBehind(
             entries.map((one) => ({
@@ -1324,7 +1324,7 @@ export const outlookAnswer = (view: Outlook) => ({
   ...(view.incomplete.length === 0
     ? {}
     : {
-        incomplete: `Expected out is short: ${view.incomplete.join(", ")} repeat${view.incomplete.length === 1 ? "s" : ""} more often than Kin projects ahead (${REPEATS_PER_ENTRY} dates each), so later dates aren't counted.`,
+        incomplete: `Expected out is short: ${view.incomplete.join(", ")} repeat${view.incomplete.length === 1 ? "s" : ""} more often than Avalon Flow projects ahead (${REPEATS_PER_ENTRY} dates each), so later dates aren't counted.`,
       }),
   ...(view.datesWithoutAmount.length === 0
     ? {}
@@ -1357,10 +1357,10 @@ export const outlookAnswer = (view: Outlook) => ({
           why:
             one.balance === null
               ? one.withheld
-                ? "Kin can't tell this currency's accounts apart, so it has no total cash to divide."
+                ? "Avalon Flow can't tell this currency's accounts apart, so it has no total cash to divide."
                 : "No confirmed bank statement gives a balance in this currency."
               : !one.enoughHistory
-                ? `Kin's records in ${one.currency} start ${one.historySince ?? "nowhere"}: not three complete months from ${one.months[0]!.month}-01 yet.`
+                ? `Avalon Flow's records in ${one.currency} start ${one.historySince ?? "nowhere"}: not three complete months from ${one.months[0]!.month}-01 yet.`
                 : "These months brought in at least what went out, so cash isn't running down.",
         }
       : {

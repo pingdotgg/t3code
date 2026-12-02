@@ -44,13 +44,16 @@ export interface TasksKeyHolder {
 const missing = new KinChatError({ reason: "not_found", message: "No such coding agent key." });
 const nobody = new KinChatError({
   reason: "not_allowed",
-  message: "Sign in to Kin as yourself to manage your coding agent keys.",
+  message: "Sign in to Avalon Flow as yourself to manage your coding agent keys.",
 });
 const full = new KinChatError({
   reason: "limit",
   message: `You already have ${KIN_TASKS_KEY_LIMIT} coding agent keys. Remove one first.`,
 });
-const unavailable = new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+const unavailable = new KinChatError({
+  reason: "unavailable",
+  message: "Avalon Flow is unavailable.",
+});
 
 type KeyRow = {
   readonly sessionId: string;

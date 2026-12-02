@@ -249,7 +249,7 @@ export async function forgetKinHost<A>(
     else if (outcome === "unconfirmed")
       Dialog.alert(
         `${team ?? "This team"} may still notify this phone`,
-        "Kin couldn't confirm with that computer. To stop them, remove this phone under Your devices from another device.",
+        "Avalon Flow couldn't confirm with that computer. To stop them, remove this phone under Your devices from another device.",
       );
   }
 }

@@ -93,7 +93,7 @@ describe("Settings → Daily limit", () => {
     await pick("No limit");
     const ask = page.getByRole("alertdialog");
     await expect
-      .element(ask.getByText(/^With no limit, Kin never pauses agents for cost\./))
+      .element(ask.getByText(/^With no limit, Avalon Flow never pauses agents for cost\./))
       .toBeVisible();
     await userEvent.click(ask.getByRole("button", { name: "Cancel" }));
     await expect.element(ask).not.toBeInTheDocument();

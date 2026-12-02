@@ -107,7 +107,7 @@ const isSqlError = Schema.is(PersistenceSqlError);
 const sqlError = (operation: string) => (e: unknown) =>
   isKinError(e) || isSqlError(e) ? e : toPersistenceSqlError(operation)(e);
 type Failure = KinChatError | PersistenceSqlError;
-const missing = new KinChatError({ reason: "not_found", message: "Kin record not found." });
+const missing = new KinChatError({ reason: "not_found", message: "Avalon Flow record not found." });
 const denied = new KinChatError({
   reason: "not_allowed",
   message: "This action requires the owner or a co-owner.",
@@ -1780,7 +1780,7 @@ export const make = Effect.gen(function* () {
     )
       return yield* new KinChatError({
         reason: "not_allowed",
-        message: "Only they can set when Kin holds messages for them.",
+        message: "Only they can set when Avalon Flow holds messages for them.",
       });
     if (caller.personId !== input.personId && input.chatsSettleAfterHours !== undefined)
       return yield* new KinChatError({

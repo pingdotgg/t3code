@@ -42,8 +42,8 @@ export const KIN_DEAD_END: Record<
   { readonly title: string; readonly detail: string; readonly action?: string }
 > = {
   noHost: {
-    title: msg("No server with Kin"),
-    detail: msg("Connect to a server that runs Kin to see your chats."),
+    title: msg("No server with Avalon Flow"),
+    detail: msg("Connect to a server that runs Avalon Flow to see your chats."),
     action: msg("Connect a server"),
   },
   unpaired: {
@@ -52,11 +52,11 @@ export const KIN_DEAD_END: Record<
     action: msg("Connect a server"),
   },
   unauthorized: {
-    title: msg("Signed out of Kin here"),
-    detail: msg("Connect again to the server that runs Kin."),
+    title: msg("Signed out of Avalon Flow here"),
+    detail: msg("Connect again to the server that runs Avalon Flow."),
   },
   noIdentity: {
-    title: msg("You're not in Kin on this server yet"),
+    title: msg("You're not in Avalon Flow on this server yet"),
     detail: msg("Ask whoever runs it to add you, then come back."),
   },
 };
@@ -90,7 +90,9 @@ const isAuthorizationError = Schema.is(EnvironmentAuthorizationError);
 
 function causeMessage(cause: Cause.Cause<unknown>): string {
   const error = Cause.squash(cause);
-  return error instanceof Error && error.message.length > 0 ? error.message : "Kin didn't answer.";
+  return error instanceof Error && error.message.length > 0
+    ? error.message
+    : "Avalon Flow didn't answer.";
 }
 
 /** `inbox` is null until a host is known. */
@@ -108,7 +110,7 @@ export function kinInboxScreenState(
   }
   // A transient probe failure says nothing about Kin, so a live or cached inbox still shows.
   if (host.probe._tag === "error" && inbox?._tag !== "Success") {
-    return { _tag: "error", message: "Couldn't reach Kin.", retry: "orgs" };
+    return { _tag: "error", message: "Couldn't reach Avalon Flow.", retry: "orgs" };
   }
   const offline = kinHostLink(host) === "offline";
   if (inbox === null || inbox._tag === "Initial") {

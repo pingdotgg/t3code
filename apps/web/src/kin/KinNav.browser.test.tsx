@@ -87,7 +87,7 @@ describe("KinNav in a narrow window", () => {
     const nav = page.getByRole("navigation", { name: "Kin" });
     await expect.element(nav).toBeVisible();
     expect(sheet()?.contains(nav.element())).toBe(true);
-    expect(document.querySelectorAll('nav[aria-label="Kin"]')).toHaveLength(1);
+    expect(document.querySelectorAll('nav[aria-label="Avalon Flow"]')).toHaveLength(1);
     expect(
       [...nav.element().querySelectorAll("[data-kin-destination]")].map((link) =>
         link.getAttribute("data-kin-destination"),

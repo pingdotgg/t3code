@@ -13,7 +13,10 @@ import * as BillSenders from "./billSenders.ts";
 
 const group = RpcGroup.make(...KinBillSenderRpcs);
 const isKinError = Schema.is(KinChatError);
-const unavailable = new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+const unavailable = new KinChatError({
+  reason: "unavailable",
+  message: "Avalon Flow is unavailable.",
+});
 const notFound = new KinChatError({ reason: "not_found", message: "No such org here." });
 
 export const makeKinBillSenderHandlers = Effect.fn("makeKinBillSenderHandlers")(function* (

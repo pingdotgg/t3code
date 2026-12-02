@@ -126,7 +126,7 @@ it.effect(
       });
       assert.deepStrictEqual(yield* notices, [
         {
-          body: "Invented Claude on this server doesn't offer Invented Wren 4, so Kin stopped offering it. If that changes, turn it back on in Settings › Providers.",
+          body: "Invented Claude on this server doesn't offer Invented Wren 4, so Avalon Flow stopped offering it. If that changes, turn it back on in Settings › Providers.",
         },
       ]);
       // The next ask is refused before anything starts, and capabilities no longer list it.

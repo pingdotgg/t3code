@@ -114,7 +114,8 @@ type MemberScope = ChatScope & { readonly memberId: KinMemberId };
  * (`onPersonJoined`, `settleCards`), so no commit order puts them above a new member's floor.
  */
 export type WriteAudience = "owner" | "chat";
-const PRIVATE_WRITE_REFUSED = "Kin withheld this: someone besides the owner reads that chat.";
+const PRIVATE_WRITE_REFUSED =
+  "Avalon Flow withheld this: someone besides the owner reads that chat.";
 export const isPrivateWriteRefused = (error: unknown) =>
   isKinChatError(error) && error.message === PRIVATE_WRITE_REFUSED;
 type Audience = { readonly audience: WriteAudience };
@@ -904,7 +905,7 @@ const requireRecord = Effect.fnUntraced(function* <A, E, R>(
   const record = yield* effect;
   return Option.isSome(record)
     ? record.value
-    : yield* new KinChatError({ reason: "not_found", message: "Kin record not found." });
+    : yield* new KinChatError({ reason: "not_found", message: "Avalon Flow record not found." });
 });
 const sameRefs = (
   stored: ReadonlyArray<KinMessageRefInput>,
@@ -995,7 +996,10 @@ const make = Effect.gen(function* () {
               ref.version,
             ).pipe(Effect.provideService(SqlClient.SqlClient, sql)))));
       if (doc === undefined || !seen)
-        return yield* new KinChatError({ reason: "not_found", message: "Kin record not found." });
+        return yield* new KinChatError({
+          reason: "not_found",
+          message: "Avalon Flow record not found.",
+        });
       if (doc.sensitive === 1 && others.length > 0)
         return yield* refRefused("That doc is sensitive: point at it in a chat only you read.");
       const section =
@@ -1003,7 +1007,10 @@ const make = Effect.gen(function* () {
           ? undefined
           : sectionsOf(doc.body).find((part) => part.id === ref.section);
       if (ref.section !== null && section === undefined)
-        return yield* new KinChatError({ reason: "not_found", message: "Kin record not found." });
+        return yield* new KinChatError({
+          reason: "not_found",
+          message: "Avalon Flow record not found.",
+        });
       resolved.push({
         ...ref,
         title: doc.title as KinMessageRef["title"],
@@ -1354,7 +1361,10 @@ const make = Effect.gen(function* () {
         WHERE r.org_id = ${orgId} AND r.key = ${doc.key} AND r.register_id = 'docs'
         ORDER BY r.record_id`;
       if (row === undefined)
-        return yield* new KinChatError({ reason: "not_found", message: "Kin record not found." });
+        return yield* new KinChatError({
+          reason: "not_found",
+          message: "Avalon Flow record not found.",
+        });
       refs.push({
         _tag: "doc",
         key: doc.key,
@@ -1463,7 +1473,7 @@ const make = Effect.gen(function* () {
             if (message.chatId !== input.chatId)
               return yield* new KinChatError({
                 reason: "not_found",
-                message: "Kin record not found.",
+                message: "Avalon Flow record not found.",
               });
           }
           if (input.widgetId !== null) {
@@ -1473,7 +1483,7 @@ const make = Effect.gen(function* () {
             if (widget.chatId !== input.chatId)
               return yield* new KinChatError({
                 reason: "not_found",
-                message: "Kin record not found.",
+                message: "Avalon Flow record not found.",
               });
           }
           const approvalWidgets =
@@ -1500,7 +1510,7 @@ const make = Effect.gen(function* () {
             if (existing.value.orgId !== input.orgId)
               return yield* new KinChatError({
                 reason: "not_found",
-                message: "Kin record not found.",
+                message: "Avalon Flow record not found.",
               });
             if (
               !(
@@ -1517,7 +1527,7 @@ const make = Effect.gen(function* () {
             )
               return yield* new KinChatError({
                 reason: "not_allowed",
-                message: "Kin waiting identity conflict.",
+                message: "Avalon Flow waiting identity conflict.",
               });
             return true;
           }
@@ -1617,7 +1627,10 @@ const make = Effect.gen(function* () {
       function* (input) {
         const message = yield* requireRecord(messageOne(input));
         if (message.chatId !== input.chatId)
-          return yield* new KinChatError({ reason: "not_found", message: "Kin record not found." });
+          return yield* new KinChatError({
+            reason: "not_found",
+            message: "Avalon Flow record not found.",
+          });
         yield* sql`INSERT INTO kin_message_attachments (attachment_id, org_id, chat_id, message_id)
  VALUES (${input.attachmentId}, ${input.orgId}, ${input.chatId}, ${input.messageId})`;
       },
@@ -1658,13 +1671,13 @@ const make = Effect.gen(function* () {
         if (Option.isNone(org))
           return yield* new KinIdentityBootstrapError({
             message:
-              "Kin tables contain an unknown org instead of reserved org `kin-default`; restore the reserved identity or recreate the Kin tables.",
+              "Avalon Flow tables contain an unknown org instead of reserved org `kin-default`; restore the reserved identity or recreate the Avalon Flow tables.",
           });
         const owner = yield* personOne({ orgId, personId });
         if (Option.isNone(owner))
           return yield* new KinIdentityBootstrapError({
             message:
-              "Kin org `kin-default` exists without owner person `kin-default-owner`; restore it or recreate the Kin tables.",
+              "Avalon Flow org `kin-default` exists without owner person `kin-default-owner`; restore it or recreate the Avalon Flow tables.",
           });
         if (org.value.name !== input.orgName || owner.value.handle !== input.ownerHandle)
           yield* Effect.logInfo(
@@ -1818,7 +1831,10 @@ const make = Effect.gen(function* () {
       function* (input) {
         const member = yield* requireRecord(memberOne(input));
         if (member.chatId !== input.chatId || member.leftAt !== null)
-          return yield* new KinChatError({ reason: "not_found", message: "Kin record not found." });
+          return yield* new KinChatError({
+            reason: "not_found",
+            message: "Avalon Flow record not found.",
+          });
         const chat = yield* requireRecord(chatOne(input));
         const counters = yield* sql<{
           change_seq: number;
@@ -1991,7 +2007,7 @@ const make = Effect.gen(function* () {
         if (input.leftAt !== null)
           return yield* new KinChatError({
             reason: "invalid_state",
-            message: "New Kin members must be active.",
+            message: "New Avalon Flow members must be active.",
           });
         return yield* sql.withTransaction(
           Effect.gen(function* () {
@@ -2020,7 +2036,7 @@ const make = Effect.gen(function* () {
             if (existing.some((member) => member.orgId !== input.orgId))
               return yield* new KinChatError({
                 reason: "not_found",
-                message: "Kin record not found.",
+                message: "Avalon Flow record not found.",
               });
             if (input.role === "owner") {
               if (input.principal._tag !== "person")
@@ -2050,7 +2066,7 @@ const make = Effect.gen(function* () {
               )
                 return yield* new KinChatError({
                   reason: "not_allowed",
-                  message: "Kin member identity conflict.",
+                  message: "Avalon Flow member identity conflict.",
                 });
               if (member.leftAt === null) {
                 if (
@@ -2060,7 +2076,7 @@ const make = Effect.gen(function* () {
                 )
                   return yield* new KinChatError({
                     reason: "not_allowed",
-                    message: "Kin member identity conflict.",
+                    message: "Avalon Flow member identity conflict.",
                   });
                 return member;
               }
@@ -2135,7 +2151,7 @@ const make = Effect.gen(function* () {
         if (input.endedAt !== null)
           return yield* new KinChatError({
             reason: "invalid_state",
-            message: "New Kin agent threads must be active.",
+            message: "New Avalon Flow agent threads must be active.",
           });
         return yield* sql.withTransaction(
           Effect.gen(function* () {
@@ -2145,7 +2161,7 @@ const make = Effect.gen(function* () {
             if (agent.retiredAt !== null)
               return yield* new KinChatError({
                 reason: "not_allowed",
-                message: "Retired Kin agents cannot register threads.",
+                message: "Retired Avalon Flow agents cannot register threads.",
               });
             const existing = yield* SqlSchema.findOneOption({
               Request: Schema.Unknown,
@@ -2157,7 +2173,7 @@ const make = Effect.gen(function* () {
               if (existing.value.orgId !== input.orgId)
                 return yield* new KinChatError({
                   reason: "not_found",
-                  message: "Kin record not found.",
+                  message: "Avalon Flow record not found.",
                 });
               if (
                 existing.value.agentId !== input.agentId ||
@@ -2166,7 +2182,7 @@ const make = Effect.gen(function* () {
               )
                 return yield* new KinChatError({
                   reason: "not_allowed",
-                  message: "Kin agent thread identity conflict.",
+                  message: "Avalon Flow agent thread identity conflict.",
                 });
               return existing.value;
             }
@@ -2184,7 +2200,7 @@ const make = Effect.gen(function* () {
         if ((input.kind === "direct") !== (input.directKey !== null))
           return yield* new KinChatError({
             reason: "invalid_state",
-            message: "Kin chat kind and direct key must agree.",
+            message: "Avalon Flow chat kind and direct key must agree.",
           });
         return yield* sql.withTransaction(
           Effect.gen(function* () {
@@ -2265,12 +2281,12 @@ const make = Effect.gen(function* () {
             )
               return yield* new KinChatError({
                 reason: "not_found",
-                message: "Kin record not found.",
+                message: "Avalon Flow record not found.",
               });
             if (!(yield* wakeupRunning(input)))
               return yield* new KinChatError({
                 reason: "not_allowed",
-                message: "Kin wake-up is not running.",
+                message: "Avalon Flow wake-up is not running.",
               });
             yield* ownerOnly(input.audience, input);
             if (input.lead === true || input.money !== undefined) {
@@ -2347,7 +2363,7 @@ const make = Effect.gen(function* () {
               )
                 return yield* new KinChatError({
                   reason: "not_found",
-                  message: "Kin record not found.",
+                  message: "Avalon Flow record not found.",
                 });
             }
             if (memberId !== null && clientId !== null) {
@@ -2375,7 +2391,7 @@ const make = Effect.gen(function* () {
                 )
                   return yield* new KinChatError({
                     reason: "not_allowed",
-                    message: "Kin message author identity conflict.",
+                    message: "Avalon Flow message author identity conflict.",
                   });
                 if (
                   // The brief's page is stored under the heading Kin gave it (`briefed`).
@@ -2393,7 +2409,7 @@ const make = Effect.gen(function* () {
                 )
                   return yield* new KinChatError({
                     reason: "not_allowed",
-                    message: "Kin message retry conflict.",
+                    message: "Avalon Flow message retry conflict.",
                   });
                 return existing.value;
               }
@@ -2401,7 +2417,7 @@ const make = Effect.gen(function* () {
             if (member !== null && member.leftAt !== null)
               return yield* new KinChatError({
                 reason: "not_found",
-                message: "Kin record not found.",
+                message: "Avalon Flow record not found.",
               });
             const agent =
               author._tag === "agent"
@@ -2411,7 +2427,7 @@ const make = Effect.gen(function* () {
               if (agent.ownerPersonId !== author.ownerPersonId || agent.retiredAt !== null)
                 return yield* new KinChatError({
                   reason: "not_found",
-                  message: "Kin record not found.",
+                  message: "Avalon Flow record not found.",
                 });
               // Kin may post a mail rule proposal before its destination lead has run a turn.
               if (input.serverPosted !== "mail_rule") {
@@ -2421,7 +2437,7 @@ const make = Effect.gen(function* () {
                 if (thread.agentId !== agent.agentId || thread.endedAt !== null)
                   return yield* new KinChatError({
                     reason: "not_found",
-                    message: "Kin record not found.",
+                    message: "Avalon Flow record not found.",
                   });
               }
             }
@@ -2445,7 +2461,7 @@ const make = Effect.gen(function* () {
             )
               return yield* new KinChatError({
                 reason: "not_allowed",
-                message: "Kin wake-up is not running.",
+                message: "Avalon Flow wake-up is not running.",
               });
             if (input.replyTo !== null) {
               const reply = yield* requireRecord(
@@ -2454,7 +2470,7 @@ const make = Effect.gen(function* () {
               if (reply.chatId !== input.chatId)
                 return yield* new KinChatError({
                   reason: "not_found",
-                  message: "Kin record not found.",
+                  message: "Avalon Flow record not found.",
                 });
             }
             if (input.widgetId !== null) {
@@ -2464,7 +2480,7 @@ const make = Effect.gen(function* () {
               if (widget.chatId !== input.chatId)
                 return yield* new KinChatError({
                   reason: "not_found",
-                  message: "Kin record not found.",
+                  message: "Avalon Flow record not found.",
                 });
             }
             if (input.sentBy !== null) {
@@ -2486,7 +2502,7 @@ const make = Effect.gen(function* () {
               if (mentioned.chatId !== input.chatId || mentioned.leftAt !== null)
                 return yield* new KinChatError({
                   reason: "not_found",
-                  message: "Kin record not found.",
+                  message: "Avalon Flow record not found.",
                 });
             }
             yield* ownerOnly(input.audience, input);
@@ -2564,7 +2580,7 @@ const make = Effect.gen(function* () {
             if (inserted.length === 0)
               return yield* new KinChatError({
                 reason: "not_found",
-                message: "Kin record not found.",
+                message: "Avalon Flow record not found.",
               });
             yield* keepNames(input.orgId, input.messageId, named.json);
             yield* keepFigures(input, placed.figures);
@@ -2593,7 +2609,7 @@ const make = Effect.gen(function* () {
               if (viewer !== null && (viewer.chatId !== input.chatId || viewer.leftAt !== null))
                 return yield* new KinChatError({
                   reason: "not_found",
-                  message: "Kin record not found.",
+                  message: "Avalon Flow record not found.",
                 });
               const rows = yield* SqlSchema.findAll({
                 Request: Schema.Unknown,
@@ -2672,7 +2688,10 @@ const make = Effect.gen(function* () {
         yield* ownerOnly(input.audience, input);
         const message = yield* requireRecord(messageOne(input));
         if (message.chatId !== input.chatId)
-          return yield* new KinChatError({ reason: "not_found", message: "Kin record not found." });
+          return yield* new KinChatError({
+            reason: "not_found",
+            message: "Avalon Flow record not found.",
+          });
         yield* validateWidgetReferences(input);
         const state = yield* encodeWidgetState(input.state);
         const awaiting = yield* encodeAwaiting(input.awaiting);
@@ -2684,7 +2703,10 @@ const make = Effect.gen(function* () {
  ${input.feed?.kind ?? null}, ${input.feed?.key ?? null}, ${awaiting}, ${input.pinnedAt}, ${input.closedAt}, ${input.updatedAt})
  ON CONFLICT DO NOTHING RETURNING widget_id`;
         if (inserted.length === 0)
-          return yield* new KinChatError({ reason: "not_found", message: "Kin record not found." });
+          return yield* new KinChatError({
+            reason: "not_found",
+            message: "Avalon Flow record not found.",
+          });
         yield* sql`UPDATE kin_messages SET widget_id = ${input.widgetId}
  WHERE org_id = ${input.orgId} AND chat_id = ${input.chatId} AND message_id = ${input.messageId} AND widget_id IS NULL`;
       },
@@ -2740,7 +2762,10 @@ const make = Effect.gen(function* () {
         const seq = yield* decodeSeq(input.seq);
         const member = yield* requireRecord(memberOne(input));
         if (member.chatId !== input.chatId)
-          return yield* new KinChatError({ reason: "not_found", message: "Kin record not found." });
+          return yield* new KinChatError({
+            reason: "not_found",
+            message: "Avalon Flow record not found.",
+          });
         const capped = sql`MIN(${seq}, (SELECT last_seq FROM kin_chats WHERE org_id = ${input.orgId} AND chat_id = ${input.chatId}))`;
         yield* sql`INSERT INTO kin_read_state (org_id, chat_id, member_id, last_read_seq, answered_seq, updated_at)
  VALUES (${input.orgId}, ${input.chatId}, ${input.memberId}, ${capped}, ${input.answered === true ? capped : 0}, ${input.updatedAt})

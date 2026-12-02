@@ -129,7 +129,7 @@ describe("Docs, Company", () => {
     ]);
     await expect.element(page.getByText(/offerings?$/)).not.toBeInTheDocument();
     await expect.element(page.getByText("Pinned")).toBeVisible();
-    await expect.element(page.getByText("Tell Kin what you sell")).not.toBeInTheDocument();
+    await expect.element(page.getByText("Tell Avalon Flow what you sell")).not.toBeInTheDocument();
   });
 
   it("offers three ways in when nobody has written it, each starting it with its first words", async () => {
@@ -137,7 +137,7 @@ describe("Docs, Company", () => {
     setup({ rows: [doc("D-2", "Brand notes")], pinned: null, start });
     await using _screen = await render(list());
     await expect
-      .element(page.getByRole("region", { name: "Tell Kin what you sell" }))
+      .element(page.getByRole("region", { name: "Tell Avalon Flow what you sell" }))
       .toBeVisible();
     await expect.element(page.getByRole("button", { name: "Send your website" })).toBeVisible();
     await expect
@@ -153,6 +153,6 @@ describe("Docs, Company", () => {
     setup({ rows: [doc("D-2", "Brand notes")], pinned: null });
     await using _screen = await render(list());
     await expect.element(page.getByRole("button", { name: /^Brand notes\./ })).toBeVisible();
-    await expect.element(page.getByText("Tell Kin what you sell")).not.toBeInTheDocument();
+    await expect.element(page.getByText("Tell Avalon Flow what you sell")).not.toBeInTheDocument();
   });
 });

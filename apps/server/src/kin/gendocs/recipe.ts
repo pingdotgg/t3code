@@ -235,7 +235,7 @@ export const parseRecipe = (text: string): Recipe | RecipeProblem => {
     const from = declared.from ?? "agent";
     const source = sourceOf(from);
     if (source === undefined)
-      return problem(`input ${name} reads from ${from}, which Kin doesn't supply`);
+      return problem(`input ${name} reads from ${from}, which Avalon Flow doesn't supply`);
     const isTable =
       source._tag === "rows" ||
       source._tag === "payments" ||
@@ -271,7 +271,9 @@ export const parseRecipe = (text: string): Recipe | RecipeProblem => {
           ),
       );
       if (extra.length > 0)
-        return problem(`input ${name} asks for columns Kin doesn't have: ${extra.join(", ")}`);
+        return problem(
+          `input ${name} asks for columns Avalon Flow doesn't have: ${extra.join(", ")}`,
+        );
       const period = declared.period === undefined ? undefined : front.inputs?.[declared.period];
       if (source._tag !== "entryPayments" && period?.type !== "month")
         return problem(`input ${name} needs period: a month input of the agent's`);
@@ -530,7 +532,7 @@ export const assembleInputs = (
   if (strangers.length > 0)
     return {
       error: invalid(
-        `${recipe.name} doesn't take ${strangers.slice(0, 5).join(", ")} from you; Kin reads what it stores itself. Nothing started.`,
+        `${recipe.name} doesn't take ${strangers.slice(0, 5).join(", ")} from you; Avalon Flow reads what it stores itself. Nothing started.`,
       ),
     };
   const agent: Record<string, Value> = {};
@@ -566,7 +568,7 @@ export const assembleInputs = (
   if (missing.length > 0)
     return {
       error: invalid(
-        `${recipe.name} needs ${missing.slice(0, 8).join(", ")}, and Kin has no value for ${missing.length === 1 ? "it" : "them"}. Nothing started.`,
+        `${recipe.name} needs ${missing.slice(0, 8).join(", ")}, and Avalon Flow has no value for ${missing.length === 1 ? "it" : "them"}. Nothing started.`,
       ),
     };
   return { inputs };
@@ -578,7 +580,7 @@ export const issuable = (recipe: Recipe) => recipe.numbered && recipe.list !== n
 /** Why a recipe can't make an issued document, or `undefined`: one that is issued declares its amount. */
 export const amountProblem = (recipe: Recipe) =>
   issuable(recipe) && recipe.amount === null
-    ? `The ${recipe.name} recipe doesn't say which of its figures is the amount its document asks for, so Kin can't issue with it. Change the recipe (writeRecipe) to declare it in its front matter, such as amount: { total: tax.total, tax: tax.tax, taxes: tax.taxes }.`
+    ? `The ${recipe.name} recipe doesn't say which of its figures is the amount its document asks for, so Avalon Flow can't issue with it. Change the recipe (writeRecipe) to declare it in its front matter, such as amount: { total: tax.total, tax: tax.tax, taxes: tax.taxes }.`
     : undefined;
 
 type TaxLine = { readonly name: string; readonly rate: string; readonly amount: Money };

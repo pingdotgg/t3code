@@ -377,7 +377,7 @@ describe("KinPictures", () => {
         // The same call while the first is still with the service waits for it.
         const meanwhile = yield* Effect.flip(ask({ retryKey }));
         assert.include(meanwhile, { reason: "unavailable" });
-        assert.match(meanwhile.message, /^Kin is still making this picture/);
+        assert.match(meanwhile.message, /^Avalon Flow is still making this picture/);
         yield* Deferred.succeed(answer, undefined);
         const made = yield* Fiber.join(first);
         assert.strictEqual(made._tag, "made");
@@ -406,7 +406,7 @@ describe("KinPictures", () => {
         assert.strictEqual(made._tag === "made" ? made.files.length : 0, 2);
         assert.strictEqual(
           made._tag === "made" ? made.note : null,
-          "Made at 1536×1024, the picture service's nearest size to landscape (1920×1080). Only 2 of this month's 5 pictures were left, so Kin made 2.",
+          "Made at 1536×1024, the picture service's nearest size to landscape (1920×1080). Only 2 of this month's 5 pictures were left, so Avalon Flow made 2.",
         );
       }),
     );
@@ -442,11 +442,11 @@ describe("KinPictures", () => {
         yield* ask();
         const near = {
           chat: `chat-${orgId}`,
-          body: "Kin has made 4 of this month's 5 generated pictures. At 5, new ones stop until Dec 1. You can raise the limit or choose No limit in Settings → Connections → Pictures.",
+          body: "Avalon Flow has made 4 of this month's 5 generated pictures. At 5, new ones stop until Dec 1. You can raise the limit or choose No limit in Settings → Connections → Pictures.",
         };
         const full = {
           chat: `chat-${orgId}`,
-          body: "Kin has made all 5 of this month's generated pictures, so new ones stop until Dec 1. You can raise the limit or choose No limit in Settings → Connections → Pictures.",
+          body: "Avalon Flow has made all 5 of this month's generated pictures, so new ones stop until Dec 1. You can raise the limit or choose No limit in Settings → Connections → Pictures.",
         };
         assert.deepStrictEqual(yield* notices, [near, full]);
         // Refused at the limit, nothing more is said.
@@ -509,7 +509,7 @@ describe("KinPictures", () => {
         assert.deepStrictEqual(
           (yield* notices).map((notice) => notice.body),
           [
-            "Kin has made all 5 of this month's generated pictures, so new ones stop until Dec 1. You can raise the limit or choose No limit in Settings → Connections → Pictures.",
+            "Avalon Flow has made all 5 of this month's generated pictures, so new ones stop until Dec 1. You can raise the limit or choose No limit in Settings → Connections → Pictures.",
           ],
         );
       }),

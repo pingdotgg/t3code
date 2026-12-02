@@ -82,9 +82,9 @@ export const KIN_AGENT_PAGE = {
   character: "Character",
   characterRule:
     "A character changes how it sounds and what it cares about. It never changes what it may do or see.",
-  characterEmpty: "Kin gives it a character on its next start.",
-  kinPart: "Kin's part",
-  kinPartDetail: "Kin keeps this part up to date.",
+  characterEmpty: "Avalon Flow gives it a character on its next start.",
+  kinPart: "Avalon Flow's part",
+  kinPartDetail: "Avalon Flow keeps this part up to date.",
   ownPart: "Your part",
   ownPartHint:
     "What this agent should know about your company, and anything you want done differently. Your part wins where the two differ.",
@@ -187,7 +187,7 @@ export function kinAgentReadyCharacterLine(draft: {
   const seat = domain === null ? null : kinCharacterSeat(domain);
   return seat === null
     ? null
-    : `Kin gives ${name} a ready-made ${SEAT_WORDS[seat]} character; change it on your computer.`;
+    : `Avalon Flow gives ${name} a ready-made ${SEAT_WORDS[seat]} character; change it on your computer.`;
 }
 
 /** Kin's advice on reasoning effort, the same on every client and for any provider. */
@@ -315,12 +315,13 @@ export const KIN_AGENT_CHANGES = {
   undone: "Put back.",
   linkUndone: "Link removed.",
   sinceDetail:
-    "Changed again after this, so Kin won't put it back over that. Open it to change it.",
+    "Changed again after this, so Avalon Flow won't put it back over that. Open it to change it.",
   linkedSinceDetail:
-    "It has links now, so Kin won't take it back on its own. Open it to change it.",
+    "It has links now, so Avalon Flow won't take it back on its own. Open it to change it.",
   linkGone: "Already removed.",
-  manualDetail: "Kin can't put this one back on its own, such as an amount or a doc's text.",
-  manualAddDetail: "Kin can't take this one back on its own. Open it to change it.",
+  manualDetail:
+    "Avalon Flow can't put this one back on its own, such as an amount or a doc's text.",
+  manualAddDetail: "Avalon Flow can't take this one back on its own. Open it to change it.",
   unseenEnd: "an entry you can't see",
   failed: "Couldn't undo that.",
 } as const;

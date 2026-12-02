@@ -167,7 +167,7 @@ export const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => false),
       ));
     if (person === undefined || !allowed)
-      return yield* refuse("Only the owner or a co-owner can set up Kin's GitHub App.");
+      return yield* refuse("Only the owner or a co-owner can set up Avalon Flow's GitHub App.");
     const [named] = yield* sql<{ name: string }>`SELECT display_name AS name FROM kin_people
       WHERE org_id = ${orgId} AND person_id = ${person.personId}`.pipe(
       Effect.orElseSucceed(() => []),
@@ -185,7 +185,9 @@ export const make = Effect.gen(function* () {
         ? Option.isSome(yield* readStoredApp.pipe(Effect.provideContext(files)))
         : (yield* app.origin()).source !== "none";
     if (named)
-      return yield* refuse("Kin already has a GitHub App. Disconnect it first to make another.");
+      return yield* refuse(
+        "Avalon Flow already has a GitHub App. Disconnect it first to make another.",
+      );
     const [company] = yield* sql<{ name: string }>`SELECT name FROM kin_orgs
       WHERE org_id = ${orgId}`.pipe(Effect.orElseSucceed(() => []));
     const known = yield* knownRepos(orgId).pipe(
@@ -195,7 +197,9 @@ export const make = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
     for (const [key, entry] of pending) if (entry.expiresAt <= now) pending.delete(key);
     const state = NodeCrypto.randomBytes(24).toString("base64url");
-    const defaultName = `Kin for ${company?.name ?? "my company"}`.slice(0, NAME_MAX).trim();
+    const defaultName = `Avalon Flow for ${company?.name ?? "my company"}`
+      .slice(0, NAME_MAX)
+      .trim();
     pending.set(state, {
       orgId,
       by,
@@ -220,7 +224,7 @@ export const make = Effect.gen(function* () {
     const manifest = toJson({
       name: chosen === "" ? entry.defaultName : chosen,
       url: origin,
-      description: "Kin's agents work on GitHub as this App.",
+      description: "Avalon Flow's agents work on GitHub as this App.",
       redirect_url: `${origin}${APP_SETUP_ROUTE}/created`,
       public: entry.public,
       default_permissions: PERMISSIONS,
@@ -235,7 +239,7 @@ export const make = Effect.gen(function* () {
     const action = `https://github.com/settings/apps/new?state=${encodeURIComponent(state)}`;
     return Option.some(
       setupHtml(
-        "Create Kin's GitHub App",
+        "Create Avalon Flow's GitHub App",
         `<p>GitHub opens with the App filled in. Check its name, then choose <b>Create GitHub App</b>. GitHub then sends you back here.</p><form method="post" action="${escapeHtml(action)}"><input type="hidden" name="manifest" value="${escapeHtml(manifest)}"><button type="submit">Continue on GitHub</button></form>`,
       ),
     );
@@ -250,13 +254,13 @@ export const make = Effect.gen(function* () {
         ok: false,
         title: "This set-up link has run out",
         detail:
-          "It was used already or is over an hour old. Start again from Kin's Settings → Connections → GitHub.",
+          "It was used already or is over an hour old. Start again from Avalon Flow's Settings → Connections → GitHub.",
       } satisfies SetupOutcome;
     if (!/^[A-Za-z0-9_-]{1,100}$/.test(code))
       return {
         ok: false,
         title: "GitHub sent no usable code",
-        detail: "Start again from Kin's Settings → Connections → GitHub.",
+        detail: "Start again from Avalon Flow's Settings → Connections → GitHub.",
       } satisfies SetupOutcome;
     const answer = yield* client
       .execute(githubRequest("POST", `app-manifests/${code}/conversions`))
@@ -275,8 +279,8 @@ export const make = Effect.gen(function* () {
     if (Option.isNone(made))
       return {
         ok: false,
-        title: "GitHub didn't hand the new App to Kin",
-        detail: `GitHub answered ${answer.status === 0 ? "nothing" : `status ${answer.status}`}. If the App was made, delete it on GitHub, then start again from Kin's settings.`,
+        title: "GitHub didn't hand the new App to Avalon Flow",
+        detail: `GitHub answered ${answer.status === 0 ? "nothing" : `status ${answer.status}`}. If the App was made, delete it on GitHub, then start again from Avalon Flow's settings.`,
         link: { label: "Your GitHub Apps", url: "https://github.com/settings/apps" },
       } satisfies SetupOutcome;
     const { id, slug, name, owner, pem } = made.value;
@@ -290,9 +294,9 @@ export const make = Effect.gen(function* () {
     if (!stored)
       return {
         ok: false,
-        title: `GitHub made ${name}, but Kin couldn't keep its key`,
+        title: `GitHub made ${name}, but Avalon Flow couldn't keep its key`,
         detail:
-          "Kin's secret store on this computer refused it, so Kin can't use the App. Delete it on GitHub, then start again.",
+          "Avalon Flow's secret store on this computer refused it, so Avalon Flow can't use the App. Delete it on GitHub, then start again.",
         link: { label: "The App on GitHub", url: settingsUrl },
       } satisfies SetupOutcome;
     const at = yield* Clock.currentTimeMillis;
@@ -308,7 +312,7 @@ export const make = Effect.gen(function* () {
       ok: true,
       title: `${name} is set up`,
       detail:
-        "Kin keeps its key on this computer. In Kin, Settings → Connections → GitHub now has a row per account to put it on all your repositories. You can close this tab.",
+        "Avalon Flow keeps its key on this computer. In Avalon Flow, Settings → Connections → GitHub now has a row per account to put it on all your repositories. You can close this tab.",
     } satisfies SetupOutcome;
   });
 
@@ -370,7 +374,7 @@ export const make = Effect.gen(function* () {
     if (!kept)
       return yield* new KinChatError({
         reason: "invalid_state",
-        message: "Kin has no GitHub App in Settings yet. Look again in a minute.",
+        message: "Avalon Flow has no GitHub App in Settings yet. Look again in a minute.",
       });
     const outcome = yield* hook.ensure();
     yield* refreshes.touch(orgId, "connections");

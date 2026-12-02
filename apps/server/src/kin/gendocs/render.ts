@@ -301,7 +301,7 @@ const failed = (reason: string): Rendered => ({ _tag: "failed", reason });
 const isChatError = Schema.is(KinChatError);
 const unavailable = new KinChatError({
   reason: "unavailable",
-  message: "Kin couldn't store this document right now. Nothing was made.",
+  message: "Avalon Flow couldn't store this document right now. Nothing was made.",
 });
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -430,7 +430,7 @@ export const makeLayer = (limits: typeof RENDER_LIMITS = RENDER_LIMITS) =>
               if (copied._tag === "refused") return failed(copied.reason);
               if (!(yield* fs.exists(path.join(root, "recipe", "template.typ"))))
                 return failed(
-                  `the ${request.recipe.name} recipe has no template.typ, so Kin can't render it. Have it rewritten with writeRecipe`,
+                  `the ${request.recipe.name} recipe has no template.typ, so Avalon Flow can't render it. Have it rewritten with writeRecipe`,
                 );
               const binary = yield* toolchain.ensure();
               const fonts = yield* toolchain.fonts();
@@ -464,25 +464,25 @@ export const makeLayer = (limits: typeof RENDER_LIMITS = RENDER_LIMITS) =>
                   case "notStarted":
                     return yield* new KinChatError({
                       reason: "unavailable",
-                      message: "Kin couldn't run Typst on this host. Nothing was made.",
+                      message: "Avalon Flow couldn't run Typst on this host. Nothing was made.",
                     });
                   case "timedOut":
                     return failed(
-                      `${output}: the template ran over ${limits.timeoutMs / 1000} seconds, so Kin stopped it`,
+                      `${output}: the template ran over ${limits.timeoutMs / 1000} seconds, so Avalon Flow stopped it`,
                     );
                   case "tooLarge":
                     return failed(
-                      `${output}: the template made more than ${limits.pdfBytes / 1048576} MB, so Kin stopped it`,
+                      `${output}: the template made more than ${limits.pdfBytes / 1048576} MB, so Avalon Flow stopped it`,
                     );
                   case "exited":
                     if (run.signal === "SIGXCPU")
                       return failed(
-                        `${output}: the template used over ${limits.cpuSeconds} seconds of processor time, so Kin stopped it`,
+                        `${output}: the template used over ${limits.cpuSeconds} seconds of processor time, so Avalon Flow stopped it`,
                       );
                     if (run.code !== 0)
                       return failed(
                         /package not found|@preview\//.test(run.stderr)
-                          ? `${output}: the template imports a package, and Kin renders with no packages. ${plainError(run.stderr, root)}`
+                          ? `${output}: the template imports a package, and Avalon Flow renders with no packages. ${plainError(run.stderr, root)}`
                           : `${output}: ${plainError(run.stderr, root)}`,
                       );
                     if (asPage) page = taken(output.replace(/\.pdf$/, "-page-1.png"), run.stdout);
@@ -523,7 +523,8 @@ export const makeLayer = (limits: typeof RENDER_LIMITS = RENDER_LIMITS) =>
                 Effect.fail(
                   new KinChatError({
                     reason: "unavailable",
-                    message: "Kin couldn't render this document right now. Nothing was made.",
+                    message:
+                      "Avalon Flow couldn't render this document right now. Nothing was made.",
                   }),
                 ),
               ),

@@ -204,7 +204,7 @@ export const KIN_SCREENS = {
   KinWatchLog: createNativeStackScreen({
     screen: KinWatchLogScreen,
     linking: "kin/:environmentId/:orgId/watches",
-    options: pageRoute({ title: "What Kin checked" }),
+    options: pageRoute({ title: "What Avalon Flow checked" }),
   }),
   KinCompany: createNativeStackScreen({
     screen: KinCompanyScreen,
@@ -222,7 +222,7 @@ export const KIN_SCREENS = {
   KinHost: createNativeStackScreen({
     screen: KinHostScreen,
     linking: "kin/:environmentId/:orgId/host",
-    options: pageRoute({ title: "Kin's computer" }),
+    options: pageRoute({ title: "Avalon Flow's computer" }),
   }),
   KinConnections: createNativeStackScreen({
     screen: KinConnectionsScreen,

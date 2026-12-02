@@ -18,7 +18,7 @@ export const admit = Effect.fn("KinHandler.admit")(function* <A>(
       Effect.map((admission) => admission.allowed),
       Effect.orElseSucceed(() => false),
     ));
-  if (yield* isOrgPaused(orgId)) return "Kin is paused.";
+  if (yield* isOrgPaused(orgId)) return "Avalon Flow is paused.";
   if (lead === undefined) return "there is no agent to run it.";
   if (!allowed) return "today's budget is used up.";
   return undefined;

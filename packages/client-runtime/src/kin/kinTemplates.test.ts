@@ -60,7 +60,7 @@ describe("kinTemplateGroups", () => {
     });
     expect(groups[1]?.templates[0]).toMatchObject({
       canUndo: false,
-      changed: "Kin's starter",
+      changed: "Avalon Flow's starter",
       isDefault: true,
     });
     expect(groups[0]?.templates[0]?.isDefault).toBe(false);

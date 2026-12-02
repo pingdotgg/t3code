@@ -616,7 +616,7 @@ it.effect("a native run skips while Kin is paused, as Kin's own schedules did", 
       WHERE org_id = ${orgId} AND kind = 'system' ORDER BY seq`;
     assert.include(
       notes.map((row) => row.body),
-      'Skipped "Stuck PRs": Kin is paused.',
+      'Skipped "Stuck PRs": Avalon Flow is paused.',
     );
     yield* sql`DELETE FROM kin_org_state`;
     yield* runNow();

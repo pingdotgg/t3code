@@ -361,7 +361,10 @@ export const watchHandler = McpToolAccess.actsAsCaller(
     Effect.mapError((error) =>
       isKinChatError(error)
         ? error
-        : new KinChatError({ reason: "unavailable", message: "Kin couldn't do that right now." }),
+        : new KinChatError({
+            reason: "unavailable",
+            message: "Avalon Flow couldn't do that right now.",
+          }),
     ),
   ),
 );

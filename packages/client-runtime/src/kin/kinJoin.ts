@@ -68,7 +68,7 @@ export function kinJoinStanding(
 export const KIN_JOIN_NO_LINK =
   "That doesn't look like a join link. Paste the whole link your team sent you.";
 export const KIN_JOIN_UNREACHABLE =
-  "Couldn't reach your team's Kin. Check your connection and try again. Your link hasn't been used.";
+  "Couldn't reach your team's Avalon Flow. Check your connection and try again. Your link hasn't been used.";
 /**
  * What a teammate's browser or phone says once their access ended, wherever Kin finds it out;
  * `left` when they left the team themselves from this device.
@@ -77,15 +77,16 @@ export const kinAccessEndedCopy = (device: "browser" | "phone", left = false) =>
   left
     ? ({
         title: "You left this team",
-        detail: `This ${device} is signed out of your team's Kin. To come back, ask whoever runs it for a new join link: opening it brings you back with your chats and tasks.`,
+        detail: `This ${device} is signed out of your team's Avalon Flow. To come back, ask whoever runs it for a new join link: opening it brings you back with your chats and tasks.`,
         action: "Join with a new link",
       } as const)
     : ({
-        title: "Your access to Kin has ended",
-        detail: `Whoever runs your team's Kin removed your access or signed this ${device} out. Ask them for a new join link: opening it brings you back with your chats and tasks.`,
+        title: "Your access to Avalon Flow has ended",
+        detail: `Whoever runs your team's Avalon Flow removed your access or signed this ${device} out. Ask them for a new join link: opening it brings you back with your chats and tasks.`,
         action: "Join with a new link",
       } as const);
-export const KIN_JOIN_UPDATE_APP = "Update this app to join your team's Kin, then try again.";
+export const KIN_JOIN_UPDATE_APP =
+  "Update this app to join your team's Avalon Flow, then try again.";
 
 /** After a join that the link itself refused (used or expired): the way back to pasting a new one. */
 export const KIN_JOIN_NEW_LINK = "I have a new link";

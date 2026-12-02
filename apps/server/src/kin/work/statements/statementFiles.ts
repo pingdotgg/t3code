@@ -66,7 +66,7 @@ const STATEMENT_CAPS = {
 const isTooLarge = Schema.is(TooLarge);
 const tooLarge = (reason: string): Failure => ({ _tag: "unreadable", reason });
 export const TOO_LARGE =
-  "Kin couldn't read this file: it is too large to read safely. Send a shorter period, or the bank's CSV or Excel download.";
+  "Avalon Flow couldn't read this file: it is too large to read safely. Send a shorter period, or the bank's CSV or Excel download.";
 // V8's message when a buffer can't be had; pdf.js passes it on inside its own exception.
 const outOfMemory = (error: unknown) =>
   typeof error === "object" &&
@@ -110,13 +110,13 @@ export const readStatementFile = async (
   if (bytes.byteLength > STATEMENT_CAPS.bytes)
     return {
       _tag: "unreadable",
-      reason: "The file is larger than Kin reads as a statement (25 MB).",
+      reason: "The file is larger than Avalon Flow reads as a statement (25 MB).",
     };
   const format = formatOf(bytes);
   if (format === undefined)
     return {
       _tag: "unreadable",
-      reason: "This isn't a statement file Kin reads: send a PDF, CSV, XLS or XLSX.",
+      reason: "This isn't a statement file Avalon Flow reads: send a PDF, CSV, XLS or XLSX.",
     };
   const read = await linesOf(format, bytes, password, options.precheck !== false).catch(
     (error: unknown) => {
@@ -370,7 +370,10 @@ const place = (
 const xlsxLines = async (bytes: Uint8Array): Promise<ReadonlyArray<Line> | Failure> => {
   const problem = await officeProblem("xlsx", bytes);
   if (problem !== undefined)
-    return { _tag: "unreadable", reason: `Kin doesn't open this spreadsheet: it ${problem}.` };
+    return {
+      _tag: "unreadable",
+      reason: `Avalon Flow doesn't open this spreadsheet: it ${problem}.`,
+    };
   return sheetLines(bytes).catch((error: unknown) => {
     if (isTooLarge(error)) throw error;
     return { _tag: "unreadable", reason: "The spreadsheet couldn't be read." } as const;

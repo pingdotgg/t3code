@@ -12,7 +12,7 @@ export const KIN_DAILY_LIMIT = {
   noneAsk: {
     title: "Set no daily limit?",
     detail:
-      "With no limit, Kin never pauses agents for cost. You can see today's use here and set a limit again any time.",
+      "With no limit, Avalon Flow never pauses agents for cost. You can see today's use here and set a limit again any time.",
     confirm: "Set no limit",
   },
   custom: "Set elsewhere",

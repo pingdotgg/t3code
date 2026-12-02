@@ -747,7 +747,10 @@ const chatOwnAsker = (widget: KinWidget) => {
 /** Matches the choice card's window and the wake-up catch-up: older messages are not worth a wake. */
 const SOFT_REPLY_WINDOW_MS = 24 * 60 * 60 * 1000;
 const decodeAskSubmit = Schema.decodeUnknownEffect(KinAskSubmit);
-const askUnavailable = new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+const askUnavailable = new KinChatError({
+  reason: "unavailable",
+  message: "Avalon Flow is unavailable.",
+});
 const encodeAction = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const DEFERRAL_DECISIONS: ReadonlySet<string> = new Set(["start_now", "monday", "cancel"]);
 const decodeTapBody = Schema.decodeUnknownOption(
@@ -770,7 +773,10 @@ const relayPerson = (message: KinMessage) =>
 const DISMISSED = "dismissed";
 /** An agent's question in words that its card in the same chat now asks. */
 const ON_CARD = "asked on its card";
-const notFound = new KinChatError({ reason: "not_found", message: "Kin record not found." });
+const notFound = new KinChatError({
+  reason: "not_found",
+  message: "Avalon Flow record not found.",
+});
 const isKinChatError = Schema.is(KinChatError);
 // Live inserts also advance change_seq, so refresh the client's frozen change cursor well under
 // resume's 200-message reset cap.
@@ -1830,7 +1836,7 @@ const make = Effect.gen(function* () {
       if (!undone)
         return yield* new KinChatError({
           reason: "invalid_state",
-          message: "Too late to undo: Kin already acted on this deferral.",
+          message: "Too late to undo: Avalon Flow already acted on this deferral.",
         });
       const at = yield* now;
       if (card.onDue === "remind")
@@ -1858,7 +1864,10 @@ const make = Effect.gen(function* () {
     }
     if (deferral !== null) {
       if (Option.isNone(queue))
-        return yield* new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+        return yield* new KinChatError({
+          reason: "unavailable",
+          message: "Avalon Flow is unavailable.",
+        });
       const refused = yield* DeferralCard.applyDeferralTap(
         widget,
         deferral,
@@ -1960,7 +1969,10 @@ const make = Effect.gen(function* () {
             Effect.mapError(cardTapError),
           );
     if (sealed !== undefined && onChoice === undefined)
-      return yield* new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+      return yield* new KinChatError({
+        reason: "unavailable",
+        message: "Avalon Flow is unavailable.",
+      });
     const handled =
       choice === null || onChoice === undefined
         ? undefined
@@ -2058,7 +2070,10 @@ const make = Effect.gen(function* () {
       optionId: KIN_CHOICE_UNDO_ACTION,
     }).pipe(Effect.provideService(SqlClient.SqlClient, sql), Effect.mapError(cardTapError));
     if (onChoice === undefined || sealed?.plan?.kind !== "undo_repaid")
-      return yield* new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+      return yield* new KinChatError({
+        reason: "unavailable",
+        message: "Avalon Flow is unavailable.",
+      });
     const outcome = yield* onChoice({
       orgId: identity.orgId,
       widget,
@@ -2099,7 +2114,10 @@ const make = Effect.gen(function* () {
     const action = KIN_MAIL_RULE_CARD_ACTIONS.find((action) => action === request.actionId);
     if (action === undefined || request.value !== undefined) return yield* invalidState;
     if (onMailRuleTap === undefined)
-      return yield* new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+      return yield* new KinChatError({
+        reason: "unavailable",
+        message: "Avalon Flow is unavailable.",
+      });
     const body = yield* encodeAction({
       widgetId: widget.widgetId,
       revision: request.revision,
@@ -2456,7 +2474,10 @@ const make = Effect.gen(function* () {
       });
     if (card.send !== undefined) return yield* notAllowed;
     if (onDismiss === undefined)
-      return yield* new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+      return yield* new KinChatError({
+        reason: "unavailable",
+        message: "Avalon Flow is unavailable.",
+      });
     const nowMs = yield* Clock.currentTimeMillis;
     // Unanswered cards are never rewritten in time: `updatedAt` stays when it was posted.
     if (!undo) {
@@ -2836,7 +2857,7 @@ const make = Effect.gen(function* () {
       if (drawn.some((chip) => chip._tag === "locked" || chip._tag === "gone"))
         return yield* new KinChatError({
           reason: "not_found",
-          message: "Kin couldn't find one of those files.",
+          message: "Avalon Flow couldn't find one of those files.",
         });
     }
     if (request.mentions !== undefined && request.mentions.length > 100) return yield* invalidState;

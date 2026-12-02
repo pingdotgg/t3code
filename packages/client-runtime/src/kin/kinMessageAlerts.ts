@@ -62,16 +62,16 @@ export const kinDesktopNoticeDestination = ({ data }: KinDesktopNotice) =>
 export const KIN_MESSAGE_ALERTS = {
   title: "Notifications",
   purpose:
-    "How Kin alerts you here, and when it keeps quiet. Your phone's alerts are set on the phone.",
+    "How Avalon Flow alerts you here, and when it keeps quiet. Your phone's alerts are set on the phone.",
   label: "Message alerts",
-  detail: "On this computer, when Kin isn't in front",
+  detail: "On this computer, when Avalon Flow isn't in front",
   needsSecure:
-    "Alerts need the desktop app, or Kin open at a secure (https) address. Sound only still works.",
+    "Alerts need the desktop app, or Avalon Flow open at a secure (https) address. Sound only still works.",
   unavailable: "This browser can't show alerts. Sound only still works.",
   blocked:
-    "Alerts from Kin are blocked in this browser. Allow alerts in browser settings. Sound only still works.",
+    "Alerts from Avalon Flow are blocked in this browser. Allow alerts in browser settings. Sound only still works.",
   blockedDesktop:
-    "Alerts from Kin are blocked on this computer. Allow alerts in system settings. Sound only still works.",
+    "Alerts from Avalon Flow are blocked on this computer. Allow alerts in system settings. Sound only still works.",
   blockedStatus: "Blocked",
   needsPermissionTitle: "Alerts need permission",
   needsPermissionDetail: "No alert banners show until allowed here.",

@@ -51,8 +51,8 @@ import {
  */
 
 /** What older clients show, and the only words a push carries. */
-const WEEK_TEXT = "Social has posts for you to look at. Open Kin to confirm them.";
-const PACK_TEXT = "Social made a ready-to-post pack. Open Kin to copy it.";
+const WEEK_TEXT = "Social has posts for you to look at. Open Avalon Flow to confirm them.";
+const PACK_TEXT = "Social made a ready-to-post pack. Open Avalon Flow to copy it.";
 
 const decodeWeek = Schema.decodeUnknownEffect(KinSocialWeekCard);
 const decodePack = Schema.decodeUnknownEffect(KinSocialPackCard);
@@ -186,7 +186,9 @@ export const writeWeekCard = Effect.fn("KinSocialCards.writeWeek")(function* (in
   const hub = yield* KinChatHub;
   const owner = yield* ownerChatOf(input.orgId, input.agentId);
   if (owner === undefined)
-    return yield* invalid("Kin can't find your direct chat with the owner to put the card in.");
+    return yield* invalid(
+      "Avalon Flow can't find your direct chat with the owner to put the card in.",
+    );
   const now = yield* Clock.currentTimeMillis;
   const at = iso(now);
   const older = yield* sql<{ cardId: string }>`SELECT DISTINCT card_id AS "cardId"
@@ -450,7 +452,9 @@ export const writePackCard = Effect.fn("KinSocialCards.writePack")(function* (in
   const hub = yield* KinChatHub;
   const owner = yield* ownerChatOf(input.orgId, input.agentId);
   if (owner === undefined)
-    return yield* invalid("Kin can't find your direct chat with the owner to put the pack in.");
+    return yield* invalid(
+      "Avalon Flow can't find your direct chat with the owner to put the pack in.",
+    );
   const at = iso(yield* Clock.currentTimeMillis);
   const widgetId = KinWidgetId.make(`kin-social-pack:${input.packId}`);
   const chatId = KinChatId.make(owner.chatId);

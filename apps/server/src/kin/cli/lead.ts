@@ -81,7 +81,8 @@ const runOnHost = Effect.fn("kin.lead.runOnHost")(
     const kin = yield* KinEnabled.KinEnabled.pipe(Effect.provide(KinEnabled.layer));
     if (!kin.enabled)
       return yield* new KinLeadCliError({
-        message: "Kin is off on this host. Run with KIN_ENABLED=true, as the Kin server does.",
+        message:
+          "Avalon Flow is off on this host. Run with KIN_ENABLED=true, as the Avalon Flow server does.",
       });
     const logLevel = yield* GlobalFlag.LogLevel;
     const config = yield* resolveCliAuthConfig(flags, logLevel, { quietLogs: flags.json });

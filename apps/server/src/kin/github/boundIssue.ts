@@ -55,9 +55,9 @@ export const COMMENT_REFUSAL = {
   off: "Issue triage is off for this repository. Nothing was posted. End the turn.",
   again: (ref: string) => `The comment on ${ref} is already posted. Nothing more was posted.`,
   unsure: (ref: string) =>
-    `A comment on ${ref} was sent and GitHub never said whether it took it, so Kin sends no other. Nothing was posted.`,
+    `A comment on ${ref} was sent and GitHub never said whether it took it, so Avalon Flow sends no other. Nothing was posted.`,
   unknown: (ref: string) =>
-    `GitHub didn't say whether it took the comment on ${ref}, so Kin won't send it again. It may be on the issue.`,
+    `GitHub didn't say whether it took the comment on ${ref}, so Avalon Flow won't send it again. It may be on the issue.`,
 };
 // The outside seat is a quiet lane with no kin_skip: its text already goes nowhere.
 const commentNext = (outside: boolean) =>

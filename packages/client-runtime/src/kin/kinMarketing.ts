@@ -43,7 +43,7 @@ export const KIN_MARKETING = {
   onList: "People on its list",
   noAudience: "Choose an audience tag to make its list.",
   resultsNote:
-    'Counted by Kin from the prospects and clients whose "came from" is this campaign, as far as you can see them.',
+    'Counted by Avalon Flow from the prospects and clients whose "came from" is this campaign, as far as you can see them.',
   exportList: "Export list",
   /** In the Add menu beside Import: the clients list as it is filtered now. */
   exportThisList: "Export this list",

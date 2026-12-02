@@ -65,19 +65,19 @@ describe("kinAgentReadyCharacterLine", () => {
   it.each([
     [
       { name: "Growth", area: "" },
-      "Kin gives Growth a ready-made sales character; change it on your computer.",
+      "Avalon Flow gives Growth a ready-made sales character; change it on your computer.",
     ],
     [
       { name: "Social", area: "" },
-      "Kin gives Social a ready-made social media character; change it on your computer.",
+      "Avalon Flow gives Social a ready-made social media character; change it on your computer.",
     ],
     [
       { name: "Mira", area: "Marketing" },
-      "Kin gives Mira a ready-made sales character; change it on your computer.",
+      "Avalon Flow gives Mira a ready-made sales character; change it on your computer.",
     ],
     [
       { name: "Chief of staff", area: "Chief of staff" },
-      "Kin gives Chief of staff a ready-made chief of staff character; change it on your computer.",
+      "Avalon Flow gives Chief of staff a ready-made chief of staff character; change it on your computer.",
     ],
     [{ name: "Hiring", area: "" }, null],
     [{ name: "", area: "" }, null],

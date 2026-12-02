@@ -60,7 +60,7 @@ export class KinVisualLibraryMissingError extends Schema.TaggedError<KinVisualLi
   { library: Schema.String },
 ) {
   override get message(): string {
-    return `The ${this.library} build for Kin visuals is not installed, so a built server would draw visuals without it.`;
+    return `The ${this.library} build for Avalon Flow visuals is not installed, so a built server would draw visuals without it.`;
   }
 }
 

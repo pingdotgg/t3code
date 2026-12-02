@@ -1022,7 +1022,7 @@ it.effect(
       assert.isTrue(done.ok, JSON.stringify(done.value));
       assert.strictEqual(
         done.value.next,
-        `Posted on the PR. Tell the person who asked, in one or two sentences, what it found, with the link. Kin added this line to the review: "${checks}" Say it as written; you ran no tests.`,
+        `Posted on the PR. Tell the person who asked, in one or two sentences, what it found, with the link. Avalon Flow added this line to the review: "${checks}" Say it as written; you ran no tests.`,
       );
       assert.strictEqual(
         (yield* post(APP, posted)).value.message,
@@ -1222,7 +1222,7 @@ it.effect.each([
       });
       const head = headOf(github, APP, number);
       github.world.failing = unavailable ? [`repos/${APP}/commits/${head}/check-runs`] : [];
-      const checks = `Checks at ${head.slice(0, 7)}: ${unavailable ? "Kin couldn't read them." : "none ran on this change."}`;
+      const checks = `Checks at ${head.slice(0, 7)}: ${unavailable ? "Avalon Flow couldn't read them." : "none ran on this change."}`;
       yield* ask("dev", chat, `Review PR ${index}`);
       assert.deepStrictEqual(outcomes((yield* review({ repo: APP, number })).value), [
         [`${APP}#${number}`, "queued"],
@@ -1525,7 +1525,7 @@ it.effect(
       assert.isTrue(done.ok, JSON.stringify(done.value));
       assert.strictEqual(
         done.value.next,
-        "Posted on the PR as a comment. Kin tells the owner itself if it blocks; write nothing more.",
+        "Posted on the PR as a comment. Avalon Flow tells the owner itself if it blocks; write nothing more.",
       );
       yield* end("completed");
       assert.deepStrictEqual(
@@ -1690,7 +1690,7 @@ it.effect(
       const refusedRefs = told.slice(2).map(([ref]) => ref);
       assert.include(
         String(answer.next),
-        ` GitHub refused Kin's requests for now, so ${refusedRefs.join(", ")} weren't queued; GitHub takes requests again in about 10 minutes`,
+        ` GitHub refused Avalon Flow's requests for now, so ${refusedRefs.join(", ")} weren't queued; GitHub takes requests again in about 10 minutes`,
       );
     }).pipe(Effect.provide(layer));
   },
@@ -2476,17 +2476,25 @@ it.effect.each([
   [
     "external link",
     "[Digest](https://example.org/track)",
-    "Kin posts links only into tidewater/portal on GitHub.",
+    "Avalon Flow posts links only into tidewater/portal on GitHub.",
   ],
   [
     "image",
     "![Digest](https://github.com/tidewater/portal/blob/main/digest.png)",
-    "Kin does not post images.",
+    "Avalon Flow does not post images.",
   ],
-  ["raw HTML", "<details>Digest</details>", "Kin does not post raw HTML."],
-  ["slash line", "Digest.\n  /close", "Kin does not post lines starting with /."],
-  ["fenced slash line", "Digest.\n```\n/close\n```", "Kin does not post lines starting with /."],
-  ["indented slash line", "Digest.\n\n    /close", "Kin does not post lines starting with /."],
+  ["raw HTML", "<details>Digest</details>", "Avalon Flow does not post raw HTML."],
+  ["slash line", "Digest.\n  /close", "Avalon Flow does not post lines starting with /."],
+  [
+    "fenced slash line",
+    "Digest.\n```\n/close\n```",
+    "Avalon Flow does not post lines starting with /.",
+  ],
+  [
+    "indented slash line",
+    "Digest.\n\n    /close",
+    "Avalon Flow does not post lines starting with /.",
+  ],
   ...(
     [
       ["escaped at sign", String.raw`Thanks \@rhea-tidewater for the report.`],
@@ -2497,14 +2505,15 @@ it.effect.each([
       ["escaped separator after an allowed login", String.raw`@mallory\/ops`],
     ] as const
   ).map(
-    ([name, body]) => [name, body, `Kin posts links only into ${TRIAGE_REPO} on GitHub.`] as const,
+    ([name, body]) =>
+      [name, body, `Avalon Flow posts links only into ${TRIAGE_REPO} on GitHub.`] as const,
   ),
   [
     "cross-reference",
     "See tidewater/billing#1.",
-    "Kin posts links only into tidewater/portal on GitHub.",
+    "Avalon Flow posts links only into tidewater/portal on GitHub.",
   ],
-  ["length", "x".repeat(2001), "Kin posts at most 2,000 characters."],
+  ["length", "x".repeat(2001), "Avalon Flow posts at most 2,000 characters."],
 ] as const)("triage refuses %s before claiming the receipt", ([_name, body, message]) => {
   const { github, layer } = harness({}, { app: true });
   return Effect.gen(function* () {
@@ -2670,13 +2679,13 @@ it.effect(
       const ref = `${TRIAGE_REPO}#${unknown.number}`;
       assert.strictEqual(
         (yield* postTriage("Digest arrives early.")).value.message,
-        `GitHub didn't say whether it took the comment on ${ref}, so Kin won't send it again. It may be on the issue.`,
+        `GitHub didn't say whether it took the comment on ${ref}, so Avalon Flow won't send it again. It may be on the issue.`,
       );
       assert.deepStrictEqual(yield* handled(unknown.key), [{ outcome: "woke", url: POSTING }]);
       github.world.failing = [];
       assert.strictEqual(
         (yield* postTriage("Digest arrives early.")).value.message,
-        `A comment on ${ref} was sent and GitHub never said whether it took it, so Kin sends no other. Nothing was posted.`,
+        `A comment on ${ref} was sent and GitHub never said whether it took it, so Avalon Flow sends no other. Nothing was posted.`,
       );
     }).pipe(Effect.provide(layer));
   },
@@ -2689,7 +2698,7 @@ it.effect("triage outside requires the app and inside can post as the owner", ()
     yield* startIssue();
     assert.strictEqual(
       (yield* postTriage("Digest arrives early.")).value.message,
-      "Kin's GitHub App isn't installed on tidewater/portal. Nothing was posted.",
+      "Avalon Flow's GitHub App isn't installed on tidewater/portal. Nothing was posted.",
     );
     assert.lengthOf(github.world.comments, 0);
     yield* end("completed");
@@ -2814,7 +2823,7 @@ it.effect(
             const result = yield* postTriage("[Report](https://example.org/report)", flag);
             assert.strictEqual(
               result.value.message,
-              `Kin posts links only into ${TRIAGE_REPO} on GitHub.`,
+              `Avalon Flow posts links only into ${TRIAGE_REPO} on GitHub.`,
             );
           }
           lines.push(
@@ -2842,7 +2851,9 @@ it.effect(
         } else if (reason === "unknown") {
           github.world.failing = [path];
           assert.isFalse((yield* postTriage("The digest arrives early.")).ok);
-          lines.push(`Kin sent a reply to ${ref} and GitHub didn't confirm it: ${issue.url}`);
+          lines.push(
+            `Avalon Flow sent a reply to ${ref} and GitHub didn't confirm it: ${issue.url}`,
+          );
         } else if (reason !== "skipped") {
           const posted = yield* postTriage(
             "The digest arrives early.",

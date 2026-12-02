@@ -49,7 +49,7 @@ export const CompanySectionsResult = Schema.Struct({
 });
 
 export const SECTIONS_PROPOSED_NEXT =
-  "Nothing has changed yet. Kin showed this change on a card in this chat; it applies when they tap Confirm. Say so in one line.";
+  "Nothing has changed yet. Avalon Flow showed this change on a card in this chat; it applies when they tap Confirm. Say so in one line.";
 
 const runPropose = Effect.fnUntraced(function* (
   lead: Lead,
@@ -154,7 +154,10 @@ export const proposeHandler = McpToolAccess.actsAsCaller(
     Effect.mapError((error) =>
       isKinChatError(error)
         ? error
-        : new KinChatError({ reason: "unavailable", message: "Kin couldn't do that right now." }),
+        : new KinChatError({
+            reason: "unavailable",
+            message: "Avalon Flow couldn't do that right now.",
+          }),
     ),
   ),
 );

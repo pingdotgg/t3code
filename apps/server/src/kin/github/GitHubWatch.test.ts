@@ -464,7 +464,7 @@ describe("KinGitHubWatch", () => {
       assert.strictEqual(posted?.status, "posted");
       assert.strictEqual(
         posted?.next,
-        `Posted on the PR. Tell the owner in one line with the link. Kin added this line to the review: "Checks at ${head.slice(0, 7)}: 0 passed, 1 failed (dispatch)." Say it as written; you ran no tests.`,
+        `Posted on the PR. Tell the owner in one line with the link. Avalon Flow added this line to the review: "Checks at ${head.slice(0, 7)}: 0 passed, 1 failed (dispatch)." Say it as written; you ran no tests.`,
       );
       assert.include(github.world.reviews[0], {
         commit_id: head,
@@ -1059,7 +1059,7 @@ describe("KinGitHubWatch", () => {
           pull: true,
           author: "stranger",
           association: "NONE",
-          title: "Looks like Kin's",
+          title: "Looks like Avalon Flow's",
           body: signed("Closes #1", "Tech lead"),
           fork: true,
         });
@@ -2766,9 +2766,9 @@ describe("protecting a watched repo's default branch from Kin's App", () => {
         const recorded = yield* sql<{ repo: string; command: string }>`SELECT repo, command
           FROM kin_github_owner_uses WHERE use_id LIKE 'guard-%' ORDER BY at, use_id`;
         assert.deepStrictEqual(recorded.map((entry) => entry.command).toSorted(), [
-          "Protected main from Kin's App in Settings",
-          "Protected main from Kin's App in Settings",
-          "Removed Kin's protection of main in Settings",
+          "Protected main from Avalon Flow's App in Settings",
+          "Protected main from Avalon Flow's App in Settings",
+          "Removed Avalon Flow's protection of main in Settings",
         ]);
       }).pipe(
         Effect.provide(layer),

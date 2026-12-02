@@ -39,7 +39,7 @@ export const KIN_CURRENCY = {
   referenceDetail: "A rate you set below wins for its currency.",
   ownRates: "Your own rates",
   referenceAll: "Every reference rate",
-  noOwnRates: "None. Kin uses the reference rates.",
+  noOwnRates: "None. Avalon Flow uses the reference rates.",
   setOwn: "Set your own rate",
   rates: "Exchange rates",
   ratesDetail:

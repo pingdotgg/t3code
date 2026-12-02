@@ -266,9 +266,9 @@ const IN_WORDS: Readonly<Record<Role, string>> = {
 };
 const MONEY_ROLES = new Set<Role | undefined>(["debit", "credit", "amount"]);
 const noText = (page: number) =>
-  `Page ${page} could not be checked against the file: it has no text Kin can read.`;
+  `Page ${page} could not be checked against the file: it has no text Avalon Flow can read.`;
 const unsettled = (page: number) =>
-  `Page ${page} prints no column header Kin could place its numbers by, and its balances don't run on from row to row, so Kin couldn't tell each line's amount from its balance.`;
+  `Page ${page} prints no column header Avalon Flow could place its numbers by, and its balances don't run on from row to row, so Avalon Flow couldn't tell each line's amount from its balance.`;
 
 /**
  * Ties each row to a dated line of its page's text: its date, amount and any balance must be
@@ -495,7 +495,7 @@ export const bindRows = (input: {
   });
   if (undirected > 0)
     unproven.add(
-      `Kin couldn't tell from the statement's text which way ${undirected} row${undirected === 1 ? "" : "s"} went: no debit or credit column, Cr or Dr mark, or running balance shows it.`,
+      `Avalon Flow couldn't tell from the statement's text which way ${undirected} row${undirected === 1 ? "" : "s"} went: no debit or credit column, Cr or Dr mark, or running balance shows it.`,
     );
   const all = pages.flatMap((page) => page.rows);
   const first = all[0];
@@ -690,7 +690,9 @@ export const proveStatement = (input: {
   const unproven = [
     ...(input.bound?.unproven ?? []),
     ...gaps.map(noText),
-    ...(rows.length === 0 && gaps.length === 0 ? ["Kin found no transactions to check."] : []),
+    ...(rows.length === 0 && gaps.length === 0
+      ? ["Avalon Flow found no transactions to check."]
+      : []),
   ];
   const check: BalanceCheck =
     problems.length > 0
@@ -712,7 +714,7 @@ export const proveStatement = (input: {
               status: "unchecked",
               line: hasBalances
                 ? "Each running balance follows from the one before it, but the statement shows no opening and closing balance to check the total against."
-                : "The statement gives no balances, so Kin couldn't check its totals.",
+                : "The statement gives no balances, so Avalon Flow couldn't check its totals.",
             };
   return { check, problems };
 };

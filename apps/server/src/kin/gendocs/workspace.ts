@@ -111,7 +111,10 @@ export type RecipeUndo =
     }
   | { readonly _tag: "refused"; readonly reason: string };
 // Only Kin writes commit messages here: a job's, a merge's and an undo's never read like these.
-const STARTER_SUBJECTS = ["Kin's starter recipes", "Kin's starter recipes, rendered by Kin"];
+const STARTER_SUBJECTS = [
+  "Avalon Flow's starter recipes",
+  "Avalon Flow's starter recipes, rendered by Avalon Flow",
+];
 const STARTER_RECIPES = Object.keys(STARTER_FILES).flatMap((file) => {
   const name = /^recipes\/([^/]+)\/RECIPE\.md$/.exec(file)?.[1];
   return name === undefined ? [] : [name];
@@ -137,7 +140,7 @@ const foldedCollision = (paths: ReadonlyArray<string>) => {
 };
 
 const isChatError = Schema.is(KinChatError);
-const unavailable = (message = "Kin couldn't open the company's recipes on this host.") =>
+const unavailable = (message = "Avalon Flow couldn't open the company's recipes on this host.") =>
   new KinChatError({ reason: "unavailable", message });
 
 export class KinWorkspace extends Context.Service<
@@ -358,7 +361,7 @@ export const layer = Layer.effect(
         "-q",
         "--no-verify",
         "-m",
-        "Kin's starter recipes, rendered by Kin",
+        "Avalon Flow's starter recipes, rendered by Avalon Flow",
       ]);
     });
 
@@ -380,7 +383,7 @@ export const layer = Layer.effect(
           "-q",
           "--no-verify",
           "-m",
-          "Kin's starter recipes",
+          "Avalon Flow's starter recipes",
         ]);
       } else if (!current.has(root)) yield* upgradeStarters(root);
       current.add(root);
@@ -507,7 +510,9 @@ export const layer = Layer.effect(
         yield* fs.makeDirectory(path.dirname(worktree), { recursive: true });
         yield* git(root, ["worktree", "add", "-q", "-b", branch, worktree, DEFAULT_BRANCH]);
         if (!(yield* fs.exists(path.join(gitDirOf(root, workerId), "HEAD"))))
-          return yield* unavailable("Kin couldn't find the job's git directory. Nothing started.");
+          return yield* unavailable(
+            "Avalon Flow couldn't find the job's git directory. Nothing started.",
+          );
         for (const [file, text] of Object.entries(files)) {
           const target = path.join(worktree, file);
           yield* fs.makeDirectory(path.dirname(target), { recursive: true });
@@ -522,7 +527,7 @@ export const layer = Layer.effect(
       lock.withPermits(1),
       failed(
         "prepare a document job",
-        "Kin couldn't make a worktree for this job. Nothing started.",
+        "Avalon Flow couldn't make a worktree for this job. Nothing started.",
       ),
     );
 
@@ -562,7 +567,7 @@ export const layer = Layer.effect(
         if (mode !== "100644" && mode !== "100755")
           return refused(`${file} is a link or a submodule, which a recipe can't hold`);
         if (file.split("/").some((part) => forbiddenName.test(part)))
-          return refused(`${file} is a file Kin never commits`);
+          return refused(`${file} is a file Avalon Flow never commits`);
         files.push(file);
         const length = Number.parseInt(size, 10);
         blobs.push({ path: file, blob, size: length });
@@ -626,7 +631,7 @@ export const layer = Layer.effect(
         return refused("the job's worktree isn't on its branch");
       // Commits made in the worktree aren't Kin's, so a branch that moved past main is refused.
       const ahead = yield* git(root, ["rev-list", "--count", `${DEFAULT_BRANCH}..${branch}`]);
-      if (ahead !== "0") return refused("the job's branch has commits Kin didn't make");
+      if (ahead !== "0") return refused("the job's branch has commits Avalon Flow didn't make");
       const status = yield* git(
         worktree,
         ["status", "--porcelain", "-z", "--untracked-files=all"],
@@ -678,7 +683,7 @@ export const layer = Layer.effect(
       lock.withPermits(1),
       Effect.catchCause((cause) =>
         Effect.logWarning("Kin couldn't check a recipe change", { cause }).pipe(
-          Effect.as({ _tag: "refused", reason: "Kin couldn't read the change" } as const),
+          Effect.as({ _tag: "refused", reason: "Avalon Flow couldn't read the change" } as const),
         ),
       ),
     );
@@ -753,7 +758,7 @@ export const layer = Layer.effect(
       lock.withPermits(1),
       Effect.catchCause((cause) =>
         Effect.logWarning("Kin couldn't apply a recipe change", { cause }).pipe(
-          Effect.as({ _tag: "refused", reason: "Kin couldn't commit the change" } as const),
+          Effect.as({ _tag: "refused", reason: "Avalon Flow couldn't commit the change" } as const),
         ),
       ),
     );
@@ -762,7 +767,7 @@ export const layer = Layer.effect(
       function* (orgId: KinOrgId, name: string, commit: string, target: string) {
         const refused = (reason: string) => ({ _tag: "refused", reason }) as const;
         if (!recipeName.test(name) || !/^[0-9a-f]{40}$/.test(commit))
-          return refused("Kin can't name that recipe");
+          return refused("Avalon Flow can't name that recipe");
         const root = yield* rootOf(orgId);
         const folder = `recipes/${name}`;
         const listed = (yield* git(root, ["ls-tree", "-r", "-l", "-z", commit, "--", folder], {
@@ -805,13 +810,13 @@ export const layer = Layer.effect(
         }
         return { _tag: "copied" } as const;
       },
-      failed("copy a recipe", "Kin couldn't read the recipe to render it."),
+      failed("copy a recipe", "Avalon Flow couldn't read the recipe to render it."),
     );
 
     const undoRecipe = Effect.fn("KinWorkspace.undoRecipe")(
       function* (orgId: KinOrgId, name: string, by: ChangedBy, verify: VerifyChange) {
         const refused = (reason: string) => ({ _tag: "refused", reason }) as const;
-        if (!recipeName.test(name)) return refused("Kin can't name that recipe");
+        if (!recipeName.test(name)) return refused("Avalon Flow can't name that recipe");
         const root = yield* ensureLocked(orgId);
         const folder = `recipes/${name}`;
         const last = yield* lastChange(root, name);
@@ -823,7 +828,9 @@ export const layer = Layer.effect(
           `${last.commit}^`,
         ]).pipe(Effect.orElseSucceed(() => ""));
         if (parent === "")
-          return refused(`the ${name} recipe is as Kin started it; there is nothing to undo`);
+          return refused(
+            `the ${name} recipe is as Avalon Flow started it; there is nothing to undo`,
+          );
         const head = yield* git(root, ["rev-parse", "--verify", DEFAULT_BRANCH]);
         const before = yield* git(root, ["ls-tree", "-d", "--name-only", parent, "--", folder]);
         // Staged in a private index and committed off main, so main moves only once it is checked.
@@ -860,7 +867,7 @@ export const layer = Layer.effect(
           });
           if (unrendered !== undefined)
             return refused(
-              `what it would bring back can't be kept, so Kin left the recipe as it is: ${unrendered}`,
+              `what it would bring back can't be kept, so Avalon Flow left the recipe as it is: ${unrendered}`,
             );
         }
         yield* git(root, ["update-ref", `refs/heads/${DEFAULT_BRANCH}`, commit, head]);

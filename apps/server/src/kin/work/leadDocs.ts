@@ -572,7 +572,7 @@ const runStartOfferings = Effect.fnUntraced(function* (lead: Lead, input: typeof
 
 /** What a refused doc for a teammate's own ask tells the agent to do instead: draft it for the owner. */
 const draftUpLine = (owner: string, asker: string) =>
-  `Nothing was written. Draft it for ${owner} instead: send it up with kin_ask to ${owner}, the draft as its detail and draft naming its kind and the client or deal key, keeping a price or term ${asker} gave, named as theirs, and leaving blank any other only ${owner} decides; Kin adds the buttons Approve and Changes first. Then tell ${asker} in one line that it is with ${owner} to approve.`;
+  `Nothing was written. Draft it for ${owner} instead: send it up with kin_ask to ${owner}, the draft as its detail and draft naming its kind and the client or deal key, keeping a price or term ${asker} gave, named as theirs, and leaving blank any other only ${owner} decides; Avalon Flow adds the buttons Approve and Changes first. Then tell ${asker} in one line that it is with ${owner} to approve.`;
 
 /**
  * A doc refused for the one teammate behind the turn, asked in their own direct chat with this

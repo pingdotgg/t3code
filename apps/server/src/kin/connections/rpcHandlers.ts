@@ -36,7 +36,7 @@ const isChatError = Schema.is(KinChatError);
 const chatFailure = (error: unknown) =>
   isChatError(error)
     ? error
-    : new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+    : new KinChatError({ reason: "unavailable", message: "Avalon Flow is unavailable." });
 /** Closes the cards a removed mailbox's asks left waiting, saying why nothing was sent. */
 const closing =
   (orgId: KinOrgId, chat: KinChatService["Service"]) =>
@@ -55,7 +55,7 @@ const closing =
     );
 const disabled = new KinChatError({
   reason: "disabled",
-  message: "Kin is not running on this host.",
+  message: "Avalon Flow is not running on this host.",
 });
 
 /** Thin transport: the session's people, then one owner-checked connections call. */
@@ -114,7 +114,7 @@ export const makeKinConnectionHandlers = Effect.fn("makeKinConnectionHandlers")(
           Effect.fail(
             new KinChatError({
               reason: "unavailable",
-              message: "Kin couldn't read its GitHub watch.",
+              message: "Avalon Flow couldn't read its GitHub watch.",
             }),
           ),
       }),
@@ -235,7 +235,7 @@ export const makeKinConnectionHandlers = Effect.fn("makeKinConnectionHandlers")(
             Effect.fail(
               new KinChatError({
                 reason: "unavailable",
-                message: "Kin couldn't record the change to its GitHub App.",
+                message: "Avalon Flow couldn't record the change to its GitHub App.",
               }),
             ),
         }),
@@ -260,7 +260,7 @@ export const makeKinConnectionHandlers = Effect.fn("makeKinConnectionHandlers")(
             Effect.fail(
               new KinChatError({
                 reason: "unavailable",
-                message: "Kin couldn't record the change to the repos' protection.",
+                message: "Avalon Flow couldn't record the change to the repos' protection.",
               }),
             ),
         }),

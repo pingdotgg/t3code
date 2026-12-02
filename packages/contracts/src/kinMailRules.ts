@@ -50,7 +50,7 @@ export const KIN_MAIL_RULE_CLASS_NAMES: Readonly<Record<typeof KinMailRuleClass.
   automated_file: "automated mail with a file",
   automated: "newsletters and other automated mail",
   copied: "mail this mailbox was copied on",
-  unknown_person: "mail from someone Kin doesn't know yet",
+  unknown_person: "mail from someone Avalon Flow doesn't know yet",
   other: "mail no other kind fits",
 };
 
@@ -148,7 +148,7 @@ export function kinMailRuleMatchLine(
   /** The host's ASCII spelling of each From filter, in the same order (a proposal card's). */
   fromAscii?: ReadonlyArray<string>,
 ): string {
-  if (match === null) return "Changed outside Kin";
+  if (match === null) return "Changed outside Avalon Flow";
   const senders = match.from.map((sender, index) =>
     kinMailRuleSenderWords(sender, fromAscii?.[index]),
   );

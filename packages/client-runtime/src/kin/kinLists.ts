@@ -64,22 +64,22 @@ import {
 /** How far Kin sees the bank, and where a payment came from, as people read it. */
 export const KIN_BANK = {
   knownTo: (day: string) => `Bank known to ${day}`,
-  unseen: "Kin can't see the bank yet: upload a statement",
+  unseen: "Avalon Flow can't see the bank yet: upload a statement",
   upload: "Upload a statement",
   /** The chat it opens starts with this; the statement is attached there, as always. */
   uploadMessage: "Here is the bank statement: ",
   notPaid: (day: string | null) =>
     day === null
-      ? "Not recorded as paid. Kin can't see the bank yet."
+      ? "Not recorded as paid. Avalon Flow can't see the bank yet."
       : `Not recorded as paid. Bank known to ${day}.`,
   restNotPaid: (day: string | null) =>
     day === null
-      ? "The rest isn't recorded as paid. Kin can't see the bank yet."
+      ? "The rest isn't recorded as paid. Avalon Flow can't see the bank yet."
       : `The rest isn't recorded as paid. Bank known to ${day}.`,
   fromStatement: "from the bank statement",
   recordedBy: (name: string) => `recorded by ${name}`,
   recordedOnWord: (agent: string, person: string) => `recorded by ${agent} on ${person}'s word`,
-  recordedHere: "recorded in Kin",
+  recordedHere: "recorded in Avalon Flow",
 };
 
 const bankDayFormat = kinWhenFormat("date", { zone: "UTC" });
@@ -274,13 +274,13 @@ export const KIN_LISTS = {
     archiveDetail:
       "It stops taking new entries. Nothing is deleted, and you can bring it back here in its settings.",
     restoreList: "Bring this list back",
-    builtIn: "This list is part of Kin and can't be changed here.",
+    builtIn: "This list is part of Avalon Flow and can't be changed here.",
     save: "Save",
     cancel: "Cancel",
   },
   onlyOwner: {
     title: "Lists aren't open to you",
-    detail: "Lists and money are kept by whoever runs this Kin.",
+    detail: "Lists and money are kept by whoever runs this Avalon Flow.",
   },
 };
 
@@ -518,7 +518,7 @@ export function kinListWatches(
 ): ReadonlyArray<string> {
   const label = (key: string) => def.fields.find((field) => field.key === key)?.label ?? key;
   const rule = kinListCheckWords(def);
-  const warns = rule === null ? [] : [`Kin warns when ${rule}`];
+  const warns = rule === null ? [] : [`Avalon Flow warns when ${rule}`];
   const remind = def.remindOn;
   const day =
     remind === undefined
@@ -528,10 +528,10 @@ export function kinListWatches(
         : remind === "date"
           ? (def.dateLabel ?? "its date")
           : remind;
-  return [...warns, ...(day === null ? [] : [`Kin reminds on ${day}`])];
+  return [...warns, ...(day === null ? [] : [`Avalon Flow reminds on ${day}`])];
 }
 
-export const KIN_LIST_WATCHES_CHANGE = "Ask Kin to change this.";
+export const KIN_LIST_WATCHES_CHANGE = "Ask Avalon Flow to change this.";
 
 /** What the owner level reads beside a section list's own reminder day and check. */
 export const KIN_LIST_WATCH = {

@@ -337,7 +337,9 @@ export const goalLine = (goal: KinGoal) =>
 const unavailableOn = (cause: unknown) =>
   Effect.logWarning("Kin goals read failed", { cause }).pipe(
     Effect.andThen(
-      Effect.fail(new KinChatError({ reason: "unavailable", message: "Kin is unavailable." })),
+      Effect.fail(
+        new KinChatError({ reason: "unavailable", message: "Avalon Flow is unavailable." }),
+      ),
     ),
   );
 
@@ -357,7 +359,10 @@ export const list = Effect.fn("KinGoals.list")(function* (
   orgId: KinOrgId,
 ) {
   if (!people.some((person) => person.orgId === orgId))
-    return yield* new KinChatError({ reason: "not_found", message: "Kin couldn't find that." });
+    return yield* new KinChatError({
+      reason: "not_found",
+      message: "Avalon Flow couldn't find that.",
+    });
   const at = yield* Clock.currentTimeMillis;
   const { goals } = yield* goalsNow(orgId, at, { money: yield* isOwnerOf(people, orgId) }).pipe(
     Effect.catchTags({ SqlError: unavailableOn }),

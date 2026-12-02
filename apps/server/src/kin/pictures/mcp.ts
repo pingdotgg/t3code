@@ -67,7 +67,7 @@ const failure = (error: unknown) =>
     ? error
     : new KinChatError({
         reason: "unavailable",
-        message: "Kin can't make pictures right now, so nothing was made.",
+        message: "Avalon Flow can't make pictures right now, so nothing was made.",
       });
 
 // Kin's service checks the persisted lead and wake-up, rather than T3 thread-control grants.

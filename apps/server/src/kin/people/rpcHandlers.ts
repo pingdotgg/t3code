@@ -14,7 +14,10 @@ import { toLeadError } from "../chat/rpcHandlers.ts";
 
 const group = RpcGroup.make(...KinPeopleRpcs);
 const isKinError = Schema.is(KinChatError);
-const unavailable = new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+const unavailable = new KinChatError({
+  reason: "unavailable",
+  message: "Avalon Flow is unavailable.",
+});
 export const makeKinPeopleHandlers = Effect.fn("makeKinPeopleHandlers")(function* (
   session: AuthenticatedSession,
 ) {

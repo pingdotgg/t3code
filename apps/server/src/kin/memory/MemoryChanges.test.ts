@@ -194,13 +194,13 @@ it.effect.each([
           assert.strictEqual(error._tag, "KinMemoryRulesPairAgain");
           assert.strictEqual(
             error.message,
-            "This device was linked before Kin recorded how devices join, so it can't open standing rules. Link it again with a new link. The owner can send you one.",
+            "This device was linked before Avalon Flow recorded how devices join, so it can't open standing rules. Link it again with a new link. The owner can send you one.",
           );
         } else if (migration) {
           assert.strictEqual(error._tag, "KinMemoryRulesPairAgain");
           assert.strictEqual(
             error.message,
-            "This device was signed in before Kin recorded how devices were paired; pair it again to see or change standing rules.",
+            "This device was signed in before Avalon Flow recorded how devices were paired; pair it again to see or change standing rules.",
           );
         } else {
           if (error._tag !== "KinChatError") return assert.fail("Expected plain access refusal");

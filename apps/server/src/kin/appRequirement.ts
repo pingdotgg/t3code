@@ -25,7 +25,7 @@ import * as ClientBuilds from "./clientBuilds.ts";
 import { KinServer } from "./KinServer.ts";
 
 export const TOO_OLD =
-  "This Kin app is too old for this company's Kin. Update the Kin app, then open it again.";
+  "This Avalon Flow app is too old for this company's Avalon Flow. Update the Avalon Flow app, then open it again.";
 
 /** The host's release configuration, read once at start. Nothing in Kin writes it. */
 export interface KinAppRequirementSettings {
@@ -107,9 +107,12 @@ const group = RpcGroup.make(...KinAppRpcs);
 
 const disabled = new KinChatError({
   reason: "disabled",
-  message: "Kin is not running on this host.",
+  message: "Avalon Flow is not running on this host.",
 });
-const unavailable = new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+const unavailable = new KinChatError({
+  reason: "unavailable",
+  message: "Avalon Flow is unavailable.",
+});
 
 export const makeKinAppHandlers = Effect.fn("makeKinAppHandlers")(function* (
   connection: KinAppConnection | undefined,

@@ -62,7 +62,7 @@ export const KIN_WORK_NEW = "New task";
 export const KIN_WORK_SEARCH_PLACEHOLDER = "Search tasks";
 export const KIN_WORK_LOAD_FAILED = "Couldn't load tasks";
 export const KIN_WORK_STALE = "Offline. Showing the last update.";
-export const KIN_WORK_REFRESH_FAILED = "Kin isn't answering. Showing the last update.";
+export const KIN_WORK_REFRESH_FAILED = "Avalon Flow isn't answering. Showing the last update.";
 /** The way back from an entry that isn't there, to the place it lives. */
 export const kinWorkBackTo = (place: string) => `Back to ${place}`;
 
@@ -87,7 +87,7 @@ export function kinWorkStaleNotice(
       message:
         readAt === null
           ? KIN_WORK_REFRESH_FAILED
-          : `Kin isn't answering. ${kinLastUpdated(readAt, formatTime)}`,
+          : `Avalon Flow isn't answering. ${kinLastUpdated(readAt, formatTime)}`,
       retry: true,
       tone: "unanswered",
     };

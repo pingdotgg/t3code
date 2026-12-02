@@ -741,7 +741,7 @@ const connections = Layer.mock(KinConnections)({
     } satisfies KinMyMailbox),
 });
 
-withLayer(Layer.merge(layer, connections))("Kin wire budget", (it) => {
+withLayer(Layer.merge(layer, connections))("Avalon Flow wire budget", (it) => {
   it.effect("hot reads and one change's stream fit kinWireBudget.json", () =>
     Effect.gen(function* () {
       yield* seed(BASE_SIZE);
@@ -777,7 +777,9 @@ withLayer(Layer.merge(layer, connections))("Kin wire budget", (it) => {
       Object.assign(measured, yield* accessBytes().pipe(Effect.provide(KinShell.layer)));
       Object.assign(measured, yield* looksBytes());
 
-      expect(over, `Unpaged Kin reads over ${UNPAGED_CEILING} bytes: page them.`).toEqual([]);
+      expect(over, `Unpaged Avalon Flow reads over ${UNPAGED_CEILING} bytes: page them.`).toEqual(
+        [],
+      );
       expect(
         offPin(measured, pinned(false)),
         "A byte figure over its pin in kinWireBudget.json: raise the pin to the measured value and say why in the PR. A count or key that differs: set it to the measured value.",
@@ -984,7 +986,7 @@ const chatBudget = Effect.fn("KinWireBudget.chat")(function* () {
   return measured;
 });
 
-withLayer(chatLayer)("Kin chat wire budget", (it) => {
+withLayer(chatLayer)("Avalon Flow chat wire budget", (it) => {
   it.effect(
     "the team room's list, history, pins, backlog, card and reaction fit kinWireBudget.json",
     () =>

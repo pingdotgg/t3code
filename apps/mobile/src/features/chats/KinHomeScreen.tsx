@@ -356,8 +356,8 @@ function KinWelcome() {
         >
           <EmptyState
             variant="plain"
-            title="Welcome to Kin"
-            detail="Joining a team? Use the link they sent you. Running your own Kin? Connect this phone to the computer it runs on."
+            title="Welcome to Avalon Flow"
+            detail="Joining a team? Use the link they sent you. Running your own Avalon Flow? Connect this phone to the computer it runs on."
             action={
               <View className="items-center gap-3">
                 <Button
@@ -367,7 +367,7 @@ function KinWelcome() {
                 />
                 <Button
                   tone="secondary"
-                  label="Set up my own Kin"
+                  label="Set up my own Avalon Flow"
                   onPress={() => navigation.navigate("ConnectionsNew")}
                 />
               </View>

@@ -45,11 +45,11 @@ const respond = Effect.fn("KinGitHubAppSetup.respond")(
     return yield* run(setup.value, url.value);
   },
   Effect.catchCause((cause) =>
-    Effect.logWarning("Kin's GitHub App set-up page failed.", cause).pipe(
+    Effect.logWarning("Avalon Flow's GitHub App set-up page failed.", cause).pipe(
       Effect.as(
         html(
           setupHtml(
-            "Kin couldn't finish setting up the App",
+            "Avalon Flow couldn't finish setting up the App",
             "<p>Something went wrong on Kin's side. Start again from Kin's Settings → Connections → GitHub; if GitHub already made the App, delete it in GitHub's Developer settings first.</p>",
           ),
           500,

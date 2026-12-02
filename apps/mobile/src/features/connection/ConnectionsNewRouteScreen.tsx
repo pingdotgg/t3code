@@ -219,7 +219,7 @@ function PairingForm({
       title={
         KIN_ONLY
           ? // oxlint-disable-next-line t3code/no-untranslated-copy -- Kin's copy stays English until Kin is translated
-            "Connect to your Kin"
+            "Connect to your Avalon Flow"
           : linked
             ? gt`Connect to ${{ environment: linked.label }}`
             : gt`Add environment`
@@ -257,8 +257,9 @@ function PairingForm({
       >
         <View collapsable={false} className="gap-6.5">
           <PairingScanCard
-            // oxlint-disable-next-line t3code/no-untranslated-copy -- Kin's copy stays English until Kin is translated
-            {...(KIN_ONLY ? { caption: "Scan the code the computer running your Kin shows" } : {})}
+            {...(KIN_ONLY
+              ? { caption: gt`Scan the code the computer running your Avalon Flow shows` }
+              : {})}
             cameraActive={cameraPermission?.granted === true && screenFocused && !scanComplete}
             onScan={handleQrScan}
             onScanPress={() => {
@@ -306,7 +307,7 @@ function PairingForm({
               {pairingConnectionError ??
                 (KIN_ONLY
                   ? // oxlint-disable-next-line t3code/no-untranslated-copy -- Kin's copy stays English until Kin is translated
-                    "The address and code come from the computer your Kin runs on."
+                    "The address and code come from the computer your Avalon Flow runs on."
                   : linked
                     ? gt`Create a pairing code on ${{ environment: linked.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
                     : gt`For machines on your local network or tailnet. The machine keeps its own provider credentials.`)}

@@ -1991,7 +1991,7 @@ const leaverReceiver = Effect.fn("KinDeals.leaverReceiver")(function* (
   const [row] = yield* sql<{ name: string; removed: number; clients: number }>`SELECT
       display_name AS name, removed_at IS NOT NULL AS removed, sees_clients AS clients
     FROM kin_people WHERE org_id = ${orgId} AND person_id = ${personId}`.pipe(workFailure);
-  if (row === undefined) return yield* refused("Kin can't find who should take them.");
+  if (row === undefined) return yield* refused("Avalon Flow can't find who should take them.");
   if (row.removed === 1)
     return yield* refused(`${row.name} is no longer on the team. Choose someone else.`);
   if (!(yield* mayActAsOwner(orgId, personId, owner).pipe(workFailure)) && row.clients !== 1)

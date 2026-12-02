@@ -138,7 +138,7 @@ export const claudeQueryRunner = <E, R>(
           if (input.refresh) {
             return yield* new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
               method: "refresh",
-              cause: new Error("A Kin dream cannot refresh a Claude session."),
+              cause: new Error("An Avalon Flow dream cannot refresh a Claude session."),
             });
           }
           const auth = yield* confiner.ownerAuth(input.options.env);

@@ -146,7 +146,7 @@ export function KinRatesScreen({ route }: StaticScreenProps<KinRatesParams>) {
         <EmptyState
           variant="plain"
           title="This link doesn't name a company"
-          detail="Open Money from Kin."
+          detail="Open Money from Avalon Flow."
         />
       </Frame>
     );

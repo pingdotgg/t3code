@@ -22,7 +22,7 @@ export class KinKeychainError extends Schema.TaggedError<KinKeychainError>()("Ki
 }) {
   override get message(): string {
     return this.operation === "secret_service"
-      ? `No Secret Service (org.freedesktop.secrets) answers on this user's D-Bus session, so Kin won't read the ${SERVICE} item. Start one for this user, such as gnome-keyring-daemon.`
+      ? `No Secret Service (org.freedesktop.secrets) answers on this user's D-Bus session, so Avalon Flow won't read the ${SERVICE} item. Start one for this user, such as gnome-keyring-daemon.`
       : `The OS keychain refused to ${this.operation} the ${SERVICE} item.`;
   }
 }

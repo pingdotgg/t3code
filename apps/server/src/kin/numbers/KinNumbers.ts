@@ -49,14 +49,16 @@ type Viewer = PersonIdentity | Agent;
 type Reader = { readonly orgId: KinOrgId; readonly member?: KinPersonId };
 const missing = new KinChatError({
   reason: "not_found",
-  message: "Kin couldn't find that number.",
+  message: "Avalon Flow couldn't find that number.",
 });
 const denied = (message: string) => new KinChatError({ reason: "not_allowed", message });
 const invalid = (message: string) => new KinChatError({ reason: "invalid_state", message });
 const unavailable = (cause: unknown) =>
   Effect.logWarning("Kin numbers query failed", { cause }).pipe(
     Effect.andThen(
-      Effect.fail(new KinChatError({ reason: "unavailable", message: "Kin is unavailable." })),
+      Effect.fail(
+        new KinChatError({ reason: "unavailable", message: "Avalon Flow is unavailable." }),
+      ),
     ),
   );
 
@@ -517,7 +519,7 @@ export const record = Effect.fn("KinNumbers.record")(
         for (const [index, entry] of entries.entries()) {
           const { row, fields } = yield* definition(viewer, entry.number, true);
           if (fields.kind === "computed")
-            return yield* denied("Kin computes that number from its records.");
+            return yield* denied("Avalon Flow computes that number from its records.");
           if (
             viewer.member !== undefined &&
             (fields.kind !== "typed" || entry.source !== undefined)

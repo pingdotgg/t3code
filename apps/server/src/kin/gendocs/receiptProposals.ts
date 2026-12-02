@@ -295,7 +295,7 @@ const payerOf = (snapshot: Snapshot) =>
   snapshot.client?.title ?? ("billedTo" in snapshot ? snapshot.billedTo : undefined);
 
 const NO_BANK_EVIDENCE =
-  "No bank statement or alert shows this money yet. This rests on what Kin was told.";
+  "No bank statement or alert shows this money yet. This rests on what Avalon Flow was told.";
 
 /** The card's lines: figures from the records, the agent's own words labelled as its note. */
 export const cardLines = (snapshot: Snapshot, request: ReceiptRequest, currentMonth: string) => {
@@ -808,7 +808,7 @@ export const answerReceiptCard = Effect.fn("KinReceipts.answerCard")(function* (
     return yield* new KinChatError({
       reason: "conflict",
       message:
-        "The figures changed since this card was made, so nothing was recorded. Tap Cancel and ask Kin again for a fresh card.",
+        "The figures changed since this card was made, so nothing was recorded. Tap Cancel and ask Avalon Flow again for a fresh card.",
     });
   const personId = KinPersonId.make(input.personId);
   const writer: Writer = { actor: { _tag: "person", personId }, via: "owner", askedBy: personId };

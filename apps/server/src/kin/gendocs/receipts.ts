@@ -117,7 +117,7 @@ export const receiptsList = Effect.fn("KinReceipts.list")(function* (orgId: KinO
     ),
   );
   const made = yield* listDef(orgId, RECEIPTS);
-  if (made === undefined) return yield* invalid("Kin couldn't make the receipts list.");
+  if (made === undefined) return yield* invalid("Avalon Flow couldn't make the receipts list.");
   return made;
 });
 
@@ -139,7 +139,7 @@ const numberReceipt = Effect.fn("KinReceipts.number")(function* (
     const fresh = yield* Numbers.issue(orgId, writer, key);
     return {
       ...fresh,
-      problem: `Kin couldn't keep ${noted} from the payment's note (${adopted.problem}), so it gave ${fresh.number}.`,
+      problem: `Avalon Flow couldn't keep ${noted} from the payment's note (${adopted.problem}), so it gave ${fresh.number}.`,
     };
   }
   return { ...(yield* Numbers.issue(orgId, writer, key)), problem: undefined };
@@ -668,7 +668,7 @@ type ReceiptAsk = {
 
 /** An agent's receipt judged to move no money finds that it would, in its own transaction. */
 const MOVED_SINCE =
-  "What this receipt stands on changed while Kin was making it, so nothing was made or recorded. Call kin_receipt again.";
+  "What this receipt stands on changed while Avalon Flow was making it, so nothing was made or recorded. Call kin_receipt again.";
 
 /** The receipt recorded and numbered, on the money it stands on; no PDF yet. */
 export const recordReceipt = Effect.fn("KinReceipts.record")(function* (input: ReceiptAsk) {

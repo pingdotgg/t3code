@@ -1650,7 +1650,7 @@ describe("KinImport", () => {
       });
       assert.deepStrictEqual(kept.kept, [
         { key: (yield* recordOf("c1"))!.key, reason: `${june.key} uses it` },
-        { key: june.key, reason: "Kin issued it OBK/26-27/001, which stays in its series" },
+        { key: june.key, reason: "Avalon Flow issued it OBK/26-27/001, which stays in its series" },
       ]);
       assert.deepStrictEqual(
         kept.lists.map((one) => [one.list, one.action]),
@@ -1689,8 +1689,11 @@ describe("KinImport", () => {
         undone.kept,
         [
           { key: acme.key, reason: [june.key, may.key].toSorted().join(", ") + " use it" },
-          { key: june.key, reason: "Kin issued it OBK/26-27/001, which stays in its series" },
-          { key: may.key, reason: "a payment recorded in Kin is on it" },
+          {
+            key: june.key,
+            reason: "Avalon Flow issued it OBK/26-27/001, which stays in its series",
+          },
+          { key: may.key, reason: "a payment recorded in Avalon Flow is on it" },
         ].toSorted((a, b) => (a.key < b.key ? -1 : 1)),
       );
       assert.deepStrictEqual(undone.removes, {
@@ -2130,7 +2133,7 @@ describe("KinImport", () => {
           ]),
         );
         const waits =
-          "This row has money, and Kin records none until the company's country is chosen in Settings, Company details. Import the file again once it is.";
+          "This row has money, and Avalon Flow records none until the company's country is chosen in Settings, Company details. Import the file again once it is.";
         assert.deepStrictEqual(
           first.problems.map((one) => [one.source, one.reason]),
           [

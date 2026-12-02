@@ -739,7 +739,7 @@ it.effect("makes a ready-to-post pack with nothing connected", () => {
       assert.match(read.notConnected ?? "", /social_pack/);
       yield* social.pack(scope, {
         where: "WhatsApp channel",
-        why: "Kin can't post to WhatsApp channels",
+        why: "Avalon Flow can't post to WhatsApp channels",
         caption: "Diwali hours 🪔",
         media: PICTURE,
         at: iso(NOW + DAY),
@@ -774,7 +774,7 @@ it.effect("makes a ready-to-post pack with nothing connected", () => {
         VALUES (${drawn}, ${orgId}, ${`chat-${orgId}`}, 'drawn-msg')`;
       yield* social.pack(scope, {
         where: "WhatsApp channel",
-        why: "Kin can't post to WhatsApp channels",
+        why: "Avalon Flow can't post to WhatsApp channels",
         caption: "Diwali hours, drawn 🪔",
         media: drawn,
         at: iso(NOW + DAY),

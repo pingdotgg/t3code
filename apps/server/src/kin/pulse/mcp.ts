@@ -241,7 +241,7 @@ const saidOf = (aside: KinPulseAside | null, recordKey: string, zone: string) =>
   if (aside === null)
     return `${recordKey} is not set aside now: what is open about it comes back once at the next check-in.`;
   const day = aside.until === null ? null : dayIn(DateTime.toEpochMillis(aside.until), zone);
-  return `Set aside: ${subjectText(aside)}, ${day === null ? "until someone lifts it" : `until ${day}`}${aside.mine ? ", for that person only" : ""}. Before then Kin tells nothing about it and no question card can be raised about it; ${day === null ? "once lifted" : `on ${day}`} it comes back once at the check-in.`;
+  return `Set aside: ${subjectText(aside)}, ${day === null ? "until someone lifts it" : `until ${day}`}${aside.mine ? ", for that person only" : ""}. Before then Avalon Flow tells nothing about it and no question card can be raised about it; ${day === null ? "once lifted" : `on ${day}`} it comes back once at the check-in.`;
 };
 
 export const runHandle = Effect.fnUntraced(function* (

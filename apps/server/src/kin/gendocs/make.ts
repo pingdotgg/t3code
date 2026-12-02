@@ -373,7 +373,9 @@ export const makeDocument = Effect.fn("KinDocMaker.make")(function* (request: Ma
       // The figures and labels again, as they are now: what was rendered must still be them.
       const final = yield* plan(request, recipe);
       if (final.inputsHash !== first.inputsHash)
-        return yield* invalid(`${NOTHING} The figures changed while Kin was rendering; ask again.`);
+        return yield* invalid(
+          `${NOTHING} The figures changed while Avalon Flow was rendering; ask again.`,
+        );
       const sensitive = final.sensitive || first.sensitive;
       const figures = issuedFigures(recipe, final);
       if (isChatError(figures)) return yield* figures;

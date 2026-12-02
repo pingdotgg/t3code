@@ -181,9 +181,9 @@ export type KinPeopleLinkDeviceResult = typeof KinPeopleLinkDeviceResult.Type;
 export const KIN_DEVICE_LINK_TTL_MINUTES = 10;
 /** One wording wherever Kin says a device was linked: never the device's own, chosen name. */
 export const KIN_DEVICE_LINKED_NOTICE =
-  "A new device was just linked to your Kin. If it wasn't you, remove it in Your devices.";
+  "A new device was just linked to your Avalon Flow. If it wasn't you, remove it in Your devices.";
 export function kinDeviceLinkedOwnerNotice(displayName: string): string {
-  return `${displayName} linked a new device to Kin. If that's unexpected, remove their access in Settings → Team.`;
+  return `${displayName} linked a new device to Avalon Flow. If that's unexpected, remove their access in Settings → Team.`;
 }
 /** Devices one person may have signed in at once. */
 export const KIN_DEVICE_LIMIT = 10;

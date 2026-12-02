@@ -116,7 +116,7 @@ export const readStored = Effect.fn("KinStatements.readStored")(function* (
 
 const squash = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "");
 const NO_BALANCES =
-  "Each row is printed on its page, but the statement prints no running balance beside its rows, so Kin couldn't prove each one.";
+  "Each row is printed on its page, but the statement prints no running balance beside its rows, so Avalon Flow couldn't prove each one.";
 
 /**
  * Kin's own table read of a PDF, tied to the pages' text as a lead's rows are: proven when every
@@ -367,7 +367,7 @@ export const submitPages = Effect.fn("KinStatements.submitPages")(function* (inp
   const stored = pagesOf(input.stored);
   if (stored === undefined || input.stored.status !== "scanned")
     return yield* invalid(
-      "Pass pages only while Kin says this statement waits for you to read it; call statement_read without them first.",
+      "Pass pages only while Avalon Flow says this statement waits for you to read it; call statement_read without them first.",
     );
   const texts = stored.pages.map((page) => page.text);
   // The text's own currency; unproven, as a scan's always is, the owner picks it on the card.
@@ -452,7 +452,9 @@ export const submitPages = Effect.fn("KinStatements.submitPages")(function* (inp
   const fixed: Array<Problem> = [];
   if (!scanned) {
     if (textKind === undefined)
-      unproven.push("Kin couldn't tell from the text whether this is a bank account or a card.");
+      unproven.push(
+        "Avalon Flow couldn't tell from the text whether this is a bank account or a card.",
+      );
     else if (input.kind !== undefined && input.kind !== textKind)
       fixed.push({
         page: null,
@@ -521,7 +523,7 @@ export const submitPages = Effect.fn("KinStatements.submitPages")(function* (inp
   ].map((which): Problem => ({
     page: null,
     row: null,
-    line: `The ${which} balance you sent isn't the one Kin reads in the statement's text; Kin used the statement's.`,
+    line: `The ${which} balance you sent isn't the one Avalon Flow reads in the statement's text; Avalon Flow used the statement's.`,
   }));
   const problems = [...proof.problems, ...disagree];
   const rounds = input.stored.proofRounds + 1;

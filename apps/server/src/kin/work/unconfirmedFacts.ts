@@ -557,7 +557,7 @@ export const propose = Effect.fn("KinUnconfirmed.propose")(function* (
       const onCard = () => say(unconfirmedOnCard(record.key, record.title, describe(short), name));
       const noCard = (why: string) =>
         say(
-          `Not on a card: ${record.key} (${why}); these details are kept unconfirmed, and Kin asks for a card again when you next call record_update for them. Invoices and quotes print what they had; ${DONT} ${record.title}'s.`,
+          `Not on a card: ${record.key} (${why}); these details are kept unconfirmed, and Avalon Flow asks for a card again when you next call record_update for them. Invoices and quotes print what they had; ${DONT} ${record.title}'s.`,
         );
       const carded = older.filter((row) => row.proposal.items.every(fits));
       const latest = carded.at(-1);
@@ -601,7 +601,7 @@ export const propose = Effect.fn("KinUnconfirmed.propose")(function* (
         return yield* keepWithoutCard(`${name} hasn't signed in`);
       const gate = Option.getOrUndefined(yield* Effect.serviceOption(KinLevelGate));
       if (chatId === undefined || gate === undefined)
-        return yield* keepWithoutCard("Kin cannot post in this chat");
+        return yield* keepWithoutCard("Avalon Flow cannot post in this chat");
 
       const [open] = yield* sql<{
         widgetId: string;
@@ -776,13 +776,13 @@ export const closeSavedFacts = Effect.fn("KinUnconfirmed.closeSavedFacts")(funct
 const DONT = "never say it is added or on the record, or give it as";
 
 export const unconfirmedOnCard = (key: string, title: string, what: string, name: string) =>
-  `On the card Kin showed ${name}: ${key}. Not saved: ${what}. Until ${name} taps Use it, invoices and quotes print what they had; ${DONT} ${title}'s.`;
+  `On the card Avalon Flow showed ${name}: ${key}. Not saved: ${what}. Until ${name} taps Use it, invoices and quotes print what they had; ${DONT} ${title}'s.`;
 
 /** How a value a person said no to may come back. */
 const UNLESS_TYPED = "unless the owner or a co-owner types it to you in their own chat";
 
 const saidNoLine = (client: string, what: string, name: string, day: string) =>
-  `Not saved, and nothing on ${client} changed: ${name} said no to ${what} on Kin's card ${day}, so Kin doesn't ask again ${UNLESS_TYPED}. Invoices and quotes print what they had. Say in one line that ${name} said no to it; ${DONT} ${client}'s.`;
+  `Not saved, and nothing on ${client} changed: ${name} said no to ${what} on Kin's card ${day}, so Avalon Flow doesn't ask again ${UNLESS_TYPED}. Invoices and quotes print what they had. Say in one line that ${name} said no to it; ${DONT} ${client}'s.`;
 
 /**
  * Why a question to an owner-level person, in a turn only the owner level reads, about these
@@ -855,7 +855,7 @@ export const unconfirmedLines = Effect.fn("KinUnconfirmed.lines")(function* (
     ),
     ...declined.map(
       (one) =>
-        `Declined ${label(one.field)}: "${shown(one.value)}": ${one.name} said no to it on Kin's card ${day(one.at)}. Don't propose it or ask about it again ${UNLESS_TYPED}.`,
+        `Declined ${label(one.field)}: "${shown(one.value)}": ${one.name} said no to it on Avalon Flow's card ${day(one.at)}. Don't propose it or ask about it again ${UNLESS_TYPED}.`,
     ),
   ];
 });

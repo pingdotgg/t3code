@@ -165,7 +165,7 @@ import { workspaceDetailRouter } from "./features/layout/workspace/workspace-det
 import { KIN_ONLY } from "./lib/kinOnly";
 
 // oxlint-disable-next-line t3code/no-untranslated-copy -- Kin's copy stays English until Kin is translated
-const KIN_PAIRING_TITLE = KIN_ONLY ? { title: "Connect to your Kin" } : {};
+const KIN_PAIRING_TITLE = KIN_ONLY ? { title: "Connect to your Avalon Flow" } : {};
 
 const settingsPage = () => pageRoute({ itemStyle: "standard" });
 

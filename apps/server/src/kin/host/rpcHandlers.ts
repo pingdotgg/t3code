@@ -15,7 +15,10 @@ import * as CacheDaily from "./cacheDaily.ts";
 
 const group = RpcGroup.make(...KinHostRpcs);
 const isKinError = Schema.is(KinChatError);
-const unavailable = new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+const unavailable = new KinChatError({
+  reason: "unavailable",
+  message: "Avalon Flow is unavailable.",
+});
 const notFound = new KinChatError({ reason: "not_found", message: "No such org here." });
 
 /**

@@ -167,12 +167,12 @@ describe("reading a CSV", () => {
     const cases: ReadonlyArray<readonly [Uint8Array, string]> = [
       [
         new TextEncoder().encode(rows(50_001)),
-        "The file has more than 50,000 rows; Kin takes up to 50,000 at a time. Split it into smaller files and import each.",
+        "The file has more than 50,000 rows; Avalon Flow takes up to 50,000 at a time. Split it into smaller files and import each.",
       ],
       [new Uint8Array(KIN_IMPORT_MAX_FILE_BYTES + 1).fill(65), ImportFile.TOO_BIG],
       [
         new Uint8Array([0x43, 0x6f, 0xff, 0xfe, 0xfd, 0x0a]),
-        "Kin reads files saved as CSV in UTF-8 or UTF-16, and this one is neither. Save it again as CSV UTF-8 and choose it again.",
+        "Avalon Flow reads files saved as CSV in UTF-8 or UTF-16, and this one is neither. Save it again as CSV UTF-8 and choose it again.",
       ],
       [new TextEncoder().encode("\n\n"), "The file is empty."],
       [new TextEncoder().encode(header), "The file has a header row and nothing under it."],
@@ -183,7 +183,7 @@ describe("reading a CSV", () => {
     }
     assert.strictEqual(
       ImportFile.TOO_BIG,
-      "The file is over 10 MB; Kin takes up to 10 MB at a time. Split it into smaller files and import each.",
+      "The file is over 10 MB; Avalon Flow takes up to 10 MB at a time. Split it into smaller files and import each.",
     );
   });
 });
@@ -834,7 +834,7 @@ describe("bringing a file in", () => {
         assert.strictEqual(two.applied.matched, 1);
         assert.deepStrictEqual(
           two.applied.leftOut.map((left) => left.reason),
-          ["This row names no client and no email, so Kin can't tell whose it is."],
+          ["This row names no client and no email, so Avalon Flow can't tell whose it is."],
         );
         assert.deepStrictEqual(
           yield* underWhom,
@@ -929,7 +929,7 @@ describe("bringing a file in", () => {
         // Sent whole again, the same file keeps its id.
         assert.deepStrictEqual((yield* ImportFile.check([rhea], { orgId, file })).upload, upload);
 
-        const gone = "not_found: Kin no longer has this file. Choose it again.";
+        const gone = "not_found: Avalon Flow no longer has this file. Choose it again.";
         const notChecked =
           "invalid_state: This isn't the file you checked. Check it again before importing.";
         const wrongHash = { ...held, upload: { ...upload, hash: "0".repeat(64) } };

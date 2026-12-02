@@ -47,10 +47,10 @@ export const kinShapeFailure = (path: string) => {
   if (!kinOnlyRoots.includes(root ?? "")) return undefined;
   if (root === "INDEX.md") return rest.length ? "INDEX.md must be a file" : undefined;
   if (rest.some((segment) => segment.startsWith(".")))
-    return "Hidden paths are not allowed in Kin's unowned folders";
+    return "Hidden paths are not allowed in Avalon Flow's unowned folders";
   const item = itemPath.exec(path)?.[1];
   if (journalPath.test(path) || (item !== undefined && !agentFiles.test(item))) return undefined;
-  return "Kin's unowned folders only hold item and journal files";
+  return "Avalon Flow's unowned folders only hold item and journal files";
 };
 
 /** A folder's `.gitkeep` from the repo's set-up. Kin never writes one, and an empty file carries nothing. */
@@ -90,7 +90,7 @@ const codeownersFailures = (text: string) => {
     if (!kinOnlyPaths.includes(rule.pattern) || rule.owners.length > 0)
       failures.push({
         line: rule.line,
-        reason: "CODEOWNERS may only leave Kin's own paths unowned after the * line",
+        reason: "CODEOWNERS may only leave Avalon Flow's own paths unowned after the * line",
       });
   for (const path of kinOnlyPaths)
     if (!rest.some((rule) => rule.pattern === path))

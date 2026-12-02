@@ -562,7 +562,7 @@ describe("classifyKinSendFailure", () => {
     expect(refused("not_allowed")._tag).toBe("rejected");
     expect(refused("disabled")).toEqual({
       _tag: "rejected",
-      message: "Kin is turned off on this server",
+      message: "Avalon Flow is turned off on this server",
     });
     expect(
       classifyKinSendFailure(

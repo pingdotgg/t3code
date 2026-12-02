@@ -123,7 +123,7 @@ export const cardLine = (
   const before = existing === undefined ? undefined : (limitOf(existing) ?? "no limit");
   const origin =
     number.compute !== undefined
-      ? (extra.computed ?? "Kin works it out from its own records")
+      ? (extra.computed ?? "Avalon Flow works it out from its own records")
       : feed !== undefined
         ? `from ${quoted(feed.source)}, fetched ${cadenceText(feed.every)} at ${feed.at}`
         : existing === undefined
@@ -163,8 +163,8 @@ export const computedText = (
 ) => {
   const what =
     "builtin" in spec
-      ? `Kin works out ${MEASURES[spec.builtin]} from its own records`
-      : `Kin counts ${listName(spec.count)} in ${spec.states.join(" or ")}`;
+      ? `Avalon Flow works out ${MEASURES[spec.builtin]} from its own records`
+      : `Avalon Flow counts ${listName(spec.count)} in ${spec.states.join(" or ")}`;
   return direction === undefined
     ? what
     : `${what}, ${direction === "up" ? "higher" : "lower"} is better`;

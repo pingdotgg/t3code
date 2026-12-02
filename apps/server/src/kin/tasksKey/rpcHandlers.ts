@@ -11,7 +11,10 @@ import * as TasksKeys from "./TasksKeys.ts";
 
 const group = RpcGroup.make(...KinTasksKeyRpcs);
 const isKinError = Schema.is(KinChatError);
-const unavailable = new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+const unavailable = new KinChatError({
+  reason: "unavailable",
+  message: "Avalon Flow is unavailable.",
+});
 
 export const makeKinTasksKeyHandlers = Effect.fn("makeKinTasksKeyHandlers")(function* (
   session: AuthenticatedSession,

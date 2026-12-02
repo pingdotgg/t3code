@@ -27,10 +27,10 @@ export const KIN_RETRY = "Try again";
 /** A list's next page didn't come. */
 export const KIN_MORE_FAILED = "Couldn't load more.";
 /** The heading while the Kin host can't be reached. */
-export const KIN_HOST_OFFLINE = "Kin is offline";
+export const KIN_HOST_OFFLINE = "Avalon Flow is offline";
 /** Under a heading that already says what failed, for a request that got no answer. */
 export const KIN_CHECK_CONNECTION = "Check your connection to the server and try again.";
-export const KIN_BUSY = "Kin isn't answering right now. Try again in a moment.";
+export const KIN_BUSY = "Avalon Flow isn't answering right now. Try again in a moment.";
 export const KIN_CHANGED =
   "This changed while you were looking at it. Here is the latest, so check it and try again.";
 /** A page with nothing held, once a connection failed or was lost. */

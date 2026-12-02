@@ -65,7 +65,7 @@ describe("kinFailure", () => {
       "ParseFailure at revision 4",
       "WorkItemNotFound",
       "NotFound",
-      "Kin::Work refused it.",
+      "Avalon Flow::Work refused it.",
       "Failed in run() here.",
       "at Object.run (src/kin/work.ts:12:3)",
       'Refused with {"_tag":"NotAllowed"}',

@@ -212,7 +212,7 @@ const make = Effect.gen(function* () {
     if (skippedRecord === undefined && onDue === "start") {
       const github = yield* readGithubLinks(orgId, item?.links ?? snapshot.links);
       gates.push(...snapshotChanges(snapshot, item, github));
-      gates.push("Kin asks before every start for now");
+      gates.push("Avalon Flow asks before every start for now");
     }
     // No memory or GitHub I/O below: the memory lock can wait on this writer.
     return yield* sql.withTransaction(
@@ -482,7 +482,7 @@ const make = Effect.gen(function* () {
                   const consume = isPermanent(cause) || giveUp;
                   const failures = (retry?.failures ?? 0) + 1;
                   yield* (consume || failures === 1 ? Effect.logWarning : Effect.logDebug)(
-                    "Kin deferral fire processing failed",
+                    "Avalon Flow deferral fire processing failed",
                     {
                       orgId,
                       fireId: fire.fireId,

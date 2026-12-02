@@ -260,7 +260,10 @@ const MemoryLines = Schema.Struct({
   more: Schema.Boolean,
 });
 
-const unavailable = new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+const unavailable = new KinChatError({
+  reason: "unavailable",
+  message: "Avalon Flow is unavailable.",
+});
 
 const Name = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(120));
 const PersonName = Name.annotate({ description: "A name as list_people gives it, or me." });
@@ -1572,7 +1575,7 @@ const listed = toolVisibility(
 );
 
 const refused = HttpServerResponse.jsonUnsafe(
-  { error: "invalid_kin_key", message: "A live Kin coding agent key is required." },
+  { error: "invalid_kin_key", message: "A live Avalon Flow coding agent key is required." },
   { status: 401, headers: { "cache-control": "no-store", "www-authenticate": "Bearer" } },
 );
 

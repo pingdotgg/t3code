@@ -213,7 +213,7 @@ export const KIN_OTHER_PROVIDER_AGENTS = {
   row: `Let agents run on ${switched.map((facts) => facts.label).join(" and ")} models`,
   rowDetail: `Set ${switched.map((facts) => facts.label).join(" and ")} up first, under This computer, Providers and models.`,
   title: "Agents on other providers",
-  detail: `An experiment: agents may also run on ${switched.map((facts) => facts.label).join(" and ")} models. As on Claude, in your own chats they have a shell, files and the web, each step checked by Kin, and in chats others read only their Kin tools. Set the provider up under Settings, Providers first.`,
+  detail: `An experiment: agents may also run on ${switched.map((facts) => facts.label).join(" and ")} models. As on Claude, in your own chats they have a shell, files and the web, each step checked by Avalon Flow, and in chats others read only their Avalon Flow tools. Set the provider up under Settings, Providers first.`,
 };
 
 /** The host's switch on Settings → Agents, web and phone: a reply clears its turn's progress updates. */
@@ -323,7 +323,7 @@ export const kinNoticesOnlyChat = (chat: Pick<KinChatSummary, "chatId"> | undefi
 
 /** Where the composer was in Kin's notices chat: nobody there reads a reply. */
 export const KIN_NOTICES_ONLY_LINE =
-  "Kin posts notices here. To ask for something, message an agent.";
+  "Avalon Flow posts notices here. To ask for something, message an agent.";
 
 /** The one line where the composer was, in a chat the viewer can only read: with an agent or a person. */
 export function kinChatReadOnlyLine(other: {

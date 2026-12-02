@@ -107,19 +107,19 @@ const them = (count: number) => (count === 1 ? "it" : "them");
 
 /** The table's short form, for the line in the chat where the turn was asked: "<agent> couldn't start: …". */
 export const KIN_TROUBLE_WHY: Readonly<Record<KinTroubleCause, string>> = {
-  space: "Kin's computer ran out of space",
+  space: "Avalon Flow's computer ran out of space",
   signin: "its AI account is signed out",
   access: "its AI account can't use the model it's set to use",
   model: "its AI account doesn't offer the model it's set to use",
-  program: "Kin couldn't run its AI program",
+  program: "Avalon Flow couldn't run its AI program",
   usage_limit: "its AI account reached its usage limit",
   daily_limit: "today's Daily limit is used up",
-  unreachable: "Kin couldn't reach the AI provider",
+  unreachable: "Avalon Flow couldn't reach the AI provider",
   connection: "a connection it needed needs signing in again",
-  restart: "Kin restarted",
-  backup: "Kin's computer has no recent backup",
-  unknown: "something went wrong that Kin doesn't recognise",
-  memory: "Kin couldn't load its saved memory",
+  restart: "Avalon Flow restarted",
+  backup: "Avalon Flow's computer has no recent backup",
+  unknown: "something went wrong that Avalon Flow doesn't recognise",
+  memory: "Avalon Flow couldn't load its saved memory",
 };
 
 /**
@@ -143,7 +143,7 @@ export function kinTroubleWords(
         : `${expiring === 1 ? "One of them has a set time" : `${expiring} of them have set times`} and won't run if this lasts past ${expiring === 1 ? "it" : "them"}.`,
     stopped === 0
       ? null
-      : `Kin stopped retrying ${stopped === 1 ? "one turn" : `${stopped} turns`} by itself after too many tries. Try again runs ${them(stopped)}.`,
+      : `Avalon Flow stopped retrying ${stopped === 1 ? "one turn" : `${stopped} turns`} by itself after too many tries. Try again runs ${them(stopped)}.`,
     stranded === 0
       ? null
       : `${stranded === 1 ? "One turn stopped" : `${stranded} turns stopped`} after starting work. Check what was already done before tapping Try again.`,
@@ -179,33 +179,33 @@ function wordsByCause(card: TroubleFacts, at: (iso: string) => string): TroubleW
       return {
         what:
           card.using === undefined
-            ? `Kin's computer ran out of space, so ${who} couldn't work.`
-            : `Kin's computer ran out of space, so ${who} couldn't work. ${card.using}`,
-        doing: `Kin keeps ${turns(card.count)} and runs ${them(card.count)} as soon as there is space.`,
+            ? `Avalon Flow's computer ran out of space, so ${who} couldn't work.`
+            : `Avalon Flow's computer ran out of space, so ${who} couldn't work. ${card.using}`,
+        doing: `Avalon Flow keeps ${turns(card.count)} and runs ${them(card.count)} as soon as there is space.`,
         actions: ["free_space", "retry"],
       };
     case "signin":
       return {
         what: `The AI account behind ${who} is signed out, so ${card.agents.length > 1 ? "they" : "it"} couldn't work.`,
-        doing: `Kin keeps ${turns(card.count)} and runs ${them(card.count)} once the account is signed in again. If Kin's settings can't sign it in, whoever set up Kin's computer can.`,
+        doing: `Avalon Flow keeps ${turns(card.count)} and runs ${them(card.count)} once the account is signed in again. If Kin's settings can't sign it in, whoever set up Kin's computer can.`,
         actions: ["sign_in", "retry"],
       };
     case "access":
       return {
         what: `The AI account behind ${who} can't use the model it's set to use.`,
-        doing: `Kin keeps ${turns(card.count)} until the account or the model changes.`,
+        doing: `Avalon Flow keeps ${turns(card.count)} until the account or the model changes.`,
         actions: ["open_agent", "retry"],
       };
     case "model":
       return {
         what: `The AI account behind ${who} doesn't offer the model it's set to use.`,
-        doing: `Kin keeps ${turns(card.count)} until another model is chosen.`,
+        doing: `Avalon Flow keeps ${turns(card.count)} until another model is chosen.`,
         actions: ["open_agent", "retry"],
       };
     case "program":
       return {
-        what: `Kin couldn't run the AI program behind ${who}.`,
-        doing: `Kin keeps ${turns(card.count)} and runs ${them(card.count)} when the program starts again. Whoever set up Kin's computer can check why it won't start.`,
+        what: `Avalon Flow couldn't run the AI program behind ${who}.`,
+        doing: `Avalon Flow keeps ${turns(card.count)} and runs ${them(card.count)} when the program starts again. Whoever set up Avalon Flow's computer can check why it won't start.`,
         actions: ["retry", "copy_details"],
       };
     case "usage_limit":
@@ -214,7 +214,7 @@ function wordsByCause(card: TroubleFacts, at: (iso: string) => string): TroubleW
           card.resetAt === undefined
             ? `The AI account behind ${who} reached its usage limit.`
             : `The AI account behind ${who} reached its usage limit. It resets at ${at(card.resetAt)}.`,
-        doing: `Kin keeps ${turns(card.count)} and runs ${them(card.count)} when the limit resets.`,
+        doing: `Avalon Flow keeps ${turns(card.count)} and runs ${them(card.count)} when the limit resets.`,
         actions: ["retry"],
       };
     case "daily_limit":
@@ -225,8 +225,8 @@ function wordsByCause(card: TroubleFacts, at: (iso: string) => string): TroubleW
       };
     case "unreachable":
       return {
-        what: `Kin couldn't reach the AI provider, so ${who} couldn't work.`,
-        doing: card.count === 0 ? null : "Kin keeps trying by itself.",
+        what: `Avalon Flow couldn't reach the AI provider, so ${who} couldn't work.`,
+        doing: card.count === 0 ? null : "Avalon Flow keeps trying by itself.",
         actions: ["retry"],
       };
     case "connection": {
@@ -236,8 +236,8 @@ function wordsByCause(card: TroubleFacts, at: (iso: string) => string): TroubleW
         return {
           what:
             more === 0
-              ? `${name} stopped being read at ${at(since)}. New mail there isn't reaching Kin; signing it in again usually fixes it.`
-              : `${name} and ${more} other mailbox${more === 1 ? "" : "es"} stopped being read at ${at(since)}. New mail there isn't reaching Kin; signing them in again usually fixes it.`,
+              ? `${name} stopped being read at ${at(since)}. New mail there isn't reaching Avalon Flow; signing it in again usually fixes it.`
+              : `${name} and ${more} other mailbox${more === 1 ? "" : "es"} stopped being read at ${at(since)}. New mail there isn't reaching Avalon Flow; signing them in again usually fixes it.`,
           doing: null,
           actions: ["open_connection"],
           actionLabels: { open_connection: KIN_TROUBLE_ACTION_LABELS.sign_in },
@@ -251,33 +251,35 @@ function wordsByCause(card: TroubleFacts, at: (iso: string) => string): TroubleW
     }
     case "restart":
       return {
-        what: `Kin restarted while ${who} was working.`,
-        doing: "Kin picks it up again by itself.",
+        what: `Avalon Flow restarted while ${who} was working.`,
+        doing: "Avalon Flow picks it up again by itself.",
         actions: [],
       };
     case "backup":
       return {
         what:
           card.lastGoodAt === undefined
-            ? "Kin's computer has no good backup yet, so a failed disk could lose the company's data."
-            : `Kin's last good backup was at ${at(card.lastGoodAt)}, so a failed disk could lose what changed since.`,
+            ? "Avalon Flow's computer has no good backup yet, so a failed disk could lose the company's data."
+            : `Avalon Flow's last good backup was at ${at(card.lastGoodAt)}, so a failed disk could lose what changed since.`,
         doing:
           card.backupConfigured === true
-            ? "Kin closes this by itself once a backup succeeds."
-            : "Nightly backups aren't set up on this computer yet. Whoever set up Kin's computer can turn them on.",
+            ? "Avalon Flow closes this by itself once a backup succeeds."
+            : "Nightly backups aren't set up on this computer yet. Whoever set up Avalon Flow's computer can turn them on.",
         actions: card.backupConfigured === true ? ["back_up"] : [],
       };
     case "memory":
       return {
-        what: `Kin couldn't load saved memory, so ${who} couldn't work.`,
-        doing: `Kin keeps ${turns(card.count)} and tries again by itself. If this keeps happening, whoever set up Kin's computer can check why its memory won't load.`,
+        what: `Avalon Flow couldn't load saved memory, so ${who} couldn't work.`,
+        doing: `Avalon Flow keeps ${turns(card.count)} and tries again by itself. If this keeps happening, whoever set up Avalon Flow's computer can check why its memory won't load.`,
         actions: ["retry", "copy_details"],
       };
     case "unknown":
       return {
-        what: "Something went wrong that Kin doesn't recognise.",
+        what: "Something went wrong that Avalon Flow doesn't recognise.",
         doing:
-          card.count === 0 ? null : `Kin keeps ${turns(card.count)} and tries again by itself.`,
+          card.count === 0
+            ? null
+            : `Avalon Flow keeps ${turns(card.count)} and tries again by itself.`,
         actions: ["retry", "copy_details"],
       };
   }
@@ -504,7 +506,7 @@ export const kinBytesText = (bytes: number) =>
 
 /** What uses the space, in the order Settings lists it. */
 export const KIN_HOST_USAGE_PARTS = [
-  { key: "data", name: "Kin's data" },
+  { key: "data", name: "Avalon Flow's data" },
   { key: "builds", name: "Old builds" },
   { key: "backups", name: "Backups" },
   { key: "temporary", name: "Temporary files" },

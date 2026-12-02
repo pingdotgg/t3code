@@ -14,7 +14,7 @@ export const memoryIdentity = Effect.fn("Memory.identity")(function* (
 ) {
   const state = Option.isSome(app) ? yield* app.value.state() : undefined;
   const bot = state?._tag === "ok" ? state.app : undefined;
-  const name = config.botName ?? bot?.botLogin ?? "Kin Memory Bot";
+  const name = config.botName ?? bot?.botLogin ?? "Avalon Flow Memory Bot";
   const email = config.botEmail ?? bot?.botEmail ?? "kin-memory@localhost";
   return {
     GIT_AUTHOR_NAME: name,

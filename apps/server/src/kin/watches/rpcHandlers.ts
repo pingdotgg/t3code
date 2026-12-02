@@ -14,7 +14,10 @@ import * as WatchReads from "./readRpcs.ts";
 
 const group = RpcGroup.make(...KinWatchRpcs);
 const isKinError = Schema.is(KinChatError);
-const unavailable = new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+const unavailable = new KinChatError({
+  reason: "unavailable",
+  message: "Avalon Flow is unavailable.",
+});
 
 /** Thin transport: the session's reader in that org, then one watch call. */
 export const makeKinWatchHandlers = Effect.fn("makeKinWatchHandlers")(function* (

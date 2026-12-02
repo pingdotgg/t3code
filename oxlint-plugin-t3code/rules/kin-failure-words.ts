@@ -4,7 +4,7 @@ import { defineRule, type ESTree } from "@oxlint/plugins";
 const WORDS = /\bcheck (?:your|the) connection\b|\btry again\b/i;
 
 const MESSAGE =
-  "Kin screens say what failed through `kinFailure` in client-runtime's kin/kinAnswers.ts: a refusal is said plainly, something gone is the empty or handled state, and only a request that got no answer asks to check the connection or offers Try again. Use `kinFailure(cause, what)` and its `retry`, or `KIN_RETRY` / `KIN_CHECK_CONNECTION` where the failure is known to be the connection.";
+  "Avalon Flow screens say what failed through `kinFailure` in client-runtime's kin/kinAnswers.ts: a refusal is said plainly, something gone is the empty or handled state, and only a request that got no answer asks to check the connection or offers Try again. Use `kinFailure(cause, what)` and its `retry`, or `KIN_RETRY` / `KIN_CHECK_CONNECTION` where the failure is known to be the connection.";
 
 // Comments are not copy, so only string, template and JSX text nodes are checked.
 export default defineRule({
@@ -12,7 +12,7 @@ export default defineRule({
     type: "problem",
     docs: {
       description:
-        "Keep Kin's connection and retry words in the one mapping from a host's answer to text.",
+        "Keep Avalon Flow's connection and retry words in the one mapping from a host's answer to text.",
     },
   },
   create(context) {

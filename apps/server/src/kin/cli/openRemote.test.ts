@@ -39,7 +39,7 @@ it.live(
       );
       const after = yield* Effect.gen(function* () {
         const auth = yield* EnvironmentAuth.EnvironmentAuth;
-        yield* auth.issuePairingCredential({ label: "Kin CLI test" });
+        yield* auth.issuePairingCredential({ label: "Avalon Flow CLI test" });
         return yield* counts;
       }).pipe(Effect.provide(cli));
       // Only the credential was written: no migration ran behind the server's back.

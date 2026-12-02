@@ -21,7 +21,9 @@ const invalid = (message: string) => new KinChatError({ reason: "invalid_state",
 const unavailable = (cause: unknown) =>
   Effect.logWarning("Kin number definitions query failed", { cause }).pipe(
     Effect.andThen(
-      Effect.fail(new KinChatError({ reason: "unavailable", message: "Kin is unavailable." })),
+      Effect.fail(
+        new KinChatError({ reason: "unavailable", message: "Avalon Flow is unavailable." }),
+      ),
     ),
   );
 
@@ -133,7 +135,10 @@ export const save = Effect.fn("KinNumbers.save")(
     const [row] = yield* rowsOf(input.orgId, key);
     const saved = row === undefined ? undefined : definitionOf(row);
     if (saved === undefined)
-      return yield* new KinChatError({ reason: "not_found", message: "Kin couldn't find that." });
+      return yield* new KinChatError({
+        reason: "not_found",
+        message: "Avalon Flow couldn't find that.",
+      });
     return saved;
   },
   Effect.catchTags({ SqlError: unavailable }),

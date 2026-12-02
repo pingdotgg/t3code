@@ -97,7 +97,7 @@ export function KinTeammateScreen({ route }: StaticScreenProps<KinTeammateParams
         <EmptyState
           variant="plain"
           title="This link doesn't name a teammate"
-          detail="Open Team from your Kin chats."
+          detail="Open Team from your Avalon Flow chats."
         />
       </Frame>
     );

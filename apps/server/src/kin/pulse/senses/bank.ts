@@ -93,7 +93,7 @@ export const bankSenderWaiting = Effect.fn("KinPulse.bankSenderWaiting")(functio
         subject: { kind: "bank", key: address, title: address },
         scope: {},
         since: iso(postedAt),
-        consequence: `Kin is holding ${count} mail${count === 1 ? "" : "s"} from ${address} until you say whether it is ${bankName}'s alert address.`,
+        consequence: `Avalon Flow is holding ${count} mail${count === 1 ? "" : "s"} from ${address} until you say whether it is ${bankName}'s alert address.`,
         actor: { _tag: "owner" },
         sensitive: true,
         wake: "brief",
@@ -207,7 +207,7 @@ export const repaidShortLine = (input: {
   readonly owedKeys: ReadonlyArray<string>;
 }) => {
   const count = input.owedKeys.length;
-  return `${input.key}, ${plain(input.amountMinor, input.currency)} paid ${shortDay(input.date)}, names ${input.partner} and may not match what is still owed to ${input.partner}: ${keysOf(input.owedKeys, 4)} (${formatKinMoney(input.owedMinor, input.currency)} over ${count} expense${count === 1 ? "" : "s"}). Not checked, so Kin marks nothing; the owner or a co-owner marks what it repaid on ${count === 1 ? "that expense" : "those expenses"} in Money.`;
+  return `${input.key}, ${plain(input.amountMinor, input.currency)} paid ${shortDay(input.date)}, names ${input.partner} and may not match what is still owed to ${input.partner}: ${keysOf(input.owedKeys, 4)} (${formatKinMoney(input.owedMinor, input.currency)} over ${count} expense${count === 1 ? "" : "s"}). Not checked, so Avalon Flow marks nothing; the owner or a co-owner marks what it repaid on ${count === 1 ? "that expense" : "those expenses"} in Money.`;
 };
 const creditText = (credit: CreditMatch["credit"]) =>
   `${credit.key}, ${plain(credit.amountMinor, credit.currency)} received ${shortDay(credit.date)}`;
@@ -317,8 +317,8 @@ export const paymentSeenSenses = Effect.fn("KinPulse.paymentSeenSenses")(functio
       const consequence = fitted(
         (shown) =>
           choice.kind === "rate"
-            ? `${creditText(credit)}, names ${client} but none of ${client}'s open invoices in other currencies, and no recent rate the company was paid at is close to the one it would imply, so Kin can't tell which it pays: ${listed(items, shown, total)}. Nothing is recorded until an owner or co-owner picks one.`
-            : `${creditText(credit)}, names ${client}, and Kin can't tell which of ${client}'s open invoices it pays: ${listed(items, shown, total)}. Nothing is recorded until an owner or co-owner chooses.`,
+            ? `${creditText(credit)}, names ${client} but none of ${client}'s open invoices in other currencies, and no recent rate the company was paid at is close to the one it would imply, so Avalon Flow can't tell which it pays: ${listed(items, shown, total)}. Nothing is recorded until an owner or co-owner picks one.`
+            : `${creditText(credit)}, names ${client}, and Avalon Flow can't tell which of ${client}'s open invoices it pays: ${listed(items, shown, total)}. Nothing is recorded until an owner or co-owner chooses.`,
         items.length,
       );
       if (consequence.length > CONSEQUENCE_MAX) return [];
@@ -351,7 +351,7 @@ export const paymentSeenSenses = Effect.fn("KinPulse.paymentSeenSenses")(functio
           scope: {},
           consequence: fitted(
             (shown) =>
-              `${creditText(credit)}, fits ${first.length} open invoices equally, and Kin can't tell which: ${listed(first.map(invoiceText), shown)}. Nothing is recorded until one is chosen on a card.`,
+              `${creditText(credit)}, fits ${first.length} open invoices equally, and Avalon Flow can't tell which: ${listed(first.map(invoiceText), shown)}. Nothing is recorded until one is chosen on a card.`,
             first.length,
           ),
         },

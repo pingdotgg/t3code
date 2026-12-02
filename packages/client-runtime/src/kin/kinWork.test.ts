@@ -344,7 +344,7 @@ describe("kinWorkStaleNotice", () => {
     });
     // Kin not answering keeps the rows too, says their time, and offers one Try again.
     expect(kinWorkStaleNotice("connected", readAt, (date) => date.toISOString())).toEqual({
-      message: "Kin isn't answering. Last updated 2026-11-11T08:00:00.000Z.",
+      message: "Avalon Flow isn't answering. Last updated 2026-11-11T08:00:00.000Z.",
       retry: true,
       tone: "unanswered",
     });

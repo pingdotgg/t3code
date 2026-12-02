@@ -10,8 +10,14 @@ import { KinServer } from "../KinServer.ts";
 import { KinShell } from "./KinShell.ts";
 
 const group = RpcGroup.make(...KinShellRpcs);
-const unavailable = new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
-const missing = new KinChatError({ reason: "not_found", message: "Kin couldn't find that." });
+const unavailable = new KinChatError({
+  reason: "unavailable",
+  message: "Avalon Flow is unavailable.",
+});
+const missing = new KinChatError({
+  reason: "not_found",
+  message: "Avalon Flow couldn't find that.",
+});
 
 export const makeKinShellHandlers = Effect.fn("makeKinShellHandlers")(function* (
   session: AuthenticatedSession,

@@ -105,5 +105,5 @@ export const waitLine = Effect.fn("KinStatements.passwordWaitLine")(function* (
 ) {
   const zone = yield* ownerZone(orgId);
   const at = formatKinWhen(refillAt, "time", { zone, locale: yield* textLocale(orgId) });
-  return `Too many wrong passwords for this file. Kin takes another after ${at}; the right one clears them.`;
+  return `Too many wrong passwords for this file. Avalon Flow takes another after ${at}; the right one clears them.`;
 });

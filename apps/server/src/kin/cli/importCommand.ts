@@ -43,14 +43,14 @@ const ownerOf = Effect.fn("kin.import.owner")(function* (
   const [person] = fallback;
   if (fallback.length !== 1 || person === undefined || !(yield* isOrgOwner(orgId, person)))
     return yield* new KinImportCliError({
-      message: `Kin can't tell who owns ${orgId}. Pass --person with the owner's person id.`,
+      message: `Avalon Flow can't tell who owns ${orgId}. Pass --person with the owner's person id.`,
     });
   return person;
 });
 
 type Counts = KinImport.ImportReport["entries"];
 const counts = (name: string, one: Counts, matchedBy = "name") =>
-  `${name}: ${one.create} new, ${one.unchanged} imported before, ${one.matched} matched by ${matchedBy}, ${one.changed} changed in Kin since (left alone), ${one.problems} with problems`;
+  `${name}: ${one.create} new, ${one.unchanged} imported before, ${one.matched} matched by ${matchedBy}, ${one.changed} changed in Avalon Flow since (left alone), ${one.problems} with problems`;
 
 const describeImport = (report: KinImport.ImportReport) =>
   [

@@ -11,27 +11,29 @@ export interface KinShellView {
 }
 
 export const KIN_SHELL_COPY = {
-  notALink: "That isn't a Kin join link. Ask whoever sent it for a new one.",
+  notALink: "That isn't an Avalon Flow join link. Ask whoever sent it for a new one.",
   insecure:
     "That link starts with http://, so it isn't safe to sign in with. Ask whoever sent it for a link that starts with https://.",
   spent: "That link has already been used or has run out. Ask whoever sent it for a new one.",
   limit: `You already have ${KIN_DEVICE_LIMIT} devices signed in. Remove one you no longer use under Settings → Your devices, then make a new link.`,
-  signedOut: "You've been signed out of your team's Kin. Paste a new join link to sign in again.",
+  signedOut:
+    "You've been signed out of your team's Avalon Flow. Paste a new join link to sign in again.",
   stillUnreachable: "Still can't reach it.",
   ambiguous: "That has more than one link in it. Paste just the join link.",
   redirected:
-    "That link sent Kin somewhere else, so Kin stopped. Ask whoever sent it for a new one.",
-  tryAgain: "Kin couldn't reach your team's Kin just now. Try again.",
-  backOnTeam: (origin: string) => `Kin is back on your team's Kin at ${origin}, still signed in.`,
-  signOutQuestion: "Sign out of your team's Kin?",
+    "That link sent Avalon Flow somewhere else, so Avalon Flow stopped. Ask whoever sent it for a new one.",
+  tryAgain: "Avalon Flow couldn't reach your team's Avalon Flow just now. Try again.",
+  backOnTeam: (origin: string) =>
+    `Avalon Flow is back on your team's Avalon Flow at ${origin}, still signed in.`,
+  signOutQuestion: "Sign out of your team's Avalon Flow?",
   signOutDetail: (host: string) =>
-    `Kin on this computer signs out of ${host}. To come back, you'll need a new join link.`,
+    `Avalon Flow on this computer signs out of ${host}. To come back, you'll need a new join link.`,
   signOutConfirm: "Sign Out",
   signOutClearFailed: (host: string) =>
-    `Kin signed out, but it couldn't remove what ${host} stored on this computer.`,
-  clearFailed: "Kin couldn't finish signing out of your old team's Kin.",
+    `Avalon Flow signed out, but it couldn't remove what ${host} stored on this computer.`,
+  clearFailed: "Avalon Flow couldn't finish signing out of your old team's Avalon Flow.",
   clearFailedDetail: (newOrigin: string, oldOrigin: string) =>
-    `Kin is now on ${newOrigin}, but it couldn't remove what ${oldOrigin} stored on this computer.`,
+    `Avalon Flow is now on ${newOrigin}, but it couldn't remove what ${oldOrigin} stored on this computer.`,
 } as const;
 
 /**
@@ -53,33 +55,33 @@ export function kinShellJoinQuestion(input: {
   if (!input.fromOutside) {
     if (current === null || current === origin) return null;
     return {
-      message: "Join a different team's Kin?",
-      detail: `This link is for ${origin}. Kin on this computer is signed in to ${current}. ${staysUntil}`,
+      message: "Join a different team's Avalon Flow?",
+      detail: `This link is for ${origin}. Avalon Flow on this computer is signed in to ${current}. ${staysUntil}`,
       confirm: "Join",
       defaultToCancel: false,
     };
   }
   if (current === null) {
     return {
-      message: `Join the Kin at ${origin}?`,
+      message: `Join the Avalon Flow at ${origin}?`,
       detail:
-        "A link from outside Kin asked to sign this computer in there. Join only if you expected this link.",
+        "A link from outside Avalon Flow asked to sign this computer in there. Join only if you expected this link.",
       confirm: "Join",
       defaultToCancel: true,
     };
   }
   if (current === origin) {
     return {
-      message: `Sign in to the Kin at ${origin} again?`,
+      message: `Sign in to the Avalon Flow at ${origin} again?`,
       detail:
-        "Kin on this computer is already signed in there. A link from outside Kin asked to sign it in again.",
+        "Avalon Flow on this computer is already signed in there. A link from outside Avalon Flow asked to sign it in again.",
       confirm: "Sign In Again",
       defaultToCancel: true,
     };
   }
   return {
-    message: `Switch to the Kin at ${origin}?`,
-    detail: `Kin on this computer is signed in to ${current}. ${staysUntil}`,
+    message: `Switch to the Avalon Flow at ${origin}?`,
+    detail: `Avalon Flow on this computer is signed in to ${current}. ${staysUntil}`,
     confirm: "Switch",
     defaultToCancel: true,
   };

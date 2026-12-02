@@ -130,7 +130,7 @@ it.effect("a gated phone is refused everything but finding its host and the requ
     }
     assert.strictEqual(
       TOO_OLD,
-      "This Kin app is too old for this company's Kin. Update the Kin app, then open it again.",
+      "This Avalon Flow app is too old for this company's Avalon Flow. Update the Avalon Flow app, then open it again.",
     );
     const orgs = yield* call(handlers, "kin.orgs.list") as Effect.Effect<{ me: Array<unknown> }>;
     assert.lengthOf(orgs.me, 1);

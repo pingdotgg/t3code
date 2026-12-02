@@ -85,7 +85,7 @@ const tellOwners = Effect.fn("KinHostBackup.tellOwners")(function* (
 });
 
 const NO_LEAD_NOTICE =
-  "No agent is running\n\nNobody is watching for you right now: Kin is stopped or every agent is paused or retired. Resume one, or add one, in Settings, Agents.";
+  "No agent is running\n\nNobody is watching for you right now: Avalon Flow is stopped or every agent is paused or retired. Resume one, or add one, in Settings, Agents.";
 
 const epochOf = (iso: string) => DateTime.toEpochMillis(DateTime.makeUnsafe(iso));
 
@@ -209,7 +209,7 @@ export const episodeNotice = Effect.fn("KinHostBackup.episodeNotice")(function* 
           orgId,
           chatId,
           kind: "router",
-          title: "Kin notices",
+          title: "Avalon Flow notices",
           teamId: null,
           directKey: null,
           lastMessageAt: null,
@@ -314,7 +314,7 @@ export const checkDreamNotice = Effect.fn("KinHostBackup.checkDreamNotice")(func
           id: first.ownerDate,
           outsideQuietHours: true,
           scope: "nightly-streak",
-          body: `Kin's nightly memory update has failed three nights in a row\n\nEach night Kin reads the day and writes down what is worth remembering. That has not finished for three nights, so nothing new was remembered from them. Nothing Kin already remembered was lost, and tonight it will read those days again.${reason === "" ? "" : `\n\nFor whoever looks after Kin, the last night stopped on: ${reason}${/[.!?]$/.test(reason) ? "" : "."}`}`,
+          body: `Avalon Flow's nightly memory update has failed three nights in a row\n\nEach night Avalon Flow reads the day and writes down what is worth remembering. That has not finished for three nights, so nothing new was remembered from them. Nothing Avalon Flow already remembered was lost, and tonight it will read those days again.${reason === "" ? "" : `\n\nFor whoever looks after Avalon Flow, the last night stopped on: ${reason}${/[.!?]$/.test(reason) ? "" : "."}`}`,
         }
       : undefined,
     { rememberUntilRecovery: true },
@@ -339,7 +339,7 @@ export const checkLeadNoticeNow = Effect.fn("KinHostBackup.checkLeadNoticeNow")(
 });
 
 export const LOW_ON_SPACE =
-  "Kin's computer is running low on space, and agents will stop working if it runs out. Kin cleared out old temporary files, but it's still low. Settings › Kin's computer shows what's using the space, and Free up space now clears again.";
+  "Avalon Flow's computer is running low on space, and agents will stop working if it runs out. Avalon Flow cleared out old temporary files, but it's still low. Settings › Avalon Flow's computer shows what's using the space, and Free up space now clears again.";
 
 const LOW_SPACE_PERCENT = 20;
 

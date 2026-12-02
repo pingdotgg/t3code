@@ -98,11 +98,11 @@ export const factCardShown = (plan: FactCardPlan) => {
     case "keep_due":
       return {
         label: "Leave it",
-        line: `${plan.key} stays due ${plan.fromDay}; Kin doesn't ask again for this day`,
+        line: `${plan.key} stays due ${plan.fromDay}; Avalon Flow doesn't ask again for this day`,
       };
     case "stall_answer":
       return plan.answer === "still"
-        ? { label: "Still on it", line: `Kin asks again on ${plan.day} if it hasn't moved` }
+        ? { label: "Still on it", line: `Avalon Flow asks again on ${plan.day} if it hasn't moved` }
         : { label: "Done", line: `Mark ${plan.key} done` };
     case "waited_answer":
       return waitedShown(plan);
@@ -127,7 +127,7 @@ export const factCardShown = (plan: FactCardPlan) => {
     case "notice_renew":
       return {
         label: "Let it renew",
-        line: "Nothing is sent; Kin doesn't ask you about this notice day again",
+        line: "Nothing is sent; Avalon Flow doesn't ask you about this notice day again",
       };
   }
 };
@@ -1124,8 +1124,8 @@ const invoiceChoiceCards = Effect.fn("KinFactCards.invoiceChoices")(function* (i
       question: `Which invoice does ${credit.key} pay?`,
       detail:
         choice.kind === "rate"
-          ? `${credit.key}: ${received} received ${shortDay(credit.date)} from ${choice.client}. It names no invoice, and Kin has no recent rate close to the one it implies, so Kin won't guess.`
-          : `${credit.key}: ${formatMoney({ minor: credit.amountMinor, currency: credit.currency })} received ${shortDay(credit.date)} from ${choice.client}. It names no invoice; each option says what Kin will record.`,
+          ? `${credit.key}: ${received} received ${shortDay(credit.date)} from ${choice.client}. It names no invoice, and Avalon Flow has no recent rate close to the one it implies, so Avalon Flow won't guess.`
+          : `${credit.key}: ${formatMoney({ minor: credit.amountMinor, currency: credit.currency })} received ${shortDay(credit.date)} from ${choice.client}. It names no invoice; each option says what Avalon Flow will record.`,
       options: plans.map((plan) => ({ label: factCardShown(plan).label, plan })),
       posted,
     });

@@ -12,7 +12,7 @@ import { KinMailRules } from "./KinMailRules.ts";
 const group = RpcGroup.make(...KinMailRuleRpcs);
 const disabled = new KinChatError({
   reason: "disabled",
-  message: "Kin is not running on this host.",
+  message: "Avalon Flow is not running on this host.",
 });
 
 export const makeKinMailRuleHandlers = Effect.fn("makeKinMailRuleHandlers")(function* (

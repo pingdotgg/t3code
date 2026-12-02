@@ -70,7 +70,7 @@ describe("a tab older than its Kin host", () => {
 
     await expect
       .element(page.getByRole("status"))
-      .toHaveTextContent("Kin was updated. Reload to get the latest. Reload");
+      .toHaveTextContent("Avalon Flow was updated. Reload to get the latest. Reload");
     await expect.element(box).toHaveValue("Invoice is ready");
     expect(reloadPage).not.toHaveBeenCalled();
 
@@ -117,7 +117,7 @@ describe("a tab older than its Kin host", () => {
 
     await expect
       .element(page.getByRole("status"))
-      .toHaveTextContent("Kin was updated. Reload to get the latest. Reload");
+      .toHaveTextContent("Avalon Flow was updated. Reload to get the latest. Reload");
     expect(reloadPage).not.toHaveBeenCalled();
     await vi.waitFor(() =>
       expect(

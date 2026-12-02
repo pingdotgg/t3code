@@ -158,7 +158,7 @@ describe("pinned cards", () => {
       "normal",
       "goal",
     ],
-    ["gone", { ...meta, _tag: "gone" }, "No longer in Kin", null, "muted", null],
+    ["gone", { ...meta, _tag: "gone" }, "No longer in Avalon Flow", null, "muted", null],
     ["hidden", { _tag: "hidden", pinId: meta.pinId }, "A pin you can't open", null, "muted", null],
   ] as const)("presents %s", (_name, pin, title, line, tone, kind) => {
     expect(kinPinView(pin, now, names)).toEqual({

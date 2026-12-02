@@ -54,7 +54,7 @@ const decodeJsonQuiet = Schema.decodeUnknownOption(
 );
 const decodeMessageId = Schema.decodeUnknownEffect(KinMessageId);
 const decodeWaitingId = Schema.decodeUnknownEffect(KinWaitingId);
-const missing = new KinChatError({ reason: "not_found", message: "Kin record not found." });
+const missing = new KinChatError({ reason: "not_found", message: "Avalon Flow record not found." });
 const conflict = new KinChatError({ reason: "not_allowed", message: "Ping retry conflict." });
 const ownerMismatch = new KinChatError({
   reason: "not_allowed",

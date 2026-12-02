@@ -203,7 +203,7 @@ it.effect.each(["retired", "none", "paused", "stopped"] as const)(
         WHERE m.org_id = ${orgId} AND m.message_id LIKE 'kin-no-lead:%'
         ORDER BY m.created_at, m.message_id`;
       const body =
-        "No agent is running\n\nNobody is watching for you right now: Kin is stopped or every agent is paused or retired. Resume one, or add one, in Settings, Agents.";
+        "No agent is running\n\nNobody is watching for you right now: Avalon Flow is stopped or every agent is paused or retired. Resume one, or add one, in Settings, Agents.";
       yield* HostBackupCheck.check();
       yield* HostBackupCheck.check();
       assert.deepStrictEqual(yield* messages, [{ body, resolvedAt: null }]);
@@ -308,7 +308,7 @@ it.effect(
       yield* HostBackupCheck.check();
       yield* HostBackupCheck.check();
       const body =
-        "Kin's nightly memory update has failed three nights in a row\n\nEach night Kin reads the day and writes down what is worth remembering. That has not finished for three nights, so nothing new was remembered from them. Nothing Kin already remembered was lost, and tonight it will read those days again.\n\nFor whoever looks after Kin, the last night stopped on: A memory note claims agent from kin-dream; the source was owner from rhea.";
+        "Avalon Flow's nightly memory update has failed three nights in a row\n\nEach night Avalon Flow reads the day and writes down what is worth remembering. That has not finished for three nights, so nothing new was remembered from them. Nothing Avalon Flow already remembered was lost, and tonight it will read those days again.\n\nFor whoever looks after Avalon Flow, the last night stopped on: A memory note claims agent from kin-dream; the source was owner from rhea.";
       assert.deepStrictEqual(yield* told, [{ body, resolvedAt: null }]);
       yield* night(14, "failed", "The dream session failed");
       yield* HostBackupCheck.check();
@@ -628,11 +628,11 @@ describe("usingText", () => {
   it("splits the space as Settings does, and says plainly when Kin can't make room alone", () => {
     assert.strictEqual(
       KinHostCare.usingText(usage(40, 10, 20), { freeBytes: 0, totalBytes: 100 * GB }),
-      "What's using the space: temporary files 40 GB, Kin's data 33 GB, everything else on this computer 27 GB.",
+      "What's using the space: temporary files 40 GB, Avalon Flow's data 33 GB, everything else on this computer 27 GB.",
     );
     assert.strictEqual(
       KinHostCare.usingText(usage(1, null, 2), { freeBytes: 0, totalBytes: 200 * GB }),
-      "What's using the space: everything else on this computer 194 GB, Kin's data 5.0 GB, temporary files 1.0 GB. Kin can't free this by itself: it can clear about 3.0 GB of the 200 GB in use. Whoever set up Kin's computer can make room.",
+      "What's using the space: everything else on this computer 194 GB, Avalon Flow's data 5.0 GB, temporary files 1.0 GB. Avalon Flow can't free this by itself: it can clear about 3.0 GB of the 200 GB in use. Whoever set up Avalon Flow's computer can make room.",
     );
     assert.strictEqual(KinHostCare.usingText(null, undefined), undefined);
   });
@@ -768,7 +768,9 @@ it.effect("makes one notice per cause whose count goes up, and closes it when a 
     // The space message goes on to read this computer's real disk; usingText's own test pins that.
     const [spaceNotice, signinNotice] = (yield* notices).toSorted();
     assert.isTrue(
-      spaceNotice?.startsWith("Kin's computer ran out of space, so Chief of staff couldn't work."),
+      spaceNotice?.startsWith(
+        "Avalon Flow's computer ran out of space, so Chief of staff couldn't work.",
+      ),
     );
     assert.strictEqual(
       signinNotice,
@@ -1322,7 +1324,7 @@ it.effect("posts once after more than three hours, then once for a separate down
         ${DateTime.formatIso(DateTime.makeUnsafe(start - HOUR))}, 'TD-1')`;
     yield* OfflineCatchUp.deliverPending();
     const first =
-      "Kin was offline from 12:59 pm to 4:00 pm. Caught up 3 messages; 3 older messages, 2 scheduled runs and 1 check-in were skipped.";
+      "Avalon Flow was offline from 12:59 pm to 4:00 pm. Caught up 3 messages; 3 older messages, 2 scheduled runs and 1 check-in were skipped.";
     assert.deepStrictEqual(yield* notices, [first]);
 
     yield* TestClock.adjust(minute / 2);
@@ -1335,7 +1337,7 @@ it.effect("posts once after more than three hours, then once for a separate down
     yield* OfflineCatchUp.deliverPending();
     assert.deepStrictEqual(yield* notices, [
       first,
-      "Kin was offline from 4:00 pm to 8:00 pm. Nothing arrived while it was off.",
+      "Avalon Flow was offline from 4:00 pm to 8:00 pm. Nothing arrived while it was off.",
     ]);
     assert.deepStrictEqual(yield* cards, []);
     assert.lengthOf(yield* sql`SELECT event_id FROM kin_events`, 4);
@@ -1363,7 +1365,9 @@ it.effect("holds the offline notice during the same quiet hours as the backup no
     yield* OfflineCatchUp.deliverPending();
     yield* OfflineCatchUp.deliverPending();
     assert.deepStrictEqual(
-      (yield* notices).map((body) => body.replace(/^Kin was offline from .+? to .+?\./, "")),
+      (yield* notices).map((body) =>
+        body.replace(/^Avalon Flow was offline from .+? to .+?\./, ""),
+      ),
       [" Nothing arrived while it was off.", " Caught up 2 messages."],
     );
     assert.lengthOf(yield* cards, 0);
@@ -1416,7 +1420,7 @@ it.effect("writes the offline line with known counts, omitted counts and singula
     for (const [counts, tail] of cases)
       assert.strictEqual(
         offlineCatchUpWords("Monday", "Tuesday", counts),
-        `Kin was offline from Monday to Tuesday.${tail}`,
+        `Avalon Flow was offline from Monday to Tuesday.${tail}`,
       );
   }),
 );
@@ -1460,7 +1464,7 @@ it.effect("publishes the bare system line after the chat and scheduled startup p
       assert.strictEqual(posted.message.widgetId, null);
       assert.strictEqual(
         posted.message.body,
-        "Kin was offline from 6:00 am to 10:00 am. Caught up 1 message; 1 older message was skipped.",
+        "Avalon Flow was offline from 6:00 am to 10:00 am. Caught up 1 message; 1 older message was skipped.",
       );
     }
   }).pipe(Effect.scoped, Effect.provide(services.pipe(withFixtureClock(DAY_START - 4 * HOUR)))),

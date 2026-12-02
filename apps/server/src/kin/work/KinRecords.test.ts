@@ -1438,7 +1438,7 @@ const keptForPerson = [
     }),
   ),
   row(
-    "a confirmed send marking a quote Sent, and keeping an agent's suggestion, is Kin's, not a person's; their own later change is",
+    "a confirmed send marking a quote Sent, and keeping an agent's suggestion, is Avalon Flow's, not a person's; their own later change is",
     Effect.gen(function* () {
       const scene = yield* asked();
       yield* scene.sql`INSERT INTO kin_registers (org_id, register_id, name, key_prefix, built_in,
@@ -1833,8 +1833,8 @@ it.effect(
           ]),
         ],
         [
-          "Nothing was created: this company's country isn't chosen yet, and Kin records no money until an owner chooses it in Settings, Company details.",
-          "Nothing was saved: this company's country isn't chosen yet, and Kin records no money until an owner chooses it in Settings, Company details.",
+          "Nothing was created: this company's country isn't chosen yet, and Avalon Flow records no money until an owner chooses it in Settings, Company details.",
+          "Nothing was saved: this company's country isn't chosen yet, and Avalon Flow records no money until an owner chooses it in Settings, Company details.",
         ],
       );
       assert.deepStrictEqual(
@@ -3633,7 +3633,7 @@ it.effect("a fee saved by hand closes its Use-it card; a late tap changes nothin
         terms: fee,
         ...(sample.partial ? { address } : {}),
       });
-      assert.include(proposed.unconfirmed, `On the card Kin showed Owner: ${client.key}.`);
+      assert.include(proposed.unconfirmed, `On the card Avalon Flow showed Owner: ${client.key}.`);
       const [open, ...extra] = yield* sql<{ widgetId: string; revision: number }>`SELECT
           widget_id AS "widgetId", revision FROM kin_widgets
         WHERE org_id = ${orgId} AND type = 'choice' AND closed_at IS NULL`;
@@ -5923,7 +5923,7 @@ it.effect("a member without Money finds no bill suggestion, by any word, closed 
             amount: { minor: 425075, currency: "INR" },
             confirmed: false,
             sensitive: true,
-            notes: "Read by Kin from a photo Zoya added.",
+            notes: "Read by Avalon Flow from a photo Zoya added.",
             fields: { vendor: "Inkspot Cloud" },
             ...extra,
           },

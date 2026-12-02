@@ -491,7 +491,7 @@ export function AppSidebarLayout({
               {...sidebarArea}
               role="navigation"
               // oxlint-disable-next-line t3code/no-untranslated-copy -- Kin's copy stays English until Kin is translated
-              aria-label={kinListOpen ? "Kin chats" : gt`Threads`}
+              aria-label={kinListOpen ? "Avalon Flow chats" : gt`Threads`}
               resizable={{
                 collapseOnResize: true,
                 maxWidth: sidebarMaximumWidth,

@@ -329,7 +329,7 @@ const readingResult = (base: Base, reading: Reading) => ({
       ? "Every page has its rows. Send any page again to change it."
       : reading.scanned
         ? `This statement is a scan with no text: read pages ${reading.pages.map((one) => one.page).join(", ")} of ${reading.total} from the file's page images, then call statement_read again with pages: each page and every transaction row on it as printed (date, narration, reference, amount, debit or credit, and the running balance where printed), plus opening and closing if shown. Kin checks the arithmetic and posts the review card once every page has its rows.`
-        : `Kin's own table reading didn't prove out, so read these pages yourself: ${new Set(reading.pages.map((one) => one.page)).size} of ${reading.total} are here, ${reading.read} given so far. Call statement_read again with pages: each page above (with its part, when it comes in parts) and every transaction row on it as printed (date, narration, reference, amount, debit or credit by its column, and the balance printed on its line). A narration wrapped onto the next lines, or onto the next page, belongs to its row. Every line that starts with a date is one row, or goes in that page's notTransactions with its date and words when it isn't a transaction. rows [] for a page with none. Kin finds each row's numbers in the page's own text, returns the next pages until every page has its rows, then checks the arithmetic and posts the review card. Say nothing to the owner until then.`,
+        : `Avalon Flow's own table reading didn't prove out, so read these pages yourself: ${new Set(reading.pages.map((one) => one.page)).size} of ${reading.total} are here, ${reading.read} given so far. Call statement_read again with pages: each page above (with its part, when it comes in parts) and every transaction row on it as printed (date, narration, reference, amount, debit or credit by its column, and the balance printed on its line). A narration wrapped onto the next lines, or onto the next page, belongs to its row. Every line that starts with a date is one row, or goes in that page's notTransactions with its date and words when it isn't a transaction. rows [] for a page with none. Avalon Flow finds each row's numbers in the page's own text, returns the next pages until every page has its rows, then checks the arithmetic and posts the review card. Say nothing to the owner until then.`,
 });
 type Base = { readonly statement: string; readonly file: string; readonly sensitive: true };
 
@@ -404,7 +404,7 @@ const ownerWrote = Effect.fn("KinStatements.ownerWrote")(function* (
 });
 
 const CHAT_LIMIT =
-  "Kin stopped trying passwords from the chat for this file for now, after 5 that didn't open it. Nothing was opened; say in one line that the owner can type it on the statement's password card.";
+  "Avalon Flow stopped trying passwords from the chat for this file for now, after 5 that didn't open it. Nothing was opened; say in one line that the owner can type it on the statement's password card.";
 
 const runRead = Effect.fnUntraced(function* (lead: Lead, input: typeof ReadInput.Type) {
   yield* admitted(lead, "statement_read", input);
@@ -547,7 +547,7 @@ const runRead = Effect.fnUntraced(function* (lead: Lead, input: typeof ReadInput
           yield* notePasswordCard(
             lead.orgId,
             widgetId,
-            "Kin stopped trying passwords from the chat for this file for now. Type it here; it still opens.",
+            "Avalon Flow stopped trying passwords from the chat for this file for now. Type it here; it still opens.",
           );
       }),
     );

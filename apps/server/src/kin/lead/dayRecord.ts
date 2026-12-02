@@ -80,7 +80,7 @@ export const dayRecordEmpty = (day: DayRecord) =>
 
 /** What the evening facts say of a day with nothing in Kin's records. */
 export const QUIET_DAY =
-  "Nothing was finished, changed, noted, made, paid or mailed in Kin's records today.";
+  "Nothing was finished, changed, noted, made, paid or mailed in Avalon Flow's records today.";
 
 /** The day as the evening facts carry it: its lists that have lines, or `QUIET_DAY`. */
 export const shownDay = (day: DayRecord) =>

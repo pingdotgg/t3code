@@ -54,11 +54,11 @@ import { isOrgOwner, isOrgPaused, STOP_REASON } from "./orgState.ts";
 export const PAUSE_POLL_INTERVAL_MS = 5_000;
 /** Resume expires events queued longer ago than this instead of replaying them. */
 const PAUSE_EXPIRY_MS = 24 * 60 * 60 * 1_000;
-export const PAUSED_NOTICE = "Kin is paused. Nothing runs until you resume.";
+export const PAUSED_NOTICE = "Avalon Flow is paused. Nothing runs until you resume.";
 const resumedNotice = (expired: number) =>
   expired === 0
-    ? "Kin resumed."
-    : `Kin resumed. ${expired} queued ${expired === 1 ? "event" : "events"} expired.`;
+    ? "Avalon Flow resumed."
+    : `Avalon Flow resumed. ${expired} queued ${expired === 1 ? "event" : "events"} expired.`;
 const EXPIRED_LISTED = 50;
 const EXPIRED_IN_NOTICE = 10;
 const noticeName = (value: string) => value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, " ");
@@ -82,15 +82,21 @@ export type KinStopFanOut = {
 };
 type StopError = KinChatError | PersistenceSqlError;
 
-const notFound = new KinChatError({ reason: "not_found", message: "Kin organization not found." });
+const notFound = new KinChatError({
+  reason: "not_found",
+  message: "Avalon Flow organization not found.",
+});
 const notAllowed = new KinChatError({
   reason: "not_allowed",
-  message: "Only the owner or a co-owner can stop or resume Kin.",
+  message: "Only the owner or a co-owner can stop or resume Avalon Flow.",
 });
-const invalid = new KinChatError({ reason: "invalid_state", message: "Invalid Kin stop data." });
+const invalid = new KinChatError({
+  reason: "invalid_state",
+  message: "Invalid Avalon Flow stop data.",
+});
 const unavailable = new KinChatError({
   reason: "unavailable",
-  message: "Kin is paused, but some running work could not be stopped. Try again.",
+  message: "Avalon Flow is paused, but some running work could not be stopped. Try again.",
 });
 const isChatError = Schema.is(KinChatError);
 const isPersistenceError = Schema.is(PersistenceSqlError);

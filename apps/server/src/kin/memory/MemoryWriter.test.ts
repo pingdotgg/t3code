@@ -1644,7 +1644,7 @@ it.live.each([
         );
         if (result._tag === "Success") expect(again.commit).toBe(result.success.commit);
         expect(yield* git(paths.writer, ["show", "--format=%an <%ae>", "--no-patch", branch])).toBe(
-          "Kin Memory Bot <kin-memory@localhost>",
+          "Avalon Flow Memory Bot <kin-memory@localhost>",
         );
         expect(
           (yield* git(paths.writer, ["cat-file", "-e", `${branch}:claims/new.md`]).pipe(

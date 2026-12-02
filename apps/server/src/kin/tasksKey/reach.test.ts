@@ -105,7 +105,7 @@ it.effect(
       const refused = <A, R>(write: Effect.Effect<A, { readonly message: string }, R>) =>
         Effect.flip(write).pipe(Effect.map((error) => error.message));
       const sentence =
-        "A coding agent's key never deletes or archives anything, nor records or changes money: the person does that in Kin.";
+        "A coding agent's key never deletes or archives anything, nor records or changes money: the person does that in Avalon Flow.";
       // Each of the review's calls, at the repository with a key-marked writer: nothing changes.
       for (const [rowKey, patch] of [
         [bill.key, { state: "done" as const }],
@@ -512,7 +512,7 @@ const reach: Readonly<Record<string, ReadonlyArray<string> | string>> = {
   "kin.chats.subscribe": "not a person action (screens only: live chat list)",
   "kin.chats.createDirect": ["ask_agent"],
   "kin.chats.withPerson":
-    "not reached yet: direct chat with a teammate; ask_agent reaches Kin's agents only",
+    "not reached yet: direct chat with a teammate; ask_agent reaches Avalon Flow's agents only",
   "kin.chats.mute": "not a person action (screens only: notification preference of a screen)",
   "kin.chats.pin": "not a person action (screens only: screen ordering preference)",
   "kin.chats.clear": "stays in the app: 6 (deleting or archiving)",
@@ -792,8 +792,8 @@ const reach: Readonly<Record<string, ReadonlyArray<string> | string>> = {
   "kin.host.freeSpace": "stays in the app: 5 (host, company sections and settings)",
   "kin.host.backUpNow": "stays in the app: 5 (host, company sections and settings)",
   "kin.host.retry": "stays in the app: 5 (host, company sections and settings)",
-  "kin.watches.followUps": "not a person action (screens only: What Kin checked)",
-  "kin.watches.list": "not a person action (screens only: Kin keeps watch screen)",
+  "kin.watches.followUps": "not a person action (screens only: What Avalon Flow checked)",
+  "kin.watches.list": "not a person action (screens only: Avalon Flow keeps watch screen)",
   "kin.watches.log": "not a person action (screens only: watch log)",
   "kin.watches.look": "not a person action (screens only: watch detail)",
   "kin.watches.stopFollowUp": "stays in the app: 6 (stopping follow-ups)",

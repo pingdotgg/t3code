@@ -311,7 +311,7 @@ describe("kinCashView", () => {
     const bank = (known: boolean, through: string | null) =>
       kinCashView({ ...cash, known, bankKnown: { through } }, rates, now).bank;
     expect(bank(true, "2026-10-31")).toBe("Bank known to Oct 31");
-    expect(bank(true, null)).toBe("Kin can't see the bank yet: upload a statement");
+    expect(bank(true, null)).toBe("Avalon Flow can't see the bank yet: upload a statement");
     expect(bank(false, null)).toBeNull();
   });
 });

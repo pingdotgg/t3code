@@ -28,7 +28,7 @@ import { gitHubApp } from "./KinGitHubApp.ts";
  * with his own login: no agent tool reaches this.
  */
 
-export const KIN_RULESET_NAME = "Kin: only admins change the default branch";
+export const KIN_RULESET_NAME = "Avalon Flow: only admins change the default branch";
 
 /**
  * Only bypass actors may update, delete or force-push the default branch, and only repository
@@ -350,7 +350,7 @@ export const setGuards = Effect.fn("KinBranchGuard.set")(function* (
     yield* sql`INSERT INTO kin_github_owner_uses (org_id, use_id, at, agent_name, repo, command)
       VALUES (${input.orgId}, ${`guard-${now}-${input.on ? "on" : "off"}-${key}`}, ${now},
         ${named?.name ?? null}, ${entry.repo},
-        ${input.on ? `Protected ${entry.branch} from Kin's App in Settings` : `Removed Kin's protection of ${entry.branch} in Settings`})
+        ${input.on ? `Protected ${entry.branch} from Avalon Flow's App in Settings` : `Removed Avalon Flow's protection of ${entry.branch} in Settings`})
       ON CONFLICT DO NOTHING`;
   }
   yield* refreshes.touch(input.orgId, "connections");

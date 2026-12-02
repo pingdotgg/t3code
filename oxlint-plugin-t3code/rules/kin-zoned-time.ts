@@ -46,7 +46,7 @@ export default defineRule({
     type: "problem",
     docs: {
       description:
-        "Kin renders times in a person's zone through its formatter, never the zone the process runs in.",
+        "Avalon Flow renders times in a person's zone through its formatter, never the zone the process runs in.",
     },
     schema: [],
   },

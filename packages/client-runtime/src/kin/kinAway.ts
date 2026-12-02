@@ -14,9 +14,9 @@ export const KIN_AWAY = {
   back: "I'm back",
   title: "Away until",
   mineHint:
-    "Kin holds messages that can wait until the day you're back, as it does outside your working hours. Agents see it and plan around it. Something urgent still reaches you.",
+    "Avalon Flow holds messages that can wait until the day you're back, as it does outside your working hours. Agents see it and plan around it. Something urgent still reaches you.",
   theirHint: (name: string) =>
-    `Kin holds messages that can wait until the day ${name} is back. Agents see it and plan around it.`,
+    `Avalon Flow holds messages that can wait until the day ${name} is back. Agents see it and plan around it.`,
   dayLabel: "Back on",
   save: "Save",
   /** Web's form submit: the action, beside "I'm back". */

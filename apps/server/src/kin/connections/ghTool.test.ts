@@ -50,7 +50,7 @@ it.effect("refuses a download off its pinned checksum and never unpacks or runs 
     const failed = yield* (yield* KinGhTool).ensure().pipe(Effect.flip);
     assert.strictEqual(
       failed.message,
-      "The GitHub CLI download didn't match its pinned checksum, so Kin didn't use it.",
+      "The GitHub CLI download didn't match its pinned checksum, so Avalon Flow didn't use it.",
     );
     // Only the host's own gh was asked its version; no tar, nothing from the download ran.
     assert.deepEqual(runs, ["gh --version"]);

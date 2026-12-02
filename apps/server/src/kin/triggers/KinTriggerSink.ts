@@ -285,7 +285,7 @@ export function wrapTaskDispatch<E, R, E2, R2>(
         Layer.effectDiscard(
           KinEnabled.KinEnabled.pipe(Effect.flatMap((config) => config.reportFailure(cause))),
         ),
-        refusingKinTasks("Kin is unavailable"),
+        refusingKinTasks("Avalon Flow is unavailable"),
       ),
     ),
     Layer.provide(Layer.mergeAll(inner, threads)),
@@ -305,12 +305,12 @@ export function wrapTaskDispatch<E, R, E2, R2>(
           config.enabled
             ? wrapped.pipe(
                 Layer.catchCause((cause) =>
-                  refusing("Kin is unavailable").pipe(
+                  refusing("Avalon Flow is unavailable").pipe(
                     Layer.provideMerge(Layer.effectDiscard(config.reportFailure(cause))),
                   ),
                 ),
               )
-            : refusing("Kin is off"),
+            : refusing("Avalon Flow is off"),
       ),
     ),
   ).pipe(

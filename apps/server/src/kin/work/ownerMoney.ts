@@ -662,7 +662,7 @@ export const makeReceipt = Effect.fn("KinMoney.makeReceipt")(function* (
   if (made.receipt === undefined)
     return yield* new KinChatError({
       reason: "unavailable",
-      message: "Kin couldn't read the receipt.",
+      message: "Avalon Flow couldn't read the receipt.",
     });
   return { receipt: made.receipt, problems: made.problems };
 }, workFailure);

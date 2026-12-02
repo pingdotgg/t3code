@@ -74,45 +74,45 @@ const issueOnly = (repo: string) =>
   `This turn answers an issue in ${repo}, so it reads only ${repo}.`;
 const NOTHING = "Nothing was read.";
 export const READ_REFUSAL = {
-  noApp: `Reading a repo needs Kin's GitHub App: the owner connects it in Settings, Connections, GitHub. ${NOTHING}`,
+  noApp: `Reading a repo needs Avalon Flow's GitHub App: the owner connects it in Settings, Connections, GitHub. ${NOTHING}`,
   memory: (repo: string) =>
-    `${repo} is Kin's memory repo, which this tool doesn't read. ${NOTHING}`,
+    `${repo} is Avalon Flow's memory repo, which this tool doesn't read. ${NOTHING}`,
   unreached: (repo: string) =>
-    `Kin's GitHub App isn't installed on ${repo}, so nothing was read. Only the owner can add it, in Settings, Connections, GitHub.`,
+    `Avalon Flow's GitHub App isn't installed on ${repo}, so nothing was read. Only the owner can add it, in Settings, Connections, GitHub.`,
   moved: (repo: string) =>
-    `GitHub says ${repo} has moved or been renamed, and Kin reads a repo only by its current name: ask for that one. ${NOTHING}`,
+    `GitHub says ${repo} has moved or been renamed, and Avalon Flow reads a repo only by its current name: ask for that one. ${NOTHING}`,
   notHere: (repo: string) =>
-    `${repo} is private, and Kin opens a private repo only in a person's own chat with you, for that person. ${NOTHING} Tell them that in one line.`,
+    `${repo} is private, and Avalon Flow opens a private repo only in a person's own chat with you, for that person. ${NOTHING} Tell them that in one line.`,
   noLogin: (repo: string, name: string) =>
-    `${repo} is private, and Kin has no GitHub username on file for ${name}, so it can't open it for them. That changes when the owner or a co-owner sets their GitHub username in Team and GitHub lets them see ${repo}. ${NOTHING} Tell them that in one line; send the owner nothing unless they ask you to get them access.`,
+    `${repo} is private, and Avalon Flow has no GitHub username on file for ${name}, so it can't open it for them. That changes when the owner or a co-owner sets their GitHub username in Team and GitHub lets them see ${repo}. ${NOTHING} Tell them that in one line; send the owner nothing unless they ask you to get them access.`,
   notCollaborator: (repo: string, name: string) =>
-    `${repo} is private and GitHub doesn't let ${name} see it, so Kin can't open it for them. That changes when the owner gives them access to ${repo} on GitHub. ${NOTHING} Tell them that in one line; send the owner nothing unless they ask you to get them access.`,
+    `${repo} is private and GitHub doesn't let ${name} see it, so Avalon Flow can't open it for them. That changes when the owner gives them access to ${repo} on GitHub. ${NOTHING} Tell them that in one line; send the owner nothing unless they ask you to get them access.`,
   path: `A path names folders and a file inside the repo, such as src/alerts.ts, with no "." or ".." in it. ${NOTHING}`,
   refused: (minutes: number | undefined) =>
-    `GitHub refused Kin's requests for now${minutes === undefined ? "" : `; it takes them again in about ${minutes} minutes`}: tell them so, and to ask again then. ${NOTHING}`,
-  unreachable: `Kin couldn't reach GitHub just now. ${NOTHING}`,
+    `GitHub refused Avalon Flow's requests for now${minutes === undefined ? "" : `; it takes them again in about ${minutes} minutes`}: tell them so, and to ask again then. ${NOTHING}`,
+  unreachable: `Avalon Flow couldn't reach GitHub just now. ${NOTHING}`,
   missing: (repo: string, path: string, ref: string) =>
     `${repo} has nothing at ${path === "" ? "its top" : path} on ${ref}: list the folder above it, or check the ref. ${NOTHING}`,
   ended: `This turn ended before the read finished. ${NOTHING}`,
   gone: (name: string) =>
-    `${name} is no longer someone Kin reads for in this chat, so nothing was read. That changes only when an owner adds ${name} back in Settings, Team.`,
+    `${name} is no longer someone Avalon Flow reads for in this chat, so nothing was read. That changes only when an owner adds ${name} back in Settings, Team.`,
   restricted: (name: string) =>
-    `${name} and this agent can't message each other, so Kin reads nothing for ${name}. The owner can lift that in Settings, Team. ${NOTHING}`,
+    `${name} and this agent can't message each other, so Avalon Flow reads nothing for ${name}. The owner can lift that in Settings, Team. ${NOTHING}`,
   reviewOnly: (repo: string) =>
     `This turn reviews a pull request in ${repo}, so it reads only ${repo}. ${NOTHING}`,
   noPull: (repo: string, number: number) => `${repo} has no pull request #${number}. ${NOTHING}`,
   binary: (path: string, size: number) =>
-    `${path} is a binary file (${size} bytes), not text, so Kin shows none of it.`,
+    `${path} is a binary file (${size} bytes), not text, so Avalon Flow shows none of it.`,
   link: (path: string, target: string) =>
-    `${path} is a link to ${target}, which Kin doesn't follow: read ${target} by its own path.`,
+    `${path} is a link to ${target}, which Avalon Flow doesn't follow: read ${target} by its own path.`,
   tooLarge: (path: string) =>
-    `GitHub's answer for ${path === "" ? "the repo's top" : path} is larger than Kin reads at once, so nothing was read: list a folder inside it, or read one file by its path.`,
+    `GitHub's answer for ${path === "" ? "the repo's top" : path} is larger than Avalon Flow reads at once, so nothing was read: list a folder inside it, or read one file by its path.`,
   searchRef: `Search only reads the default branch, so nothing was searched: search without a ref, or read files at that ref by their paths.`,
   badSearch: `GitHub couldn't take those words as a code search, so nothing was searched: try plain words from the code.`,
   malformed: `That repo, path, ref or search has characters GitHub can't take, so nothing was read: ask again in plain text.`,
-  tooLong: `That repo, path, ref or search is longer than Kin sends GitHub, so nothing was read: ask with a shorter one.`,
+  tooLong: `That repo, path, ref or search is longer than Avalon Flow sends GitHub, so nothing was read: ask with a shorter one.`,
   other: (path: string, type: string) =>
-    `${path} is a ${type}, not a file or folder of this repo, so Kin shows none of it.`,
+    `${path} is a ${type}, not a file or folder of this repo, so Avalon Flow shows none of it.`,
 } as const;
 export const READ_NEXT = {
   listed: "Read a file with its path, or list a folder the same way.",
@@ -122,10 +122,10 @@ export const READ_NEXT = {
   tail: (line: number) =>
     `Line ${line} is longer than one answer holds, so the rest of that line can't be read here.`,
   partial: (read: number) =>
-    `Kin reads at most a file's first 1 MB, so only its first ${read} lines are here; the rest of the file can't be read with this tool.`,
+    `Avalon Flow reads at most a file's first 1 MB, so only its first ${read} lines are here; the rest of the file can't be read with this tool.`,
   found: "Read a file a match is in for the whole of it.",
   untrusted: (repo: string) =>
-    `GitHub's search answered with code from outside ${repo} too, which Kin left out, so this search can't be trusted: list folders and read files instead.`,
+    `GitHub's search answered with code from outside ${repo} too, which Avalon Flow left out, so this search can't be trusted: list folders and read files instead.`,
   none: (repo: string, words: string) =>
     `GitHub's code search found nothing for "${words}" in ${repo}. It searches only the default branch, and only once GitHub has indexed the repo, which it may not have yet: list folders and read files instead.`,
 } as const;

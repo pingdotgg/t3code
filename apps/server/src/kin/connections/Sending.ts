@@ -141,7 +141,7 @@ const deleteTarget = (event: MailCalendarEvent, eventId: string) => {
   if (event.recurrence === "series")
     return Effect.fail(
       refused(
-        "This is a whole repeating series, so nothing was deleted. Kin deletes one occurrence at a time; a whole series is deleted in the calendar itself.",
+        "This is a whole repeating series, so nothing was deleted. Avalon Flow deletes one occurrence at a time; a whole series is deleted in the calendar itself.",
       ),
     );
   if (
@@ -154,7 +154,7 @@ const deleteTarget = (event: MailCalendarEvent, eventId: string) => {
   )
     return Effect.fail(
       refused(
-        "Kin couldn't check this event (it may be cancelled or gone), so nothing was deleted. Check it in the calendar itself.",
+        "Avalon Flow couldn't check this event (it may be cancelled or gone), so nothing was deleted. Check it in the calendar itself.",
       ),
     );
   if (event.guests.length > 0 && !event.notifiesGuests)
@@ -223,7 +223,8 @@ export const attachmentOf = Effect.fn("KinSending.attachment")(function* (
   const [found] = yield* sql<{ recordId: string; registerId: string }>`SELECT record_id AS
       "recordId", register_id AS "registerId" FROM kin_records
     WHERE org_id = ${orgId} AND key = ${key} ORDER BY record_id LIMIT 1`;
-  if (found === undefined) return yield* refused(`Kin has no file or entry ${key.slice(0, 40)}.`);
+  if (found === undefined)
+    return yield* refused(`Avalon Flow has no file or entry ${key.slice(0, 40)}.`);
   const docId =
     found.registerId === "docs"
       ? found.recordId
@@ -248,7 +249,9 @@ export const attachmentOf = Effect.fn("KinSending.attachment")(function* (
   const file =
     version?.fileJson == null ? undefined : Option.getOrUndefined(decodeFile(version.fileJson));
   if (version === undefined || file === undefined)
-    return yield* refused(`${key.slice(0, 40)} is not a file Kin made, so it can't be attached.`);
+    return yield* refused(
+      `${key.slice(0, 40)} is not a file Avalon Flow made, so it can't be attached.`,
+    );
   if (file.source?.privateTo !== undefined)
     return yield* refused(
       "A file saved from a personal mailbox can't be attached to outgoing mail.",
@@ -460,7 +463,7 @@ export const prepareMail = Effect.fn("KinSending.prepareMail")(function* (input:
       );
     if (input.account === null)
       return yield* refused(
-        "Kin doesn't know which account this calendar is signed in as, so nothing was deleted. Signing in to it again in Settings › Connections fixes this.",
+        "Avalon Flow doesn't know which account this calendar is signed in as, so nothing was deleted. Signing in to it again in Settings › Connections fixes this.",
       );
     const calendarId = optional(args, "calendarId") ?? "primary";
     const token = yield* input.token;
@@ -512,7 +515,9 @@ export const prepareMail = Effect.fn("KinSending.prepareMail")(function* (input:
                     ? Option.getOrUndefined(decodeEvent(first.text))
                     : undefined;
                 return read === undefined
-                  ? Effect.fail(refused(`${input.provider.name} sent an answer Kin couldn't read.`))
+                  ? Effect.fail(
+                      refused(`${input.provider.name} sent an answer Avalon Flow couldn't read.`),
+                    )
                   : Effect.succeed({ title: read.summary, start: read.start, end: read.end });
               }),
             );

@@ -70,7 +70,7 @@ class KinArrivalFeedError extends Schema.TaggedError<KinArrivalFeedError>()("Kin
   cause: Schema.Defect(),
 }) {
   override get message(): string {
-    return "Kin couldn't read a mailbox's new mail.";
+    return "Avalon Flow couldn't read a mailbox's new mail.";
   }
 }
 
@@ -219,7 +219,7 @@ const make = Effect.gen(function* () {
                 yield* ArrivalStore.settleNothing(
                   orgId,
                   retried.arrivalId,
-                  "the mail was gone before Kin could read it",
+                  "the mail was gone before Avalon Flow could read it",
                   now,
                 );
               continue;
@@ -341,7 +341,7 @@ const make = Effect.gen(function* () {
                 orgId,
                 connectionId,
                 found.gap,
-                `Kin couldn't see mail between ${isoOf(found.gap.from)} and ${isoOf(found.gap.to)}`,
+                `Avalon Flow couldn't see mail between ${isoOf(found.gap.from)} and ${isoOf(found.gap.to)}`,
               );
             yield* connections.changesSeen(orgId, connectionId, found.cursor);
           }

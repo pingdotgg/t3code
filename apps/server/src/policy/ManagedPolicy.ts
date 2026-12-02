@@ -51,7 +51,7 @@ export class ManagedPolicy extends Context.Service<
 
 type LimitsSummary = NonNullable<ManagedPolicySummary["limits"]>;
 
-const kinPolicySource = "Kin's built-in policy";
+const kinPolicySource = "Avalon Flow's built-in policy";
 const encodeDocumentJson = Schema.encodeEffect(Schema.fromJsonString(ManagedPolicyDocument));
 
 /** What `t3 policy show` compares to tell whether a running server loaded the effective policy. */

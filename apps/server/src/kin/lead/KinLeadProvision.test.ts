@@ -239,7 +239,7 @@ describe("KinLeadProvision", () => {
       if (refused) {
         assert.strictEqual(
           (yield* Effect.flip(create)).message,
-          'Model "script" is not listed for provider instance "kinVerifyScript". Open Kin Settings and use the agent model picker to see its models.',
+          'Model "script" is not listed for provider instance "kinVerifyScript". Open Avalon Flow Settings and use the agent model picker to see its models.',
         );
       } else {
         const result = yield* create;
@@ -1350,15 +1350,15 @@ describe("KinLeadProvision", () => {
       yield* change(sonnet);
       yield* change({ ...sonnet, options: [{ id: "effort", value: "high" }] });
       assert.deepStrictEqual(notices, [
-        "Kin's nightly memory update now runs on claude-sonnet-4-6, the model Chief of staff uses.",
+        "Avalon Flow's nightly memory update now runs on claude-sonnet-4-6, the model Chief of staff uses.",
       ]);
 
       yield* change(codex);
       yield* change({ ...codex, model: "invented-codex-two" });
       yield* change(sonnet);
       assert.deepStrictEqual(notices.slice(1), [
-        "Kin's nightly memory update stops while Chief of staff runs on invented-codex: it needs a Claude model. Switch Chief of staff back to a Claude model and it starts again that night.",
-        "Kin's nightly memory update starts again tonight on claude-sonnet-4-6, the model Chief of staff uses.",
+        "Avalon Flow's nightly memory update stops while Chief of staff runs on invented-codex: it needs a Claude model. Switch Chief of staff back to a Claude model and it starts again that night.",
+        "Avalon Flow's nightly memory update starts again tonight on claude-sonnet-4-6, the model Chief of staff uses.",
       ]);
     }).pipe(Effect.provide(paired)),
   );

@@ -185,10 +185,10 @@ const encodeJson = Schema.encodeSync(Json);
 const NOTHING = "Nothing was posted.";
 const refuse = (message: string) =>
   new KinChatError({ reason: "not_allowed", message: `${message} ${NOTHING}` });
-const missing = (message = "Kin record not found.") =>
+const missing = (message = "Avalon Flow record not found.") =>
   new KinChatError({ reason: "not_found", message });
 const unavailable = () =>
-  new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+  new KinChatError({ reason: "unavailable", message: "Avalon Flow is unavailable." });
 const isChatError = Schema.is(KinChatError);
 const guarded =
   (label: string) =>
@@ -824,7 +824,7 @@ const make = Effect.gen(function* () {
           ORDER BY created_at LIMIT 1`;
         if (mine !== undefined)
           return yield* refuse(
-            `Kin already opened ${mine.discussionId} for what was asked, and it is your turn in it. Answer there with team_say.`,
+            `Avalon Flow already opened ${mine.discussionId} for what was asked, and it is your turn in it. Answer there with team_say.`,
           );
         const room = yield* ensureRoom(ctx.orgId);
         const all = yield* agents(ctx.orgId);

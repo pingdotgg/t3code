@@ -52,7 +52,7 @@ const clientName = (service: string) => `kin-oauth-client-${service}`;
 // The store's own errors name only the secret, never its value; callers see none of them.
 const unavailable = new KinChatError({
   reason: "unavailable",
-  message: "Kin couldn't reach its secret store.",
+  message: "Avalon Flow couldn't reach its secret store.",
 });
 
 const secretName = (connectionId: string) => `kin-connection-${connectionId}`;

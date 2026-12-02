@@ -309,7 +309,7 @@ export const makeTask = Effect.gen(function* () {
       stageTaskTaps(orgId).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
     matches: (payload: KinTriggerFired["payload"]) =>
       payload.kind === "time" && payload.subject.type === "scheduled_task",
-    failureMessage: "Kin scheduled run failed",
+    failureMessage: "Avalon Flow scheduled run failed",
     giveUp,
     checkAgainAt: (fire: KinTriggerFired) =>
       isTaskTap(fire) ? Infinity : Date.parse(fire.dueAt) + staleness.task.skipAfterMs + 1,

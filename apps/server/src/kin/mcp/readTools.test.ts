@@ -295,7 +295,7 @@ it.effect("runs every listed agent read tool on a reader, and still marks what i
     assert.isTrue(held.ok, held.text);
     assert.deepStrictEqual(JSON.parse(held.text), {
       message:
-        "Kin's computer has a problem its owner has been told about; your request will run when it is fixed.",
+        "Avalon Flow's computer has a problem its owner has been told about; your request will run when it is fixed.",
     });
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );

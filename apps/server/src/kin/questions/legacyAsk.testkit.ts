@@ -71,7 +71,10 @@ const makeLegacyAsk = Effect.fn("Test.legacyAsk")(function* (
   const wakeupId = KinWakeupId.make(lead.wakeupId);
   const lane = yield* laneFor({ orgId: lead.orgId, agentId: lead.agentId, wakeupId });
   if (Option.isNone(lane))
-    return yield* new KinChatError({ reason: "not_found", message: "Kin record not found." });
+    return yield* new KinChatError({
+      reason: "not_found",
+      message: "Avalon Flow record not found.",
+    });
   // An identical call in the same wake-up is a retry and returns the same card.
   const key = NodeCrypto.createHash("sha256").update(stableStringify(input)).digest("hex");
   const { default: chosen, by, about, intent, ...card } = input;
@@ -120,7 +123,7 @@ const makeLegacyAsk = Effect.fn("Test.legacyAsk")(function* (
     if (twice !== undefined)
       return yield* new KinChatError({
         reason: "invalid_state",
-        message: `Two options would read “${twice.label}”. Kin labels an option with an action by what it does; give the others their own words.`,
+        message: `Two options would read “${twice.label}”. Avalon Flow labels an option with an action by what it does; give the others their own words.`,
       });
     if (named.length > 1)
       return yield* new KinChatError({
@@ -177,7 +180,7 @@ const makeLegacyAsk = Effect.fn("Test.legacyAsk")(function* (
     Effect.mapError((error) =>
       isKinChatError(error)
         ? error
-        : new KinChatError({ reason: "unavailable", message: "Kin is unavailable." }),
+        : new KinChatError({ reason: "unavailable", message: "Avalon Flow is unavailable." }),
     ),
     Effect.provideService(SqlClient.SqlClient, sql),
   );

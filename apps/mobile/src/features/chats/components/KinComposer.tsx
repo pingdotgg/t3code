@@ -226,7 +226,7 @@ export function KinComposer({
   // T3's dictation: it writes into this chat's draft at the cursor, as in the thread composer.
   const voice = useVoiceInputController({
     ownerKey: draftKey,
-    label: props.recipient ?? "Kin chat",
+    label: props.recipient ?? "Avalon Flow chat",
     readDraftMessage: () => getComposerDraftSnapshot(draftKey).text,
     selection,
     onChangeDraftMessage: (text) => setComposerDraftText(draftKey, text),

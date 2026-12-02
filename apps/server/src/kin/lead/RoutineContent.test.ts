@@ -427,7 +427,7 @@ it.effect.each(["merged", "unavailable"] as const)(
           facts.now?.lines ?? [],
           mode === "merged"
             ? "tidewater/app#41 by zoya-dev: merged"
-            : "https://github.com/tidewater/app/pull/41: Kin couldn't check it now",
+            : "https://github.com/tidewater/app/pull/41: Avalon Flow couldn't check it now",
         );
         if (mode === "merged")
           assert.include(
@@ -546,7 +546,7 @@ it.effect(
         assert.deepStrictEqual(facts.now.lines, [
           "Accounts (accounts@tidewater.example): signed in",
           "Meera mail (meera@tidewater.example): needs signing in again",
-          "https://github.com/acme/app/pull/7: Kin couldn't check it now",
+          "https://github.com/acme/app/pull/7: Avalon Flow couldn't check it now",
         ]);
       }),
     ),
@@ -661,9 +661,9 @@ it.effect("a GitHub read that never answers leaves the morning facts whole after
       assert.deepStrictEqual(facts.now.lines, [
         "Accounts (accounts@tidewater.example): signed in",
         "Rhea mail (rhea@tidewater.example): signed in",
-        "https://github.com/tidewater/app/pull/41: Kin couldn't check it now",
-        "https://github.com/tidewater/app/issues/44: Kin couldn't check it now",
-        "https://github.com/acme/app/pull/7: Kin couldn't check it now",
+        "https://github.com/tidewater/app/pull/41: Avalon Flow couldn't check it now",
+        "https://github.com/tidewater/app/issues/44: Avalon Flow couldn't check it now",
+        "https://github.com/acme/app/pull/7: Avalon Flow couldn't check it now",
         "W-12 Invented site copy: done",
       ]);
       assert.lengthOf(facts.dueToday, 1);
@@ -1070,9 +1070,9 @@ it.effect("the evening's done tasks say who started each and what its child thre
         "Finance's task",
         "Chief of staff's task; it reported: Requested changes: totals round each line before summing; the new column has no test.",
         cutNote,
-        "Finance's task; Kin couldn't read what it found",
-        "Chief of staff's task; Kin couldn't read what it found",
-        "Chief of staff's task; Kin couldn't read what it found",
+        "Finance's task; Avalon Flow couldn't read what it found",
+        "Chief of staff's task; Avalon Flow couldn't read what it found",
+        "Chief of staff's task; Avalon Flow couldn't read what it found",
         "Chief of staff's task; it reported: Found 9",
         "Chief of staff's task; it reported: Found 10",
         "Chief of staff's task; it reported: Found 11",

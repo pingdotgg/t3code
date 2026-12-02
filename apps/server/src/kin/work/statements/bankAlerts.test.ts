@@ -1016,7 +1016,7 @@ const material = (
   } = {},
 ): MailMessage => ({
   threadId,
-  from: `A name to keep out of Kin <${fromAddress}>`,
+  from: `A name to keep out of Avalon Flow <${fromAddress}>`,
   fromAddress,
   to: [],
   replyTo: [],
@@ -1024,7 +1024,7 @@ const material = (
   ccLine: null,
   deliveredTo: [],
   date,
-  subject: "A subject to keep out of Kin",
+  subject: "A subject to keep out of Avalon Flow",
   preview: "",
   unread: true,
   messageId: `<${threadId}@invented.example>`,

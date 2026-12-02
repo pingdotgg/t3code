@@ -203,8 +203,8 @@ interface Shortfall {
 
 const shortfallProblem = ({ asked, status }: Shortfall) =>
   status === 0
-    ? "Kin couldn't reach GitHub to check its GitHub App, so agents work as you meanwhile. Kin keeps trying."
-    : `GitHub refused Kin's GitHub App when Kin asked ${asked} (status ${status}), so agents work as you meanwhile. Kin keeps trying.`;
+    ? "Avalon Flow couldn't reach GitHub to check its GitHub App, so agents work as you meanwhile. Avalon Flow keeps trying."
+    : `GitHub refused Avalon Flow's GitHub App when Avalon Flow asked ${asked} (status ${status}), so agents work as you meanwhile. Avalon Flow keeps trying.`;
 
 /** What Kin knows of its App now: none set up, set up but unusable (and why), or working. */
 export type AppState =
@@ -459,7 +459,8 @@ export const make = Effect.gen(function* () {
     if (appToken === undefined)
       return {
         _tag: "broken",
-        problem: "Kin can't read its GitHub App's key on this computer, so agents work as you.",
+        problem:
+          "Avalon Flow can't read its GitHub App's key on this computer, so agents work as you.",
       } as const;
     const short = (asked: Shortfall["asked"], status: number): Shortfall => ({
       _tag: "short",

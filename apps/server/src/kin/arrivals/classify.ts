@@ -119,8 +119,8 @@ export const isAutomatedNotice = (
 
 const contactLine = (contact: ArrivalContact) =>
   `contact ${contact.key} ${contact.title}${contact.clientKey === null ? "" : ` of client ${contact.clientKey} ${contact.clientTitle ?? ""}`.trimEnd()}`;
-const UNKNOWN_LINE = "a sender Kin doesn't know yet: maybe a new enquiry";
-const REPLY_LINE = "a reply to mail Kin sent in this thread";
+const UNKNOWN_LINE = "a sender Avalon Flow doesn't know yet: maybe a new enquiry";
+const REPLY_LINE = "a reply to mail Avalon Flow sent in this thread";
 const NOTICE_SUBJECT_REASON = "automated mail whose subject says “";
 
 export const checkInMailMark = (arrival: {
@@ -156,7 +156,7 @@ export const classify = (mail: ArrivalHeaders, rows: ArrivalRows): Classified =>
   if (from !== "" && rows.own.has(from))
     return { class: "own", reason: "from one of our addresses" };
   if (looksLikeSignInMail(mail.subject, "") || CODE_SUBJECT.test(mail.subject))
-    return { class: "sign_in", reason: "sign-in or security mail; Kin doesn't read these" };
+    return { class: "sign_in", reason: "sign-in or security mail; Avalon Flow doesn't read these" };
   const sender = rows.sentThreads.get(mail.threadId);
   if (sender !== undefined)
     return {
@@ -217,7 +217,7 @@ export const classify = (mail: ArrivalHeaders, rows: ArrivalRows): Classified =>
   if (ours !== undefined && from !== "" && domainOf(from) !== domainOf(ours))
     return {
       class: "unknown_person",
-      reason: "someone Kin doesn't know yet",
+      reason: "someone Avalon Flow doesn't know yet",
       look: { by: "chief", matched: UNKNOWN_LINE },
     };
   return { class: "other", reason: "no rule matched" };

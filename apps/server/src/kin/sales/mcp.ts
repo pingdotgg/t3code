@@ -57,7 +57,10 @@ const isKinChatError = Schema.is(KinChatError);
 const failure = (error: unknown) =>
   isKinChatError(error)
     ? error
-    : new KinChatError({ reason: "unavailable", message: "Kin couldn't do that right now." });
+    : new KinChatError({
+        reason: "unavailable",
+        message: "Avalon Flow couldn't do that right now.",
+      });
 
 // Kin's services check the persisted lead and wake-up, rather than T3 thread-control grants.
 const handlers = McpToolAccess.toLayer(KinSalesToolkit, {

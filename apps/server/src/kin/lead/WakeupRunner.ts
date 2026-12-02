@@ -2206,7 +2206,7 @@ const make = Effect.gen(function* () {
                       .post(
                         agentId,
                         event,
-                        `(Today's budget is used up, so Kin sent this instead of ${current.name}.)`,
+                        `(Today's budget is used up, so Avalon Flow sent this instead of ${current.name}.)`,
                       )
                       .pipe(
                         Effect.as(true),
@@ -2344,7 +2344,7 @@ const make = Effect.gen(function* () {
                     agentId,
                     chatId: ready.chatId,
                     widget: { widgetId: ready.widgetId, type: "routine", state: ready.state },
-                    fallbackBody: `${ready.body}\n\n(${current.name} couldn't write this one, so Kin sent it.)`,
+                    fallbackBody: `${ready.body}\n\n(${current.name} couldn't write this one, so Avalon Flow sent it.)`,
                     deadlineAt: row.startedAt + LeadDelivery.DELIVERY_DEADLINE_MS.routine,
                   });
                   return ready;
@@ -2784,7 +2784,7 @@ const make = Effect.gen(function* () {
             const prepareSend = Effect.gen(function* () {
               const stored = yield* (
                 sessionContext?.previous({ orgId, agentId, threadId: carryThreadId }) ??
-                  Effect.undefined
+                Effect.undefined
               );
               const chatSnapshot =
                 !claudeCarry || turnChatId === null || mixed || confined !== undefined

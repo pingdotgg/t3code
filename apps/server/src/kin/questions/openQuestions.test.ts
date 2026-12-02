@@ -695,7 +695,7 @@ it.effect("no card is raised about what is set aside, but its owner may be asked
       assert.isFalse(refused.ok);
       assert.match(
         String(refused.value.message),
-        /^C-8 Invented C-8 and everything under it is set aside until 2026-11-19, by Finance \(finance\) on Rhea Rao \(owner\)'s word \(2026-11-15\)\. Kin won't ask about it before then\.$/,
+        /^C-8 Invented C-8 and everything under it is set aside until 2026-11-19, by Finance \(finance\) on Rhea Rao \(owner\)'s word \(2026-11-15\)\. Avalon Flow won't ask about it before then\.$/,
       );
       // Rhea's own message about it: she may be asked.
       yield* wake(
@@ -1660,7 +1660,7 @@ it.effect(
                   Effect.sync(() =>
                     assert.strictEqual(
                       asked.note,
-                      `Posted in Dev Malhotra's chat with you, waiting on them.${n === "held" ? " It didn't ring, as they are away." : ""} Their answer wakes you in their chat with you; Kin tells this chat when it is approved or made.`,
+                      `Posted in Dev Malhotra's chat with you, waiting on them.${n === "held" ? " It didn't ring, as they are away." : ""} Their answer wakes you in their chat with you; Avalon Flow tells this chat when it is approved or made.`,
                     ),
                   ),
                 ),
@@ -1796,7 +1796,7 @@ it.effect("who may be asked for someone else, and what refuses it", () =>
         state: "posted",
         retry: false,
         signedIn: false,
-        note: "Dev Malhotra hasn't signed in to Kin yet: it waits in their chat with you, and if they haven't signed in by its day, it lapses and this chat is told. Their answer wakes you in their chat with you; Kin tells this chat when it is approved or made.",
+        note: "Dev Malhotra hasn't signed in to Avalon Flow yet: it waits in their chat with you, and if they haven't signed in by its day, it lapses and this chat is told. Their answer wakes you in their chat with you; Avalon Flow tells this chat when it is approved or made.",
       });
       const devChat = yield* chiefChat("dev");
       const stored = yield* cardOf(toDev.questionId);
@@ -2380,7 +2380,7 @@ it.effect("the owner's Approve writes a sent-up proposal, or queues a turn to ma
             { label: "Changes first", kind: "yes" },
           ],
         }),
-        "Kin writes this card's buttons, Approve and Changes first: leave out options when you send a draft up.",
+        "Avalon Flow writes this card's buttons, Approve and Changes first: leave out options when you send a draft up.",
       );
       yield* refused(fromZoya({ detail: " " }), "Put the draft itself in detail.");
       // Her mail or post is filed as her own card, whose Send to is hers to press.
@@ -2431,7 +2431,7 @@ it.effect("the owner's Approve writes a sent-up proposal, or queues a turn to ma
       // Kin showed her the draft, so the agent only says where it is.
       assert.strictEqual(
         zoya.note,
-        "Posted in Rhea Rao's chat with you, waiting on them. Their answer wakes you in their chat with you; Kin tells this chat when it is approved or made. Kin showed Zoya Sheikh the draft here; say in one line it is with Rhea Rao.",
+        "Posted in Rhea Rao's chat with you, waiting on them. Their answer wakes you in their chat with you; Avalon Flow tells this chat when it is approved or made. Avalon Flow showed Zoya Sheikh the draft here; say in one line it is with Rhea Rao.",
       );
       // Her own turn runs for no approval: the resolver says so, and nothing is shown as one.
       const zoyaWake = { orgId: org, agentId: chief, wakeupId: zoya.turn };
@@ -2943,7 +2943,7 @@ it.effect("the owner's Approve writes a sent-up proposal, or queues a turn to ma
       ).pipe(sql.withTransaction);
       assert.strictEqual(
         (yield* Effect.flip(approveOlder)).message,
-        "Kin couldn't write the client terms, so nothing was approved. Changes first sends it back for a new one.",
+        "Avalon Flow couldn't write the client terms, so nothing was approved. Changes first sends it back for a new one.",
       );
       assert.deepInclude(yield* questionRow(sql, "q-older-terms"), {
         state: "open",
@@ -2958,7 +2958,7 @@ it.effect("the owner's Approve writes a sent-up proposal, or queues a turn to ma
         WHERE question_id = 'q-older-terms'`;
       assert.strictEqual(
         (yield* Effect.flip(approveOlder)).message,
-        "Kin couldn't write the client terms, so nothing was approved. Changes first sends it back for a new one.",
+        "Avalon Flow couldn't write the client terms, so nothing was approved. Changes first sends it back for a new one.",
       );
       assert.deepInclude(yield* questionRow(sql, "q-older-terms"), { state: "open", answer: null });
       assert.lengthOf(yield* approvedDocs, docsBefore);
@@ -4832,7 +4832,7 @@ it.effect("after the owner's Changes first, her redraft comes back to her to app
       }).pipe(Effect.provideService(KinIdentity, identity));
       assert.include(
         after.note,
-        "This is Zoya Sheikh's mail back from Rhea Rao's Changes first, but Kin couldn't put it to Rhea Rao again: Zoya Sheikh is no longer here. Nothing was asked.",
+        "This is Zoya Sheikh's mail back from Rhea Rao's Changes first, but Avalon Flow couldn't put it to Rhea Rao again: Zoya Sheikh is no longer here. Nothing was asked.",
       );
       assert.lengthOf(yield* drafts, roundsLeft);
       assert.deepStrictEqual(yield* herMessages, leftWith);
@@ -5310,7 +5310,7 @@ it.effect("a question asked for someone away is in their chat at once, then is r
       assert.strictEqual(asked.state, "posted");
       assert.strictEqual(
         asked.note,
-        "Dev Malhotra hasn't signed in to Kin yet: it waits in their chat with you, and if they haven't signed in by its day, it lapses and this chat is told. Their answer wakes you in their chat with you; Kin tells this chat when it is approved or made.",
+        "Dev Malhotra hasn't signed in to Avalon Flow yet: it waits in their chat with you, and if they haven't signed in by its day, it lapses and this chat is told. Their answer wakes you in their chat with you; Avalon Flow tells this chat when it is approved or made.",
       );
       // Away, his card is in his chat now. Its day counts from when it was asked, as any
       // question's does.
@@ -5345,7 +5345,7 @@ it.effect("a question asked for someone away is in their chat at once, then is r
       assert.lengthOf(yield* team.answeredWakes, 0);
       // Rhea is told once that it ran past its day; raised again, as a restore does, Kin adds nothing.
       const runOut =
-        "Dev Malhotra hasn't answered “Does the shoot move to Friday?” by its day; Kin asked Dev Malhotra once more.";
+        "Dev Malhotra hasn't answered “Does the shoot move to Friday?” by its day; Avalon Flow asked Dev Malhotra once more.";
       assert.deepStrictEqual(yield* team.kinLines(chatOf("chief")), [runOut]);
       yield* sql`UPDATE kin_questions SET raised_at = NULL, act_at = ${raiseAt}
         WHERE question_id = ${asked.questionId}`;
@@ -5446,9 +5446,9 @@ it.effect("a question asked for someone that nobody answers lapses, and its chat
         ["open", "lapsed"],
       );
       assert.deepStrictEqual((yield* kinLines(devChat)).toSorted(), [
-        "Arjun Nair isn't signed in to Kin, so “Is the call sheet final?”, asked on Mon 16 Nov, lapsed without an answer.",
-        "Meera Shah isn't signed in to Kin, so a question asked for this chat, asked on Mon 16 Nov, lapsed without an answer.",
-        "Zoya Sheikh hasn't answered “Did the client approve the quote?” by its day; Kin asked Zoya Sheikh once more.",
+        "Arjun Nair isn't signed in to Avalon Flow, so “Is the call sheet final?”, asked on Mon 16 Nov, lapsed without an answer.",
+        "Meera Shah isn't signed in to Avalon Flow, so a question asked for this chat, asked on Mon 16 Nov, lapsed without an answer.",
+        "Zoya Sheikh hasn't answered “Did the client approve the quote?” by its day; Avalon Flow asked Zoya Sheikh once more.",
       ]);
       assert.deepStrictEqual(yield* outcomeOf(toArjun.questionId), {
         closed: true,

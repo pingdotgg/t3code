@@ -55,7 +55,7 @@ const target = (option: number, key: string) => ({
   label: `${key} · Retainer`,
 });
 const card: KinStatementReviewCard = {
-  text: "Kin read a bank statement.",
+  text: "Avalon Flow read a bank statement.",
   statementId: "st_1",
   hash: "h".repeat(32),
   title: "HDFC Bank ••4821",
@@ -91,7 +91,7 @@ describe("statement review card", () => {
       ),
     ).toBe(2);
     expect(kinStatementRowNote(card.unmatched[0]!, "later")).toBe(
-      "Kin suggests expense: Zomato, food",
+      "Avalon Flow suggests expense: Zomato, food",
     );
     expect(kinStatementRowNote(card.unmatched[0]!, "expense")).toBe("Zomato, food");
 
@@ -131,7 +131,10 @@ describe("statement review card", () => {
   });
 
   it("starts with nothing ticked when Kin holds the matches back", () => {
-    const held = { ...card, heldBack: "Nothing is ticked: Kin read these rows from a scan." };
+    const held = {
+      ...card,
+      heldBack: "Nothing is ticked: Avalon Flow read these rows from a scan.",
+    };
     expect(kinStatementConfirm(held)).toEqual({
       count: 0,
       label: "Nothing to confirm",

@@ -53,7 +53,7 @@ const shortDay = (day: string) => SHORT.format(Date.parse(`${day}T00:00:00Z`));
 const money = (minor: number, currency: string) => formatMoney({ minor, currency });
 
 export const STATEMENT_REVIEW_TEXT =
-  "Kin read a bank statement and matched its rows. Review and confirm them on its card.";
+  "Avalon Flow read a bank statement and matched its rows. Review and confirm them on its card.";
 
 export const OPEN_INVOICE_NOTE = "An open invoice: pick it if this money is its payment";
 /** Every key Confirm marks, or the count and its first and last when they don't all fit. */
@@ -219,7 +219,7 @@ const heldBackWhy = (review: Review) =>
       : review.statement.check.status === "off"
         ? "Nothing is ticked: the statement doesn't check out, so a row may be misread. Check each, then tick it."
         : review.statement.check.status === "unchecked"
-          ? "Nothing is ticked: Kin couldn't check these rows against the statement's own balances and text. Check each, then tick it."
+          ? "Nothing is ticked: Avalon Flow couldn't check these rows against the statement's own balances and text. Check each, then tick it."
           : undefined;
 const alertLines = (check: AlertCheck, currency: string) => [
   ...(check.merged === 0
@@ -367,7 +367,7 @@ export const changeSelection = (
       };
     }
     case "action": {
-      if (match?.group !== "unmatched") return "That row isn't one Kin left unmatched.";
+      if (match?.group !== "unmatched") return "That row isn't one Avalon Flow left unmatched.";
       if (change.action === "expense" && review.statement.rows[change.row]?.direction !== "debit")
         return "Only money out can be recorded as an expense.";
       return {
@@ -460,8 +460,8 @@ export const reviewCard = (
         : review.source === "agent"
           ? [
               statement.check.status === "adds_up"
-                ? "Kin's lead read these rows from the statement's pages, and Kin found each one in the PDF's own text."
-                : "Kin's lead read these rows from the statement's pages; Kin couldn't tie them all to the PDF's text.",
+                ? "Avalon Flow's lead read these rows from the statement's pages, and Avalon Flow found each one in the PDF's own text."
+                : "Avalon Flow's lead read these rows from the statement's pages; Avalon Flow couldn't tie them all to the PDF's text.",
             ]
           : []),
     ].map((line) => clamp(line, 300)),

@@ -115,7 +115,7 @@ const api = Effect.fn("KinMicrosoft.api")(function* (
 ) {
   // A page link comes back through an agent: the token only ever goes to Graph itself.
   if (!url.startsWith(GRAPH_ROOT))
-    return yield* failure("protocol", "That page link isn't one Kin gave.");
+    return yield* failure("protocol", "That page link isn't one Avalon Flow gave.");
   const method = request.method ?? "GET";
   let built = HttpClientRequest.make(method)(url).pipe(
     HttpClientRequest.acceptJson,
@@ -217,14 +217,14 @@ const attachmentOf: MailVendor["attachment"] = Effect.fn("KinMicrosoft.attachmen
     const listed = graphFile(
       yield* api(context, fileUrl, {
         params: { $select: "id,name,contentType,size" },
-        limit: { bytes: 64 * 1024, message: "Kin couldn't read that mail attachment." },
+        limit: { bytes: 64 * 1024, message: "Avalon Flow couldn't read that mail attachment." },
       }),
     );
     const file = { ...listed, type: mailFileType(listed.name) };
     if (file.attachmentId !== attachmentId)
       return yield* failure(
         "protocol",
-        "Kin couldn't find that mail attachment. Read the thread again with mail_read_thread and use its messageId and attachmentId.",
+        "Avalon Flow couldn't find that mail attachment. Read the thread again with mail_read_thread and use its messageId and attachmentId.",
       );
     const problem = checkMailFile(file);
     if (problem !== undefined) return yield* problem;
@@ -575,7 +575,7 @@ const inboxChanges = Effect.fn("KinMicrosoft.inboxChanges")(function* (
   const delta = text(field(page.answer, "@odata.deltaLink"));
   const at = next ?? delta;
   if (at === undefined)
-    return yield* failure("protocol", "Microsoft sent an answer Kin couldn't read.");
+    return yield* failure("protocol", "Microsoft sent an answer Avalon Flow couldn't read.");
   return {
     _tag: "read",
     // A removed entry left the Inbox; a moved-in one comes back as created and is judged by date.
@@ -615,7 +615,7 @@ const arrivalOf = Effect.fn("KinMicrosoft.arrival")(function* (
     threadId === undefined ||
     Number.isNaN(receivedAt)
   )
-    return yield* failure("protocol", "Microsoft sent an answer Kin couldn't read.");
+    return yield* failure("protocol", "Microsoft sent an answer Avalon Flow couldn't read.");
   const from = field(message, "from");
   const fromAddress = addressOf(from);
   const arrival = {
@@ -766,7 +766,7 @@ const sendMessage = Effect.fn("KinMicrosoft.sendMessage")(function* (
   );
   const id = text(field(target, "id"));
   if (id === undefined)
-    return yield* failure("protocol", "Kin couldn't find the message this reply answers.");
+    return yield* failure("protocol", "Avalon Flow couldn't find the message this reply answers.");
   yield* api(context, `${GRAPH}/messages/${encodeURIComponent(id)}/reply`, {
     method: "POST",
     mime: message.raw,

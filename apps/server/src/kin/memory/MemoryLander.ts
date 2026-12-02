@@ -62,7 +62,7 @@ const unexpected = (cause: Cause.Cause<unknown>) => {
     return typeof value === "string" ? value : undefined;
   };
   const detail = [field("_tag"), field("reason") ?? field("operation")].filter(Boolean).join(": ");
-  return `Kin hit an error while landing memory${detail ? ` (${detail})` : ""}`;
+  return `Avalon Flow hit an error while landing memory${detail ? ` (${detail})` : ""}`;
 };
 
 /** Told after every landing run, for tests and logs; never on the wake-up path. */
@@ -199,7 +199,7 @@ const make = Effect.gen(function* () {
       yield* recovery.notify({
         orgId,
         branch: main,
-        reason: `Memory write not merged: ${reason}${options.url ? ` (${options.url})` : ""}. Memory is still saved on this server; the GitHub copy is behind until Kin lands it, which it tries again with the next memory change or restart`,
+        reason: `Memory write not merged: ${reason}${options.url ? ` (${options.url})` : ""}. Memory is still saved on this server; the GitHub copy is behind until Avalon Flow lands it, which it tries again with the next memory change or restart`,
       });
     const reported =
       options.failure ??
@@ -343,7 +343,7 @@ const make = Effect.gen(function* () {
       yield* tellOwner(orgId, "guard-rails:push", {
         branch: main,
         reason:
-          "GitHub refused Kin's push of the guard-rails branch; Kin tries again with the next landing run",
+          "GitHub refused Avalon Flow's push of the guard-rails branch; Avalon Flow tries again with the next landing run",
       });
       return "waiting" as const;
     }
@@ -364,7 +364,7 @@ const make = Effect.gen(function* () {
         yield* git(orgId, writer, ["update-ref", "-d", GUARD_RAILS_REF, commit]);
       yield* tellOwner(orgId, `guard-rails:${commit}:${failure.reason}`, {
         branch: branchOf(commit),
-        reason: `Kin's guard-rails PR did not merge: ${failure.reason}${failure.url ? ` (${failure.url})` : ""}`,
+        reason: `Avalon Flow's guard-rails PR did not merge: ${failure.reason}${failure.url ? ` (${failure.url})` : ""}`,
       });
       return "waiting" as const;
     }
@@ -393,8 +393,8 @@ const make = Effect.gen(function* () {
       upgrading.delete(orgId);
       yield* tellOwner(orgId, `guard-rails:${commit}:closed`, {
         branch: branchOf(commit),
-        reason: `Kin's guard-rails PR was closed without merging (${outcome.url})`,
-        owner: `The change to the memory repo's rules on GitHub was closed without merging, so some memory stays on this server only. Kin offers it again after its next restart: ${outcome.url}`,
+        reason: `Avalon Flow's guard-rails PR was closed without merging (${outcome.url})`,
+        owner: `The change to the memory repo's rules on GitHub was closed without merging, so some memory stays on this server only. Avalon Flow offers it again after its next restart: ${outcome.url}`,
       });
       return "waiting" as const;
     }
@@ -404,16 +404,16 @@ const make = Effect.gen(function* () {
       `guard-rails:${commit}:${outcome.waitsOnOwner ? "review" : outcome.reason}`,
       {
         branch: branchOf(commit),
-        reason: `Kin's guard-rails PR waits: ${outcome.reason} (${outcome.url})`,
+        reason: `Avalon Flow's guard-rails PR waits: ${outcome.reason} (${outcome.url})`,
         // Asked when Kin opened it; a restart finding it still unapproved asks nothing new.
         ...(askedBefore
           ? {}
           : {
               owner: outcome.waitsOnOwner
-                ? `Approve one change to the memory repo's rules on GitHub: ${outcome.url}. It lets Kin save every kind of memory there on its own; until then some of it stays on this server only. Kin merges it itself once you approve.`
+                ? `Approve one change to the memory repo's rules on GitHub: ${outcome.url}. It lets Avalon Flow save every kind of memory there on its own; until then some of it stays on this server only. Avalon Flow merges it itself once you approve.`
                 : outcome.reason.startsWith("GitHub refused the merge")
-                  ? `GitHub won't let Kin merge its change to the memory repo's rules (${outcome.reason}). Merge it there yourself: ${outcome.url}`
-                  : `Kin's change to the memory repo's rules on GitHub can't merge yet: ${outcome.reason}. ${outcome.url}`,
+                  ? `GitHub won't let Avalon Flow merge its change to the memory repo's rules (${outcome.reason}). Merge it there yourself: ${outcome.url}`
+                  : `Avalon Flow's change to the memory repo's rules on GitHub can't merge yet: ${outcome.reason}. ${outcome.url}`,
             }),
       },
     );
@@ -557,8 +557,8 @@ const make = Effect.gen(function* () {
           repo: target.github,
           number: pull.number,
           reason: kept
-            ? "Kin saves memory without review now, so it kept these changes on its server; its next memory PR brings them to main"
-            : "Kin saves memory without review now, and its server doesn't have this PR's commit, so nothing from it was kept",
+            ? "Avalon Flow saves memory without review now, so it kept these changes on its server; its next memory PR brings them to main"
+            : "Avalon Flow saves memory without review now, and its server doesn't have this PR's commit, so nothing from it was kept",
         })
         .pipe(
           Effect.catch(() =>
@@ -572,8 +572,8 @@ const make = Effect.gen(function* () {
         yield* recovery.notify({
           orgId,
           branch: pull.branch,
-          reason: `Kin closed ${pull.url}, an old memory review PR whose commit this server doesn't have`,
-          owner: `Kin closed an old memory review, ${pull.url}, without keeping its changes: this server no longer has them.`,
+          reason: `Avalon Flow closed ${pull.url}, an old memory review PR whose commit this server doesn't have`,
+          owner: `Avalon Flow closed an old memory review, ${pull.url}, without keeping its changes: this server no longer has them.`,
         });
     }
     yield* done;
@@ -616,9 +616,10 @@ const make = Effect.gen(function* () {
       if ((yield* guardRailsKey(orgId, writer, remote.head)) === held.owner)
         return { _tag: "waiting" } as const;
     } else if (held?.local === local) return { _tag: "waiting" } as const;
-    if (remote === undefined) return yield* refuse(orgId, local, "Kin could not reach GitHub");
+    if (remote === undefined)
+      return yield* refuse(orgId, local, "Avalon Flow could not reach GitHub");
     if (!remote.descends) {
-      const reason = "GitHub's copy changed in a way Kin could not combine";
+      const reason = "GitHub's copy changed in a way Avalon Flow could not combine";
       stuck.set(orgId, { local, reason });
       return { _tag: "stuck", reason } as const;
     }
@@ -637,11 +638,11 @@ const make = Effect.gen(function* () {
         ? local
         : /^Kin-Local: ([a-f0-9]{40}(?:[a-f0-9]{24})?)$/m.exec(prior)?.[1];
     if (source === undefined)
-      return yield* refuse(orgId, local, "Kin couldn’t read the pending rules revision");
+      return yield* refuse(orgId, local, "Avalon Flow couldn’t read the pending rules revision");
     const tree = yield* git(orgId, writer, ["rev-parse", `${source}^{tree}`]);
     const message =
       prior ??
-      `${standingRules ? "Update standing rules in Kin" : `kin: memory from this server up to ${source.slice(0, 12)}`}\n\nKin-Local: ${source}\n`;
+      `${standingRules ? "Update standing rules in Avalon Flow" : `kin: memory from this server up to ${source.slice(0, 12)}`}\n\nKin-Local: ${source}\n`;
     const batch = Option.isSome(waitingRules)
       ? waitingRules.value
       : yield* git(orgId, writer, ["commit-tree", tree, "-p", base], yield* identity(), message);
@@ -677,7 +678,7 @@ const make = Effect.gen(function* () {
       `${batch}:refs/heads/${branch}`,
     ]).pipe(Effect.result);
     if (pushed._tag === "Failure")
-      return yield* refuse(orgId, local, "GitHub refused Kin's push of the memory branch");
+      return yield* refuse(orgId, local, "GitHub refused Avalon Flow's push of the memory branch");
     const landed = yield* pullRequests.value
       .land({
         orgId,
@@ -734,7 +735,7 @@ const make = Effect.gen(function* () {
       yield* git(orgId, writer, ["rev-parse", `${commit}^{tree}`]),
     ];
     if (parent === base && merged !== tree)
-      return yield* refuse(orgId, local, "GitHub merged a different tree than Kin pushed", {
+      return yield* refuse(orgId, local, "GitHub merged a different tree than Avalon Flow pushed", {
         url,
         failure: "review",
       });
@@ -856,7 +857,7 @@ const make = Effect.gen(function* () {
           orgId,
           repo: target.github,
           number: pull.number,
-          reason: "no Kin memory write is waiting on it",
+          reason: "no Avalon Flow memory write is waiting on it",
         })
         .pipe(
           Effect.catch(() =>

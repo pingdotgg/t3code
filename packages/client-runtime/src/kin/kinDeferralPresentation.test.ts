@@ -155,10 +155,10 @@ describe("kinDeferralCardView", () => {
       "asked shows the host's text, which names what changed",
       {
         phase: "asked",
-        text: "Rate limiting is due at 9:00 AM. Start it, move it to Monday, or cancel it? I won't start it on my own: Kin is at L1, below L2.",
+        text: "Rate limiting is due at 9:00 AM. Start it, move it to Monday, or cancel it? I won't start it on my own: Avalon Flow is at L1, below L2.",
       },
       [
-        "Rate limiting is due at 9:00 AM. Start it, move it to Monday, or cancel it? I won't start it on my own: Kin is at L1, below L2.",
+        "Rate limiting is due at 9:00 AM. Start it, move it to Monday, or cancel it? I won't start it on my own: Avalon Flow is at L1, below L2.",
       ],
       null,
     ],
@@ -300,7 +300,7 @@ describe("kinDeferralCardView", () => {
   ])("writes a decision card's due time once, in the device's form (%s)", (zone, when) => {
     const asked = (state: Record<string, unknown>) =>
       kinDeferralCardView(deferral({ phase: "asked", actions: DECIDE, ...state }), zone)?.lines;
-    const reason = " I won't start it on my own: Kin is at L1, below L2.";
+    const reason = " I won't start it on my own: Avalon Flow is at L1, below L2.";
     expect(asked({ text: `Due at 9:00 am. ${TAPS}${reason}`, note: `${TAPS}${reason}` })).toEqual([
       `Due at ${when}. ${TAPS}${reason}`,
     ]);
@@ -511,7 +511,7 @@ describe("createKinCardActions", () => {
       status: "failed",
       notice: {
         kind: "error",
-        text: "Kin didn't take that answer. Tell your agent in the chat instead.",
+        text: "Avalon Flow didn't take that answer. Tell your agent in the chat instead.",
       },
     });
     // A shared chat's own, tapped by someone who didn't ask: the host's words, as they are.

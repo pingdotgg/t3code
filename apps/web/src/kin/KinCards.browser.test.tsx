@@ -72,7 +72,7 @@ vi.mock(import("~/state/use-atom-command"), async () => {
             Cause.fail(
               answer === "changed"
                 ? new KinBillsKeepReadChanged({ message: "The clean set changed." })
-                : new KinChatError({ reason: "invalid_state", message: "Kin is busy." }),
+                : new KinChatError({ reason: "invalid_state", message: "Avalon Flow is busy." }),
             ),
           );
         }
@@ -846,11 +846,11 @@ describe("the bills card's Keep", () => {
     await expect.element(stale).not.toBeInTheDocument();
     state.keepAnswers.push("refused");
     await userEvent.click(keep(40));
-    await expect.element(page.getByText("Kin is busy.")).toBeVisible();
+    await expect.element(page.getByText("Avalon Flow is busy.")).toBeVisible();
     await expect.element(keep(40)).toBeEnabled();
     // Tried again, the same snapshot is the same request.
     await userEvent.click(keep(40));
-    await expect.element(page.getByText("Kin is busy.")).not.toBeInTheDocument();
+    await expect.element(page.getByText("Avalon Flow is busy.")).not.toBeInTheDocument();
     expect(state.kept.map((input) => input.clientRequestId)).toEqual([
       expect.any(String),
       state.kept[2]!.clientRequestId,

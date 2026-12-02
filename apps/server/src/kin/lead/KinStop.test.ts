@@ -584,7 +584,7 @@ describe("KinStop", () => {
           { body: KinStop.PAUSED_NOTICE },
           {
             body: [
-              "Kin resumed. 11 queued events expired.",
+              "Avalon Flow resumed. 11 queued events expired.",
               "Renewals (from Meera)",
               ...Array.from({ length: 9 }, () => "Chief of staff (from Kin)"),
               "and 1 more",

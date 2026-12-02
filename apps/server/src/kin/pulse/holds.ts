@@ -354,7 +354,7 @@ export const liftHold = Effect.fn("KinHolds.lift")(function* (input: {
 
 /** A refusal to ask about a held record: the subject, the day and whose word it was. */
 export const refusalText = (hold: Hold, name: ToolNamer, zone: string) =>
-  `${asideLine(asideView(hold, { _tag: "owner" }), name, zone)}. Kin won't ask about it before then.`;
+  `${asideLine(asideView(hold, { _tag: "owner" }), name, zone)}. Avalon Flow won't ask about it before then.`;
 
 const encodeKeys = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 

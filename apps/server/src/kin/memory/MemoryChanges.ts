@@ -198,14 +198,14 @@ const decodeCard = Schema.decodeUnknownEffect(KinMemoryChangeCard);
 const encodeCard = Schema.encodeEffect(KinMemoryChangeCard);
 const refused = (reason: KinChatError["reason"], message: string) =>
   new KinChatError({ reason, message });
-const notFound = refused("not_found", "Kin record not found.");
+const notFound = refused("not_found", "Avalon Flow record not found.");
 const notAllowed = refused("not_allowed", "Only the agent's owner can undo its memory changes.");
 const rulesNotAllowed = refused(
   "not_allowed",
   "Only the owner or a co-owner can see or change standing rules.",
 );
 const ownerOnly = refused("not_allowed", "Only the owner can see or change this.");
-const unavailable = refused("unavailable", "Kin memory is unavailable. Try again.");
+const unavailable = refused("unavailable", "Avalon Flow memory is unavailable. Try again.");
 const stale = refused("conflict", "This changed again since, so it wasn't undone.");
 const changed = refused("conflict", "This item changed since it was listed. Look at it again.");
 const isKinChatError = Schema.is(KinChatError);
@@ -317,12 +317,12 @@ const make = Effect.gen(function* () {
         if (session.scopes.includes(AuthKinChatScope))
           return yield* new KinMemoryRulesPairAgain({
             message:
-              "This device was linked before Kin recorded how devices join, so it can't open standing rules. Link it again with a new link. The owner can send you one.",
+              "This device was linked before Avalon Flow recorded how devices join, so it can't open standing rules. Link it again with a new link. The owner can send you one.",
           });
         return yield* person?.via === "migration"
           ? new KinMemoryRulesPairAgain({
               message:
-                "This device was signed in before Kin recorded how devices were paired; pair it again to see or change standing rules.",
+                "This device was signed in before Avalon Flow recorded how devices were paired; pair it again to see or change standing rules.",
             })
           : rulesNotAllowed;
       }

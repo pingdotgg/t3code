@@ -72,7 +72,10 @@ export function KinNoChat() {
           <KinNewLeadButton />
         </div>
       </WorkspacePageHeader>
-      <nav aria-label="Kin chats" className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 md:hidden">
+      <nav
+        aria-label="Avalon Flow chats"
+        className="min-h-0 flex-1 overflow-y-auto px-2 pb-2 md:hidden"
+      >
         <KinChatList />
       </nav>
       <div className="hidden min-h-0 flex-1 overflow-y-auto md:flex">

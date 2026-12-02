@@ -122,7 +122,7 @@ it("each Kin tool's description and input schema weigh no more than the budget p
   assert.sameMembers(
     Object.keys(measured),
     Object.keys(pinned),
-    "Each Kin tool has its kinLeadToolBytes pin in agentContextBudget.json, and each pin a tool.",
+    "Each Avalon Flow tool has its kinLeadToolBytes pin in agentContextBudget.json, and each pin a tool.",
   );
   assert.deepStrictEqual(
     Object.entries(measured).flatMap(([name, bytes]) =>

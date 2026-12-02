@@ -33,7 +33,7 @@ export const answerNumbersChange = Effect.fn("KinNumbersWatch.answer")(function*
   if (!(yield* ownerLevel(input.orgId, input.personId).pipe(Effect.orDie)))
     return yield* new KinChatError({
       reason: "not_allowed",
-      message: "Only the owner or a co-owner decides which numbers Kin watches.",
+      message: "Only the owner or a co-owner decides which numbers Avalon Flow watches.",
     });
   if (input.via === "reaction")
     return yield* new KinChatError({

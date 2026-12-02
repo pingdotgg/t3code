@@ -1496,7 +1496,7 @@ const make = Effect.gen(function* () {
           Effect.fail(
             new KinPushError({
               reason: "unavailable",
-              message: "Kin couldn't check notifications.",
+              message: "Avalon Flow couldn't check notifications.",
             }),
           ),
         ),

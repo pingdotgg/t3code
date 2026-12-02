@@ -42,29 +42,29 @@ export const KIN_TASKS_KEYS_COPY = {
   copied: "Copied",
   done: "Done",
   madeTitle: (label: string) => `Key made: ${label}`,
-  once: "Copy it now. Kin won't show this key again. If you lose it, remove it and make another.",
-  can: "With it, your coding agent can read the tasks you hold, add comments to them, and set them to to-do, in progress or done. It can also read the projects, clients and docs you can see in Kin, money if you have Money, and, for owners and co-owners, team memory.",
+  once: "Copy it now. Avalon Flow won't show this key again. If you lose it, remove it and make another.",
+  can: "With it, your coding agent can read the tasks you hold, add comments to them, and set them to to-do, in progress or done. It can also read the projects, clients and docs you can see in Avalon Flow, money if you have Money, and, for owners and co-owners, team memory.",
   cannot:
-    "It can't change anything else, reach anyone else's tasks or your chats, or read anything you can't see yourself. Anything marked private, and everything under a private client or project, stays in Kin.",
+    "It can't change anything else, reach anyone else's tasks or your chats, or read anything you can't see yourself. Anything marked private, and everything under a private client or project, stays in Avalon Flow.",
   keyLabel: "Key",
   addressLabel: "Address",
   setupTitle: "Set up your coding agent",
   /** The phone knows only the address it reaches Kin by, which a computer may not share. */
   phoneAddress:
-    "This is the address this phone reaches Kin by. If your coding agent's computer reaches Kin another way, use that address with the same ending.",
+    "This is the address this phone reaches Avalon Flow by. If your coding agent's computer reaches Avalon Flow another way, use that address with the same ending.",
   localOnly:
-    "This address only works on this computer. A coding agent anywhere else needs the address your team reaches Kin by.",
+    "This address only works on this computer. A coding agent anywhere else needs the address your team reaches Avalon Flow by.",
   dropped: `${ADDRESS_UNKNOWN} Remove this key and make another.`,
   addressUnknown: ADDRESS_UNKNOWN,
   setupHow: "How to set it up",
   setupDetail: "The address and the lines to paste into your coding agent",
   addressMissing: "Address unknown",
-  foldedTitle: "Use Kin from your coding agent",
+  foldedTitle: "Use Avalon Flow from your coding agent",
   foldedDetail: "For people who write code with Claude Code, Codex or Cursor",
   show: "Show",
-  standIn: `Each line has ${KIN_TASKS_KEY_STAND_IN} where your key goes. Kin shows a key only once, when it is made.`,
+  standIn: `Each line has ${KIN_TASKS_KEY_STAND_IN} where your key goes. Avalon Flow shows a key only once, when it is made.`,
   check:
-    "To check it worked, ask your coding agent to list your Kin tasks. This key's row then says when it was last used.",
+    "To check it worked, ask your coding agent to list your Avalon Flow tasks. This key's row then says when it was last used.",
 } as const;
 
 /** One key as a row: its label and one line of when it was made, when it ends and when last used. */

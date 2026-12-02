@@ -998,7 +998,7 @@ describe("KinChatRepository", () => {
         assert.strictEqual(failure._tag, "KinChatError");
         if (failure._tag === "KinChatError") {
           assert.strictEqual(failure.reason, "not_found");
-          assert.strictEqual(failure.message, "Kin record not found.");
+          assert.strictEqual(failure.message, "Avalon Flow record not found.");
         }
       }
       const hidden = { ...scope, orgId: orgA };

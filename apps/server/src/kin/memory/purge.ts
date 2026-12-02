@@ -714,7 +714,7 @@ const make = Effect.gen(function* () {
       return yield* fail(
         orgId,
         "clone",
-        "Memory on this server hasn't reached GitHub yet; purge again once Kin has landed it",
+        "Memory on this server hasn't reached GitHub yet; purge again once Avalon Flow has landed it",
       );
     const { work, before, head: oldHead } = yield* mirror(orgId, repo);
 

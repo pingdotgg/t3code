@@ -463,8 +463,8 @@ const refuseSkippedMigrations = Effect.fn("KinMigrations.refuseSkipped")(functio
     kind: "BadState",
     message:
       skipped.length > 0
-        ? `Kin migrations ${names(skipped)} are registered below the latest applied migration ${latest} but never ran. They merged out of order; renumber them above ${latest}.`
-        : `Kin migrations ${names(renamed)} share a number with a different migration this database already ran. Renumber them above ${latest}.`,
+        ? `Avalon Flow migrations ${names(skipped)} are registered below the latest applied migration ${latest} but never ran. They merged out of order; renumber them above ${latest}.`
+        : `Avalon Flow migrations ${names(renamed)} share a number with a different migration this database already ran. Renumber them above ${latest}.`,
   });
 });
 

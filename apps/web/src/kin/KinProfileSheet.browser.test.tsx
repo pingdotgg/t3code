@@ -199,7 +199,7 @@ describe("a GitHub username on a profile", () => {
     await expect
       .element(
         page.getByText(
-          "Kin uses it to find your pull requests when you ask an agent to review them.",
+          "Avalon Flow uses it to find your pull requests when you ask an agent to review them.",
         ),
       )
       .toBeVisible();
@@ -244,7 +244,7 @@ describe("a GitHub username on a profile", () => {
     await expect
       .element(
         page.getByText(
-          "Kin uses it to find their pull requests when they ask an agent to review them.",
+          "Avalon Flow uses it to find their pull requests when they ask an agent to review them.",
         ),
       )
       .toBeVisible();

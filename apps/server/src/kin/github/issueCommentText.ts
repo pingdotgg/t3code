@@ -9,13 +9,13 @@ const MAX_COMMENT = 2_000;
 
 // Words under eval: change them only with the triage cases.
 const COMMENT_RULE = {
-  links: (repo: string) => `Kin posts links only into ${repo} on GitHub.`,
-  image: "Kin does not post images.",
-  html: "Kin does not post raw HTML.",
-  slash: "Kin does not post lines starting with /.",
-  length: "Kin posts at most 2,000 characters.",
-  empty: "Kin needs a comment body.",
-  mention: (name: string) => `Kin wrote ${name} as text, so it notified no one.`,
+  links: (repo: string) => `Avalon Flow posts links only into ${repo} on GitHub.`,
+  image: "Avalon Flow does not post images.",
+  html: "Avalon Flow does not post raw HTML.",
+  slash: "Avalon Flow does not post lines starting with /.",
+  length: "Avalon Flow posts at most 2,000 characters.",
+  empty: "Avalon Flow needs a comment body.",
+  mention: (name: string) => `Avalon Flow wrote ${name} as text, so it notified no one.`,
 };
 
 const intoRepo = (value: string, repo: string) => {

@@ -27,11 +27,11 @@ export const UNFINISHED = "unfinished";
 export const postedLine = (ref: string, head: string, url: string) =>
   `Review posted on ${ref} at ${head.slice(0, 7)}: ${url}`;
 export const reviewAccessRefused = (ref: string) =>
-  `Kin couldn't confirm GitHub access to ${ref}. Ask again once access is restored.`;
+  `Avalon Flow couldn't confirm GitHub access to ${ref}. Ask again once access is restored.`;
 export const unfinishedLine = (ref: string) =>
   `The review of ${ref} did not finish. Ask again to retry.`;
 const unsureLine = (ref: string) =>
-  `Kin sent the review of ${ref} and GitHub didn't confirm it, so Kin won't send it again.`;
+  `Avalon Flow sent the review of ${ref} and GitHub didn't confirm it, so Avalon Flow won't send it again.`;
 const TITLE_MAX = 120;
 
 /**
@@ -82,7 +82,7 @@ export const outsideLine = (
   pullUrl: string,
 ) =>
   receipt._tag === "unknown"
-    ? `Kin sent a review of ${ref}, opened by someone outside the company, and GitHub didn't confirm it: ${pullUrl}`
+    ? `Avalon Flow sent a review of ${ref}, opened by someone outside the company, and GitHub didn't confirm it: ${pullUrl}`
     : `The review of ${ref}, opened by someone outside the company, did not post: ${pullUrl}`;
 
 /**
@@ -399,7 +399,7 @@ export const settleTriage = Effect.fn("KinGitHubIssue.settle")(function* (
       flag !== undefined && flag.outcome !== "failed"
         ? `${quotedTitle(title)} (#${number}) on ${repo}, ${escapeMarkdown(author)}'s new issue${origin}, ${TRIAGE_OWNER[flag.outcome]}: ${receipt._tag === "posted" ? receipt.url : issueUrl}`
         : receipt._tag === "unknown"
-          ? `Kin sent a reply to ${ref} and GitHub didn't confirm it: ${issueUrl}`
+          ? `Avalon Flow sent a reply to ${ref} and GitHub didn't confirm it: ${issueUrl}`
           : receipt._tag === "none" && flag?.outcome === "failed"
             ? `The reply to ${ref}, a new issue${origin}, did not post: ${issueUrl}`
             : undefined;

@@ -758,7 +758,7 @@ const make = Effect.gen(function* () {
           branch,
           reason: "Reset tampered branch to anchor; unpushed work at the replaced tip is lost",
           owner:
-            "Kin's memory was changed outside Kin, so Kin put back its last saved copy. The outside changes were dropped.",
+            "Avalon Flow's memory was changed outside Avalon Flow, so Avalon Flow put back its last saved copy. The outside changes were dropped.",
         });
       }
     }).pipe(
@@ -1327,7 +1327,7 @@ const make = Effect.gen(function* () {
       ...(writeEpisode === undefined
         ? {
             owner:
-              "Kin couldn’t combine the two copies of memory. The changes are still saved separately on this server and on GitHub. Review the differences before publishing again.",
+              "Avalon Flow couldn’t combine the two copies of memory. The changes are still saved separately on this server and on GitHub. Review the differences before publishing again.",
           }
         : {}),
     });
@@ -1575,7 +1575,8 @@ const make = Effect.gen(function* () {
         yield* notify({
           orgId,
           branch,
-          reason: "Kept this server's memory; Kin lands what GitHub lacks in the background",
+          reason:
+            "Kept this server's memory; Avalon Flow lands what GitHub lacks in the background",
         });
         continue;
       }
@@ -1797,7 +1798,7 @@ const make = Effect.gen(function* () {
                 yield* reportRemoteConflict(
                   orgId,
                   remote,
-                  "Memory write not merged: memory on GitHub changed in a way Kin could not combine with this server's.",
+                  "Memory write not merged: memory on GitHub changed in a way Avalon Flow could not combine with this server's.",
                 );
                 return undefined;
               } else {

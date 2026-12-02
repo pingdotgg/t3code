@@ -260,8 +260,8 @@ export const bankAnswer = (
           .map((one) => `${one.key}, ${one.amount} on ${shortDay(one.date)}`)
           .join("; ")}. The invoice isn't recorded as paid until the owner confirms.`
       : bank.through === null
-        ? "No bank statement is confirmed, so Kin can't see what reached the bank."
-        : `The confirmed bank statements cover every day to ${bank.through} on the accounts Kin has; Kin can't see the bank after that day.`,
+        ? "No bank statement is confirmed, so Avalon Flow can't see what reached the bank."
+        : `The confirmed bank statements cover every day to ${bank.through} on the accounts Avalon Flow has; Avalon Flow can't see the bank after that day.`,
   ...(accounts && bank.accounts.length > 0
     ? {
         accounts: bank.accounts.map((one) => ({

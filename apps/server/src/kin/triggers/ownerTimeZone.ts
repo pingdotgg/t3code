@@ -21,13 +21,22 @@ import type * as Routines from "./routines.ts";
 
 type TimeZoneError = KinChatError | PersistenceSqlError;
 
-const notFound = new KinChatError({ reason: "not_found", message: "Kin organization not found." });
+const notFound = new KinChatError({
+  reason: "not_found",
+  message: "Avalon Flow organization not found.",
+});
 const notAllowed = new KinChatError({
   reason: "not_allowed",
-  message: "Only the owner or a co-owner can set Kin's time zone.",
+  message: "Only the owner or a co-owner can set Avalon Flow's time zone.",
 });
-const invalid = new KinChatError({ reason: "invalid_state", message: "Invalid Kin time zone." });
-const unavailable = new KinChatError({ reason: "unavailable", message: "Kin is unavailable." });
+const invalid = new KinChatError({
+  reason: "invalid_state",
+  message: "Invalid Avalon Flow time zone.",
+});
+const unavailable = new KinChatError({
+  reason: "unavailable",
+  message: "Avalon Flow is unavailable.",
+});
 const isChatError = Schema.is(KinChatError);
 const isPersistenceError = Schema.is(PersistenceSqlError);
 const mapError = (cause: unknown): TimeZoneError =>

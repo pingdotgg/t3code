@@ -109,8 +109,8 @@ import { notAVendor } from "./vendorName.ts";
 const AUTO_READS = 2;
 const UNCLEAR_CURRENCY = "Couldn't read: currency.";
 const PAYER_WORDS_REQUIRED = "The message must say who paid or who is to be repaid.";
-const COULD_NOT_READ = "Kin could not read this one";
-const UNSHOWN_PHOTO = "Kin can't read this kind of photo: add it as a JPEG or PNG.";
+const COULD_NOT_READ = "Avalon Flow could not read this one";
+const UNSHOWN_PHOTO = "Avalon Flow can't read this kind of photo: add it as a JPEG or PNG.";
 /** A clean read whose amount or date is the owner's to check: reading it again reads the same. */
 const CHECK_IT = {
   farAbove: "The amount is far above the rest of Expenses: check it.",
@@ -891,7 +891,7 @@ const needReason = (row: Row, records: ReadonlyMap<string, RecordBrief>) => {
     case "It is for 0":
       return "the amount is zero: no expense.";
     case UNSHOWN_PHOTO:
-      return "Kin can't read this kind of photo: add it as a JPEG or PNG.";
+      return "Avalon Flow can't read this kind of photo: add it as a JPEG or PNG.";
   }
   // Recognize only the exact reader example; no word from the reader goes onto the card.
   if (row.problem !== null && /^[^:]+: two different totals[.!]?$/iu.test(row.problem))
@@ -2334,7 +2334,7 @@ export const recutForChat = Effect.fn("KinBills.recutForChat")(function* (
           const box = inOriginalPhoto(row, batch.byHash);
           if (box === undefined)
             return yield* invalid(
-              "Kin couldn't locate an already kept or dismissed bill on this photo.",
+              "Avalon Flow couldn't locate an already kept or dismissed bill on this photo.",
             );
           boxes.push(box);
           for (
@@ -2367,8 +2367,8 @@ export const recutForChat = Effect.fn("KinBills.recutForChat")(function* (
       const withdrawn = counted(withdraw.filter((row) => row.cut === 0).length, "piece");
       return {
         result: input.whole
-          ? `${name} goes back to be read as one bill. Kin withdrew ${withdrawn}. The card in this chat shows how it goes. Say so in one line and stop.`
-          : `${name} goes back to be cut again with those words. Kin withdrew ${withdrawn}. The card in this chat shows the new pieces. Say so in one line and stop.`,
+          ? `${name} goes back to be read as one bill. Avalon Flow withdrew ${withdrawn}. The card in this chat shows how it goes. Say so in one line and stop.`
+          : `${name} goes back to be cut again with those words. Avalon Flow withdrew ${withdrawn}. The card in this chat shows the new pieces. Say so in one line and stop.`,
       };
     }),
   );
@@ -2612,7 +2612,7 @@ const makeExpense = Effect.fn("KinBills.makeExpense")(function* (
   let tax = by?.tax;
   if (by === undefined) {
     const def = yield* presetList(orgId, "expenses", yield* Clock.currentTimeMillis);
-    if (def === undefined) return yield* invalid("Kin couldn't make the Expenses list.");
+    if (def === undefined) return yield* invalid("Avalon Flow couldn't make the Expenses list.");
     category = def.categories.find((one) => one.toLowerCase() === read.category?.toLowerCase());
     tax = printedMoney(read.tax, money.currency);
     if (tax?.minor === 0) tax = undefined;
@@ -2699,10 +2699,10 @@ const makeExpense = Effect.fn("KinBills.makeExpense")(function* (
     },
     notes:
       by !== undefined
-        ? `Entered by ${by.name} from a bill Kin couldn't read cleanly.`
+        ? `Entered by ${by.name} from a bill Avalon Flow couldn't read cleanly.`
         : fromMail
-          ? `Read by Kin from a mail from ${row.mailFrom}, received ${formatKinWhen(row.mailAt, "date", { zone, locale: KIN_TEXT_LOCALE })}.`
-          : `Read by Kin from a photo ${adder?.name ?? "someone"} added.`,
+          ? `Read by Avalon Flow from a mail from ${row.mailFrom}, received ${formatKinWhen(row.mailAt, "date", { zone, locale: KIN_TEXT_LOCALE })}.`
+          : `Read by Avalon Flow from a photo ${adder?.name ?? "someone"} added.`,
     sensitive: true,
     confirmed: false,
     source: { chatId: KinChatId.make(row.chatId), messageId: KinMessageId.make(row.messageId) },
@@ -2745,7 +2745,7 @@ export const answerMany = Effect.fn("KinBills.answerMany")(function* (
       if (bills.size === 0)
         return yield* new KinChatError({
           reason: "not_allowed",
-          message: "bill_read answers only the bills Kin handed you in this turn.",
+          message: "bill_read answers only the bills Avalon Flow handed you in this turn.",
         });
       const touched = new Set<string>();
       const results = yield* Effect.forEach(entries, (input) =>
@@ -2803,7 +2803,7 @@ const cutTarget = Effect.fn("KinBills.cutTarget")(function* (
   const bills = yield* turnBills(turn.orgId, turn.agentId, turn.wakeupId);
   if (bills.size === 0 || !(yield* billsOnly(turn)))
     return yield* cutRefusal(
-      "bill_cut answers only the bills Kin handed this turn.",
+      "bill_cut answers only the bills Avalon Flow handed this turn.",
       "not_allowed",
     );
   const file = bills.get(id);
@@ -3556,7 +3556,7 @@ const enteredCategory = Effect.fn("KinBills.enteredCategory")(function* (
   category: string | undefined,
 ) {
   const def = yield* presetList(orgId, "expenses", yield* Clock.currentTimeMillis);
-  if (def === undefined) return yield* invalid("Kin couldn't make the Expenses list.");
+  if (def === undefined) return yield* invalid("Avalon Flow couldn't make the Expenses list.");
   if (category === undefined) return undefined;
   const found = def.categories.find((one) => one.toLowerCase() === category.toLowerCase());
   if (found === undefined) return yield* invalid("Pick a category from Expenses.");

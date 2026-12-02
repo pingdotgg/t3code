@@ -43,7 +43,7 @@ export const bootstrapLeadProject = (
     commandId: CommandId.make(`kin-project:${input.orgId}:${input.agentId}`),
     projectId: leadProjectId(input.orgId, input.agentId),
     workspaceRoot: input.workspaceRoot,
-    title: `Kin · ${input.orgName} · ${input.name}`,
+    title: `Avalon Flow · ${input.orgName} · ${input.name}`,
   });
 
 /** Archives, once, the projects Kin made before it archived new ones: only ids its rows prove. */

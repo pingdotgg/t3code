@@ -284,7 +284,7 @@ const make = Effect.gen(function* () {
     const launched = yield* launcher.launch({
       commandId: CommandId.make(`${KIN_COMMAND_PREFIX}schedule-inbox:${orgId}:${agentId}`),
       projectId,
-      title: "Kin · Scheduled runs",
+      title: "Avalon Flow · Scheduled runs",
       modelSelection,
       runtimeMode: "approval-required",
       interactionMode: "plan",

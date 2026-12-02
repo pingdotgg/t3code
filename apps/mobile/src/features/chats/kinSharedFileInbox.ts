@@ -8,7 +8,7 @@ import { kinSharedFileLanding, type KinSharedFileLanding } from "./state/kinShar
 import { kinHostAtom } from "./state/useKinHost";
 
 const KIN_SHARED_FILE_NO_KIN =
-  "Connect this phone to your company's Kin, then share the file again.";
+  "Connect this phone to your company's Avalon Flow, then share the file again.";
 
 /** iOS copies a file opened in Kin into an Inbox (tmp/<bundle>-Inbox, once Documents/Inbox). */
 const isSystemCopy = (uri: string) =>

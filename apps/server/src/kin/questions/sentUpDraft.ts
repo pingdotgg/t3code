@@ -155,7 +155,7 @@ export const writeApproved = Effect.fn("KinSentUpDraft.write")(function* (
   const { draft } = approval;
   const failed = new KinChatError({
     reason: "conflict",
-    message: `Kin couldn't write the ${DRAFT_WORDS[draft.kind]}, so nothing was approved. Changes first sends it back for a new one.`,
+    message: `Avalon Flow couldn't write the ${DRAFT_WORDS[draft.kind]}, so nothing was approved. Changes first sends it back for a new one.`,
   });
   return yield* Effect.gen(function* () {
     const stamp = yield* storedStamp(orgId, approval.questionId);

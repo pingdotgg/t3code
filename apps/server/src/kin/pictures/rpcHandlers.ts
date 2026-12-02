@@ -12,7 +12,7 @@ import { KinPictures } from "./KinPictures.ts";
 const group = RpcGroup.make(...KinPicturesRpcs);
 const disabled = new KinChatError({
   reason: "disabled",
-  message: "Kin is not running on this host.",
+  message: "Avalon Flow is not running on this host.",
 });
 
 /** Thin transport: the session's people, then one owner-checked picture settings call. */

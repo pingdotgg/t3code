@@ -803,7 +803,7 @@ it.effect.each(scenarios)("memory writes through PRs: %s", (scenario) =>
           yield* bare("show", `${upgrade.branch}:.github/workflows/memory-check.yml`),
         ).toContain(`T3CODE_REF: "${buildCommit}"`);
         expect(toldOwner()).toEqual([
-          `Approve one change to the memory repo's rules on GitHub: https://github.com/${repo}/pull/${number}. It lets Kin save every kind of memory there on its own; until then some of it stays on this server only. Kin merges it itself once you approve.`,
+          `Approve one change to the memory repo's rules on GitHub: https://github.com/${repo}/pull/${number}. It lets Avalon Flow save every kind of memory there on its own; until then some of it stays on this server only. Avalon Flow merges it itself once you approve.`,
         ]);
         const head = yield* branchHead(upgrade.branch);
         // GitHub's old rules refuse a decision; Kin holds it and asks the owner nothing more.
@@ -1247,11 +1247,12 @@ it.effect.each(scenarios)("memory writes through PRs: %s", (scenario) =>
               "run-wrong-pr": foreign,
               "run-wrong-base": foreign,
               truncated: "GitHub listed more check runs than one page holds",
-              "second-pr": "another PR was opened from Kin's branch",
-              "pulls-truncated": "GitHub listed more PRs from Kin's branch than one page holds",
+              "second-pr": "another PR was opened from Avalon Flow's branch",
+              "pulls-truncated":
+                "GitHub listed more PRs from Avalon Flow's branch than one page holds",
               "base-changed": "the PR's base branch was changed",
               "events-truncated": "GitHub listed more PR events than one page holds",
-              "moved-head": "head is not the commit Kin pushed",
+              "moved-head": "head is not the commit Avalon Flow pushed",
               "check-failed": "memory-check failed",
               "check-pending": "did not finish in time",
               "merge-rejected":
@@ -1329,7 +1330,9 @@ it.effect.each(scenarios)("memory writes through PRs: %s", (scenario) =>
         expect.objectContaining({
           method: "POST",
           path: `/repos/${repo}/issues/${orphan}/comments`,
-          body: { body: "Kin closed this memory PR: no Kin memory write is waiting on it." },
+          body: {
+            body: "Avalon Flow closed this memory PR: no Avalon Flow memory write is waiting on it.",
+          },
         }),
       );
     }).pipe(Effect.provide(writerLayer));
@@ -1437,20 +1440,20 @@ it.effect.each(scenarios)("memory writes through PRs: %s", (scenario) =>
           {
             path: `/repos/${repo}/issues/1/comments`,
             body: {
-              body: "Kin closed this memory PR: Kin saves memory without review now, so it kept these changes on its server; its next memory PR brings them to main.",
+              body: "Avalon Flow closed this memory PR: Avalon Flow saves memory without review now, so it kept these changes on its server; its next memory PR brings them to main.",
             },
           },
           ...[2, 3].map((number) => ({
             path: `/repos/${repo}/issues/${number}/comments`,
             body: {
-              body: "Kin closed this memory PR: Kin saves memory without review now, and its server doesn't have this PR's commit, so nothing from it was kept.",
+              body: "Avalon Flow closed this memory PR: Avalon Flow saves memory without review now, and its server doesn't have this PR's commit, so nothing from it was kept.",
             },
           })),
         ]);
         expect(notices.flatMap((notice) => notice.owner ?? []).toSorted()).toEqual(
           [2, 3].map(
             (number) =>
-              `Kin closed an old memory review, https://github.com/${repo}/pull/${number}, without keeping its changes: this server no longer has them.`,
+              `Avalon Flow closed an old memory review, https://github.com/${repo}/pull/${number}, without keeping its changes: this server no longer has them.`,
           ),
         );
       }).pipe(Effect.provide(writerLayer));
