@@ -185,6 +185,10 @@ const createSettingsSearchTerms = () =>
     SettingsAbout: [
       msg("version", { $context: "settings search keyword" }),
       msg("diagnostics", { $context: "settings search keyword" }),
+      msg("usage statistics", { $context: "settings search keyword" }),
+      msg("problem reports", { $context: "settings search keyword" }),
+      msg("analytics", { $context: "settings search keyword" }),
+      msg("crash reports", { $context: "settings search keyword" }),
       msg("client storage", { $context: "settings search keyword" }),
       msg("cache", { $context: "settings search keyword" }),
       msg("legal", { $context: "settings search keyword" }),

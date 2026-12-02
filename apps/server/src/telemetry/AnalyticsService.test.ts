@@ -328,6 +328,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AnalyticsService
       }),
   );
 
+  it.effect("sends nothing by default in the fork unless the environment opts in", () =>
+    Effect.gen(function* () {
+      assert.deepEqual(
+        yield* sendFor(1, respondWithStatus(204), recordTwentyEvents, undefined, {}),
+        [],
+      );
+    }),
+  );
+
   it.effect("sends nothing on a CI runner unless the environment opts in", () =>
     Effect.gen(function* () {
       const onCi = (telemetryEnv: Parameters<typeof analyticsLayerWith>[2]) =>

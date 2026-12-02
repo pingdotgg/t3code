@@ -64,6 +64,13 @@ describe("filterSettingsSections", () => {
     expect(visible(query)).toEqual(expected);
   });
 
+  it("finds the opt-in for usage statistics under About", () => {
+    const about = [{ title: "App", rows: [{ id: "SettingsAbout", label: "About T3 Code" }] }];
+    for (const query of ["usage statistics", "analytics", "problem reports"]) {
+      expect(filterSettingsSections(about, query).map((section) => section.title)).toEqual(["App"]);
+    }
+  });
+
   it("drops sections that start empty", () => {
     expect(filterSettingsSections([{ rows: [] }, ...SECTIONS], "").length).toBe(SECTIONS.length);
   });

@@ -2,6 +2,8 @@
 
 T3 Code sends lightweight product usage events and relay connection traces to keep the app reliable and fast. Prompts, responses, file contents, and credentials are never included (unless you explicitly approve an [agent feedback](#agent-feedback) card with conversation text attached).
 
+> **This fork (gils-studio/t3code)** sends neither product usage events nor relay connection traces unless a host sets `T3CODE_TELEMETRY_ENABLED=true`. Problem reports go to Gils Analytics instead, only after you switch on **Share usage statistics** (mobile: **Settings → About T3 Code → Diagnostics**, web: **Settings → About**).
+
 ## Product usage events
 
 The server sends usage events to `ingest.t3.codes` under a hashed random install ID (plus a hashed T3 Connect account ID when signed in, and random client device IDs). Events contain provider, catalog model name (non-catalog models report as custom), reasoning effort, permission mode, turn/request outcome, duration, release channel, and token counts.
