@@ -68,7 +68,7 @@ function withFakeClaudeEnv<A, E, R>(
     imageAttemptLog?: string;
     configDirMustBe?: string;
     cwdMustNotBe?: string;
-    configDir?: string | null;
+    configDir?: string;
     homeDirectory?: string;
     settingsLog?: string;
     envLog?: { path: string; names: ReadonlyArray<string> };
@@ -111,7 +111,7 @@ function withFakeClaudeEnv<A, E, R>(
       ...Object.fromEntries(
         Object.entries(fakeClaudeEnv).filter(([, value]) => value !== undefined),
       ),
-      CLAUDE_CONFIG_DIR: input.configDir === null ? undefined : (input.configDir ?? tempDir),
+      CLAUDE_CONFIG_DIR: input.configDir ?? tempDir,
       HOME: input.homeDirectory ?? tempDir,
       USERPROFILE: input.homeDirectory ?? tempDir,
     };
@@ -180,12 +180,6 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
       expected: syntheticSignInSettings,
     },
     {
-      label: "sign-in keys under the instance home",
-      userSettings: syntheticUserSettings,
-      useInstanceHome: true,
-      expected: syntheticSignInSettings,
-    },
-    {
       label: "launch-argument overrides per key",
       userSettings: syntheticUserSettings,
       launchArgs: `--settings '${JSON.stringify({
@@ -232,7 +226,7 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-claude-settings-" });
-      const userDir = path.join(tempDir, row.useInstanceHome ? ".claude" : "config");
+      const userDir = path.join(tempDir, "config");
       const userSettingsPath = path.join(userDir, "settings.json");
       const settingsLog = path.join(tempDir, "settings-arg.json");
       const envLog = path.join(tempDir, "child-env.json");
@@ -250,7 +244,7 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
           argsMustContain: "--safe-mode --setting-sources  --disallowedTools mcp__*",
           argsMustNotContain: "--json-schema",
           stdinMustContain: structuredRequest.prompt,
-          configDir: row.useInstanceHome ? null : userDir,
+          configDir: userDir,
           homeDirectory: tempDir,
           settingsLog,
           envLog: {

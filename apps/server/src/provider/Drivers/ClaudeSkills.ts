@@ -794,12 +794,7 @@ export const readClaudeUserSettings = Effect.fn("readClaudeUserSettings")(functi
 ): Effect.fn.Return<Record<string, unknown> | undefined, never, FileSystem.FileSystem | Path.Path> {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const instanceHome =
-    (yield* HostProcess.Platform) === "win32" ? environment.USERPROFILE : environment.HOME;
-  const resolveDir = resolveClaudeConfigDirPath(config, environment, cwd);
-  const configDirPath = yield* instanceHome && config.homePath.trim().length === 0
-    ? resolveDir.pipe(Effect.provideService(HostProcess.HomeDirectory, instanceHome))
-    : resolveDir;
+  const configDirPath = yield* resolveClaudeConfigDirPath(config, environment, cwd);
   return yield* fileSystem.readFileString(path.join(configDirPath, "settings.json")).pipe(
     Effect.flatMap(decodeSettingsRecord),
     Effect.orElseSucceed(() => undefined),
