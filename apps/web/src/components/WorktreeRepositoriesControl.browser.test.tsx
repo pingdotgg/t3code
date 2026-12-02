@@ -9,17 +9,21 @@ import { readWorktreeBaseBranch, setWorktreeBaseBranch } from "../worktreeReposi
 import { WorktreeRepositoriesControl } from "./WorktreeRepositoriesControl";
 
 const refresh = vi.fn();
+const nineChoices = Array.from({ length: 9 }, (_, index) => ({
+  repositoryPath: `/work/repo-${index + 1}`,
+  name: `repo-${index + 1}`,
+}));
+let choices: ReadonlyArray<{ repositoryPath: string; name: string }> = nineChoices;
 
 vi.mock("../hooks/useWorktreeRepositoryChoices", () => ({
-  useWorktreeRepositoryChoices: () => ({
-    choices: Array.from({ length: 9 }, (_, index) => ({
-      repositoryPath: `/work/repo-${index + 1}`,
-      name: `repo-${index + 1}`,
-    })),
-    tracksGitRepositories: true,
-    refresh,
-  }),
+  useWorktreeRepositoryChoices: () => ({ choices, tracksGitRepositories: true, refresh }),
 }));
+
+function withChoices(next: typeof choices) {
+  choices = next;
+  refresh.mockClear();
+  return { [Symbol.dispose]: () => (choices = nineChoices) };
+}
 
 const project = {
   id: ProjectId.make("project"),
@@ -71,4 +75,35 @@ it("keeps Unicode whitespace in the base branch while trimming ASCII padding", a
   await userEvent.fill(baseBranch, "  release\u00a0  ");
   await expect.element(baseBranch).toHaveValue("release\u00a0");
   expect(readWorktreeBaseBranch(project)).toBe("release\u00a0");
+});
+
+it("re-reads the folders when offered with no repository that has a commit", async () => {
+  using _choices = withChoices([]);
+  await using screen = await render(
+    <WorktreeRepositoriesControl
+      project={project}
+      draftTarget={DraftId.make("draft")}
+      offersBaseBranch
+    />,
+  );
+
+  // The hidden picker has no menu to open, so a first commit made since is read now.
+  expect(refresh).toHaveBeenCalledOnce();
+  expect(screen.container.textContent).toBe("");
+});
+
+it("leaves an offered picker's folders to its menu", async () => {
+  using _choices = withChoices(nineChoices);
+  await using screen = await render(
+    <WorktreeRepositoriesControl
+      project={project}
+      draftTarget={DraftId.make("draft")}
+      offersBaseBranch
+    />,
+  );
+
+  await expect
+    .element(screen.getByRole("button", { name: /^Repositories in the new worktree/ }))
+    .toBeVisible();
+  expect(refresh).not.toHaveBeenCalled();
 });
