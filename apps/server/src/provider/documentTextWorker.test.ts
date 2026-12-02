@@ -21,6 +21,12 @@ it.each([
     outputs: ["\uD83D", "\uDE00"],
     remainder: "\nOutput:\n\uD83D\n\uDE00\n\n## Cell 2 (markdown)\nLater cell",
   },
+  {
+    name: "keeps only the label of an OSC 8 hyperlink whose URL has parentheses",
+    source: "run()",
+    outputs: ["\u001b]8;;https://example.com/a(b)\u001b\\label\u001b]8;;\u001b\\"],
+    remainder: "\nOutput:\nlabel\n\n## Cell 2 (markdown)\nLater cell",
+  },
 ])("$name", async ({ source, outputs, remainder }) => {
   const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-notebook-budget-"));
   try {
