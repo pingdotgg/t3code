@@ -5419,6 +5419,42 @@ it.effect("an agent's auto send steers past its own explicitly queued message", 
   }),
 );
 
+it.effect("does not report success when Send now cannot move a queued command any further", () =>
+  Effect.gen(function* () {
+    const { started, steered, layer, startFirstTurn, send, read } = yield* goalHarness(
+      "slash-promote-already-first",
+    );
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = yield* startFirstTurn;
+      yield* send("ultrathink", "/ultrathink about how to set this up", "queue");
+      const queuedRun = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (run) => run.userMessageId === MessageId.make("message:ultrathink"),
+      )!;
+      const promoted = yield* orchestrator
+        .dispatch({
+          type: "queued-message.promote-to-steer",
+          commandId: CommandId.make("promote"),
+          threadId,
+          queuedRunId: queuedRun.id,
+          targetRunId: started[0]!.runId,
+        })
+        .pipe(Effect.flip, Effect.option);
+      yield* worker.drain();
+
+      assert.deepEqual(steered, []);
+      assert.deepEqual(yield* read(threadId), {
+        queue: ["/ultrathink about how to set this up"],
+        started: ["first"],
+        stopRequested: false,
+      });
+      // Nothing changed, so the click must come back as an error the client can show.
+      assert.isTrue(promoted._tag === "Some");
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
 it.effect("keeps the queue held when a steer fails after Stop and provider completion", () =>
   Effect.gen(function* () {
     const name = "stop-before-steer-failure";
