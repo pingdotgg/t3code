@@ -1,6 +1,9 @@
 import type { HostPressure, HostResourcesSnapshot, ThreadId } from "@t3tools/contracts";
 
-import { type EnvironmentThreadShell, threadRuntimeCanArchive } from "./state/models.ts";
+import type { EnvironmentThreadShell } from "./state/models.ts";
+
+// The run states ThreadHandoff.start refuses to move.
+const BUSY = new Set(["running", "starting", "waiting", "queued", "preparing"]);
 
 /** Callers supply only connected machines hosting the project and selected provider. */
 export function chooseLoadBalancedEnvironment(
@@ -50,7 +53,7 @@ export function autoMoveCandidate(
   for (const { threadId } of pressure.heaviestAgents) {
     const shell = threadId === null ? null : shellOf(threadId);
     // A failed move waits for the user, so a reload does not retry it.
-    if (shell && shell.handoff == null && threadRuntimeCanArchive(shell.runtime)) {
+    if (shell && shell.handoff == null && !BUSY.has(shell.runtime?.status ?? "idle")) {
       return threadId;
     }
   }

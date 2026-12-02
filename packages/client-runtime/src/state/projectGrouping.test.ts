@@ -100,7 +100,7 @@ describe("load balancing shared project machines", () => {
     };
     const shellOf = (threadId: string) => ({
       handoff: null,
-      runtime: threadId === "running" ? ({ status: "running" } as never) : null,
+      runtime: threadId === "running" ? ({ status: "waiting" } as never) : null,
     });
     expect(autoMoveCandidate(pressure, shellOf)).toBe("idle");
     expect(autoMoveCandidate({ ...pressure, memory: "elevated" }, shellOf)).toBeNull();

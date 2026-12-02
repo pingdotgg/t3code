@@ -3,7 +3,6 @@ import {
   autoMoveCandidate,
   chooseLoadBalancedEnvironment,
 } from "@t3tools/client-runtime/load-balancing";
-import { defaultHandoffTarget } from "@t3tools/client-runtime/state/peerLinks";
 import {
   executeAtomQuery,
   isAtomCommandInterrupted,
@@ -103,11 +102,9 @@ async function moveThread(
       };
     }),
   );
+  // A machine that is itself short of room, or reports no load, is never a target.
   const chosen = chooseLoadBalancedEnvironment(candidates, Date.now());
-  // A machine this client has no connection to reports no load; take it when it is the only one.
-  const target =
-    movable.find((option) => option.environmentId === chosen) ??
-    defaultHandoffTarget(movable, null);
+  const target = movable.find((option) => option.environmentId === chosen);
   if (target === undefined) return;
   const started = await runAtomCommand(
     appAtomRegistry,
