@@ -32,26 +32,37 @@ describe("boundedZip", () => {
     await expect(boundedZip(bytes, undefined, { signal: controller.signal })).rejects.toBe(reason);
   });
 
-  it("pauses an unencrypted ZIP entry stream when aborted during decompression", async () => {
+  it("keeps an unencrypted ZIP entry paused when aborted before JSZip's deferred resume", async () => {
     const bytes = await new JSZip()
       .file("a.txt", "hello".repeat(10_000))
       .generateAsync({ type: "arraybuffer", compression: "DEFLATE" });
     const zip = await JSZip.loadAsync(bytes);
     const entry = zip.files["a.txt"] as JSZip.JSZipObject & {
-      internalStream(type: "uint8array"): JSZip.JSZipStreamHelper<Uint8Array>;
+      internalStream(type: "uint8array"): JSZip.JSZipStreamHelper<Uint8Array> & {
+        _worker: { isPaused: boolean; resume(): boolean };
+      };
     };
     const stream = entry.internalStream("uint8array");
+    const workerResume = stream._worker.resume.bind(stream._worker);
+    const { promise: resumed, resolve } = Promise.withResolvers<void>();
+    using _resume = vi.spyOn(stream._worker, "resume").mockImplementation(() => {
+      const result = workerResume();
+      resolve();
+      return result;
+    });
     const controller = new AbortController();
     const reason = new Error("cancelled");
-    stream.on("data", () => controller.abort(reason));
-    using pause = vi.spyOn(stream, "pause");
-    using _internalStream = vi.spyOn(entry, "internalStream").mockReturnValue(stream);
+    using _internalStream = vi.spyOn(entry, "internalStream").mockImplementation(() => {
+      queueMicrotask(() => controller.abort(reason));
+      return stream;
+    });
     using _loadAsync = vi.spyOn(JSZip, "loadAsync").mockResolvedValue(zip);
 
     await expect(
       boundedZip(bytes, undefined, { ratioFloor: 50_000, signal: controller.signal }),
     ).rejects.toBe(reason);
-    expect(pause).toHaveBeenCalledOnce();
+    await resumed;
+    expect(stream._worker.isPaused).toBe(true);
   });
 
   it("decodes unflagged names as UTF-8, else CP437, without merging entries", async () => {

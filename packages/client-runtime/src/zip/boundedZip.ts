@@ -83,19 +83,14 @@ export async function boundedZip(
           internalStream(type: "uint8array"): JSZip.JSZipStreamHelper<Uint8Array<ArrayBuffer>>;
         }
       ).internalStream("uint8array");
-      const cleanup = () => signal?.removeEventListener("abort", onAbort);
-      const fail = (cause: unknown) => {
-        cleanup();
-        reject(cause);
-      };
       const stop = (cause: unknown) => {
         stream.pause();
-        fail(cause);
+        reject(cause);
       };
-      const onAbort = () => stop(signal?.reason);
-      signal?.addEventListener("abort", onAbort);
       stream
         .on("data", (chunk) => {
+          // JSZip defers resume(), so a pause from an abort listener could be undone; check per chunk.
+          if (signal?.aborted) return stop(signal.reason);
           total += chunk.length;
           length += chunk.length;
           // Word relationship targets can use arbitrary extensions, so count every part.
@@ -112,11 +107,8 @@ export async function boundedZip(
             stop(new ZipError({ code: "archive-expanded-too-large" }));
           } else chunks.push(chunk);
         })
-        .on("error", fail)
-        .on("end", () => {
-          cleanup();
-          resolve();
-        })
+        .on("error", reject)
+        .on("end", resolve)
         .resume();
     });
     signal?.throwIfAborted();
