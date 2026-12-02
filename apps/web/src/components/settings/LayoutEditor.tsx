@@ -934,7 +934,7 @@ function PanePopoverBody({
   );
 }
 
-function PopoverSection({ label, children }: { label: string; children: ReactNode }) {
+export function PopoverSection({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5 p-1.5">
       <span className="text-caption text-dim-foreground">{label}</span>
@@ -943,7 +943,7 @@ function PopoverSection({ label, children }: { label: string; children: ReactNod
   );
 }
 
-function PopoverAction({
+export function PopoverAction({
   icon: Icon,
   label,
   shortcut,
