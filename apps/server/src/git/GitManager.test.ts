@@ -1682,10 +1682,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       const callsBeforeUpdate = calls.length;
       const refreshedStack = yield* manager.manageStack({ cwd, action: "update" });
       if (mode === "update") {
-        expect(listedSelectors(calls.slice(callsBeforeUpdate)).toSorted()).toEqual(
-          branches.toSorted(),
-        );
-        expect(refreshedStack.layers.map((layer) => layer.pullRequest?.number)).toEqual([1, 2, 3]);
+        expect(calls.slice(callsBeforeUpdate)).toEqual([]);
+        expect(refreshedStack.layers.map((layer) => layer.branch)).toEqual(branches);
       }
       expect(
         NodeFS.existsSync(marker) ? NodeFS.readFileSync(marker, "utf8").trim().split("\n") : [],

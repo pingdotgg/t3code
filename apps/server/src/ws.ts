@@ -4882,7 +4882,7 @@ const layerWsRpc = (
           [WS_METHODS.gitStackStatus]: (input) => gitWorkflow.stackStatus(input),
           [WS_METHODS.gitStackManage]: (input) => gitWorkflow.manageStack(input).pipe(
             Effect.tap((stack) =>
-              input.action === "untrack" || input.action === "abort"
+              input.action === "untrack" || input.action === "abort" || input.action === "update"
                 ? Effect.void
                 : linkStackPullRequests({
                     cwd: input.cwd,
@@ -4894,7 +4894,7 @@ const layerWsRpc = (
                     Effect.provideService(ProjectStore.ProjectStoreV2, projectStore),
                   ),
             ),
-            Effect.tap(() => input.action !== "untrack" && input.action !== "abort"
+            Effect.tap(() => input.action !== "untrack" && input.action !== "abort" && input.action !== "update"
               ? refreshPushedPullRequests({ cwd: input.cwd }, { push: { status: "pushed" } }).pipe(Effect.forkDetach, Effect.asVoid)
               : Effect.void),
             Effect.ensuring(refreshStatusForCwd(input.cwd)),

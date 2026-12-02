@@ -306,6 +306,7 @@ export const make = Effect.gen(function* () {
     cwd: string,
     branch: string,
   ) {
+    if ((yield* text(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"])) === branch) return;
     const ref = yield* git(cwd, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], true);
     // A merged return branch can disappear while its descendants are being restacked.
     if (ref.exitCode === 1) return;
@@ -918,7 +919,7 @@ export const make = Effect.gen(function* () {
           ...journal.stack,
           layers: journal.stack.layers.map((layer) => ({
             ...layer,
-            remoteHead: journal.expectedRemoteHeads[layer.branch] ?? null,
+            remoteHead: journal.expectedRemoteHeads[layer.branch] ?? layer.remoteHead,
           })),
         },
         oldBranches,
@@ -1035,12 +1036,19 @@ export const make = Effect.gen(function* () {
   const update = Effect.fn("BranchStack.update")(
     function* (cwd: string, options: UpdateOptions = {}) {
       yield* assertIdle(cwd);
-      yield* assertClean(cwd);
       const files = yield* paths(cwd);
       const branch = yield* text(cwd, ["symbolic-ref", "--short", "HEAD"]);
       const all = (yield* read(cwd, files.state, SavedState)) ?? [];
       const saved = all.find((stack) => stack.layers.some((layer) => layer.branch === branch));
       if (!saved) return yield* failure(cwd, "Adopt this branch stack before updating it.");
+      const publishing = options.publishThrough !== undefined;
+      if (
+        !publishing &&
+        !options.includeLatestBase &&
+        saved.layers.length === 1 &&
+        !options.mergedBranches?.includes(saved.layers[0]!.branch)
+      )
+        return yield* inspect(cwd, false);
       if (options.onProgress)
         yield* options.onProgress({
           label: "Checking stack branches...",
@@ -1069,12 +1077,14 @@ export const make = Effect.gen(function* () {
           ? layers.length - 1
           : layers.findIndex((layer) => layer.branch === options.publishThrough);
       if (publishIndex < 0) return yield* failure(cwd, "The publish branch is not in this stack.");
-      const publishLayers = layers.slice(0, publishIndex + 1);
-      const remote = yield* remoteHeads(
-        cwd,
-        saved.remote,
-        publishLayers.map((layer) => layer.branch),
-      );
+      const publishLayers = publishing ? layers.slice(0, publishIndex + 1) : [];
+      const remote: Record<string, string | null> = publishing
+        ? yield* remoteHeads(
+            cwd,
+            saved.remote,
+            publishLayers.map((layer) => layer.branch),
+          )
+        : {};
       for (const layer of publishLayers) {
         const remoteHead = remote[layer.branch];
         const localHead = yield* head(cwd, layer.branch);
@@ -1119,19 +1129,47 @@ export const make = Effect.gen(function* () {
           ]);
         }
       }
-      const baseHead = yield* text(cwd, ["rev-parse", "--verify", `${saved.baseRef}^{commit}`]);
+      const baseHead =
+        options.includeLatestBase || first > 0
+          ? yield* text(cwd, ["rev-parse", "--verify", `${saved.baseRef}^{commit}`])
+          : layers[0]!.parentHead;
       const originalHeads: Record<string, string> = {};
       for (const layer of layers) originalHeads[layer.branch] = yield* head(cwd, layer.branch);
-      layers = yield* Effect.forEach(layers, (layer, index) =>
-        refreshParentHead(
+      layers = yield* Effect.forEach(layers, (layer, index) => {
+        const parent = index === 0 ? baseHead : originalHeads[layers[index - 1]!.branch]!;
+        if (index === 0 && !options.includeLatestBase && first === 0) return Effect.succeed(layer);
+        return refreshParentHead(
           cwd,
           layer.branch,
           layer.parentHead,
-          index === 0 ? baseHead : originalHeads[layers[index - 1]!.branch]!,
+          parent,
           originalHeads[layer.branch]!,
-        ).pipe(Effect.map((parentHead) => ({ ...layer, parentHead }))),
-      );
+        ).pipe(Effect.map((parentHead) => ({ ...layer, parentHead })));
+      });
       const targetBase = options.includeLatestBase || first > 0 ? baseHead : layers[0]!.parentHead;
+      if (
+        !publishing &&
+        first === 0 &&
+        layers.every(
+          (layer, index) =>
+            layer.parentHead ===
+            (index === 0 ? targetBase : originalHeads[layers[index - 1]!.branch]),
+        )
+      ) {
+        if (options.onProgress)
+          yield* options.onProgress({
+            label: "Stack is up to date",
+            steps: stackProgress({
+              stack: saved,
+              index: layers.length,
+              phase: "rebase",
+              rebasedBranches: [],
+              publishBranches: [],
+            }),
+          });
+        return yield* inspect(cwd, false);
+      }
+      yield* assertClean(cwd);
       const owners = yield* worktrees(cwd);
       let parentWillRebase = false;
       let parent = targetBase;
@@ -1334,7 +1372,6 @@ export const make = Effect.gen(function* () {
         }
         return yield* run(cwd, resumed, undefined, afterPush, onProgress);
       }
-      yield* assertIdle(cwd);
       if (input.action === "update")
         return yield* update(cwd, {
           includeLatestBase: input.includeLatestBase,
@@ -1342,6 +1379,7 @@ export const make = Effect.gen(function* () {
           ...(afterPush ? { afterPush } : {}),
           ...(onProgress ? { onProgress } : {}),
         });
+      yield* assertIdle(cwd);
       const status = yield* inspect(cwd);
       if (input.action === "untrack") {
         yield* assertUnclaimed(

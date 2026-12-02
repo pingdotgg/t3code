@@ -6167,7 +6167,9 @@ export const make = Effect.gen(function* () {
     },
   );
   const manageStack = Effect.fn("GitManager.manageStack")(function* (input: GitStackManageInput) {
-    const initialStatus = yield* stackStatus(input, input.action === "update");
+    const initialStatus = yield* input.action === "update"
+      ? branchStacks.inspect(input.cwd)
+      : stackStatus(input);
     const maintain = Effect.fn("GitManager.maintainStack")(function* (
       report?: WorkflowProgress.ProgressReporter,
     ) {
@@ -6184,7 +6186,7 @@ export const make = Effect.gen(function* () {
           base: status.base,
           branches: status.layers.map((layer) => layer.branch),
         });
-        status = yield* stackStatus(input, true);
+        status = yield* branchStacks.inspect(input.cwd);
       }
       const splitSteps = WorkflowProgress.reportSteps(
         trackReport,
@@ -6251,7 +6253,7 @@ export const make = Effect.gen(function* () {
         );
         return name;
       });
-      yield* branchStacks.manage(
+      const updated = yield* branchStacks.manage(
         input,
         status.layers
           .filter((layer) => layer.pullRequest?.state === "merged")
@@ -6272,14 +6274,18 @@ export const make = Effect.gen(function* () {
             ),
           ),
       );
-      const updated = yield* branchStacks.inspect(input.cwd);
       if (updated.managed) {
         for (const layer of updated.layers) {
-          yield* gitCore.writeConfigValue({
-            cwd: input.cwd,
-            key: `branch.${layer.branch}.t3-merge-base`,
-            value: layer.parent,
-          });
+          if (
+            input.action !== "update" ||
+            status.layers.find((previous) => previous.branch === layer.branch)?.parent !==
+              layer.parent
+          )
+            yield* gitCore.writeConfigValue({
+              cwd: input.cwd,
+              key: `branch.${layer.branch}.t3-merge-base`,
+              value: layer.parent,
+            });
           if (
             input.action === "continue" &&
             status.operation?.publishThrough !== undefined &&
@@ -6314,23 +6320,17 @@ export const make = Effect.gen(function* () {
           }
         }
       }
-      yield* invalidateStatus(input.cwd);
-      // A local rebase changes no reviews; keep the metadata read before it instead of querying again.
-      const result =
-        input.action === "update"
-          ? {
-              ...updated,
-              layers: updated.layers.map((layer) => ({
-                ...layer,
-                pullRequest:
-                  status.layers.find((previous) => previous.branch === layer.branch)?.pullRequest ??
-                  null,
-              })),
-            }
-          : yield* stackStatus(input);
+      if (input.action === "update") {
+        yield* invalidateLocalStatus(input.cwd);
+        yield* invalidateRemoteStatus(input.cwd);
+      } else {
+        yield* invalidateStatus(input.cwd);
+      }
+      const result = input.action === "update" ? updated : yield* stackStatus(input);
       if (
         input.action !== "untrack" &&
         input.action !== "abort" &&
+        input.action !== "update" &&
         (yield* sourceControlProvider(input.cwd)).changeRequestDependencies
       ) {
         const steps = stackSteps;

@@ -278,7 +278,7 @@ export const make = Effect.gen(function* () {
                   ? yield* git.currentBranch(cwd)
                   : input.expectedBranch,
             });
-            if (input.action !== "untrack" && input.action !== "abort")
+            if (input.action !== "untrack" && input.action !== "abort" && input.action !== "update")
               yield* linkStackPullRequests({
                 cwd,
                 stack,
@@ -289,7 +289,7 @@ export const make = Effect.gen(function* () {
                 Effect.provideService(Orchestrator.OrchestratorV2, engine),
                 Effect.provideService(ProjectStore.ProjectStoreV2, projectStore),
               );
-            if (input.action !== "untrack" && input.action !== "abort")
+            if (input.action !== "untrack" && input.action !== "abort" && input.action !== "update")
               yield* pullRequests
                 .refreshAfterTurn(thread.projectId, { pushed: true })
                 .pipe(Effect.ignore({ log: true }), Effect.forkDetach);

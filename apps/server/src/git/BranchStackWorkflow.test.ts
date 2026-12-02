@@ -385,6 +385,41 @@ it.layer(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer)))("branch 
       expect(yield* f.remoteHead("fork", "c")).toBe(yield* f.git(["rev-parse", "c"]));
     }).pipe(Effect.scoped),
   );
+  it.effect.each(["single", "aligned"] as const)(
+    "leaves an unchanged %s stack untouched without contacting remotes",
+    (mode) =>
+      Effect.gen(function* () {
+        const f = yield* fixture;
+        yield* f.stacks.manage({
+          cwd: f.cwd,
+          action: "adopt",
+          base: "main",
+          branches: mode === "single" ? ["b"] : ["a", "b", "c"],
+        });
+        yield* f.git(["checkout", "main"]);
+        yield* f.commit("main-extra.txt", "new base\n");
+        yield* f.git(["checkout", "b"]);
+        for (const remote of ["origin", "fork"])
+          yield* f.git(["remote", "set-url", remote, f.path.join(f.root, "missing")]);
+        if (mode === "single")
+          yield* f.fs.writeFileString(f.path.join(f.cwd, "dirty.txt"), "uncommitted\n");
+        const refs = yield* f.git(["show-ref"]);
+        const statePath = f.path.join(f.cwd, ".git", "t3-branch-stacks.json");
+        const state = yield* f.fs.readFileString(statePath);
+        const hook = f.path.join(f.cwd, ".git", "hooks", "post-checkout");
+        const marker = f.path.join(f.cwd, ".git", "checked-out");
+        yield* f.fs.writeFileString(
+          hook,
+          '#!/bin/sh\ntouch "$(git rev-parse --git-dir)/checked-out"\n',
+        );
+        yield* f.fs.chmod(hook, 0o755);
+        const result = yield* f.stacks.manage({ cwd: f.cwd, action: "update" });
+        expect(result.operation).toBeNull();
+        expect(yield* f.git(["show-ref"])).toBe(refs);
+        expect(yield* f.fs.readFileString(statePath)).toBe(state);
+        expect(yield* f.fs.exists(marker)).toBe(false);
+      }).pipe(Effect.scoped),
+  );
   it.effect.each(["update", "continue", "abort", "push"] as const)(
     "recovers when a merged return branch is deleted: %s",
     (action) =>
@@ -911,7 +946,10 @@ it.layer(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer)))("branch 
         const f = yield* fixture;
         yield* f.adopt;
         const oldC = yield* f.git(["rev-parse", "c"]);
-        if (mode === "dirty") yield* f.fs.writeFileString(f.path.join(f.cwd, "b.txt"), "dirty\n");
+        if (mode === "dirty") {
+          yield* f.commit("parent.txt", "parent change\n");
+          yield* f.fs.writeFileString(f.path.join(f.cwd, "b.txt"), "dirty\n");
+        }
         if (mode === "worktree") {
           yield* f.commit("parent.txt", "parent change\n");
           yield* f.git(["worktree", "add", f.path.join(f.root, "other"), "c"]);
@@ -923,7 +961,9 @@ it.layer(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer)))("branch 
             "refs/heads/c",
             "refs/heads/main",
           ]);
-        yield* f.stacks.update(f.cwd).pipe(Effect.flip);
+        yield* f.stacks
+          .update(f.cwd, mode === "remote" ? { publishThrough: "c" } : {})
+          .pipe(Effect.flip);
         expect(yield* f.git(["rev-parse", "c"])).toBe(oldC);
         expect((yield* f.stacks.inspect(f.cwd)).operation).toBeNull();
       }).pipe(Effect.scoped),
@@ -991,7 +1031,7 @@ it.layer(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer)))("branch 
       const remoteB = yield* f.commit("suggestion.txt", "reviewer suggestion\n");
       yield* f.git(["push", "fork", "b"]);
       yield* f.git(["reset", "--hard", oldB]);
-      yield* f.stacks.update(f.cwd);
+      yield* f.stacks.update(f.cwd, { publishThrough: "c" });
       expect(yield* f.git(["rev-parse", "b"])).toBe(remoteB);
       expect(yield* f.git(["show", "c:suggestion.txt"])).toBe("reviewer suggestion");
     }).pipe(Effect.scoped),
