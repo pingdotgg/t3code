@@ -167,6 +167,41 @@ describe("GitHubGraphQlAuth", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("keeps REST open when only the graphql quota is exhausted", () => {
+    const reset = Math.floor(NOW / 1000) + 600;
+    const { layer, requests } = harness((request) =>
+      request.url.endsWith("/graphql")
+        ? json(
+            { data: null, errors: [{ type: "RATE_LIMITED", message: "API rate limit exceeded" }] },
+            {
+              headers: {
+                "x-ratelimit-resource": "graphql",
+                "x-ratelimit-remaining": "0",
+                "x-ratelimit-reset": String(reset),
+              },
+            },
+          )
+        : json(
+            { ok: true },
+            { headers: { "x-ratelimit-resource": "core", "x-ratelimit-remaining": "4800" } },
+          ),
+    );
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      expect(yield* Effect.flip(readStats("github.com"))).toMatchObject({
+        _tag: "GitHubApiRateLimitError",
+      });
+      const api = yield* GitHubRest.GitHubRest;
+      const answer = yield* api.rest({
+        host: "github.com",
+        operation: "listPullRequestsByHead",
+        path: "repos/acme/web/pulls?head=acme%3Afeature",
+      });
+      expect(answer.status).toBe(200);
+      expect(requests).toHaveLength(2);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("reads an untyped exhausted-quota error sent with HTTP 200 as a rate limit", () => {
     const reset = Math.floor(NOW / 1000) + 900;
     const { layer } = harness(() =>
