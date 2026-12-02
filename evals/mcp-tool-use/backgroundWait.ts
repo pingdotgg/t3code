@@ -80,6 +80,7 @@ export const makeBackgroundWait = Effect.fn("evaluateMcpToolUse.makeBackgroundWa
               Effect.succeed({
                 thread: { id: threadId, deletedAt: null, activeProviderThreadId: providerThreadId },
                 providerThreads: [providerThread],
+                subagents: [],
               } as unknown as OrchestrationV2ThreadProjection),
           }),
           Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
