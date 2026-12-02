@@ -30,7 +30,7 @@ function ReleaseNotesLink({
 }) {
   return (
     <button
-      className="inline cursor-pointer whitespace-nowrap text-muted-foreground underline decoration-dotted underline-offset-4 transition-colors hover:text-foreground"
+      className="inline cursor-pointer text-muted-foreground underline decoration-dotted underline-offset-4 transition-colors hover:text-foreground"
       onClick={() => {
         void openDesktopUpdateReleaseNotes(shell, releaseUrl);
       }}
