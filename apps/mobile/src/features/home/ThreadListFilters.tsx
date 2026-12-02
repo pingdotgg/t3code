@@ -38,13 +38,13 @@ export function ThreadListFilters(props: {
       contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 2, paddingBottom: 10, gap: 8 }}
     >
       <ListFilterMenu
-        label={selectedEnvironment?.label ?? gt("All environments")}
-        accessibilityLabel={gt("Filter threads by environment")}
+        label={selectedEnvironment?.label ?? gt`All environments`}
+        accessibilityLabel={gt`Filter threads by environment`}
         active={selectedEnvironment !== undefined}
         actions={[
           {
             id: "all",
-            title: gt("All environments"),
+            title: gt`All environments`,
             state: props.selectedEnvironmentId === null ? "on" : "off",
           },
           ...props.environments.map((environment) => ({
@@ -69,15 +69,15 @@ export function ThreadListFilters(props: {
       <ListFilterMenu
         label={
           excludedProject
-            ? gt("All except {project}", { project: excludedProject.label })
-            : (selectedProject?.label ?? gt("All projects"))
+            ? gt`All except ${{ project: excludedProject.label }}`
+            : (selectedProject?.label ?? gt`All projects`)
         }
-        accessibilityLabel={gt("Filter threads by project")}
+        accessibilityLabel={gt`Filter threads by project`}
         active={selectedProject !== undefined || excludedProject !== undefined}
         actions={[
           {
             id: "all",
-            title: gt("All projects"),
+            title: gt`All projects`,
             state: props.selectedProjectKey === null && !excludedProject ? "on" : "off",
           },
           ...props.projects.map((project) => ({
@@ -89,7 +89,7 @@ export function ThreadListFilters(props: {
             ? [
                 {
                   id: "exclude",
-                  title: gt("Exclude project"),
+                  title: gt`Exclude project`,
                   subactions: props.projects.map((project) => ({
                     id: `exclude:${project.key}`,
                     title: project.label,
@@ -116,7 +116,7 @@ export function ThreadListFilters(props: {
       excludedProject ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Reset thread filters")}
+          accessibilityLabel={gt`Reset thread filters`}
           className="h-8 w-8 items-center justify-center"
           onPress={() => {
             props.onEnvironmentChange(null);

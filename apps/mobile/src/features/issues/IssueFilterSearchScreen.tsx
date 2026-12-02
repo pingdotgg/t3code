@@ -58,7 +58,7 @@ export function IssueFilterSearchScreen({
   const loaded = labels ? known.labels.length > 0 : known.assignees.length > 0;
   return (
     <IssueCandidatesSheet
-      title={labels ? gt("Filter by label") : gt("Filter by assignee")}
+      title={labels ? gt`Filter by label` : gt`Filter by assignee`}
       noun={labels ? "labels" : "people"}
       query={query}
       onQueryChange={setQuery}

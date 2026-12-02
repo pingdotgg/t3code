@@ -50,10 +50,10 @@ export function buildHomeListFilterMenuItems(
   const items: AppBarMenuItem[] = [
     {
       id: "environment",
-      title: resolve(msg("Environment", { $context: "filter menu heading" })),
+      title: resolve(msg({ context: "filter menu heading" })`Environment`),
       items: [
         {
-          id: "environment:all",
+          id: "all-environments",
           title: resolve(msg("All environments")),
           subtitle: resolve(msg("Show threads from every environment")),
           selected: props.selectedEnvironmentId === null,
@@ -73,8 +73,8 @@ export function buildHomeListFilterMenuItems(
     items.push({
       id: "project",
       title: excludedProject
-        ? resolve(msg("All except {project}", { project: excludedProject.label }))
-        : resolve(msg("Project", { $context: "filter menu heading" })),
+        ? resolve(msg`All except ${{ project: excludedProject.label }}`)
+        : resolve(msg({ context: "filter menu heading" })`Project`),
       items: [
         {
           id: "project:all",
