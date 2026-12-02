@@ -5,6 +5,7 @@ import {
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { createV5StackNavigator as createNativeStackNavigator } from "../../native/createV5StackNavigator";
+import { jarvisRuntimeIsReadOnly } from "../jarvis/jarvisEntry.logic";
 import { useSheetStackOptions } from "../layout/nested-stacks";
 import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
 import {
@@ -232,15 +233,18 @@ function ProviderHeader(props: {
 function DisclosureRow(props: {
   readonly label: string;
   readonly value: string | undefined;
-  readonly onPress: () => void;
+  readonly onPress?: (() => void) | undefined;
   readonly isLast?: boolean;
 }) {
+  const Row = props.onPress === undefined ? View : Pressable;
   return (
-    <Pressable
-      accessibilityRole="button"
-      onPress={props.onPress}
+    <Row
+      {...(props.onPress === undefined
+        ? {}
+        : { accessibilityRole: "button", onPress: props.onPress })}
       className={cn(
-        "flex-row items-center gap-2 bg-grouped-card px-4 py-2 active:bg-subtle",
+        "flex-row items-center gap-2 bg-grouped-card px-4 py-2",
+        props.onPress !== undefined && "active:bg-subtle",
         !props.isLast && "border-b border-border-subtle",
       )}
       style={{ minHeight: ROW_MIN_HEIGHT.item }}
@@ -252,13 +256,15 @@ function DisclosureRow(props: {
           {props.value}
         </Text>
       ) : null}
-      <SymbolView
-        name="chevron.right"
-        size={12}
-        tintColorClassName="accent-icon-subtle"
-        type="monochrome"
-      />
-    </Pressable>
+      {props.onPress === undefined ? null : (
+        <SymbolView
+          name="chevron.right"
+          size={12}
+          tintColorClassName="accent-icon-subtle"
+          type="monochrome"
+        />
+      )}
+    </Row>
   );
 }
 
@@ -305,6 +311,7 @@ type ThreadSettingsSessionProps = {
   readonly optionDescriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly onUpdateOptionSelections: (selections: ReadonlyArray<ProviderOptionSelection>) => void;
   readonly runtimeMode: RuntimeMode;
+  readonly runtimeReadOnly?: boolean;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
 };
 
@@ -327,6 +334,7 @@ type ThreadSettingsSessionValue = {
   readonly manageHidden: boolean;
   readonly setManageHidden: (value: boolean) => void;
   readonly runtimeMode: RuntimeMode;
+  readonly runtimeReadOnly: boolean;
   readonly runtimeModeChoices: ReadonlyArray<RuntimeModeChoice>;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
   readonly displayedDescriptors: ReadonlyArray<ProviderOptionDescriptor>;
@@ -662,6 +670,7 @@ function ThreadSettingsSessionProvider(
     toggleHidden,
     pendingHiddenKeys,
     runtimeMode: compatibleRuntimeMode,
+    runtimeReadOnly: props.runtimeReadOnly ?? false,
     runtimeModeChoices,
     onUpdateRuntimeMode: props.onUpdateRuntimeMode,
     displayedDescriptors,
@@ -1117,12 +1126,15 @@ function ThreadSettingsOptionsItem(props: {
             isLast
             label={gt("Runtime", { $context: "agent permission mode setting" })}
             value={(() => {
+              if (session.runtimeReadOnly) return gt("Read and propose");
               const label = session.runtimeModeChoices.find(
                 (choice) => choice.mode === session.runtimeMode,
               )?.label;
               return label === undefined ? undefined : m(label);
             })()}
-            onPress={() => props.onOpenSubmenu({ kind: "runtime" })}
+            onPress={
+              session.runtimeReadOnly ? undefined : () => props.onOpenSubmenu({ kind: "runtime" })
+            }
           />
         </Animated.View>
       </Animated.View>
@@ -1654,6 +1666,7 @@ export function ExistingThreadSettingsRouteScreen({
         updateModelSelection({ ...modelSelection, options });
       }}
       runtimeMode={threadDraftSettings.runtimeMode ?? selectedThread.runtimeMode}
+      runtimeReadOnly={jarvisRuntimeIsReadOnly(selectedThread.source, structure?.projection.thread)}
       onUpdateRuntimeMode={(runtimeMode) => updateComposerDraftSettings(threadKey, { runtimeMode })}
       onClose={() => navigation.goBack()}
     />
