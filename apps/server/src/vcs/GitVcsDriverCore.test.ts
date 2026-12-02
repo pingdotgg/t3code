@@ -6390,9 +6390,14 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* writeTextFile(updater, "remote.txt", "remote\n");
         yield* git(updater, ["add", "remote.txt"]);
         yield* git(updater, ["commit", "-m", "remote commit"]);
-        yield* git(updater, ["push", "origin", initialBranch]);
+        yield* git(updater, ["push", "origin", initialBranch, `${initialBranch}:review-target`]);
 
         const driver = yield* GitVcsDriver.GitVcsDriver;
+        const remoteRefNames = Effect.map(
+          driver.listRefs({ cwd, refKind: "remote", query: "review-target" }),
+          ({ refs }) => refs.map((ref) => ref.name),
+        );
+        assert.deepEqual(yield* remoteRefNames, []);
         yield* git(cwd, [
           "symbolic-ref",
           "refs/remotes/origin/HEAD",
@@ -6410,6 +6415,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
         assert.equal(cachedStatus.behindCount, 0);
         assert.equal(refreshedStatus.behindCount, 1);
+        assert.deepEqual(yield* remoteRefNames, ["origin/review-target"]);
         const fresh = yield* driver.readStatusPoll(linked, "feature", false);
         if (fresh === null) return assert.fail("Expected poll inputs after the fetch");
         assert.notEqual(fresh.inputStamp, observed.inputStamp);
