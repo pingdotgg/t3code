@@ -173,8 +173,9 @@ const FENCE_OPENER = /^(?:`{3,}|~{3,})/;
 const FENCE_CLOSER = /^[ \t>]*(`{3,}|~{3,})[ \t]*$/;
 
 // Parsed rather than matched: a fence ends with its list item or blockquote, and a four-space
-// indent is not one. Only closed fences count: chips are appended at the end of the prompt, and
-// an unclosed fence above them would run to the end and silently drop their context.
+// indent is not one. Context extraction counts only closed fences: chips are appended at the end
+// of the prompt, and an unclosed fence above them would run to the end and silently drop their
+// context. Completion (`unclosed`) also treats a fence still being typed as code.
 function codeRanges(markdown: string, inline = false, unclosed = false) {
   const ranges: Array<{ start: number; end: number }> = [];
   if (!markdown.includes(inline ? "`" : "```") && !markdown.includes("~~~")) return ranges;
@@ -204,7 +205,7 @@ function codeRanges(markdown: string, inline = false, unclosed = false) {
       ) {
         ranges.push({ start, end });
       } else if (unclosed && opener !== undefined) {
-        // The caret sits at the end of an unclosed fence while typing in it.
+        // Include the end offset: the caret sits there while typing in the fence.
         ranges.push({ start, end: end + 1 });
       }
     } else if ("children" in node) {
