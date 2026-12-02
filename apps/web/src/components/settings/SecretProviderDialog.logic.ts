@@ -96,6 +96,12 @@ export function secretProviderFromDraft(
     nameIssue = label.failure;
   } else {
     id = target.mode === "edit" ? target.id : secretProviderIdFromName(label.success);
+    if (id === null && target.mode === "add") {
+      // A name with no Latin letter or digit (for example Cyrillic) still gets a usable id.
+      let n = 1;
+      while (existingIds.has(n === 1 ? "one-password" : `one-password-${n}`)) n += 1;
+      id = secretProviderIdFromName(n === 1 ? "one-password" : `one-password-${n}`);
+    }
     if (id === null) nameIssue = resolve(msg("The name needs at least one letter or digit."));
     else if (target.mode === "add" && existingIds.has(id))
       nameIssue = resolve(msg("A secret provider with this name exists."));
