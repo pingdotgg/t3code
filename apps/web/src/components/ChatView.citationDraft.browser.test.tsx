@@ -36,6 +36,7 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
+// Its own file: after other app tests, the shell never lists the second thread, so the switch would remount the view.
 it("an unsaved citation comment survives leaving the thread and coming back", async () => {
   const cited = threadWithHistory("thread-citation-cited", 1);
   const empty = threadWithHistory("thread-citation-empty", 1);

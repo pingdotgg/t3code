@@ -35,18 +35,14 @@ function Composer({
   disabled = false,
   send = "clears",
   initialPrompt = promptBefore,
-  thread = "first",
 }: {
   question: boolean;
   editorRef: React.RefObject<ComposerPromptEditorHandle | null>;
   disabled?: boolean;
   send?: "clears" | "blocked" | "refusedLater";
   initialPrompt?: string;
-  thread?: "first" | "second";
 }) {
-  const [prompts, setPrompts] = useState({ first: initialPrompt, second: "Other thread" });
-  const prompt = prompts[thread];
-  const setPrompt = (next: string) => setPrompts((current) => ({ ...current, [thread]: next }));
+  const [prompt, setPrompt] = useState(initialPrompt);
   const [answer, setAnswer] = useState("");
   return (
     <>
@@ -59,10 +55,9 @@ function Composer({
           hello world
         </p>
       </div>
-      <output data-prompt={prompt} data-first-prompt={prompts.first} data-answer={answer} />
+      <output data-prompt={prompt} data-answer={answer} />
       <ComposerPromptEditor
         editorRef={editorRef}
-        draftKey={thread}
         value={question ? answer : prompt}
         cursor={0}
         contextRecords={new Map()}
@@ -70,12 +65,8 @@ function Composer({
         disabled={disabled}
         placeholder=""
         onChange={(next) => (question ? setAnswer(next) : setPrompt(next))}
-        onCitationDraftSave={(replacedValue, savedValue, draftKey) => {
-          // A thread switch saves the comment after this render already shows the next thread.
-          if (draftKey !== "first" && draftKey !== "second") return;
-          setPrompts((current) =>
-            current[draftKey] === replacedValue ? { ...current, [draftKey]: savedValue } : current,
-          );
+        onCitationDraftSave={(replacedValue, savedValue) => {
+          if (replacedValue === prompt) setPrompt(savedValue);
         }}
         onCitationSubmitAndSend={() => {
           if (send === "blocked") return false;
@@ -114,37 +105,6 @@ it("keeps an unsaved citation comment when a question takes the composer", async
   await screen.rerender(<Composer question={false} editorRef={editorRef} />);
 
   expect(drafts()?.prompt).toBe(
-    `See ${serializeAssistantCitation(withAssistantCitationComment(citation, "check this"))} `,
-  );
-  await expect.element(page.getByLabelText("Edit citation comment")).toBeInTheDocument();
-});
-
-it("keeps an unsaved citation comment when another thread takes the composer", async () => {
-  const editorRef = createRef<ComposerPromptEditorHandle>();
-  await using screen = await render(<Composer question={false} editorRef={editorRef} />);
-  const drafts = () => screen.container.querySelector("output")?.dataset;
-
-  const sourceAnchor = findAssistantCitationSourceAnchor(document, citation);
-  if (!sourceAnchor) throw new Error("Citation source did not resolve");
-  await act(async () =>
-    editorRef.current?.requestCitationComment({
-      previousValue: "See ",
-      value: promptBefore,
-      citationStart: "See ".length,
-      sourceAnchor,
-      insertedSpaces: { before: false, after: true },
-    }),
-  );
-  const comment = page.getByLabelText("Comment on selected text");
-  await expect.element(comment).toBeVisible();
-  await comment.click();
-  await userEvent.keyboard("check this");
-
-  await screen.rerender(<Composer question={false} editorRef={editorRef} thread="second" />);
-  expect(drafts()?.prompt).toBe("Other thread");
-  await screen.rerender(<Composer question={false} editorRef={editorRef} />);
-
-  expect(drafts()?.firstPrompt).toBe(
     `See ${serializeAssistantCitation(withAssistantCitationComment(citation, "check this"))} `,
   );
   await expect.element(page.getByLabelText("Edit citation comment")).toBeInTheDocument();
