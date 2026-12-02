@@ -86,6 +86,7 @@ from t3lifecycle.worktrees import (
     _registered_worktrees,
     audit_scratch,
     audit_worktrees,
+    git_dirty,
     is_linked_worktree,
     plan_worktrees,
 )
@@ -475,7 +476,7 @@ class DockerInventoryTests(unittest.TestCase):
                 for probe in (connect, size, classify, identity):
                     probe.assert_not_called()
 
-            for case in ("local", "proxy", "namespace", "stale-peer", "unavailable-peer", "different-record"):
+            for case in ("local", "systemd-listener", "namespace", "stale-peer", "unavailable-peer", "different-record"):
                 with self.subTest(case=case), \
                      mock.patch.dict(os.environ, {"DOCKER_HOST": "unix:///run/docker.sock"}, clear=True), \
                      mock.patch("t3lifecycle.docker.socket.socket") as socket_factory, \
@@ -490,32 +491,84 @@ class DockerInventoryTests(unittest.TestCase):
                      mock.patch("t3lifecycle.docker.volume_instance_id", return_value="1:2") as identity:
                     own = mock.Mock(st_dev=1, st_ino=1, st_uid=0, st_mode=0o100755)
                     other = mock.Mock(st_dev=1, st_ino=2)
-                    peer_stat.side_effect = [own, other if case == "proxy" else own,
-                                             own, other if case == "namespace" else own, own, own]
+                    peer_stat.side_effect = [own, other if case == "systemd-listener" else own,
+                                             own, other if case == "namespace" else own, own, own] * 2
                     poll.return_value.poll.return_value = [(34, 1)] if case == "stale-peer" else []
                     peer = socket_factory.return_value.__enter__.return_value
                     peer.getsockopt.side_effect = [struct.pack("3i", 123, 0, 0),
-                                                   OSError("unsupported") if case == "unavailable-peer" else 34]
+                                                   OSError("unsupported") if case == "unavailable-peer" else 34] * 2
                     conn = http.return_value
                     response = conn.getresponse.return_value.__enter__.return_value
                     response.status = 200
                     record = {**raw, "Mountpoint": "/different"} if case == "different-record" else raw
                     response.read.return_value = json.dumps(record).encode()
-                    local = client.inventory().volumes[0]
-                    peer.connect.assert_called_once_with("/run/docker.sock")
+                    inv = client.inventory()
+                    local, = inv.volumes
+                    self.assertEqual(peer.connect.call_args_list, [mock.call("/run/docker.sock")] * (2 if case == "local" else 1))
                     if case == "local":
                         self.assertIs(conn.sock, peer)
                         self.assertEqual((local.size_bytes, local.content_kind, local.instance_id), (3, "postgres:16", "1:2"))
                         size.assert_called_once_with(mountpoint)
                         classify.assert_called_once_with(str(mountpoint))
-                        identity.assert_called_once_with(str(mountpoint))
-                        self.assertEqual(close.call_args_list, [mock.call(35), mock.call(34)])
+                        self.assertEqual(identity.call_args_list, [mock.call(str(mountpoint))] * 2)
+                        self.assertEqual(close.call_args_list, [mock.call(35), mock.call(34)] * 2)
                     else:
                         self.assertEqual((local.size_bytes, local.content_kind, local.instance_id), (0, "unknown", ""))
                         for probe in (size, classify, identity):
                             probe.assert_not_called()
                         if case != "different-record":
                             http.assert_not_called()
+                            self.assertTrue(any("identity, size and contents were not measured" in w
+                                                and "systemd socket activation" in w for w in inv.warnings))
+
+    def test_volume_probes_keep_verified_peers_and_recheck_identity(self):
+        first = {"Name": "v1", "Driver": "local", "Mountpoint": "/volumes/v1"}
+        second = {**first, "Name": "v2", "Mountpoint": "/volumes/v2"}
+        bind = {**first, "Name": "bind", "Options": {"o": "bind", "device": "/target"}}
+        runner = StubRunner(outputs={
+            ("docker", "volume", "ls", "-q"): "v1\nv2\nbind\n",
+            ("docker", "volume", "inspect", "v1", "v2", "bind"): json.dumps([first, second, bind]),
+        })
+
+        def response(status, record=None):
+            conn = mock.MagicMock()
+            reply = conn.getresponse.return_value.__enter__.return_value
+            reply.status = status
+            reply.read.return_value = json.dumps(record).encode()
+            return conn
+
+        for case in ("missing-initially", "missing-after-probe", "changed-after-probe", "changed-inode", "lost-peer"):
+            with self.subTest(case=case), \
+                 mock.patch.dict(os.environ, {"DOCKER_HOST": "unix:///run/docker.sock"}, clear=True), \
+                 mock.patch("t3lifecycle.docker.socket.socket"), \
+                 mock.patch("t3lifecycle.docker._daemon_is_local", side_effect=[True] * 4 + [case != "lost-peer"]), \
+                 mock.patch("t3lifecycle.docker.http.client.HTTPConnection") as http, \
+                 mock.patch("t3lifecycle.docker.volume_instance_id", side_effect=["1:2", "1:2", "1:2", "1:3"] if case == "changed-inode" else None, return_value="1:2") as identity, \
+                 mock.patch("t3lifecycle.docker.dir_size", return_value=123), \
+                 mock.patch("t3lifecycle.docker.classify_volume", return_value="postgres:16"):
+                initial = response(404) if case == "missing-initially" else response(200, second)
+                final = {
+                    "changed-after-probe": response(200, {**second, "CreatedAt": "changed"}),
+                    "changed-inode": response(200, second),
+                }.get(case, response(404))
+                http.side_effect = [response(200, first), initial, response(200, bind), response(200, first), final]
+                inv = DockerClient(runner).inventory()
+                self.assertEqual(inv.errors, [])
+                by_name = {item.name: item for item in inv.volumes}
+                expected = ("", 0, "unknown") if case == "lost-peer" else ("1:2", 123, "postgres:16")
+                self.assertEqual((by_name["v1"].instance_id, by_name["v1"].size_bytes, by_name["v1"].content_kind), expected)
+                for name in ("v2", "bind"):
+                    self.assertEqual((by_name[name].instance_id, by_name[name].size_bytes, by_name[name].content_kind), ("", 0, "unknown"))
+                calls = [mock.call("/volumes/v1")]
+                if case != "missing-initially":
+                    calls.append(mock.call("/volumes/v2"))
+                if case != "lost-peer":
+                    calls.append(mock.call("/volumes/v1"))
+                if case == "changed-inode":
+                    calls.append(mock.call("/volumes/v2"))
+                self.assertEqual(identity.call_args_list, calls)
+                warning = "could not be verified" if case == "lost-peer" else "volume v2"
+                self.assertTrue(any(warning in w for w in inv.warnings))
 
     def test_null_repotags_is_accepted_for_untagged_images(self):
         image_id = "sha256:" + "f" * 64
@@ -619,8 +672,10 @@ class PlanningTests(unittest.TestCase):
                 context(config, snapshot),
                 inventory(volumes=[volume("v1", labels=labels, created=OLD)]),
             )
-            self.assertEqual(decisions[0].outcome, "kept")
-            self.assertFalse(decisions[0].action)
+            decision, = decisions
+            self.assertEqual((decision.name, decision.outcome), ("v1", "kept"))
+            self.assertIs(decision.metadata["reportOnly"], True)
+            self.assertFalse(decision.action)
 
     def test_compose_project_name_alone_is_not_ownership(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -838,7 +893,7 @@ class PlanningTests(unittest.TestCase):
             audit.states[path].mtime = NOW - timedelta(days=30)
             decisions = plan_worktrees(config, audit, make_snapshot(), NOW)
             self.assertEqual(decisions[0].outcome, "kept")
-            self.assertIn("built-in cleanup", decisions[0].reason)
+            self.assertIn("report-only in both this tool and T3's built-in cleanup", decisions[0].reason)
 
             config.safety.worktree_mode = "delete-orphans"
             decisions = plan_worktrees(config, audit, make_snapshot(), NOW)
@@ -854,6 +909,25 @@ class PlanningTests(unittest.TestCase):
             orphan.mkdir()
             decisions = audit_scratch(config, make_snapshot())
             self.assertEqual(decisions[0].outcome, "kept")
+
+    def test_scratch_containing_live_session_cwd_is_not_an_orphan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(Path(tmp))
+            active = Path(config.paths.scratch_dir) / "session"
+            nested = active / "nested"
+            nested.mkdir(parents=True)
+            orphan = Path(config.paths.scratch_dir) / "orphan"
+            orphan.mkdir()
+            for folder in (active, orphan):
+                os.utime(folder, (OLD.timestamp(), OLD.timestamp()))
+            state = make_snapshot([make_thread(cwd=str(nested))])
+            entries = {entry.name: entry for entry in audit_scratch(config, state)}
+            protected = entries[str(active)]
+            self.assertEqual(protected.outcome, "kept")
+            self.assertIn("live session", protected.reason)
+            self.assertFalse(protected.metadata.get("reportOnly"))
+            self.assertIs(entries[str(orphan)].metadata["reportOnly"], True)
+            self.assertTrue(all(not entry.action for entry in entries.values()))
 
     def test_image_removal_requires_aggressive_level(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1204,20 +1278,25 @@ class ExecutorTests(unittest.TestCase):
                 with self.subTest(dry_run=dry_run), mock.patch("sys.stdout", new_callable=io.StringIO) as out:
                     self.config.safety.dry_run = dry_run
                     alert.reset_mock()
+                    latest = self.config.state_path / "latest.json"
+                    latest.unlink(missing_ok=True)
                     self.assertEqual(cmd_auto(args), 0)
                     alert.assert_called_once()
                     self.assertEqual(alert.call_args.args[0], "mock-alert")
                     self.assertIn("critical", alert.call_args.kwargs["input"])
                     self.assertIn("automatic (report-only)", out.getvalue())
                     self.assertIn("automatic cleanup disabled", out.getvalue())
-                    saved = json.loads((self.config.state_path / "latest.json").read_text())
+                    saved = json.loads(latest.read_text())
+                    self.assertIs(saved["dryRun"], dry_run)
                     entry, = saved["entries"]
                     self.assertEqual(entry["outcome"], "kept")
                     self.assertIn("not executed", entry["reason"])
                     self.assertEqual(saved["counts"]["planned"], 0)
                     self.assertEqual(self.client.calls, [])
-        self._run(dry_run=False)
+        manual = self._run(dry_run=False)
         self.assertEqual(self.client.calls, [("rm", "id-c1")])
+        self.assertIn("only automatic cleanup is disabled", format_summary(manual.report))
+        self.assertNotIn("only reporting", format_summary(manual.report))
 
     def test_cache_listing_failure_keeps_cache_and_persists_warning(self):
         self.config.caches.enabled = True
@@ -1639,25 +1718,29 @@ class ExecutorTests(unittest.TestCase):
 
         base = self.client
 
-        class FlakyClient(base):
-            calls = 0
+        self.config.safety.build_cache_prune = True
+        for raises in (False, True):
+            class FlakyClient(base):
+                reads = 0
 
-            def inventory(self, measure_volumes=True):
-                FlakyClient.calls += 1
-                if FlakyClient.calls == 2:
-                    # One transient failure after planning. A later call would
-                    # return complete data, so a second call means the executor
-                    # failed to latch the first error.
-                    return inventory(errors=["docker inspect returned malformed JSON"])
-                return super().inventory(measure_volumes)
+                def inventory(self, measure_volumes=True):
+                    FlakyClient.reads += 1
+                    if FlakyClient.reads == 2:
+                        if raises:
+                            raise UnicodeError("docker inspect output could not be decoded")
+                        return inventory(errors=["docker inspect returned malformed JSON"])
+                    return super().inventory(measure_volumes)
 
-        with mock.patch("t3lifecycle.executor.DockerClient", FlakyClient):
-            result = run_cleanup(self.config, mode="manual", dry_run=False)
-        container_entries = [d for d in result.report.decisions if d.kind == "container"]
-        self.assertTrue(container_entries)
-        self.assertTrue(all(d.outcome == "kept" for d in container_entries))
-        self.assertEqual(FlakyClient.calls, 2)
-        self.assertEqual(self.client.calls, [])
+            with self.subTest(raises=raises), mock.patch("t3lifecycle.executor.DockerClient", FlakyClient):
+                runner = StubRunner()
+                result = run_cleanup(self.config, mode="manual", dry_run=False, runner=runner)
+                entries = [d for d in result.report.decisions if d.kind in {"container", "build-cache"}]
+                self.assertEqual(len(entries), 3)
+                self.assertTrue(all(d.outcome == "kept" for d in entries))
+                self.assertTrue(any("docker inspect" in w for w in result.report.warnings))
+                self.assertEqual(FlakyClient.reads, 2)
+                self.assertEqual(self.client.calls, [])
+                self.assertFalse(any(cmd[:3] == ["docker", "builder", "prune"] for cmd in runner.commands))
 
     def test_journal_failure_does_not_prevent_report(self):
         self._state_file()
@@ -1701,6 +1784,117 @@ class ExecutorTests(unittest.TestCase):
         self.assertIn("storage pressure fell", entry.reason)
         self.assertEqual(self.client.calls, [])
 
+
+    def test_pressure_is_rechecked_before_each_action_in_non_routine_sweep(self):
+        self._state_file()
+        labels = managed_labels(kind="container", **{"io.t3code.task": "thread-1"})
+        self.client.inventory_data = inventory(containers=[container("c1", labels=labels), container("c2", labels=labels)])
+        self.config.storage.aggressive_percent = 85
+        self.config.storage.critical_percent = 90
+        critical = StorageSnapshot("/", 100, 95, 5, 95.0)
+        routine = StorageSnapshot("/", 100, 80, 20, 80.0)
+        with mock.patch("t3lifecycle.executor.snapshot", side_effect=[critical] * 3 + [routine] * 2):
+            result = self._run(dry_run=False)
+        self.assertEqual(self.client.calls, [("rm", "id-c1")])
+        kept = next(d for d in result.report.decisions if d.name == "c2")
+        self.assertEqual(kept.outcome, "kept")
+        self.assertIn("storage pressure fell to routine", kept.reason)
+
+    def test_pressure_drop_during_docker_revalidation_prevents_dispatch(self):
+        self._state_file()
+        self.config.storage.routine_percent = 75
+        self.config.storage.aggressive_percent = 85
+        self.config.storage.critical_percent = 90
+        labels = managed_labels(kind="container", **{"io.t3code.task": "thread-1"})
+        resources = inventory(containers=[container("c1", labels=labels)])
+        low = StorageSnapshot("/", 100, 60, 40, 60.0)
+        for used in (80, 95):
+            current = StorageSnapshot("/", 100, used, 100 - used, used)
+
+            def inspect(measure_volumes=True):
+                nonlocal current
+                if not measure_volumes:
+                    current = low
+                return resources
+
+            with self.subTest(used=used), \
+                 mock.patch.object(self.client, "inventory", side_effect=inspect), \
+                 mock.patch("t3lifecycle.executor.snapshot", side_effect=lambda _: current):
+                result = self._run(dry_run=False)
+                self.assertEqual(self.client.calls, [])
+                entry = next(d for d in result.report.decisions if d.name == "c1")
+                self.assertEqual(entry.outcome, "kept")
+                self.assertIn("storage pressure fell", entry.reason)
+
+    def test_pressure_drop_during_cache_measurement_prevents_dispatch(self):
+        self.config.storage.routine_percent = 75
+        self.config.caches.enabled = True
+        target = Path(self.config.paths.npm_cache)
+        target.mkdir(parents=True)
+        current = StorageSnapshot("/", 100, 80, 20, 80.0)
+
+        def measure(_):
+            nonlocal current
+            current = StorageSnapshot("/", 100, 60, 40, 60.0)
+            return 100
+
+        runner = StubRunner()
+        with mock.patch("t3lifecycle.caches.dir_size", side_effect=measure), \
+             mock.patch("t3lifecycle.executor.snapshot", side_effect=lambda _: current):
+            result = self._run(dry_run=False, docker=False, include_sizes=False, runner=runner)
+        entry = next(d for d in result.report.decisions if d.name == str(target))
+        self.assertEqual(entry.outcome, "kept")
+        self.assertIn("storage pressure fell", entry.reason)
+        self.assertEqual(runner.commands, [])
+
+    def test_pressure_drop_after_stop_is_visible_and_prevents_removal(self):
+        self._state_file()
+        self.config.storage.routine_percent = 75
+        self.config.safety.stop_retired_running_containers = True
+        labels = managed_labels(kind="container", **{"io.t3code.task": "thread-1"})
+        self.client.inventory_data = inventory(containers=[
+            container("c1", state="running", labels=labels), container("unowned"),
+        ])
+        routine = StorageSnapshot("/", 100, 80, 20, 80.0)
+        warning = StorageSnapshot("/", 100, 70, 30, 70.0)
+        with mock.patch("t3lifecycle.executor.snapshot", side_effect=[routine] * 3 + [warning] * 2):
+            result = self._run(dry_run=False)
+        self.assertEqual(self.client.calls, [("stop", "id-c1")])
+        entry = next(d for d in result.report.decisions if d.name == "c1")
+        self.assertEqual(entry.outcome, "kept")
+        self.assertIs(entry.metadata["stopped"], True)
+        self.assertIn("storage pressure fell to warning", entry.reason)
+        text = format_summary(result.report)
+        self.assertIn("[stopped, not removed]", text)
+        self.assertNotIn("unowned:", text)
+
+    def test_alerts_use_final_pressure_without_changing_planning_threshold(self):
+        self.config.storage.warning_percent = 70
+        self.config.storage.routine_percent = 75
+        self.config.storage.aggressive_percent = 85
+        self.config.storage.critical_percent = 90
+        self.config.alerts.command = "mock-alert"
+        self.config.alerts.critical_cooldown_minutes = 0
+        for before, after, planned, label in (
+            (95, 72, "critical", "warning"),
+            (80, 95, "routine", "critical"),
+            (95, 80, "critical", None),
+            (95, 60, "critical", None),
+            (95, None, "critical", None),
+        ):
+            with self.subTest(before=before, after=after), \
+                 mock.patch("t3lifecycle.reporting.subprocess.run", return_value=mock.Mock(returncode=0)) as alert:
+                initial = StorageSnapshot("/", 100, before, 100 - before, before)
+                final = (StorageSnapshot("/", 100, after, 100 - after, after) if after is not None
+                         else StorageSnapshot("/", 0, 0, 0, 0.0, available=False))
+                with mock.patch("t3lifecycle.executor.snapshot", side_effect=[initial, initial, final]):
+                    result = self._run(dry_run=False, docker=False, caches=False)
+                self.assertEqual(result.report.threshold["level"], planned)
+                if label is None:
+                    alert.assert_not_called()
+                else:
+                    alert.assert_called_once()
+                    self.assertIn(f"storage {after}% ({label})", alert.call_args.kwargs["input"])
 
     def test_stale_report_only_actions_cannot_execute(self):
         runner = StubRunner()
@@ -2251,7 +2445,8 @@ class RegressionTests(unittest.TestCase):
             config.alerts.webhook_url = "not a url"
             report = mock.Mock()
             report.threshold = {"level": "warning"}
-            report.storage_after = StorageSnapshot("/", 1, 1, 0, 50.0)
+            config.storage.min_free_gib = 0
+            report.storage_after = StorageSnapshot("/", 100, 71, 29, 71.0)
             report.reclaimed_bytes = 0
             report.counts = {}
             report.to_dict.return_value = {}
@@ -2322,6 +2517,21 @@ class RegressionTests(unittest.TestCase):
             registry = Registry.load(path)
             self.assertFalse(registry.load_failed)
 
+    def test_registry_rejects_explicit_unsupported_schema_without_writing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "registry.json"
+            self.assertFalse(Registry.load(path).load_failed)
+            for schema in (0, 2, -1, True, 1.0, "1", None):
+                with self.subTest(schema=schema):
+                    contents = json.dumps({"schema": schema, "resources": {}})
+                    path.write_text(contents)
+                    registry = Registry.load(path)
+                    self.assertTrue(registry.load_failed)
+                    self.assertTrue(any("unsupported schema" in w for w in registry.warnings))
+                    with self.assertRaises(RegistryError):
+                        registry.save()
+                    self.assertEqual(path.read_text(), contents)
+
     def test_registry_read_permission_error_is_recorded(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "registry.json"
@@ -2342,6 +2552,15 @@ class RegressionTests(unittest.TestCase):
             current = storage_snapshot(config)
             self.assertFalse(current.available)
             self.assertIn("not a mount point", current.error)
+
+    def test_invalid_mount_path_returns_unavailable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = make_config(Path(tmp))
+            config.storage.check_mount = "/invalid\0mount"
+            current = storage_snapshot(config)
+            self.assertFalse(current.available)
+            self.assertIn("storage.check_mount", current.error)
+            self.assertFalse(evaluate(config, current).should_cleanup)
 
     def test_bind_mount_requires_matching_path_and_open_mount_id(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2469,6 +2688,28 @@ class RegressionTests(unittest.TestCase):
         )
         self.assertIsNone(_registered_worktrees(runner, "/repo"))
 
+    def test_git_probe_ignores_callers_repository_environment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            clean = Path(tmp) / "clean"
+            dirty = Path(tmp) / "dirty"
+            runner = CommandRunner()
+            for repo in (clean, dirty):
+                repo.mkdir()
+                for args in (["init", "-q"], ["-c", "user.name=Test", "-c", "user.email=test@example.com",
+                                               "commit", "--allow-empty", "-qm", "initial"]):
+                    result = runner.run(["git", "-C", str(repo), *args])
+                    self.assertTrue(result.ok, result.stderr)
+            (dirty / "untracked").write_text("change")
+            with mock.patch.dict(os.environ, {
+                "GIT_DIR": str(clean / ".git"),
+                "GIT_WORK_TREE": str(clean),
+                "GIT_COMMON_DIR": str(clean / ".git"),
+                "GIT_INDEX_FILE": str(clean / ".git" / "index"),
+            }):
+                self.assertFalse(git_dirty(runner, str(clean))[0])
+                self.assertTrue(git_dirty(runner, str(dirty))[0])
+                self.assertEqual(_registered_worktrees(runner, str(dirty)), [str(dirty)])
+
     def test_audit_excludes_worktree_containing_a_project_workspace(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -2514,6 +2755,7 @@ class RegressionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             config = make_config(Path(tmp))
             config.alerts.command = "true"
+            config.storage.min_free_gib = 0
             (config.state_path / "last-alert").write_text("2026-12-01T10:00:00")
             report = mock.Mock(
                 threshold={"level": "warning"},

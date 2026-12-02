@@ -57,10 +57,12 @@ def snapshot(config: Config) -> StorageSnapshot:
     # A directory that is not itself a mount point resolves to its parent
     # filesystem, whose pressure must not authorise cleanup here.
     try:
+        if "\0" in mount:
+            raise ValueError("configured storage.check_mount contains a NUL byte")
         if sys.platform == "linux":
             return _linux_mount_snapshot(mount)
         is_mount = os.path.ismount(mount)
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         return StorageSnapshot(
             mount=mount,
             total_bytes=0,

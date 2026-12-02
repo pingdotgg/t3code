@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .config import Config
 from .model import Report, human_bytes, iso, utcnow
+from .storage import evaluate
 
 
 class LockBusy(RuntimeError):
@@ -133,7 +134,11 @@ def _prune_reports(reports: Path, keep: int) -> None:
 
 
 def send_alert(config: Config, report: Report) -> list[str]:
-    if report.threshold.get("level") not in {"warning", "critical", "aggressive"}:
+    observed = report.storage_after
+    if observed is None:
+        return []
+    level = evaluate(config, observed).level
+    if level not in {"warning", "critical", "aggressive"}:
         return []
     if not config.alerts.webhook_url and not config.alerts.command:
         return []
@@ -152,8 +157,8 @@ def send_alert(config: Config, report: Report) -> list[str]:
             pass
     errors: list[str] = []
     summary = (
-        f"T3 Code storage {report.storage_after.used_percent if report.storage_after else '?'}% "
-        f"({report.threshold.get('level')}): reclaimed {human_bytes(report.reclaimed_bytes)}, "
+        f"T3 Code storage {observed.used_percent}% ({level}): "
+        f"reclaimed {human_bytes(report.reclaimed_bytes)}, "
         f"removed {report.counts.get('removed', 0)}, kept {report.counts.get('kept', 0)}, "
         f"failed {report.counts.get('failed', 0)}"
     )
@@ -213,8 +218,11 @@ def format_summary(report: Report) -> str:
         f"kept={report.counts.get('kept', 0)} failed={report.counts.get('failed', 0)}",
     ]
     for decision in report.decisions:
-        if decision.outcome in {"removed", "planned", "failed"} or decision.metadata.get("reportOnly"):
+        stopped = decision.metadata.get("stopped") is True
+        if decision.outcome in {"removed", "planned", "failed"} or decision.metadata.get("reportOnly") or stopped:
             suffix = f" [{human_bytes(decision.bytes)}]" if decision.bytes else ""
+            if stopped and decision.outcome != "removed":
+                suffix += " [stopped, not removed]"
             lines.append(f"  {decision.outcome:7} {decision.kind:12} {decision.name}: {decision.reason}{suffix}")
             if decision.error:
                 lines.append(f"          error: {decision.error}")

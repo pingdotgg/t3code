@@ -4,6 +4,7 @@ import json
 import os
 import shlex
 import stat
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -462,6 +463,8 @@ def execute_cache_decision(
     decision: Decision,
     runner: CommandRunner,
     dry_run: bool,
+    *,
+    before_action: Callable[[], bool] | None = None,
 ) -> None:
     if decision.outcome != "planned":
         return
@@ -474,6 +477,8 @@ def execute_cache_decision(
         command = action[4:]
         argv = shlex.split(command)
         before = dir_size(Path(decision.name)) if Path(decision.name).exists() else 0
+        if before_action is not None and not before_action():
+            return
         result = runner.run(argv, timeout=600)
         after = dir_size(Path(decision.name)) if Path(decision.name).exists() else 0
         if result.ok:

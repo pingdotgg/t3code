@@ -42,26 +42,32 @@ These are enforced in code, not just documented:
   running containers, and attached networks.
 - **Fail closed.** If the T3 state database is missing, unreadable, or only
   partially read, the snapshot is marked unavailable and no T3-owned destructive
-  action runs. There is no fallback to a stale snapshot. Likewise, if any Docker
-  listing command fails, any inspect call fails, or any inspect response is
-  malformed or omits a requested resource, the inventory is treated as
-  incomplete and every Docker removal and prune action is disabled for that
-  sweep.
+  action runs. There is no fallback to a stale snapshot. A failed Docker CLI
+  listing or inspect, or an inspect response that is malformed or incomplete,
+  disables Docker removal and prune actions for the sweep. Optional local
+  volume probe failures limit the volume report instead.
 - **Report-only resources.** The companion never removes volumes, worktrees,
   scratch folders, or Playwright directories. Docker cannot bind a name-based
   volume delete to the inspected instance. T3 can bind paths while a companion
-  sweep is running, so leave worktrees and scratch to T3's built-in cleanup.
-  Playwright directory removal could cross a mount or race with a new reference.
+  sweep is running. T3's built-in cleanup manages eligible thread worktrees
+  but only reports orphan worktrees. Playwright directory removal could cross
+  a mount or race with a new reference.
 - **Volume inspection fails closed.** Local size, content and backing-store
   identity require a verified native Linux Unix-socket peer with the same mount
   namespace and filesystem root. The read-only volume response on that same
-  connection must match Docker CLI metadata. This requires Linux 6.5+ peer PID
-  handles and a directly listening, root-owned `/usr/bin/dockerd`. Socket proxies,
-  socket activation without a verifiable `dockerd` peer, rootless daemons,
-  SSH/TCP contexts, and unverifiable configurations are metadata-only. Their
-  paths are never probed locally and those volumes cannot be adopted without a
-  backing-store identity. Unknown content uses the longer data-volume reporting
-  window. A stopped container or missing worktree does not make data disposable.
+  connection must match Docker CLI metadata before and after the local probe.
+  This requires Linux 6.5+ peer PID
+  handles and a directly listening, root-owned `/usr/bin/dockerd`. With systemd
+  socket activation (`dockerd -H fd://`), a listener owned by systemd does not
+  prove dockerd's identity. The audit warns that identity, size and contents
+  were not measured; metadata-only reporting is supported without changing
+  the service. Socket proxies, rootless daemons, SSH/TCP contexts, and other
+  unverified endpoints also stay metadata-only. Local volumes with driver
+  options (such as bind or NFS mounts) stay metadata-only because a mounted
+  inode is not the Docker volume's identity. Without a verified backing-store
+  identity, volume adoption is unavailable. Unknown content uses the longer
+  data-volume reporting window. A stopped container or missing worktree does
+  not make data disposable.
 - **Re-check before Docker mutations.** The executor refreshes Docker and T3
   state, identity, ownership, task retirement, retention and relevant worktree
   state before supported mutations. A stopped container is revalidated before
@@ -103,6 +109,10 @@ These are enforced in code, not just documented:
 | >= 90% | critical   | Shortest prune windows and critical alert                                             |
 
 Free space below `storage.min_free_gib` raises the level to at least routine.
+Sweeps recheck pressure just before each cleanup command, including opt-in
+container stops and the removals that follow. Alerts use the final reading;
+sweep reports retain the planning threshold for audit. Only warning,
+aggressive and critical levels alert; routine pressure does not.
 `storage.check_mount` names a mounted filesystem. Linux checks the service's
 mount namespace and accepts same-filesystem bind mounts, but rejects an
 unmounted directory or a filesystem with no measurable capacity.
@@ -164,9 +174,9 @@ refused, `75` another sweep holds the lock.
 
 Set `storage.auto_cleanup = false` for monitoring without automatic mutations.
 Warning-level alerts still run; routine-and-higher sweeps still publish reports
-and send alerts as configured. Automatic dry-runs also publish reports and
-alerts without executing cleanup. `audit` and manual dry-runs do not write a
-report. Manual `clean --apply` is independent of `storage.auto_cleanup`.
+and alert if the final level qualifies. Automatic dry-runs use the same report
+and alert rules without executing cleanup. `audit` and manual dry-runs do not
+write a report. Manual `clean --apply` is independent of `storage.auto_cleanup`.
 
 Reports, journals, and the registry live in
 `/opt/t3code/userdata/resource-lifecycle/` by default:

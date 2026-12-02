@@ -39,6 +39,16 @@ class CommandResult:
         return self.returncode == 0 and not self.timed_out
 
 
+# `git rev-parse --local-env-vars`: these describe the caller's repository,
+# not the worktree explicitly targeted by a lifecycle probe.
+_GIT_LOCAL_ENV = frozenset({
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT", "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE",
+    "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE",
+    "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX",
+    "GIT_SHALLOW_FILE", "GIT_COMMON_DIR",
+})
+
 class CommandRunner:
     def __init__(self, timeout: float = 60.0) -> None:
         self.timeout = timeout
@@ -47,9 +57,13 @@ class CommandRunner:
     def run(self, args: Sequence[str], timeout: float | None = None, check: bool = False) -> CommandResult:
         argv = [str(a) for a in args]
         self.commands.append(argv)
+        env = None
+        if argv[:2] == ["git", "-C"]:
+            env = {key: value for key, value in os.environ.items() if key not in _GIT_LOCAL_ENV}
         try:
             proc = subprocess.run(
                 argv,
+                env=env,
                 capture_output=True,
                 text=True,
                 timeout=timeout if timeout is not None else self.timeout,
@@ -285,18 +299,22 @@ class DockerClient:
             return None
         return endpoint[len("unix://"):]
 
-    def _inspect_local_volumes(self, names: list[str]) -> list[dict[str, Any]] | None:
+    def _inspect_local_volumes(
+        self, names: list[str], warnings: list[str],
+    ) -> dict[str, dict[str, Any]] | None:
         endpoint = self._unix_endpoint()
         if not endpoint:
             return None
-        result: list[dict[str, Any]] = []
+        result: dict[str, dict[str, Any]] = {}
         for name in names:
+            verified = False
             try:
                 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as peer:
                     peer.settimeout(self.runner.timeout)
                     peer.connect(endpoint)
                     if not _daemon_is_local(peer):
                         return None
+                    verified = True
                     # Read the mountpoint over this same verified connection. A
                     # separate CLI invocation could use a different endpoint.
                     conn = http.client.HTTPConnection("localhost")
@@ -309,18 +327,20 @@ class DockerClient:
                         )
                         with conn.getresponse() as response:
                             if response.status != 200:
-                                return None
+                                raise ValueError(f"HTTP {response.status}")
                             body = response.read(1024 * 1024 + 1)
                     finally:
                         conn.close()
                     if len(body) > 1024 * 1024:
-                        return None
+                        raise ValueError("response exceeds size limit")
                     raw = json.loads(body)
                     if not isinstance(raw, dict) or raw.get("Name") != name:
-                        return None
-                    result.append(raw)
-            except (OSError, ValueError, http.client.HTTPException):
-                return None
+                        raise ValueError("unexpected volume record")
+                    result[name] = raw
+            except (OSError, ValueError, http.client.HTTPException) as exc:
+                if not verified:
+                    return None
+                warnings.append(f"Docker volume {name}: verified daemon inspect failed ({exc})")
         return result
 
     def _inspect(
@@ -475,10 +495,8 @@ class DockerClient:
             )
         volume_names = [line.strip() for line in volume_names_result.stdout.splitlines() if line.strip()]
         records = self._inspect("volume", volume_names, exact_names=True)
-        local_records = self._inspect_local_volumes(volume_names) if records else None
-        local_by_name = {item["Name"]: item for item in local_records or []}
-        if records and local_records is None:
-            inv.warnings.append("Docker volume mountpoints were not probed: daemon locality could not be verified")
+        local_by_name = self._inspect_local_volumes(volume_names, inv.warnings) if records else {}
+        probes: dict[str, tuple[str, int, str]] = {}
         volumes: list[DockerVolume] = []
         for raw in records:
             name = raw.get("Name")
@@ -502,14 +520,19 @@ class DockerClient:
             # Never probe a path from CLI metadata alone. Require the same
             # record from a verified peer and a native local-driver path.
             probe = (
-                local_by_name.get(name) == raw
+                local_by_name is not None
+                and local_by_name.get(name) == raw
                 and raw.get("Driver") == "local"
                 and os.path.isabs(mountpoint)
                 and "\0" not in mountpoint
             )
-            instance = volume_instance_id(mountpoint) if probe else ""
-            size = dir_size(Path(mountpoint)) if instance and measure_volumes else 0
-            content = classify_volume(mountpoint) if instance else "unknown"
+            # With driver options, the inode can identify a mounted filesystem
+            # rather than this Docker volume. Only trust plain directories.
+            if probe and raw.get("Options") in (None, {}):
+                instance = volume_instance_id(mountpoint)
+                if instance:
+                    size = dir_size(Path(mountpoint)) if measure_volumes else 0
+                    probes[name] = (instance, size, classify_volume(mountpoint))
             volumes.append(
                 DockerVolume(
                     name=name,
@@ -518,11 +541,32 @@ class DockerClient:
                     created_at=parse_timestamp(raw.get("CreatedAt")),
                     mountpoint=mountpoint,
                     in_use_by=tuple(in_use_volumes.get(name, [])),
-                    size_bytes=size,
-                    content_kind=content,
                     anonymous=anonymous,
-                    instance_id=instance,
                 )
+            )
+        if probes:
+            # Bind each local observation to the same Docker record after the
+            # filesystem reads. Never publish probes if peer verification fails.
+            rechecked = self._inspect_local_volumes(list(probes), inv.warnings)
+            if rechecked is None:
+                local_by_name = None
+            else:
+                for volume in volumes:
+                    name = volume.name
+                    if name not in probes:
+                        continue
+                    if rechecked.get(name) != local_by_name[name]:
+                        inv.warnings.append(f"Docker volume {name}: metadata could not be confirmed after probing")
+                        continue
+                    if volume_instance_id(volume.mountpoint) != probes[name][0]:
+                        inv.warnings.append(f"Docker volume {name}: backing directory changed during the probe")
+                        continue
+                    volume.instance_id, volume.size_bytes, volume.content_kind = probes[name]
+        if local_by_name is None:
+            inv.warnings.append(
+                "Docker volume identity, size and contents were not measured: the dockerd peer "
+                "could not be verified (including systemd socket activation when systemd owns "
+                "the listener); volume reporting is metadata-only"
             )
         inv.volumes = volumes
 

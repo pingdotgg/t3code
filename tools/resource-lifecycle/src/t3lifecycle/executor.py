@@ -15,6 +15,7 @@ from .config import Config
 from .docker import CommandRunner, DockerClient
 from .model import (
     Decision,
+    DockerInventory,
     Ownership,
     Report,
     human_bytes,
@@ -178,7 +179,8 @@ def build_plan(
 
     if threshold.should_cleanup and not config.storage.auto_cleanup:
         plan.warnings.append(
-            "cleanup threshold reached but storage.auto_cleanup is false; only reporting"
+            "cleanup threshold reached but storage.auto_cleanup is false; "
+            "only automatic cleanup is disabled"
         )
     return plan
 
@@ -214,8 +216,8 @@ def run_cleanup(
     started = utcnow()
     plan = build_plan(config, runner, include_sizes=include_sizes, docker=docker, caches=caches)
     threshold = plan.threshold
-    # Reinspect after inventory: planning may have taken long enough for pressure
-    # to fall below the level that authorised the more aggressive actions.
+    # Reinspect after inventory before starting the sweep. Recheck again at
+    # each command, after its own safety checks and measurements.
     apply_storage = snapshot(config)
     apply_threshold = evaluate(config, apply_storage)
 
@@ -336,6 +338,13 @@ def _execute(config: Config, runner: CommandRunner, plan: Plan, report: Report) 
             )
 
 
+def _pressure_allows(config: Config, plan: Plan, decision: Decision) -> bool:
+    current = evaluate(config, snapshot(config))
+    if _level_rank(current.level) >= _level_rank(plan.level):
+        return True
+    _keep(decision, f"storage pressure fell to {current.level}; {current.reason}")
+    return False
+
 def _execute_one(
     config: Config,
     runner: CommandRunner,
@@ -353,7 +362,10 @@ def _execute_one(
         else:
             # Native cache commands measure the affected path before and after,
             # so a successful exit code does not claim the whole cache.
-            execute_cache_decision(decision, runner, dry_run=False)
+            execute_cache_decision(
+                decision, runner, dry_run=False,
+                before_action=lambda: _pressure_allows(config, plan, decision),
+            )
         return
     if decision.kind == "build-cache":
         # Host-wide BuildKit pruning is not ownership-scoped; require fresh,
@@ -368,10 +380,12 @@ def _execute_one(
             plan.docker_ok = False
             _keep(decision, "ownership registry could not be verified before BuildKit prune")
             return
-        _run_command(runner, decision)
+        if _pressure_allows(config, plan, decision):
+            _run_command(runner, decision)
         return
     if action.startswith("cmd:"):
-        _run_command(runner, decision)
+        if _pressure_allows(config, plan, decision):
+            _run_command(runner, decision)
         return
     if action.startswith("remove-") or action.startswith("stop-"):
         _execute_docker(config, runner, plan, report, decision)
@@ -461,6 +475,20 @@ def _age_too_young(
     return None
 
 
+def _refresh_docker_inventory(client: DockerClient, plan: Plan) -> DockerInventory | None:
+    try:
+        inventory = client.inventory(measure_volumes=False)
+    except Exception as exc:  # noqa: BLE001 - incomplete inventory must latch off Docker actions
+        plan.docker_ok = False
+        plan.warnings.append(f"could not refresh Docker inventory: {exc}")
+        return None
+    if inventory.errors:
+        plan.docker_ok = False
+        plan.warnings.extend(inventory.errors)
+        return None
+    return inventory
+
+
 def _execute_docker(
     config: Config,
     runner: CommandRunner,
@@ -469,11 +497,8 @@ def _execute_docker(
     decision: Decision,
 ) -> None:
     client = DockerClient(runner)
-    inventory = client.inventory(measure_volumes=False)
-    if inventory.errors:
-        # Latch the failure for the rest of the sweep: one incomplete inventory
-        # must not let the next decision remove another resource or prune.
-        plan.docker_ok = False
+    inventory = _refresh_docker_inventory(client, plan)
+    if inventory is None:
         _keep(
             decision,
             "Docker inventory is incomplete; all Docker removal and prune actions "
@@ -499,9 +524,9 @@ def _execute_docker(
     if decision.kind == "container":
         _execute_container(config, client, plan, live, decision, inventory, planned_identity)
     elif decision.kind == "network":
-        _execute_network(config, client, live, decision, inventory, planned_identity)
+        _execute_network(config, client, plan, live, decision, inventory, planned_identity)
     elif decision.kind == "image":
-        _execute_image(config, client, live, decision, inventory, planned_identity)
+        _execute_image(config, client, plan, live, decision, inventory, planned_identity)
     else:
         decision.outcome = "failed"
         decision.error = f"unknown docker decision kind {decision.kind!r}"
@@ -588,6 +613,8 @@ def _execute_container(
         if too_young:
             _keep(decision, f"container no longer meets retention: {too_young}")
             return
+        if not _pressure_allows(config, plan, decision):
+            return
         result = client.stop_container(container.id)
         if not result.ok:
             decision.outcome = "failed"
@@ -598,9 +625,8 @@ def _execute_container(
         decision.metadata["stopped"] = True
         # Re-check after stopping: if the task became active, leave the container
         # stopped for the operator instead of removing it.
-        post_inventory = client.inventory(measure_volumes=False)
-        if post_inventory.errors:
-            plan.docker_ok = False
+        post_inventory = _refresh_docker_inventory(client, plan)
+        if post_inventory is None:
             _keep(
                 decision,
                 "Docker inventory became incomplete while stopping the container; "
@@ -672,6 +698,8 @@ def _execute_container(
     if too_young:
         _keep(decision, f"container no longer meets retention: {too_young}")
         return
+    if not _pressure_allows(config, plan, decision):
+        return
     result = client.remove_container(container.id)
     _finish(result, decision)
 
@@ -679,6 +707,7 @@ def _execute_container(
 def _execute_network(
     config: Config,
     client: DockerClient,
+    plan: Plan,
     live: T3Snapshot,
     decision: Decision,
     inventory,
@@ -722,6 +751,8 @@ def _execute_network(
     if too_young:
         _keep(decision, f"network no longer meets retention: {too_young}")
         return
+    if not _pressure_allows(config, plan, decision):
+        return
     result = client.remove_network(network.id)
     _finish(result, decision)
 
@@ -729,6 +760,7 @@ def _execute_network(
 def _execute_image(
     config: Config,
     client: DockerClient,
+    plan: Plan,
     live: T3Snapshot,
     decision: Decision,
     inventory,
@@ -772,6 +804,8 @@ def _execute_image(
     )
     if too_young:
         _keep(decision, f"image no longer meets retention: {too_young}")
+        return
+    if not _pressure_allows(config, plan, decision):
         return
     result = client.remove_image(image.id)
     _finish(result, decision)

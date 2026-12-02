@@ -43,12 +43,10 @@ class Registry:
                 f"ownership registry {path} must contain a JSON object, not "
                 f"{type(raw).__name__}"
             )
-        schema = raw.get("schema")
-        if schema is not None and (
-            isinstance(schema, bool) or not isinstance(schema, int)
-        ):
+        schema = raw.get("schema", 1)
+        if type(schema) is not int or schema != 1:
             return registry._invalid(
-                f"ownership registry {path} has a non-integer schema"
+                f"ownership registry {path} has an unsupported schema (expected integer 1)"
             )
         if "resources" not in raw:
             # A misspelled key must not read as an empty registry: labels would

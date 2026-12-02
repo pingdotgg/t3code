@@ -287,7 +287,7 @@ def plan_worktrees(
                     "worktree",
                     path,
                     "kept",
-                    "orphan worktree detected; report-only, removal is left to T3's built-in cleanup",
+                    "orphan worktree detected; report-only in both this tool and T3's built-in cleanup",
                     bytes=state.size_bytes or 0,
                     metadata={"reportOnly": True},
                 )
@@ -347,6 +347,8 @@ def audit_scratch(
     if not root.exists():
         return decisions
     referenced = {os.path.realpath(path) for path in snapshot.worktree_threads}
+    # The state loader records CWDs only for sessions not known to be stopped.
+    session_cwds = {cwd for thread in snapshot.threads.values() for cwd in thread.session_cwds}
     project_roots = {
         os.path.realpath(project.workspace_root)
         for project in snapshot.projects.values()
@@ -368,6 +370,11 @@ def audit_scratch(
             real == project or _inside(real, project) or _inside(project, real)
             for project in project_roots
         ):
+            continue
+        if any(_inside(real, cwd) for cwd in session_cwds):
+            decisions.append(Decision(
+                "scratch", str(child), "kept", "live session working directory",
+            ))
             continue
         mtime_value = mtime(child)
         if mtime_value is None:

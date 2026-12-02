@@ -276,22 +276,20 @@ Safe, routine-level actions (no adoption):
 
 | Action                            | Expected reclaim                                 |
 | --------------------------------- | ------------------------------------------------ |
-| BuildKit prune with 512 MiB floor | ~0.6-1.2 GB                                      |
 | `npm cache verify`                | 0-150 MB (observed GC freed 124 MB during audit) |
 | `uv cache prune`                  | 0-100 MB                                         |
 | `pnpm store prune`                | ~0 MB (store is 24 KB)                           |
-| **Total**                         | **~0.7-1.4 GB**                                  |
+| **Total without BuildKit opt-in** | **0-250 MB**                                     |
 
-Expected result: 87% -> roughly 80-83%, without deleting any Docker volume or
-image.
+BuildKit pruning with a 512 MiB floor could reclaim an additional ~0.6-1.2 GB
+only when `safety.build_cache_prune = true`. It is disabled by default and is
+not included in the total above.
 
-Additional recovery, only after explicit adoption and configuration:
+Additional image recovery, only after explicit adoption and configuration:
 
 - Dangling data volumes are not reclaimed by this tool. Any manual removal requires independent operator verification.
 - Adopting retired `tec641`/`tec608` images and running at aggressive level
   makes up to ~1.24 GB eligible.
-- Together that could bring the disk to roughly 70-75%, but only after an
-  operator confirms each resource belongs to a retired task.
 
 Nothing unowned is reclaimed automatically. That is the central safety
 trade-off.
@@ -309,7 +307,11 @@ trade-off.
    exits with code 2 and writes no action journal.
 7. Apply one manual sweep with `clean --apply` during a quiet period and review
    `actions.ndjson`.
-8. Enable `t3-lifecycle.timer` (hourly, persistent, 5-minute jitter).
+8. For automatic cleanup, confirm `storage.auto_cleanup = true` and set
+   `safety.dry_run = false` before enabling `t3-lifecycle.timer` (hourly,
+   persistent, 5-minute jitter). The timer runs `auto`, which does not accept
+   `--force`. For monitoring without automatic mutations, leave dry-run enabled
+   or set `storage.auto_cleanup = false`.
 
 The tool never restarts or signals T3 Code. The final T3 state check is not
 atomic with a Docker command; opting in to stopping retired containers carries
