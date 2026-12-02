@@ -155,7 +155,7 @@ export function SidebarRowLayoutRow() {
                 <T>Sidebar thread rows</T>
               </DialogTitle>
               <DialogDescription>
-                <T>Drag items to move them, or off the card to hide them. Click one for options.</T>
+                <T>Drag items to move them. Click one for options.</T>
               </DialogDescription>
             </DialogHeader>
             <DialogPanel>
@@ -596,13 +596,14 @@ function SampleRow(props: {
   context: SampleContext;
   layout: SidebarRowLayout;
   remoteLabel: string | null;
-  itemMarks?: boolean;
+  /** The card being arranged shows as the sidebar's selected card, so its edges show. */
+  stage?: boolean;
 }) {
   const { sample, context } = props;
   return (
     <SidebarThreadRow
       preview
-      itemMarks={props.itemMarks}
+      itemMarks={props.stage}
       previewTerminalIds={sample.terminalIds}
       thread={sample.thread}
       variant="card"
@@ -617,7 +618,7 @@ function SampleRow(props: {
       sweepAction={null}
       snoozeWakeLabelText={null}
       wokeAt={sample.wokeAt}
-      isActive={false}
+      isActive={props.stage === true}
       isRouteThread={false}
       isOnScreen={false}
       readOpensPullRequestsInRightPanel={() => false}
@@ -709,13 +710,7 @@ function Stage(props: {
         style={{ width: props.width }}
       >
         <ul role="presentation" inert className="flex flex-col p-(--sidebar-content-inset)">
-          <SampleRow
-            sample={sample}
-            context={context}
-            layout={shown}
-            remoteLabel={null}
-            itemMarks
-          />
+          <SampleRow sample={sample} context={context} layout={shown} remoteLabel={null} stage />
         </ul>
         {/* Covers the whole card, so its own hover controls and links never wake under the pointer. */}
         <div className="absolute inset-0">
@@ -733,7 +728,9 @@ function Stage(props: {
               />
             ) : null;
           })}
-          {geometry && drag ? <DropMarks geometry={geometry} target={drag.target} /> : null}
+          {geometry && drag ? (
+            <DropMarks geometry={geometry} target={drag.target} draggedKey={drag.key} />
+          ) : null}
         </div>
       </div>
       <Text
@@ -748,9 +745,16 @@ function Stage(props: {
 }
 
 /** Each line of the card while dragging, and a bar where the item will land. */
-function DropMarks(props: { geometry: DragGeometry; target: DropTarget | null }) {
+function DropMarks(props: {
+  geometry: DragGeometry;
+  target: DropTarget | null;
+  draggedKey: string;
+}) {
   const { geometry, target } = props;
-  const bar = target && target.line !== "hidden" ? insertionBar(geometry, target) : null;
+  const bar =
+    target && target.line !== "hidden"
+      ? insertionBar(geometry, target.line, target.index, props.draggedKey)
+      : null;
   return (
     <div aria-hidden className="pointer-events-none absolute inset-0">
       {CARD_LINES.map((line) => {
@@ -783,12 +787,15 @@ function DropMarks(props: { geometry: DragGeometry; target: DropTarget | null })
 
 function insertionBar(
   geometry: DragGeometry,
-  target: DropTarget & { line: SidebarRowVisibleLine },
+  lineName: SidebarRowVisibleLine,
+  index: number,
+  draggedKey: string,
 ) {
-  const line = geometry.lines[target.line];
-  const items = geometry.items.filter((item) => item.line === target.line);
-  const after = items[target.index - 1]?.box;
-  const before = items[target.index]?.box;
+  const line = geometry.lines[lineName];
+  // The index counts the line's other items, as a move takes the dragged one out first.
+  const items = geometry.items.filter((item) => item.line === lineName && item.key !== draggedKey);
+  const after = items[index - 1]?.box;
+  const before = items[index]?.box;
   const x = before
     ? before.left - 3
     : after
@@ -1284,7 +1291,8 @@ function measureGeometry(
     width: (rect.right - rect.left) / scale,
     height: (rect.bottom - rect.top) / scale,
   });
-  const body = card.querySelector("[data-testid=sidebar-row-card] > div");
+  const surface = card.querySelector("[data-testid=sidebar-row-card]");
+  const body = surface?.firstElementChild;
   const lineElements = body ? [...body.children] : [];
   const boxes = measureItems(card);
   const lines = Object.fromEntries(
@@ -1296,7 +1304,7 @@ function measureGeometry(
   return {
     origin: { x: (origin.x - cardRect.left) / scale, y: (origin.y - cardRect.top) / scale },
     scale,
-    card: local(cardRect),
+    card: local(surface?.getBoundingClientRect() ?? cardRect),
     lines,
     // In layout order, so an index counts the items that sit before it.
     items: CARD_LINES.flatMap((line) =>
