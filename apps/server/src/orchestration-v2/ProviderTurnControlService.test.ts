@@ -178,6 +178,7 @@ function layerProjectionStore(
       listLiveNestedThreads: () => Effect.die("unused listLiveNestedThreads"),
       getNextTurnItemOrdinal: () => Effect.die("unused ordinal read"),
       getTurnItem: () => Effect.die("unused turn item read"),
+      getSilentRunIds: () => Effect.die("unused getSilentRunIds"),
       getMessagesById: () => Effect.die("unused getMessagesById"),
       getThreadRecords: () => Effect.die("unused record read"),
       getRuntimeRequest: () => Effect.die("unused getRuntimeRequest"),

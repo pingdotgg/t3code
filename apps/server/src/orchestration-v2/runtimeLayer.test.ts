@@ -8612,6 +8612,68 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
+  it.effect.each(["manual", "automatic"])(
+    "settling a thread stops its idle compaction: %s",
+    (mode) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const prefix = `idle-compaction-settle-${mode}`;
+        const threadId = ThreadId.make(prefix);
+        const compactId = CommandId.make(`${prefix}-compact`);
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${prefix}-create`),
+          threadId,
+          projectId: ProjectId.make(`${prefix}-project`),
+          title: "Idle compaction settle",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: process.cwd(),
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "agent",
+          creationSource: "server",
+          commandId: compactId,
+          threadId,
+          messageId: MessageId.make(`${prefix}-compact`),
+          text: "/compact",
+          attachments: [],
+          idleCompaction: "beforeCacheExpires",
+          dispatchMode: { type: "start_immediately" },
+        });
+
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(before.runs[0]?.status, "starting");
+        const settleCommand = Effect.gen(function* () {
+          if (mode === "manual") return { type: "thread.settle" as const };
+          const store = yield* ProjectionStore.ProjectionStoreV2;
+          const [candidate] = yield* store.getSettlementCandidates(threadId);
+          assert.isDefined(candidate, "the sweep must see the thread during idle compaction");
+          return { type: "thread.auto-settle" as const, snapshotAt: candidate.updatedAt };
+        });
+        yield* orchestrator.dispatch({
+          ...(yield* settleCommand),
+          commandId: CommandId.make(`${prefix}-settle`),
+          threadId,
+        });
+
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(after.runs[0]?.status, "interrupted");
+        assert.isNotNull(after.thread.settledAt);
+        const effects = yield* outbox.listByCommandId(compactId);
+        assert.equal(
+          effects.find((effect) => effect.request.type === "provider-turn.start")?.status,
+          "cancelled",
+        );
+      }),
+  );
+
   it.effect("keeps a linked environment's sender on started and queued messages", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
