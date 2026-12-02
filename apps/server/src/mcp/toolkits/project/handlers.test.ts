@@ -66,6 +66,7 @@ const clientLaunchHarness = (input: {
   readonly launched: Array<ThreadLaunch.ThreadLaunchInput>;
   readonly workspaceRoot?: string;
   readonly checkWorktreeBase?: ThreadLaunch.ThreadLaunchService["Service"]["checkWorktreeBase"];
+  readonly agentSetupScriptSkipped?: ThreadLaunch.ThreadLaunchService["Service"]["agentSetupScriptSkipped"];
   readonly hostedAppUrl?: string;
   /** The orchestrator refuses the new thread's mode, as under a managed ceiling. */
   readonly refusedByCeiling?: true;
@@ -154,6 +155,7 @@ const clientLaunchHarness = (input: {
     }),
     Layer.mock(ThreadLaunch.ThreadLaunchService)({
       checkWorktreeBase: input.checkWorktreeBase ?? (() => Effect.void),
+      agentSetupScriptSkipped: input.agentSetupScriptSkipped ?? (() => Effect.succeed(false)),
       launch: (launch) => {
         input.launched.push(launch);
         if (input.refusedByCeiling) {
@@ -1047,6 +1049,35 @@ it.effect("a worktree launch that omits startFromOrigin follows the new-worktree
       const strategy = { type: "worktree", baseRef: "main", startFromOrigin: expected };
       expect(checked).toEqual([strategy]);
       expect(launched.map((launch) => launch.workspaceStrategy)).toEqual([strategy]);
+    }
+  }),
+);
+
+it.effect("a worktree launch tells the agent when its setup script will not run", () =>
+  Effect.gen(function* () {
+    for (const skipped of [true, false]) {
+      const { projectId, dependencies } = clientLaunchHarness({
+        runtimeModeCeiling: "auto",
+        launched: [],
+        agentSetupScriptSkipped: () => Effect.succeed(skipped),
+      });
+      const toolkit = yield* ProjectToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+            Layer.provide(dependencies),
+          ),
+        ),
+      );
+      const result = (yield* toolkit
+        .handle("t3_thread_launch", {
+          title: "Fix",
+          projectId,
+          workspaceStrategy: { type: "worktree", baseRef: "main" },
+        })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies))).at(-1)?.result as {
+        note?: string;
+      };
+      expect(result.note).toBe(skipped ? ThreadLaunch.AGENT_SETUP_SCRIPT_SKIPPED_NOTE : undefined);
     }
   }),
 );

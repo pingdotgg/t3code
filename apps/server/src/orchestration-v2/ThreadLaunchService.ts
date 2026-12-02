@@ -1,6 +1,7 @@
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import { resolveProjectScripts, setupProjectScript } from "@t3tools/shared/projectScripts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
@@ -15,6 +16,7 @@ import {
   type OrchestrationV2ProviderThreadNativeMetadata,
   type OrchestrationV2ThreadProjection,
   type ProviderDriverKind,
+  type ProjectScript,
   type ProviderInteractionMode,
   type ThreadToolOverrides,
   ProjectId,
@@ -134,6 +136,9 @@ export interface ThreadLaunchInput {
   /** The workflow run this thread is an agent step of. */
   readonly workflowRun?: OrchestrationV2WorkflowOrigin;
 }
+
+export const AGENT_SETUP_SCRIPT_SKIPPED_NOTE =
+  "Project setup scripts do not run for a worktree an agent starts from a thread below Full access.";
 
 type PreparationInput = Pick<
   ThreadLaunchInput,
@@ -287,6 +292,14 @@ export class ThreadLaunchService extends Context.Service<
       | ThreadManagement.ThreadManagementProviderInstanceDisabledError
     >;
     readonly prepareRun: (input: ThreadLaunchPreparationInput) => Effect.Effect<void>;
+    /**
+     * Whether preparing this thread's worktree skips the project's setup script because the
+     * agent asked from a thread below Full access, for the asking agent's tool result.
+     */
+    readonly agentSetupScriptSkipped: (input: {
+      readonly threadId: ThreadId;
+      readonly askedByThreadId: ThreadId | undefined;
+    }) => Effect.Effect<boolean>;
   }
 >()("t3/orchestration-v2/ThreadLaunchService") {}
 
@@ -350,7 +363,7 @@ const make = Effect.gen(function* () {
    * of the project's code, since fetching and checking out in between can take minutes.
    */
   const projectCommandsFor = Effect.fn("ThreadLaunchService.projectCommandsFor")(function* (
-    input: PreparationInput,
+    input: Pick<PreparationInput, "askedByAgent" | "linkOrigin">,
     threadId: ThreadId,
   ) {
     if (input.askedByAgent === undefined)
@@ -368,6 +381,17 @@ const make = Effect.gen(function* () {
       maxRuntimeMode,
     );
   });
+
+  const hasSetupScript = (project: {
+    readonly id: ProjectId;
+    readonly scripts: ReadonlyArray<ProjectScript>;
+  }) =>
+    serverSettings.getSettings.pipe(
+      Effect.map(
+        (settings) => setupProjectScript(resolveProjectScripts(settings, project)) !== null,
+      ),
+      Effect.orElseSucceed(() => false),
+    );
 
   // Who sent a run's message asked for the run; preparing it again asks for the same run.
   const askedByAgent = (
@@ -1146,7 +1170,9 @@ const make = Effect.gen(function* () {
         worktreePath === null
           ? ({ status: "no-script" } as const)
           : (yield* projectCommandsNow) === "agent-below-full-access"
-            ? ({ status: "agent-below-full-access" } as const)
+            ? (yield* hasSetupScript(project))
+              ? ({ status: "agent-below-full-access" } as const)
+              : ({ status: "no-script" } as const)
             : yield* setupScripts
                 .runForThread({
                   threadId,
@@ -1217,8 +1243,7 @@ const make = Effect.gen(function* () {
           yield* setupTracker.stageStatus(threadId, "setup-script", "done");
         }
       } else if (setup.status === "agent-below-full-access") {
-        const message =
-          "Project setup scripts do not run for a worktree an agent starts from a thread below Full access.";
+        const message = AGENT_SETUP_SCRIPT_SKIPPED_NOTE;
         yield* setupTracker.stageStatus(threadId, "setup-script", "skipped", message);
         // The setup card is dropped soon after preparation; the run keeps the reason.
         if (runId !== null)
@@ -1940,6 +1965,27 @@ const make = Effect.gen(function* () {
       return repositories;
     });
 
+  const agentSetupScriptSkipped: ThreadLaunchService["Service"]["agentSetupScriptSkipped"] =
+    Effect.fn("ThreadLaunchService.agentSetupScriptSkipped")(function* (input) {
+      const thread = yield* threads
+        .getThreadShell(input.threadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (thread === null) return false;
+      const project = yield* projects.getById(thread.projectId).pipe(
+        Effect.map(Option.getOrUndefined),
+        Effect.orElseSucceed(() => undefined),
+      );
+      if (project === undefined || !(yield* hasSetupScript(project))) return false;
+      const asked = yield* projectCommandsFor(
+        {
+          askedByAgent: { threadId: input.askedByThreadId },
+          ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
+        },
+        input.threadId,
+      );
+      return asked === "agent-below-full-access";
+    });
+
   return ThreadLaunchService.of({
     launch,
     checkWorktreeBase,
@@ -1948,6 +1994,7 @@ const make = Effect.gen(function* () {
     resolveClientWorkspaceStrategy,
     retryPreparation,
     prepareRun,
+    agentSetupScriptSkipped,
   });
 });
 

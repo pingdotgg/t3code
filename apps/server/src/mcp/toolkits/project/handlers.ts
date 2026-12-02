@@ -532,6 +532,14 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         );
         const thread = result.projection.thread;
         const run = result.projection.runs.find((run) => run.userMessageId === messageId);
+        const setupSkipped =
+          strategy?.type === "worktree" &&
+          (yield* (yield* ThreadLaunch.ThreadLaunchService).agentSetupScriptSkipped({
+            threadId: thread.id,
+            // Preparation asks the message's sender, or the new thread when there is none.
+            askedByThreadId:
+              !input.message?.trim() && attachments.length === 0 ? undefined : caller?.id,
+          }));
         return {
           threadId: thread.id,
           link: McpInvocationContext.threadLinkFor(scope, thread.id, thread.title),
@@ -539,6 +547,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           modelSelection: thread.modelSelection,
           runId: run?.id ?? null,
           status: run?.status ?? null,
+          ...(setupSkipped ? { note: ThreadLaunch.AGENT_SETUP_SCRIPT_SKIPPED_NOTE } : {}),
         };
       }),
     // The launched thread carries the caller's link, if it has one.
