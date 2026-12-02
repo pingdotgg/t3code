@@ -1325,7 +1325,7 @@ async function archive(path: string): Promise<Map<string, string>> {
           reject(new Error("Encrypted archive"));
           return;
         }
-        if (!/\.(xml|rels|xhtml|html|htm|opf|svg)$/i.test(entry.fileName)) {
+        if (!/\.(xml|rels|xhtml|xht|html|htm|opf|svg)$/i.test(entry.fileName)) {
           zip.readEntry();
           return;
         }
