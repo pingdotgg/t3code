@@ -63,9 +63,9 @@ import {
   type ComponentProps,
   type ReactNode,
 } from "react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { mFallback, msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react";
 
-import { m, type MessageResolver } from "~/i18n/messages";
+import { m } from "~/i18n/messages";
 
 import { observeIntersection } from "~/lib/observeIntersection";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
@@ -217,8 +217,6 @@ const NO_SLICES: ReadonlyArray<DiffSlice> = [];
 // Query results outlive the panel's slices, so their parses survive closing and reopening
 // without retaining anything beyond the query cache's lifetime.
 const sliceParses = new WeakMap<PullRequestDiffResult, Map<string, RenderablePatch | null>>();
-// Cached parses keep a raw patch's reason untranslated; the view resolves it in the UI language.
-const keepMessage = ((message: string) => message) as MessageResolver;
 
 function parseSlice(slice: DiffSlice, cacheKey: string, ignoreWhitespace: boolean) {
   let parses = sliceParses.get(slice.source);
@@ -231,7 +229,8 @@ function parseSlice(slice: DiffSlice, cacheKey: string, ignoreWhitespace: boolea
     slice.patch,
     cacheKey,
     { compactPartialHunkOffsets: true, ignoreWhitespace },
-    keepMessage,
+    // Cached parses keep a raw patch's reason in English; the view resolves it in the UI language.
+    mFallback,
   );
   parses.set(cacheKey, parsed);
   return parsed;
@@ -341,8 +340,8 @@ function FileViewedToggle({
         <Checkbox
           aria-label={
             stale
-              ? gt("Changed", { $context: "file changed since viewed" })
-              : gt("Viewed", { $context: "file marked as viewed" })
+              ? gt({ context: "file changed since viewed" })`Changed`
+              : gt({ context: "file marked as viewed" })`Viewed`
           }
           checked={viewed}
           onCheckedChange={(next, details) =>
@@ -482,7 +481,7 @@ function PullRequestCodeTab({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const fixFindingLabel = requestedFixFindingLabel ?? gt("Fix in a thread");
+  const fixFindingLabel = requestedFixFindingLabel ?? gt`Fix in a thread`;
   const resolvedTheme = useRenderedAppearance();
   const diffThemeName = useDiffThemeName(resolvedTheme);
   // Initialize the shared tokenizer and workers while the diff request is still pending.
@@ -1192,7 +1191,7 @@ function PullRequestCodeTab({
             </Button>
           </>
         ) : diffQuery.isPending ? (
-          gt("Loading more files...")
+          gt`Loading more files...`
         ) : null}
       </div>
     );
@@ -1205,7 +1204,7 @@ function PullRequestCodeTab({
         variant="ghost-muted"
         data-diff-file-key={item.id}
         aria-expanded={!collapsed}
-        aria-label={collapsed ? gt("Expand diff") : gt("Collapse diff")}
+        aria-label={collapsed ? gt`Expand diff` : gt`Collapse diff`}
         className="mr-1"
         onClick={(event) => {
           event.stopPropagation();
@@ -1412,11 +1411,11 @@ function PullRequestCodeTab({
           kind="draft"
           rangeLabel={`${draft.path}:${getReviewPositionAnchor(draft.position).line}`}
           completionScope={canCommentOnLines ? completionScope : null}
-          submitLabel={canCommentOnLines ? gt("Add to review") : gt("Add to agent")}
+          submitLabel={canCommentOnLines ? gt`Add to review` : gt`Add to agent`}
           {...(canCommentOnLines && onAddToAgentSelection
             ? {
                 secondaryAction: {
-                  label: gt("Add to agent"),
+                  label: gt`Add to agent`,
                   onAction: (text: string) =>
                     finishSelection(draft, text, (comment) =>
                       onAddToAgentSelection({ comment, request: text }),
@@ -1454,7 +1453,7 @@ function PullRequestCodeTab({
     </div>
   );
 
-  const scopeLabel = selectedCommit ? selectedCommit.messageHeadline : gt("All commits");
+  const scopeLabel = selectedCommit ? selectedCommit.messageHeadline : gt`All commits`;
   const reportedFileCount = selectedCommit ? selectedCommit.changedFiles : detail.changedFiles;
   const scopeFileCount = hideTestFiles ? 0 : (reportedFileCount ?? 0);
   const fileCount = Math.max(scopeFileCount, files.length);
@@ -1476,9 +1475,13 @@ function PullRequestCodeTab({
       : "";
   const hiddenTestFilesLabel =
     hiddenTestFileCount > 0
-      ? gt("{count, plural, one {{count} test file hidden} other {{count} test files hidden}}", {
-          count: hiddenTestFileCount,
-        })
+      ? gt`${plural(
+          { count: hiddenTestFileCount },
+          {
+            one: part`${{ count: hiddenTestFileCount }} test file hidden`,
+            other: part`${{ count: hiddenTestFileCount }} test files hidden`,
+          },
+        )}`
       : null;
   const changeIgnoreWhitespace = (next: boolean) => {
     setIgnoreWhitespaceOverride(next);
@@ -1493,7 +1496,7 @@ function PullRequestCodeTab({
             <DropdownMenuTrigger
               render={<Button size="xs" variant="secondary" />}
               className="min-w-0 max-w-64 shrink-[999]"
-              aria-label={gt("Diff scope: {scope}", { scope: scopeLabel })}
+              aria-label={gt`Diff scope: ${{ scope: scopeLabel }}`}
             >
               <span className={cn("truncate", selectedCommit && "hidden @xl:inline")}>
                 {scopeLabel}
@@ -1535,10 +1538,13 @@ function PullRequestCodeTab({
                   onClick={() => setVisibleCommitCount((count) => count + COMMIT_PAGE_SIZE)}
                 >
                   <span className="text-muted-foreground">
-                    {gt(
-                      "{count, plural, one {Show more ({count} left)} other {Show more ({count} left)}}",
+                    {gt`${plural(
                       { count: orderedCommits.length - visibleCommitCount },
-                    )}
+                      {
+                        one: part`Show more (${{ count: orderedCommits.length - visibleCommitCount }} left)`,
+                        other: part`Show more (${{ count: orderedCommits.length - visibleCommitCount }} left)`,
+                      },
+                    )}`}
                   </span>
                 </DropdownMenuItem>
               ) : null}
@@ -1548,9 +1554,13 @@ function PullRequestCodeTab({
         <PullRequestMetaLine>
           <span className="flex shrink-0 items-center gap-1.5">
             <span className="tabular-nums">
-              {gt("{count, plural, one {{count} file} other {{count} files}}", {
-                count: fileCount,
-              })}
+              {gt`${plural(
+                { count: fileCount },
+                {
+                  one: part`${{ count: fileCount }} file`,
+                  other: part`${{ count: fileCount }} files`,
+                },
+              )}`}
               {fileCountSuffix}
             </span>
             {hiddenTestFilesLabel !== null && (files.length > 0 || nextCursor !== null) ? (
@@ -1578,8 +1588,8 @@ function PullRequestCodeTab({
               </span>
               <span className="truncate">
                 {viewedFilesStore === "environment"
-                  ? gt("viewed in {app}", { app: APP_BASE_NAME })
-                  : gt("viewed", { $context: "files marked as viewed" })}
+                  ? gt`viewed in ${{ app: APP_BASE_NAME }}`
+                  : gt({ context: "files marked as viewed" })`viewed`}
               </span>
               {viewedFilesStore === "environment" ? (
                 <SharedTooltipTrigger
@@ -1596,7 +1606,7 @@ function PullRequestCodeTab({
                   side="bottom"
                 >
                   <InfoIcon
-                    aria-label={gt("These ticks are kept here, not on the host")}
+                    aria-label={gt`These ticks are kept here, not on the host`}
                     className="text-muted-foreground size-3.5"
                   />
                 </SharedTooltipTrigger>
@@ -1615,7 +1625,7 @@ function PullRequestCodeTab({
                   side="bottom"
                 >
                   <TriangleAlertIcon
-                    aria-label={gt("Your ticks could not be read")}
+                    aria-label={gt`Your ticks could not be read`}
                     className="size-3.5 text-warning-foreground"
                   />
                 </SharedTooltipTrigger>
@@ -1634,7 +1644,7 @@ function PullRequestCodeTab({
                   side="bottom"
                 >
                   <TriangleAlertIcon
-                    aria-label={gt("This count covers only part of the change")}
+                    aria-label={gt`This count covers only part of the change`}
                     className="size-3.5 text-warning-foreground"
                   />
                 </SharedTooltipTrigger>
@@ -1655,7 +1665,7 @@ function PullRequestCodeTab({
               side="bottom"
             >
               <TriangleAlertIcon
-                aria-label={gt("Some of this diff was not shown")}
+                aria-label={gt`Some of this diff was not shown`}
                 className="size-3.5 text-warning-foreground"
               />
             </SharedTooltipTrigger>
@@ -1674,7 +1684,7 @@ function PullRequestCodeTab({
               side="bottom"
             >
               <MessageSquareOffIcon
-                aria-label={gt("Line comments are written from the whole change")}
+                aria-label={gt`Line comments are written from the whole change`}
                 className="size-3.5"
               />
             </SharedTooltipTrigger>
@@ -1688,7 +1698,7 @@ function PullRequestCodeTab({
               <DropdownMenuTrigger
                 render={<Button size="icon-sm" variant="ghost" />}
                 className="@lg:hidden"
-                aria-label={gt("Diff options")}
+                aria-label={gt`Diff options`}
               />
             }
             label={
@@ -1735,7 +1745,7 @@ function PullRequestCodeTab({
             render={
               <Toggle
                 aria-label={
-                  ignoreWhitespace ? gt("Show whitespace changes") : gt("Hide whitespace changes")
+                  ignoreWhitespace ? gt`Show whitespace changes` : gt`Hide whitespace changes`
                 }
                 variant="ghost"
                 size="sm"
@@ -1743,12 +1753,12 @@ function PullRequestCodeTab({
                 onPressedChange={(pressed) => changeIgnoreWhitespace(Boolean(pressed))}
               />
             }
-            label={ignoreWhitespace ? gt("Show whitespace changes") : gt("Hide whitespace changes")}
+            label={ignoreWhitespace ? gt`Show whitespace changes` : gt`Hide whitespace changes`}
           >
             <PilcrowIcon className="size-3.5" />
           </SharedTooltipTrigger>
           <ToggleGroup
-            aria-label={gt("Diff layout")}
+            aria-label={gt`Diff layout`}
             className="shrink-0"
             variant="segmented"
             value={[diffLayout]}
@@ -1759,10 +1769,10 @@ function PullRequestCodeTab({
               }
             }}
           >
-            <Toggle aria-label={gt("Stacked diff view")} value="stacked">
+            <Toggle aria-label={gt`Stacked diff view`} value="stacked">
               <Rows3Icon className="size-3.5" />
             </Toggle>
-            <Toggle aria-label={gt("Split diff view")} value="split">
+            <Toggle aria-label={gt`Split diff view`} value="split">
               <Columns2Icon className="size-3.5" />
             </Toggle>
           </ToggleGroup>
@@ -1770,7 +1780,7 @@ function PullRequestCodeTab({
             render={
               <Toggle
                 aria-label={
-                  wordWrap ? gt("Disable diff line wrapping") : gt("Enable diff line wrapping")
+                  wordWrap ? gt`Disable diff line wrapping` : gt`Enable diff line wrapping`
                 }
                 variant="ghost"
                 size="sm"
@@ -1780,7 +1790,7 @@ function PullRequestCodeTab({
                 }}
               />
             }
-            label={wordWrap ? gt("Disable line wrapping") : gt("Enable line wrapping")}
+            label={wordWrap ? gt`Disable line wrapping` : gt`Enable line wrapping`}
           >
             <TextWrapIcon className="size-3.5" />
           </SharedTooltipTrigger>
@@ -1792,11 +1802,11 @@ function PullRequestCodeTab({
                 type="button"
                 size="icon-sm"
                 variant="ghost"
-                aria-label={allFilesCollapsed ? gt("Expand all files") : gt("Collapse all files")}
+                aria-label={allFilesCollapsed ? gt`Expand all files` : gt`Collapse all files`}
                 onClick={toggleAllFiles}
               />
             }
-            label={allFilesCollapsed ? gt("Expand all files") : gt("Collapse all files")}
+            label={allFilesCollapsed ? gt`Expand all files` : gt`Collapse all files`}
           >
             {allFilesCollapsed ? (
               <ChevronsUpDownIcon className="size-3.5" />
@@ -1809,14 +1819,14 @@ function PullRequestCodeTab({
           <SharedTooltipTrigger
             render={
               <Toggle
-                aria-label={gt("Hide test files")}
+                aria-label={gt`Hide test files`}
                 variant="ghost"
                 size="sm"
                 pressed={hideTestFiles}
                 onPressedChange={(pressed) => setHideTestFiles(Boolean(pressed))}
               />
             }
-            label={hideTestFiles ? gt("Show test files") : gt("Hide test files")}
+            label={hideTestFiles ? gt`Show test files` : gt`Hide test files`}
           >
             <FlaskConicalOffIcon className="size-3.5" />
           </SharedTooltipTrigger>
@@ -1825,14 +1835,14 @@ function PullRequestCodeTab({
           <SharedTooltipTrigger
             render={
               <Toggle
-                aria-label={fileTreeOpen ? gt("Hide file tree") : gt("Show file tree")}
+                aria-label={fileTreeOpen ? gt`Hide file tree` : gt`Show file tree`}
                 variant="ghost"
                 size="sm"
                 pressed={fileTreeOpen}
                 onPressedChange={(pressed) => setFileTreeOpen(Boolean(pressed))}
               />
             }
-            label={fileTreeOpen ? gt("Hide file tree") : gt("Show file tree")}
+            label={fileTreeOpen ? gt`Hide file tree` : gt`Show file tree`}
           >
             <FolderTreeIcon className="size-3.5" />
           </SharedTooltipTrigger>
@@ -1928,10 +1938,14 @@ function PullRequestCodeTab({
   const term = changeRequestTermKind(sourceControlClients.get(detail.provider).changeRequest);
   const diffLoading = (
     <DiffPanelLoadingState
-      label={gt(
-        "Loading {term, select, mr {merge request} cr {change request} other {pull request}} diff...",
+      label={gt`Loading ${select(
         { term },
-      )}
+        {
+          mr: "merge request",
+          cr: "change request",
+          other: "pull request",
+        },
+      )} diff...`}
     />
   );
   if (diffQuery.isPending && loadedSlices.length === 0) {
@@ -1959,20 +1973,22 @@ function PullRequestCodeTab({
       return withToolbar(
         <div className="flex flex-wrap items-center gap-2 px-4 py-5 text-sm text-muted-foreground">
           <p>{hiddenTestFilesLabel}</p>
-          <InlineButton onClick={() => setHideTestFiles(false)}>
-            {gt("Show test files")}
-          </InlineButton>
+          <InlineButton onClick={() => setHideTestFiles(false)}>{gt`Show test files`}</InlineButton>
         </div>,
       );
     }
     return withToolbar(
       <p className="px-4 py-5 text-sm text-muted-foreground">
         {commit === null
-          ? gt(
-              "This {term, select, mr {merge request} cr {change request} other {pull request}} has no file changes.",
+          ? gt`This ${select(
               { term },
-            )
-          : gt("This commit has no file changes.")}
+              {
+                mr: "merge request",
+                cr: "change request",
+                other: "pull request",
+              },
+            )} has no file changes.`
+          : gt`This commit has no file changes.`}
       </p>,
     );
   }
@@ -2000,8 +2016,8 @@ function PullRequestCodeTab({
               <CollapsibleTrigger className="flex w-full items-center gap-1.5 px-4 py-2 text-left text-xs text-muted-foreground">
                 <span>
                   {nextCursor === null
-                    ? gt("Conversations not on the current diff")
-                    : gt("Conversations not on the diff loaded so far")}
+                    ? gt`Conversations not on the current diff`
+                    : gt`Conversations not on the diff loaded so far`}
                 </span>
                 <ChevronRightIcon
                   aria-hidden
@@ -2011,9 +2027,13 @@ function PullRequestCodeTab({
                   {orphanThreads.length}
                 </span>
                 <span className="sr-only">
-                  {gt("{count, plural, one {{count} conversation} other {{count} conversations}}", {
-                    count: orphanThreads.length,
-                  })}
+                  {gt`${plural(
+                    { count: orphanThreads.length },
+                    {
+                      one: part`${{ count: orphanThreads.length }} conversation`,
+                      other: part`${{ count: orphanThreads.length }} conversations`,
+                    },
+                  )}`}
                 </span>
               </CollapsibleTrigger>
             </h2>
@@ -2099,16 +2119,17 @@ function PullRequestCodeTab({
             defaultWidth={320}
             defaultWidthFraction={0.4}
             minWidth={192}
-            resizeLabel={gt("Resize PR Code files")}
+            resizeLabel={gt`Resize PR Code files`}
           >
             <DiffFileTree
-              ariaLabel={gt(
-                "{term, select, mr {Merge request} cr {Change request} other {Pull request}} #{number} files",
+              ariaLabel={gt`${select(
+                { term },
                 {
-                  term,
-                  number: detail.number,
+                  mr: "Merge request",
+                  cr: "Change request",
+                  other: "Pull request",
                 },
-              )}
+              )} #${{ number: detail.number }} files`}
               entries={fileTreeEntries}
               onSelectFile={revealFile}
               footer={
@@ -2123,10 +2144,10 @@ function PullRequestCodeTab({
                       onClick={diffQuery.error !== null ? () => diffQuery.refresh() : loadNextSlice}
                     >
                       {diffQuery.error !== null
-                        ? gt("Retry")
+                        ? gt`Retry`
                         : diffQuery.isPending
-                          ? gt("Loading more files...")
-                          : gt("Load more files")}
+                          ? gt`Loading more files...`
+                          : gt`Load more files`}
                     </Button>
                   </div>
                 )
@@ -2155,10 +2176,10 @@ function WithheldFileNotice({
       <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0 text-warning" />
       <span>
         {status === "error"
-          ? gt("Couldn't load this diff.")
+          ? gt`Couldn't load this diff.`
           : status === "empty"
-            ? gt("No text diff for this file.")
-            : gt("Diff too large to display.")}
+            ? gt`No text diff for this file.`
+            : gt`Diff too large to display.`}
       </span>
       {onLoad === undefined || status === "empty" ? null : (
         <Button
@@ -2167,11 +2188,7 @@ function WithheldFileNotice({
           disabled={status === "loading"}
           onClick={() => onLoad(path)}
         >
-          {status === "loading"
-            ? gt("Loading...")
-            : status === "error"
-              ? gt("Retry")
-              : gt("Load diff")}
+          {status === "loading" ? gt`Loading...` : status === "error" ? gt`Retry` : gt`Load diff`}
         </Button>
       )}
     </div>

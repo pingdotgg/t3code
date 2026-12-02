@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { PasswordResponses, TextLayer, type PDFDocumentProxy } from "pdfjs-dist";
-import { msg, useGT } from "gt-react";
+import { msg, useGT, plural, part } from "gt-react";
 import { m } from "~/i18n/messages";
 import { ChevronDownIcon, ChevronUpIcon, MinusIcon, PlusIcon, ScanIcon } from "lucide-react";
 import { Input } from "~/components/ui/input";
@@ -197,7 +197,7 @@ function PdfPage(props: {
     <>
       <canvas
         ref={canvas}
-        aria-label={gt("Page {number}", { number: String(index + 1) })}
+        aria-label={gt`Page ${{ number: String(index + 1) }}`}
         className="block h-full w-full"
       />
       <div ref={text} data-pdf-text-layer />
@@ -231,7 +231,7 @@ function PdfPage(props: {
               <a
                 key={key}
                 href={`#page=${link.page + 1}`}
-                aria-label={gt("Page {number}", { number: String(link.page + 1) })}
+                aria-label={gt`Page ${{ number: String(link.page + 1) }}`}
                 className="pointer-events-auto absolute"
                 style={style}
                 onClick={(event) => {
@@ -502,48 +502,48 @@ export default function PdfViewer(props: {
       <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-1 border-b border-border/60 px-2 py-1 text-xs">
         <span className="mr-auto px-1 tabular-nums" aria-live="polite">
           {pdf
-            ? gt(
-                "{count, plural, one {{current} / {count} page} other {{current} / {count} pages}}",
+            ? gt`${plural(
+                { count: pdf.numPages },
                 {
-                  count: pdf.numPages,
-                  current: String(current + 1),
+                  one: part`${{ current: String(current + 1) }} / ${{ count: pdf.numPages }} page`,
+                  other: part`${{ current: String(current + 1) }} / ${{ count: pdf.numPages }} pages`,
                 },
-              )
+              )}`
             : "PDF"}
         </span>
         <FileSurfaceAction
-          label={gt("Previous page")}
+          label={gt`Previous page`}
           disabled={!pdf || current === 0}
           onPress={() => showPage(current - 1)}
         >
           <ChevronUpIcon className="size-3.5" />
         </FileSurfaceAction>
         <FileSurfaceAction
-          label={gt("Next page")}
+          label={gt`Next page`}
           disabled={!pdf || current + 1 >= pdf.numPages}
           onPress={() => showPage(current + 1)}
         >
           <ChevronDownIcon className="size-3.5" />
         </FileSurfaceAction>
         <FileSurfaceAction
-          label={gt("Zoom out")}
+          label={gt`Zoom out`}
           disabled={scale <= PDF_MIN_ZOOM}
           onPress={() => changeZoom(stepPdfZoom(scale, -1))}
         >
           <MinusIcon className="size-3.5" />
         </FileSurfaceAction>
         <span className="min-w-14 text-center tabular-nums">
-          {zoom === null ? gt("Fit width") : `${Math.round(scale * 100)}%`}
+          {zoom === null ? gt`Fit width` : `${Math.round(scale * 100)}%`}
         </span>
         <FileSurfaceAction
-          label={gt("Zoom in")}
+          label={gt`Zoom in`}
           disabled={scale >= PDF_MAX_ZOOM}
           onPress={() => changeZoom(stepPdfZoom(scale, 1))}
         >
           <PlusIcon className="size-3.5" />
         </FileSurfaceAction>
         <FileSurfaceAction
-          label={gt("Fit width")}
+          label={gt`Fit width`}
           onPress={() => {
             changeZoom(null);
             scroll.current?.scrollTo({ left: 0 });
@@ -558,8 +558,8 @@ export default function PdfViewer(props: {
             size="compact"
             type="text"
             role="searchbox"
-            aria-label={gt("Find in PDF")}
-            placeholder={gt("Find in PDF")}
+            aria-label={gt`Find in PDF`}
+            placeholder={gt`Find in PDF`}
             value={query}
             onChange={(event) => {
               setQuery(event.target.value);
@@ -579,11 +579,11 @@ export default function PdfViewer(props: {
           <>
             <span role="status">
               {finding
-                ? gt("Searching…")
+                ? gt`Searching…`
                 : (findError ?? `${matches.length ? match + 1 : 0}/${matches.length}`)}
             </span>
             <FileSurfaceAction
-              label={gt("Next matching page")}
+              label={gt`Next matching page`}
               disabled={!matches.length}
               onPress={() => {
                 const next = (match + 1) % matches.length;

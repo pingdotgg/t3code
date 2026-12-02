@@ -1,4 +1,4 @@
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 import { m } from "~/i18n/messages";
 import type { ChatComposerProps } from "./ChatComposer";
 import {
@@ -75,7 +75,9 @@ import {
   useState,
 } from "react";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
-import { isInSideChatPane } from "../../lib/sideChatPane";
+import { isInsideRestingComposerControlScope } from "./composerEventScope";
+import { isEditableFocused } from "../../lib/editableFocus";
+import { isSideChatShortcutTarget } from "./useChatShortcuts";
 import { useStableCallback } from "../../hooks/useStableCallback";
 
 const OPEN_MODAL_DIALOG_SELECTOR =
@@ -309,7 +311,6 @@ export function useComposerStash(input: {
 
     let unrestoredFileNames: string[] = [];
     const expiredFileNames: string[] = [];
-    let restoredFileCount = 0;
     const stashedFiles = entry.files ?? [];
     if (stashedFiles.length > 0) {
       // The composer's attachment refs lag a render behind the store, so an
@@ -384,7 +385,9 @@ export function useComposerStash(input: {
         appendedFiles.push(restored);
       }
       const capacity = remainingComposerAttachmentSlots(
-        (draftNow?.images.length ?? 0) + composerFilesNow.length,
+        (draftNow?.images.length ?? 0) +
+          composerFilesNow.length +
+          countPreparingComposerImages(attachmentTargetKey),
         pendingThreadImportsRef.current.get(composerTargetKey(composerDraftTarget)) ?? 0,
       );
       const filesToAppend = appendedFiles.slice(0, capacity);
@@ -436,20 +439,23 @@ export function useComposerStash(input: {
           setComposerTrigger(null);
           promptChanged = true;
         }
-        restoredFileCount = filesToAppend.length;
       }
     }
 
     let unrestoredImageNames: string[] = [];
     if (entry.attachments.length > 0) {
-      const attachmentDraft = readAttachmentDraft();
+      // The store, not the composer's refs: a paste that just finished is already in the store
+      // and no longer counted as preparing, and files restored above are already in it too.
+      const attachmentDraft = getComposerDraft(composerDraftTarget) ?? { images: [], files: [] };
       const existingIds = new Set(attachmentDraft.images.map((image) => image.id));
       // Filter on the draft store's dedupe key here. Counting a duplicate
       // against capacity would burn a slot the store then refuses to fill,
       // pushing a genuinely unique image into the overflow list for nothing.
       const existingDedupKeys = new Set(attachmentDraft.images.map(composerImageDedupKey));
       const capacity = remainingComposerAttachmentSlots(
-        attachmentDraft.images.length + attachmentDraft.files.length + restoredFileCount,
+        attachmentDraft.images.length +
+          attachmentDraft.files.length +
+          countPreparingComposerImages(attachmentTargetKey),
         pendingThreadImportsRef.current.get(composerTargetKey(composerDraftTarget)) ?? 0,
       );
       const pending = hydrateImagesFromPersisted(entry.attachments).filter(
@@ -489,48 +495,35 @@ export function useComposerStash(input: {
     if (entry.droppedImageNames.length > 0) {
       missingImageReasons.push(
         m(
-          msg("{names} exceeded the stash size limit when this prompt was saved.", {
-            names: entry.droppedImageNames.join(", "),
-          }),
+          msg`${{ names: entry.droppedImageNames.join(", ") }} exceeded the stash size limit when this prompt was saved.`,
         ),
       );
     }
     if (entry.unreadableImageNames && entry.unreadableImageNames.length > 0) {
       missingImageReasons.push(
         m(
-          msg("{names} could not be read when this prompt was saved.", {
-            names: entry.unreadableImageNames.join(", "),
-          }),
+          msg`${{ names: entry.unreadableImageNames.join(", ") }} could not be read when this prompt was saved.`,
         ),
       );
     }
     if (unrestoredImageNames.length > 0) {
       missingImageReasons.push(
         m(
-          msg("{names} could not be restored: the composer is at its {limit}-attachment limit.", {
-            names: unrestoredImageNames.join(", "),
-            limit: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-          }),
+          msg`${{ names: unrestoredImageNames.join(", ") }} could not be restored: the composer is at its ${{ limit: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}-attachment limit.`,
         ),
       );
     }
     if (unrestoredFileNames.length > 0) {
       missingImageReasons.push(
         m(
-          msg("{names} could not be restored: the composer is at its {limit}-attachment limit.", {
-            names: unrestoredFileNames.join(", "),
-            limit: PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
-          }),
+          msg`${{ names: unrestoredFileNames.join(", ") }} could not be restored: the composer is at its ${{ limit: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}-attachment limit.`,
         ),
       );
     }
     if (expiredFileNames.length > 0) {
       missingImageReasons.push(
         m(
-          msg(
-            "{names}: stashed files are kept for 24 hours and this upload expired. Attach the file again.",
-            { names: expiredFileNames.join(", ") },
-          ),
+          msg`${{ names: expiredFileNames.join(", ") }}: stashed files are kept for 24 hours and this upload expired. Attach the file again.`,
         ),
       );
     }
@@ -708,10 +701,7 @@ export function useComposerStash(input: {
           type: "warning",
           title: m(msg("Stash is full")),
           description: m(
-            msg(
-              "The stash holds {max} prompts. Restore or delete one to make room; the composer was left as-is.",
-              { max: MAX_STASH_ENTRIES },
-            ),
+            msg`The stash holds ${{ max: MAX_STASH_ENTRIES }} prompts. Restore or delete one to make room; the composer was left as-is.`,
           ),
           data: { hideCopyButton: true },
         });
@@ -832,10 +822,13 @@ export function useComposerStash(input: {
           type: "warning",
           title: m(msg("Stashed images did not attach")),
           description: m(
-            msg(
-              "{count, plural, one {That prompt was restored or deleted before {count} image finished saving. Re-attach it if you still need it.} other {That prompt was restored or deleted before {count} images finished saving. Re-attach them if you still need them.}}",
+            msg`${plural(
               { count: kept.length },
-            ),
+              {
+                one: part`That prompt was restored or deleted before ${{ count: kept.length }} image finished saving. Re-attach it if you still need it.`,
+                other: part`That prompt was restored or deleted before ${{ count: kept.length }} images finished saving. Re-attach them if you still need them.`,
+              },
+            )}`,
           ),
           data: { hideCopyButton: true },
         });
@@ -876,6 +869,14 @@ export function useComposerStash(input: {
     if (isCommandPaletteOpen() || isRevertingCheckpoint()) return;
     if (isContextMenuOpen() || document.querySelector(OPEN_MODAL_DIALOG_SELECTOR) !== null) return;
     if (!embedded && document.querySelector(OPEN_SHEET_SELECTOR) !== null) return;
+    if (
+      event.target instanceof Element &&
+      isEditableFocused(event.target) &&
+      event.target.closest('[data-testid="composer-editor"]') === null &&
+      !isInsideRestingComposerControlScope(event.target)
+    ) {
+      return;
+    }
     if (pendingUserInputs.length > 0) {
       setIsStashMenuOpen((open) => !open);
       return;
@@ -903,8 +904,8 @@ export function useComposerStash(input: {
       {
         capture: true,
         context: readShortcutContext,
-        // A side chat's composer takes the keys pressed in its pane; the main one takes the rest.
-        when: (event) => isInSideChatPane(event.target) === embedded,
+        // A side chat's composer takes the keys pressed in its pane or its popups; the main one takes the rest.
+        when: (event) => isSideChatShortcutTarget(event.target) === embedded,
       },
     );
   }, [embedded, hiddenThread, handleStashShortcut, readShortcutContext]);

@@ -364,10 +364,14 @@ export const make = Effect.gen(function* () {
         return;
       }
       const uptimeMillis = (yield* Clock.currentTimeMillis) - connector.startedAtMillis;
+      // Uptime alone is not stability: on a dead resolver cloudflared retries edge discovery past the threshold.
+      const stable =
+        uptimeMillis >= RELAY_RESTART_STABLE_UPTIME_MS &&
+        (yield* Deferred.isDone(connector.registered));
       // Back off outside the semaphore so config changes remain responsive; recheck config afterwards.
       const restartDelayMillis = yield* Ref.modify(restartDelayRef, (current) => {
-        if (uptimeMillis >= RELAY_RESTART_STABLE_UPTIME_MS) {
-          return [0, 0];
+        if (stable) {
+          return [0, RELAY_RESTART_BACKOFF_BASE_MS];
         }
         return [
           current,

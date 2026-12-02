@@ -7,7 +7,7 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { PullRequestOperationError, type PullRequestComment } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
-import { useGT } from "gt-react-native";
+import { useGT, select } from "gt-react-native";
 import { use, useRef, useState } from "react";
 import { View } from "react-native";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
@@ -93,15 +93,19 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
     !pr || allowed
       ? null
       : !permissions.connected
-        ? gt("Reconnect to save changes.")
+        ? gt`Reconnect to save changes.`
         : !canWrite
-          ? gt("This device isn't allowed to change source control on this environment.")
+          ? gt`This device isn't allowed to change source control on this environment.`
           : params.field === "comment"
-            ? gt("You can't edit this comment.")
-            : gt(
-                "You can't edit this {term, select, mr {merge request} cr {change request} other {pull request}}.",
+            ? gt`You can't edit this comment.`
+            : gt`You can't edit this ${select(
                 { term },
-              );
+                {
+                  mr: "merge request",
+                  cr: "change request",
+                  other: "pull request",
+                },
+              )}.`;
   const unchanged = draft === null || draft === original;
   const invalid = params.field === "title" && value.trim().length === 0;
   const save = async () => {
@@ -158,7 +162,7 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
       setError(
         cause instanceof Error
           ? (errorDisplayMessage(cause, m) ?? cause.message)
-          : gt("The provider refused the change."),
+          : gt`The provider refused the change.`,
       );
       return;
     }
@@ -168,10 +172,10 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
   };
   const title =
     params.field === "title"
-      ? gt("Edit title")
+      ? gt`Edit title`
       : params.field === "body"
-        ? gt("Edit description")
-        : gt("Edit comment");
+        ? gt`Edit description`
+        : gt`Edit comment`;
   return (
     <PullRequestSheetContent
       busy={busy}
@@ -181,7 +185,7 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
         <Button
           fullWidth
           tone="contrast"
-          label={busy ? gt("Saving…") : gt("Save")}
+          label={busy ? gt`Saving…` : gt`Save`}
           loading={busy}
           disabled={!allowed || unchanged || invalid || original === null || changed !== null}
           onPress={() => void save()}
@@ -198,21 +202,29 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
         autoFocus
         accessibilityLabel={
           params.field === "title"
-            ? gt(
-                "{term, select, mr {Merge request} cr {Change request} other {Pull request}} title",
+            ? gt`${select(
                 { term },
-              )
+                {
+                  mr: "Merge request",
+                  cr: "Change request",
+                  other: "Pull request",
+                },
+              )} title`
             : params.field === "body"
-              ? gt(
-                  "{term, select, mr {Merge request} cr {Change request} other {Pull request}} description",
+              ? gt`${select(
                   { term },
-                )
-              : gt("Comment", { $context: "noun, field label" })
+                  {
+                    mr: "Merge request",
+                    cr: "Change request",
+                    other: "Pull request",
+                  },
+                )} description`
+              : gt({ context: "noun, field label" })`Comment`
         }
         placeholder={
           params.field === "title"
-            ? gt("Title", { $context: "field placeholder" })
-            : gt("Write in Markdown…")
+            ? gt({ context: "field placeholder" })`Title`
+            : gt`Write in Markdown…`
         }
         placeholderTextColorClassName="accent-foreground-muted"
         maxLength={params.field === "title" ? 1024 : 65536}
@@ -230,31 +242,27 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
       {changed ? (
         <View className="gap-2 rounded-[20px] bg-grouped-card p-4">
           <Text className="text-sm text-foreground">
-            {gt(
-              "This description changed elsewhere since you started editing. Your draft is kept above.",
-            )}
+            {gt`This description changed elsewhere since you started editing. Your draft is kept above.`}
           </Text>
           {changedRead ? (
             <Button
               size="compact"
               tone="text"
               label={
-                showCurrent
-                  ? gt("Hide the current description")
-                  : gt("Show the current description")
+                showCurrent ? gt`Hide the current description` : gt`Show the current description`
               }
               onPress={() => setShowCurrent((shown) => !shown)}
             />
           ) : null}
           {changedRead && showCurrent ? (
             <Text selectable className="text-sm text-foreground-muted">
-              {original?.trim() ? original : gt("No description provided.")}
+              {original?.trim() ? original : gt`No description provided.`}
             </Text>
           ) : null}
           <View className="flex-row gap-2">
             <Button
               size="compact"
-              label={gt("Discard my draft")}
+              label={gt`Discard my draft`}
               disabled={!changedRead}
               onPress={() => {
                 setEdit(null);
@@ -264,7 +272,7 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
             <Button
               size="compact"
               tone="primary"
-              label={gt("Keep my draft")}
+              label={gt`Keep my draft`}
               disabled={!changedRead}
               onPress={() => {
                 setEdit((current) => (current ? { body: current.body, original } : current));

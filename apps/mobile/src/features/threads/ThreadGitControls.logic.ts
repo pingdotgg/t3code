@@ -21,13 +21,16 @@ function truncateMiddle(value: string, maxLength: number): string {
   const tailStart = value.length - Math.floor((maxLength - 1) / 2);
   let headEnd = splitsSurrogatePair(value, headLength) ? headLength - 1 : headLength;
   let tailFrom = splitsSurrogatePair(value, tailStart) ? tailStart + 1 : tailStart;
-  if (splitsFlag(value, headEnd)) headEnd -= 2;
-  if (splitsFlag(value, tailFrom)) {
-    const marks = /\p{M}*/uy;
-    marks.lastIndex = tailFrom + 2;
-    marks.test(value);
-    tailFrom = marks.lastIndex;
+  // Drop a letter whose marks cross the head cut, so the head never grows.
+  if (/^\p{M}/u.test(value.slice(headEnd))) {
+    headEnd = value.slice(0, headEnd).search(/\P{M}?\p{M}*$/u);
   }
+  if (splitsFlag(value, headEnd)) headEnd -= 2;
+  if (splitsFlag(value, tailFrom)) tailFrom += 2;
+  const marks = /\p{M}*/uy;
+  marks.lastIndex = tailFrom;
+  marks.test(value);
+  tailFrom = marks.lastIndex;
   return `${value.slice(0, headEnd)}…${value.slice(tailFrom)}`;
 }
 
