@@ -4,7 +4,6 @@ import { msg } from "gt-react";
 
 import completionUrl from "./assets/notification-completion.mp3";
 import inputUrl from "./assets/notification-input.mp3";
-import { isWindowsPlatform } from "./lib/utils";
 
 /** Fixed <=16-char tag so Windows replaces the single active thread banner in place. */
 export const WINDOWS_THREAD_NOTIFICATION_TAG = "t3-thread-alert";
@@ -16,7 +15,7 @@ export function isWindowsNotificationClient(platform?: string): boolean {
     platform ??
     (typeof window !== "undefined" ? window.desktopBridge?.getClientPlatform() : undefined) ??
     (typeof navigator !== "undefined" ? navigator.platform : "");
-  return isWindowsPlatform(resolvedPlatform);
+  return /^win(dows)?/i.test(resolvedPlatform);
 }
 
 type NotificationMode = ClientSettings["notificationMode"];
