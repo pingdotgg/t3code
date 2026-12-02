@@ -772,6 +772,13 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+/* Focus rings are box-shadows, which forced colors removes. Unlayered so it beats layered outline-none. */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid;
+  }
+}
+
 @layer components {
   /* AnimatedHeight owns resizing for its contents. Nested collapsibles must
      expose their final layout immediately, otherwise each animation frame
@@ -1102,10 +1109,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     .settings-slider {
       appearance: auto;
       accent-color: Highlight;
-    }
-
-    .settings-slider:focus-visible {
-      outline: 2px solid;
     }
 
     .settings-slider::-webkit-slider-runnable-track,
