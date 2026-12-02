@@ -1,6 +1,10 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { parsePullRequestQuery } from "@t3tools/client-runtime/pull-request-query";
+import {
+  boundPullRequestFilters,
+  combinePullRequestFilters,
+  parsePullRequestQuery,
+} from "@t3tools/client-runtime/pull-request-query";
 import {
   type EnvironmentId,
   type ProjectId,
@@ -221,9 +225,11 @@ export function usePullRequestQueryFilters(search: PullRequestsSearch, typedQuer
     ...(search.labels ? { labels: search.labels.map((label) => [label]) } : {}),
   };
   const menuFiltered = Object.keys(menuFilters).length > 0;
-  const filters = { ...menuFilters, ...sentParsed.filters };
+  const filters = boundPullRequestFilters(
+    combinePullRequestFilters(menuFilters, sentParsed.filters),
+  );
   const hasFilters = Object.keys(filters).length > 0;
-  const localFilters = { ...menuFilters, ...typedParsed.filters };
+  const localFilters = combinePullRequestFilters(menuFilters, typedParsed.filters);
   const hasLocalFilters = Object.keys(localFilters).length > 0;
   return {
     sentQuery,
