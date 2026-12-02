@@ -151,6 +151,38 @@ it.effect("reads maintainer edits and changes them through the update command", 
   }),
 );
 
+it.effect("rereads an Azure pull request closed through its bare repository name", () =>
+  Effect.gen(function* () {
+    let state: "open" | "closed" = "open";
+    const service = yield* makeService({
+      projects: [
+        project({
+          id: "p1",
+          title: "web",
+          workspaceRoot: "/w",
+          repository: "org/project/_git/web",
+          provider: "azure-devops",
+          host: "dev.azure.com",
+        }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("azure-devops"), {
+          ...keyedByCanonicalKey,
+          getChangeRequest: () => Effect.sync(() => ({ ...hostedChangeRequest("Body"), state })),
+          runAction: () =>
+            Effect.sync(() => {
+              state = "closed";
+            }),
+        }),
+      ],
+    });
+    const ref = { projectId: "p1" as ProjectId, repository: "web", number: 1 };
+    assert.strictEqual((yield* service.detail(ref)).state, "open");
+    yield* service.runAction({ ...ref, action: "close" });
+    assert.strictEqual((yield* service.detail(ref)).state, "closed");
+  }),
+);
+
 it.effect("refuses maintainer edits on a host without the capability", () =>
   Effect.gen(function* () {
     let writes = 0;
