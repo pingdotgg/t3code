@@ -120,7 +120,8 @@ interface HarnessOptions {
     readonly reached: Deferred.Deferred<void>;
     readonly release: Deferred.Deferred<void>;
   };
-  readonly holdRead?: Deferred.Deferred<void>;
+  /** Holds every summary read until this many reads are in flight at once. */
+  readonly holdReadsUntil?: number;
 }
 
 const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
@@ -130,6 +131,9 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
   const thread = options.thread === undefined ? makeThread([]) : options.thread;
   const project = options.project === undefined ? makeProject() : options.project;
   let projectLookups = 0;
+  const { holdReadsUntil } = options;
+  let reads = 0;
+  const readsArrived = yield* Deferred.make<void>();
   const dependencies = Layer.mergeAll(
     Layer.mock(Orchestrator.OrchestratorV2)({
       getThreadShell: (id) =>
@@ -148,7 +152,14 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
             )
         ).pipe(Effect.as(project ?? undefined)),
       summary: (input) =>
-        (options.holdRead === undefined ? Effect.void : Deferred.await(options.holdRead)).pipe(
+        (holdReadsUntil === undefined
+          ? Effect.void
+          : Effect.suspend(() =>
+              ++reads >= holdReadsUntil
+                ? Deferred.succeed(readsArrived, undefined)
+                : Deferred.await(readsArrived),
+            )
+        ).pipe(
           Effect.andThen(() =>
             options.readFailure !== undefined
               ? Effect.fail(options.readFailure)
@@ -329,11 +340,9 @@ describe("PullRequestWatchService", () => {
       expect(yield* Fiber.join(starting)).toMatchObject({ watching: false });
       expect(yield* Ref.get(stopped.commands)).toMatchObject([{ watching: false }]);
 
-      const holdRead = yield* Deferred.make<void>();
-      const overlapping = yield* makeHarness({ holdRead });
+      const overlapping = yield* makeHarness({ holdReadsUntil: 2 });
       const first = yield* overlapping.setWatching(true, target).pipe(Effect.forkChild);
       const second = yield* overlapping.setWatching(true, target).pipe(Effect.forkChild);
-      yield* Deferred.succeed(holdRead, undefined);
       yield* Fiber.join(first);
       yield* Fiber.join(second);
       expect(yield* Ref.get(overlapping.commands)).toMatchObject([
