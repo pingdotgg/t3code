@@ -128,6 +128,7 @@ import { ComposerStashBadge } from "./ComposerStashBadge";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { useComposerTriggerState } from "./useComposerTriggerState";
 import { useComposerMenuItems } from "./useComposerMenuItems";
+import { ComposerNoteImages } from "./notePicker/ComposerNoteImages";
 import { continueNoteMentionTrigger, isMultiWordNoteQuery } from "./notePicker/noteMentionTrigger";
 import { noteChipRefsEqual, noteContextReference } from "../../lib/noteContext";
 import { useComposerMultilinePrompt } from "./useComposerMultilinePrompt";
@@ -3906,7 +3907,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     (uncommittedSnapShotIds.length > 0 ||
       composerVideos.length > 0 ||
       standaloneComposerImages.length > 0 ||
-      preparingComposerImages.length > 0) ? (
+      preparingComposerImages.length > 0 ||
+      composerNoteContexts.length > 0) ? (
       <ComposerAttachmentMediaRow
         images={composerImages}
         expandedImages={standaloneComposerImages}
@@ -3928,7 +3930,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onFileOpen={onFileOpen}
         onRemoveImage={removeComposerImage}
         onRemoveFile={removeComposerFileFromDraft}
-      />
+      >
+        <ComposerNoteImages notes={composerNoteContexts} />
+      </ComposerAttachmentMediaRow>
     ) : null;
   const composerAttachmentFileList =
     !isComposerCollapsedMobile && composerOtherFiles.length > 0 ? (

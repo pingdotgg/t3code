@@ -25,7 +25,7 @@ import { redoDepth, undoDepth } from "@tiptap/pm/history";
 import { NodeSelection } from "@tiptap/pm/state";
 import { createElement, createRef, useEffect, useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { cdp, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, fakeTimers, render } from "../../test/render";
@@ -1660,8 +1660,61 @@ describe("a note chip in the editor", () => {
         noteContexts={new Map([[noteContextId(note), note]])}
       />,
     );
-    expect(screen.container.querySelector('[aria-label="Note, Release plan"]')).not.toBeNull();
+    const noteChip = screen.getByRole("group", { name: "Note, Release plan", exact: true });
+    await expect.element(noteChip).toBeVisible();
+    expect(noteChip.element().querySelector('[data-slot="tooltip-trigger"]')).toBeNull();
     expect(screen.container.querySelector('[aria-label^="Unavailable context"]')).toBeNull();
+  });
+
+  it("opens a title-only preview when keyboard focus reaches a chip without readable detail", async () => {
+    await using screen = await render(
+      <Composer
+        value={value}
+        richTextEnabled
+        skills={[]}
+        noteContexts={new Map([[noteContextId(note), note]])}
+      />,
+    );
+    const editor = editorIn(screen.container);
+    await focusAt(editor, "end");
+    using _timers = fakeTimers();
+    await userEvent.tab();
+    expect(document.activeElement).toHaveAttribute("aria-label", "Note, Release plan");
+    await act(() => vi.advanceTimersByTimeAsync(350));
+
+    const popup = page.getByRole("link", { name: "Open note", exact: true });
+    expect(popup.elements()).toHaveLength(1);
+    const href = new URL((popup.element() as HTMLAnchorElement).href);
+    expect(href.pathname).toBe("/notes");
+    expect(href.searchParams.get("environmentId")).toBe("env-notes");
+    expect(href.searchParams.get("projectId")).toBe("project-notes");
+    expect(href.searchParams.get("key")).toBe("release-plan");
+    expect(document.querySelector('[data-slot="preview-card-popup"]')?.textContent).toBe(
+      "Release planOpen note",
+    );
+  });
+
+  it("opens one preview on hover and leaves the editor selection and focus alone", async () => {
+    await using screen = await render(
+      <Composer
+        value={value}
+        richTextEnabled
+        skills={[]}
+        noteContexts={new Map([[noteContextId(note), note]])}
+      />,
+    );
+    const editor = editorIn(screen.container);
+    await focusAt(editor, 3);
+    const selection = editor.state.selection.toJSON();
+    using _timers = fakeTimers();
+    await userEvent.hover(page.getByRole("group", { name: "Note, Release plan", exact: true }));
+    await act(() => vi.advanceTimersByTimeAsync(350));
+
+    await expect.element(page.getByRole("link", { name: "Open note", exact: true })).toBeVisible();
+    expect(document.querySelectorAll('[data-slot="preview-card-popup"]')).toHaveLength(1);
+    expect(document.querySelectorAll('[data-slot="tooltip-popup"]')).toHaveLength(0);
+    expect(editor.view.hasFocus()).toBe(true);
+    expect(editor.state.selection.toJSON()).toEqual(selection);
   });
 
   it("renders as an unavailable chip when the draft does not hold the note", async () => {
@@ -1670,5 +1723,6 @@ describe("a note chip in the editor", () => {
       screen.container.querySelector('[aria-label="Unavailable context, Release plan"]'),
     ).not.toBeNull();
     expect(screen.container.querySelector('[aria-label^="Note, "]')).toBeNull();
+    expect(screen.container.querySelector('[data-slot="preview-card-trigger"]')).toBeNull();
   });
 });

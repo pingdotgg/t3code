@@ -16,7 +16,7 @@ import {
 import { ReactNodeViewRenderer, NodeViewWrapper, type NodeViewProps } from "@tiptap/react";
 import { Paragraph } from "@tiptap/extension-paragraph";
 import StarterKit from "@tiptap/starter-kit";
-import { useGT } from "gt-react";
+import { msg, useGT, useMessages } from "gt-react";
 import { newlineInCode, splitBlockKeepMarks } from "@tiptap/pm/commands";
 import { closeHistory, isHistoryTransaction } from "@tiptap/pm/history";
 import {
@@ -137,6 +137,7 @@ import { WorkspaceEntryTooltip } from "./chat/WorkspaceEntryIcon";
 import { FileTagChipContent } from "./chat/FileTagChip";
 import { SkillChipPopover, skillPopoverDescription } from "./chat/SkillInlineText";
 import { AssistantCitationChip } from "./chat/AssistantCitationChip";
+import { ComposerNoteHoverCard } from "./chat/notePicker/ComposerNoteHoverCard";
 import { ModelMentionChip, modelMentionKey, modelMentionKeysAtom } from "./chat/ModelMentionChip";
 import { getTimelinePageScrollKey } from "./chat/pageScrollController";
 import { ContextChip } from "./ContextChip";
@@ -146,7 +147,7 @@ import {
   ComposerContextRecordsContext,
   ComposerNoteContextsContext,
 } from "./composerContextPresentation";
-import type { NoteChipRef } from "~/lib/noteContext";
+import { NOTE_CONTEXT_KIND, type NoteChipRef } from "~/lib/noteContext";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { ComposerCodeBlockNodeView } from "./chat/ComposerCodeBlockNodeView";
 import { resolveAssistantCitationCommentDismissal } from "./chat/assistantCitationCommentDismissal";
@@ -665,6 +666,18 @@ const ComposerContextReferenceExtension = Node.create({
 });
 
 function ComposerContextReferenceNodeView({ node, editor, getPos }: NodeViewProps) {
+  const m = useMessages();
+  const notes = use(ComposerNoteContextsContext);
+  const kind = (node.attrs.kind as string) ?? "";
+  const contextId = (node.attrs.contextId as string) ?? "";
+  const noteRef = kind === NOTE_CONTEXT_KIND ? notes.get(contextId) : undefined;
+  const chip = (
+    <ComposerContextReferenceChip
+      kind={kind}
+      contextId={contextId}
+      label={(node.attrs.label as string) ?? ""}
+    />
+  );
   return (
     <NodeViewWrapper
       as="span"
@@ -685,11 +698,23 @@ function ComposerContextReferenceNodeView({ node, editor, getPos }: NodeViewProp
         editor.commands.deleteRange({ from: pos, to: pos + node.nodeSize });
       }}
     >
-      <ComposerContextReferenceChip
-        kind={(node.attrs.kind as string) ?? ""}
-        contextId={(node.attrs.contextId as string) ?? ""}
-        label={(node.attrs.label as string) ?? ""}
-      />
+      {noteRef ? (
+        <ComposerNoteHoverCard
+          noteRef={noteRef}
+          trigger={
+            <span
+              role="group"
+              tabIndex={0}
+              aria-label={`${m(msg("Note"))}, ${noteRef.title}`}
+              className="inline-flex min-w-0 max-w-full items-baseline rounded-sm focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+            >
+              {chip}
+            </span>
+          }
+        />
+      ) : (
+        chip
+      )}
     </NodeViewWrapper>
   );
 }

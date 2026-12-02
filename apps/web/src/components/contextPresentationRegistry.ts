@@ -67,7 +67,7 @@ const DEFINITIONS = [
   },
   {
     kind: NOTE_CONTEXT_KIND,
-    capabilities: { details: "tooltip", expanded: "none", defaultDraftView: "compact" },
+    capabilities: { details: "none", expanded: "none", defaultDraftView: "compact" },
   },
 ] as const satisfies ReadonlyArray<ContextPresentationDefinition>;
 
