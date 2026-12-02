@@ -128,6 +128,7 @@ export default function BinaryViewer(props: {
   const [busy, setBusy] = useState(true);
   const [incorrectPassword, setIncorrectPassword] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [workerRun, setWorkerRun] = useState(0);
   const workerRef = useRef<Worker | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // The worker answers entry requests in order; replies to members the user left are dropped.
@@ -141,6 +142,11 @@ export default function BinaryViewer(props: {
       setBusy(false);
       workerRef.current?.terminate();
       workerRef.current = null;
+      // Reopen the archive in a fresh worker so the listing can still open other members.
+      if (request.type === "entry") {
+        setArchive(null);
+        setWorkerRun((run) => run + 1);
+      }
     }, 15_000);
     workerRef.current?.postMessage(request);
   };
@@ -151,6 +157,7 @@ export default function BinaryViewer(props: {
       type: "module",
     });
     workerRef.current = worker;
+    entryRepliesRef.current = { pending: 0, dismissed: 0 };
     const fail = (message: string) => {
       if (controller.signal.aborted) return;
       setError(message);
@@ -190,6 +197,7 @@ export default function BinaryViewer(props: {
         const table = result.tables[0];
         if (table) {
           setSelectedTable(table.name);
+          // oxlint-disable-next-line react/exhaustive-effect-dependencies -- One worker owns this keyed file and its message stream.
           send({ type: "rows", table: table.name, page: 0 });
         }
       }
@@ -210,8 +218,7 @@ export default function BinaryViewer(props: {
       workerRef.current = null;
       if (timerRef.current) clearTimeout(timerRef.current);
     };
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- One worker owns this keyed file and its message stream.
-  }, [props.src, props.kind, props.name]);
+  }, [props.src, props.kind, props.name, workerRun]);
   const numberFormat = new Intl.NumberFormat(locale);
   const table = database?.tables.find((item) => item.name === selectedTable);
   const selectPage = (next: number, name = selectedTable) => {
