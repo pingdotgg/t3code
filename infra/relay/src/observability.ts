@@ -6,6 +6,7 @@ import * as Axiom from "@alchemy.run/axiom";
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import * as Output from "alchemy/Output";
 import * as Cause from "effect/Cause";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
@@ -30,6 +31,10 @@ const relayRecentSpansQuery = (dataset: string) =>
 
 export const RelayObservability = Effect.gen(function* () {
   const { stage } = yield* Alchemy.Stack;
+  const minimalObservability = yield* Config.Boolean("RELAY_OBSERVABILITY_MINIMAL").pipe(
+    Config.withDefault(false),
+    Effect.orDie,
+  );
   const traces = yield* Axiom.Dataset("RelayTracesDataset", {
     name: relayResourceNameForStage("t3-code-relay-traces", stage),
     kind: "otel:traces:v1",
@@ -64,27 +69,33 @@ export const RelayObservability = Effect.gen(function* () {
   });
 
   // expo-observe data, forwarded by src/mobileTelemetry. Mobile spans share the traces dataset.
-  const mobileLogs = yield* Axiom.Dataset("MobileLogsDataset", {
-    name: relayResourceNameForStage("t3-code-mobile-logs", stage),
-    kind: "otel:logs:v1",
-    description: "T3 Code mobile app errors, crashes, and log events from expo-observe.",
-    retentionDays: 30,
-    useRetentionPeriod: true,
-  });
-  const mobileMetrics = yield* Axiom.Dataset("MobileMetricsDataset", {
-    name: relayResourceNameForStage("t3-code-mobile-metrics", stage),
-    kind: "otel:metrics:v1",
-    description: "T3 Code mobile app startup and update metrics from expo-observe.",
-    retentionDays: 30,
-    useRetentionPeriod: true,
-  });
+  const mobileLogs = minimalObservability
+    ? traces
+    : yield* Axiom.Dataset("MobileLogsDataset", {
+        name: relayResourceNameForStage("t3-code-mobile-logs", stage),
+        kind: "otel:logs:v1",
+        description: "T3 Code mobile app errors, crashes, and log events from expo-observe.",
+        retentionDays: 30,
+        useRetentionPeriod: true,
+      });
+  const mobileMetrics = minimalObservability
+    ? traces
+    : yield* Axiom.Dataset("MobileMetricsDataset", {
+        name: relayResourceNameForStage("t3-code-mobile-metrics", stage),
+        kind: "otel:metrics:v1",
+        description: "T3 Code mobile app startup and update metrics from expo-observe.",
+        retentionDays: 30,
+        useRetentionPeriod: true,
+      });
   const mobileTelemetryIngestToken = yield* Axiom.ApiToken("MobileTelemetryAxiomIngestToken", {
     name: relayResourceNameForStage("t3-code-mobile-telemetry-ingest", stage),
     description: "Owned by Alchemy. Scoped ingest token the relay forwards mobile telemetry with.",
     datasetCapabilities: Output.map(
       Output.all(traces.name, mobileLogs.name, mobileMetrics.name),
       (datasets) =>
-        Object.fromEntries(datasets.map((dataset) => [dataset, { ingest: ["create" as const] }])),
+        Object.fromEntries(
+          Array.from(new Set(datasets)).map((dataset) => [dataset, { ingest: ["create" as const] }]),
+        ),
     ),
   });
 
@@ -94,12 +105,14 @@ export const RelayObservability = Effect.gen(function* () {
     forceDestroy: stage !== "prod",
   });
 
-  yield* Axiom.View("RelayRecentSpansView", {
-    name: relayResourceNameForStage("t3-code-relay-recent-spans", stage),
-    description: "Recent relay HTTP request spans.",
-    datasets: [traces.name],
-    aplQuery: Output.map(traces.name, relayRecentSpansQuery),
-  });
+  if (!minimalObservability) {
+    yield* Axiom.View("RelayRecentSpansView", {
+      name: relayResourceNameForStage("t3-code-relay-recent-spans", stage),
+      description: "Recent relay HTTP request spans.",
+      datasets: [traces.name],
+      aplQuery: Output.map(traces.name, relayRecentSpansQuery),
+    });
+  }
 
   yield* RelayMonitoring(traces);
   yield* MobileMonitoring(mobileLogs, traces);

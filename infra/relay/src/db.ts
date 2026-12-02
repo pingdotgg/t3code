@@ -94,11 +94,15 @@ export const PlanetscaleDatabase = Effect.gen(function* () {
 
 export const RelayHyperdrive = Effect.gen(function* () {
   const { runtimeRole } = yield* PlanetscaleDatabase;
+  const originConnectionLimit = yield* Config.Number("HYPERDRIVE_CONNECTION_LIMIT").pipe(
+    Config.withDefault(40),
+    Effect.orDie,
+  );
   return yield* Cloudflare.Hyperdrive.Connection("RelayHyperdrive", {
     origin: runtimeRole.origin,
     caching: {
       disabled: true,
     },
-    originConnectionLimit: 40,
+    originConnectionLimit,
   });
 });
