@@ -46,7 +46,6 @@ it("holds the panel still while the picker is open", async () => {
       <div data-testid="sticky" className="sticky top-0 z-10 h-10 bg-background" />
       <div className="h-[200vh]" />
     </div>,
-    { router: false /* the picker does not route */ },
   );
   await screen.getByLabelText("Request a review").click();
   const list = page.getByRole("listbox").element();

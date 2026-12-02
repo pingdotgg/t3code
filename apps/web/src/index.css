@@ -755,7 +755,6 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   ::after {
     outline-offset: -2px;
   }
-  /* Base UI's modal popup backdrop has no z-index, so z-indexed page parts like sticky headers sat above it. */
   [data-base-ui-inert]:has(+ [data-slot$="-positioner"]) {
     z-index: 129;
   }
