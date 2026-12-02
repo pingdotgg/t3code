@@ -369,7 +369,7 @@ export const CodexDriver: ProviderDriver<
     // until the outcome, and bound the wait so a hung app-server cannot hold the account lock.
     // Auth overlays use effectiveHomePath; the continuation key would conflate them with shared homes.
     const accountKey = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
-    const consumeResetCredit: NonNullable<ProviderInstance["consumeResetCredit"]> = () =>
+    const consumeResetCredit: NonNullable<ProviderInstance["consumeResetCredit"]> = (creditId) =>
       resetCreditCoordinator
         .redeem(accountKey, (idempotencyKey) =>
           Effect.gen(function* () {
@@ -380,7 +380,10 @@ export const CodexDriver: ProviderDriver<
               cwd: process.cwd(),
               environment: processEnv,
             });
+            const target =
+              creditId ?? (yield* snapshot.getSnapshot).usageLimits?.resetCredits?.nextCreditId;
             const response = yield* client.request("account/rateLimitResetCredit/consume", {
+              ...(target ? { creditId: target } : {}),
               idempotencyKey,
             });
             return response.outcome;

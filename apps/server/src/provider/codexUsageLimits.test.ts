@@ -1,5 +1,6 @@
 import * as DateTime from "effect/DateTime";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import * as CodexErrors from "effect-codex-app-server/errors";
 import { describe, expect, it } from "vite-plus/test";
@@ -16,6 +17,25 @@ import {
 const checkedAt = "2026-07-18T10:00:00.000Z";
 
 describe("codexRateLimitsToLimits", () => {
+  it("redeems the available Codex credit whose expiry the user confirms", () => {
+    const credits = [
+      { id: "used", status: "consumed", expiresAt: 1_784_400_000 },
+      { id: "later", status: "available", expiresAt: 1_785_500_000 },
+      { id: "permanent", status: "available", expiresAt: null },
+      { id: "soon", status: "available", expiresAt: 1_784_500_000 },
+    ];
+    const limits = codexRateLimitsToLimits({
+      checkedAt,
+      snapshot: {},
+      resetCredits: { availableCount: 3, credits },
+    });
+    const input = { instanceId: ProviderInstanceId.make("codex-work") };
+    expect(limits.resetCredits?.nextExpiresAt).toBe("2026-07-19T22:26:40.000Z");
+    expect(
+      resetCreditChoices(limits.resetCredits!, input, Date.parse(checkedAt))[0]?.input,
+    ).toEqual({ ...input, creditId: "soon" });
+  });
+
   it("shows an Enterprise monthly credit allowance in reads and notifications without a duration", () => {
     const snapshot = {
       limitId: "codex",

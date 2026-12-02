@@ -210,7 +210,10 @@ export function resetCreditChoices(
         ),
       ),
       availableCount: count,
-      input,
+      input:
+        "instanceId" in input && !input.creditId && credits.nextCreditId
+          ? { ...input, creditId: credits.nextCreditId }
+          : input,
     },
   ];
 }
