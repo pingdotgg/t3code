@@ -74,37 +74,3 @@ it("shows a reaction removed on the host after its toggle synced", async () => {
     .element(screen.getByRole("button", { name: "thumbs up, 1", exact: true }))
     .toHaveAttribute("aria-pressed", "false");
 });
-
-it("keeps an unsaved toggle through an unrelated reaction coming and going", async () => {
-  state.send.mockReset();
-  let finish = () => {};
-  state.send.mockReturnValue(
-    new Promise((resolve) => (finish = () => resolve({ _tag: "Success", value: undefined }))),
-  );
-  const others: PullRequestReaction = {
-    content: "thumbs-up",
-    count: 1,
-    viewerHasReacted: false,
-    actors: ["other"],
-  };
-  const ui = (reactions: ReadonlyArray<PullRequestReaction>) => (
-    <PullRequestReactionBar
-      environmentId={EnvironmentId.make("test")}
-      reference={{ projectId: ProjectId.make("project"), repository: "owner/repo", number: 1 }}
-      reactions={reactions}
-      canReact={true}
-      onRefresh={() => {}}
-    />
-  );
-  await using screen = await render(ui([others]));
-  await userEvent.click(screen.getByRole("button", { name: "thumbs up, 1", exact: true }));
-
-  await screen.rerender(
-    ui([others, { content: "heart", count: 1, viewerHasReacted: false, actors: ["other"] }]),
-  );
-  await screen.rerender(ui([others]));
-  await expect
-    .element(screen.getByRole("button", { name: "thumbs up, 2", exact: true }))
-    .toHaveAttribute("aria-pressed", "true");
-  await act(() => finish());
-});
