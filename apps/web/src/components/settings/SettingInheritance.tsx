@@ -92,7 +92,7 @@ function formatValue(
       return resolveEnvModeLabel(value, resolve);
     }
     if (key === "defaultRuntimeMode" && value in runtimeModeConfig) {
-      return runtimeModeConfig[value as keyof typeof runtimeModeConfig].label;
+      return resolve(runtimeModeConfig[value as keyof typeof runtimeModeConfig].label);
     }
     if (key === "worktreeSubmodules" && value in WORKTREE_SUBMODULES_LABELS) {
       return resolve(WORKTREE_SUBMODULES_LABELS[value as WorktreeSubmodules]);
