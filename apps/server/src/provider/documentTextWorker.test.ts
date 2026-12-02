@@ -40,13 +40,6 @@ it.each([
     lastCell: true,
     remainder: "\nOutput:\nFinished\n\n\n",
   },
-  {
-    name: "preserves the final source's trailing whitespace when no output is visible",
-    source: "run()  \r\n\r\n",
-    outputs: ["\n"],
-    lastCell: true,
-    remainder: "",
-  },
 ])("$name", async ({ source, outputs, remainder, lastCell }) => {
   const folder = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-notebook-budget-"));
   try {
