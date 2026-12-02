@@ -95,6 +95,7 @@ function layerTestFor(state: {
   refSnapshot?: string | null;
   worktreeStamp?: string | null;
   recheckPollStamp?: Effect.Effect<string | null>;
+  refsGeneration?: number;
   digestReads?: Array<string | undefined>;
   remoteStatusError?: GitManagerError;
   backgroundWorkEnabled?: boolean;
@@ -167,6 +168,7 @@ function layerTestFor(state: {
                   inputStamp: state.refSnapshot ?? "refs",
                   inputStampAfterLookup:
                     state.recheckPollStamp ?? Effect.succeed(state.refSnapshot ?? "refs"),
+                  refsGeneration: state.refsGeneration ?? 1,
                   details: {
                     isRepo: state.currentLocalStatus.isRepo,
                     branch,
@@ -456,17 +458,17 @@ describe("VcsStatusBroadcaster", () => {
       assert.deepStrictEqual(Option.getOrThrow(snapshot), {
         _tag: "snapshot",
         local: baseLocalStatus,
-        remote: remoteStatusWithPr,
+        remote: { ...remoteStatusWithPr, refsRevision: 1 },
       });
       assert.equal(state.localStatusCalls, localCalls);
       assert.equal(state.remoteStatusCalls, remoteCalls);
       // Turn completion skips a cwd it has no snapshot for.
       const turnEndRemote = { ...remoteStatusWithPr, aheadCount: 1 };
       state.currentRemoteStatus = turnEndRemote;
-      assert.deepStrictEqual(
-        yield* broadcaster.refreshPullRequestStatus("/active-repo"),
-        turnEndRemote,
-      );
+      assert.deepStrictEqual(yield* broadcaster.refreshPullRequestStatus("/active-repo"), {
+        ...turnEndRemote,
+        refsRevision: 1,
+      });
 
       yield* Scope.close(subscription, Exit.void);
       for (let index = 1_000; index < 2_000; index += 1) {
@@ -1695,6 +1697,45 @@ describe("VcsStatusBroadcaster", () => {
     }).pipe(Effect.provide(layerTestFor(state)));
   });
 
+  it.effect("a remote poll publishes a new ref revision when only refs moved", () => {
+    const state: Parameters<typeof layerTestFor>[0] = {
+      currentLocalStatus: baseLocalStatus,
+      currentRemoteStatus: baseRemoteStatus,
+      localStatusCalls: 0,
+      remoteStatusCalls: 0,
+      localInvalidationCalls: 0,
+      remoteInvalidationCalls: 0,
+      refsGeneration: 1,
+    };
+
+    return Effect.gen(function* () {
+      const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+      yield* broadcaster.getStatus({ cwd: "/repo" });
+      const remoteUpdates = yield* Queue.unbounded<VcsStatusRemoteResult | null>();
+      const subscribed = yield* Deferred.make<void>();
+      yield* broadcaster.streamStatus({ cwd: "/repo" }).pipe(
+        Stream.runForEach((event) => {
+          if (event._tag === "snapshot") return Deferred.succeed(subscribed, undefined);
+          if (event._tag === "remoteUpdated") return Queue.offer(remoteUpdates, event.remote);
+          return Effect.void;
+        }),
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(subscribed);
+      yield* TestClock.adjust("30 seconds");
+      assert.deepStrictEqual(yield* Queue.take(remoteUpdates), {
+        ...baseRemoteStatus,
+        refsRevision: 1,
+      });
+      state.refsGeneration = 2;
+      yield* TestClock.adjust("30 seconds");
+      assert.deepStrictEqual(yield* Queue.take(remoteUpdates), {
+        ...baseRemoteStatus,
+        refsRevision: 2,
+      });
+    }).pipe(Effect.provide(layerTestFor(state)));
+  });
+
   it.effect("a remote poll that moves no ref does not re-read local status", () => {
     const state: Parameters<typeof layerTestFor>[0] = {
       currentLocalStatus: baseLocalStatus,
@@ -1794,10 +1835,10 @@ describe("VcsStatusBroadcaster", () => {
         return polled;
       });
 
-      // `getStatus` already cached the unchanged remote status, so each unchanged poll doubles
-      // the wait starting from the first tick: 2, 4, then 8 intervals.
-      const idle = [true, false, true, false, false, false, true];
-      assert.deepStrictEqual(yield* pollsOverTicks(15), [...idle, ...Array(7).fill(false), true]);
+      // The first poll publishes the fetched remote status; each unchanged poll after it doubles
+      // the wait: 1, 2, 4, then 8 intervals.
+      const idle = [true, true, false, true, false, false, false, true];
+      assert.deepStrictEqual(yield* pollsOverTicks(16), [...idle, ...Array(7).fill(false), true]);
 
       state.currentLocalStatus = { ...baseLocalStatus, hasWorkingTreeChanges: true };
       yield* broadcaster.refreshLocalStatus("/repo");
@@ -2382,22 +2423,21 @@ describe("VcsStatusBroadcaster", () => {
 
       yield* Effect.gen(function* () {
         const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
-        yield* broadcaster.getStatus({ cwd: "/repo" });
         const clientStates: Array<VcsStatusResult> = [];
-        const subscribed = yield* Deferred.make<void>();
+        const polled = yield* Deferred.make<void>();
         const checkedOut = yield* Deferred.make<void>();
         yield* Stream.runForEach(broadcaster.streamStatus({ cwd: "/repo" }), (event) =>
           Effect.gen(function* () {
             const next = applyGitStatusStreamEvent(clientStates.at(-1) ?? null, event);
             clientStates.push(next);
-            yield* Deferred.succeed(subscribed, undefined);
+            if (next.refsRevision !== undefined) yield* Deferred.succeed(polled, undefined);
             // The refresh ends with the new branch's remote, after its local update.
             if (event._tag === "remoteUpdated" && event.remote && next.refName === "repro") {
               yield* Deferred.succeed(checkedOut, undefined);
             }
           }),
         ).pipe(Effect.forkScoped);
-        yield* Deferred.await(subscribed);
+        yield* Deferred.await(polled);
 
         // What `git switch -c repro` does to HEAD, with the test clock never advanced.
         state.currentLocalStatus = { ...baseLocalStatus, isDefaultRef: false, refName: "repro" };
@@ -2411,6 +2451,7 @@ describe("VcsStatusBroadcaster", () => {
           clientStates.filter((status) => status.refName === "repro").map((status) => status.pr),
           [null, null],
         );
+        assert.strictEqual(clientStates.at(-1)?.refsRevision, 1);
         // A checkout must not trigger a network fetch.
         assert.deepStrictEqual(state.remoteStatusRefreshUpstreamValues.slice(1), [false]);
       }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
