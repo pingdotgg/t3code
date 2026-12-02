@@ -86,12 +86,34 @@ async function gunzip(bytes: ArrayBuffer) {
   return new Uint8Array(await new Blob(members).arrayBuffer());
 }
 
-function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
+const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+// The web platform's "latin1" is windows-1252, which also gives bytes 0x80-0x9F a glyph.
+const latin1 = new TextDecoder("latin1");
+
+// TAR does not record the encoding of header names. They are read as UTF-8 unless a listed name
+// is not valid UTF-8; every header name is then read as Latin-1 (`legacy`), so that names with
+// different bytes never share a `files` key. PAX values are UTF-8 by specification and fall back
+// one value at a time, for the archivers that write the file system's bytes there.
+function tarEntries(bytes: Uint8Array<ArrayBuffer>, legacy = false): ArchiveEntry[] {
   const entries: ArchiveEntry[] = [];
   // EF BB BF at the start of a TAR field is part of the name, not a stream BOM.
   const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
   const text = (offset: number, length: number) =>
     utf8.decode(bytes.subarray(offset, offset + length)).split("\0", 1)[0] ?? "";
+  const field = (offset: number, length: number) => {
+    const raw = bytes.subarray(offset, offset + length);
+    const end = raw.indexOf(0);
+    return end < 0 ? raw : raw.subarray(0, end);
+  };
+  // Until the end decides how the archive is read, a name that is not UTF-8 keeps its bytes behind
+  // a NUL, which no header name can hold, so it stays a distinct key for replacement and hard links.
+  const name = (raw: Uint8Array<ArrayBuffer>, decoder = legacy ? latin1 : strictUtf8) => {
+    try {
+      return decoder.decode(raw);
+    } catch {
+      return (legacy ? "" : "\0") + latin1.decode(raw);
+    }
+  };
   const number = (offset: number, length: number) => {
     const value = text(offset, length).trim();
     if (!/^[0-7]*$/.test(value)) throw new PreviewError({ code: "tar-numeric-format" });
@@ -134,18 +156,27 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
       throw new PreviewError({ code: "archive-entry-damaged" });
     const prefix =
       text(offset + 257, 6) === "ustar" && text(offset + 263, 2) === "00"
-        ? text(offset + 345, 155)
-        : "";
+        ? field(offset + 345, 155)
+        : new Uint8Array();
+    const base = field(offset, 100);
     const path =
-      attributes.path || longPath || [prefix, text(offset, 100)].filter(Boolean).join("/");
-    const linkpath = attributes.linkpath ?? longLink ?? text(offset + 157, 100);
+      attributes.path ||
+      longPath ||
+      name(
+        prefix.length && base.length
+          ? Uint8Array.of(...prefix, 47, ...base)
+          : prefix.length
+            ? prefix
+            : base,
+      );
+    const linkpath = attributes.linkpath ?? longLink ?? name(field(offset + 157, 100));
     if (!metadata) {
       longLink = null;
       longPath = null;
       localPax = {};
     }
     if (
-      path.length > 1024 ||
+      path.replace(/^\0/, "").length > 1024 ||
       !Number.isSafeInteger(size) ||
       size < 0 ||
       size > BINARY_PREVIEW_MAX_BYTES ||
@@ -153,8 +184,8 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
     )
       throw new PreviewError({ code: "archive-entry-damaged" });
     const content = bytes.subarray(offset + 512, offset + 512 + size);
-    if (type === "L") longPath = utf8.decode(content).replace(/\0.*$/s, "");
-    else if (type === "K") longLink = utf8.decode(content).replace(/\0.*$/s, "");
+    if (type === "L") longPath = name(field(offset + 512, size));
+    else if (type === "K") longLink = name(field(offset + 512, size));
     else if (type === "x" || type === "g") {
       if (size > 65536) throw new PreviewError({ code: "archive-metadata-too-large" });
       for (let cursor = 0; cursor < content.length;) {
@@ -172,11 +203,11 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
           content[end - 1] !== 10
         )
           throw new PreviewError({ code: "tar-metadata-damaged" });
-        const record = new TextDecoder().decode(content.subarray(separator + 1, end - 1));
-        const equals = record.indexOf("=");
+        const record = content.subarray(separator + 1, end - 1);
+        const equals = record.indexOf(61);
         if (equals < 1) throw new PreviewError({ code: "tar-metadata-damaged" });
-        const key = record.slice(0, equals);
-        const value = record.slice(equals + 1);
+        const key = utf8.decode(record.subarray(0, equals));
+        const value = name(record.subarray(equals + 1), strictUtf8);
         if (["path", "linkpath", "size", "mtime"].includes(key)) {
           if (type === "x") localPax[key] = value;
           else if (value || key === "linkpath") globalPax[key] = value;
@@ -221,6 +252,10 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
   const listed = entries.filter(
     (entry, index) => last.get(entry.path) === index && (entry.directory || files.has(entry.path)),
   );
+  if (!legacy && listed.some((entry) => entry.path.startsWith("\0"))) {
+    files.clear();
+    return tarEntries(bytes, true);
+  }
   if (listed.length === 0) throw new PreviewError({ code: "archive-empty" });
   return listed;
 }
