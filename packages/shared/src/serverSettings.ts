@@ -408,11 +408,8 @@ export function applyServerSettingsPatch(
     sourceControlHosts: sourceControlHostsPatch,
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
-<<<<<<< origin/main
-    threadDisplayModes: threadDisplayModesPatch,
-=======
     mcpServers: mcpServersPatch,
->>>>>>> upstream/main
+    threadDisplayModes: threadDisplayModesPatch,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
@@ -648,7 +645,12 @@ export function applyServerSettingsPatch(
           ),
         }
       : {}),
-<<<<<<< origin/main
+    // Each server is replaced whole: deepMerge would mix a stdio and an http
+    // transport, or keep a variable the client removed.
+    ...(mcpServersPatch !== undefined
+      ? { mcpServers: mergeSettingsEntries(current.mcpServers, mcpServersPatch) }
+      : {}),
+    ...(patch.disabledSkills !== undefined ? { disabledSkills: patch.disabledSkills } : {}),
     ...(threadDisplayModesPatch !== undefined
       ? {
           threadDisplayModes: mergeSettingsEntries(
@@ -657,14 +659,6 @@ export function applyServerSettingsPatch(
           ),
         }
       : {}),
-=======
-    // Each server is replaced whole: deepMerge would mix a stdio and an http
-    // transport, or keep a variable the client removed.
-    ...(mcpServersPatch !== undefined
-      ? { mcpServers: mergeSettingsEntries(current.mcpServers, mcpServersPatch) }
-      : {}),
-    ...(patch.disabledSkills !== undefined ? { disabledSkills: patch.disabledSkills } : {}),
->>>>>>> upstream/main
     ...(patch.sourceControlWriterModelSelection !== undefined
       ? { sourceControlWriterModelSelection: patch.sourceControlWriterModelSelection }
       : {}),

@@ -79,12 +79,8 @@ import {
   AuthSourceControlWriteScope,
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
-<<<<<<< origin/main
-=======
   missingWorkspacePath,
   WORKSPACE_MISSING_ERROR_CODE,
-  type AssistantCitation,
->>>>>>> upstream/main
   type ResponseContextRecord,
   type ChatFileAttachment,
   type EnvironmentId,
@@ -705,17 +701,11 @@ export default function ChatView(props: ChatViewProps) {
   const serverVisibleTurnItems = useQuietThreadVisibleTurnItems(routeThreadDetailRef);
   const serverThreadHistory = useThreadHistory(routeThreadDetailRef);
   const threadHistoryControls = (() => {
-<<<<<<< origin/main
-    if (
-      routeThreadDetailRef === null ||
-      subThreadDraft !== null ||
-      !shouldShowLoadEarlierControl(serverThreadHistory)
-=======
     const historyGaps = serverThreadHistory.gaps ?? [];
     if (
       routeThreadDetailRef === null ||
+      subThreadDraft !== null ||
       (!shouldShowLoadEarlierControl(serverThreadHistory) && historyGaps.length === 0)
->>>>>>> upstream/main
     ) {
       return undefined;
     }
@@ -812,25 +802,7 @@ export default function ChatView(props: ChatViewProps) {
   const composerFilesRef = useRef<ComposerFileAttachment[]>([]);
   const composerTerminalContextsRef = useRef<TerminalContextDraft[]>([]);
   const branchToolbarRef = useRef<BranchToolbarHandle>(null);
-<<<<<<< origin/main
   const citeAssistantTextStable = useSubThreadCite(embedded ? null : routeThreadRef, composerRef);
-=======
-  const citeAssistantText = (
-    citation: AssistantCitation,
-    sourceAnchor: AssistantCitationSourceAnchor,
-  ) => {
-    const inserted = composerRef.current?.citeAssistantText(citation, sourceAnchor) ?? false;
-    if (!inserted) {
-      toastManager.add({
-        type: "warning",
-        title: gt`The composer is not ready`,
-        description: gt`Try citing the selection after the connection or pending input is resolved.`,
-      });
-    }
-    return inserted;
-  };
-  const citeAssistantTextStable = useStableCallback(citeAssistantText);
->>>>>>> upstream/main
   const replyToResponseStable = useStableCallback((response: ResponseContextRecord) => {
     const accepted = composerRef.current?.replyToResponse(response) ?? false;
     if (!accepted) {
@@ -3487,7 +3459,7 @@ export default function ChatView(props: ChatViewProps) {
           threadId={activeThread.id}
           optimisticMessages={optimisticUserMessages}
           editingRunId={queuedRunEdit.editingRunId}
-<<<<<<< origin/main
+          workspaceMissing={missingWorkspace !== null}
           editBlockedReason={
             queuedRunEdit.isEditingElsewhere
               ? QUEUE_EDIT_OPEN_ELSEWHERE
@@ -3496,13 +3468,6 @@ export default function ChatView(props: ChatViewProps) {
                   messages,
                 )
           }
-=======
-          workspaceMissing={missingWorkspace !== null}
-          editBlockedReason={queuedRunEditBlockedReason(
-            { openQuestionCount: pendingUserInputs.length },
-            messages,
-          )}
->>>>>>> upstream/main
           onEditQueuedRun={queuedRunEdit.beginEdit}
           onCancelEdit={queuedRunEdit.cancelEdit}
           timestampFormat={timestampFormat}
@@ -3554,14 +3519,8 @@ export default function ChatView(props: ChatViewProps) {
   ]);
 
   const shownThreadSyncPhase = activeEnvironmentUnavailable ? null : delayedThreadSyncPhase;
-<<<<<<< origin/main
-  const hasThreadNow =
-    attentionNow !== null || workNow !== null || goalNow !== null || shownThreadSyncPhase !== null;
-  const queuedRunCount = queuedRunsInView.count;
-=======
   const hasThreadNow = attentionNow !== null || workNow !== null || goalNow !== null;
-  const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
->>>>>>> upstream/main
+  const queuedRunCount = queuedRunsInView.count;
   // The queue control is mounted for every server thread but joins the footer only while it shows
   // something, by its own rule: an optimistic message stops counting once the server has it.
   const hasQueuedTurns =

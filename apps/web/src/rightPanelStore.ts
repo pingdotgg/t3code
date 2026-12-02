@@ -43,13 +43,10 @@ const RIGHT_PANEL_KINDS = [
   "issue",
   "thread",
   "linked-thread",
-<<<<<<< origin/main
+  "workflow-run",
   "replies",
   "taskboard",
   "whiteboard",
-=======
-  "workflow-run",
->>>>>>> upstream/main
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -128,11 +125,6 @@ export type RightPanelSurface =
   | ThreadSurface
   /** A linked environment's thread, read through `viaEnvironmentId`; it has no thread here. */
   | LinkedThreadSurface
-<<<<<<< origin/main
-  | { id: "replies"; kind: "replies" }
-  | { id: "taskboard"; kind: "taskboard" }
-  | { id: "whiteboard"; kind: "whiteboard" };
-=======
   /** A run opened on the Workflows page, titled as the run is for its tab. */
   | {
       id: `workflow-run:${string}`;
@@ -140,8 +132,10 @@ export type RightPanelSurface =
       environmentId: string;
       runId: string;
       title: string;
-    };
->>>>>>> upstream/main
+    }
+  | { id: "replies"; kind: "replies" }
+  | { id: "taskboard"; kind: "taskboard" }
+  | { id: "whiteboard"; kind: "whiteboard" };
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
 

@@ -334,17 +334,11 @@ export function makeAntigravityAcpAdapterFlavor(
     ...(profileDirectory === undefined
       ? {}
       : {
-<<<<<<< origin/main
-          watchPromptOutcome: (sessionId: string) =>
-            runtimeState.pipe(
-              Effect.flatMap((state) => watchAntigravityPromptOutcome(state, sessionId)),
-            ),
-          subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds }) =>
-=======
           watchPromptOutcome: (sessionId, turnStart) =>
-            watchAntigravityPromptOutcome(profileDirectory, sessionId, turnStart),
+            runtimeState.pipe(
+              Effect.flatMap((state) => watchAntigravityPromptOutcome(state, sessionId, turnStart)),
+            ),
           subagentsOutlivingPrompt: ({ sessionId, nativeTaskIds, childSessionIds }) =>
->>>>>>> upstream/main
             readAntigravityChildrenAtWork({
               profileDirectory,
               rootSessionId: sessionId,

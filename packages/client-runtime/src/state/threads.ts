@@ -893,84 +893,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         const page = pageResult.success;
         const keepPaging =
           workAnchorId !== undefined
-<<<<<<< origin/main
-            ? ["work" as const]
-            : throughEntryId === undefined || shownOnly
-              ? [undefined]
-              : ["conversation" as const, undefined];
-        let nextCursor: string | null = null;
-        for (const view of views) {
-          const pageResult = yield* fetchEnvironmentThreadHistoryPage({
-            prepared: preparedOption.value,
-            threadId,
-            cursor: requestCursor,
-            throughEntryId: workAnchorId ?? throughEntryId,
-            view,
-            signer: dpopSigner,
-            remoteAuthorization,
-          }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient.value), Effect.result);
-          if (Result.isFailure(pageResult))
-            return yield* failLoad(formatHistoryError(pageResult.failure));
-          const page = pageResult.success;
-          const complete = view !== "conversation";
-          const keepPaging =
-            complete &&
-            (workAnchorId !== undefined
-              ? page.nextCursor !== null
-              : throughEntryId === undefined &&
-                !shownOnly &&
-                page.hasMoreHistory &&
-                !page.items.some(({ item }) => startsTurn(item)));
-          if (keepPaging && (page.nextCursor === null || page.nextCursor === requestCursor))
-            return yield* failLoad(
-              workAnchorId === undefined
-                ? "History did not advance."
-                : "Work history did not advance.",
-            );
-          const waiting = yield* Ref.get(awaitingCompletion);
-          const result = yield* applyLock.withPermits(1)(
-            SubscriptionRef.modify(
-              state,
-              (
-                latest,
-              ): readonly [
-                ThreadHistoryController.ThreadHistoryLoadEarlierResult,
-                EnvironmentThreadState,
-              ] => {
-                if (!isCurrent(latest)) return [staleResult(latest), latest];
-                if (Option.isNone(latest.data) || latest.status === "deleted")
-                  return [{ _tag: "noop" }, { ...latest, history: EMPTY_THREAD_HISTORY_META }];
-                return [
-                  { _tag: "loaded" },
-                  {
-                    ...latest,
-                    data: Option.some(
-                      mergeOlderSubagentsIntoProjection(
-                        mergeOlderHistoryIntoProjection(
-                          latest.data.value,
-                          page.items,
-                          workAnchorId === undefined
-                            ? undefined
-                            : { anchorId: workAnchorId, nextCursor: page.nextCursor },
-                        ),
-                        page.subagents,
-                      ),
-                    ),
-                    status:
-                      workAnchorId === undefined && complete && waiting
-                        ? "synchronizing"
-                        : latest.status,
-                    history:
-                      workAnchorId === undefined && complete
-                        ? { ...applyHistoryPageMeta(latest.history, page), loading: keepPaging }
-                        : { ...latest.history, expanded: true },
-                  },
-                ];
-              },
-            ),
-=======
             ? page.nextCursor !== null
-            : page.detached !== true &&
+            : !shownOnly &&
+              page.detached !== true &&
               page.hasMoreHistory &&
               (jumping
                 ? !page.items.some(({ item }) => reachesTarget(item))
@@ -980,7 +905,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             workAnchorId === undefined
               ? "History did not advance."
               : "Work history did not advance.",
->>>>>>> upstream/main
           );
         held.push(page);
         if (jumping && keepPaging && page.nextCursor !== null) {
@@ -1387,19 +1311,13 @@ function threadStateChanges(
   resumeCache?: ThreadResumeCache,
   shownOnly?: boolean,
 ) {
-<<<<<<< origin/main
-  return followStreamInEnvironment(
-    environmentId,
-    Stream.unwrap(
-      makeEnvironmentThreadState(threadId, resumeCache, shownOnly).pipe(
-        Effect.map(SubscriptionRef.changes),
-=======
   return Stream.merge(
     followStreamInEnvironment(
       environmentId,
       Stream.unwrap(
-        makeEnvironmentThreadState(threadId, resumeCache).pipe(Effect.map(SubscriptionRef.changes)),
->>>>>>> upstream/main
+        makeEnvironmentThreadState(threadId, resumeCache, shownOnly).pipe(
+          Effect.map(SubscriptionRef.changes),
+        ),
       ),
     ),
     environmentRemovals(environmentId).pipe(Stream.as(EMPTY_ENVIRONMENT_THREAD_STATE)),

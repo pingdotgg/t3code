@@ -425,11 +425,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       kind={chipKind}
       dir="ltr"
       render={<button type="button" />}
-<<<<<<< origin/main
-      aria-label={gt("File options for {label}", { label: `${labelPrefix ?? ""}${label}` })}
-=======
-      aria-label={gt`File options for ${{ label }}`}
->>>>>>> upstream/main
+      aria-label={gt`File options for ${{ label: `${labelPrefix ?? ""}${label}` }}`}
       aria-haspopup="menu"
       className={cn(MARKDOWN_FILE_LINK_CLASS_NAME, "select-text")}
       data-markdown-copy={copyMarkdown}

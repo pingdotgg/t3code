@@ -89,17 +89,13 @@ export function MarkdownThreadLink(props: {
   const resolved = target ?? (remoteRef && remote ? { ref: remoteRef, metadata: remote } : null);
   if (linked && linkedLabel !== undefined) {
     const knownTitle = props.label ?? written?.title ?? null;
-<<<<<<< origin/main
-    const title = knownTitle ?? gt("Thread on {label}", { label: linkedLabel });
+    const title = knownTitle ?? gt`Thread on ${{ label: linkedLabel }}`;
     const linkedTarget = {
       viaEnvironmentId: props.environmentId,
       ...writtenRef,
       label: linkedLabel,
       title: knownTitle,
     };
-=======
-    const title = knownTitle ?? gt`Thread on ${{ label: linkedLabel }}`;
->>>>>>> upstream/main
     return (
       <SharedTooltipTrigger
         render={

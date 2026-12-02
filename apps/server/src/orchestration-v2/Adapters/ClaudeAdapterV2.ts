@@ -14572,21 +14572,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             turnInput.nativeThreadHasTurns ?? turnInput.providerTurnOrdinal > 1;
           const shouldResume =
             resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
-<<<<<<< origin/main
           // Fork: a conversation keeps its first system prompt, so the display-mode hooks give this by mode.
           const sendToUserSection =
             adapterOptions.displayModeCompactionNote !== undefined &&
             mcpOverrides.mcpServers !== undefined
               ? CLAUDE_SEND_TO_USER_INSTRUCTIONS.trim()
               : undefined;
-=======
           const sdkSettings = withThreadSkillSettings(
             launchArgSettings === undefined
               ? undefined
               : claudeSdkLaunchArgSettings(launchArgSettings),
             mcpOverrides.sdkSettings,
           );
->>>>>>> upstream/main
           const queryOptions = makeClaudeQueryOptions({
             agentFeedback: turnInput.agentFeedback ?? "off",
             modelSelection: turnInput.modelSelection,

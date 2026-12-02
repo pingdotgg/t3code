@@ -68,4 +68,9 @@ describe("extractTerminalLinks with CJK punctuation", () => {
     const line = `见 ${path} 吧`;
     expect(extractTerminalLinks(line)).toEqual(linksIn(line, ["path", path]));
   });
+
+  it("still ends an ASCII link at Arabic-script punctuation", () => {
+    const line = "see https://example.com/docs،next";
+    expect(extractTerminalLinks(line)).toEqual(linksIn(line, ["url", "https://example.com/docs"]));
+  });
 });

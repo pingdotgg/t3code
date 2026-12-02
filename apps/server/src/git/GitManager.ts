@@ -96,16 +96,12 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { extractBranchNameFromRemoteRef } from "./remoteRefs.ts";
 import { detachStackFrame } from "./detachStackFrame.ts";
 import * as ServerSettings from "../serverSettings.ts";
-<<<<<<< origin/main
 import {
   checkoutCacheRetention,
   fastCheckoutFor,
   sameCheckoutCacheRetention,
 } from "../fork/reflinkWorktrees/fastCheckoutSetting.ts";
-import type { GitManagerServiceError } from "@t3tools/contracts";
-=======
 import { GitManagerServiceError } from "@t3tools/contracts";
->>>>>>> upstream/main
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isNonRepositoryGitStderr } from "../vcs/GitVcsDriverCore.ts";
 import * as SourceControlProvider from "@t3tools/source-control-core/server/SourceControlProvider";

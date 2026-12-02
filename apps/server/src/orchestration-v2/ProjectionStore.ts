@@ -8007,7 +8007,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sql
         .withTransaction(
           Effect.gen(function* () {
-<<<<<<< origin/main
+            // A client that can hold a gap still takes deferred pages; only a far jump differs.
+            const detach = mode === "detached";
+            const workMode = detach ? "deferred" : mode;
             const shown = workMode === "work" ? null : ShownHistory.shownCursorOf(cursor);
             if (shown !== null)
               return (
@@ -8019,11 +8021,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   inheritedRunFork,
                 )) ?? (yield* new ProjectionStoreThreadNotFoundError({ threadId }))
               );
-=======
-            // A client that can hold a gap still takes deferred pages; only a far jump differs.
-            const detach = mode === "detached";
-            const workMode = detach ? "deferred" : mode;
->>>>>>> upstream/main
             const withWork = workMode !== undefined;
             // A jump to a target entry selects from the whole index.
             const local =

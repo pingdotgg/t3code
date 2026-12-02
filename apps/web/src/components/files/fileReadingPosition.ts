@@ -423,6 +423,8 @@ export function useFileReadingPosition(input: {
     | { readonly id: string; readonly name: string; readonly mimeType: string }
     | undefined;
   readonly revealLine: number | null;
+  /** The caller's id for the reveal, which keys it when no right panel tab holds the file. */
+  readonly revealRequestId: number;
   /** A large file's size in bytes while the panel shows its text as it downloads, else null. */
   readonly downloadBytes?: number | null;
 }) {
@@ -491,7 +493,8 @@ export function useFileReadingPosition(input: {
     /** The line still to reveal: a citation the tab already showed is not revealed again. */
     scrollLine: verdict === "shown" ? null : input.revealLine,
     citedLine: input.revealLine,
-    revealKey: ledger.generation(surface),
+    // Negative, so a panel outside the right panel never reuses a tab's generation.
+    revealKey: surface === undefined ? -input.revealRequestId : ledger.generation(surface),
     renderedAllowed: mounted.renderedAllowed,
     // A reopened tab whose citation was shown, or a stale reveal, restores the reader's place.
     keepReveal: (fileContainer: HTMLElement) => {
@@ -517,9 +520,9 @@ export function useFileReadingPosition(input: {
     },
     /** Keeps the reader's place in the code view the line reveal draws into. */
     trackSource:
-      (reveal: (scroller: SourceScroller) => FilePostRender) =>
-      (scroller: SourceScroller): FilePostRender => {
-        const revealIn = reveal(scroller);
+      (reveal: (scroller: SourceScroller, complete?: boolean) => FilePostRender) =>
+      (scroller: SourceScroller, complete?: boolean): FilePostRender => {
+        const revealIn = reveal(scroller, complete);
         return (fileContainer, instance, phase) => {
           revealIn(fileContainer, instance, phase);
           if (file === null || !(instance instanceof VirtualizedFile)) return;

@@ -558,10 +558,7 @@ export const layer: Layer.Layer<
           yield* eventSink.write({ events });
         }),
       );
-<<<<<<< origin/main
       if (runsToRollback.length > 0) yield* displayModeWrap.forgetNotes(input.threadId);
-    });
-=======
 
       // After the rewind commits: these wait on the folder's lock, which a turn-end capture can
       // hold until its Git timeout. Still before this effect ends, so the next turn's baseline
@@ -583,7 +580,6 @@ export const layer: Layer.Layer<
         ordinals: runsToRollback.map((run) => run.ordinal),
       });
     }, Effect.scoped);
->>>>>>> upstream/main
 
     return CheckpointRollbackServiceV2.of({
       // The inner execute owns the rollback span; this wrapper selects the workspace lease.

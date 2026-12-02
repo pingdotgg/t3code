@@ -411,15 +411,9 @@ export const AntigravityDriver: ProviderDriver<
             cwd,
             baseEnv,
             auth,
-            runtimeTempDirectory,
           }),
           baseEnv,
-<<<<<<< origin/main
         ),
-=======
-          auth,
-        }),
->>>>>>> upstream/main
       };
     });
 
@@ -800,13 +794,9 @@ export const AntigravityDriver: ProviderDriver<
           Effect.provideService(Path.Path, path),
           Effect.catch(() => Effect.logWarning("Could not save Antigravity permission modes.")),
         ),
-<<<<<<< origin/main
+      ...(rememberedMetadata ? { rememberedMetadata } : {}),
       supportsTextGeneration: runtimeState.pipe(
         Effect.flatMap((state) => isAntigravityTextGenerationAvailable(state.root)),
-=======
-      ...(rememberedMetadata ? { rememberedMetadata } : {}),
-      supportsTextGeneration: isAntigravityTextGenerationAvailable(profileDirectory).pipe(
->>>>>>> upstream/main
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
         Effect.orElseSucceed(() => false),

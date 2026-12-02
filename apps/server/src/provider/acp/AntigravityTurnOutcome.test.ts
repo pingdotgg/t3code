@@ -274,10 +274,13 @@ describe("watchAntigravityPromptOutcome", () => {
         afterSteer: ReadonlyArray<readonly [number, Uint8Array]>,
       ) =>
         Effect.gen(function* () {
-          const turnStart = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+          const turnStart = yield* watchAntigravityPromptOutcome(
+            profileAntigravityRuntimeState(profileDirectory),
+            sessionId,
+          );
           appendSteps(beforeSteer);
           const check = yield* watchAntigravityPromptOutcome(
-            profileDirectory,
+            profileAntigravityRuntimeState(profileDirectory),
             sessionId,
             turnStart,
           );

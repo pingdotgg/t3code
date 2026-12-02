@@ -525,13 +525,8 @@ function blockFileLinkSources(
 ): BlockFileLinkSources {
   const hrefs = extractMarkdownLinkHrefs(renderCodexInlineDirectivesAsMarkdown(text))
     .filter((href) => !parseComposerContextHref(href))
-<<<<<<< origin/main
-    .map(decodeMarkdownLinkEscapes)
-    .map((href) => hostFileLinkHref(normalizeMarkdownLinkHrefKey(href), hostFileOrigins))
-=======
     .map((href) => encodeMarkdownLinkBoundaryWhitespace(decodeMarkdownLinkEscapes(href), false))
-    .map(normalizeMarkdownLinkHrefKey)
->>>>>>> upstream/main
+    .map((href) => hostFileLinkHref(normalizeMarkdownLinkHrefKey(href), hostFileOrigins))
     .filter((href) => resolveMarkdownFileLinkMeta(href, cwd, imageBaseDir ?? cwd));
   const spans = extractInlineCodeSpans(text).filter((span) =>
     resolveInlineCodeFileLinkMeta(span, cwd, imageBaseDir ?? cwd),

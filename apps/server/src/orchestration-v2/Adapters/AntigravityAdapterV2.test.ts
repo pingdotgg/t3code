@@ -47,7 +47,7 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import { makeAcpAdapterV2 } from "@t3tools/provider-acp/server/adapter";
+import { type AcpAdapterV2Flavor, makeAcpAdapterV2 } from "@t3tools/provider-acp/server/adapter";
 import { makeAntigravityAcpRuntime } from "../../provider/acp/AntigravityAcpSupport.ts";
 import { normalizeAntigravitySessionUpdate } from "../../provider/acp/AntigravityProtocol.ts";
 import { ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE } from "../../provider/antigravityAuthSupport.ts";
@@ -63,6 +63,19 @@ import {
 } from "./AntigravityAdapterV2.ts";
 
 const unusedProfileDirectory = "antigravity-profile-unused";
+
+// Fork: the flavor always has a profile. A test that names none gets upstream's profile-less
+// flavor, whose hooks read no real files that TestClock deadlines would outrun.
+const withoutProfileHooks = ({
+  watchPromptOutcome: _watchPromptOutcome,
+  subagentsOutlivingPrompt: _subagentsOutlivingPrompt,
+  toolMayChangeOutlivingSubagents: _toolMayChangeOutlivingSubagents,
+  readSubagentTranscript: _readSubagentTranscript,
+  hasPendingReply: _hasPendingReply,
+  executedModel: _executedModel,
+  readAccount: _readAccount,
+  ...profileless
+}: AcpAdapterV2Flavor): AcpAdapterV2Flavor => profileless;
 
 const flavorOptions = {
   instanceId: ProviderInstanceId.make("antigravity-test"),
@@ -1832,34 +1845,28 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   };
   const finalizeGate = options?.finalizeGate;
   const trailingTranscriptGate = options?.trailingTranscriptGate;
-  const baseFlavor =
+  const fullFlavor =
     options === undefined
       ? undefined
       : makeAntigravityAcpAdapterFlavor({
           ...adapterOptions,
+          digest: yield* Digest.Digest,
           random: crypto,
           fileSystem: yield* FileSystem.FileSystem,
           path,
           host: yield* ProviderHost.ProviderHost,
         });
+  const baseFlavor =
+    fullFlavor === undefined || profileDirectory !== undefined
+      ? fullFlavor
+      : withoutProfileHooks(fullFlavor);
   const adapter =
     baseFlavor === undefined
       ? yield* makeAntigravityAdapterV2(adapterOptions)
       : yield* makeAcpAdapterV2({
           instanceId,
           flavor: {
-<<<<<<< origin/main
-            ...makeAntigravityAcpAdapterFlavor({
-              ...adapterOptions,
-              digest: yield* Digest.Digest,
-              random: crypto,
-              fileSystem: yield* FileSystem.FileSystem,
-              path,
-              host: yield* ProviderHost.ProviderHost,
-            }),
-=======
             ...baseFlavor,
->>>>>>> upstream/main
             ...(finalizeGate === undefined
               ? {}
               : {

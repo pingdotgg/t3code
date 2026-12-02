@@ -138,15 +138,11 @@ export function AssistantCitationEmbed({
       citation={citation}
       copyMarkdown={serializeAssistantCitation(citation)}
       cardCopyMarkdown={serializeAssistantCitation(quoted)}
-<<<<<<< origin/main
       label={
         isDashboardCitation(citation)
           ? assistantCitationLabel(quoted)
-          : gt("Go to quoted response: {label}", { label: assistantCitationLabel(quoted) })
+          : gt`Go to quoted response: ${{ label: assistantCitationLabel(quoted) }}`
       }
-=======
-      label={gt`Go to quoted response: ${{ label: assistantCitationLabel(quoted) }}`}
->>>>>>> upstream/main
       comment={comment}
       leading={leading}
       trailing={trailing}

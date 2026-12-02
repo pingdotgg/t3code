@@ -141,12 +141,8 @@ export function DraftHeroHeadline({
   const pickerItems: readonly PickerItem[] = useOrderWhileOpen(
     [
       ...menuEntries.map(({ group }) => ({ value: group.projectKey, label: group.displayName })),
-<<<<<<< origin/main
-      { value: ADD_PROJECT_VALUE, label: gt("Add project") },
-      ...classicThread.items,
-=======
       { value: ADD_PROJECT_VALUE, label: gt`Add project` },
->>>>>>> upstream/main
+      ...classicThread.items,
     ],
     (item) => item.value,
     pickerOpen,

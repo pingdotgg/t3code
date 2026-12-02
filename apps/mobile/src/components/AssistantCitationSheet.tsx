@@ -103,11 +103,10 @@ export function AssistantCitationSheet(props: {
           </ListSection>
         ) : null}
         <ListSection>
-<<<<<<< origin/main
           {isTaskboardCitation(citation) ? null : (
             <ListActionRow
               icon="arrow.up.right"
-              label={gt("Go to message")}
+              label={gt`Go to message`}
               onPress={() => {
                 if (commentTooLong) return;
                 close();
@@ -116,18 +115,6 @@ export function AssistantCitationSheet(props: {
               }}
             />
           )}
-=======
-          <ListActionRow
-            icon="arrow.up.right"
-            label={gt`Go to message`}
-            onPress={() => {
-              if (commentTooLong) return;
-              close();
-              requestThreadMessageJump(scopedThreadKey(citation), citation.messageId);
-              openLinkedThread(citation);
-            }}
-          />
->>>>>>> upstream/main
           <ListActionRow
             icon="doc.on.doc"
             label={gt`Copy quote`}

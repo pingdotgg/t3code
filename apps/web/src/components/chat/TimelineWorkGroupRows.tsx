@@ -664,13 +664,9 @@ export function LiveWorkEntryTimelineRow({
                 text={thoughtLine}
                 cwd={ctx.markdownCwd}
                 parseRawHtml={false}
-<<<<<<< origin/main
                 // Fork: agent text, so a thinking line's "1~2" keeps its tilde.
                 assistantReply
-                extensions={thoughtPreviewMarkdown(gt("Thought"))}
-=======
                 extensions={thoughtPreviewMarkdown(gt`Thought`)}
->>>>>>> upstream/main
               />
             </span>
           }

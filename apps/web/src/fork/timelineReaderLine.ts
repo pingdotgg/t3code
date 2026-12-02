@@ -68,12 +68,6 @@ export interface TimelineReaderLine {
   /** Takes the line afresh on the next frame, after the scroll came back to the reader. */
   readonly retake: () => void;
   /**
-   * The timeline's own scroll by `top` px, smooth or instant, owns the scroll until it goes quiet
-   * or the reader navigates. False while a width change is held: the caller measured a layout
-   * still settling from that change, and skips its scroll.
-   */
-  readonly yieldToScroll: (top: number) => boolean;
-  /**
    * While true, the list counts as away from its end: during a hold, and after a hold that ended
    * inside the end band until the reader navigates or follow resumes.
    */
@@ -446,13 +440,6 @@ export function holdTimelineReaderLine({
   return {
     refresh: () => scheduleRefresh(),
     retake: () => scheduleRefresh(true),
-    yieldToScroll: (top) => {
-      if (state.kind === "holding") return false;
-      const end = scrollNode.scrollHeight - scrollNode.clientHeight;
-      const target = Math.max(0, Math.min(scrollNode.scrollTop + top, end));
-      if (Math.abs(target - scrollNode.scrollTop) >= 1) yieldUntilQuiet();
-      return true;
-    },
     keepsOffEnd: () =>
       state.kind === "holding" || (offEndThread === threadKey() && scrollOwner() !== "follow"),
     dispose: () => {

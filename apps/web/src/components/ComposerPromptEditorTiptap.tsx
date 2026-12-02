@@ -323,13 +323,8 @@ function ComposerMentionNodeView({ node }: NodeViewProps) {
       kind={documentChipKindForFileName(path) ?? "mention"}
       dir="ltr"
       render={<button type="button" />}
-<<<<<<< origin/main
       onClick={() => actions.openMention(mentionPath)}
-      aria-label={gt("Preview {path}", { path })}
-=======
-      onClick={() => actions.openMention(path)}
       aria-label={gt`Preview ${{ path }}`}
->>>>>>> upstream/main
       contentEditable={false}
       spellCheck={false}
       data-composer-mention-chip="true"

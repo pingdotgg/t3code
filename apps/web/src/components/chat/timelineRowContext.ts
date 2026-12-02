@@ -21,12 +21,8 @@ import {
 import type { AsyncResult, Atom } from "effect/reactivity";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
-<<<<<<< origin/main
 import type { FyiCarrierRun } from "@t3tools/client-runtime/fork/fyi-marker";
-import { useEffect, useRef, createContext, type MouseEvent, type ReactNode } from "react";
-=======
 import { createContext, type MouseEvent, type ReactNode } from "react";
->>>>>>> upstream/main
 import { type LegendListRef } from "@legendapp/list/react";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import type { PendingApproval } from "../../session-logic";

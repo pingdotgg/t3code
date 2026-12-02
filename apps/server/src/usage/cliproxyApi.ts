@@ -18,18 +18,14 @@ import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } fr
 import { codexPlanLabel } from "../provider/CodexProvider.ts";
 import { codexRateLimitsToLimits } from "../provider/codexUsageLimits.ts";
 import { claudeUsageResponseToLimits } from "../provider/claudeUsageLimits.ts";
-<<<<<<< origin/main
-import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
-import { withAccountReadAt } from "../fork/usageReadAt/usageReadAt.ts";
-import * as ClaudeHub from "../fork/claudeUsageSource/claudeHub.ts";
-import { hubProvidersWithAntigravity } from "../fork/antigravityUsageSource/antigravityHub.ts";
-=======
 import {
   clampPercent,
   makeUnavailableUsageLimits,
   makeUsageLimits,
 } from "@t3tools/provider-core/server/usageLimits";
->>>>>>> upstream/main
+import { withAccountReadAt } from "../fork/usageReadAt/usageReadAt.ts";
+import * as ClaudeHub from "../fork/claudeUsageSource/claudeHub.ts";
+import { hubProvidersWithAntigravity } from "../fork/antigravityUsageSource/antigravityHub.ts";
 
 /** A hub with its management key already read from wherever the setting keeps it. */
 export interface CliproxyHub {

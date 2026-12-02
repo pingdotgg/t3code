@@ -44,11 +44,8 @@ import * as Manager from "./Manager.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as ServerBrowser from "./ServerBrowser.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
-<<<<<<< origin/main
 import { ServerSettingsService } from "../serverSettings.ts";
-=======
 import { SessionControl } from "./SessionControl.ts";
->>>>>>> upstream/main
 
 vi.mock("./ServerBrowserContexts.ts", () => ({
   presentAsChrome: async () => {},

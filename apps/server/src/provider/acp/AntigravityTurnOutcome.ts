@@ -291,10 +291,6 @@ function turnFailure(
     : reusable(failure);
 }
 
-<<<<<<< origin/main
-=======
-const conversationSegments = ["antigravity-acp", "conversations"];
-
 type PromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
   options?: { readonly retired?: boolean },
@@ -310,7 +306,6 @@ interface PromptBaseline {
 // Where each check's prompt started, so a prompt-steer can read the whole turn.
 const promptBaselines = new WeakMap<PromptOutcomeCheck, PromptBaseline>();
 
->>>>>>> upstream/main
 /**
  * Antigravity reports an upstream API failure as a chat message and `end_turn`. Its
  * session log ends that turn with an error step, so the check reads only steps the
@@ -322,12 +317,8 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   sessionId: string,
   turnStart?: PromptOutcomeCheck,
 ) {
-<<<<<<< origin/main
   const conversationSegments = [state.appFolder, "conversations"];
-  const typedOnly = (result: EffectAcpSchema.PromptResponse) =>
-=======
   const typedOnly: PromptOutcomeCheck = (result) =>
->>>>>>> upstream/main
     DateTime.now.pipe(Effect.map((now) => turnFailure(result.stopReason, undefined, now)));
   if (!NATIVE_SESSION_ID.test(sessionId)) return typedOnly;
   const segments = [...conversationSegments, `${sessionId}.db`];

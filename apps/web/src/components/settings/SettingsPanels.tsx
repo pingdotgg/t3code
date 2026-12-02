@@ -997,13 +997,9 @@ export function GeneralSettingsPanel() {
         <SidebarPullRequestsAndIssuesSetting />
       </SettingsSection>
 
-<<<<<<< origin/main
       <TerminalDrawerButtonSetting />
 
-      <SettingsSection id="confirmations" title={gt("Confirmations")}>
-=======
       <SettingsSection id="confirmations" title={gt`Confirmations`}>
->>>>>>> upstream/main
         <SettingsRow
           {...setting("unpin-confirmation")}
           description={<T>Ask before unpinning a thread from the pinned section.</T>}
@@ -1842,18 +1838,11 @@ export function CompactIdleThreadsRow() {
   );
 }
 
-<<<<<<< origin/main
-const IDLE_COMPACTION_MODE_LABELS: Record<CompactIdleChoice, string> = {
+const IDLE_COMPACTION_MODE_LABELS: Record<CompactIdleChoice, string | Msg> = {
   onReturn: msg("When you return"),
   beforeCacheExpires: msg("Before the cache expires (beta)"),
   whenIdle: COMPACT_WHEN_IDLE_LABEL,
-  off: msg("Never", { $context: "idle thread compaction mode" }),
-=======
-const IDLE_COMPACTION_MODE_LABELS: Record<IdleCompactionMode, string | Msg> = {
-  onReturn: msg("When you return"),
-  beforeCacheExpires: msg("Before the cache expires (beta)"),
   off: msg({ context: "idle thread compaction mode" })`Never`,
->>>>>>> upstream/main
 };
 
 function ScopedCompactIdleThreadsRow() {
@@ -1871,11 +1860,7 @@ function ScopedCompactIdleThreadsRow() {
       settingKeys={["idleCompaction", "compactIdleThreads", "compactWhenIdle"]}
       mixed={idleCompaction.mixed}
       {...setting("compact-idle-threads")}
-<<<<<<< origin/main
       description={COMPACT_IDLE_THREADS_DESCRIPTION}
-=======
-      description={gt`When to compact an idle Claude thread over 200,000 tokens: after you return, just before its prompt cache expires, or never. Each Claude provider can override this.`}
->>>>>>> upstream/main
       resetAction={
         compactIdleChoice(settings) !== compactIdleChoice(DEFAULT_UNIFIED_SETTINGS) ? (
           <SettingResetButton
@@ -1898,15 +1883,9 @@ function ScopedCompactIdleThreadsRow() {
             <SelectValue>
               {(value: string | null) =>
                 value === null
-<<<<<<< origin/main
-                  ? gt("Mixed")
+                  ? gt`Mixed`
                   : COMPACT_IDLE_CHOICES.some((mode) => mode.value === value)
                     ? messages(IDLE_COMPACTION_MODE_LABELS[value as CompactIdleChoice])
-=======
-                  ? gt`Mixed`
-                  : IDLE_COMPACTION_MODES.some((mode) => mode.value === value)
-                    ? messages(IDLE_COMPACTION_MODE_LABELS[value as IdleCompactionMode])
->>>>>>> upstream/main
                     : undefined
               }
             </SelectValue>

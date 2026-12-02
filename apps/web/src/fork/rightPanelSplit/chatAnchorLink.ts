@@ -17,7 +17,7 @@ import {
   type useOpenChangeRequestLink,
 } from "~/lib/openPullRequestLink";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { readProjects } from "~/state/entities";
+import { readProjects, readThreadShell } from "~/state/entities";
 import {
   rightPanelHostRef,
   selectThreadRightPanelState,
@@ -31,12 +31,13 @@ import { anchorPanelLink, PLAIN_CLICK } from "./linkSources";
 import type { OpenedSurface, PanelLink } from "./panelLinkDrag";
 
 /** The pull request opener's own panel check (`useOpenChangeRequestLink`), read at dragstart. */
-function pullRequestInPanel(url: string, environmentId: EnvironmentId): boolean {
+function pullRequestInPanel(url: string, threadRef: ScopedThreadRef): boolean {
   return (
     getClientSettings().pullRequestLinksOpenInApp &&
     pullRequestLinkPanelTarget({
       url,
-      environmentId,
+      environmentId: threadRef.environmentId,
+      projectId: readThreadShell(threadRef)?.projectId,
       primaryEnvironmentId: readPrimaryEnvironmentId(),
       lendHostProject: true,
     }) !== null
@@ -80,7 +81,7 @@ export function chatAnchorPanelLinks(input: {
       boardInPanel: () => canShowBoardRefInPanel(threadRef),
       showBoard: () => showBoardRef(href, threadRef),
       changeRequestInPanel: () =>
-        pullRequestInPanel(href, environmentId) || issueInPanel(href, environmentId, issueTrackers),
+        pullRequestInPanel(href, threadRef) || issueInPanel(href, environmentId, issueTrackers),
       canOpenInPreview: input.canOperatePreview && isPreviewAvailableFor(environmentId),
       openChangeRequest: () =>
         input.openChangeRequestLink(PLAIN_CLICK, href, undefined, environmentId) ||

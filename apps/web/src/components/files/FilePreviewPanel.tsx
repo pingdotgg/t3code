@@ -592,12 +592,8 @@ function WorkspaceDocumentPreview(props: {
       mimeType="application/octet-stream"
       sizeBytes={0}
       asset={{ environmentId: props.environmentId, resource }}
-<<<<<<< origin/main
-      origin={gt("File", { $context: "label for a file opened from the workspace" })}
-      rowLine={props.rowLine}
-=======
       origin={gt({ context: "label for a file opened from the workspace" })`File`}
->>>>>>> upstream/main
+      rowLine={props.rowLine}
     />
   );
 }
@@ -661,12 +657,8 @@ function useFileLineReveal(
   positionKey: string | null,
   revealLine: number | null,
   revealRequestId: number,
-<<<<<<< origin/main
   { citedLine, keepReveal, restoresSavedScroll, onRevealApplied }: LineRevealHooks,
-): (scroller: "virtualizer" | "codeView") => FilePostRender {
-=======
 ): (scroller: "virtualizer" | "codeView", complete?: boolean) => FilePostRender {
->>>>>>> upstream/main
   const [revealStatesByPath] = useState(() => new Map<string, FileRevealState>());
 
   return (scroller, complete) => (fileContainer, instance, phase) => {
@@ -717,12 +709,7 @@ function useFileLineReveal(
     }
 
     const contents = instance.file?.contents;
-<<<<<<< origin/main
-    const targetLine =
-      citedLine === null || contents === undefined ? null : clampFileLine(contents, citedLine);
-=======
-    const targetLine = resolveRevealLine(contents, revealLine, complete);
->>>>>>> upstream/main
+    const targetLine = resolveRevealLine(contents, citedLine, complete);
     updateFileLinkReveal(fileContainer, targetLine);
 
     if (!(instance instanceof VirtualizedFile)) return;
@@ -809,7 +796,7 @@ function useFileLineReveal(
       });
     };
 
-    const guardScrollTarget = (line: number, revealedContents: string | undefined) => {
+    const guardScrollTarget = (line: number) => {
       let framesLeft = REVEAL_GUARD_FRAMES;
       let guardFrameId: number | null = null;
       const cancelGuard = () => {
@@ -832,13 +819,10 @@ function useFileLineReveal(
         capture: true,
       });
       window.addEventListener("keydown", cancelGuard, true);
-      // A reveal cut short at the end of a file still downloading lets go once more of it arrives.
-      const shown = line < revealLine ? revealedContents : undefined;
       const holdTarget = () => {
         guardFrameId = null;
         framesLeft -= 1;
-        const grew = shown !== undefined && instance.file?.contents !== shown;
-        if (framesLeft <= 0 || !scrollContainer.isConnected || grew) {
+        if (framesLeft <= 0 || !scrollContainer.isConnected) {
           cancelGuard();
           return;
         }
@@ -893,13 +877,13 @@ function useFileLineReveal(
             if (result !== "settled") return;
             state.revealedScrollTop = scrollContainer.scrollTop;
             onRevealApplied(fileContainer, line);
-            guardScrollTarget(line, currentContents);
+            guardScrollTarget(line);
           });
           return;
         }
         scrollContainer.scrollTop = targetTop;
         onRevealApplied(fileContainer, line);
-        guardScrollTarget(line, currentContents);
+        guardScrollTarget(line);
       });
     };
 
@@ -1448,6 +1432,7 @@ function FilePreviewPanelContent({
     relativePath: attachment === undefined ? relativePath : null,
     attachment,
     revealLine,
+    revealRequestId,
     downloadBytes: file.data?.truncated === true ? file.data.byteLength : null,
   });
   const revealHandled =

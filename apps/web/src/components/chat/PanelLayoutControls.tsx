@@ -62,11 +62,8 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   onToggleRightPanel,
 }: PanelLayoutControlsProps) {
   const gt = useGT();
-<<<<<<< origin/main
   const terminalDrawerButtonShown = useShowTerminalDrawerButton();
-=======
   const closeFromPanelByPointer = useRef(false);
->>>>>>> upstream/main
   const threadPanelToggle = (
     <Toggle
       className="relative shrink-0 [-webkit-app-region:no-drag]"

@@ -43,9 +43,12 @@ import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import { OrchestratorV2 } from "../orchestration-v2/Orchestrator.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { ProviderAdapterRegistryV2 } from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import { ThreadImportService } from "../orchestration-v2/ThreadImportService.ts";
 import { ThreadIssueService } from "../orchestration-v2/ThreadIssueService.ts";
 import { ThreadLaunchService } from "../orchestration-v2/ThreadLaunchService.ts";
 import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
+import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
+import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
 import { PeerForwarding } from "../peer/PeerForwarding.ts";
 import { PeerLinkRequests } from "../peer/PeerLinkRequests.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
@@ -218,6 +221,9 @@ it.effect(
               Layer.mock(TaskFolders)({}),
               Layer.mock(ThreadIssueService)({}),
               Layer.mock(ThreadLaunchService)({}),
+              Layer.mock(ThreadImportService)({}),
+              HandoffTestkit.layerUnused,
+              ThreadViewers.layer,
               McpToolAccessTestkit.liveThreadsLayer,
               Layer.mock(ThreadSearch)({}),
               Layer.mock(VcsStatusBroadcaster)({}),

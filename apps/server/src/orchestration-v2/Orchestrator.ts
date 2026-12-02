@@ -7662,7 +7662,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return thread;
   });
 
-<<<<<<< origin/main
   /** An FYI starts no turn: it waits, where it was sent, for the thread's next turn. */
   const dispatchFyi = Effect.fn("Orchestrator.dispatchFyi")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
@@ -7707,7 +7706,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: item,
     });
-=======
+  });
+
   const refuseMovedThread = Effect.fnUntraced(function* (
     command: { readonly commandId: CommandId; readonly threadId: ThreadId },
     handoff: OrchestrationV2ThreadProjection["thread"]["handoff"],
@@ -7720,7 +7720,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         state: handoff.state,
       });
     }
->>>>>>> upstream/main
   });
 
   const dispatchMessage = Effect.fn("Orchestrator.dispatchMessage")(function* (
@@ -7728,17 +7727,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
-<<<<<<< origin/main
-    // A compacted thread reads every run, but attempts, nodes, messages, provider turns and prompts
-    // only for its recent runs and the runs this command names. An idle compaction reads in full:
-    // its busy check below looks for a delegated result's message under any old run. So does an
-    // FYI wake: a waiting FYI's item has no run, or an old one.
-=======
     yield* ensureWithinTurnInputLimit(command, command.text);
     // Every run is read, but attempts, nodes, messages, provider turns and prompts only for the
     // live, latest and named runs. An idle compaction reads in full:
-    // its busy check below looks for a delegated result's message under any old run.
->>>>>>> upstream/main
+    // its busy check below looks for a delegated result's message under any old run. So does an
+    // FYI wake: a waiting FYI's item has no run, or an old one.
     let projection = yield* getProjectionWithPendingEvents(
       command.threadId,
       events,
@@ -17138,7 +17131,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "message.dispatch": {
         const thread = yield* refuseNativeSubagentMessage(command);
-<<<<<<< origin/main
+        yield* refuseMovedThread(command, thread.handoff);
         const anychatRefusal = anychatMessageRejection(thread, command);
         if (anychatRefusal !== null) {
           return yield* new OrchestratorDispatchError({
@@ -17147,9 +17140,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause: anychatRefusal,
           });
         }
-=======
-        yield* refuseMovedThread(command, thread.handoff);
->>>>>>> upstream/main
         const guestSend =
           command.guestMessageId === undefined
             ? undefined

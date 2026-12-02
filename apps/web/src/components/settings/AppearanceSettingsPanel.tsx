@@ -38,11 +38,8 @@ import { AdvancedSettings } from "./AdvancedSettings";
 import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
 import { TypographySection } from "./TypographySettings";
 import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
-<<<<<<< origin/main
 import { FileLinkPathDepthSetting } from "../../fork/FileLinkPathDepthSetting";
-=======
 import { SidebarRowLayoutRow } from "./SidebarRowLayoutRow";
->>>>>>> upstream/main
 
 const ENVIRONMENT_IDENTIFICATION_LABELS: Record<EnvironmentIdentificationMode, string> = {
   artwork: msg("Artwork"),

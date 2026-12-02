@@ -142,6 +142,7 @@ const layer = ServerBrowser.layer.pipe(
         loadFailure: () => undefined,
         endpoint: () => Effect.die("no desktop"),
         pointer: () => Effect.void,
+        viewerSize: () => Effect.void,
         turn: () => Effect.void,
       }),
       PreviewAgentActivity.layer,

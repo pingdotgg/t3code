@@ -159,24 +159,16 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
     return TurnItemPositionStoreV2.of({
       allocate,
       // Per-event normalization shares the enclosing orchestration span.
-<<<<<<< origin/main
-      normalize: Effect.fnUntraced(function* (item, runOrdinal) {
+      normalize: Effect.fnUntraced(function* (item, runOrdinal, moveToEnd = false) {
         // Fork: an FYI shows where it was sent, and a turn that carries it keeps it there.
         const fyi = item.type === "user_message" && item.fyi === true;
-=======
-      normalize: Effect.fnUntraced(function* (item, runOrdinal, moveToEnd = false) {
->>>>>>> upstream/main
         return yield* allocate({
           threadId: item.threadId,
           turnItemId: item.id,
           runId: item.runId,
           // Queued steers keep their submission order until their run starts (see Orchestrator).
-<<<<<<< origin/main
           keepExisting: item.status === "pending" || fyi,
-=======
-          keepExisting: item.status === "pending",
           moveToEnd,
->>>>>>> upstream/main
           ...(runOrdinal === undefined ? {} : { runOrdinal }),
           ...(fyi && item.runId === null ? { placement: "latest_run" as const } : {}),
         }).pipe(Effect.map((ordinal) => (item.ordinal === ordinal ? item : { ...item, ordinal })));

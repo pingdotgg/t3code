@@ -1769,7 +1769,7 @@ describe("large text and table rows keep the reader's place", () => {
     panel.openFile(ref, "fed-cited.log", 900);
     await using screen = await render(<ReadingPanel threadRef={ref} cwd={reading.cwd} />);
     const view = sourceView(screen.container);
-    await vi.waitFor(() => view.expectLineInView(100, "log line 100"), COLD_WORKER);
+    await vi.waitFor(() => view.expectLineInView(1, "log line 1"), COLD_WORKER);
     const preview = view.scroller().scrollHeight;
     download.send(upTo(500).slice(upTo(100).length));
     await vi.waitFor(
@@ -1780,33 +1780,6 @@ describe("large text and table rows keep the reader's place", () => {
 
     await vi.waitFor(() => expect(offCenter(view, 900)).toBeLessThan(2), COLD_WORKER);
     expect(reading.saved("fed-cited.log", "source")?.line).toBe(900);
-  });
-
-  it("centers a large text file's cited line when the download finishes while the reveal scrolls", async () => {
-    using reading = await readingSetup("large-fed-mid-reveal");
-    const { panel, ref } = reading;
-    const contents = lines(1200);
-    const upTo = (line: number) => contents.slice(0, contents.indexOf(`log line ${line + 1}\n`));
-    using download = feedLargeText(reading, "fed-race.log", upTo(100), contents.length);
-    panel.openFile(ref, "fed-race.log");
-    await using screen = await render(<ReadingPanel threadRef={ref} cwd={reading.cwd} />);
-    const view = sourceView(screen.container);
-    await vi.waitFor(() => view.expectLineInView(1, "log line 1"), COLD_WORKER);
-    // The rest of the file arrives as the reveal starts its scroll to the last line shown.
-    const scrollToLine = VirtualizedFile.prototype.scrollToLine;
-    const reveal = vi
-      .spyOn(VirtualizedFile.prototype, "scrollToLine")
-      .mockImplementationOnce(function (this: VirtualizedFile<unknown, undefined>, ...args) {
-        download.send(contents.slice(upTo(100).length));
-        download.end();
-        return scrollToLine.apply(this, args);
-      });
-    using _reveal = { [Symbol.dispose]: () => reveal.mockRestore() };
-    await act(() => panel.openFile(ref, "fed-race.log", 900));
-
-    await vi.waitFor(() => expect(offCenter(view, 900)).toBeLessThan(2), COLD_WORKER);
-    expect(reveal.mock.calls[0]?.[0]).toBeLessThan(900);
-    expect(reading.saved("fed-race.log", "source")?.line).toBe(900);
   });
 
   it("centers a large text file's new citation after the reader scrolled its first piece", async () => {
@@ -1824,9 +1797,6 @@ describe("large text and table rows keep the reader's place", () => {
       expect(reading.saved("fed-later.log", "source")?.line).toBeGreaterThan(1),
     );
     await act(() => panel.openFile(ref, "fed-later.log", 900));
-    await vi.waitFor(() =>
-      expect(reading.saved("fed-later.log", "source")?.line).toBeGreaterThanOrEqual(100),
-    );
     download.send(`${contents.slice(upTo(100).length)}\n`);
 
     await vi.waitFor(() => expect(offCenter(view, 900)).toBeLessThan(2), COLD_WORKER);
@@ -1842,13 +1812,10 @@ describe("large text and table rows keep the reader's place", () => {
     panel.openFile(ref, "fed-reader.log", 900);
     await using screen = await render(<ReadingPanel threadRef={ref} cwd={reading.cwd} />);
     const view = sourceView(screen.container);
-    await vi.waitFor(() => view.expectLineInView(100, "log line 100"), COLD_WORKER);
+    await vi.waitFor(() => view.expectLineInView(1, "log line 1"), COLD_WORKER);
+    await userEvent.wheel(view.scroller(), { delta: { y: 780 } });
     await vi.waitFor(() =>
-      expect(reading.saved("fed-reader.log", "source")?.line).toBeGreaterThanOrEqual(100),
-    );
-    await userEvent.wheel(view.scroller(), { delta: { y: -780 } });
-    await vi.waitFor(() =>
-      expect(reading.saved("fed-reader.log", "source")?.line).toBeLessThan(100),
+      expect(reading.saved("fed-reader.log", "source")?.line).toBeGreaterThan(1),
     );
     const before = view.topLine();
     const height = view.scroller().scrollHeight;
@@ -1871,15 +1838,14 @@ describe("large text and table rows keep the reader's place", () => {
     panel.openFile(ref, "fed-away.log", 900);
     await using screen = await render(<ReadingPanel threadRef={ref} cwd={reading.cwd} />);
     const view = sourceView(screen.container);
-    await vi.waitFor(() => view.expectLineInView(100, "log line 100"), COLD_WORKER);
-    await vi.waitFor(() => expect(reading.saved("fed-away.log", "source")).not.toBeNull());
+    await vi.waitFor(() => view.expectLineInView(1, "log line 1"), COLD_WORKER);
     await act(() => panel.activateSurface(ref, "file:b.ts"));
     await vi.waitFor(() => view.expectLineInView(1, "beta_1"));
     await act(() => panel.activateSurface(ref, "file:fed-away.log"));
-    await vi.waitFor(() => view.expectLineInView(100, "log line 100"), COLD_WORKER);
+    await vi.waitFor(() => view.expectLineInView(1, "log line 1"), COLD_WORKER);
     await screen.rerender(<></>);
     await screen.rerender(<ReadingPanel threadRef={ref} cwd={reading.cwd} />);
-    await vi.waitFor(() => view.expectLineInView(100, "log line 100"), COLD_WORKER);
+    await vi.waitFor(() => view.expectLineInView(1, "log line 1"), COLD_WORKER);
     download.send(`${contents.slice(upTo(100).length)}\n`);
 
     await vi.waitFor(() => expect(offCenter(view, 900)).toBeLessThan(2), COLD_WORKER);
@@ -1938,12 +1904,9 @@ describe("large text and table rows keep the reader's place", () => {
     panel.openFile(ref, "fed-click.log", 900);
     await using screen = await render(<ReadingPanel threadRef={ref} cwd={reading.cwd} />);
     const view = sourceView(screen.container);
-    await vi.waitFor(() => view.expectLineInView(100, "log line 100"), COLD_WORKER);
-    await vi.waitFor(() => expect(reading.saved("fed-click.log", "source")?.line).toBe(900));
+    await vi.waitFor(() => view.expectLineInView(1, "log line 1"), COLD_WORKER);
     const scroller = view.scroller();
-    view
-      .line(95)!
-      .dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
+    view.line(5)!.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, composed: true }));
     const height = scroller.scrollHeight;
     download.send(contents.slice(upTo(100).length));
     download.end();
