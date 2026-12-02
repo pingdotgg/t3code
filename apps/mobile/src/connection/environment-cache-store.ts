@@ -28,6 +28,7 @@ import {
   readBootSnapshotSync,
   updateBootSnapshot,
 } from "../persistence/boot-snapshot";
+import { onPostLaunchIdleReady } from "../features/home/home-launch-splash";
 import * as MobileDatabase from "../persistence/mobile-database-service";
 import { waitUntilScrollIdle } from "../lib/list-scroll-activity";
 import {
@@ -64,9 +65,67 @@ const StoredVcsRefs = Schema.Struct({
 const decodeStoredServerConfig = Schema.decodeUnknownEffect(
   Schema.fromJsonString(StoredServerConfig),
 );
-const decodeStoredServerConfigDigest = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(StoredServerConfigDigest),
-);
+const decodeJsonUnknown = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+const decodeStoredServerConfigDigestSchema = Schema.decodeUnknownEffect(StoredServerConfigDigest);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isValidTrustedServerConfig(value: unknown): value is ServerConfig {
+  if (!isRecord(value)) return false;
+  if (
+    !isRecord(value.environment) ||
+    typeof value.environment.environmentId !== "string" ||
+    value.environment.environmentId.trim().length === 0 ||
+    typeof value.environment.label !== "string" ||
+    !isRecord(value.environment.platform) ||
+    !isRecord(value.auth) ||
+    typeof value.cwd !== "string" ||
+    value.cwd.trim().length === 0 ||
+    typeof value.keybindingsConfigPath !== "string" ||
+    value.keybindingsConfigPath.trim().length === 0 ||
+    !Array.isArray(value.keybindings) ||
+    !isRecord(value.issues) ||
+    !Array.isArray(value.providers) ||
+    !Array.isArray(value.availableEditors) ||
+    !isRecord(value.observability) ||
+    typeof value.observability.otlpLogsEnabled !== "boolean" ||
+    !isRecord(value.settings)
+  ) {
+    return false;
+  }
+  for (const provider of value.providers) {
+    if (
+      !isRecord(provider) ||
+      typeof provider.provider !== "string" ||
+      typeof provider.status !== "string" ||
+      !Array.isArray(provider.models) ||
+      !Array.isArray(provider.skills) ||
+      !Array.isArray(provider.slashCommands)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Fast-path hydration for app-owned versioned ServerConfig digest records; falls back to full
+// Schema decoding on any structural mismatch so cold boot skips validating every provider model.
+const decodeStoredServerConfigDigest = Effect.fnUntraced(function* (raw: string) {
+  const parsed = yield* decodeJsonUnknown(raw);
+  if (
+    isRecord(parsed) &&
+    parsed.schemaVersion === SERVER_CONFIG_DIGEST_CACHE_SCHEMA_VERSION &&
+    typeof parsed.environmentId === "string" &&
+    typeof parsed.digest === "string" &&
+    parsed.digest.length > 0 &&
+    isValidTrustedServerConfig(parsed.config)
+  ) {
+    return parsed as unknown as typeof StoredServerConfigDigest.Type;
+  }
+  return yield* decodeStoredServerConfigDigestSchema(parsed);
+});
 const encodeProvider = Schema.encodeEffect(ServerProviders);
 type EncodedProviders = typeof ServerProviders.Encoded;
 const encodeServerConfigEnvelope = Schema.encodeEffect(
@@ -427,12 +486,19 @@ const makeInternal = Effect.fn("MobileEnvironmentCacheStore.make")(function* () 
     }),
   };
 
+  let faviconHydrateScheduled = false;
+
   const cacheStore = Persistence.EnvironmentCacheStore.of({
     readBootSyncCursorSync: readBootSyncCursorForEnvironment,
     loadShell: Effect.fn("MobileEnvironmentCache.loadShell")((environmentId) => {
-      // ProjectFavicon reads cached icons via peekProjectFaviconDataUrlSync; hydrate the full
-      // async cache in the background so it never stalls shell cache restoration or live sync.
-      void projectFaviconDatabaseCache.hydrate().catch(() => undefined);
+      // ProjectFavicon reads cached icons via peekProjectFaviconDataUrlSync; defer full async
+      // SQLite hydration until post-live idle so it never contends with initial sync.
+      if (!faviconHydrateScheduled) {
+        faviconHydrateScheduled = true;
+        onPostLaunchIdleReady(() => {
+          void projectFaviconDatabaseCache.hydrate().catch(() => undefined);
+        });
+      }
       return loadDecodedCache({
         database,
         environmentId,

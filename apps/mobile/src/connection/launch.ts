@@ -1,4 +1,4 @@
-import { AppState } from "react-native";
+import { AppState, Platform } from "react-native";
 
 import { restoreRelaySession } from "../features/cloud/relaySessionRestore";
 import {
@@ -12,8 +12,9 @@ import {
   updateBootSnapshot,
 } from "../persistence/boot-snapshot";
 import { appAtomRegistry } from "../state/atom-registry";
-import { shellCachesReadAtom } from "../state/shell";
+import { launchShellSyncSettledAtom, shellCachesReadAtom } from "../state/shell";
 import { markPerfProbe } from "./app-state-wakeups";
+import { markLaunchDialDispatched } from "./launch-dial-gate";
 
 let started = false;
 
@@ -39,4 +40,22 @@ export function startLaunchConnections(): void {
   void readLaunchLink().catch(() => undefined);
   // Kept mounted for app lifetime so cached environment shells and sockets start immediately.
   appAtomRegistry.mount(shellCachesReadAtom);
+  if (Platform.OS === "android") {
+    let settled = false;
+    let unsubscribe: (() => void) | null = null;
+    const onSettled = (ready: boolean) => {
+      if (!ready || settled) return;
+      settled = true;
+      unsubscribe?.();
+      unsubscribe = null;
+      markLaunchDialDispatched();
+    };
+    unsubscribe = appAtomRegistry.subscribe(launchShellSyncSettledAtom, onSettled, {
+      immediate: true,
+    });
+    if (settled) {
+      unsubscribe();
+      unsubscribe = null;
+    }
+  }
 }
