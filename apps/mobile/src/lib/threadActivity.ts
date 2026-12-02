@@ -2206,6 +2206,7 @@ function groupConsecutiveNotificationRows(
       const toggle: ThreadFeedEntry = {
         type: "work-toggle",
         id: `work-toggle:${groupId}`,
+        historyEndOrdinal: activities.at(-1)?.projectedItem.item.ordinal,
         createdAt: first.createdAt,
         runId: first.runId,
         groupId,

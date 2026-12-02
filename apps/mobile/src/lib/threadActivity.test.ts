@@ -15,6 +15,7 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { summarizeToolGroup } from "@t3tools/client-runtime/work-log/presentation";
+import { historyGapSeamsByRow } from "@t3tools/client-runtime/state/thread-history-merge";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -24,6 +25,7 @@ import {
   threadFeedCompactionLabels,
   createThreadFeedCache,
   deriveThreadFeedPresentation,
+  feedEntryHistoryEndOrdinal,
   messageFoldRunId,
   threadFeedEntryMatchesSource,
   type ThreadFeedCache,
@@ -2376,6 +2378,15 @@ describe("wake notification groups", () => {
       "activity-group",
       "message",
     ]);
+    for (const presented of [rows, expanded]) {
+      expect([
+        ...historyGapSeamsByRow(
+          [{ seamItemId: "wake-gap", ordinal: 7 }],
+          presented,
+          feedEntryHistoryEndOrdinal,
+        ),
+      ]).toEqual([["work-toggle:notifications:local:thread-1:a", ["wake-gap"]]]);
+    }
     const details = expanded[3];
     expect(
       details?.type === "activity-group"
