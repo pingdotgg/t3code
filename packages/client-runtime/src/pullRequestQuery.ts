@@ -158,6 +158,23 @@ export function parsePullRequestQuery(raw: string): {
   };
 }
 
+/** Typed qualifiers outrank the menu's values, but label groups from both apply together. */
+export function combinePullRequestFilters(
+  menuFilters: PullRequestListFilters,
+  typed: PullRequestListFilters,
+): PullRequestListFilters {
+  const labels = [...(menuFilters.labels ?? []), ...(typed.labels ?? [])];
+  const excludedLabels = [...(menuFilters.excludedLabels ?? []), ...(typed.excludedLabels ?? [])];
+  return {
+    ...menuFilters,
+    ...typed,
+    ...(labels.length === 0 ? {} : { labels: labels.slice(0, MAX_QUALIFIER_VALUES) }),
+    ...(excludedLabels.length === 0
+      ? {}
+      : { excludedLabels: excludedLabels.slice(0, MAX_QUALIFIER_VALUES) }),
+  };
+}
+
 /** The Filters menu's radio qualifiers: it shows a typed one in place of its own value. */
 const MENU_QUALIFIERS = ["author", "draft", "review", "checks"] as const;
 type MenuQualifier = (typeof MENU_QUALIFIERS)[number];
