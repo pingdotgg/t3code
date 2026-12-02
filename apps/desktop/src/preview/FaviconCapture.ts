@@ -222,9 +222,12 @@ function parseInlineFavicon(
   let buffer: Buffer;
   try {
     if (base64) {
-      if (!/^[a-z0-9+/]*={0,2}$/i.test(payload) || payload.length % 4 === 1) return null;
-      buffer = Buffer.from(payload, "base64");
-      if (buffer.toString("base64").replace(/=+$/, "") !== payload.replace(/=+$/, "")) {
+      const encoded = decodeInlineFaviconPayload(payload)?.toString("latin1");
+      if (!encoded || !/^[a-z0-9+/]*={0,2}$/i.test(encoded) || encoded.length % 4 === 1) {
+        return null;
+      }
+      buffer = Buffer.from(encoded, "base64");
+      if (buffer.toString("base64").replace(/=+$/, "") !== encoded.replace(/=+$/, "")) {
         return null;
       }
     } else {

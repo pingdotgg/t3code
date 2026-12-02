@@ -20,6 +20,7 @@ import { expect, it, vi } from "vite-plus/test";
 import type { ComposerDraft } from "../../state/use-composer-drafts";
 
 const mocks = vi.hoisted(() => ({
+  restoreModelOptions: vi.fn((value: unknown) => value),
   projects: vi.fn(),
   status: vi.fn(),
   refs: vi.fn(),
@@ -80,7 +81,7 @@ vi.mock("../../state/use-remote-environment-registry", () => ({
 }));
 vi.mock("../../state/use-model-option-memory", () => ({
   rememberModelOptions: vi.fn(),
-  withRememberedModelOptions: (value: unknown) => value,
+  withRememberedModelOptions: mocks.restoreModelOptions,
 }));
 vi.mock("../../state/use-composer-drafts", () => ({
   composerDraftsLoadedAtom: Atom.make(true),
@@ -461,3 +462,33 @@ it.each([
     expect(screen.current.selectedProject).toEqual(screen.projects[expectedProject]);
   },
 );
+
+it("saves the effort chosen in the picker over the previously remembered effort", async () => {
+  using screen = setup();
+  mocks.serverConfig.mockReturnValue({
+    settings: DEFAULT_SERVER_SETTINGS,
+    providers: [
+      {
+        instanceId: "codex",
+        driver: "codex",
+        displayName: "Codex",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        models: [{ slug: "test-model", name: "Test Model", isCustom: false, capabilities: null }],
+      },
+    ],
+  });
+  await screen.render(true);
+  const options = [{ id: "reasoningEffort", value: "high" }];
+  const selection = { instanceId: "codex", model: "test-model" };
+  mocks.restoreModelOptions.mockReturnValueOnce({
+    ...selection,
+    options: [{ id: "reasoningEffort", value: "low" }],
+  });
+  act(() => screen.current.setSelectedModelKey("codex:test-model", options));
+  expect(screen.snapshot(screen.current.draftKey).modelSelection).toEqual({
+    ...selection,
+    options,
+  });
+});
