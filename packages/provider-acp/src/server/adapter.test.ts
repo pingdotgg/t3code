@@ -2,7 +2,12 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { EnvironmentId, McpServerName, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 
-import { acpMcpContext, acpUnnamedTextEndsInsideCode } from "./adapter.ts";
+import {
+  acpMcpContext,
+  acpPostSettleContinuationOfferEvidence,
+  acpPostSettleWakeEvidence,
+  acpUnnamedTextEndsInsideCode,
+} from "./adapter.ts";
 
 describe("acpMcpContext", () => {
   it("reaches gateway-routed servers over the stdio bridge when the agent takes no HTTP", () => {
@@ -72,5 +77,39 @@ describe("acpUnnamedTextEndsInsideCode", () => {
     expect(acpUnnamedTextEndsInsideCode("I'll search **/*.ts for usages.")).toBe(false);
     expect(acpUnnamedTextEndsInsideCode("Checking")).toBe(false);
     expect(acpUnnamedTextEndsInsideCode("")).toBe(false);
+  });
+});
+
+describe("acpPostSettleWakeEvidence", () => {
+  it("excludes forwarded child-session tool calls while preserving root tool wake evidence", () => {
+    const flavor = {
+      isChildSessionToolCall: (toolCallId: string, rootSessionId: string) =>
+        toolCallId.startsWith("child-1:") && rootSessionId !== "child-1",
+    };
+    const childTool = {
+      sessionId: "root-1",
+      update: {
+        sessionUpdate: "tool_call" as const,
+        toolCallId: "child-1:call_edit",
+        title: "Edit helper.sh",
+        kind: "edit" as const,
+        status: "completed" as const,
+      },
+    };
+    const rootTool = {
+      sessionId: "root-1",
+      update: {
+        sessionUpdate: "tool_call" as const,
+        toolCallId: "root_call_1",
+        title: "Edit helper.sh",
+        kind: "edit" as const,
+        status: "completed" as const,
+      },
+    };
+
+    expect(acpPostSettleWakeEvidence(childTool, flavor)).toBe(false);
+    expect(acpPostSettleContinuationOfferEvidence(childTool, flavor)).toBe(false);
+    expect(acpPostSettleWakeEvidence(rootTool, flavor)).toBe(true);
+    expect(acpPostSettleContinuationOfferEvidence(rootTool, flavor)).toBe(true);
   });
 });

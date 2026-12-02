@@ -10622,6 +10622,119 @@ describe("AcpAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect(
+    "session/load replay splits unnamed messages on usage_update only when replyEndsWithUsageUpdate is set",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const mockAgentPath = yield* bundledMockAgentPath;
+        const instanceId = ProviderInstanceId.make("acp-test");
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+
+        const replayMessages = (replyEndsWithUsageUpdate: boolean) =>
+          Effect.gen(function* () {
+            let sessionUpdateHandler:
+              | Parameters<RuntimeService["handleSessionUpdate"]>[0]
+              | undefined;
+            const adapter = yield* makeAcpAdapterV2({
+              instanceId,
+              selfInvocation,
+              flavor: {
+                driver: ACP_TEST_DRIVER,
+                capabilities: AcpProviderCapabilitiesV2,
+                replyEndsWithUsageUpdate,
+                isChildSessionToolCall: (toolCallId, rootSessionId) =>
+                  toolCallId.startsWith("child-1:") && rootSessionId !== "child-1",
+                makeRuntime: makeMockRuntime({
+                  childProcessSpawner,
+                  mockAgentPath,
+                  wrapRuntime: (runtime) => ({
+                    ...runtime,
+                    handleSessionUpdate: (handler) =>
+                      Effect.sync(() => {
+                        sessionUpdateHandler = handler;
+                      }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                  }),
+                }),
+              },
+            });
+            const suffix = replyEndsWithUsageUpdate ? "usage-boundary" : "usage-ignored";
+            const threadId = ThreadId.make(`thread-acp-load-replay-${suffix}`);
+            const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              cwd: process.cwd(),
+            });
+            const modelSelection = { instanceId, model: "default" } as const;
+            const runtime = yield* adapter.openSession({
+              threadId,
+              providerSessionId: ProviderSessionId.make(`provider-session-acp-${suffix}`),
+              modelSelection,
+              runtimePolicy,
+            });
+            const providerThread = yield* runtime.ensureThread({
+              threadId,
+              modelSelection,
+              runtimePolicy,
+            });
+            assert.isDefined(sessionUpdateHandler, "session update handler must be wired");
+
+            yield* sessionUpdateHandler!({
+              sessionId: "mock-session-1",
+              _meta: { isReplay: true },
+              update: {
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: "First " },
+              },
+            });
+            yield* sessionUpdateHandler!({
+              sessionId: "mock-session-1",
+              _meta: { isReplay: true },
+              update: {
+                sessionUpdate: "tool_call",
+                toolCallId: "child-1:call_edit",
+                title: "Edit helper.sh",
+                kind: "edit",
+                status: "completed",
+              },
+            });
+            yield* sessionUpdateHandler!({
+              sessionId: "mock-session-1",
+              _meta: { isReplay: true },
+              update: {
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: "reply." },
+              },
+            });
+            yield* sessionUpdateHandler!({
+              sessionId: "mock-session-1",
+              _meta: { isReplay: true },
+              update: {
+                sessionUpdate: "usage_update",
+                used: 9000,
+                size: 1048576,
+              },
+            });
+            yield* sessionUpdateHandler!({
+              sessionId: "mock-session-1",
+              _meta: { isReplay: true },
+              update: {
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: "Second reply." },
+              },
+            });
+            yield* Effect.yieldNow;
+
+            const snapshot = yield* runtime.readThreadSnapshot({ providerThread });
+            return snapshot.messages.map((message) => message.text);
+          });
+
+        assert.deepEqual(yield* replayMessages(true), ["First reply.", "Second reply."]);
+        assert.deepEqual(yield* replayMessages(false), ["First reply.Second reply."]);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("projects completed-root carryover eagerly and drain cannot resurrect it", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;

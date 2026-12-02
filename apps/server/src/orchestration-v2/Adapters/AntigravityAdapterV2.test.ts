@@ -6503,4 +6503,151 @@ describe("AntigravityAdapterV2 child-session tool interleaving", () => {
         assert.lengthOf(rootPlans, 0);
       }).pipe(Effect.provide(layerSession)),
   );
+
+  it.effect(
+    "closes replayed unnamed replies at usage_update boundaries during continuation wake drain",
+    () =>
+      Effect.gen(function* () {
+        const childConversationId = "11111111-2222-4333-8444-555555555555";
+        const { command, usage, offers, send, startTurn, throughTerminal } =
+          yield* openSessionWithRunningCommand({ IsDaemon: true, WaitMsBeforeAsync: 500 });
+        yield* startTurn(1, false);
+        const turn1 = (yield* throughTerminal).at(-1);
+        assert.equal(turn1?.type === "turn.terminal" && turn1.status, "completed");
+
+        // Daemon completes and two post-settle replies finish into wakeBuffer before Turn 2 starts.
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          ...command,
+          status: "completed",
+          rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
+        });
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "First reply **part" },
+        });
+        yield* send({
+          sessionUpdate: "tool_call",
+          toolCallId: `${childConversationId}:call_child_edit`,
+          kind: "edit",
+          title: "Edit helper.sh",
+          status: "completed",
+        });
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: " two**." },
+        });
+        yield* send(usage);
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Second buffered reply." },
+        });
+        yield* send(usage);
+        assert.lengthOf(offers, 1);
+
+        yield* offers[0]!.dispatchIfCurrent!(Effect.void);
+        yield* startTurn(2, true);
+
+        // A third live reply arrives after wake drain and must also stay distinct.
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Third live reply." },
+        });
+        yield* send(usage);
+        yield* TestClock.adjust("3 seconds");
+        const events = yield* throughTerminal;
+
+        const latestById = new Map<
+          string,
+          Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn_item.updated" }>["turnItem"]
+        >();
+        for (const event of events) {
+          if (
+            event.type === "turn_item.updated" &&
+            event.turnItem.runId === RunId.make("run-antigravity-wake-2")
+          ) {
+            latestById.set(String(event.turnItem.id), event.turnItem);
+          }
+        }
+        const assistants = [...latestById.values()]
+          .filter((item) => item.type === "assistant_message")
+          .toSorted((a, b) => a.ordinal - b.ordinal);
+        assert.deepEqual(
+          assistants.map((item) => item.text),
+          ["First reply **part two**.", "Second buffered reply.", "Third live reply."],
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "does not hold the root turn open, reset its finalize debounce, or wake a continuation for forwarded child tools",
+    () =>
+      Effect.gen(function* () {
+        const childConversationId = "11111111-2222-4333-8444-555555555555";
+        const {
+          session,
+          command,
+          usage,
+          offers,
+          scheduledFinalizes,
+          send,
+          startTurn,
+          until,
+          throughPromptSettled,
+        } = yield* openSessionWithRunningCommand(
+          { WaitMsBeforeAsync: 10000 },
+          undefined,
+          undefined,
+          {},
+        );
+        yield* startTurn(1, false);
+        yield* throughPromptSettled;
+
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          ...command,
+          status: "completed",
+          rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
+        });
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Root work is done." },
+        });
+        yield* send(usage);
+        assert.equal((yield* Queue.takeAll(scheduledFinalizes)).at(-1), "3000 millis");
+        yield* Effect.yieldNow;
+
+        // 2s into the 3s debounce, a running child command arrives and never finishes on the root stream.
+        yield* TestClock.adjust("2 seconds");
+        yield* send({
+          sessionUpdate: "tool_call",
+          toolCallId: `${childConversationId}:call_child_cmd`,
+          kind: "execute",
+          title: "pytest",
+          status: "in_progress",
+          rawInput: { CommandLine: "pytest" },
+        });
+        assert.isEmpty(yield* Queue.clear(scheduledFinalizes));
+
+        // Advancing only the remaining 1s must finalize the root turn on schedule.
+        yield* TestClock.adjust("1 second");
+        const events = yield* until((event) => event.type === "turn.terminal");
+        const terminal = events.at(-1);
+        assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+
+        // A completed child tool arriving after finalization must not buffer or offer a continuation.
+        yield* send({
+          sessionUpdate: "tool_call",
+          toolCallId: `${childConversationId}:call_child_late`,
+          kind: "edit",
+          title: "Edit worker.ts",
+          status: "completed",
+          locations: [{ path: "/workspace/worker.ts" }],
+        });
+        assert.lengthOf(offers, 0);
+        if (session.hasPendingBackgroundWork !== undefined) {
+          assert.isFalse(yield* session.hasPendingBackgroundWork);
+        }
+      }).pipe(Effect.provide(layerSession)),
+  );
 });
