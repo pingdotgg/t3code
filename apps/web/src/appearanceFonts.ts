@@ -311,9 +311,6 @@ export interface InstalledFontFamiliesResult {
   readonly status: "granted" | "denied" | "unsupported";
 }
 
-let installedFamiliesCache: InstalledFontFamiliesResult | null = null;
-let installedFamiliesWithAdded: InstalledFontFamiliesResult | null = null;
-
 function listableFontFamilies(families: readonly string[]): string[] {
   return (
     [...new Set(families)]
@@ -323,52 +320,31 @@ function listableFontFamilies(families: readonly string[]): string[] {
   );
 }
 
-async function queryLocalFontFamilies(): Promise<InstalledFontFamiliesResult> {
-  if (installedFamiliesCache !== null) return installedFamiliesCache;
+/**
+ * Call from a user gesture; the first call prompts for local-fonts permission. Nothing is kept
+ * between calls, so each one reports what the browser and the desktop app know now.
+ */
+export async function queryInstalledFontFamilies(): Promise<InstalledFontFamiliesResult> {
   const query = (
     window as Window & {
       queryLocalFonts?: () => Promise<ReadonlyArray<{ readonly family: string }>>;
     }
   ).queryLocalFonts;
-  if (typeof query !== "function") {
-    installedFamiliesCache = { families: [], status: "unsupported" };
-    return installedFamiliesCache;
-  }
+  if (typeof query !== "function") return { families: [], status: "unsupported" };
   try {
     const fonts = await query.call(window);
-    const families = listableFontFamilies(fonts.map((font) => font.family));
+    const local = listableFontFamilies(fonts.map((font) => font.family));
     // Denied access can return an empty list instead of throwing.
-    if (families.length === 0) return { families: [], status: "denied" };
-    installedFamiliesCache = { families, status: "granted" };
-    return installedFamiliesCache;
+    if (local.length === 0) return { families: [], status: "denied" };
+    // Chromium keeps the list from its first queryLocalFonts() call until the browser restarts, so
+    // fonts installed since then are known only to the desktop app, which asks the OS each time.
+    const system = await (
+      window.desktopBridge?.listSystemFontFamilies?.() ?? Promise.resolve([])
+    ).catch((): readonly string[] => []);
+    const known = new Set(local);
+    const added = system.filter((family) => !known.has(family) && isFontFamilyAvailable(family));
+    return { families: listableFontFamilies([...local, ...added]), status: "granted" };
   } catch {
     return { families: [], status: "denied" };
   }
-}
-
-/**
- * Call from a user gesture; the first call prompts for local-fonts permission. Returns the same
- * result object until the installed fonts change.
- */
-export async function queryInstalledFontFamilies(): Promise<InstalledFontFamiliesResult> {
-  const local = await queryLocalFontFamilies();
-  if (local.status !== "granted") return local;
-  // The browser keeps the list from its first queryLocalFonts() call until it restarts, so fonts
-  // installed since then are known only to the desktop app, which asks the OS each time.
-  const system = await (
-    window.desktopBridge?.listSystemFontFamilies?.() ?? Promise.resolve([])
-  ).catch((): readonly string[] => []);
-  const known = new Set(local.families);
-  const added = system.filter((family) => !known.has(family) && isFontFamilyAvailable(family));
-  if (added.length === 0) return local;
-  const families = listableFontFamilies([...local.families, ...added]);
-  if (families.length === local.families.length) return local;
-  if (
-    installedFamiliesWithAdded !== null &&
-    installedFamiliesWithAdded.families.join("\n") === families.join("\n")
-  ) {
-    return installedFamiliesWithAdded;
-  }
-  installedFamiliesWithAdded = { families, status: "granted" };
-  return installedFamiliesWithAdded;
 }

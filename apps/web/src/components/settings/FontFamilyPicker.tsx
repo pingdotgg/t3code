@@ -59,7 +59,12 @@ export function discoverInstalledFonts(): void {
     enumerationLoad = null;
     if (current.status === "granted") {
       // A refresh that failed or found nothing new leaves the list, and every picker, as it is.
-      if (result.status !== "granted" || result.families === current.families) return;
+      if (
+        result.status !== "granted" ||
+        result.families.join("\n") === current.families.join("\n")
+      ) {
+        return;
+      }
       enumerationState = { status: "granted", families: result.families };
     } else {
       enumerationState =

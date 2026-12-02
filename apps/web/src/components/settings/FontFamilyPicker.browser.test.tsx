@@ -42,4 +42,28 @@ describe("FontFamilyPicker", () => {
       document.fonts.delete(installed);
     }
   });
+
+  it("lists a font the browser reports on a later read, without the desktop app", async () => {
+    let local = ["Delta Serif"];
+    using _fonts = stubGlobal("queryLocalFonts", async () => local.map((family) => ({ family })));
+    const { discoverInstalledFonts, FontFamilyPicker } = await import("./FontFamilyPicker");
+    discoverInstalledFonts();
+    await using screen = await render(
+      <FontFamilyPicker
+        ariaLabel="Interface font family"
+        defaultFamily="System"
+        selectedFamily=""
+        onSelect={() => {}}
+      />,
+    );
+    const trigger = screen.getByRole("combobox", { name: "Interface font family" });
+
+    await trigger.click();
+    await expect.element(screen.getByRole("option", { name: "Delta Serif" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+
+    local = ["Delta Serif", "Epsilon Serif"];
+    await trigger.click();
+    await expect.element(screen.getByRole("option", { name: "Epsilon Serif" })).toBeVisible();
+  });
 });
