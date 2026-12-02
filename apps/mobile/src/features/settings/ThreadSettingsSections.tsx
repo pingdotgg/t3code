@@ -37,6 +37,8 @@ export function SettingsLabsRouteScreen() {
   const insets = useSafeAreaInsets();
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const preferences = useAtomValue(mobilePreferencesAtom);
+  const decisionCardsEnabled =
+    AsyncResult.isSuccess(preferences) && preferences.value.decisionCardsEnabled === true;
   const memoryEditorEnabled =
     AsyncResult.isSuccess(preferences) && preferences.value.botMemoryMarkdownEditorEnabled === true;
   const quickAddEnabled =
@@ -63,6 +65,17 @@ export function SettingsLabsRouteScreen() {
           )}
         />
         <SettingsSection title={gt("Client")}>
+          <SettingsSwitchRow
+            icon="checkmark.circle"
+            label={gt("Decision cards")}
+            subtitle={gt(
+              "Show approval and decision cards inside finished assistant messages. Choices are conversation replies only and never grant tool permissions.",
+            )}
+            value={decisionCardsEnabled}
+            onValueChange={(value) => {
+              void savePreferences({ decisionCardsEnabled: value });
+            }}
+          />
           <SettingsSwitchRow
             icon="doc.text"
             label={gt("Markdown memory editor")}

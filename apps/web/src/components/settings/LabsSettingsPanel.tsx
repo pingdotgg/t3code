@@ -30,6 +30,7 @@ export function LabsSettingsPanel() {
         <PromptSuggestionsRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
+        <DecisionCardsRow />
         <BotMemoryMarkdownEditorRow />
       </SettingsSection>
     </SettingsPageContainer>
@@ -129,6 +130,28 @@ function BoringSidebarMultilineRow() {
             updateSettings({ boringSidebarMultilineRows: Boolean(checked) })
           }
           aria-label={gt("Two-line folder rows")}
+        />
+      }
+    />
+  );
+}
+
+function DecisionCardsRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      {...searchableSetting("decision-cards")}
+      description={gt(
+        "Show approval and decision cards inside finished assistant messages. Choices are conversation replies only and never grant tool permissions.",
+      )}
+      control={
+        <Switch
+          checked={settings.decisionCardsEnabled}
+          onCheckedChange={(checked) => updateSettings({ decisionCardsEnabled: Boolean(checked) })}
+          aria-label={gt("Decision cards")}
         />
       }
     />

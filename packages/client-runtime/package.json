@@ -671,6 +671,10 @@
       "types": "./src/pullRequestReferences.ts",
       "default": "./src/pullRequestReferences.ts"
     },
+    "./decision-cards": {
+      "types": "./src/decisionCards.ts",
+      "default": "./src/decisionCards.ts"
+    },
     "./markdown-memory-doc": {
       "types": "./src/markdownMemoryDoc.ts",
       "default": "./src/markdownMemoryDoc.ts"

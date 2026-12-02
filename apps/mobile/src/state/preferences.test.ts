@@ -63,6 +63,18 @@ function makePreferencesState(
   );
 }
 
+describe("decisionCardsEnabled preference", () => {
+  it("sanitizePreferences preserves decisionCardsEnabled and drops non-booleans", () => {
+    expect(
+      MobilePreferences.sanitizePreferences({ decisionCardsEnabled: true }).decisionCardsEnabled,
+    ).toBe(true);
+    expect(
+      MobilePreferences.sanitizePreferences({ decisionCardsEnabled: "yes" as unknown as boolean })
+        .decisionCardsEnabled,
+    ).toBeUndefined();
+  });
+});
+
 describe("mobile preferences state", () => {
   it.effect("preserves an optimistic patch when the initial load finishes later", () =>
     Effect.gen(function* () {

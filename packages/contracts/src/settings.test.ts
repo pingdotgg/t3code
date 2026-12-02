@@ -55,6 +55,15 @@ it("drops theme defaults from a client's settings patch", () => {
   ).toEqual({ newWorktreesStartFromOrigin: false });
 });
 
+describe("decision cards setting", () => {
+  it("defaults decisionCardsEnabled to false and accepts patches", () => {
+    expect(decodeClientSettings({}).decisionCardsEnabled).toBe(false);
+    expect(decodeClientSettingsPatch({ decisionCardsEnabled: true })).toEqual({
+      decisionCardsEnabled: true,
+    });
+  });
+});
+
 describe("bot memory markdown editor setting", () => {
   it("defaults botMemoryMarkdownEditorEnabled to false and accepts patches", () => {
     const decoded = decodeClientSettings({});

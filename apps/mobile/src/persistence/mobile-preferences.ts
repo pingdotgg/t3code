@@ -169,6 +169,7 @@ export interface Preferences {
   readonly projectGroupingMode?: SidebarProjectGroupingMode;
   readonly toolCallVisibility?: ToolCallVisibility;
   readonly workingShelfEnabled?: boolean;
+  readonly decisionCardsEnabled?: boolean;
   readonly botMemoryMarkdownEditorEnabled?: boolean;
   readonly scheduledTaskQuickAddEnabled?: boolean;
   readonly inFlightPanelEnabled?: boolean;
@@ -262,6 +263,7 @@ export function sanitizePreferences(parsed: Preferences): Preferences {
     projectGroupingMode?: SidebarProjectGroupingMode;
     toolCallVisibility?: ToolCallVisibility;
     workingShelfEnabled?: boolean;
+    decisionCardsEnabled?: boolean;
     botMemoryMarkdownEditorEnabled?: boolean;
     scheduledTaskQuickAddEnabled?: boolean;
     inFlightPanelEnabled?: boolean;
@@ -399,6 +401,9 @@ export function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.workingShelfEnabled === "boolean") {
     preferences.workingShelfEnabled = parsed.workingShelfEnabled;
+  }
+  if (typeof parsed.decisionCardsEnabled === "boolean") {
+    preferences.decisionCardsEnabled = parsed.decisionCardsEnabled;
   }
   if (typeof parsed.botMemoryMarkdownEditorEnabled === "boolean") {
     preferences.botMemoryMarkdownEditorEnabled = parsed.botMemoryMarkdownEditorEnabled;
