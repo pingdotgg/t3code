@@ -63,6 +63,7 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.providerInstallSubscribe
   | typeof ORCHESTRATION_V2_WS_METHODS.subscribeShell
   | typeof ORCHESTRATION_V2_WS_METHODS.subscribeThread
+  | typeof WS_METHODS.peerLinksSubscribeThread
   | typeof ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput
   | typeof ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion
   | typeof ORCHESTRATION_V2_WS_METHODS.searchThreadStream
@@ -70,10 +71,13 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.subscribeServerConfig
   | typeof WS_METHODS.subscribeServerLifecycle
   | typeof WS_METHODS.scheduledTasksSubscribe
+  | typeof WS_METHODS.workflowsSubscribe
+  | typeof WS_METHODS.workflowsCounts
   | typeof WS_METHODS.serverGetStorageCleanupReport
   | typeof WS_METHODS.serverGetDatabaseStorage
   | typeof WS_METHODS.subscribeTerminalMetadata
   | typeof WS_METHODS.subscribePreviewEvents
+  | typeof WS_METHODS.subscribeHtmlPreviewTheme
   | typeof WS_METHODS.subscribeDiscoveredLocalServers
   | typeof WS_METHODS.subscribeDeviceState
   | typeof WS_METHODS.subscribeResourceTelemetry
@@ -118,7 +122,7 @@ export const isRpcClientError = Schema.is(RpcClientError.RpcClientError);
 const isEnvironmentAuthorizationError = Schema.is(EnvironmentAuthorizationError);
 
 export function scopeRequiredError(scope: AuthEnvironmentScope): EnvironmentAuthorizationError {
-  const text = msg("This connection requires {scope}.", { scope });
+  const text = msg`This connection requires ${{ scope }}.`;
   return withI18nMessage(
     new EnvironmentAuthorizationError({
       ...authScopeRequiredResponse(scope),
@@ -173,9 +177,7 @@ export const currentSession = Effect.fn("EnvironmentRpc.currentSession")(functio
           Effect.fail(
             new EnvironmentRpcUnavailableError({
               environmentId: supervisor.target.environmentId,
-              ...translatableMessage(
-                msg("{host} is not connected.", { host: supervisor.target.label }),
-              ),
+              ...translatableMessage(msg`${{ host: supervisor.target.label }} is not connected.`),
             }),
           ),
         onSome: Effect.succeed,
@@ -290,6 +292,8 @@ interface SubscriptionOptions<TTag extends EnvironmentSubscriptionRpcTag> {
   ) => Effect.Effect<void, never, never>;
   readonly retryExpectedFailureAfter?: Duration.Input;
   readonly resubscribe?: Stream.Stream<unknown, never, never>;
+  /** Start subscribing while the socket is synchronizing initial config, before `session` publishes. */
+  readonly includeOpeningSession?: boolean;
 }
 
 function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
@@ -297,6 +301,7 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
   makeInput: (session: RpcSession) => Effect.Effect<EnvironmentRpcInput<TTag>>,
   mapStream: (
     session: RpcSession,
+    input: EnvironmentRpcInput<TTag>,
     stream: Stream.Stream<EnvironmentRpcStreamValue<TTag>, EnvironmentRpcStreamFailure<TTag>>,
   ) => Stream.Stream<A, EnvironmentRpcStreamFailure<TTag>>,
   options?: SubscriptionOptions<TTag>,
@@ -309,16 +314,30 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
     Effect.gen(function* () {
       const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
       const observer = yield* EnvironmentRpcSubscriptionObserver;
-      const sessionChanges = SubscriptionRef.changes(supervisor.session);
+      const openingSession =
+        options?.includeOpeningSession === true ? supervisor.openingSession : undefined;
+      const readSession = () =>
+        openingSession === undefined
+          ? SubscriptionRef.get(supervisor.session)
+          : SubscriptionRef.get(supervisor.session).pipe(
+              Effect.filterOrElse(Option.isSome, () => SubscriptionRef.get(openingSession)),
+            );
+      const sessionChanges =
+        openingSession === undefined
+          ? SubscriptionRef.changes(supervisor.session)
+          : Stream.merge(
+              SubscriptionRef.changes(supervisor.session),
+              SubscriptionRef.changes(openingSession),
+            ).pipe(
+              Stream.mapEffect(readSession),
+              Stream.changesWith(
+                (previous, next) => Option.getOrNull(previous) === Option.getOrNull(next),
+              ),
+            );
       const sessions =
         options?.resubscribe === undefined
           ? sessionChanges
-          : Stream.merge(
-              sessionChanges,
-              options.resubscribe.pipe(
-                Stream.mapEffect(() => SubscriptionRef.get(supervisor.session)),
-              ),
-            );
+          : Stream.merge(sessionChanges, options.resubscribe.pipe(Stream.mapEffect(readSession)));
       return sessions.pipe(
         Stream.switchMap(
           Option.match({
@@ -349,6 +368,7 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                       });
                       const stream = mapStream(
                         session,
+                        input,
                         Stream.suspend(() => method(input)),
                       ).pipe(
                         Stream.onFirst(() =>
@@ -457,6 +477,11 @@ function subscribeDynamicMapped<TTag extends EnvironmentSubscriptionRpcTag, A>(
                       if (options?.onDefect !== undefined && Cause.hasDies(cause)) {
                         return Stream.empty;
                       }
+                      // Closing an RpcClient (e.g. a failed opening route) fails its open streams
+                      // with an interrupt. Park until the next session rather than end for good.
+                      if (Cause.hasInterruptsOnly(cause)) {
+                        return Stream.empty;
+                      }
                       return Stream.failCause(cause);
                     }),
                   ),
@@ -483,7 +508,7 @@ export function subscribeDynamic<TTag extends EnvironmentSubscriptionRpcTag>(
   EnvironmentRpcStreamFailure<TTag>,
   EnvironmentSupervisor.EnvironmentSupervisor
 > {
-  return subscribeDynamicMapped(tag, makeInput, (_session, stream) => stream, options);
+  return subscribeDynamicMapped(tag, makeInput, (_session, _input, stream) => stream, options);
 }
 
 /** Tags each value before `switchMap` can buffer it across a session change. */
@@ -499,7 +524,29 @@ export function subscribeDynamicWithSession<TTag extends EnvironmentSubscription
   return subscribeDynamicMapped(
     tag,
     makeInput,
-    (session, stream) => stream.pipe(Stream.map((value) => [session, value] as const)),
+    (session, _input, stream) => stream.pipe(Stream.map((value) => [session, value] as const)),
+    options,
+  );
+}
+
+/**
+ * Tags each value with the input of the attempt that produced it. Every
+ * `makeInput` call starts an attempt, including a resubscribe on the same
+ * session; `makeInput` must return a fresh object so the input identifies it.
+ */
+export function subscribeDynamicWithInput<TTag extends EnvironmentSubscriptionRpcTag>(
+  tag: TTag,
+  makeInput: (session: RpcSession) => Effect.Effect<EnvironmentRpcInput<TTag>>,
+  options?: SubscriptionOptions<TTag>,
+): Stream.Stream<
+  readonly [input: EnvironmentRpcInput<TTag>, value: EnvironmentRpcStreamValue<TTag>],
+  EnvironmentRpcStreamFailure<TTag>,
+  EnvironmentSupervisor.EnvironmentSupervisor
+> {
+  return subscribeDynamicMapped(
+    tag,
+    makeInput,
+    (_session, input, stream) => stream.pipe(Stream.map((value) => [input, value] as const)),
     options,
   );
 }
@@ -522,7 +569,7 @@ export const subscribeVcsBranch = (
   subscribeDynamicMapped(
     WS_METHODS.subscribeVcsBranch,
     () => Effect.succeed(input),
-    (session, stream) =>
+    (session, _input, stream) =>
       Stream.unwrap(
         session.initialConfig.pipe(
           Effect.mapError(

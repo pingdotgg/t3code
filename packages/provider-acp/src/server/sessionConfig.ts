@@ -19,8 +19,19 @@ const boundedText = (value: string | null | undefined, maximumLength: number): s
 const boundedOpaqueValue = (value: string, maximumLength: number): string | undefined =>
   value.length > 0 && value === value.trim() && value.length <= maximumLength ? value : undefined;
 
+// Longer than MAX_TEXT_LENGTH, so no advertised value is ever offered under this ID.
+export const ACP_LITERAL_EMPTY_OPTION_VALUE = `${ACP_EMPTY_OPTION_VALUE}/`.padEnd(257, "_");
 const choiceId = (value: string): string | undefined =>
-  value === "" ? ACP_EMPTY_OPTION_VALUE : boundedOpaqueValue(value, MAX_TEXT_LENGTH);
+  value === ""
+    ? ACP_EMPTY_OPTION_VALUE
+    : value === ACP_EMPTY_OPTION_VALUE
+      ? ACP_LITERAL_EMPTY_OPTION_VALUE
+      : boundedOpaqueValue(value, MAX_TEXT_LENGTH);
+
+/** Mistral Vibe 3.1 sends its reasoning level under `thinking`, a category ACP reserves but never defined. */
+export const isAcpThoughtLevelOption = (option: EffectAcpSchema.SessionConfigOption): boolean =>
+  option.category === "thought_level" ||
+  (option.category === "thinking" && option.type === "select");
 
 export function flattenSelectChoices(
   options: EffectAcpSchema.SessionConfigSelectOptions,
@@ -44,7 +55,7 @@ function selectChoices(
     const description = boundedText(candidate.description, MAX_DESCRIPTION_LENGTH);
     choices.push({
       id,
-      label: boundedText(candidate.name, MAX_TEXT_LENGTH) || id,
+      label: boundedText(candidate.name, MAX_TEXT_LENGTH) || candidate.value || id,
       ...(description ? { description } : {}),
     });
     if (choices.length === MAX_OPTION_CHOICES) break;
@@ -81,6 +92,7 @@ export function acpProviderOptionDescriptors(input: {
         ...base,
         type: "boolean",
         currentValue: option.currentValue,
+        ...(option.category === "mode" ? { role: "mode" as const } : {}),
       });
       if (descriptors.length === MAX_OPTION_DESCRIPTORS) return descriptors;
       continue;
@@ -91,7 +103,8 @@ export function acpProviderOptionDescriptors(input: {
       continue;
     }
     if (option.category === "mode") hasModeCategory = true;
-    if (option.category === "thought_level") {
+    const isThoughtLevel = isAcpThoughtLevelOption(option);
+    if (isThoughtLevel) {
       mirroredModeChoiceSets.push(new Set(choices.map((choice) => choice.id)));
     }
     const currentValue = choiceId(option.currentValue);
@@ -102,7 +115,11 @@ export function acpProviderOptionDescriptors(input: {
       ...(currentValue && choices.some((choice) => choice.id === currentValue)
         ? { currentValue }
         : {}),
-      ...(option.category === "thought_level" ? { role: "reasoning" as const } : {}),
+      ...(isThoughtLevel
+        ? { role: "reasoning" as const }
+        : option.category === "mode"
+          ? { role: "mode" as const }
+          : {}),
     });
     if (descriptors.length === MAX_OPTION_DESCRIPTORS) return descriptors;
   }
@@ -136,6 +153,7 @@ export function acpProviderOptionDescriptors(input: {
         ...(currentValue && choices.some((choice) => choice.id === currentValue)
           ? { currentValue }
           : {}),
+        role: "mode",
       });
     }
   }

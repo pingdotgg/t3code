@@ -35,13 +35,15 @@ export function useFileChipShare(
     const request = new AbortController();
     requestRef.current = request;
     void (async () => {
-      if (httpBaseUrl === null) throw new Error(gt("Reconnect to the environment and try again."));
-      const result = await createUrl({ environmentId, input: { resource: source.resource } });
+      if (httpBaseUrl === null) throw new Error(gt`Reconnect to the environment and try again.`);
+      const result = await createUrl(
+        { environmentId, input: { resource: source.resource } },
+        { signal: request.signal },
+      );
       if (request.signal.aborted) return;
       const url =
         result._tag === "Success" ? resolveAssetUrl(httpBaseUrl, result.value.relativeUrl) : null;
-      if (url === null)
-        throw new Error(gt("The file could not be loaded. Reconnect and try again."));
+      if (url === null) throw new Error(gt`The file could not be loaded. Reconnect and try again.`);
       await downloadAndShareAttachment({
         url,
         attachment: source,
@@ -51,10 +53,7 @@ export function useFileChipShare(
     })()
       .catch((error: unknown) => {
         if (!request.signal.aborted) {
-          Dialog.alert(
-            gt("Could not share file"),
-            errorDisplayMessage(error, m) ?? gt("Try again."),
-          );
+          Dialog.alert(gt`Could not share file`, errorDisplayMessage(error, m) ?? gt`Try again.`);
         }
       })
       .finally(() => {

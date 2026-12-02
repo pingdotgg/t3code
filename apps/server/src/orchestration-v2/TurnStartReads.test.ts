@@ -17,6 +17,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -24,7 +25,10 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 
 const layerDatabase = Layer.mergeAll(
   SqlitePersistence.layerMemory,
-  ProjectionStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+  ProjectionStore.layer.pipe(
+    Layer.provide(NodeCrypto.layerDigest),
+    Layer.provide(SqlitePersistence.layerMemory),
+  ),
 );
 
 it.effect.each(["sqlite"] as const)(
@@ -323,6 +327,24 @@ it.effect.each(["sqlite"] as const)(
         yield* sql`UPDATE orchestration_v2_projection_turn_items
           SET payload_json = ${original[0]!.payload_json} WHERE turn_item_id = ${item.id}`;
       }
+      yield* store.apply({
+        id: EventId.make("cancel-interrupt-result"),
+        type: "turn-item.updated",
+        threadId,
+        runId: oldRunId,
+        occurredAt: now,
+        payload: { ...item, id: resultId, status: "cancelled" },
+      });
+      assert.isTrue(yield* store.hasUnpairedRunInterruptRequest(threadId, item.id, resultId));
+      yield* store.apply({
+        id: EventId.make("cancel-interrupt-request"),
+        type: "turn-item.updated",
+        threadId,
+        runId: oldRunId,
+        occurredAt: now,
+        payload: { ...item, status: "cancelled" },
+      });
+      assert.isFalse(yield* store.hasUnpairedRunInterruptRequest(threadId, item.id, resultId));
       for (const text of ["/compact", " \t/COMPACT\n", "\u00a0/compact\u3000"]) {
         yield* store.apply({
           id: EventId.make("compact-input"),
