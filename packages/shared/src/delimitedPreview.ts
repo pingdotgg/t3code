@@ -39,6 +39,9 @@ export function parseDelimitedPreview(
   let quoted = false;
   let truncated = false;
   let rowStart = stripBom && text.charCodeAt(0) === 0xfeff ? 1 : 0;
+  // At the start of a file, skip blank lines so the first nonempty record is the header.
+  // Worker pages pass stripBom: false and can start on an interior blank record.
+  while (stripBom && (text[rowStart] === "\r" || text[rowStart] === "\n")) rowStart++;
   const endCell = () => {
     if (cell.length > maxCellLength) {
       let end = maxCellLength;
@@ -108,13 +111,13 @@ export function createCsvPreviewDetector({ stripBom = true } = {}) {
     hasContent = false;
     commas = 0;
     semicolons = 0;
+    if (!content) return;
     if (inHeader) {
       inHeader = false;
       headerCommas = recordCommas;
       headerSemicolons = recordSemicolons;
       return headerSemicolons === 0 ? "," : undefined;
     }
-    if (!content) return;
     dataRecords++;
     if (recordSemicolons !== headerSemicolons) return ",";
     if (headerCommas === 0 || recordCommas !== headerCommas) return ";";

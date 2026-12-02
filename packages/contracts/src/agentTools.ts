@@ -65,10 +65,29 @@ export const McpStdioTransport = Schema.Struct({
 });
 export type McpStdioTransport = typeof McpStdioTransport.Type;
 
+/**
+ * A client the user registered with the server's OAuth provider, for servers such as Google's
+ * that don't let a client register itself. Its secret is kept like a variable's value.
+ */
+export const McpServerOAuth = Schema.Struct({
+  clientId: TrimmedNonEmptyString,
+  clientSecret: Schema.optionalKey(
+    Schema.Struct({
+      value: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+      sensitive: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+      valueRedacted: Schema.optionalKey(Schema.Boolean),
+      /** The server it was saved under, after a rename. */
+      storedAs: Schema.optionalKey(Schema.Struct({ server: TrimmedNonEmptyString })),
+    }),
+  ),
+});
+export type McpServerOAuth = typeof McpServerOAuth.Type;
+
 export const McpHttpTransport = Schema.Struct({
   type: Schema.Literal("http"),
   url: TrimmedNonEmptyString,
   headers: Schema.Array(McpServerVariable).pipe(Schema.withDecodingDefault(Effect.succeed([]))),
+  oauth: Schema.optionalKey(McpServerOAuth),
 });
 export type McpHttpTransport = typeof McpHttpTransport.Type;
 

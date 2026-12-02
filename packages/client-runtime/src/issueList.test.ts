@@ -15,6 +15,7 @@ import {
   holdIssuePages,
   issueCursorsForHost,
   issueFilterScopes,
+  issueMoreFailureForHost,
   rereadIssuePage,
   type HeldIssuePage,
 } from "./issueList.ts";
@@ -65,9 +66,12 @@ describe("continueIssuePage", () => {
       cursors,
     );
     expect(failed.errors.map((error) => error.message)).toEqual(["boom", "rate limited"]);
+    // The server keeps a failed scope's cursor, so only a retry may ask for that page again.
+    expect(failed.moreFailed).toBe(true);
     const retried = continueIssuePage(failed, answer({ entries: [entry({ key: "2" })] }), cursors);
     // The first page's failure has no cursor, so no continuation retried it.
     expect(retried.errors.map((error) => error.message)).toEqual(["boom"]);
+    expect(retried.moreFailed).toBe(false);
   });
 
   it("moves only the cursors asked for and keeps the other trackers' errors", () => {
@@ -93,6 +97,30 @@ describe("continueIssuePage", () => {
       issueCursorsForHost(next.nextCursors, "github.com"),
     );
     expect(done.nextCursors).toEqual({ "linear.app ENG": "l1" });
+  });
+
+  it("shows a failed Load more only under the tracker it asked for", () => {
+    const both = { "github.com owner/repo": "g2", "linear.app team": "l2" };
+    const first = hold(answer({ nextCursors: both }));
+    const githubFailed = continueIssuePage(
+      first,
+      { failure: "GitHub page failed" },
+      issueCursorsForHost(both, "github.com"),
+    );
+    expect(issueMoreFailureForHost(githubFailed, "github.com")).toBe("GitHub page failed");
+    expect(issueMoreFailureForHost(githubFailed, "linear.app")).toBeNull();
+    const linearFailed = continueIssuePage(
+      githubFailed,
+      { failure: "Linear page failed" },
+      issueCursorsForHost(both, "linear.app"),
+    );
+    const linearRetried = continueIssuePage(
+      linearFailed,
+      answer({}),
+      issueCursorsForHost(both, "linear.app"),
+    );
+    expect(issueMoreFailureForHost(linearRetried, "github.com")).toBe("GitHub page failed");
+    expect(issueMoreFailureForHost(linearRetried, "linear.app")).toBeNull();
   });
 });
 

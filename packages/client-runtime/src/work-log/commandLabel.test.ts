@@ -9,6 +9,7 @@ describe("commandProgramName", () => {
     ['bash -euo pipefail -c "ls -la"', "ls"],
     ["zsh -ofunctionargzero -c 'echo hi'", "echo"],
     ['bash +x +o history -c "ls -la"', "ls"],
+    ['bash -lc "echo $(echo "hello world")"', "echo"],
     // fish runs `--` itself as the script; "printf ok" is a positional argument
     ['fish -c -- "printf ok"', "--"],
     ["zsh -lc 'CI=1 env -u DEBUG sudo -u root vp test run'", "vp"],
@@ -23,8 +24,18 @@ describe("commandProgramName", () => {
     ["pwsh -NoProfile -Command Start-Process -FilePath git", "git"],
     ['powershell -Command "git;pwd" > out.txt', "git"],
     ['cmd /c "git&&npm test" 2>&1', "git"],
+    ["pwsh -Command '& Get-Date; Get-Location'", "Get-Date"],
+    ["pwsh -Command '& git|Out-Null'", "git"],
+    ["pwsh -Command '& “./build;release.ps1”'", "build;release.ps1”"],
   ])("unwraps shell scripts without executing them: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
+  });
+
+  it.each([
+    'VAR="' + "$((".repeat(5000) + "echo hi" + ") )".repeat(5000) + '" && pnpm test',
+    'VAR="' + "$((a<<b ".repeat(5000) + ") )".repeat(5000) + '" && pnpm test',
+  ])("settles many non-arithmetic $(( openings without rescanning: %#", (command) => {
+    expect(commandProgramName(command)).toBe("pnpm");
   });
 
   it.each([
@@ -34,6 +45,17 @@ describe("commandProgramName", () => {
     ["my-shell -c 'git status'", "my-shell"],
     ["$HOME/.bun/bin/bun test", "bun"],
   ])("preserves ordinary programs and actual shell launches: %s", (command, program) => {
+    expect(commandProgramName(command)).toBe(program);
+  });
+
+  it.each([
+    ["bash -c 'env X=one\u00a0two printf ok'", "printf"],
+    ["bash -c 'env X=one\u00a0#two printf ok'", "printf"],
+    ["bash -c './my\u00a0tool --flag'", "my\u00a0tool"],
+    ["fish -c 'env X=one \u00a0printf ok'", "printf"],
+    ["bash -c 'pwsh -Command env\u00a0X=one printf ok'", "printf"],
+    ['powershell -Command "git\u00a0status"', "git"],
+  ])("splits words only where the shell does: %j", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
 
@@ -107,6 +129,21 @@ describe("commandProgramName", () => {
     ["true && git --version", "git"],
     ["[ -d /tmp ] || exit 1; make", "make"],
     ["work=$(mktemp -d) || exit 1; make", "make"],
+    ['DIR="$(python3 -c "import sys; print(sys.version)")" && pnpm test', "pnpm"],
+    ['VAR="${FOO:-"a; b"}" && pnpm test', "pnpm"],
+    ['VAR="${FOO#*{}" && pnpm test', "pnpm"],
+    ['VAR="$(\n  # don\'t break\n  echo hi\n)" && pnpm test', "pnpm"],
+    ['VAR="$(echo $# "c")" && pnpm test', "pnpm"],
+    ['VAR="$(echo foo\\ # literal "c")" && pnpm test', "pnpm"],
+    ['VAR="$(cat <<EOF\n(\nEOF\n)" && pnpm test', "pnpm"],
+    ['VAR="${FOO:-don\'t}" && pnpm test', "pnpm"],
+    ['VAR="$( (echo hi)# don\'t break\n)" && pnpm test', "pnpm"],
+    ['VAR="$( (( x = 1 << 2 ))\necho hi\n)" && pnpm test', "pnpm"],
+    ['VAR="$(cat <(echo hi)# "c")" && pnpm test', "pnpm"],
+    ['VAR="$(cat <<OUT <(cat <<IN\ninner\nIN\n)\nouter\nOUT\n)" && pnpm test', "pnpm"],
+    ['VAR="${FOO#\'"\'}" && pnpm test', "pnpm"],
+    ['VAR="$((echo hi)# don\'t break\n)" && pnpm test', "pnpm"],
+    ['VAR="$(( (1 << 2) ))" && pnpm test', "pnpm"],
   ])("skips shell setup commands and uses the next useful program: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
@@ -179,6 +216,8 @@ describe("commandProgramName", () => {
     ["whoami>/dev/null", "whoami"],
     ["cat</etc/hosts", "cat"],
     ["whoami&>/dev/null", "whoami"],
+    ["2>|/dev/null git --version", "git"],
+    ["cd /tmp && >|/tmp/log deno test", "deno"],
     ["'my>tool' arg", "my>tool"],
     ["my\\>tool arg", "my>tool"],
   ])("handles redirections around commands: %s", (command, program) => {
@@ -193,9 +232,25 @@ describe("commandProgramName", () => {
     ['cd . <<""\npretend\n\nprintf ok', "printf"],
     [": <<< hi\nprintf '%s' visible", "printf"],
     [": <<<-hi && printf '%s' visible", "printf"],
+    [': <<"E\\X"\nhello\nE\\X\nprintf ok', "printf"],
+    [': <<"E\\"X"\nhello\nE"X\nprintf ok', "printf"],
   ])("skips heredoc bodies before finding the next command: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
+
+  it.each([
+    [": <<EOF\nbody\\\nEOF\necho wrong\nEOF\nprintf ok\n", "printf"],
+    [": <<-EOF\nbody\\\n\tEOF\necho wrong\n\tEOF\nprintf ok\n", "printf"],
+    [": <<'EOF'\nbody\\\nEOF\nprintf ok\n", "printf"],
+    [": <<EOF\nbody\\\\\nEOF\nprintf ok\n", "printf"],
+    [": <<EOF\nEO\\\nF\nprintf ok\n", null],
+    ["dash -c ': <<EOF\nEO\\\nF\nprintf ok\n'", null],
+  ])(
+    "joins continued lines before matching an unquoted heredoc delimiter: %s",
+    (command, program) => {
+      expect(commandProgramName(command)).toBe(program);
+    },
+  );
 
   it("bounds nested shell unwrapping", () => {
     let command = "git status";
@@ -217,8 +272,21 @@ describe("commandProgramName", () => {
 
 describe("commandDisplayText with shell option terminators", () => {
   it.each([
+    ["sh -co errexit 'git status'", "git", "git status"],
+    ["bash -cO extglob 'pytest'", "pytest", "pytest"],
+    ["bash -oOc pipefail extglob -- 'printf ok'", "printf", "printf ok"],
+    ["bash -co pipefail -c 'printf ok'", "printf", "printf ok"],
+    ["zsh -bc '-tool'", "-tool", "-tool"],
+    ["zsh +bc 'git status'", "git", "git status"],
+  ])("unwraps -c bundled with other shell options: %s", (input, program, script) => {
+    expect.soft(commandProgramName(input)).toBe(program);
+    expect.soft(commandDisplayText(input)).toBe(script);
+  });
+
+  it.each([
     ['bash -lc -- "printf ok"', "printf ok"],
     ['bash -eo pipefail -c "printf ok"', "printf ok"],
+    ['bash -lc "echo $(echo "hello world")"', 'echo $(echo "hello world")'],
     ['fish -c -- "printf ok"', 'fish -c -- "printf ok"'],
     ['bash -c -- "printf ok" arg0', 'bash -c -- "printf ok" arg0'],
     ["ksh -onoclobber run.sh", "ksh -onoclobber run.sh"],
