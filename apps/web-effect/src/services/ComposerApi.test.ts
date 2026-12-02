@@ -1,0 +1,147 @@
+import {
+  AVAILABLE_CONNECTION_STATE,
+  EnvironmentSupervisor,
+  PrimaryConnectionTarget,
+  type PreparedConnection,
+  type SupervisorConnectionState,
+} from "@t3tools/client-runtime/connection";
+import type { RpcSession, WsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
+import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
+import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  ThreadId,
+  type OrchestrationV2Command,
+} from "@t3tools/contracts";
+import { assert, expect, it } from "@effect/vitest";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import { RpcClientError } from "effect/rpc";
+
+import * as ComposerApi from "./ComposerApi.ts";
+import * as Environments from "./Environments.ts";
+import * as T3Rpc from "./T3Rpc.ts";
+import { memoryEnvironmentId } from "./T3Server.test-fixtures.ts";
+
+const sourceThreadId = ThreadId.make("thread-1");
+
+const socketClosed = new RpcClientError.RpcClientError({
+  reason: new RpcClientError.RpcClientDefect({
+    message: "socket closed",
+    cause: new Error("socket closed"),
+  }),
+});
+
+/**
+ * ComposerApi over one connected environment whose forks close the socket before their reply
+ * while `losesForks` returns true; each lost fork brings up a new session, as a reconnect does.
+ */
+const makeComposer = Effect.fn("ComposerApiTest.makeComposer")(function* (
+  losesForks: () => boolean,
+) {
+  const forks: Array<Extract<OrchestrationV2Command, { type: "thread.fork" }>> = [];
+  const session = yield* SubscriptionRef.make(Option.none<RpcSession>());
+  const client = {
+    [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
+      Effect.gen(function* () {
+        if (command.type !== "thread.fork") return { sequence: 0 };
+        forks.push(command);
+        if (!losesForks()) return { sequence: forks.length };
+        yield* SubscriptionRef.set(session, Option.some(makeSession()));
+        return yield* socketClosed;
+      }),
+  } as unknown as WsRpcProtocolClient;
+  const makeSession = (): RpcSession => ({
+    client,
+    initialConfig: Effect.never,
+    subscribeServerConfig: () => client.subscribeServerConfig({}),
+    ready: Effect.void,
+    probe: Effect.void,
+    inboundFrames: Effect.succeed(0),
+    awaitingReply: Effect.succeed(false),
+    closed: Effect.never,
+  });
+  yield* SubscriptionRef.set(session, Option.some(makeSession()));
+  const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+    target: new PrimaryConnectionTarget({
+      environmentId: memoryEnvironmentId,
+      label: "Local",
+      httpBaseUrl: "https://environment.example.test",
+      wsBaseUrl: "wss://environment.example.test",
+    }),
+    state: yield* SubscriptionRef.make<SupervisorConnectionState>({
+      ...AVAILABLE_CONNECTION_STATE,
+      desired: true,
+      phase: "connected",
+    }),
+    session,
+    prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+    connect: Effect.void,
+    disconnect: Effect.void,
+    retryNow: Effect.void,
+  });
+  const rpc = Layer.effect(
+    T3Rpc.T3Rpc,
+    Effect.map(Effect.service(T3Rpc.T3Rpc), (unavailable) => ({
+      ...unavailable,
+      client: Effect.succeed(client),
+      run: <A, E>(
+        operation: Effect.Effect<
+          A,
+          E,
+          EnvironmentSupervisor.EnvironmentSupervisor | SecureRandom.SecureRandom
+        >,
+      ) =>
+        operation.pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.provideService(
+            SecureRandom.SecureRandom,
+            SecureRandom.make((size) => new Uint8Array(size)),
+          ),
+        ),
+    })),
+  ).pipe(Layer.provide(T3Rpc.layerUnavailable));
+  const composer = yield* Effect.service(ComposerApi.ComposerApi).pipe(
+    Effect.provide(
+      ComposerApi.layer.pipe(
+        Layer.provide([
+          rpc,
+          Environments.makeMemory([]),
+          Layer.mock(EnvironmentShells.EnvironmentShells, {}),
+          Layer.mock(EnvironmentServers.EnvironmentServers, { subscription: {} }),
+        ]),
+      ),
+    ),
+  );
+  return { composer, forks };
+});
+
+it.effect("a side chat fork lost to a reconnect is resent once with the same ids", () =>
+  Effect.gen(function* () {
+    let lost = 0;
+    const { composer, forks } = yield* makeComposer(() => lost++ === 0);
+
+    const sideChatId = yield* composer.forkSideChat(sourceThreadId, null);
+
+    expect(forks).toHaveLength(2);
+    assert.deepStrictEqual(forks[1], forks[0]);
+    expect(forks[0]!.targetThreadId).toBe(sideChatId);
+  }),
+);
+
+it.effect("starting a side chat again after its fork was lost reuses that fork's ids", () =>
+  Effect.gen(function* () {
+    let reconnecting = true;
+    const { composer, forks } = yield* makeComposer(() => reconnecting);
+
+    yield* Effect.flip(composer.forkSideChat(sourceThreadId, null));
+    reconnecting = false;
+    const sideChatId = yield* composer.forkSideChat(sourceThreadId, null);
+
+    expect(new Set(forks.map((fork) => fork.commandId)).size).toBe(1);
+    expect(new Set(forks.map((fork) => fork.targetThreadId))).toEqual(new Set([sideChatId]));
+  }),
+);

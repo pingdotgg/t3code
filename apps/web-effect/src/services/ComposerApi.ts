@@ -18,7 +18,6 @@ import {
   type SpeechStreamText,
   type SpeechTranscriptionOptions,
   type OrchestrationV2ShellSnapshot,
-  TrimmedNonEmptyString,
   type ServerConfig,
   type ServerProvider,
   type VoiceMicrophoneEntry,
@@ -45,6 +44,7 @@ import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { scopeThreadShell } from "@t3tools/client-runtime/state/models";
 import { withDeviceHubQuery } from "@t3tools/client-runtime/device/hub-access";
 import { openSpeechStream } from "@t3tools/client-runtime/voice-input";
+import { isLostTransportCause } from "@t3tools/client-runtime/rpc";
 import * as Operations from "@t3tools/client-runtime/operations";
 import * as Clock from "effect/Clock";
 import { msg } from "gt-i18n";
@@ -54,6 +54,7 @@ import * as DateTime from "effect/DateTime";
 import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
 import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -1024,29 +1025,46 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  // A fork whose reply was lost may exist; the next attempt resends it instead of making another.
+  const unconfirmedFork = yield* Ref.make<{
+    readonly sourceThreadId: ThreadId;
+    readonly targetThreadId: ThreadId;
+    readonly commandId: CommandId;
+  } | null>(null);
+
   const forkSideChat = Effect.fn("ComposerApi.forkSideChat")(function* (
     sourceThreadId: ThreadId,
     runtimeMode: RuntimeModeValue | null,
   ) {
-    const client = yield* rpc.client;
-    const targetThreadId = yield* nextThreadId;
-    yield* client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
-      type: "thread.fork",
-      commandId: yield* nextCommandId,
-      createdBy: "user",
-      creationSource: "web",
-      sourceThreadId: sourceThreadId,
-      targetThreadId,
-      sourcePoint: { type: "latest_stable" },
-      sideChat: true,
-      title: TrimmedNonEmptyString.make("Side chat"),
-    }).pipe(
-      Effect.mapError((cause) => new ComposerRequestError({ operation: "forkSideChat", cause })),
-    );
+    const unconfirmed = yield* Ref.get(unconfirmedFork);
+    const fork =
+      unconfirmed?.sourceThreadId === sourceThreadId
+        ? unconfirmed
+        : { sourceThreadId, targetThreadId: yield* nextThreadId, commandId: yield* nextCommandId };
+    yield* rpc
+      .run(
+        Operations.forkSideChat({
+          commandId: fork.commandId,
+          sourceThreadId,
+          targetThreadId: fork.targetThreadId,
+          // oxlint-disable-next-line t3code/no-untranslated-copy -- stored on the server as the thread title, shared by every viewer
+          title: "Side chat",
+          creationSource: "web",
+        }),
+      )
+      .pipe(
+        Effect.onExit((exit) =>
+          Ref.set(
+            unconfirmedFork,
+            Exit.isFailure(exit) && isLostTransportCause(exit.cause) ? fork : null,
+          ),
+        ),
+        Effect.mapError((cause) => new ComposerRequestError({ operation: "forkSideChat", cause })),
+      );
     if (runtimeMode !== null) {
-      yield* setRuntimeMode({ threadId: targetThreadId, runtimeMode });
+      yield* setRuntimeMode({ threadId: fork.targetThreadId, runtimeMode });
     }
-    return targetThreadId;
+    return fork.targetThreadId;
   });
 
   const captureRef = yield* Ref.make<VoiceCapture | null>(null);
