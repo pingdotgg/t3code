@@ -110,6 +110,8 @@ export interface GitActionProgressReporter {
 export interface GitRunStackedActionOptions {
   readonly actionId?: string;
   readonly progressReporter?: GitActionProgressReporter;
+  /** Runs right before a feature branch is checked out, after its name is prepared. */
+  readonly beforeCheckout?: Effect.Effect<void, GitManagerServiceError>;
 }
 
 export interface GitLocalStatusOptions {
@@ -4056,18 +4058,7 @@ export const make = Effect.gen(function* () {
       // Git refuses to move checked-out branches; advance reused checkouts from inside their worktree.
       const reuseExistingWorktree = Effect.fn("reuseExistingWorktree")(function* (
         worktreePath: string,
-        checkedOutBranch: string,
       ) {
-        if (checkedOutBranch !== localPullRequestBranch) {
-          // Bare-name matches may be unrelated local branches; preserve their work and tracking config.
-          return {
-            pullRequest,
-            branch: localPullRequestBranch,
-            worktreePath,
-            isOnPullRequestHead: false,
-          };
-        }
-
         // Capture upstream before its forced fetch so rewritten heads remain distinguishable from local commits.
         const upstreamCommitBeforeFetch = yield* gitCore
           .resolveCommit({ cwd: worktreePath, revision: "@{upstream}" })
@@ -4139,35 +4130,21 @@ export const make = Effect.gen(function* () {
       });
 
       const findLocalHeadBranch = Effect.fn("findLocalHeadBranch")(function* (cwd: string) {
-        for (const [index, name] of [
-          ...new Set([localPullRequestBranch, pullRequest.headBranch]),
-        ].entries()) {
-          let cursor: number | undefined;
-          do {
-            const result = yield* gitCore.listRefs({
-              cwd,
-              refKind: "local",
-              query: name,
-              cursor,
-              refresh: index === 0 && cursor === undefined,
-            });
-            for (const branch of result.refs) {
-              if (branch.name !== name) {
-                continue;
-              }
-              if (name === localPullRequestBranch) {
-                return branch;
-              }
-              if (branch.worktreePath) {
-                const worktreePath = yield* canonicalizeExistingPath(branch.worktreePath);
-                if (worktreePath !== rootWorktreePath) {
-                  return branch;
-                }
-              }
-            }
-            cursor = result.nextCursor ?? undefined;
-          } while (cursor !== undefined);
-        }
+        let cursor: number | undefined;
+        do {
+          const result = yield* gitCore.listRefs({
+            cwd,
+            refKind: "local",
+            query: localPullRequestBranch,
+            cursor,
+            refresh: cursor === undefined,
+          });
+          const branch = result.refs.find((ref) => ref.name === localPullRequestBranch);
+          if (branch) {
+            return branch;
+          }
+          cursor = result.nextCursor ?? undefined;
+        } while (cursor !== undefined);
 
         return null;
       });
@@ -4271,10 +4248,7 @@ export const make = Effect.gen(function* () {
         existingBranchBeforeFetch?.worktreePath &&
         existingBranchBeforeFetchPath !== rootWorktreePath
       ) {
-        return yield* reuseExistingWorktree(
-          existingBranchBeforeFetch.worktreePath,
-          existingBranchBeforeFetch.name,
-        );
+        return yield* reuseExistingWorktree(existingBranchBeforeFetch.worktreePath);
       }
       if (existingBranchBeforeFetchPath === rootWorktreePath) {
         return yield* new GitManagerError({
@@ -4329,10 +4303,7 @@ export const make = Effect.gen(function* () {
         existingBranchAfterFetch?.worktreePath &&
         existingBranchAfterFetchPath !== rootWorktreePath
       ) {
-        return yield* reuseExistingWorktree(
-          existingBranchAfterFetch.worktreePath,
-          existingBranchAfterFetch.name,
-        );
+        return yield* reuseExistingWorktree(existingBranchAfterFetch.worktreePath);
       }
       if (existingBranchAfterFetchPath === rootWorktreePath) {
         return yield* new GitManagerError({
@@ -4379,6 +4350,7 @@ export const make = Effect.gen(function* () {
     cwd: string,
     branch: string | null,
     recordCheckout: (branch: string) => Effect.Effect<void>,
+    beforeCheckout: Effect.Effect<void, GitManagerServiceError>,
     commitMessage?: string,
     filePaths?: readonly string[],
   ) {
@@ -4402,6 +4374,7 @@ export const make = Effect.gen(function* () {
     const existingBranchNames = yield* gitCore.listLocalBranchNames(cwd);
     const resolvedBranch = resolveAutoFeatureBranchName(existingBranchNames, preferredBranch);
 
+    yield* beforeCheckout;
     yield* gitCore.createRef({ cwd, refName: resolvedBranch });
     yield* Effect.scoped(gitCore.switchRef({ cwd, refName: resolvedBranch })).pipe(
       Effect.tap(() => recordCheckout(resolvedBranch)),
@@ -4533,6 +4506,7 @@ export const make = Effect.gen(function* () {
             input.cwd,
             initialStatus.branch,
             (branch) => Ref.set(createdBranch, branch),
+            options?.beforeCheckout ?? Effect.void,
             input.commitMessage,
             input.filePaths,
           );

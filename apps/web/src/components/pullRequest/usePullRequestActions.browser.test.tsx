@@ -1,14 +1,26 @@
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ProjectId, ThreadId, type PullRequestRef } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  SourceControlProviderKind,
+  ThreadId,
+  type PullRequestRef,
+} from "@t3tools/contracts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { Cause } from "effect";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { act, render } from "../../../test/render";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { readPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
 import { ToastProvider } from "../ui/toast";
-import { usePullRequestActionRunner, usePullRequestHandoffs } from "./usePullRequestActions";
+import type { EnvironmentPullRequestEntry } from "./pullRequestList.logic";
+import {
+  usePullRequestActionRunner,
+  usePullRequestCloseBatch,
+  usePullRequestHandoffs,
+} from "./usePullRequestActions";
 
 const state = vi.hoisted(() => ({
   runAction: vi.fn(),
@@ -392,4 +404,78 @@ it("keeps the destination branch and skips the task when checkout succeeds after
     branch: "destination",
     worktreePath: null,
   });
+});
+
+function batchPullRequestEntry(number: number): EnvironmentPullRequestEntry {
+  return {
+    environmentId: EnvironmentId.make("environment"),
+    provider: SourceControlProviderKind.make("github"),
+    host: "github.com",
+    projectId: ProjectId.make("project"),
+    projectTitle: "repo",
+    repository: "owner/repo",
+    number,
+    title: `Pull request ${number}`,
+    url: `https://github.com/owner/repo/pull/${number}`,
+    author: { login: "octocat", name: null, avatarUrl: null },
+    headBranch: `pr-${number}`,
+    baseBranch: "main",
+    state: "open",
+    isDraft: false,
+    mergeability: "mergeable",
+    additions: 1,
+    deletions: 0,
+    createdAt: "2026-07-01T00:00:00Z",
+    updatedAt: "2026-07-02T00:00:00Z",
+    viewerReviewRequested: false,
+    labels: [],
+  };
+}
+
+function BatchCloseButton({ entries }: { entries: readonly EnvironmentPullRequestEntry[] }) {
+  const { close } = usePullRequestCloseBatch(() => {});
+  return (
+    <button type="button" onClick={() => void close(entries)}>
+      Close batch
+    </button>
+  );
+}
+
+it("uses singular wording when a single-entry batch close fails and plural for multi-entry batches", async () => {
+  setup();
+  state.runAction
+    .mockResolvedValueOnce({
+      _tag: "Failure",
+      cause: Cause.fail(new Error("Permission denied")),
+    })
+    .mockResolvedValueOnce({ _tag: "Success", value: undefined })
+    .mockResolvedValueOnce({
+      _tag: "Failure",
+      cause: Cause.fail(new Error("Permission denied")),
+    });
+
+  await using screen = await render(
+    <ToastProvider>
+      <BatchCloseButton entries={[batchPullRequestEntry(1)]} />
+    </ToastProvider>,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Close batch" }));
+  const firstToast = page.getByRole("dialog");
+  await expect
+    .element(page.getByRole("dialog", { name: "Closed 0 of 1 pull request", exact: true }))
+    .toBeVisible();
+  await userEvent.click(firstToast.getByRole("button", { name: "Dismiss notification" }));
+  await expect.element(firstToast).not.toBeInTheDocument();
+
+  await screen.rerender(
+    <ToastProvider>
+      <BatchCloseButton entries={[batchPullRequestEntry(2), batchPullRequestEntry(3)]} />
+    </ToastProvider>,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: "Close batch" }));
+  await expect
+    .element(page.getByRole("dialog", { name: "Closed 1 of 2 pull requests", exact: true }))
+    .toBeVisible();
 });
