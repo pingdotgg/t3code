@@ -146,4 +146,9 @@ describe("Git ref names", () => {
     expect(decodeListRefsInput({ cwd: "/repo", query: " \tmain\n" }).query).toBe("main");
     expect(() => decodeListRefsInput({ cwd: "/repo", query: " \t" })).toThrow();
   });
+
+  it("accepts a ref search for a valid branch name longer than 256 characters", () => {
+    const name = `${"a".repeat(140)}/${"b".repeat(140)}`;
+    expect(decodeListRefsInput({ cwd: "/repo", query: name }).query).toBe(name);
+  });
 });

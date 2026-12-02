@@ -1,4 +1,4 @@
-import { useMessages } from "gt-react";
+import { useMessages, type Msg } from "gt-react";
 
 import { WizardSteps } from "../ui/wizard";
 import {
@@ -11,7 +11,7 @@ interface AddProviderInstanceWizardStepsProps {
   readonly currentStep: number;
   readonly summaries: readonly (string | null)[];
   readonly instanceIdError: string | null;
-  readonly steps?: readonly string[];
+  readonly steps?: readonly (string | Msg)[];
   readonly identityStep?: number;
   readonly prerequisite?: {
     readonly step: number;
