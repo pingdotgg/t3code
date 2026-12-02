@@ -80,7 +80,7 @@ describe("uiStateStore pure functions", () => {
     expect(setProjectExpanded(next, keys, false)).toBe(next);
   });
 
-  it("moves grouped project members together", () => {
+  it("moves grouped project members together, below the target going down and above it going up", () => {
     const keyALocal = "env-local:proj-a";
     const keyARemote = "env-remote:proj-a";
     const keyB = "env-local:proj-b";
@@ -104,24 +104,10 @@ describe("uiStateStore pure functions", () => {
       keyARemote,
       disconnected,
     ]);
-  });
-
-  it("drops a project above the target when dragging up and below it when dragging down", () => {
-    const keyA = "env-local:proj-a";
-    const keyB = "env-local:proj-b";
-    const keyC = "env-local:proj-c";
-    const currentOrder = [keyA, keyB, keyC];
-
-    expect(reorderProjects(makeUiState(), currentOrder, [keyC], [keyA]).projectOrder).toEqual([
-      keyC,
-      keyA,
-      keyB,
-    ]);
-    expect(reorderProjects(makeUiState(), currentOrder, [keyA], [keyC]).projectOrder).toEqual([
-      keyB,
-      keyC,
-      keyA,
-    ]);
+    expect(
+      reorderProjects(makeUiState(), currentOrder, [keyCLocal, keyCRemote], [keyALocal, keyARemote])
+        .projectOrder,
+    ).toEqual([keyCLocal, keyCRemote, keyALocal, keyARemote, keyB]);
   });
 });
 

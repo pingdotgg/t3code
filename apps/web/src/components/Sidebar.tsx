@@ -1321,53 +1321,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const target = entry?.targetProject ?? group;
     void handleNewThread(scopeProjectRef(target.environmentId, target.id));
   });
-  const handleProjectFolderContextMenu = useStableCallback(
-    (
-      group: SidebarProjectSnapshot,
-      position: { x: number; y: number },
-      source: ContextMenuSource,
-    ) => {
-      const api = readLocalApi();
-      if (!api) return;
-      void (async () => {
-        const clicked = await settlePromise(() =>
-          api.contextMenu.show(
-            [
-              { id: "new-thread", label: gt`New thread` },
-              { id: "copy-path", label: gt`Copy path` },
-              ...(canPinProject(group)
-                ? [
-                    group.pinned
-                      ? { id: "unpin", label: gt`Unpin project`, icon: "pin-off" }
-                      : { id: "pin", label: gt`Pin project`, icon: "pin" },
-                  ]
-                : []),
-              { id: "project-settings", label: gt`Project settings`, icon: "settings" },
-            ],
-            position,
-            source,
-          ),
-        );
-        if (clicked._tag === "Failure") return;
-        switch (clicked.value) {
-          case "new-thread":
-            startThreadInProjectFolder(group);
-            return;
-          case "copy-path":
-            copyPathToClipboard(group.workspaceRoot, { path: group.workspaceRoot });
-            return;
-          case "pin":
-          case "unpin":
-            setProjectGroupPinned(group, clicked.value === "pin");
-            return;
-          case "project-settings":
-            openProjectSettings(group);
-            return;
-        }
-      })();
-    },
-  );
-
   const {
     workingShelfEnabled,
     pinnedThreads,
@@ -1426,6 +1379,77 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   });
   const projectFolderById = new Map(
     projectFolders?.map(({ group }) => [sidebarFolderRowId(group.projectKey), group] as const),
+  );
+
+  const moveProjectFolder = (source: SidebarProjectSnapshot, target: SidebarProjectSnapshot) => {
+    const orderKeys = (group: SidebarProjectSnapshot) =>
+      group.memberProjects.map((project) => project.physicalProjectKey);
+    useUiStateStore
+      .getState()
+      .reorderProjects(projectGroups.flatMap(orderKeys), orderKeys(source), orderKeys(target));
+    if (getClientSettings().sidebarProjectSortOrder !== "manual") {
+      void updateClientSettings({ sidebarProjectSortOrder: "manual" });
+    }
+  };
+
+  const handleProjectFolderContextMenu = useStableCallback(
+    (
+      group: SidebarProjectSnapshot,
+      position: { x: number; y: number },
+      source: ContextMenuSource,
+    ) => {
+      const api = readLocalApi();
+      if (!api) return;
+      // Keyboard users reach these through the context menu key, so folder order does not need a pointer.
+      const folderGroups = projectFolders?.map((folder) => folder.group) ?? [];
+      const folderIndex = folderGroups.indexOf(group);
+      const folderAbove = folderIndex > 0 ? folderGroups[folderIndex - 1] : undefined;
+      const folderBelow = folderIndex >= 0 ? folderGroups[folderIndex + 1] : undefined;
+      void (async () => {
+        const clicked = await settlePromise(() =>
+          api.contextMenu.show(
+            [
+              { id: "new-thread", label: gt`New thread` },
+              { id: "copy-path", label: gt`Copy path` },
+              ...(canPinProject(group)
+                ? [
+                    group.pinned
+                      ? { id: "unpin", label: gt`Unpin project`, icon: "pin-off" }
+                      : { id: "pin", label: gt`Pin project`, icon: "pin" },
+                  ]
+                : []),
+              ...(folderAbove ? [{ id: "move-up", label: gt`Move up` }] : []),
+              ...(folderBelow ? [{ id: "move-down", label: gt`Move down` }] : []),
+              { id: "project-settings", label: gt`Project settings`, icon: "settings" },
+            ],
+            position,
+            source,
+          ),
+        );
+        if (clicked._tag === "Failure") return;
+        switch (clicked.value) {
+          case "new-thread":
+            startThreadInProjectFolder(group);
+            return;
+          case "copy-path":
+            copyPathToClipboard(group.workspaceRoot, { path: group.workspaceRoot });
+            return;
+          case "pin":
+          case "unpin":
+            setProjectGroupPinned(group, clicked.value === "pin");
+            return;
+          case "move-up":
+            if (folderAbove) moveProjectFolder(group, folderAbove);
+            return;
+          case "move-down":
+            if (folderBelow) moveProjectFolder(group, folderBelow);
+            return;
+          case "project-settings":
+            openProjectSettings(group);
+            return;
+        }
+      })();
+    },
   );
 
   // Ranked across environments as the palette ranks them, so one
@@ -2263,14 +2287,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         }
       }
       if (!target || target === source) return;
-      const orderKeys = (group: SidebarProjectSnapshot) =>
-        group.memberProjects.map((project) => project.physicalProjectKey);
-      useUiStateStore
-        .getState()
-        .reorderProjects(projectGroups.flatMap(orderKeys), orderKeys(source), orderKeys(target));
-      if (getClientSettings().sidebarProjectSortOrder !== "manual") {
-        void updateClientSettings({ sidebarProjectSortOrder: "manual" });
-      }
+      moveProjectFolder(source, target);
       return;
     }
     const activeKey = String(event.active.id);
