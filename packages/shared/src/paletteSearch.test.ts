@@ -413,6 +413,29 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     ).toContain("VS Code remote support");
   });
 
+  it("matches quoted phrases across decomposed accents before whitespace", () => {
+    const query = foldSearchQuery('"café install"');
+    const composed = scoreThreadSearch(query, { title: "Café install", activityAt: null }, 0);
+    expect(composed).toMatchObject({ wholeWords: true, ranges: [{ start: 0, end: 12 }] });
+    expect(scoreThreadSearch(query, { title: "Cafe\u0301 install", activityAt: null }, 0)).toEqual({
+      ...composed,
+      ranges: [{ start: 0, end: 13 }],
+    });
+    expect(
+      scoreThreadSearch(query, { title: "Cafe\u0301install", activityAt: null }, 0),
+    ).toBeNull();
+    expect(
+      scoreThreadSearch(query, { title: "Cafe\u093f install", activityAt: null }, 0),
+    ).toBeNull();
+    expect(
+      scoreThreadSearch(
+        foldSearchQuery('"кафе install"'),
+        { title: "кафе\u0301 install", activityAt: null },
+        0,
+      ),
+    ).not.toBeNull();
+  });
+
   it("matches a query in double quotes only as whole words together, as typed", () => {
     const threads = [
       thread("Fix sidebar lag"),
@@ -702,20 +725,30 @@ describe("rankSearchGroups with keywords and picks", () => {
 });
 
 describe("recordThreadOpen", () => {
-  it("decays the open count, merges quick reopens, and keeps the latest picked queries", () => {
+  it("advances openedAt on quick reopens while keeping the open score deduped and decayed from scoredAt", () => {
     const first = recordThreadOpen(null, NOW, "  Upl ");
     expect(first).toEqual({ openedAt: NOW, score: 1, picks: [{ query: "upl", at: NOW }] });
     const reopened = recordThreadOpen(first, NOW + 60_000, "uploadthing");
     expect(reopened).toEqual({
-      openedAt: NOW,
+      openedAt: NOW + 60_000,
+      scoredAt: NOW,
       score: 1,
       picks: [
         { query: "uploadthing", at: NOW + 60_000 },
         { query: "upl", at: NOW },
       ],
     });
+    // Decay and frequency dedupe stay anchored to scoredAt, not the quick reopen's openedAt.
+    const uploadQuery = foldSearchQuery("upload");
+    expect(
+      scoreThreadSearch(uploadQuery, thread("Upload notes", { opens: reopened }), NOW + DAY)?.score,
+    ).toBeCloseTo(
+      scoreThreadSearch(uploadQuery, thread("Upload notes", { opens: first }), NOW + DAY)!.score,
+      9,
+    );
     const later = recordThreadOpen(reopened, NOW + SEARCH_RECENCY_HALF_LIFE_MS, "x".repeat(50));
     expect(later.score).toBe(1.5);
+    expect(later.scoredAt).toBeUndefined();
     expect(later.picks.map((pick) => pick.query)).toEqual(["x".repeat(32), "uploadthing", "upl"]);
     const repicked = recordThreadOpen(later, later.openedAt + DAY, "upl");
     expect(repicked.picks).toEqual([
@@ -766,6 +799,23 @@ describe("findSearchTokenRanges", () => {
   it("highlights a three-letter token only where it starts a word", () => {
     expect(findSearchTokenRanges("drafts, enableFTS", "fts")).toEqual([{ start: 14, end: 17 }]);
     expect(findSearchTokenRanges("Open handlers.ts", ".ts")).toEqual([{ start: 13, end: 16 }]);
+  });
+
+  it("highlights plain text for query accents that survive NFC", () => {
+    expect(findSearchTokenRanges("try eko sale", "ẹ\u0301ko")).toEqual([{ start: 4, end: 7 }]);
+    expect(findSearchTokenRanges("скажи привет", "приве\u0301т")).toEqual([{ start: 6, end: 12 }]);
+    expect(findSearchTokenRanges("try eko sale", '"ẹ\u0301ko sale"')).toEqual([
+      { start: 4, end: 12 },
+    ]);
+  });
+
+  it("highlights SHA prefixes but not ignored SHA substrings", () => {
+    const sha = "7dead52bb8";
+    const text = `dead ${sha}`;
+    expect(messageMatcher("dead")(sha)).toBeNull();
+    expect(findSearchTokenRanges(text, "dead")).toEqual([{ start: 0, end: 4 }]);
+    expect(messageMatcher("7dead")(sha)).not.toBeNull();
+    expect(findSearchTokenRanges(text, "7dead")).toEqual([{ start: 5, end: 10 }]);
   });
 
   it("highlights a query in double quotes only where its words are together", () => {
@@ -891,6 +941,17 @@ describe("scoreMessageMatch", () => {
     // Only where a word counts: not "fix" in "prefix".
     const prefix = `fix ${"unrelated words ".repeat(40)}prefix has CI`;
     expect(scoreMessageMatch(prefix, "fix ci")?.offset).toBe(0);
+    const padding = "padding ".repeat(40);
+    const distantFilter = `to ${padding}deploy`;
+    expect(scoreMessageMatch(distantFilter, "to deploy")).toEqual({
+      quality: 1,
+      offset: distantFilter.indexOf("deploy"),
+    });
+    const nearbyFilter = `deploy early. ${padding}CI pipeline deploy failed`;
+    expect(scoreMessageMatch(nearbyFilter, "ci deploy")).toEqual({
+      quality: 1,
+      offset: nearbyFilter.indexOf("CI pipeline"),
+    });
     // A commit SHA is one word: "cafe" inside one does not match, its start does.
     expect(scoreMessageMatch("see commit 7cafe52bb8", "cafe")).toBeNull();
     expect(scoreMessageMatch("see commit 7cafe52bb8", "7cafe52")).toEqual({
@@ -953,5 +1014,22 @@ describe("scoreMessageMatch", () => {
     ] as const) {
       expect(scoreMessageMatch(text, query), `${query} in ${text}`).toEqual(expected);
     }
+  });
+
+  it("keeps Indic and Thai vowel signs intact when grading matches", () => {
+    expect(scoreMessageMatch("बातचीत अबत", "बात")).toEqual({ quality: 0.8, offset: 0 });
+    expect(scoreMessageMatch("กินข้าว อกน", "กิน")).toEqual({ quality: 0.8, offset: 0 });
+    expect(scoreMessageMatch("กน", "กิน")).toBeNull();
+    expect(scoreMessageMatch("बत करो बातचीत", '"बात करो"')).toBeNull();
+    expect(scoreMessageMatch("बत करो", "बात करो")).toBeNull();
+  });
+
+  it("matches plain text for query accents that survive NFC", () => {
+    expect(scoreMessageMatch("try eko sale", "ẹ\u0301ko")).toEqual({ quality: 1, offset: 4 });
+    expect(scoreMessageMatch("скажи привет", "приве\u0301т")).toEqual({ quality: 1, offset: 6 });
+    expect(scoreMessageMatch("try eko sale", '"ẹ\u0301ko sale"')).toEqual({
+      quality: 1.25,
+      offset: 4,
+    });
   });
 });

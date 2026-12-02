@@ -386,6 +386,14 @@ it("opens an editor link over the desktop bridge on a click and on a middle-clic
   expect(state.openExternal).toHaveBeenCalledTimes(2);
 });
 
+it("cancels middle-click navigation on a file link chip", async () => {
+  using _setup = setup();
+  await using screen = await renderMarkdown("[Readme](readme.md)");
+  const middle = new MouseEvent("auxclick", { bubbles: true, cancelable: true, button: 1 });
+  await act(async () => screen.anchor().dispatchEvent(middle));
+  expect(middle.defaultPrevented).toBe(true);
+});
+
 it("opens a remote environment's localhost link in the system browser through a forward", async () => {
   using _setup = setup();
   await using screen = await renderMarkdown("[App](http://localhost:3000/docs?x=1#top)");
