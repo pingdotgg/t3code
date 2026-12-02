@@ -1333,6 +1333,10 @@ const DrawChatMarkdown = Mount.makeStream(
             ...pointOf(event),
           });
         });
+        node.addEventListener("auxclick", (event) => {
+          // Middle-clicking an <a> skips click and would open href as a broken app route.
+          if (event.button === 1 && chipFor(event) !== undefined) event.preventDefault();
+        });
         // Electron drags the file itself instead of the link, as apps/web's MarkdownFileLink.
         node.addEventListener("dragstart", (event) => {
           const target = chipFor(event);

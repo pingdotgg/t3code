@@ -507,6 +507,7 @@ function mountGrid(
   let resizing: Resizing | undefined;
   let resizingPending = false;
   let readController: AbortController | undefined;
+  let revealController: AbortController | undefined;
 
   const range = () => selectedRange(selection, layout.merges);
 
@@ -706,6 +707,8 @@ function mountGrid(
   };
 
   const select = (next: Selection) => {
+    // A newer selection replaces any jump still waiting for its cell position.
+    revealController?.abort();
     selection = next;
     read();
     schedule();
@@ -713,10 +716,12 @@ function mountGrid(
 
   const reveal = () => {
     const cell = selection.focus;
+    const revealing = new AbortController();
+    revealController = revealing;
     void engine
-      .call("position", { sheet, cell }, { key: "position", signal: controller.signal })
+      .call("position", { sheet, cell }, { key: "position", signal: revealing.signal })
       .then((position) => {
-        if (!position || controller.signal.aborted) return;
+        if (!position || revealing.signal.aborted) return;
         const panes = painted?.frame.frozen ?? { width: 0, height: 0 };
         const place = (start: number, next: number, current: number, visible: number) =>
           start < current ? start : next > current + visible ? next - visible : current;
@@ -1020,6 +1025,7 @@ function mountGrid(
   return () => {
     controller.abort();
     readController?.abort();
+    revealController?.abort();
     cancelAnimationFrame(raf);
     resize.disconnect();
     window.removeEventListener("resize", schedule);

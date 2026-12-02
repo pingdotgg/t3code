@@ -96,6 +96,7 @@ const BinaryPreviewModel = Schema.Struct({
   error: Schema.NullOr(PreviewFailure),
   request: Schema.NullOr(WorkerRequest),
   requestId: Schema.Number,
+  dismissedEntries: Schema.Number,
   attempt: Schema.Number,
 });
 type BinaryPreviewModel = typeof BinaryPreviewModel.Type;
@@ -134,6 +135,7 @@ const initialModel = (attempt: number): BinaryPreviewModel => ({
   error: null,
   request: null,
   requestId: 0,
+  dismissedEntries: 0,
   attempt,
 });
 
@@ -226,6 +228,8 @@ function openBinaryWorker(args: WorkerArgs, emit: (message: BinaryPreviewMessage
   );
   let timer: ReturnType<typeof setTimeout> | undefined;
   let revokeImage = () => {};
+  // The worker answers entry requests in order; replies to members the user left are dropped.
+  const entryReplies = { pending: 0, dismissed: 0 };
   const stop = () => {
     controller.abort();
     worker?.terminate();
@@ -245,8 +249,15 @@ function openBinaryWorker(args: WorkerArgs, emit: (message: BinaryPreviewMessage
   worker.addEventListener("error", () => fail({ code: VIEWER_CODE, message: VIEWER_CODE }));
   worker.addEventListener("message", (event: MessageEvent<WorkerResult>) => {
     if (controller.signal.aborted) return;
-    clearTimeout(timer);
     const result = event.data;
+    if (entryReplies.pending > 0 && (result.type === "entry" || result.type === "error")) {
+      entryReplies.pending -= 1;
+      if (entryReplies.dismissed > 0) {
+        entryReplies.dismissed -= 1;
+        return;
+      }
+    }
+    clearTimeout(timer);
     if (result.type === "password") {
       emit(BinaryPreviewMessage.RequestedPassword({ incorrect: result.incorrect }));
     } else if (result.type === "error") {
@@ -277,8 +288,14 @@ function openBinaryWorker(args: WorkerArgs, emit: (message: BinaryPreviewMessage
     post: (request: WorkerRequest) => {
       if (worker === null) return;
       startTimer(15_000);
+      if (request.type === "entry") entryReplies.pending += 1;
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- A Worker takes no target origin.
       worker.postMessage(request);
+    },
+    dismissEntry: () => {
+      if (entryReplies.pending <= entryReplies.dismissed) return;
+      entryReplies.dismissed += 1;
+      clearTimeout(timer);
     },
     closeEntry: () => {
       revokeImage();
@@ -301,6 +318,7 @@ const MountBinaryWorker = Mount.makeStream(
       kind: Schema.Literals(["archive", "sqlite"]),
       request: Schema.NullOr(WorkerRequest),
       requestId: Schema.Number,
+      dismissedEntries: Schema.Number,
       entryOpen: Schema.Boolean,
     },
   },
@@ -314,8 +332,13 @@ const MountBinaryWorker = Mount.makeStream(
           (opened) => Effect.sync(opened.close),
         );
         let lastRequestId = initial.requestId;
+        let lastDismissed = initial.dismissedEntries;
         yield* Stream.runForEach(changes, (args) =>
           Effect.sync(() => {
+            if (args.dismissedEntries !== lastDismissed) {
+              lastDismissed = args.dismissedEntries;
+              worker.dismissEntry();
+            }
             if (!args.entryOpen) worker.closeEntry();
             if (args.requestId === lastRequestId || args.request === null) return;
             lastRequestId = args.requestId;
@@ -372,7 +395,12 @@ function folderRows(entries: ReadonlyArray<ArchiveEntry>, folder: string) {
   const children = new Map<string, FolderRow>();
   for (const item of entries) {
     const memberPath = item.directory ? `${item.path}/` : item.path;
-    const name = memberPath.replace(/^(?:\.?\/)+|\/+$/g, "").replace(/\/{2,}/g, "/");
+    const name = memberPath
+      .split("/")
+      .filter(
+        (segment, index, segments) => segment && (segment !== "." || index === segments.length - 1),
+      )
+      .join("/");
     if (!name.startsWith(folder)) continue;
     const rest = name.slice(folder.length);
     if (!rest) continue;
@@ -429,7 +457,14 @@ export const BinaryPreview = Html.component({
       $.evolve({ incorrectPassword: null, ...send($.model, { type: "unlock", password }) }),
     PressedBack: ($) =>
       $.model.selectedPath !== null
-        ? $.evolve({ error: null, entry: null, selectedPath: null })
+        ? $.evolve({
+            error: null,
+            entry: null,
+            selectedPath: null,
+            ...($.model.busy
+              ? { busy: false, dismissedEntries: $.model.dismissedEntries + 1 }
+              : {}),
+          })
         : $.evolve({
             error: null,
             entry: null,
@@ -795,6 +830,7 @@ export const BinaryPreview = Html.component({
             kind: props.kind,
             request: model.request,
             requestId: model.requestId,
+            dismissedEntries: model.dismissedEntries,
             entryOpen: model.selectedPath !== null,
           }),
         ),
