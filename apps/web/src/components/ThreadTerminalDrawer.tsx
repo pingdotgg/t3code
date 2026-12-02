@@ -406,14 +406,20 @@ export function terminalThemeFromApp(mountElement?: HTMLElement | null): Ghostty
   };
 }
 
-function terminalSelectionLineRange(position: { start: { y: number }; end: { y: number } }): {
+/** Rows of a selection that hold text, from `rowsText` (one line per row): blank rows dragged over add only newlines. */
+export function terminalSelectionLineRange(
+  startRow: number,
+  rowsText: string,
+): {
   lineStart: number;
   lineEnd: number;
 } {
-  const lineStart = position.start.y + 1;
+  const lines = rowsText.replace(/\r\n/g, "\n").split("\n");
+  const first = lines.findIndex((line) => line.length > 0);
+  const last = lines.findLastIndex((line) => line.length > 0);
   return {
-    lineStart,
-    lineEnd: Math.max(lineStart, position.end.y + 1),
+    lineStart: startRow + 1 + Math.max(0, first),
+    lineEnd: startRow + 1 + Math.max(0, last),
   };
 }
 
@@ -859,7 +865,10 @@ function TerminalSessionViewport({
         if (!selectionPosition || normalizedText.length === 0) {
           return null;
         }
-        const { lineStart, lineEnd } = terminalSelectionLineRange(selectionPosition);
+        const { lineStart, lineEnd } = terminalSelectionLineRange(
+          selectionPosition.start.y,
+          activeTerminal.getSelectionRows(),
+        );
         return {
           clipboardText: selectionText,
           selection: {
@@ -1535,8 +1544,11 @@ function TerminalSidebarGroup({
           return (
             <div
               key={terminalId}
+              onClick={(event) => {
+                if (event.target === event.currentTarget) onActiveTerminalChange(terminalId);
+              }}
               className={cn(
-                "group/tab flex h-6 w-full items-center gap-0.5 rounded-md pr-2 pl-1.5 text-xs",
+                "group/tab flex h-6 w-full cursor-pointer items-center gap-0.5 rounded-md pl-1.5 text-xs",
                 isActive
                   ? "bg-accent text-foreground"
                   : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
@@ -1555,7 +1567,7 @@ function TerminalSidebarGroup({
               )}
               <button
                 type="button"
-                className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 text-left"
+                className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 self-stretch pr-2 text-left"
                 onClick={() => onActiveTerminalChange(terminalId)}
               >
                 <span className="truncate">{terminalLabel}</span>

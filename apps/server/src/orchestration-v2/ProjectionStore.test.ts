@@ -1221,7 +1221,18 @@ it.effect("a compacted thread reads every run, but records and prompts only for 
         },
       },
     });
-    assert.deepEqual(yield* read(), { ...expected(all), turnItems: [1, ...all] });
+    const trace = traceSqlStatements();
+    assert.deepEqual(yield* read().pipe(Effect.withTracer(trace.tracer)), {
+      ...expected(all),
+      turnItems: [1, ...all],
+    });
+    const plan = yield* queryPlan(
+      trace.statements.find((query) => query.includes("WITH compaction AS")),
+    );
+    assert.include(
+      plan.join("\n"),
+      "turn_items_thread_type_idx (thread_id=? AND type=? AND status=?)",
+    );
 
     // The window starts at the compaction's run. Queued run 2 and held run 4 are older but had
     // not ended by then.
@@ -4041,6 +4052,81 @@ it.effect("lists every thread in the shell snapshot past SQLite's bound variable
 );
 
 it.layer(layerTest)("ProjectionStoreV2", (it) => {
+  it.effect("recovers the command behind an abbreviated completion notice when it is unique", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:command-notice");
+      const runId = RunId.make("run:command-notice");
+      const now = yield* DateTime.now;
+      const providerThreadId = ProviderThreadId.make("provider-thread:command-notice");
+      const base = {
+        threadId,
+        runId,
+        nodeId: null,
+        providerThreadId,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        status: "completed" as const,
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      };
+      const save = (item: OrchestrationV2TurnItem) =>
+        store.apply({
+          id: EventId.make(`event:${item.id}`),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          driver,
+          occurredAt: now,
+          payload: item,
+        });
+      const prefix = `printf '${"x".repeat(71)}`;
+      const command = `${prefix} first'`;
+      const first = {
+        ...base,
+        type: "command_execution" as const,
+        id: TurnItemId.make("item:command-notice:first"),
+        ordinal: 1,
+        input: `\u00a0\t\n${command}\t`,
+      };
+      const itemId = TurnItemId.make("item:command-notice:notice");
+      yield* save(first);
+      yield* save({
+        ...base,
+        type: "notification",
+        id: itemId,
+        ordinal: 4,
+        source: { kind: "command" },
+        outcome: "completed",
+        summary: `Command "${prefix}…" finished`,
+      });
+      const notice = yield* store.getTurnItem({ threadId, itemId });
+      assert.strictEqual(notice?.type === "notification" ? notice.detail : undefined, command);
+
+      yield* save({
+        ...first,
+        id: TurnItemId.make("item:command-notice:second"),
+        ordinal: 2,
+        input: command,
+      });
+      const repeated = yield* store.getTurnItem({ threadId, itemId });
+      assert.strictEqual(repeated?.type === "notification" ? repeated.detail : undefined, command);
+
+      yield* save({
+        ...first,
+        id: TurnItemId.make("item:command-notice:third"),
+        ordinal: 3,
+        input: `${prefix} second'`,
+      });
+      const ambiguous = yield* store.getTurnItem({ threadId, itemId });
+      assert.strictEqual(ambiguous?.type, "notification");
+      assert.isUndefined(ambiguous?.type === "notification" ? ambiguous.detail : undefined);
+    }),
+  );
+
   // regression: #21969 keep corrupt plan JSON in the typed read error
   it.effect("returns a typed read error for malformed stored plan JSON", () =>
     Effect.gen(function* () {
@@ -4899,24 +4985,16 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ordinalsFrom(915, 75),
         );
         assert.strictEqual(decodeThreadHistoryCursor(page.nextCursor!).p, 914);
-        // A jump to an entry reads the full index and leaves it cached. With work, it looks for
-        // inline output only in its page's runs, not in a run after its cursor.
-        const scannedRuns: Array<string> = [];
+        // A jump to an entry reads the full index and leaves it cached. The index says which
+        // rows hold inline output, so no run is scanned for it.
+        let outputScans = 0;
         yield* read("turn-item:bounded-sql-history:950").pipe(
           Effect.provideService(Statement.CurrentTransformer, (statement) => {
-            const [query, params] = statement.compile();
-            if (query.includes("item.inline_work_output = 1")) scannedRuns.push(String(params[0]));
+            if (statement.compile()[0].includes("item.inline_work_output = 1")) outputScans += 1;
             return Effect.succeed(statement);
           }),
         );
-        assert.deepEqual(
-          [
-            scannedRuns.length,
-            scannedRuns.some((runs) => runs.includes('"run:bounded-sql-history:950"')),
-            scannedRuns.some((runs) => runs.includes('"run:bounded-sql-history:995"')),
-          ],
-          workMode === undefined ? [0, false, false] : [1, true, false],
-        );
+        assert.strictEqual(outputScans, 0);
         assert.deepEqual(yield* read(), page);
       }
       for (const [view, ordinals] of [
@@ -5194,23 +5272,25 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         });
         const page = yield* historyPage(threadId, newestCursor, undefined, false, "deferred");
         assert.isUndefined(page.items.find((row) => row.item.ordinal === 2)?.item.deferredWork);
-        // A page that reads the full index, as a jump to an entry does, looks for inline output
-        // only in its own runs.
+        // The index identifies inline output without a separate scan of the run's rows.
         const pageRead = traceSqlStatements();
-        yield* historyPage(
+        const jumpPage = yield* historyPage(
           threadId,
           newestCursor,
           "turn-item:bounded-sql-history:2",
           false,
           "deferred",
         ).pipe(Effect.withTracer(pageRead.tracer));
-        const payloadScans = pageRead.statements.filter((statement) =>
-          statement.includes("item.inline_work_output = 1"),
+        const inlineItem = jumpPage.items.find((row) => row.sourceItemId === secondItemId)?.item;
+        assert.strictEqual(inlineItem?.type, "dynamic_tool");
+        assert.isUndefined(inlineItem?.deferredWork);
+        assert.isFalse(
+          pageRead.statements.some((statement) =>
+            statement.includes("item.inline_work_output = 1"),
+          ),
         );
-        assert.lengthOf(payloadScans, 1);
-        assert.include(payloadScans[0], "item.run_id IS json_extract(wanted.value, '$.id')");
       }
-      // Until its run is scanned, a cursor on inline output is hidden inside a work group.
+      // A cursor on inline output must resolve to its own row, even inside a work group.
       yield* sql`UPDATE orchestration_v2_projection_turn_items SET type = 'dynamic_tool',
         payload_json = json_set(payload_json, '$.type', 'dynamic_tool', '$.toolName', 't3-code.delegate_task'),
         inline_work_output = 1 WHERE thread_id = ${threadId} AND ordinal = 4`;
