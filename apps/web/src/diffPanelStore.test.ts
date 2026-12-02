@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   resolveToolCallDiffTarget,
   selectThreadDiffPanelSelection,
+  selectThreadGitRepositoryPath,
   useDiffPanelSessionStore,
   useDiffPanelStore,
 } from "./diffPanelStore";
@@ -19,6 +20,7 @@ describe("diffPanelStore", () => {
       byThreadKey: {},
       defaultScope: "branch",
       branchBaseRefByThreadKey: {},
+      gitRepositoryPathByThreadKey: {},
     });
     useDiffPanelSessionStore.setState({ collapsedFileKeysByScopeKey: {} });
   });
@@ -205,5 +207,48 @@ describe("diffPanelStore", () => {
     store.setDefaultScope("branch");
     store.selectDefaultScope(ref);
     expect(selection(ref)).toEqual({ kind: "branch", baseRef: "origin/dev" });
+  });
+
+  it("keeps a thread's Git repository until another checkout is chosen or the thread is removed", () => {
+    const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
+    const other = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("other") };
+    const repository = (threadRef: typeof ref) =>
+      selectThreadGitRepositoryPath(useDiffPanelStore.getState(), threadRef);
+    const store = useDiffPanelStore.getState();
+    store.selectGitRepository(ref, "/work/api");
+    expect(repository(ref)).toBe("/work/api");
+    expect(repository(other)).toBeNull();
+    store.selectGitRepository(ref, null);
+    expect(repository(ref)).toBeNull();
+
+    store.selectCommit(ref, "abc123", "/work/web");
+    expect(repository(ref)).toBe("/work/web");
+    store.selectCommit(ref, "def456", null);
+    expect(repository(ref)).toBeNull();
+
+    store.selectGitRepository(other, "/work/api");
+    store.removeThread(other);
+    expect(repository(other)).toBeNull();
+  });
+
+  it("drops the picked base branch when a commit of another repository opens", () => {
+    const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("thread") };
+    const store = useDiffPanelStore.getState();
+    const baseRef = () => {
+      const selection = selectThreadDiffPanelSelection(useDiffPanelStore.getState(), ref);
+      return selection.kind === "commit" ? selection.baseRef : undefined;
+    };
+    store.selectGitRepository(ref, "/work/api");
+    store.selectBranchBaseRef(ref, "origin/release");
+    store.selectCommit(ref, "abc123", "/work/api");
+    expect(baseRef()).toBe("origin/release");
+
+    store.selectCommit(ref, "def456", "/work/web");
+    expect(baseRef()).toBeNull();
+    store.selectGitScope(ref, "branch");
+    expect(selectThreadDiffPanelSelection(useDiffPanelStore.getState(), ref)).toEqual({
+      kind: "branch",
+      baseRef: null,
+    });
   });
 });
