@@ -101,6 +101,16 @@ export function dropThreadContext(
   return true;
 }
 
+/** Passes a drop to the drop target around `element`, for a layer portaled out of it. */
+export function forwardThreadContextDrop(
+  element: Element,
+  threads: ReadonlyArray<ThreadContextDropRef>,
+) {
+  element
+    .closest(`[${DROP_TARGET_ATTRIBUTE}]`)
+    ?.dispatchEvent(new CustomEvent(THREAD_CONTEXT_DROP_EVENT, { detail: threads }));
+}
+
 export function threadContextDropTargetProps() {
   return { [DROP_TARGET_ATTRIBUTE]: "true" } as const;
 }

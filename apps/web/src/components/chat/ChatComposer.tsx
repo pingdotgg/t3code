@@ -106,6 +106,7 @@ import {
 } from "./composerMentionDrag";
 import { serializeComposerImages } from "./composerImagePersistence";
 import {
+  ignoresComposerDrag,
   isInsideCollapsedComposerControls,
   isInsideRestingComposerControlScope,
   markOpenToEffort,
@@ -3932,19 +3933,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         scheduleComposerCollapseCheck();
       }}
       onDragEnterCapture={(event) => {
-        if (isInsideRestingComposerControlScope(event.target)) return;
+        if (ignoresComposerDrag(event.target)) return;
         composerMentionDragHandlers.onDragEnter(event);
       }}
       onDragOverCapture={(event) => {
-        if (isInsideRestingComposerControlScope(event.target)) return;
+        if (ignoresComposerDrag(event.target)) return;
         composerMentionDragHandlers.onDragOver(event);
       }}
       onDragLeaveCapture={(event) => {
-        if (isInsideRestingComposerControlScope(event.target)) return;
+        if (ignoresComposerDrag(event.target)) return;
         onComposerMentionDragLeaveCapture(event);
       }}
       onDropCapture={(event) => {
-        if (isInsideRestingComposerControlScope(event.target)) return;
+        if (ignoresComposerDrag(event.target)) return;
         composerMentionDragHandlers.onDrop(event);
       }}
       className="mx-auto w-full min-w-0 max-w-(--chat-content-max-width)"

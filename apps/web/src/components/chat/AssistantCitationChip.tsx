@@ -33,7 +33,13 @@ import {
 } from "./AssistantCitationCommentEditor";
 import { resolveAssistantCitationCommentDismissal } from "./assistantCitationCommentDismissal";
 import { observeAssistantCitationCommentSource } from "./AssistantCitationSource";
-import { composerFloatingLayerProps } from "./composerEventScope";
+import { composerDropLayerProps, composerFloatingLayerProps } from "./composerEventScope";
+import {
+  forwardThreadContextDrop,
+  THREAD_CONTEXT_DROP_EVENT,
+  threadContextDropTargetProps,
+} from "./threadContextDrag";
+import type { ThreadContextDropRef } from "./threadContextDrop.logic";
 import { textDirection } from "~/textDirection";
 
 function useCitationSourceLinkProps(citation: AssistantCitation) {
@@ -202,6 +208,7 @@ export function AssistantCitationChip({
   const sourceLinkProps = useCitationSourceLinkProps(citation);
   const commentInputRef = useRef<HTMLTextAreaElement>(null);
   const commentPopupRef = useRef<HTMLDivElement>(null);
+  const chipRef = useRef<HTMLSpanElement>(null);
   const draftCommentRef = useRef<string | null>(null);
   const dictationRef = useRef<AssistantCitationCommentDictation>(null);
   const [voiceSetupOpen, setVoiceSetupOpen] = useState(false);
@@ -232,6 +239,77 @@ export function AssistantCitationChip({
         if (settleDraft(reason)) commentEditor?.onOpenChange(false);
       });
     return !finishing && settleDraft(reason);
+  };
+  const closeComment = () => {
+    if (commentEditor?.open && settleDraftOnClose("focus-out")) commentEditor.onOpenChange(false);
+  };
+  // Pressing a sidebar thread or a file to drag it onto the box moves focus out first, so the
+  // box waits for that press to end.
+  const pressHeldRef = useRef(false);
+  const closeOnReleaseRef = useRef(false);
+  const onPressEnd = useEffectEvent(() => {
+    pressHeldRef.current = false;
+    if (!closeOnReleaseRef.current) return;
+    closeOnReleaseRef.current = false;
+    closeComment();
+  });
+  // Restoring focus puts the caret after the citation, where a dropped thread or file lands.
+  const closeCommentForDrop = () => {
+    closeComment();
+    commentEditor?.onRestoreFocus?.();
+  };
+  // A file dropped on the box goes to the composer only after the comment is saved; the
+  // composer rewriting its text under an open box would discard the comment.
+  const onDrop = useEffectEvent((event: DragEvent) => {
+    const chip = chipRef.current;
+    const popup = commentPopupRef.current;
+    if (!chip || !popup || !(event.target instanceof Node) || !popup.contains(event.target)) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    closeCommentForDrop();
+    chip.dispatchEvent(
+      new DragEvent("drop", {
+        bubbles: true,
+        cancelable: true,
+        clientX: event.clientX,
+        clientY: event.clientY,
+        dataTransfer: event.dataTransfer,
+      }),
+    );
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks document presses and drops while the comment box is open, which happen outside React's event tree
+  useEffect(() => {
+    if (!commentOpen) return;
+    const onPressStart = () => {
+      pressHeldRef.current = true;
+    };
+    document.addEventListener("pointerdown", onPressStart, true);
+    window.addEventListener("pointerup", onPressEnd);
+    window.addEventListener("dragend", onPressEnd);
+    window.addEventListener("drop", onDrop, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPressStart, true);
+      window.removeEventListener("pointerup", onPressEnd);
+      window.removeEventListener("dragend", onPressEnd);
+      window.removeEventListener("drop", onDrop, true);
+      pressHeldRef.current = false;
+      closeOnReleaseRef.current = false;
+    };
+  }, [commentOpen]);
+  const onThreadsDropped = useEffectEvent((threads: ReadonlyArray<ThreadContextDropRef>) => {
+    const chip = chipRef.current;
+    closeCommentForDrop();
+    if (chip) forwardThreadContextDrop(chip, threads);
+  });
+  const commentPopupCallbackRef = (popup: HTMLDivElement | null) => {
+    commentPopupRef.current = popup;
+    if (!popup) return;
+    const listener = (event: Event) =>
+      onThreadsDropped((event as CustomEvent<ReadonlyArray<ThreadContextDropRef>>).detail);
+    popup.addEventListener(THREAD_CONTEXT_DROP_EVENT, listener);
+    return () => popup.removeEventListener(THREAD_CONTEXT_DROP_EVENT, listener);
   };
   // The timeline virtualizes rows, so a vanished source is routine; the user may still be typing.
   const onSourceUnavailable = useEffectEvent(() => {
@@ -280,6 +358,7 @@ export function AssistantCitationChip({
   );
   return (
     <ContextChip
+      ref={chipRef}
       kind="citation"
       contentEditable={false}
       data-assistant-citation-chip="true"
@@ -290,6 +369,11 @@ export function AssistantCitationChip({
         <Popover
           open={commentEditor.open && !voiceSetupOpen}
           onOpenChange={(open, eventDetails) => {
+            if (!open && eventDetails.reason === "focus-out" && pressHeldRef.current) {
+              eventDetails.cancel();
+              closeOnReleaseRef.current = true;
+              return;
+            }
             if (!open && !settleDraftOnClose(eventDetails.reason)) {
               eventDetails.cancel();
               return;
@@ -309,6 +393,8 @@ export function AssistantCitationChip({
               // The editor stays mounted while its voice setup dialog replaces the popover.
               keepMounted
               {...composerFloatingLayerProps}
+              {...composerDropLayerProps}
+              {...threadContextDropTargetProps()}
               side={activeSourceAnchor ? "bottom" : "top"}
               align="end"
               anchor={popupAnchor}
@@ -336,7 +422,7 @@ export function AssistantCitationChip({
                     }
                   : undefined
               }
-              ref={commentPopupRef}
+              ref={commentPopupCallbackRef}
               aria-label={gt`Edit citation comment`}
               width="md"
               padding="compact"

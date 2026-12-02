@@ -5,7 +5,7 @@ import {
   MessageId,
   ThreadId,
 } from "@t3tools/contracts";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import * as Effect from "effect/Effect";
@@ -98,6 +98,11 @@ vi.mock(import("@tanstack/react-router"), async (importOriginal) => ({
 }));
 
 import { AssistantCitationChip } from "./AssistantCitationChip";
+import {
+  dropThreadContext,
+  threadContextDropTargetProps,
+  useThreadContextDrop,
+} from "./threadContextDrag";
 
 const citation = {
   version: 1 as const,
@@ -330,6 +335,116 @@ describe("citation comment popup position", () => {
     const rect = popup()!.getBoundingClientRect();
     expect(rect.left).toBeGreaterThanOrEqual(0);
     expect(rect.right).toBeLessThanOrEqual(window.innerWidth);
+  });
+});
+
+describe("citation comment drops", () => {
+  // Pressing a sidebar row to drag it moves focus there before any pointer movement.
+  async function pressOutside() {
+    const outside = page.getByRole("button", { name: "Outside" }).element() as HTMLButtonElement;
+    await act(async () => {
+      outside.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, isPrimary: true }));
+      outside.focus();
+    });
+  }
+
+  it("keeps the box open through a held press and hands a dropped thread to its composer", async () => {
+    using _source = setup();
+    const onSave = vi.fn(() => true);
+    const received: Array<ThreadId> = [];
+    function Composer() {
+      const [open, setOpen] = useState(true);
+      const formRef = useRef<HTMLFormElement>(null);
+      useThreadContextDrop(formRef, citation.environmentId, "draft", (refs) => {
+        received.push(...refs.map((ref) => ref.threadId));
+      });
+      return (
+        <form ref={formRef} {...threadContextDropTargetProps()}>
+          <AssistantCitationChip
+            citation={citation}
+            commentEditor={{ open, onOpenChange: setOpen, onSave }}
+          />
+        </form>
+      );
+    }
+    await using _screen = await render(
+      <>
+        <Composer />
+        <button type="button">Outside</button>
+      </>,
+    );
+    await typeComment("compare with");
+
+    await pressOutside();
+    const box = textarea();
+    expect(box, "comment box during the press").not.toBeNull();
+    const bounds = box!.getBoundingClientRect();
+    let dropped = false;
+    await act(async () => {
+      dropped = dropThreadContext(
+        { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 },
+        [{ environmentId: citation.environmentId, threadId: ThreadId.make("dropped") }],
+      );
+    });
+
+    expect(dropped).toBe(true);
+    expect(onSave).toHaveBeenCalledWith("compare with");
+    expect(received).toEqual(["dropped"]);
+    await vi.waitFor(() => expect(textarea()).toBeNull());
+  });
+
+  it("saves the comment before handing a dropped file to its composer", async () => {
+    using _source = setup();
+    const events: Array<string> = [];
+    const onSave = vi.fn((comment: string) => {
+      events.push(`save ${comment}`);
+      return true;
+    });
+    function Composer() {
+      const [open, setOpen] = useState(true);
+      return (
+        <div
+          onDrop={(event) => {
+            event.preventDefault();
+            events.push(`drop ${event.dataTransfer.files[0]?.name}`);
+          }}
+        >
+          <AssistantCitationChip
+            citation={citation}
+            commentEditor={{ open, onOpenChange: setOpen, onSave }}
+          />
+        </div>
+      );
+    }
+    await using _screen = await render(<Composer />);
+    await typeComment("compare with");
+
+    const dataTransfer = new DataTransfer();
+    dataTransfer.items.add(new File(["notes"], "notes.txt", { type: "text/plain" }));
+    await act(async () => {
+      textarea()!.dispatchEvent(
+        new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer }),
+      );
+    });
+
+    expect(events).toEqual(["save compare with", "drop notes.txt"]);
+    await vi.waitFor(() => expect(textarea()).toBeNull());
+  });
+
+  it("saves and closes when a held press outside is released", async () => {
+    using _source = setup();
+    const onSave = vi.fn(() => true);
+    await using _screen = await mount(undefined, onSave);
+    await typeComment("compare with");
+
+    await pressOutside();
+    expect(textarea()).not.toBeNull();
+    await act(async () => {
+      window.dispatchEvent(new PointerEvent("pointerup", { isPrimary: true }));
+    });
+
+    expect(onSave).toHaveBeenCalledWith("compare with");
+    await vi.waitFor(() => expect(textarea()).toBeNull());
   });
 });
 
