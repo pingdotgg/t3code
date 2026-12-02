@@ -28,7 +28,10 @@ export const verifyWebhookSignature = Effect.fn("webhookVerification.verifyWebho
     readonly headers: Readonly<Record<string, string>>;
     readonly body: Uint8Array;
   }) {
-    const received = input.headers[input.signature.header.toLowerCase()];
+    const headerName = input.signature.header.toLowerCase();
+    const received = Object.hasOwn(input.headers, headerName)
+      ? input.headers[headerName]
+      : undefined;
     if (received === undefined) return false;
     const value = received.trim();
     const prefix = input.signature.prefix;
