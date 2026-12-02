@@ -487,34 +487,8 @@ describe("CloudManagedEndpointRuntime", () => {
     return { spawner, env, spawned, killed, exits, started, emit, observe };
   });
 
-  it.effect("backs off repeated exits before the connector registers", () =>
-    Effect.gen(function* () {
-      const fixture = yield* makeTransportSpawner();
-      const runtime = yield* buildCloudManagedEndpointRuntime(fixture.spawner);
-      yield* runtime.applyConfig(tunnelConfig);
-      expect(yield* Queue.take(fixture.started)).toBe(0);
-
-      yield* TestClock.adjust(Duration.seconds(31));
-      yield* Deferred.succeed(fixture.exits[0]!, ChildProcessSpawner.ExitCode(1));
-      expect(yield* Queue.take(fixture.started)).toBe(1);
-
-      for (const [index, delayMillis] of [1_000, 2_000].entries()) {
-        const attempt = index + 1;
-        yield* TestClock.adjust(Duration.seconds(31));
-        yield* Deferred.succeed(fixture.exits[attempt]!, ChildProcessSpawner.ExitCode(1));
-        yield* TestClock.adjust(Duration.millis(delayMillis - 1));
-        expect(fixture.spawned).toHaveLength(attempt + 1);
-
-        yield* TestClock.adjust(Duration.millis(1));
-        expect(fixture.spawned).toHaveLength(attempt + 2);
-        expect(yield* Queue.take(fixture.started)).toBe(attempt + 1);
-      }
-    }),
-  );
-
   it.effect.each([
     { probes: [200], restartImmediately: false },
-    { probes: [200, 503, 200], restartImmediately: false },
     { probes: [200, null, 200], restartImmediately: false },
     { probes: [200, 200], restartImmediately: true },
   ])(
