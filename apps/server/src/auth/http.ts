@@ -40,7 +40,8 @@ import * as SessionStore from "./SessionStore.ts";
 import { traceAuthenticatedRelayRequest, traceRelayRequest } from "../cloud/traceRelayRequest.ts";
 import { deriveAuthClientMetadata } from "./utils.ts";
 import { checkRequestDpopProof } from "./dpop.ts";
-import { requestUrl } from "../requestUrl.ts";
+import { publicRequestUrl, requestUrl, verifiedPublicBase } from "../requestUrl.ts";
+import * as ServerConfig from "../config.ts";
 
 const CREDENTIAL_RESPONSE_HEADERS = {
   "cache-control": "no-store",
@@ -60,7 +61,7 @@ const appendDpopChallengeOnUnauthorized =
   Effect.fnUntraced(function* (error: EnvironmentAuthInvalidError) {
     const request = yield* HttpServerRequest.HttpServerRequest;
     const usesDpop =
-      (request.originalUrl.startsWith("/oauth/token") && request.headers.dpop !== undefined) ||
+      (request.url.startsWith("/oauth/token") && request.headers.dpop !== undefined) ||
       /^DPoP /i.test(request.headers.authorization ?? "");
     if (usesDpop) {
       yield* appendDpopChallengeHeader;
@@ -213,11 +214,14 @@ export const failEnvironmentInternal =
   });
 
 // Plaintext LAN servers still need the cookie; TLS arrives through a proxy that sets X-Forwarded-Proto.
-const sessionCookieOptions = (request: HttpServerRequest.HttpServerRequest) => ({
+const sessionCookieOptions = (
+  request: HttpServerRequest.HttpServerRequest,
+  proxySecret: string | undefined,
+) => ({
   httpOnly: true,
   path: "/",
   sameSite: "lax" as const,
-  secure: Option.exists(requestUrl(request), (url) => url.protocol === "https:"),
+  secure: Option.exists(publicRequestUrl(request, proxySecret), (url) => url.protocol === "https:"),
 });
 
 const appendSessionCookie = (
@@ -225,10 +229,11 @@ const appendSessionCookie = (
   cookieName: string,
   token: string,
   expiresAt: DateTime.DateTime,
+  proxySecret: string | undefined,
 ) =>
   Effect.fromResult(
     Cookies.set(Cookies.empty, cookieName, token, {
-      ...sessionCookieOptions(request),
+      ...sessionCookieOptions(request, proxySecret),
       expires: DateTime.toDate(expiresAt),
     }),
   ).pipe(
@@ -289,6 +294,7 @@ export const layer = HttpApiBuilder.group(
   Effect.fnUntraced(function* (handlers) {
     const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const sessions = yield* SessionStore.SessionStore;
+    const { y3ConnectProxySecret } = yield* ServerConfig.ServerConfig;
 
     return handlers
       .handle(
@@ -302,6 +308,7 @@ export const layer = HttpApiBuilder.group(
               request,
               sessions.cookieName,
               sessions.legacyCookieName,
+              verifiedPublicBase(request, y3ConnectProxySecret)?.kind === "scoped",
             );
             if (
               credential?.source === "legacy-cookie" &&
@@ -314,6 +321,7 @@ export const layer = HttpApiBuilder.group(
                 sessions.cookieName,
                 credential.token,
                 result.expiresAt,
+                y3ConnectProxySecret,
               );
               yield* appendCredentialResponseHeaders;
             }
@@ -330,6 +338,9 @@ export const layer = HttpApiBuilder.group(
           function* (args) {
             yield* annotateEnvironmentRequest(args.endpoint.name);
             const request = yield* HttpServerRequest.HttpServerRequest;
+            if (verifiedPublicBase(request, y3ConnectProxySecret)?.kind === "scoped") {
+              return yield* failEnvironmentAuthInvalid("invalid_credential");
+            }
             const previousCredential = EnvironmentAuth.selectRequestCredential(
               request,
               sessions.cookieName,
@@ -346,7 +357,7 @@ export const layer = HttpApiBuilder.group(
             const cookieName = result.cookieName ?? sessions.cookieName;
             const selectedCookie = yield* Effect.fromResult(
               Cookies.set(Cookies.empty, cookieName, result.sessionToken, {
-                ...sessionCookieOptions(request),
+                ...sessionCookieOptions(request, y3ConnectProxySecret),
                 expires: DateTime.toDate(result.response.expiresAt),
               }),
             ).pipe(Effect.catch(() => failEnvironmentInternal("browser_session_cookie_failed")));
@@ -355,7 +366,7 @@ export const layer = HttpApiBuilder.group(
                   Cookies.expireCookie(
                     selectedCookie,
                     sessions.cookieName,
-                    sessionCookieOptions(request),
+                    sessionCookieOptions(request, y3ConnectProxySecret),
                   ),
                 ).pipe(Effect.catch(() => failEnvironmentInternal("browser_session_cookie_failed")))
               : selectedCookie;
@@ -392,7 +403,7 @@ export const layer = HttpApiBuilder.group(
             }
             // Bootstrap exchanges leave the proof unrecorded because its key is not always trusted.
             const proof = args.headers.dpop
-              ? yield* checkRequestDpopProof({ request }).pipe(
+              ? yield* checkRequestDpopProof({ request, proxySecret: y3ConnectProxySecret }).pipe(
                   Effect.catchIf(EnvironmentAuth.isServerAuthCredentialError, (error) =>
                     appendDpopChallengeHeader.pipe(
                       Effect.andThen(
@@ -473,8 +484,13 @@ export const layer = HttpApiBuilder.group(
           function* (args) {
             yield* annotateEnvironmentRequest(args.endpoint.name);
             const session = yield* EnvironmentAuthenticatedPrincipal;
+            const request = yield* HttpServerRequest.HttpServerRequest;
+            const scoped = verifiedPublicBase(request, y3ConnectProxySecret)?.kind === "scoped";
             yield* appendCredentialResponseHeaders;
-            return yield* serverAuth.issueWebSocketTicket(session);
+            return yield* serverAuth.issueWebSocketTicket(
+              session,
+              scoped ? { use: "rpc" } : undefined,
+            );
           },
           Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
             failEnvironmentInternal("websocket_ticket_issuance_failed", error),

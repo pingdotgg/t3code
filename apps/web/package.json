@@ -8,6 +8,7 @@
     "dev": "vp dev",
     "dev:built": "vp build --watch",
     "build": "vp build",
+    "build:y3-connect-gateway": "vp build --mode y3-connect-gateway",
     "i18n:generate": "gt generate",
     "preview": "vp preview",
     "test": "vp test run --passWithNoTests --project unit --project browser",

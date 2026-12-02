@@ -147,23 +147,23 @@ export function HostedPairingRouteSurface() {
     reportFailure: false,
   });
   const [request] = useState(readHostedPairingRequest);
-  // The origin shows the scheme along with the host.
-  const [origin] = useState(() => {
+  const [address] = useState(() => {
     if (!request) return null;
     try {
-      return new URL(
-        resolveRemotePairingTarget({ host: request.host, pairingCode: request.token }).httpBaseUrl,
-      ).origin;
+      return resolveRemotePairingTarget({
+        host: request.host,
+        pairingCode: request.token,
+      }).httpBaseUrl.replace(/\/$/u, "");
     } catch {
       return null;
     }
   });
   const gt = useGT();
   const [status, setStatus] = useState<"confirm" | "pairing" | "paired" | "error">(
-    origin ? "confirm" : "error",
+    address ? "confirm" : "error",
   );
   const [message, setMessage] = useState(() =>
-    origin
+    address
       ? m(msg("This link adds a backend to this browser. Continue only if you trust it."))
       : request
         ? m(msg("This pairing link has an invalid backend host."))
@@ -242,7 +242,7 @@ export function HostedPairingRouteSurface() {
           <T>
             Host:{" "}
             <span className="font-mono text-foreground/80">
-              <Var>{origin ?? request.host}</Var>
+              <Var>{address ?? request.host}</Var>
             </span>
           </T>
         </div>

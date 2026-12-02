@@ -19,8 +19,11 @@ class EnrollmentDenied extends Schema.TaggedError<
 export class HostBindings extends Context.Service<
   HostBindings,
   {
-    readonly issueCode: () => Effect.Effect<string, SqlError>;
-    readonly bind: (input: Y3ConnectBindRequest) => Effect.Effect<Y3ConnectHost | null, SqlError>;
+    readonly issueCode: (route?: Y3ConnectHost) => Effect.Effect<string, SqlError>;
+    readonly bind: (
+      input: Y3ConnectBindRequest,
+      route?: Y3ConnectHost | null,
+    ) => Effect.Effect<Y3ConnectHost | null, SqlError>;
     readonly findHost: (hostToken: string) => Effect.Effect<Y3ConnectHost | null, SqlError>;
     readonly revokeHost: (environmentId: EnvironmentId) => Effect.Effect<void, SqlError>;
   }
@@ -31,54 +34,102 @@ const digest = (value: string) =>
     new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))).toHex(),
   );
 
+interface RouteRow {
+  readonly environmentId: string | null;
+  readonly routeId: string | null;
+  readonly publicBaseUrl: string | null;
+}
+
+const toHost = (row: RouteRow) =>
+  decodeHost({
+    environmentId: row.environmentId,
+    ...(row.routeId === null ? {} : { routeId: row.routeId }),
+    ...(row.publicBaseUrl === null ? {} : { publicBaseUrl: row.publicBaseUrl }),
+  }).pipe(Effect.orDie);
+
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
 
-  yield* sql`CREATE TABLE IF NOT EXISTS y3_binding_codes (
-    digest TEXT PRIMARY KEY NOT NULL,
-    expires_at INTEGER NOT NULL
-  ) STRICT`;
-  yield* sql`CREATE TABLE IF NOT EXISTS y3_hosts (
-    environment_id TEXT PRIMARY KEY NOT NULL,
-    token_digest TEXT NOT NULL UNIQUE
-  ) STRICT`;
+  yield* sql.withTransaction(
+    Effect.gen(function* () {
+      yield* sql`CREATE TABLE IF NOT EXISTS y3_binding_codes (
+      digest TEXT PRIMARY KEY NOT NULL,
+      expires_at INTEGER NOT NULL,
+      environment_id TEXT,
+      route_id TEXT,
+      public_base_url TEXT
+    ) STRICT`;
+      yield* sql`CREATE TABLE IF NOT EXISTS y3_hosts (
+      environment_id TEXT PRIMARY KEY NOT NULL,
+      token_digest TEXT NOT NULL UNIQUE,
+      route_id TEXT,
+      public_base_url TEXT
+    ) STRICT`;
+      const codes = yield* sql<{ name: string }>`PRAGMA table_info(y3_binding_codes)`;
+      const hosts = yield* sql<{ name: string }>`PRAGMA table_info(y3_hosts)`;
+      if (!codes.some(({ name }) => name === "environment_id"))
+        yield* sql`ALTER TABLE y3_binding_codes ADD COLUMN environment_id TEXT`;
+      if (!codes.some(({ name }) => name === "route_id"))
+        yield* sql`ALTER TABLE y3_binding_codes ADD COLUMN route_id TEXT`;
+      if (!codes.some(({ name }) => name === "public_base_url"))
+        yield* sql`ALTER TABLE y3_binding_codes ADD COLUMN public_base_url TEXT`;
+      if (!hosts.some(({ name }) => name === "route_id"))
+        yield* sql`ALTER TABLE y3_hosts ADD COLUMN route_id TEXT`;
+      if (!hosts.some(({ name }) => name === "public_base_url"))
+        yield* sql`ALTER TABLE y3_hosts ADD COLUMN public_base_url TEXT`;
+    }),
+  );
 
-  const issueCode = Effect.fn("Y3Connect.issueCode")(function* () {
+  const issueCode = Effect.fn("Y3Connect.issueCode")(function* (route?: Y3ConnectHost) {
     const code = crypto.getRandomValues(new Uint8Array(16)).toHex();
     const codeDigest = yield* digest(code);
     const now = yield* Clock.currentTimeMillis;
     yield* sql.withTransaction(
       Effect.gen(function* () {
         yield* sql`DELETE FROM y3_binding_codes WHERE expires_at <= ${now}`;
-        yield* sql`INSERT INTO y3_binding_codes (digest, expires_at)
-          VALUES (${codeDigest}, ${now + CODE_LIFETIME_MS})`;
+        yield* sql`INSERT INTO y3_binding_codes (digest, expires_at, environment_id, route_id, public_base_url)
+        VALUES (${codeDigest}, ${now + CODE_LIFETIME_MS}, ${route?.environmentId ?? null}, ${route?.routeId ?? null}, ${route?.publicBaseUrl ?? null})`;
       }),
     );
     return code;
   });
 
-  const bind = Effect.fn("Y3Connect.bind")(function* (input: Y3ConnectBindRequest) {
+  const bind = Effect.fn("Y3Connect.bind")(function* (
+    input: Y3ConnectBindRequest,
+    route?: Y3ConnectHost | null,
+  ) {
+    if (route && route.environmentId !== input.environmentId) return null;
+    const matchesRoute = (row: RouteRow) =>
+      route === undefined ||
+      (row.routeId === null && row.publicBaseUrl === null
+        ? route?.routeId === undefined
+        : route !== null &&
+          (row.routeId ?? undefined) === route.routeId &&
+          row.publicBaseUrl === route.publicBaseUrl);
     const codeDigest = yield* digest(input.bindingCode);
     const tokenDigest = yield* digest(input.hostToken);
-    const host = { environmentId: input.environmentId };
     return yield* sql
       .withTransaction(
         Effect.gen(function* () {
-          const matching = yield* sql`SELECT 1 FROM y3_hosts
-          WHERE environment_id = ${input.environmentId} AND token_digest = ${tokenDigest}`;
-          if (matching.length > 0) return host;
+          const [matching] = yield* sql<RouteRow>`SELECT environment_id AS environmentId,
+            route_id AS routeId, public_base_url AS publicBaseUrl FROM y3_hosts
+            WHERE environment_id = ${input.environmentId} AND token_digest = ${tokenDigest}`;
+          if (matching && matchesRoute(matching)) return yield* toHost(matching);
 
           const now = yield* Clock.currentTimeMillis;
-          const consumed = yield* sql`DELETE FROM y3_binding_codes
-          WHERE digest = ${codeDigest} AND expires_at > ${now}
-          RETURNING expires_at`;
-          if (consumed.length === 0) return yield* new EnrollmentDenied();
+          const [consumed] = yield* sql<RouteRow>`DELETE FROM y3_binding_codes
+            WHERE digest = ${codeDigest} AND expires_at > ${now}
+              AND (environment_id IS NULL OR environment_id = ${input.environmentId})
+            RETURNING environment_id AS environmentId, route_id AS routeId, public_base_url AS publicBaseUrl`;
+          if (!consumed || !matchesRoute(consumed)) return yield* new EnrollmentDenied();
 
-          const inserted = yield* sql`INSERT INTO y3_hosts (environment_id, token_digest)
-          VALUES (${input.environmentId}, ${tokenDigest}) ON CONFLICT DO NOTHING
-          RETURNING environment_id`;
-          if (inserted.length === 0) return yield* new EnrollmentDenied();
-          return host;
+          const [inserted] =
+            yield* sql<RouteRow>`INSERT INTO y3_hosts (environment_id, token_digest, route_id, public_base_url)
+            VALUES (${input.environmentId}, ${tokenDigest}, ${consumed.routeId}, ${consumed.publicBaseUrl ?? route?.publicBaseUrl ?? null})
+            ON CONFLICT DO NOTHING
+            RETURNING environment_id AS environmentId, route_id AS routeId, public_base_url AS publicBaseUrl`;
+          if (!inserted) return yield* new EnrollmentDenied();
+          return yield* toHost(inserted);
         }),
       )
       .pipe(Effect.catchTags({ EnrollmentDenied: () => Effect.succeed(null) }));
@@ -86,9 +137,9 @@ const make = Effect.gen(function* () {
 
   const findHost = Effect.fn("Y3Connect.findHost")(function* (token: string) {
     const tokenDigest = yield* digest(token);
-    const [row] = yield* sql`SELECT environment_id AS environmentId
-      FROM y3_hosts WHERE token_digest = ${tokenDigest}`;
-    return row === undefined ? null : yield* decodeHost(row).pipe(Effect.orDie);
+    const [row] = yield* sql<RouteRow>`SELECT environment_id AS environmentId,
+      route_id AS routeId, public_base_url AS publicBaseUrl FROM y3_hosts WHERE token_digest = ${tokenDigest}`;
+    return row === undefined ? null : yield* toHost(row);
   });
 
   const revokeHost = Effect.fn("Y3Connect.revokeHost")(function* (environmentId: EnvironmentId) {

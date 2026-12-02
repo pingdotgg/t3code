@@ -44,6 +44,7 @@ import * as Stream from "effect/Stream";
 import { FetchHttpClient } from "effect/http";
 
 import { APP_VERSION } from "../branding";
+import * as PrimaryEnvironmentHttpClient from "../environments/primary/httpClient";
 import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAuth";
 import * as PrimaryEnvironmentHttpLayer from "../environments/primary/httpLayer";
 import {
@@ -66,6 +67,7 @@ import { browserThreadTriageOutboxStore } from "./threadTriageOutboxStore";
 import { clientPresentationMetadata } from "./clientMetadata";
 import { m } from "../i18n/messages";
 import { subscribeTvWakeups } from "./tvWakeup";
+import { isY3ConnectGatewayApp } from "../y3ConnectEntry";
 
 let nextObservedRpcRequestId = 0;
 
@@ -487,6 +489,17 @@ const layerCapabilities = Layer.effectContext(
 const loadPrimaryConnectionRegistration = Effect.fn(
   "web.connectionPlatform.loadPrimaryConnectionRegistration",
 )(function* (resolved: PrimaryEnvironmentTarget) {
+  if (isY3ConnectGatewayApp) {
+    const session = yield* PrimaryEnvironmentHttpClient.PrimaryEnvironmentHttpClient.pipe(
+      Effect.flatMap((client) => client.auth.session({ headers: {} })),
+      Effect.provide(
+        PrimaryEnvironmentHttpClient.layer.pipe(Layer.provide(PrimaryEnvironmentHttpLayer.layer)),
+      ),
+      Effect.timeout("3 seconds"),
+      Effect.option,
+    );
+    if (Option.isNone(session) || !session.value.authenticated) return null;
+  }
   const descriptor = yield* fetchRemoteEnvironmentDescriptor({
     httpBaseUrl: resolved.target.httpBaseUrl,
   }).pipe(
@@ -695,6 +708,7 @@ const layerPlatformConnectionSource = Layer.effect(
     }
     const cacheRef = yield* Ref.make(new Map<string, CachedPlatformRegistration>());
     const rejectedRef = yield* Ref.make(new Map<string, RejectedSecondaryBootstrap>());
+    let nextGatewayRootProbe = 0;
 
     const buildPlatformRegistrations = Effect.gen(function* () {
       const previous = yield* Ref.get(cacheRef);
@@ -726,17 +740,19 @@ const layerPlatformConnectionSource = Layer.effect(
         ) {
           next.set(PRIMARY_LOCAL_ENVIRONMENT_ID, cached);
           registrations.push(cached.registration);
-        } else {
+        } else if (!isY3ConnectGatewayApp || nowEpochMs >= nextGatewayRootProbe) {
           const built = yield* loadPrimaryConnectionRegistration(primaryTarget).pipe(
             Effect.tapError((error) =>
               Effect.logWarning("Could not discover the primary environment.", { error }),
             ),
             Effect.option,
           );
-          if (Option.isSome(built)) {
+          if (Option.isSome(built) && built.value !== null) {
             const cacheEntry = { signature, registration: built.value };
             next.set(PRIMARY_LOCAL_ENVIRONMENT_ID, cacheEntry);
             registrations.push(built.value);
+          } else if (isY3ConnectGatewayApp) {
+            nextGatewayRootProbe = nowEpochMs + 30_000;
           }
         }
       }

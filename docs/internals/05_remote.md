@@ -16,6 +16,9 @@ execution model.
   to loopback when a shareable endpoint is unavailable (loopback names the client's own machine).
   Verify a direct or learned route answers as the expected environment before sending credentials,
   and never let a token paired over HTTPS downgrade to plain HTTP.
+- A Y3 Connect scoped base URL includes its route path. Clients use the normalized base URL
+  with the environment ID to select a credential, preserving the original origin-only key for
+  a legacy root. A connection to the same DNS name is not proof of the same route.
 - Pull request routing trust covers the saved route set: adding or changing a route revokes trust;
   reordering does not.
 

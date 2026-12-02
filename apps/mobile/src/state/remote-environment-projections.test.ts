@@ -45,7 +45,7 @@ function prepared(
     environmentId,
     label: `Environment ${environmentId}`,
     httpBaseUrl: `https://${endpoint}.example.test`,
-    socketUrl: `wss://${endpoint}.example.test/ws?token=redacted`,
+    socketUrl: `wss://${endpoint}-socket.example.test/ws?token=redacted`,
     httpAuthorization: { _tag: "Bearer", token },
     target: target(environmentId, endpoint),
   };
@@ -110,7 +110,7 @@ describe("remote environment projections", () => {
     expect(rotated).not.toBe(initial);
     expect(rotated).toMatchObject({
       httpBaseUrl: "https://rotated.example.test",
-      wsBaseUrl: "wss://rotated.example.test",
+      wsBaseUrl: "wss://rotated-socket.example.test",
       bearerToken: "rotated-token",
     });
     expect(harness.registry.get(secondConsumer)).toBe(rotated);
@@ -127,6 +127,21 @@ describe("remote environment projections", () => {
       httpBaseUrl: "https://catalog-updated.example.test",
       wsBaseUrl: "wss://catalog-updated.example.test",
       bearerToken: null,
+    });
+
+    const scoped = prepared(ENVIRONMENT_ID, "gateway", "scoped-token");
+    harness.registry.set(
+      harness.preparedConnectionAtom(ENVIRONMENT_ID),
+      Option.some({
+        ...scoped,
+        httpBaseUrl: "https://gateway.example.test/e/second",
+        socketUrl: "wss://gateway.example.test/e/second/ws?wsTicket=secret",
+      }),
+    );
+    expect(harness.registry.get(firstConsumer)).toMatchObject({
+      httpBaseUrl: "https://gateway.example.test/e/second",
+      wsBaseUrl: "wss://gateway.example.test/e/second/ws",
+      bearerToken: "scoped-token",
     });
   });
 });

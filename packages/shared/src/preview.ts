@@ -1,6 +1,8 @@
 import type { BrowserSearchEngine } from "@t3tools/contracts";
+import { parseY3ConnectPublicBaseUrl, parseY3ConnectUrl } from "@t3tools/contracts/y3Connect";
 import * as Schema from "effect/Schema";
 
+import { environmentEndpointUrl } from "./advertisedEndpoint.ts";
 import { isLocalLoopbackHost } from "./hostClassification.ts";
 
 const TAB_ID_PREFIX = "tab_";
@@ -9,27 +11,47 @@ let nextPreviewTabSequence = 0;
 export function previewPdfAssetUrl(rawUrl: string, httpBaseUrl: string | null): string | null {
   if (httpBaseUrl === null) return null;
   try {
-    const url = new URL(rawUrl);
-    const baseUrl = new URL(httpBaseUrl);
+    const base = new URL(httpBaseUrl);
+    const publicBase = parseY3ConnectPublicBaseUrl(httpBaseUrl);
+    if (
+      (base.protocol !== "http:" && base.protocol !== "https:") ||
+      base.username ||
+      base.password ||
+      (!publicBase && base.pathname !== "/")
+    )
+      return null;
+
+    const raw = rawUrl.trim();
+    if (/^\/[\/\\]/u.test(raw)) return null;
+    const relative = raw.startsWith("/");
+    const { url, path } = parseY3ConnectUrl(relative ? base.origin + raw : raw);
     if (
       (url.protocol !== "http:" && url.protocol !== "https:") ||
-      !url.pathname.startsWith("/api/assets/") ||
-      !/\.pdf$/i.test(url.pathname)
-    ) {
+      url.username ||
+      url.password ||
+      path.kind === "invalid" ||
+      !path.relativePath.startsWith("/api/assets/") ||
+      !/\.pdf$/iu.test(path.relativePath)
+    )
+      return null;
+
+    const basePath = publicBase?.basePath ?? "";
+    // Host-side previews may use an unscoped loopback URL even when the client uses a tunnel.
+    if (url.origin !== base.origin) {
+      if (
+        path.kind !== "root" ||
+        (!isLocalLoopbackHost(url.hostname) && url.hostname !== "0.0.0.0")
+      ) {
+        return null;
+      }
+    } else if (path.basePath !== basePath && !(relative && path.kind === "root")) {
       return null;
     }
-    // Any site can serve a page at this path; one the client embedded would run in the user's
-    // own browser instead of the preview's. Only this environment's assets are loaded here.
-    if (
-      url.origin !== baseUrl.origin &&
-      !isLocalLoopbackHost(url.hostname) &&
-      url.hostname !== "0.0.0.0"
-    ) {
-      return null;
-    }
-    // The browser may run on the host's loopback address. Fetch signed bytes
-    // through this client's environment connection, including remote routes.
-    return new URL(`${url.pathname}${url.search}${url.hash}`, baseUrl).href;
+    return (
+      environmentEndpointUrl(publicBase?.baseUrl ?? base.origin, path.relativePath) +
+      url.search +
+      url.hash
+    );
   } catch {
     return null;
   }

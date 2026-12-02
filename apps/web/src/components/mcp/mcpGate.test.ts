@@ -22,6 +22,28 @@ describe("Y3 Connect MCP gate", () => {
     });
   });
 
+  it("advertises the scoped MCP URL and rejects an invalid public route", () => {
+    expect(
+      resolveMcpGate({
+        ...input,
+        state: {
+          ...state,
+          routeId: "office",
+          publicBaseUrl: "https://connect.example.com/e/office",
+        },
+      }),
+    ).toEqual({ kind: "open", mcpUrl: "https://connect.example.com/e/office/mcp" });
+    expect(
+      resolveMcpGate({
+        ...input,
+        state: {
+          ...state,
+          publicBaseUrl: "https://connect.example.com/e/../office",
+        },
+      }),
+    ).toEqual({ kind: "error" });
+  });
+
   it("does not offer a different environment's tunnel", () => {
     expect(resolveMcpGate({ ...input, environmentId: EnvironmentId.make("other") })).toEqual({
       kind: "turn-on",

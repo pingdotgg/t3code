@@ -44,6 +44,33 @@ describe("previewPdfAssetUrl", () => {
     expect(previewPdfAssetUrl(source, "https://environment.test")).toBe(source);
   });
 
+  const scoped = "https://environment.test/e/work";
+  const asset = "/api/assets/signed-token/Study%20guide.PDF?sig=%2F+%3D&v=2&v=3#page=8";
+
+  it.each([asset, `/e/work${asset}`, `${scoped}${asset}`, `http://127.0.0.1:14537${asset}`])(
+    "loads %s through the scoped environment connection",
+    (source) => {
+      expect(previewPdfAssetUrl(source, `${scoped}/`)).toBe(`${scoped}${asset}`);
+    },
+  );
+
+  it.each([
+    `/e/home${asset}`,
+    `https://environment.test/e/home${asset}`,
+    `https://environment.test${asset}`,
+    `https://unknown.test/e/work${asset}`,
+    `http://127.0.0.1:14537/e/home${asset}`,
+    `//environment.test${asset}`,
+    `/e/home/../work${asset}`,
+    `/e/work/../..${asset}`,
+  ])("rejects PDFs outside the selected scope: %s", (source) => {
+    expect(previewPdfAssetUrl(source, scoped)).toBeNull();
+  });
+
+  it("rejects a scoped PDF in a root connection on the same origin", () => {
+    expect(previewPdfAssetUrl(`${scoped}${asset}`, "https://environment.test")).toBeNull();
+  });
+
   it.each(["127.0.0.2", "localhost.", "[::1]"])(
     "remaps local assets on %s through the client connection",
     (host) => {

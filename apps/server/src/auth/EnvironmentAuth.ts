@@ -60,7 +60,8 @@ import {
   MCP_APPROVAL_SUBJECT_PREFIX,
   PEER_LINK_PAIRING_SUBJECT_PREFIX,
 } from "../persistence/AuthPairingLinks.ts";
-import { requestUrl } from "../requestUrl.ts";
+import { requestUrl, verifiedPublicBase } from "../requestUrl.ts";
+import { buildPairingUrl } from "./utils.ts";
 
 const DEFAULT_SESSION_SUBJECT = "cli-issued-session";
 export const INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT = "administrative-bootstrap";
@@ -765,8 +766,9 @@ export function selectRequestCredential(
   request: HttpServerRequest.HttpServerRequest,
   cookieName: string,
   legacyCookieName: string | undefined,
+  scoped = false,
 ) {
-  const cookieToken = request.cookies[cookieName];
+  const cookieToken = scoped ? undefined : request.cookies[cookieName];
   if (cookieToken) {
     return { token: cookieToken, source: "cookie" } as const;
   }
@@ -781,7 +783,7 @@ export function selectRequestCredential(
     return { token: dpopToken, source: "dpop" } as const;
   }
 
-  const legacyToken = legacyCookieName ? request.cookies[legacyCookieName] : undefined;
+  const legacyToken = !scoped && legacyCookieName ? request.cookies[legacyCookieName] : undefined;
   if (legacyToken !== undefined) {
     return { token: legacyToken, source: "legacy-cookie" } as const;
   }
@@ -864,13 +866,15 @@ export const make = Effect.gen(function* () {
     );
 
   const resolveRequestCredential = (request: HttpServerRequest.HttpServerRequest) => {
+    const scoped = verifiedPublicBase(request, config.y3ConnectProxySecret)?.kind === "scoped";
     const selectedCredential = selectRequestCredential(
       request,
       sessions.cookieName,
       sessions.legacyCookieName,
+      scoped,
     );
     const hasAuthorization = request.headers.authorization !== undefined;
-    const devCookieToken = devAuth ? request.cookies[devAuth.cookieName] : undefined;
+    const devCookieToken = !scoped && devAuth ? request.cookies[devAuth.cookieName] : undefined;
     return (
       selectedCredential ??
       (!hasAuthorization && devCookieToken !== undefined
@@ -917,6 +921,7 @@ export const make = Effect.gen(function* () {
           }
           return verifyRequestDpopProof({
             request,
+            proxySecret: config.y3ConnectProxySecret,
             expectedThumbprint: session.proofKeyThumbprint,
             expectedAccessToken: dpopToken,
           }).pipe(
@@ -1558,13 +1563,7 @@ export const make = Effect.gen(function* () {
 
   const issueStartupPairingUrl: EnvironmentAuth["Service"]["issueStartupPairingUrl"] = (baseUrl) =>
     issueStartupPairingCredential().pipe(
-      Effect.map((issued) => {
-        const url = new URL(baseUrl);
-        url.pathname = "/pair";
-        url.searchParams.delete("token");
-        url.hash = new URLSearchParams([["token", issued.credential]]).toString();
-        return url.toString();
-      }),
+      Effect.map((issued) => buildPairingUrl(baseUrl, issued.credential)),
       Effect.withSpan("EnvironmentAuth.issueStartupPairingUrl"),
     );
 
@@ -1629,6 +1628,7 @@ export const make = Effect.gen(function* () {
             }
             yield* verifyRequestDpopProof({
               request,
+              proxySecret: config.y3ConnectProxySecret,
               proof,
               expectedThumbprint: session.proofKeyThumbprint,
               expectedAccessToken: websocketTicket,

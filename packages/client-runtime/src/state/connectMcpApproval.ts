@@ -10,6 +10,7 @@ import type {
   AuthMcpAuthorizationRequest,
   EnvironmentId,
 } from "@t3tools/contracts";
+import { parseY3ConnectPublicBaseUrl } from "@t3tools/contracts/y3Connect";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type * as HttpClient from "effect/http/HttpClient";
@@ -17,7 +18,10 @@ import type { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
-import { RelayConnectionTarget } from "../connection/model.ts";
+import { BearerConnectionTarget, RelayConnectionTarget } from "../connection/model.ts";
+import { bearerConnectionId } from "../connection/onboarding.ts";
+import { ConnectionCredentialStore } from "../connection/credentialStore.ts";
+import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import { executeAuthenticatedEnvironmentHttpRequest } from "./environmentHttpAuth.ts";
 import { createRuntimeCommand } from "./runtime.ts";
@@ -123,6 +127,91 @@ const callConnectMcpApproval = Effect.fn("clientRuntime.state.connectMcpApproval
   },
   Effect.mapError((cause) => new ConnectMcpApprovalUnavailableError({ cause })),
 );
+
+export interface ScopedMcpApprovalHost {
+  readonly environmentId: EnvironmentId;
+  readonly httpBaseUrl: string;
+  readonly label: string;
+}
+
+class ScopedMcpApprovalHostError extends Schema.TaggedError<
+  ScopedMcpApprovalHostError,
+  { readonly brand: unique symbol }
+>()("ScopedMcpApprovalHostError", { message: Schema.String }) {}
+
+export const callScopedMcpApproval = Effect.fn("clientRuntime.state.scopedMcpApproval")(function* ({
+  host,
+  call,
+}: {
+  readonly host: ScopedMcpApprovalHost;
+  readonly call: ConnectMcpApprovalCall;
+}) {
+  const address = parseY3ConnectPublicBaseUrl(host.httpBaseUrl);
+  if (address?.kind !== "scoped") {
+    return yield* new ScopedMcpApprovalHostError({
+      message: "Expected a scoped Y3 Connect address.",
+    });
+  }
+  const descriptor = yield* fetchRemoteEnvironmentDescriptor({ httpBaseUrl: address.baseUrl });
+  if (descriptor.environmentId !== host.environmentId) {
+    return yield* new ScopedMcpApprovalHostError({
+      message: "The scoped environment changed during approval.",
+    });
+  }
+  const connectionId = bearerConnectionId(host.environmentId, host.httpBaseUrl);
+  const target = new BearerConnectionTarget({ ...host, connectionId });
+  const store = yield* ConnectionCredentialStore;
+  const credential = Option.getOrNull(
+    call.kind === "approval" || call.payload.decision._tag === "browser-session"
+      ? yield* store.get(connectionId)
+      : Option.none(),
+  );
+  const httpAuthorization =
+    credential?._tag === "DpopConnectionCredential"
+      ? {
+          _tag: "Dpop" as const,
+          accessToken: credential.accessToken,
+          expiresAtEpochMs: credential.expiresAtEpochMs,
+          directConnection: { connectionId, httpBaseUrl: host.httpBaseUrl },
+        }
+      : credential?._tag === "BearerConnectionCredential"
+        ? { _tag: "Bearer" as const, token: credential.token }
+        : null;
+  const common = {
+    prepared: { ...host, target, httpAuthorization },
+    signer: yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner),
+    remoteAuthorization: yield* Effect.serviceOption(
+      RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
+    ),
+    group: "mcpOAuth",
+    method: "POST",
+    timeoutMs: REQUEST_TIMEOUT_MS,
+    requestInit: { credentials: "omit", redirect: "error" },
+  } as const;
+  if (call.kind === "approval") {
+    const load = (authorization: typeof httpAuthorization) =>
+      executeAuthenticatedEnvironmentHttpRequest({
+        ...common,
+        prepared: { ...common.prepared, httpAuthorization: authorization },
+        url: (urls) => urls.approval(),
+        request: ({ client, headers }) =>
+          client
+            .approval({ headers, payload: call.payload })
+            .pipe(Effect.map(answerFrom), Effect.catchTags({ AuthMcpApprovalError: refused })),
+      });
+    return yield* httpAuthorization === null
+      ? load(null)
+      : load(httpAuthorization).pipe(Effect.catch(() => load(null)));
+  }
+  return yield* executeAuthenticatedEnvironmentHttpRequest({
+    ...common,
+    url: (urls) => urls.decision(),
+    request: ({ client, headers }) =>
+      client
+        .decision({ headers, payload: call.payload })
+        .pipe(Effect.map(answerFrom), Effect.catchTags({ AuthMcpApprovalError: refused })),
+  });
+});
 
 export function createConnectMcpApprovalCommand<R, E>(
   runtime: Atom.AtomRuntime<

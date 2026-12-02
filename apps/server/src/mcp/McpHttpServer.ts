@@ -111,23 +111,25 @@ import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
-import { requestUrl } from "../requestUrl.ts";
+import { publicBaseUrl } from "../requestUrl.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
-const mcpResourceMetadataUrl = (request: HttpServerRequest.HttpServerRequest) =>
-  requestUrl(request).pipe(
-    Option.map((url) => `${url.origin}/.well-known/oauth-protected-resource/mcp`),
-  );
+const mcpResourceMetadataUrl = (baseUrl: string) => {
+  const { origin, pathname } = new URL(baseUrl);
+  const resourcePath = pathname === "/" ? "" : `${pathname}/mcp`;
+  return `${origin}/.well-known/oauth-protected-resource${resourcePath}`;
+};
 
 /** Launched agents cannot open OAuth browsers; OAuth would mint credentials outliving their session. */
 const unauthorized = (input: {
-  readonly request: HttpServerRequest.HttpServerRequest;
+  readonly publicBaseUrl: string | undefined;
   readonly presentedToken: boolean;
   readonly offerOAuth: boolean;
 }) => {
-  const metadataUrl = input.offerOAuth
-    ? Option.getOrUndefined(mcpResourceMetadataUrl(input.request))
-    : undefined;
+  const metadataUrl =
+    input.offerOAuth && input.publicBaseUrl !== undefined
+      ? mcpResourceMetadataUrl(input.publicBaseUrl)
+      : undefined;
   const challenge = [
     "Bearer",
     [
@@ -290,6 +292,8 @@ const linkedEnvironmentsOff = HttpServerResponse.jsonUnsafe(
 
 const makeMcpAuthMiddleware = Effect.gen(function* () {
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
+  const config = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const proxySecret = Option.getOrUndefined(config)?.y3ConnectProxySecret;
   const clients = yield* Effect.serviceOption(McpClientAuthenticator);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const runtimeModeCeiling = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
@@ -369,7 +373,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
                 : "unknown_or_expired_token",
       });
       return unauthorized({
-        request,
+        publicBaseUrl: Option.getOrUndefined(publicBaseUrl(request, proxySecret)),
         presentedToken: token.length > 0,
         offerOAuth: Option.isSome(clients) && !looksLikeProviderToken(token),
       });
@@ -379,7 +383,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
     const { linkedEnvironments, agentFeedback, workflows } = yield* settingsFlags;
     if (limited.client?.linked === true && !linkedEnvironments) return linkedEnvironmentsOff;
-    const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
+    const baseUrl = Option.getOrUndefined(publicBaseUrl(request, proxySecret));
     const forge =
       limited.thread === undefined
         ? undefined
@@ -389,7 +393,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       linkedEnvironments,
       agentFeedback,
       workflows,
-      origin,
+      publicBaseUrl: baseUrl,
       ...(forge === undefined ? {} : { forge }),
     };
   });

@@ -8,6 +8,7 @@ import {
   isValidDesktopReadinessProof,
 } from "@t3tools/shared/desktopReadinessProof";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { Y3_CONNECT_PROXY_SECRET_ENV } from "@t3tools/shared/y3ConnectConnector";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -246,6 +247,7 @@ const readBackendObservabilitySettings = Effect.gen(function* () {
 });
 
 interface SharedBootstrapInput {
+  readonly y3ConnectProxySecret: string;
   readonly bootstrapToken: string;
   readonly bootstrapSecret: string;
   readonly observabilitySettings: BackendObservabilitySettings;
@@ -581,6 +583,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
         T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
         T3CODE_CLI_PATH: Option.getOrUndefined(input.cliPath),
         [DESKTOP_HOST_SCOPE_ENV]: input.hostScope,
+        [Y3_CONNECT_PROXY_SECRET_ENV]: input.y3ConnectProxySecret,
       },
       extendEnv: true,
       bootstrap,
@@ -684,8 +687,11 @@ const resolveWslStartConfig = Effect.fn("desktop.backendConfiguration.resolveWsl
   const httpBaseUrl = new URL(`http://${rendererHost}:${input.port}`);
 
   const distroArgs = distroForConfig ? ["-d", distroForConfig] : [];
-  const forwardedEnv: Record<string, string> = { [DESKTOP_HOST_SCOPE_ENV]: input.hostScope };
-  const forwardedEnvNames: string[] = [DESKTOP_HOST_SCOPE_ENV];
+  const forwardedEnv: Record<string, string> = {
+    [DESKTOP_HOST_SCOPE_ENV]: input.hostScope,
+    [Y3_CONNECT_PROXY_SECRET_ENV]: input.y3ConnectProxySecret,
+  };
+  const forwardedEnvNames = Object.keys(forwardedEnv);
   for (const name of WSL_FORWARDED_ENV_NAMES) {
     const value = env[name];
     if (value !== undefined && value.length > 0) {
@@ -838,6 +844,7 @@ export const make = Effect.gen(function* () {
       Effect.provideService(DesktopEnvironment.DesktopEnvironment, environment),
     );
     return {
+      y3ConnectProxySecret: Hex.encode(yield* random.randomBytes(32)),
       bootstrapToken,
       bootstrapSecret,
       observabilitySettings,

@@ -19,6 +19,7 @@ import * as NetAddress from "effect/net/NetAddress";
 
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import { buildPairingUrl } from "./auth/utils.ts";
 
 export interface HeadlessServeAccessInfo {
   readonly connectionString: string;
@@ -217,14 +218,6 @@ const resolveListeningPort = (address: unknown, fallbackPort: number): number =>
     return address.port;
   }
   return fallbackPort;
-};
-
-export const buildPairingUrl = (connectionString: string, token: string): string => {
-  const url = new URL(connectionString);
-  url.pathname = "/pair";
-  url.searchParams.delete("token");
-  url.hash = new URLSearchParams([["token", token]]).toString();
-  return url.toString();
 };
 
 export const renderTerminalQrCode = (value: string, margin = 2): string => {

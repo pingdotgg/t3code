@@ -14,6 +14,15 @@ describe("settings pairing URL helpers", () => {
     );
   });
 
+  it("keeps the scoped route when creating a direct pairing link", () => {
+    expect(resolveDesktopPairingUrl("https://connect.example.com/e/office", "PAIRCODE")).toBe(
+      "https://connect.example.com/e/office/pair#token=PAIRCODE",
+    );
+    expect(() =>
+      resolveDesktopPairingUrl("https://connect.example.com/e/../other", "PAIRCODE"),
+    ).toThrow();
+  });
+
   it("uses hosted pairing URLs for HTTPS endpoints", () => {
     vi.stubEnv("VITE_HOSTED_APP_URL", "https://code.example.com");
 

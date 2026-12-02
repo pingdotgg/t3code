@@ -14,6 +14,9 @@ import {
 } from "@react-navigation/native";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import { AsyncResult } from "effect/reactivity";
+import * as Cause from "effect/Cause";
+import { pairingHostDescriptor } from "../../connection/onboarding";
 import { useState } from "react";
 import { Linking, Pressable, StyleSheet, View } from "react-native";
 import Svg, { Defs, RadialGradient, Rect, Stop } from "react-native-svg";
@@ -104,11 +107,27 @@ function PairingForm({
     useRemoteConnections();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
-  const [initialPairing] = useState(() => parsePairingUrl(routePairingUrl || connectionPairingUrl));
+  const [initialPairing] = useState(() => {
+    const input = linked ? "" : routePairingUrl || connectionPairingUrl;
+    try {
+      return { ...parsePairingUrl(input), error: null };
+    } catch {
+      return { host: input, code: "", error: gt("Invalid pairing link.") };
+    }
+  });
   const [hostInput, setHostInput] = useState(linked?.host ?? initialPairing.host);
   const [codeInput, setCodeInput] = useState(initialPairing.code);
+  const [reviewHost, setReviewHost] = useState(initialPairing.code ? initialPairing.host : null);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(initialPairing.error);
+  const descriptorResult = useAtomValue(
+    pairingHostDescriptor(confirmation === undefined ? reviewHost : (confirmation?.host ?? null)),
+  );
+  const confirmedHost = AsyncResult.isSuccess(descriptorResult) ? descriptorResult.value : null;
+  const descriptorError = AsyncResult.isFailure(descriptorResult)
+    ? (errorDisplayMessage(Cause.squash(descriptorResult.cause), m) ??
+      gt("Failed to pair with the environment."))
+    : null;
   // The user's own edit or submit dismisses the dev auto-connect report.
   const [ownAttempt, setOwnAttempt] = useState(false);
   const autoConnect = autoConnectReport(
@@ -117,7 +136,7 @@ function PairingForm({
     ownAttempt,
   );
   const connecting = isSubmitting || autoConnect.connecting;
-  const pairingConnectionError = submitError ?? autoConnect.error;
+  const pairingConnectionError = submitError ?? autoConnect.error ?? descriptorError;
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const screenFocused = useIsFocused();
   const [scannerLocked, setScannerLocked] = useState(false);
@@ -127,7 +146,10 @@ function PairingForm({
   const headerIconColor = useUniwindTheme()["--color-icon"];
 
   const connectDisabled =
-    connecting || (confirmation === undefined ? hostInput.trim().length === 0 : !confirmation);
+    connecting ||
+    (confirmation === undefined
+      ? hostInput.trim().length === 0 || (reviewHost !== null && !confirmedHost)
+      : !confirmedHost);
 
   const clearError = () => {
     setSubmitError(null);
@@ -135,18 +157,30 @@ function PairingForm({
   };
 
   const handleHostChange = (value: string) => {
-    const pairing = parsePairingUrl(value);
-    if (pairing.code) {
-      setHostInput(pairing.host);
-      setCodeInput(pairing.code);
-    } else {
-      setHostInput(value);
-    }
     clearError();
+    try {
+      const pairing = parsePairingUrl(value);
+      if (pairing.code) {
+        setHostInput(pairing.host);
+        setCodeInput(pairing.code);
+        setReviewHost(pairing.host);
+        return;
+      }
+      if (pairing.host === reviewHost) {
+        setHostInput(value);
+        return;
+      }
+    } catch {
+      setSubmitError(gt("Invalid pairing link."));
+    }
+    setHostInput(value);
+    if (reviewHost !== null) setCodeInput("");
+    setReviewHost(null);
   };
 
   const handleCodeChange = (value: string) => {
     setCodeInput(value);
+    setReviewHost(null);
     clearError();
   };
 
@@ -179,6 +213,7 @@ function PairingForm({
       const { host, code } = parsePairingUrl(pairingUrl);
       setHostInput(host);
       setCodeInput(code);
+      setReviewHost(host);
       onChangeConnectionPairingUrl(pairingUrl);
       setScanComplete(true);
       setScannerLocked(false);
@@ -204,12 +239,23 @@ function PairingForm({
 
   const handleSubmit = async () => {
     if (connectDisabled || !isCurrentConfirmation()) return;
-    const pairingUrl = confirmation?.pairingUrl ?? buildPairingUrl(hostInput, codeInput);
     setOwnAttempt(true);
+    let pairingUrl = confirmation?.pairingUrl;
+    if (pairingUrl === undefined) {
+      try {
+        parsePairingUrl(hostInput);
+        pairingUrl = buildPairingUrl(hostInput, codeInput);
+      } catch {
+        setSubmitError(gt("Invalid pairing link."));
+        return;
+      }
+    }
     setSubmitError(null);
     setIsSubmitting(true);
     if (confirmation === undefined) onChangeConnectionPairingUrl(pairingUrl);
-    const outcome = await onConnectPress(pairingUrl, routeFor);
+    const outcome = confirmedHost
+      ? await onConnectPress(pairingUrl, routeFor, confirmedHost.environmentId)
+      : await onConnectPress(pairingUrl, routeFor);
     if (!isCurrentConfirmation()) return;
     setIsSubmitting(false);
     setSubmitError(outcome.error);
@@ -267,12 +313,22 @@ function PairingForm({
           <View className="gap-2 rounded-[26px] bg-grouped-card p-4">
             {confirmation && (
               <>
+                {confirmedHost && (
+                  <Text className="text-base font-t3-bold text-foreground">
+                    {confirmedHost.label}
+                  </Text>
+                )}
                 <Text className="text-sm font-t3-medium text-foreground-muted">
                   {gt("Address")}
                 </Text>
                 <Text selectable className="text-base text-foreground">
                   {confirmation.host}
                 </Text>
+                {!confirmedHost && !descriptorError && (
+                  <Text accessibilityLiveRegion="polite" className="text-sm text-foreground-muted">
+                    {gt("Checking…")}
+                  </Text>
+                )}
               </>
             )}
             {(!confirmation || pairingConnectionError) && (
@@ -329,14 +385,16 @@ function PairingForm({
                 )}
               >
                 {pairingConnectionError ??
-                  (linked
-                    ? gt(
-                        "Create a pairing code on {environment}, in its Settings → Sharing & access or with `t3 auth pairing create`, and enter it here.",
-                        { environment: linked.label },
-                      )
-                    : gt(
-                        "Connect over your local network, tailnet, or a Y3 Connect gateway. The machine keeps its own provider credentials.",
-                      ))}
+                  (reviewHost !== null
+                    ? (confirmedHost?.label ?? gt("Checking…"))
+                    : linked
+                      ? gt(
+                          "Create a pairing code on {environment}, in its Settings → Sharing & access or with `t3 auth pairing create`, and enter it here.",
+                          { environment: linked.label },
+                        )
+                      : gt(
+                          "Connect over your local network, tailnet, or a Y3 Connect gateway. The machine keeps its own provider credentials.",
+                        ))}
               </Text>
             </View>
 

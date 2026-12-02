@@ -274,7 +274,8 @@ const configuredAllowedHosts = (process.env.T3CODE_DEV_ALLOWED_HOSTS ?? "")
   .filter((entry) => entry.length > 0);
 const allowedHosts = [".ts.net", ...configuredAllowedHosts];
 
-export default defineConfig(({ command }) => {
+export default defineConfig(({ command, mode }) => {
+  const gateway = mode === "y3-connect-gateway";
   // `vp dev` and `--built` dev pair this client with a server run from source, which reports the
   // manifest version. Only a production build is paired with a packed server.
   const configuredAppVersion =
@@ -283,6 +284,7 @@ export default defineConfig(({ command }) => {
       ? resolveTaggedSourceVersion(`${import.meta.dirname}/../..`, pkg.version)
       : pkg.version);
   return {
+    ...(gateway ? { base: "/__y3-web/", envFile: false } : {}),
     run: {
       tasks: {
         // A local tsbuildinfo is leftover build state, not a typecheck input.
@@ -304,8 +306,15 @@ export default defineConfig(({ command }) => {
             configFile: new URL("../../third-party-licenses.config.json", import.meta.url),
             packageManifests: [
               { bundle: "web", path: new URL("./package.json", import.meta.url) },
-              { bundle: "server", path: new URL("../server/package.json", import.meta.url) },
-              { bundle: "desktop", path: new URL("../desktop/package.json", import.meta.url) },
+              ...(gateway
+                ? []
+                : [
+                    { bundle: "server", path: new URL("../server/package.json", import.meta.url) },
+                    {
+                      bundle: "desktop",
+                      path: new URL("../desktop/package.json", import.meta.url),
+                    },
+                  ]),
             ],
           }),
       tanstackRouter({ autoCodeSplitting: true }),
@@ -328,22 +337,35 @@ export default defineConfig(({ command }) => {
       ],
     },
     define: {
-      "import.meta.env.VITE_WS_URL": JSON.stringify(configuredWsUrl ?? ""),
-      // Override .env URLs with empty values in single-origin dev so clients use window.location.origin.
-      "import.meta.env.VITE_HTTP_URL": JSON.stringify(configuredHttpUrl ?? ""),
-      "import.meta.env.VITE_T3CODE_RELAY_URL": JSON.stringify(configuredRelayUrl),
-      "import.meta.env.VITE_CLERK_PUBLISHABLE_KEY": JSON.stringify(configuredClerkPublishableKey),
-      "import.meta.env.VITE_CLERK_JWT_TEMPLATE": JSON.stringify(configuredClerkJwtTemplate),
+      // The gateway bundle is origin-portable and never uses build-time backend overrides.
+      "import.meta.env.VITE_WS_URL": JSON.stringify(gateway ? "" : (configuredWsUrl ?? "")),
+      "import.meta.env.VITE_HTTP_URL": JSON.stringify(gateway ? "" : (configuredHttpUrl ?? "")),
+      ...(gateway ? { "import.meta.env.VITE_DEV_SERVER_URL": '""' } : {}),
+      "import.meta.env.VITE_T3CODE_RELAY_URL": JSON.stringify(gateway ? "" : configuredRelayUrl),
+      "import.meta.env.VITE_CLERK_PUBLISHABLE_KEY": JSON.stringify(
+        gateway ? "" : configuredClerkPublishableKey,
+      ),
+      "import.meta.env.VITE_CLERK_JWT_TEMPLATE": JSON.stringify(
+        gateway ? "" : configuredClerkJwtTemplate,
+      ),
       "import.meta.env.VITE_CLERK_CLI_OAUTH_CLIENT_ID": JSON.stringify(
-        configuredClerkCliOAuthClientId,
+        gateway ? "" : configuredClerkCliOAuthClientId,
       ),
-      "import.meta.env.VITE_RELAY_OTLP_TRACES_URL": JSON.stringify(configuredRelayTracingUrl),
+      "import.meta.env.VITE_RELAY_OTLP_TRACES_URL": JSON.stringify(
+        gateway ? "" : configuredRelayTracingUrl,
+      ),
       "import.meta.env.VITE_RELAY_OTLP_TRACES_DATASET": JSON.stringify(
-        configuredRelayTracingDataset,
+        gateway ? "" : configuredRelayTracingDataset,
       ),
-      "import.meta.env.VITE_RELAY_OTLP_TRACES_TOKEN": JSON.stringify(configuredRelayTracingToken),
-      "import.meta.env.VITE_HOSTED_APP_URL": JSON.stringify(configuredHostedAppUrl ?? ""),
-      "import.meta.env.VITE_HOSTED_APP_CHANNEL": JSON.stringify(configuredHostedAppChannel),
+      "import.meta.env.VITE_RELAY_OTLP_TRACES_TOKEN": JSON.stringify(
+        gateway ? "" : configuredRelayTracingToken,
+      ),
+      "import.meta.env.VITE_HOSTED_APP_URL": JSON.stringify(
+        gateway ? "" : (configuredHostedAppUrl ?? ""),
+      ),
+      "import.meta.env.VITE_HOSTED_APP_CHANNEL": JSON.stringify(
+        gateway ? "" : configuredHostedAppChannel,
+      ),
       "import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY": JSON.stringify(
         configuredDesktopUpdateRepository,
       ),
@@ -401,10 +423,10 @@ export default defineConfig(({ command }) => {
       devSourcemap: buildSourcemap !== false,
     },
     build: {
-      outDir: "dist",
+      outDir: gateway ? "dist-y3-connect" : "dist",
       emptyOutDir: true,
       manifest: true,
-      sourcemap: buildSourcemap,
+      sourcemap: !gateway && buildSourcemap,
       ...(builtDev ? { watch: { exclude: rolldownWatchExclude } } : {}),
       rolldownOptions: {
         output: {

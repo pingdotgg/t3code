@@ -63,6 +63,7 @@ function layerPairingHttp(
     readonly grantScopes?: ReadonlyArray<AuthEnvironmentScope>;
     readonly exchangeGate?: { readonly reached: () => void; readonly release: Promise<void> };
     readonly accessTokenRenewal?: boolean;
+    readonly scopedHosts?: boolean;
   },
 ) {
   const grantScopes = options?.grantScopes ?? AuthStandardClientScopes;
@@ -70,6 +71,9 @@ function layerPairingHttp(
   const fetchFn = ((input, init = {}) => {
     const url = String(input);
     calls.push({ url, init });
+    const host = options?.scopedHosts
+      ? /^\/e\/([^/]+)/u.exec(new URL(url).pathname)?.[1]
+      : undefined;
 
     if (url.endsWith("/.well-known/t3/environment")) {
       if (options?.failDescriptor === true) {
@@ -79,8 +83,8 @@ function layerPairingHttp(
       }
       return Promise.resolve(
         Response.json({
-          environmentId: "environment-paired",
-          label: "Paired environment",
+          environmentId: host === undefined ? "environment-paired" : `environment-${host}`,
+          label: host === undefined ? "Paired environment" : `Host ${host}`,
           platform: {
             os: "linux",
             arch: "x64",
@@ -129,7 +133,7 @@ function layerPairingHttp(
       }
       const dpop = new Headers(init.headers).has("dpop");
       const granted = Response.json({
-        access_token: dpop ? "dpop-token" : "bearer-token",
+        access_token: dpop ? "dpop-token" : host === undefined ? "bearer-token" : `token-${host}`,
         issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
         token_type: dpop ? "DPoP" : "Bearer",
         expires_in: 3600,
@@ -285,6 +289,43 @@ describe("connection onboarding", () => {
     }),
   );
 
+  it.effect("pairs two scoped hosts with each host's own code and credential key", () =>
+    Effect.gen(function* () {
+      const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
+      const hosts = ["alpha", "beta"];
+      const results = yield* Effect.forEach(hosts, (host) =>
+        preparePairingRegistration({
+          pairingUrl: `https://gateway.example.test/e/${host}/pair#token=code-${host}`,
+          confirmedEnvironmentId: EnvironmentId.make(`environment-${host}`),
+        }),
+      ).pipe(Effect.provide(layerPairingOnboarding({ scopedHosts: true }, calls)));
+
+      for (const [index, host] of hosts.entries()) {
+        const base = `https://gateway.example.test/e/${host}`;
+        const probe = calls[index * 2]!;
+        const exchange = calls[index * 2 + 1]!;
+        expect(probe.url).toBe(`${base}/.well-known/t3/environment`);
+        expect(probe.init).toMatchObject({
+          credentials: "omit",
+          redirect: "error",
+          cache: "no-store",
+        });
+        expect(exchange.url).toBe(`${base}/oauth/token`);
+        const body = exchange.init.body;
+        expect(
+          new URLSearchParams(
+            body instanceof Uint8Array ? new TextDecoder().decode(body) : String(body),
+          ).get("subject_token"),
+        ).toBe(`code-${host}`);
+        expect(results[index]).toMatchObject({
+          target: { connectionId: `bearer:environment-${host}:${base}` },
+          profile: { httpBaseUrl: base, wsBaseUrl: `wss://gateway.example.test/e/${host}/ws` },
+          credential: { token: `token-${host}` },
+        });
+      }
+    }),
+  );
+
   it.effect("turns a switched-off environment back on when it is paired again", () =>
     Effect.gen(function* () {
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
@@ -318,7 +359,11 @@ describe("connection onboarding", () => {
       const before = yield* registerSwitchedOffEnvironment;
 
       const error = yield* onboarding
-        .registerPairing({ host: "attacker.example.test", pairingCode: "pairing-token" })
+        .registerPairing({
+          host: "attacker.example.test",
+          pairingCode: "pairing-token",
+          confirmedEnvironmentId: PAIRED_ENVIRONMENT_ID,
+        })
         .pipe(Effect.flip);
 
       expect(error).toMatchObject({ _tag: "ConnectionBlockedError", reason: "configuration" });
@@ -607,14 +652,14 @@ describe("connection onboarding", () => {
     Effect.gen(function* () {
       const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
       const error = yield* preparePairingRegistration({
-        host: "remote.example.test",
+        host: "https://remote.example.test/e/alpha",
         pairingCode: "pairing-token",
         expectedEnvironmentId: EnvironmentId.make("some-other-machine"),
       }).pipe(Effect.provide(layerPairingOnboarding(undefined, calls)), Effect.flip);
       expect(error).toMatchObject({ reason: "configuration" });
       expect(error.message).toContain("different machine");
       expect(calls.map((call) => call.url)).toEqual([
-        "https://remote.example.test/.well-known/t3/environment",
+        "https://remote.example.test/e/alpha/.well-known/t3/environment",
       ]);
     }),
   );
@@ -661,7 +706,7 @@ describe("connection onboarding", () => {
         input: {
           environmentId,
           label: "  Renamed environment  ",
-          httpBaseUrl: "http://100.65.180.100:3773/path",
+          httpBaseUrl: "http://old.example.test/path",
         },
         entry: Option.some({
           target: new BearerConnectionTarget({
@@ -692,11 +737,39 @@ describe("connection onboarding", () => {
         profile: {
           environmentId,
           label: "Renamed environment",
-          httpBaseUrl: "http://100.65.180.100:3773/",
-          wsBaseUrl: "ws://100.65.180.100:3773/",
+          httpBaseUrl: "http://old.example.test/",
+          wsBaseUrl: "ws://old.example.test/",
         },
         credential: { token: "bearer-token" },
       });
+    }),
+  );
+
+  it.effect("requires a new pairing code to change a saved scoped address", () =>
+    Effect.gen(function* () {
+      const httpBaseUrl = "https://connect.example.test/e/alpha";
+      const profile = new BearerConnectionProfile({ ...PAIRED_PROFILE, httpBaseUrl });
+      const entry = Option.some({
+        target: new BearerConnectionTarget({
+          environmentId: profile.environmentId,
+          label: profile.label,
+          connectionId: profile.connectionId,
+        }),
+        profile: Option.some(profile),
+        enabled: true,
+      });
+      for (const newBase of ["https://connect.example.test/e/beta", "http://192.168.1.10:3773/"]) {
+        const failure = yield* prepareBearerConnectionUpdate({
+          input: {
+            environmentId: profile.environmentId,
+            label: profile.label,
+            httpBaseUrl: newBase,
+          },
+          entry,
+          credential: Option.some(new BearerConnectionCredential({ token: "alpha-token" })),
+        }).pipe(Effect.flip);
+        expect(failure.reason).toBe("configuration");
+      }
     }),
   );
 

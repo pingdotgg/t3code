@@ -5,12 +5,17 @@ import {
   Y3ConnectDescriptor,
   Y3ConnectHost,
   Y3ConnectHostToken,
+  parseY3ConnectPublicBaseUrl,
   type Y3ConnectChange,
   type Y3ConnectChangeResult,
   Y3ConnectProblem,
   type Y3ConnectState,
 } from "@t3tools/contracts/y3Connect";
-import { openConnector, parseConnectorOrigin } from "@t3tools/shared/y3ConnectConnector";
+import {
+  openConnector,
+  parseConnectorOrigin,
+  Y3_CONNECT_PROXY_SECRET_ENV,
+} from "@t3tools/shared/y3ConnectConnector";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
@@ -103,6 +108,10 @@ export const layer = Layer.effect(
       return {
         serverOrigin: binding?.serverOrigin ?? null,
         environmentId: binding?.environmentId ?? null,
+        ...(binding?.routeId === undefined ? {} : { routeId: binding.routeId }),
+        ...(binding === null
+          ? {}
+          : { publicBaseUrl: binding.publicBaseUrl ?? binding.serverOrigin }),
         enabled,
         online: enabled && online,
         problem,
@@ -146,9 +155,9 @@ export const layer = Layer.effect(
         Effect.timeout("5 seconds"),
         Effect.mapError(() => fail(problem)),
       );
-    const readIdentity = (origin: URL, problem: Y3ConnectProblem) =>
+    const readIdentity = (baseUrl: string, problem: Y3ConnectProblem) =>
       readJson(
-        HttpClientRequest.get(new URL("/.well-known/t3/environment", origin)),
+        HttpClientRequest.get(`${baseUrl}/.well-known/t3/environment`),
         HttpClientResponse.schemaBodyJson(ExecutionEnvironmentDescriptor),
         problem,
       );
@@ -164,8 +173,12 @@ export const layer = Layer.effect(
       ) {
         return yield* fail("backend");
       }
-      const identity = yield* readIdentity(url, "backend");
-      return { localPort: Number(url.port), environmentId: identity.environmentId };
+      const identity = yield* readIdentity(url.origin, "backend");
+      return {
+        localPort: Number(url.port),
+        environmentId: identity.environmentId,
+        proxySecret: config.value.env?.[Y3_CONNECT_PROXY_SECRET_ENV],
+      };
     });
 
     const session = Effect.fn("DesktopY3Connect.session")(function* (
@@ -174,12 +187,26 @@ export const layer = Layer.effect(
     ) {
       const serverOrigin = requireHttpsOrigin(binding.serverOrigin);
       if (!serverOrigin) return yield* fail("origin");
-      const { localPort, environmentId } = yield* local();
-      if (environmentId !== binding.environmentId) return yield* fail("environment");
+      const { localPort, environmentId, proxySecret } = yield* local();
+      const publicBaseUrl = binding.publicBaseUrl ?? serverOrigin.origin;
+      const base = parseY3ConnectPublicBaseUrl(publicBaseUrl);
+      if (
+        base?.origin !== serverOrigin.origin ||
+        (base.kind === "scoped" ? base.routeId : undefined) !== binding.routeId ||
+        environmentId !== binding.environmentId
+      )
+        return yield* fail("environment");
+      if (binding.routeId !== undefined && !proxySecret) return yield* fail("backend");
       const socket = yield* Effect.acquireRelease(
         Effect.try({
           try: () => {
-            const socket = openConnector({ serverOrigin, hostToken: binding.hostToken, localPort });
+            const socket = openConnector({
+              serverOrigin,
+              hostToken: binding.hostToken,
+              localPort,
+              expectedPublicBaseUrl: publicBaseUrl,
+              ...(proxySecret ? { proxySecret } : {}),
+            });
             socket.on("error", () => socket.terminate());
             return socket;
           },
@@ -207,7 +234,7 @@ export const layer = Layer.effect(
         Effect.timeout("10 seconds"),
         Effect.mapError(() => fail("tunnel")),
       );
-      const remote = yield* readIdentity(serverOrigin, "tunnel");
+      const remote = yield* readIdentity(publicBaseUrl, "tunnel");
       if (remote.environmentId !== binding.environmentId) return yield* fail("environment");
       if (socket.readyState !== socket.OPEN) return yield* fail("tunnel");
       yield* Ref.set(onlineRef, true);
@@ -223,7 +250,11 @@ export const layer = Layer.effect(
       });
       const verifyBackend = Effect.gen(function* () {
         const current = yield* local();
-        if (current.environmentId !== environmentId || current.localPort !== localPort) {
+        if (
+          current.environmentId !== environmentId ||
+          current.localPort !== localPort ||
+          current.proxySecret !== proxySecret
+        ) {
           return yield* fail("backend");
         }
       }).pipe(Effect.delay("15 seconds"), Effect.forever);
@@ -288,10 +319,17 @@ export const layer = Layer.effect(
           "binding",
         );
         if (host.environmentId !== environmentId) return yield* fail("environment");
+        const base = parseY3ConnectPublicBaseUrl(host.publicBaseUrl ?? serverOrigin.origin);
+        if (
+          base?.origin !== serverOrigin.origin ||
+          (base.kind === "scoped" ? base.routeId : undefined) !== host.routeId
+        ) {
+          return yield* fail("binding");
+        }
         binding = {
           version: 1,
           serverOrigin: serverOrigin.origin,
-          environmentId,
+          ...host,
           hostToken,
           enabled: false,
         };

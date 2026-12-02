@@ -8,6 +8,7 @@ import {
   PAIRING_APP_LINK_ROUTE,
   parsePairingAppLinkNavigation,
   resolvePairingAppLinkInvitation,
+  wrapUniversalPairingLink,
 } from "./pairingAppLink";
 
 const requireFromNative = NodeModule.createRequire(
@@ -62,6 +63,21 @@ describe("CLI pairing links in the mobile router", () => {
     expect(invite?.host).toBe(new URL(invite!.pairingUrl).origin);
   });
 
+  it.each(["desk", "studio"])("keeps the %s route from app and universal links", (id) => {
+    const base = `https://connect.example.com/e/${id}`;
+    const link = `${base}/pair#token=fixture`;
+    const fromUniversal = wrapUniversalPairingLink(link, ["https://connect.example.com"]);
+    const hosted = `https://app.t3.codes/pair?${new URLSearchParams({ host: `${base}/` })}#token=fixture`;
+    for (const url of [fromUniversal, buildPairingAppLink(link), buildPairingAppLink(hosted)]) {
+      const route = routeAppLink(url);
+      expect(resolvePairingAppLinkInvitation(inviteId(route))).toEqual({
+        id: inviteId(route),
+        host: base,
+        pairingUrl: `${base}#token=fixture`,
+      });
+    }
+  });
+
   it.each(["pair//", "p%61ir"])(
     "rejects %s even when React Navigation normalizes it to PairingAppLink",
     (path) => {
@@ -91,6 +107,8 @@ describe("CLI pairing links in the mobile router", () => {
     "https://example.com/pair?token=one#token=two",
     "https://example.com/pair#token=%0Afixture",
     "https://example.com/other#token=fixture",
+    "https://example.com/e/alpha/../pair#token=fixture",
+    "https://example.com/e/alpha/pair?host=https://example.com/e/beta#token=fixture",
     "https://example.com/pair?host=javascript%3Aalert%281%29#token=fixture",
     "https://example.com/pair?host=https%3A%2F%2Fuser%40other.example#token=fixture",
   ])("rejects malformed pairing inputs (%#)", (input) => {

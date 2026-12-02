@@ -1,3 +1,4 @@
+import { parseY3ConnectPath } from "@t3tools/contracts/y3Connect";
 import { useNavigate, useRouter, type AnyRouter } from "@tanstack/react-router";
 
 import { GUEST_PAGE_PATH } from "../../guestPage";
@@ -34,7 +35,12 @@ export function startMainAppLocationTracking(router: AnyRouter): () => void {
   initialHistoryIndex = router.state.location.state.__TSR_index;
   const record = () => {
     const { pathname } = router.state.location;
-    if (isAppModalPage(pathname) || SHELL_LESS_PATHS.has(pathname)) return;
+    if (
+      isAppModalPage(pathname) ||
+      SHELL_LESS_PATHS.has(pathname) ||
+      parseY3ConnectPath(pathname).kind !== "root"
+    )
+      return;
     const href = withoutAssistantCitationHash(router.state.location.href);
     appModalReturnHref = href;
     // Only an entry that is exactly the return location can be stepped back to.

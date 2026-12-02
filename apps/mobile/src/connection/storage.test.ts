@@ -1,5 +1,14 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { EnvironmentId } from "@t3tools/contracts";
+import {
+  BearerConnectionCredential,
+  BearerConnectionProfile,
+  BearerConnectionRegistration,
+  BearerConnectionTarget,
+} from "@t3tools/client-runtime/connection";
+import { registerConnectionInCatalog } from "@t3tools/client-runtime/platform";
+import { deriveWsBaseUrl } from "@t3tools/client-runtime/environment";
 import { vi } from "vite-plus/test";
 
 vi.mock("react-native", () => ({
@@ -34,6 +43,67 @@ function makeStorage(initial: Readonly<Record<string, string>>) {
 }
 
 describe("mobile connection catalog storage", () => {
+  it.effect("cold-starts with both gateway hosts and a migrated root credential", () =>
+    Effect.gen(function* () {
+      const rootUrl = "https://connect.example.test";
+      const memory = makeStorage({
+        [LEGACY_CONNECTIONS_KEY]: JSON.stringify({
+          connections: [
+            {
+              environmentId: "legacy-environment",
+              environmentLabel: "Legacy",
+              pairingUrl: `${rootUrl}/pair`,
+              displayUrl: rootUrl,
+              httpBaseUrl: rootUrl,
+              wsBaseUrl: "wss://connect.example.test",
+              bearerToken: "legacy-token",
+              authenticationMethod: "bearer",
+            },
+          ],
+        }),
+      });
+      const open = make().pipe(
+        Effect.provideService(MobileSecureStorage.MobileSecureStorage, memory.storage),
+      );
+      const first = yield* open;
+      for (const id of ["alpha", "beta"]) {
+        const httpBaseUrl = `${rootUrl}/e/${id}`;
+        const environmentId = EnvironmentId.make(id);
+        const connectionId = `bearer:${id}:${httpBaseUrl}`;
+        const common = { environmentId, label: id, connectionId };
+        const registration = new BearerConnectionRegistration({
+          target: new BearerConnectionTarget(common),
+          profile: new BearerConnectionProfile({
+            ...common,
+            httpBaseUrl,
+            wsBaseUrl: deriveWsBaseUrl(httpBaseUrl),
+          }),
+          credential: new BearerConnectionCredential({ token: `token-${id}` }),
+        });
+        yield* first.update((doc) =>
+          registerConnectionInCatalog(doc, registration, [registration.target]),
+        );
+      }
+      const afterRestart = yield* open;
+      const restored = yield* afterRestart.read;
+      expect(restored.targets.map((target) => target.environmentId)).toEqual([
+        "legacy-environment",
+        "alpha",
+        "beta",
+      ]);
+      expect(restored.profiles).toMatchObject([
+        { connectionId: "bearer:legacy-environment", httpBaseUrl: rootUrl },
+        { connectionId: `bearer:alpha:${rootUrl}/e/alpha`, httpBaseUrl: `${rootUrl}/e/alpha` },
+        { connectionId: `bearer:beta:${rootUrl}/e/beta`, httpBaseUrl: `${rootUrl}/e/beta` },
+      ]);
+      expect(restored.credentials).toMatchObject([
+        { connectionId: "bearer:legacy-environment", credential: { token: "legacy-token" } },
+        { connectionId: `bearer:alpha:${rootUrl}/e/alpha`, credential: { token: "token-alpha" } },
+        { connectionId: `bearer:beta:${rootUrl}/e/beta`, credential: { token: "token-beta" } },
+      ]);
+    }),
+  );
+
   it.effect("recovers from a corrupt current catalog", () =>
     Effect.gen(function* () {
       const memory = makeStorage({

@@ -1,3 +1,4 @@
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import {
   Y3_CONNECT_PATHS,
   Y3ConnectBindRequest,
@@ -12,8 +13,11 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 
+import { createGateway } from "./Gateway.ts";
 import * as HostBindings from "./HostBindings.ts";
+import type { GatewayRoute } from "./routing.ts";
 
 const headers = { "cache-control": "no-store" };
 const readBinding = HttpServerRequest.schemaBodyJson(Y3ConnectBindRequest);
@@ -21,6 +25,7 @@ const isHostToken = Schema.is(Y3ConnectHostToken);
 
 const bind = Effect.fn("Y3Connect.http.bind")(function* (
   bindings: HostBindings.HostBindings["Service"],
+  routesByEnvironment: ReadonlyMap<string, GatewayRoute>,
 ) {
   const input = yield* readBinding.pipe(
     Effect.provideService(HttpIncomingMessage.MaxBodySize, ByteSize.bytes(4096)),
@@ -29,7 +34,11 @@ const bind = Effect.fn("Y3Connect.http.bind")(function* (
   if (input._tag === "None") {
     return HttpServerResponse.empty({ status: 400, headers });
   }
-  const host = yield* bindings.bind(input.value);
+  const route = routesByEnvironment.get(input.value.environmentId);
+  const host =
+    route || routesByEnvironment.size === 0
+      ? yield* bindings.bind(input.value, route ?? null)
+      : null;
   return host === null
     ? HttpServerResponse.empty({ status: 401, headers })
     : HttpServerResponse.jsonUnsafe(host, { headers });
@@ -49,17 +58,40 @@ const self = Effect.fn("Y3Connect.http.self")(function* (
     : HttpServerResponse.jsonUnsafe(host, { headers });
 });
 
+export const makeGateway = Effect.fn("Y3Connect.makeGateway")(function* (input: {
+  routes: ReadonlyMap<string, GatewayRoute>;
+  webDistDir?: string;
+  forceGatewayWeb?: boolean;
+}) {
+  const bindings = yield* HostBindings.HostBindings;
+  const scope = yield* Scope.Scope;
+  const app = yield* HttpRouter.toHttpEffect(routes(input.routes.values()));
+  const control = yield* NodeHttpServer.makeHandler(app, { scope });
+  const run = Effect.runPromiseWith(yield* Effect.context<never>());
+  return yield* Effect.acquireRelease(
+    Effect.sync(() =>
+      createGateway({ ...input, control, authorize: (token) => run(bindings.findHost(token)) }),
+    ),
+    (gateway) => Effect.promise(gateway.close),
+  );
+});
+
 const descriptor = { service: "y3-connect", version: 1 } satisfies typeof Y3ConnectDescriptor.Type;
-export const routes = Layer.effectDiscard(
-  Effect.gen(function* () {
-    const router = yield* HttpRouter.HttpRouter;
-    const bindings = yield* HostBindings.HostBindings;
-    yield* router.add(
-      "GET",
-      Y3_CONNECT_PATHS.descriptor,
-      HttpServerResponse.jsonUnsafe(descriptor, { headers }),
-    );
-    yield* router.add("POST", Y3_CONNECT_PATHS.bind, bind(bindings));
-    yield* router.add("GET", Y3_CONNECT_PATHS.host, self(bindings));
-  }),
-);
+export function routes(publicRoutes: Iterable<GatewayRoute>) {
+  const routesByEnvironment = new Map(
+    [...publicRoutes].map((route) => [route.environmentId, route]),
+  );
+  return Layer.effectDiscard(
+    Effect.gen(function* () {
+      const router = yield* HttpRouter.HttpRouter;
+      const bindings = yield* HostBindings.HostBindings;
+      yield* router.add(
+        "GET",
+        Y3_CONNECT_PATHS.descriptor,
+        HttpServerResponse.jsonUnsafe(descriptor, { headers }),
+      );
+      yield* router.add("POST", Y3_CONNECT_PATHS.bind, bind(bindings, routesByEnvironment));
+      yield* router.add("GET", Y3_CONNECT_PATHS.host, self(bindings));
+    }),
+  );
+}

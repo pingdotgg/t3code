@@ -19,7 +19,15 @@ function configuredRelayUrl(): string {
   return resolveCloudPublicConfig().relay.url ?? "http://relay.invalid";
 }
 
-const layerHttpClient = layerRemoteHttpClient(fetch);
+const layerHttpClient = layerRemoteHttpClient(async (url, init) => {
+  if (init?.redirect !== "error") return fetch(url, init);
+  // React Native's global fetch follows redirects; Expo fetch honors the policy.
+  const { fetch: expoFetch } = await import("expo/fetch");
+  if (init.cache !== "no-store") return expoFetch(url, init);
+  const headers = new Headers(init.headers);
+  headers.set("Cache-Control", "no-cache, no-store");
+  return expoFetch(url, { ...init, headers });
+});
 
 type RuntimeLayerSource =
   | ReturnType<typeof ManagedRelayLayer.layer>

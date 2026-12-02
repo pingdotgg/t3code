@@ -52,8 +52,8 @@ const withEnvironmentRequestInit = <A, E, R>(
   if (authorization !== null && requestInit === undefined) return request;
   return request.pipe(
     Effect.provideService(FetchHttpClient.RequestInit, {
-      ...requestInit,
       ...(authorization === null ? { credentials: "include" as const } : {}),
+      ...requestInit,
     }),
   );
 };

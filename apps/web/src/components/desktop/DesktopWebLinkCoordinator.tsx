@@ -127,10 +127,9 @@ export function DesktopWebLinkCoordinator() {
   const pairFromLink = async (pairingUrl: string) => {
     // A repeated click would only ask again and then fail on the spent one-time token.
     if (pairedUrlsRef.current.has(pairingUrl)) return;
-    // The origin keeps the scheme visible, so a plain HTTP backend is not mistaken for HTTPS.
     let origin: string;
     try {
-      origin = new URL(resolveRemotePairingTarget({ pairingUrl }).httpBaseUrl).origin;
+      origin = resolveRemotePairingTarget({ pairingUrl }).httpBaseUrl.replace(/\/$/u, "");
     } catch (error) {
       reportPairingFailure(error);
       return;

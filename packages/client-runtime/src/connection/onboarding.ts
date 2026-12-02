@@ -17,6 +17,7 @@ import {
 } from "../authorization/remote.ts";
 import {
   deriveWsBaseUrl,
+  environmentAddressKey,
   environmentEndpointUrl,
   normalizeHttpBaseUrl,
 } from "../environment/endpoint.ts";
@@ -51,6 +52,8 @@ export interface PairingConnectionInput {
   readonly host?: string;
   readonly pairingCode?: string;
   readonly expectedEnvironmentId?: EnvironmentId;
+  /** The machine shown during invite confirmation, without permission to add a route. */
+  readonly confirmedEnvironmentId?: EnvironmentId;
 }
 
 export interface SshConnectionInput {
@@ -106,8 +109,8 @@ const resolvePairingTarget = Effect.fn("clientRuntime.connection.onboarding.reso
   },
 );
 
-function bearerConnectionId(environmentId: EnvironmentId, httpBaseUrl: string): string {
-  return `bearer:${environmentId}:${new URL(httpBaseUrl).origin}`;
+export function bearerConnectionId(environmentId: EnvironmentId, httpBaseUrl: string): string {
+  return `bearer:${environmentId}:${environmentAddressKey(httpBaseUrl)}`;
 }
 
 function differentMachineError(label: string) {
@@ -132,8 +135,10 @@ export const preparePairingRegistration = Effect.fn(
   }).pipe(Effect.mapError(mapRemoteEnvironmentError));
   // Checked before redeeming the one-time code, so a wrong link is not spent.
   if (
-    input.expectedEnvironmentId !== undefined &&
-    descriptor.environmentId !== input.expectedEnvironmentId
+    (input.expectedEnvironmentId !== undefined &&
+      descriptor.environmentId !== input.expectedEnvironmentId) ||
+    (input.confirmedEnvironmentId !== undefined &&
+      descriptor.environmentId !== input.confirmedEnvironmentId)
   ) {
     return yield* differentMachineError(descriptor.label);
   }
@@ -303,8 +308,13 @@ export const prepareBearerConnectionUpdate = Effect.fn(
       ...translatableDetail(msg("Environment label cannot be empty.")),
     });
   }
-  const httpBaseUrl = yield* Effect.try({
-    try: () => normalizeHttpBaseUrl(options.input.httpBaseUrl),
+  const savedProfile = entry.profile.value;
+  const [httpBaseUrl, savedBaseUrl] = yield* Effect.try({
+    try: () =>
+      [
+        normalizeHttpBaseUrl(options.input.httpBaseUrl),
+        normalizeHttpBaseUrl(savedProfile.httpBaseUrl),
+      ] as const,
     catch: (cause) =>
       new ConnectionBlockedError({
         reason: "configuration",
@@ -313,6 +323,12 @@ export const prepareBearerConnectionUpdate = Effect.fn(
           : translatableDetail(msg("The environment URL is invalid."))),
       }),
   });
+  if (savedBaseUrl !== httpBaseUrl) {
+    return yield* new ConnectionBlockedError({
+      reason: "configuration",
+      ...translatableDetail(msg("Pair the new address with its own code using Add route.")),
+    });
+  }
   const connectionId = entry.target.connectionId;
   return new BearerConnectionRegistration({
     target: new BearerConnectionTarget({

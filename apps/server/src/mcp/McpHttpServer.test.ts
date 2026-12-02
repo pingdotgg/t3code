@@ -52,6 +52,7 @@ import * as PullRequestReviewGuideService from "../pullRequest/PullRequestReview
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerHttp from "../http.ts";
+import { proxyHeaders, testProxySecret } from "../requestUrl.testkit.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
@@ -1422,7 +1423,14 @@ it.effect("admits provider and OAuth client credentials and points only clients 
         ),
         Layer.provide(ServerHttp.layerBrowserApiCors),
         Layer.provide(
-          ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-origin-test-" }).pipe(
+          Layer.effect(
+            ServerConfig.ServerConfig,
+            Effect.map(ServerConfig.ServerConfig, (config) => ({
+              ...config,
+              y3ConnectProxySecret: testProxySecret,
+            })),
+          ).pipe(
+            Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-origin-test-" })),
             Layer.provide(NodeServices.layer),
           ),
         ),
@@ -1433,13 +1441,16 @@ it.effect("admits provider and OAuth client credentials and points only clients 
         Effect.withTracer(traced.tracer),
       );
       const httpClient = yield* HttpClient.HttpClient;
-      const call = (token: string | undefined) =>
+      const scopedBase = `https://code.example.com/e/${"a".repeat(32)}`;
+      const call = (token: string | undefined, scoped = false) =>
         Effect.gen(function* () {
+          const target = scoped ? "/mcp?probe=%2f&probe=1" : "/mcp";
           const headers = {
+            ...(scoped ? proxyHeaders(scopedBase, target, "POST") : {}),
             accept: "application/json, text/event-stream",
             ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
           };
-          const initialize = yield* httpClient.post("/mcp", {
+          const initialize = yield* httpClient.post(target, {
             headers,
             body: HttpBody.text(
               `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1.0.0"}}}`,
@@ -1447,7 +1458,7 @@ it.effect("admits provider and OAuth client credentials and points only clients 
             ),
           });
           if (initialize.status !== 200) return initialize;
-          return yield* httpClient.post("/mcp", {
+          return yield* httpClient.post(target, {
             headers: {
               ...headers,
               "mcp-session-id": initialize.headers["mcp-session-id"]!,
@@ -1485,8 +1496,16 @@ it.effect("admits provider and OAuth client credentials and points only clients 
       const missing = yield* call(undefined);
       expect(missing.status).toBe(401);
       expect(missing.headers["www-authenticate"]).toMatch(
-        /^Bearer resource_metadata="http:\/\/[^"]+\/\.well-known\/oauth-protected-resource\/mcp"$/,
+        /^Bearer resource_metadata="http:\/\/[^"]+\/\.well-known\/oauth-protected-resource"$/,
       );
+
+      const scopedMissing = yield* call(undefined, true);
+      expect(scopedMissing.status).toBe(401);
+      expect(scopedMissing.headers["www-authenticate"]).toBe(
+        `Bearer resource_metadata="https://code.example.com/.well-known/oauth-protected-resource/e/${"a".repeat(32)}/mcp"`,
+      );
+      expect((yield* call(clientToken, true)).status).toBe(200);
+      expect(seen.at(-1)?.publicBaseUrl).toBe(scopedBase);
 
       const expiredClient = yield* call("stale-payload.stale-signature");
       expect(expiredClient.headers["www-authenticate"]).toContain("resource_metadata=");

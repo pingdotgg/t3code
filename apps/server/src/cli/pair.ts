@@ -10,6 +10,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { formatHostForUrl, isWildcardHost } from "@t3tools/shared/hostClassification";
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import { buildPairingAppLink } from "@t3tools/shared/remote";
+import { environmentEndpointUrl } from "@t3tools/shared/advertisedEndpoint";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import {
   buildTailscaleHttpsBaseUrl,
@@ -31,6 +32,7 @@ import { Command, Flag, GlobalFlag } from "effect/cli";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import { buildPairingUrl } from "../auth/utils.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedLimits from "../policy/managedLimits.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -41,7 +43,6 @@ import {
   readPersistedServerRuntimeState,
 } from "../serverRuntimeState.ts";
 import {
-  buildPairingUrl,
   isLoopbackHost,
   renderTerminalQrCode,
   resolveHeadlessConnectionString,
@@ -244,7 +245,9 @@ const probeEnvironmentDescriptor: (
 )(
   function* (baseUrl: string) {
     const client = yield* HttpClient.HttpClient;
-    const request = HttpClientRequest.get(new URL(WELL_KNOWN_ENVIRONMENT_PATH, baseUrl).toString());
+    const request = HttpClientRequest.get(
+      environmentEndpointUrl(baseUrl, WELL_KNOWN_ENVIRONMENT_PATH),
+    );
     const response = yield* client.execute(request).pipe(
       Effect.timeout(PAIR_PROBE_TIMEOUT),
       Effect.mapError(() => ({ _tag: "unreachable" }) as const),

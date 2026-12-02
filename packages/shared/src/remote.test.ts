@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildPairingAppLink,
   readPairingAppLink,
+  RemoteBackendUrlInvalidError,
   RemoteBackendUrlMissingError,
   RemotePairingTokenMissingError,
   RemotePairingUrlInvalidError,
@@ -58,6 +59,49 @@ describe("remote", () => {
       httpBaseUrl: "https://remote.example.com/",
       wsBaseUrl: "wss://remote.example.com/",
     });
+  });
+
+  it.each([
+    { pairingUrl: "https://remote.example.com/e/mac-studio/pair#token=pairing-token" },
+    {
+      pairingUrl: `https://app.t3.codes/pair?${new URLSearchParams({ host: "https://remote.example.com/e/mac-studio/" })}#token=pairing-token`,
+    },
+    { host: "remote.example.com/e/mac-studio/", pairingCode: "pairing-token" },
+    {
+      pairingUrl:
+        "https://remote.example.com/e/mac-studio/pair?host=other.example.com&token=pairing-token",
+    },
+  ])("keeps the selected host for scoped pairing inputs: %j", (input) => {
+    expect(resolveRemotePairingTarget(input)).toEqual({
+      credential: "pairing-token",
+      httpBaseUrl: "https://remote.example.com/e/mac-studio",
+      wsBaseUrl: "wss://remote.example.com/e/mac-studio/ws",
+    });
+  });
+
+  it("reports invalid scoped pairing URLs and backend hosts without falling back", () => {
+    expect(() =>
+      resolveRemotePairingTarget({
+        pairingUrl:
+          "https://remote.example.com/e/INVALID_UPPER/pair?host=other.example.com#token=pairing-token",
+      }),
+    ).toThrow(RemotePairingUrlInvalidError);
+    expect(() =>
+      resolveRemotePairingTarget({
+        pairingUrl: `https://app.t3.codes/pair?${new URLSearchParams({ host: "https://remote.example.com/e/%61bc/pair" })}#token=pairing-token`,
+      }),
+    ).toThrow(
+      expect.objectContaining({
+        _tag: "RemoteBackendUrlInvalidError",
+        source: "hosted-pairing-host",
+      }),
+    );
+    expect(() =>
+      resolveRemotePairingTarget({
+        host: "remote.example.com/e/a/b",
+        pairingCode: "pairing-token",
+      }),
+    ).toThrow(RemoteBackendUrlInvalidError);
   });
 
   it("treats a protocol-relative host as https", () => {

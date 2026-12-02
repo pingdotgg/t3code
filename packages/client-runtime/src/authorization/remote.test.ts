@@ -213,7 +213,7 @@ describe("remote environment authorization", () => {
     }),
   );
 
-  it.effect("binds a DPoP client's rpc ticket to its key and proves the upgrade", () =>
+  it.effect("binds a DPoP client's scoped RPC ticket and proof to the same route", () =>
     Effect.gen(function* () {
       const fetch = recordedFetch(
         Response.json({ ticket: "ws-ticket", expiresAt: "2026-05-01T12:05:00.000Z" }),
@@ -221,8 +221,8 @@ describe("remote environment authorization", () => {
       const proofs: Array<{ method: string; url: string; accessToken: string }> = [];
 
       const url = yield* resolveRemoteDpopWebSocketConnectionUrl({
-        wsBaseUrl: "wss://remote.example.com/",
-        httpBaseUrl: "https://remote.example.com/",
+        wsBaseUrl: "wss://remote.example.com/ws",
+        httpBaseUrl: "https://remote.example.com/e/alpha",
         accessToken: "dpop-access-token",
         createProof: (input) => {
           proofs.push(input);
@@ -232,20 +232,20 @@ describe("remote environment authorization", () => {
       }).pipe(provideRemoteHttp(fetch.fetchFn));
 
       expectFetchCall(fetch.calls, 1, {
-        url: "https://remote.example.com/api/auth/websocket-ticket/rpc",
+        url: "https://remote.example.com/e/alpha/api/auth/websocket-ticket/rpc",
         method: "POST",
         headers: { authorization: "DPoP dpop-access-token", dpop: "proof-1" },
       });
       expect(proofs).toEqual([
         {
           method: "POST",
-          url: "https://remote.example.com/api/auth/websocket-ticket/rpc",
+          url: "https://remote.example.com/e/alpha/api/auth/websocket-ticket/rpc",
           accessToken: "dpop-access-token",
         },
-        { method: "GET", url: "https://remote.example.com/ws", accessToken: "ws-ticket" },
+        { method: "GET", url: "https://remote.example.com/e/alpha/ws", accessToken: "ws-ticket" },
       ]);
       expect(url).toBe(
-        "wss://remote.example.com/ws?wsTicket=ws-ticket&dpop=proof-2&connectionMethod=relay",
+        "wss://remote.example.com/e/alpha/ws?wsTicket=ws-ticket&dpop=proof-2&connectionMethod=relay",
       );
     }),
   );

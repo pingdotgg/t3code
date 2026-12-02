@@ -28,6 +28,7 @@ vi.mock(import("~/state/session"), async (original) => ({
 it("only offers a device QR after the desktop verifies the gateway", async () => {
   const environmentId = EnvironmentId.make("local");
   const address = "https://connect.example.com";
+  const publicBaseUrl = `${address}/e/office`;
   let state: Y3ConnectState = {
     serverOrigin: null,
     environmentId: null,
@@ -53,6 +54,8 @@ it("only offers a device QR after the desktop verifies the gateway", async () =>
     if (input.action === "bind") {
       state = {
         serverOrigin: address,
+        publicBaseUrl,
+        routeId: "office",
         environmentId,
         enabled: true,
         online: false,
@@ -132,6 +135,15 @@ it("only offers a device QR after the desktop verifies the gateway", async () =>
   await bindingCode.fill("a".repeat(32));
   await bind.click();
   await expect.element(toggle).toBeChecked();
+  await expect
+    .element(screen.getByText(`Gateway address: ${address}`, { exact: true }))
+    .toBeVisible();
+  await expect
+    .element(screen.getByText(`Public URL: ${publicBaseUrl}`, { exact: true }))
+    .toBeVisible();
+  using copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  await screen.getByRole("button", { name: "Copy address" }).click();
+  expect(copy).toHaveBeenCalledWith(publicBaseUrl);
   const offlineMessage = screen.getByText("The tunnel is offline. Y3 Code will try to reconnect.");
   await expect.element(offlineMessage).toBeVisible();
   expect(showQr.query()).toBeNull();
@@ -160,5 +172,7 @@ it("only offers a device QR after the desktop verifies the gateway", async () =>
   await expect.element(toggle).not.toBeChecked();
   expect(showQr.query()).toBeNull();
   expect(change).toHaveBeenLastCalledWith({ action: "disable" });
-  await expect.element(screen.getByText(address)).toBeVisible();
+  await expect
+    .element(screen.getByText(`Public URL: ${publicBaseUrl}`, { exact: true }))
+    .toBeVisible();
 });

@@ -6,6 +6,7 @@ import {
 } from "@t3tools/shared/hostClassification";
 import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+import { environmentAddressKey, isScopedEnvironmentAddress } from "../environment/endpoint.ts";
 
 import {
   BearerConnectionProfile,
@@ -180,7 +181,11 @@ function routeAddressKey(route: ConnectionRoute): string | null {
   const profile = Option.getOrNull(route.profile);
   switch (profile?._tag) {
     case "BearerConnectionProfile":
-      return `bearer:${profile.httpBaseUrl.replace(/\/+$/, "")}`;
+      try {
+        return `bearer:${environmentAddressKey(profile.httpBaseUrl)}`;
+      } catch {
+        return null;
+      }
     case "SshConnectionProfile":
       return `ssh:${sshTargetKey(profile.target)}`;
     default:
@@ -277,11 +282,15 @@ export function mergeLearnedRoutes(input: {
     authorization === undefined && active._tag === "BearerConnectionTarget"
       ? credentialConnectionId(active.connectionId)
       : undefined;
+  const scopedActiveRoute =
+    activeProfile?._tag === "BearerConnectionProfile" &&
+    isScopedEnvironmentAddress(activeProfile.httpBaseUrl);
   const reported = new Map<string, URL>();
   const tailscaleOrigins = new Set<string>();
   for (const endpoint of input.reported) {
     let url: URL;
     try {
+      if (isScopedEnvironmentAddress(endpoint.httpBaseUrl)) continue;
       url = new URL(endpoint.httpBaseUrl);
     } catch {
       continue;
@@ -316,7 +325,8 @@ export function mergeLearnedRoutes(input: {
   });
   let next: ReadonlyArray<ConnectionRoute> = kept;
   for (const url of reported.values()) {
-    if (known.has(url.origin)) continue;
+    // A gateway route and any alternate address must each be explicitly paired.
+    if (scopedActiveRoute || known.has(url.origin)) continue;
     if (
       url.protocol === "http:" &&
       sharedCredential !== undefined &&
@@ -394,16 +404,32 @@ export function sendsTokenInClear(
   if ((tailscale ?? profile.network === "tailscale") || !profile.httpBaseUrl.startsWith("http:")) {
     return false;
   }
-  const credentialId = credentialConnectionId(connectionRouteId(route.target));
-  return (
-    credentialId !== connectionRouteId(route.target) && !tokenAllowsPlainHttp(routes, credentialId)
-  );
+  const id = connectionRouteId(route.target);
+  const credentialId = credentialConnectionId(id);
+  return credentialId !== id && !tokenAllowsPlainHttp(routes, credentialId);
 }
 
-/** Routes a connect may use: none sends a paired token over plain HTTP it wasn't paired over. */
-export function usableRoutes(entry: ConnectionCatalogEntry): ReadonlyArray<ConnectionRoute> {
+export function routeCanConnect(entry: ConnectionCatalogEntry, route: ConnectionRoute): boolean {
+  if (route.target.environmentId !== entry.target.environmentId) return false;
   const routes = connectionRoutes(entry);
-  return routes.filter((route) => !sendsTokenInClear(routes, route));
+  if (isLearned(route)) {
+    const credentialId = credentialConnectionId(connectionRouteId(route.target));
+    const original = routes.find(
+      (candidate) => connectionRouteId(candidate.target) === credentialId,
+    );
+    try {
+      for (const base of [routeHttpBaseUrl(route), original && routeHttpBaseUrl(original)]) {
+        if (base && isScopedEnvironmentAddress(base)) return false;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return !sendsTokenInClear(routes, route);
+}
+
+export function usableRoutes(entry: ConnectionCatalogEntry): ReadonlyArray<ConnectionRoute> {
+  return connectionRoutes(entry).filter((route) => routeCanConnect(entry, route));
 }
 
 export interface ReportedEndpoint {

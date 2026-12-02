@@ -1,5 +1,7 @@
+import { parseY3ConnectPath } from "@t3tools/contracts/y3Connect";
 import * as Schema from "effect/Schema";
 
+import { deriveWsBaseUrl, normalizeHttpBaseUrl } from "./advertisedEndpoint.ts";
 import { parseUrl } from "./url.ts";
 
 const PAIRING_TOKEN_PARAM = "token";
@@ -76,16 +78,15 @@ export type RemotePairingTargetError = typeof RemotePairingTargetError.Type;
 const hasSupportedRemoteBackendProtocol = (url: URL): boolean =>
   SUPPORTED_REMOTE_BACKEND_PROTOCOLS.has(url.protocol);
 
-const normalizeRemoteBaseUrl = (
+const resolveRemoteBackendUrls = (
   rawValue: string,
   source: RemoteBackendUrlInvalidError["source"],
-): URL => {
-  const trimmed = rawValue.trim();
-  if (!trimmed) {
+) => {
+  if (!rawValue.trim()) {
     throw new RemoteBackendUrlMissingError();
   }
 
-  const withoutLeadingSlashes = trimmed.replace(/^\/+/, "");
+  const withoutLeadingSlashes = rawValue.trimStart().replace(/^\/+/, "");
   const normalizedInput = /^[a-zA-Z][a-zA-Z\d+-]*:\/\//.test(withoutLeadingSlashes)
     ? withoutLeadingSlashes
     : `https://${withoutLeadingSlashes}`;
@@ -101,37 +102,17 @@ const normalizeRemoteBaseUrl = (
       protocol: url.protocol,
     });
   }
-  url.pathname = "/";
-  url.search = "";
-  url.hash = "";
-  return url;
+  try {
+    return resolveBackendUrls(normalizedInput);
+  } catch (cause) {
+    throw new RemoteBackendUrlInvalidError({ source, cause });
+  }
 };
 
-const toHttpBaseUrl = (url: URL): string => {
-  const next = new URL(url.toString());
-  if (next.protocol === "ws:") {
-    next.protocol = "http:";
-  } else if (next.protocol === "wss:") {
-    next.protocol = "https:";
-  }
-  next.pathname = "/";
-  next.search = "";
-  next.hash = "";
-  return next.toString();
-};
-
-const toWsBaseUrl = (url: URL): string => {
-  const next = new URL(url.toString());
-  if (next.protocol === "http:") {
-    next.protocol = "ws:";
-  } else if (next.protocol === "https:") {
-    next.protocol = "wss:";
-  }
-  next.pathname = "/";
-  next.search = "";
-  next.hash = "";
-  return next.toString();
-};
+function resolveBackendUrls(value: string) {
+  const httpBaseUrl = normalizeHttpBaseUrl(value);
+  return { httpBaseUrl, wsBaseUrl: deriveWsBaseUrl(httpBaseUrl) };
+}
 
 export interface ResolvedRemotePairingTarget {
   readonly credential: string;
@@ -173,7 +154,7 @@ export const setPairingTokenOnUrl = (url: URL, credential: string): URL => {
   return next;
 };
 
-export const readHostedPairingRequest = (url: URL): HostedPairingRequest | null => {
+const readHostedPairingRequest = (url: URL): HostedPairingRequest | null => {
   const host = url.searchParams.get(HOSTED_PAIRING_HOST_PARAM)?.trim() ?? "";
   const token = getPairingTokenFromUrl(url)?.trim() ?? "";
   const label = url.searchParams.get(HOSTED_PAIRING_LABEL_PARAM)?.trim() ?? "";
@@ -207,8 +188,8 @@ export const resolveRemotePairingTarget = (input: {
   readonly host?: string;
   readonly pairingCode?: string;
 }): ResolvedRemotePairingTarget => {
-  const pairingUrl = input.pairingUrl?.trim() ?? "";
-  if (pairingUrl.length > 0) {
+  const pairingUrl = input.pairingUrl ?? "";
+  if (pairingUrl.trim()) {
     let url: URL;
     try {
       url = new URL(pairingUrl);
@@ -220,43 +201,40 @@ export const resolveRemotePairingTarget = (input: {
         protocol: url.protocol,
       });
     }
-    const hostedPairingRequest = readHostedPairingRequest(url);
+    let endpoints: ReturnType<typeof resolveBackendUrls>;
+    try {
+      endpoints = resolveBackendUrls(pairingUrl);
+    } catch (cause) {
+      throw new RemotePairingUrlInvalidError({ cause });
+    }
+    const hostedPairingRequest = endpoints.httpBaseUrl.endsWith("/")
+      ? readHostedPairingRequest(url)
+      : null;
     if (hostedPairingRequest) {
-      const hostedBackendUrl = normalizeRemoteBaseUrl(
-        hostedPairingRequest.host,
-        "hosted-pairing-host",
-      );
       return {
         credential: hostedPairingRequest.token,
-        httpBaseUrl: toHttpBaseUrl(hostedBackendUrl),
-        wsBaseUrl: toWsBaseUrl(hostedBackendUrl),
+        ...resolveRemoteBackendUrls(hostedPairingRequest.host, "hosted-pairing-host"),
       };
     }
 
-    const credential = getPairingTokenFromUrl(url) ?? "";
+    const path = parseY3ConnectPath(url.pathname);
+    const credential =
+      getPairingTokenFromUrl(url) ??
+      (path.kind === "scoped" && path.relativePath === "/pair"
+        ? url.searchParams.get("code")?.trim()
+        : undefined) ??
+      "";
     if (!credential) {
       throw new RemotePairingTokenMissingError({ host: url.host });
     }
-    return {
-      credential,
-      httpBaseUrl: toHttpBaseUrl(url),
-      wsBaseUrl: toWsBaseUrl(url),
-    };
+    return { credential, ...endpoints };
   }
 
-  const host = input.host?.trim() ?? "";
   const pairingCode = input.pairingCode?.trim() ?? "";
-  if (!host) {
-    throw new RemoteBackendUrlMissingError();
-  }
-  const normalizedHost = normalizeRemoteBaseUrl(host, "direct-host");
+  const endpoints = resolveRemoteBackendUrls(input.host ?? "", "direct-host");
   if (!pairingCode) {
-    throw new RemotePairingCodeMissingError({ host: normalizedHost.host });
+    throw new RemotePairingCodeMissingError({ host: new URL(endpoints.httpBaseUrl).host });
   }
 
-  return {
-    credential: pairingCode,
-    httpBaseUrl: toHttpBaseUrl(normalizedHost),
-    wsBaseUrl: toWsBaseUrl(normalizedHost),
-  };
+  return { credential: pairingCode, ...endpoints };
 };

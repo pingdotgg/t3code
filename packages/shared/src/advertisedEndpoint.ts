@@ -6,6 +6,24 @@ import type {
   AdvertisedEndpointSource,
   AdvertisedEndpointStatus,
 } from "@t3tools/contracts";
+import { parseY3ConnectPath, parseY3ConnectUrl } from "@t3tools/contracts/y3Connect";
+
+// URL inputs can be pasted from these routes; an arbitrary suffix is not a public base URL.
+const SCOPED_ENDPOINT_ROUTE =
+  /^\/(?:api|oauth|\.well-known|threads|assets|guest|mcp)(?:\/|$)|^\/(?:pair|connect-agent|approve-agent|ws)\/?$/u;
+
+function readEndpointUrl(value: string) {
+  const { url, path } = parseY3ConnectUrl(value);
+  if (
+    path.kind === "invalid" ||
+    (path.kind === "scoped" &&
+      path.relativePath !== "/" &&
+      !SCOPED_ENDPOINT_ROUTE.test(path.relativePath))
+  ) {
+    throw new TypeError("Invalid Y3 Connect endpoint path.");
+  }
+  return { url, basePath: path.basePath };
+}
 
 export interface CreateAdvertisedEndpointInput {
   readonly id: string;
@@ -21,7 +39,7 @@ export interface CreateAdvertisedEndpointInput {
 }
 
 export function normalizeHttpBaseUrl(rawValue: string): string {
-  const url = new URL(rawValue);
+  const { url, basePath } = readEndpointUrl(rawValue);
   if (url.protocol === "ws:") {
     url.protocol = "http:";
   } else if (url.protocol === "wss:") {
@@ -32,7 +50,7 @@ export function normalizeHttpBaseUrl(rawValue: string): string {
     throw new Error(`Endpoint must use HTTP or HTTPS. Received ${url.protocol}`);
   }
 
-  url.pathname = "/";
+  url.pathname = basePath || "/";
   url.search = "";
   url.hash = "";
   return url.toString();
@@ -41,6 +59,19 @@ export function normalizeHttpBaseUrl(rawValue: string): string {
 export function deriveWsBaseUrl(httpBaseUrl: string): string {
   const url = new URL(normalizeHttpBaseUrl(httpBaseUrl));
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  if (url.pathname !== "/") url.pathname += "/ws";
+  return url.toString();
+}
+
+export function environmentEndpointUrl(httpBaseUrl: string, pathname: string): string {
+  const { url, basePath } = readEndpointUrl(httpBaseUrl);
+  const endpointPath = `${basePath}${pathname.startsWith("/") ? "" : "/"}${pathname}`;
+  if (basePath && parseY3ConnectPath(endpointPath).kind !== "scoped") {
+    throw new TypeError("Invalid Y3 Connect endpoint path.");
+  }
+  url.pathname = endpointPath;
+  url.search = "";
+  url.hash = "";
   return url.toString();
 }
 

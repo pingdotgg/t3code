@@ -1,5 +1,7 @@
 import type { NavigationState, PartialState } from "@react-navigation/native";
-import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
+import { parseY3ConnectUrl } from "@t3tools/contracts/y3Connect";
+import { buildPairingAppLink } from "@t3tools/shared/remote";
+import { buildPairingUrl, parsePairingUrl } from "./pairing";
 
 import { findLinkedRoute, updateLinkedRoute } from "../../lib/appLinking";
 
@@ -11,39 +13,44 @@ let nextInvitationId = 0;
 // Credentials live only in memory, never in navigation state or a route/component key.
 let invitation: { readonly id: number; readonly url: string; opened: boolean } | undefined;
 
-function httpUrl(value: string): URL | undefined {
-  if (!/^https?:\/\//i.test(value) || /[\\\s\p{Cc}]/u.test(value)) return undefined;
+function canonicalPairingUrl(value: string) {
+  if (!/^https?:\/\//iu.test(value) || value !== value.trim()) return undefined;
   try {
-    const url = new URL(value);
-    return !url.username && !url.password && url.hostname ? url : undefined;
+    const { host, code } = parsePairingUrl(value);
+    return code ? { host, pairingUrl: buildPairingUrl(host, code) } : undefined;
   } catch {
     return undefined;
   }
 }
 
-function canonicalPairingUrl(value: string): URL | undefined {
-  const link = httpUrl(value);
-  if (!link || (link.pathname !== "/pair" && link.pathname !== "/")) return undefined;
-
-  const hosts = link.searchParams.getAll("host");
-  const host = hosts.length === 0 ? link : hosts.length === 1 ? httpUrl(hosts[0]!) : undefined;
-  if (!host || (hosts.length > 0 && (host.pathname !== "/" || host.search || host.hash))) {
-    return undefined;
+/** Wrap a universal pairing link before navigation strips the domain and normalizes the path. */
+export function wrapUniversalPairingLink(value: string, prefixes: ReadonlyArray<string>): string {
+  if (!/^https?:\/\//iu.test(value)) return value;
+  try {
+    const { url, path } = parseY3ConnectUrl(value);
+    if (!prefixes.some((prefix) => prefix === url.origin || prefix === `${url.origin}/`)) {
+      return value;
+    }
+    const hasToken =
+      url.searchParams.has("token") || new URLSearchParams(url.hash.slice(1)).has("token");
+    if (
+      (path.kind !== "invalid" &&
+        path.relativePath === "/pair" &&
+        (path.kind === "scoped" || hasToken)) ||
+      (path.kind !== "root" && (hasToken || url.pathname.endsWith("/pair")))
+    ) {
+      return buildPairingAppLink(value);
+    }
+  } catch {
+    // Non-URL inputs are not universal links.
   }
-  const [token, ...extraTokens] = [
-    ...new URLSearchParams(link.hash.slice(1)).getAll("token"),
-    ...link.searchParams.getAll("token"),
-  ];
-  if (!token || /[\s\p{Cc}]/u.test(token) || extraTokens.length > 0) return undefined;
-  return setPairingTokenOnUrl(new URL(host.origin), token);
+  return value;
 }
 
 export function resolvePairingAppLinkInvitation(id: unknown) {
   if (invitation === undefined || invitation.id !== id) return null;
   const target = canonicalPairingUrl(invitation.url);
-  return target === undefined
-    ? null
-    : { id: invitation.id, host: target.origin, pairingUrl: target.href };
+  return target === undefined ? null : { id: invitation.id, ...target };
 }
 
 export function isCurrentPairingAppLinkInvitation(id: number): boolean {
@@ -77,7 +84,7 @@ export function parsePairingAppLinkNavigation(
     match && match[2] === undefined && values.length === 1
       ? canonicalPairingUrl(values[0]!)
       : undefined;
-  invitation = target && { id: ++nextInvitationId, url: target.href, opened: false };
+  invitation = target && { id: ++nextInvitationId, url: target.pairingUrl, opened: false };
   return {
     pairing: true,
     state: updateLinkedRoute(state, pairingRoutes, (route) => ({

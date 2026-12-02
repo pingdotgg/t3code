@@ -12,6 +12,11 @@ traces. Opt-in offline holding stores raw webhook requests in a per-link Durable
 Postgres because held requests need per-link ordering, retry timing, and larger payload limits.
 
 Deployment and Clerk configuration live in the [Connect setup runbook](../operations/02_connect-setup.md).
+Self-hosted [Y3 Connect](../../infra/y3-connect/README.md) is separate: its gateway forwards client
+traffic and, on a shared domain, is the only source of executable web content. Enrolled hosts
+can select neither the origin's web bundle nor another host's route. This isolation must
+outlive the scoped routes while browsers still hold credentials on that origin; follow the
+[gateway rollback procedure](../../infra/y3-connect/README.md#upgrade-or-roll-back-a-single-host-deployment).
 
 ## The relay is a trusted broker
 
