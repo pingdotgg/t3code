@@ -1103,6 +1103,9 @@ function isAcpAuthenticationRequired(error: EffectAcpErrors.AcpError): boolean {
   return error._tag === "AcpRequestError" && error.code === -32000;
 }
 
+export const acceptsHttpMcpServers = (initializeResult: EffectAcpSchema.InitializeResponse) =>
+  initializeResult.agentCapabilities?.mcpCapabilities?.http === true;
+
 export interface AcpSessionRuntimeStartResult {
   readonly sessionId: string;
   readonly initializeResult: EffectAcpSchema.InitializeResponse;
@@ -2390,7 +2393,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           : (activationOptions?.mcpServers ?? options.mcpServers ?? []);
     // Stdio is the only transport every agent must accept; an agent that
     // does not advertise http rejects the whole session over one entry.
-    return mcpCapabilities?.http === true
+    return acceptsHttpMcpServers(initializeResult)
       ? selected
       : selected.filter((server) => !("type" in server) || server.type !== "http");
   };
