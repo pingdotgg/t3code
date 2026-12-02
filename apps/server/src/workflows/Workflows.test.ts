@@ -2580,17 +2580,23 @@ it.effect("pull request looks stop rereading old updates, and still find one lis
           return forge.pullRequestPages.read - before;
         });
         assert.deepStrictEqual([yield* pagesRead, yield* pagesRead, yield* pagesRead], [3, 3, 1]);
-        // Opened since the mark, and only now in the listing, behind every old one.
+        const started = Effect.flatMap(workflows.list(), (runs) =>
+          Effect.map(
+            Effect.forEach(runs, (run) => workflows.waitFor(run.runId, status("completed"))),
+            (done) => done.map((run) => run.result).toSorted(),
+          ),
+        );
+        // One opened since the mark and only now in the listing, behind every old one, and a new
+        // one in front: starting the new one must not move the mark past the one not read yet.
         forge.openPullRequests.push(
           pullRequestAt(1000, "1970-01-01T00:00:10.000Z", "1970-01-01T00:00:10.000Z"),
+          pullRequestAt(3000, "1970-01-01T00:03:10.000Z", "1970-01-01T00:03:10.000Z"),
         );
         assert.strictEqual(yield* pagesRead, 1);
-        assert.deepStrictEqual(yield* workflows.list(), []);
+        assert.deepStrictEqual(yield* started, [3000]);
         // Five minutes after the first look, one reads back to the mark.
         assert.strictEqual(yield* pagesRead, 3);
-        const [run] = yield* workflows.list();
-        const done = yield* workflows.waitFor(run!.runId, status("completed"));
-        assert.strictEqual(done.result, 1000);
+        assert.deepStrictEqual(yield* started, [1000, 3000]);
         assert.strictEqual(yield* pagesRead, 1);
       }),
       [reviewOpened],

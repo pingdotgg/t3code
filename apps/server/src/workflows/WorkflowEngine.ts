@@ -611,8 +611,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
                     }),
                   );
                 }
-                // A look that is missing rows may be missing an earlier opening: the mark stays.
-                if (complete) {
+                // A look that did not read every row back to the mark may be missing an earlier
+                // opening: the mark stays.
+                if (complete && (trigger.kind === "issues" || lookBack)) {
                   yield* store.triggerSet(id, DateTime.formatIso(DateTime.makeUnsafe(created)));
                 }
               }
