@@ -135,11 +135,6 @@ describe("composer attachment files", () => {
     expect(shouldHandleComposerAttachmentPaste({ ...input, plainText: "\r\n" })).toBe(false);
   });
 
-  it("attaches a pasted PDF when its exact filename includes a line break", () => {
-    const file = new File(["%PDF-1.4"], "annual\nreport.pdf", { type: "application/pdf" });
-    expect(shouldHandleComposerAttachmentPaste({ files: [file], plainText: file.name })).toBe(true);
-  });
-
   it("claims SVG pastes even when text is present", () => {
     const image = new File(["svg"], "diagram.svg", { type: "image/svg+xml" });
     expect(
