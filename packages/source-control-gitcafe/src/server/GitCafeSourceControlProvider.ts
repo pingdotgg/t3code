@@ -365,6 +365,12 @@ export const make = Effect.gen(function* () {
           (source?.owner
             ? `${source.owner}/${target.repository.split("/")[1]}`
             : target.repository);
+        if (!GitCafeHosts.isGitCafeRepositoryPath(sourceRepository))
+          return yield* error(
+            "createChangeRequest",
+            input.cwd,
+            "A GitCafe repository is named owner/name or by its git.cafe URL.",
+          );
         const branch = SourceControlProvider.sourceBranch(input);
         // GitCafe names the head by its repository's id, so the head repository is looked up first.
         const head = yield* read(

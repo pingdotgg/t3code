@@ -12,19 +12,31 @@ export function isGitCafeHost(host: string): boolean {
   return gitCafeHost(host) !== null;
 }
 
-const REPOSITORY = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/u;
+const REPOSITORY_SEGMENT = /^[A-Za-z0-9_.-]+$/u;
 const REMOTE_PATTERNS = [
   /^https?:\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\/(.+)$/iu,
   /^ssh:\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\/(.+)$/iu,
   /^(?:[^@/:]+@)?([^/:]+):\/?(.+)$/u,
 ];
 
+export function isGitCafeRepositoryPath(repository: string): boolean {
+  const [owner, name, ...rest] = repository.split("/");
+  return (
+    rest.length === 0 &&
+    owner !== undefined &&
+    name !== undefined &&
+    [owner, name].every(
+      (segment) => REPOSITORY_SEGMENT.test(segment) && segment !== "." && segment !== "..",
+    )
+  );
+}
+
 export function gitCafeRepositoryPath(path: string): string | null {
   const repository = path
     .trim()
     .replace(/\/+$/u, "")
     .replace(/\.git$/u, "");
-  return REPOSITORY.test(repository) ? repository : null;
+  return isGitCafeRepositoryPath(repository) ? repository : null;
 }
 
 export function parseGitCafeRemote(

@@ -361,6 +361,53 @@ describe("GitCafeSourceControlProvider", () => {
         title: "Add a thing",
         description: "Body",
       });
+      const invalidDetail = "A GitCafe repository is named owner/name or by its git.cafe URL.";
+      for (const repository of ["acme/..", "../admin"]) {
+        const err = yield* provider
+          .getRepositoryCloneUrls({ cwd: "/repo", repository })
+          .pipe(Effect.flip);
+        assert.strictEqual(err.detail, invalidDetail);
+      }
+      for (const extra of [
+        { headSelector: "..:feature" },
+        { headSelector: "feature", source: { refName: "feature", repository: "../admin" } },
+      ]) {
+        const err = yield* provider
+          .createChangeRequest({
+            cwd: "/repo",
+            target: { repository: "team/project", refName: "main" },
+            baseRefName: "main",
+            title: "Add a thing",
+            bodyFile: "/tmp/body.md",
+            ...extra,
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(err.detail, invalidDetail);
+      }
+      assert.strictEqual(sent.length, 2);
+      yield* provider.createChangeRequest({
+        cwd: "/repo",
+        context: {
+          provider: {
+            kind: SourceControlProviderKind.make("gitcafe"),
+            name: "GitCafe",
+            baseUrl: "https://git.cafe",
+          },
+          remoteName: "origin",
+          remoteUrl: "https://git.cafe/team/project.git.git",
+        },
+        baseRefName: "main",
+        headSelector: "feature",
+        title: "Keep .git suffix",
+        bodyFile: "/tmp/body.md",
+      });
+      assert.deepStrictEqual(
+        sent.slice(2).map((request) => `${request.method} ${request.url}`),
+        [
+          "GET https://git.cafe/api/repos/team/project.git",
+          "POST https://git.cafe/api/repos/team/project.git/pulls",
+        ],
+      );
     }).pipe(
       Effect.provide(
         layerFor(client, {
