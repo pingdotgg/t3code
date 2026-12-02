@@ -36,13 +36,15 @@ export function SettingsDesignToolsRouteScreen() {
   const { selectedTargets } = useSettingsEnvironmentFilter();
   const [selectedId, setSelectedId] = useState<EnvironmentId | null>(null);
   const environment =
-    selectedTargets.find((entry) => entry.environmentId === selectedId) ?? selectedTargets[0];
+    selectedId === null
+      ? selectedTargets[0]
+      : selectedTargets.find((entry) => entry.environmentId === selectedId);
 
   return (
     <SettingsScreen
       title={gt("Design tools")}
       menus={
-        selectedTargets.length > 1
+        selectedTargets.length > 1 || (environment === undefined && selectedTargets.length > 0)
           ? [
               {
                 title: gt("Environment"),
