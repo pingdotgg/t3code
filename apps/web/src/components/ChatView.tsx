@@ -1270,6 +1270,8 @@ export default function ChatView(props: ChatViewProps) {
     isServerThread &&
     workspacePath !== undefined &&
     missingPath === workspacePath &&
+    // A failed check, such as on a connection without filesystem read, must not block sending.
+    workspaceRecovery.error === null &&
     workspaceRecovery.data?.entries[0]?.kind !== "directory"
       ? {
           path: workspacePath,

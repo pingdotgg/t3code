@@ -42,6 +42,8 @@ export function useMissingWorkspace(thread: EnvironmentThreadShell | null | unde
     !thread ||
     !cwd ||
     missingWorkspacePath(thread.runtime?.lastError) !== cwd ||
+    // A failed check, such as on a connection without filesystem read, must not block sending.
+    recovery.error !== null ||
     recovery.data?.entries[0]?.kind === "directory"
   )
     return null;
