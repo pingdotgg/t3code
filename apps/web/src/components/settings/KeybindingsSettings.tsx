@@ -1297,9 +1297,9 @@ function NewKeybindingCommandSelect({
                           key={shortcut.id}
                           label={shortcut.when}
                           disabled={!shortcut.when}
-                          render={<Kbd />}
+                          render={<span className="inline-flex" />}
                         >
-                          {shortcut.label}
+                          <Kbd>{shortcut.label}</Kbd>
                         </SharedTooltipTrigger>
                       ))}
                     </span>
