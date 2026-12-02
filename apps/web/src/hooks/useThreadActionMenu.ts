@@ -329,7 +329,7 @@ export function useThreadActionMenu(input: {
         case "archive": {
           if (confirmThreadArchive) {
             const confirmed = await settlePromise(() =>
-              api.dialogs.confirm(m(msg('Archive thread "{title}"?', { title: thread.title }))),
+              api.dialogs.confirm(m(msg`Archive thread "${{ title: thread.title }}"?`)),
             );
             if (confirmed._tag === "Failure" || !confirmed.value) return;
           }
@@ -354,9 +354,7 @@ export function useThreadActionMenu(input: {
             const confirmed = await settlePromise(() =>
               api.dialogs.confirm(
                 m(
-                  msg('This deletes "{title}" and its chat history. You can\'t undo this.', {
-                    title: thread.title,
-                  }),
+                  msg`This deletes "${{ title: thread.title }}" and its chat history. You can't undo this.`,
                 ),
                 deleteConfirm({
                   variant: "destructive",

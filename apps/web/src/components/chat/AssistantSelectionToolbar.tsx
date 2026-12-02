@@ -241,8 +241,8 @@ export function AssistantSelectionToolbar({
     }).then(done, (error: unknown) => {
       toastManager.add({
         type: "error",
-        title: gt("Could not copy selection"),
-        description: error instanceof Error ? error.message : gt("An error occurred."),
+        title: gt`Could not copy selection`,
+        description: error instanceof Error ? error.message : gt`An error occurred.`,
       });
     });
   };
@@ -253,7 +253,7 @@ export function AssistantSelectionToolbar({
     <div
       ref={attachToolbar}
       role="toolbar"
-      aria-label={gt("Selection actions")}
+      aria-label={gt`Selection actions`}
       className="fixed z-50 flex h-8 max-w-[calc(100vw-1rem)] items-center gap-0.5 rounded-project-icon surface-popover p-0.75"
       style={{ left: selection.anchor.centerX, top: selection.anchor.top }}
       onPointerDown={(event) => event.preventDefault()}
@@ -271,21 +271,19 @@ export function AssistantSelectionToolbar({
           variant="ghost"
           size="xs"
           disabled={tooLong}
-          aria-label={
-            tooLong ? gt("Selection is too long to cite") : gt("Cite selection in composer")
-          }
+          aria-label={tooLong ? gt`Selection is too long to cite` : gt`Cite selection in composer`}
           aria-keyshortcuts={citeShortcut ?? undefined}
           onClick={cite}
         >
           <TextQuoteIcon aria-hidden="true" />
-          {tooLong ? gt("Shorten selection") : gt("Cite in composer")}
+          {tooLong ? gt`Shorten selection` : gt`Cite in composer`}
           {!tooLong && citeShortcut ? <Kbd>{citeShortcut}</Kbd> : null}
         </Button>
       </span>
       <span aria-hidden="true" className="h-4 w-px shrink-0 bg-divider" />
       <Button variant="ghost" size="xs" onClick={copy}>
         <CopyIcon aria-hidden="true" />
-        {gt("Copy", { $context: "verb, copies text to the clipboard" })}
+        {gt({ context: "verb, copies text to the clipboard" })`Copy`}
       </Button>
     </div>,
     document.body,

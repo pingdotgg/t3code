@@ -118,12 +118,10 @@ export function AssistantCitationCommentEditor({
         <textarea
           ref={textareaRef}
           readOnly={speech.freezesEditor}
-          aria-label={gt("Comment on selected text")}
-          aria-description={gt(
-            "Enter to save the citation comment; Command/Ctrl+Enter to save and send; Shift+Enter for a new line.",
-          )}
+          aria-label={gt`Comment on selected text`}
+          aria-description={gt`Enter to save the citation comment; Command/Ctrl+Enter to save and send; Shift+Enter for a new line.`}
           aria-invalid={commentTooLong || undefined}
-          placeholder={gt("Add an optional comment...")}
+          placeholder={gt`Add an optional comment...`}
           rows={2}
           dir={textDirection(comment)}
           className="field-sizing-content block max-h-40 min-h-10 w-full resize-none bg-transparent text-base/normal outline-none text-foreground placeholder:text-placeholder sm:text-sm/normal"
@@ -175,9 +173,7 @@ export function AssistantCitationCommentEditor({
           onPointerDown={(event) => event.preventDefault()}
           onClick={submit}
         >
-          {commentTooLong
-            ? gt("Shorten comment")
-            : gt("Save", { $context: "verb, saves the comment" })}
+          {commentTooLong ? gt`Shorten comment` : gt({ context: "verb, saves the comment" })`Save`}
           {commentTooLong ? null : <Kbd aria-hidden="true">⏎</Kbd>}
         </Button>
       </div>

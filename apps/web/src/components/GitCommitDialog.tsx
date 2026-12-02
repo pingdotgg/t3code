@@ -1,6 +1,6 @@
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import type { VcsStatusResult } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { T, useGT, plural, part } from "gt-react";
 import { FileDiffIcon, GitBranchIcon, GitBranchPlusIcon } from "lucide-react";
 import { type SetStateAction, useId, useState } from "react";
 
@@ -105,8 +105,8 @@ export function GitCommitDialog({
   const excludedCount = allFiles.length - selectedFiles.length;
   const refName = gitStatus?.refName ?? null;
   const branchItems = [
-    { value: "current", label: refName ?? gt("(detached HEAD)") },
-    { value: "new", label: gt("New branch") },
+    { value: "current", label: refName ?? gt`(detached HEAD)` },
+    { value: "new", label: gt`New branch` },
   ];
 
   const toggleFile = (path: string) => {
@@ -141,7 +141,7 @@ export function GitCommitDialog({
         }}
       >
         <DialogHeader>
-          <DialogTitle>{gt("Commit changes")}</DialogTitle>
+          <DialogTitle>{gt`Commit changes`}</DialogTitle>
         </DialogHeader>
         <DialogPanel>
           {folderName ? (
@@ -166,7 +166,7 @@ export function GitCommitDialog({
                 <SelectValue />
                 {branchTarget === "current" && isDefaultRef ? (
                   <Badge variant="warning">
-                    {gt("default", { $context: "git ref badge, the default branch" })}
+                    {gt({ context: "git ref badge, the default branch" })`default`}
                   </Badge>
                 ) : null}
               </SelectTrigger>
@@ -174,10 +174,10 @@ export function GitCommitDialog({
                 <SelectItem value="current">
                   <span className="flex min-w-0 items-center gap-2">
                     <GitBranchIcon />
-                    <span className="min-w-0 truncate">{refName ?? gt("(detached HEAD)")}</span>
+                    <span className="min-w-0 truncate">{refName ?? gt`(detached HEAD)`}</span>
                     {isDefaultRef ? (
                       <Badge variant="warning">
-                        {gt("default", { $context: "git ref badge, the default branch" })}
+                        {gt({ context: "git ref badge, the default branch" })`default`}
                       </Badge>
                     ) : null}
                   </span>
@@ -185,13 +185,12 @@ export function GitCommitDialog({
                 <SelectItem value="new">
                   <span className="flex min-w-0 items-center gap-2">
                     <GitBranchPlusIcon />
-                    <span className="shrink-0">{gt("New branch")}</span>
+                    <span className="shrink-0">{gt`New branch`}</span>
                     {refName ? (
                       <span className="min-w-0 truncate text-dim-foreground">
-                        {gt("from {branch}", {
-                          branch: refName,
-                          $context: "the branch a new branch starts from",
-                        })}
+                        {gt({
+                          context: "the branch a new branch starts from",
+                        })`from ${{ branch: refName }}`}
                       </span>
                     ) : null}
                   </span>
@@ -215,7 +214,7 @@ export function GitCommitDialog({
                       )
                     }
                   >
-                    {allSelected ? gt("Exclude all") : gt("Include all")}
+                    {allSelected ? gt`Exclude all` : gt`Include all`}
                   </InlineButton>
                 </span>
               ) : null}
@@ -239,13 +238,13 @@ export function GitCommitDialog({
                     >
                       <Checkbox
                         checked={!isExcluded}
-                        aria-label={gt("Include {path}", { path: file.path })}
+                        aria-label={gt`Include ${{ path: file.path }}`}
                         onCheckedChange={() => toggleFile(file.path)}
                       />
                       <button
                         type="button"
                         className="flex min-w-0 flex-1 text-left enabled:cursor-pointer"
-                        aria-label={gt("Open {path}", { path: file.path })}
+                        aria-label={gt`Open ${{ path: file.path }}`}
                         disabled={!canOpenFiles}
                         onClick={() => onOpenFile(file.path)}
                       >
@@ -292,7 +291,7 @@ export function GitCommitDialog({
               id={messageFieldId}
               value={commitMessage}
               onChange={(event) => setCommitMessage(event.target.value)}
-              placeholder={gt("Leave empty to auto-generate")}
+              placeholder={gt`Leave empty to auto-generate`}
               size="sm"
             />
           </div>
@@ -300,17 +299,19 @@ export function GitCommitDialog({
         <DialogFooter variant="bare" className="sm:items-center">
           <p className="flex flex-col gap-0.5 text-meta text-dim-foreground sm:mr-auto">
             <span>
-              {gt(
-                "{total, plural, one {{selected} of {total} file} other {{selected} of {total} files}}",
-                { selected: selectedFiles.length, total: allFiles.length },
-              )}
+              {gt`${plural(
+                { total: allFiles.length },
+                {
+                  one: part`${{ selected: selectedFiles.length }} of ${{ total: allFiles.length }} file`,
+                  other: part`${{ selected: selectedFiles.length }} of ${{ total: allFiles.length }} files`,
+                },
+              )}`}
             </span>
             {excludedCount > 0 ? (
               <span>
-                {gt("{count} excluded", {
-                  count: excludedCount,
-                  $context: "number of files left out of the commit",
-                })}
+                {gt({
+                  context: "number of files left out of the commit",
+                })`${{ count: excludedCount }} excluded`}
               </span>
             ) : null}
           </p>

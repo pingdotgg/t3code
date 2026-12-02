@@ -225,7 +225,7 @@ export function PolicyTooltip({ children }: { readonly children: string }) {
           <Button
             size="icon-micro"
             variant="ghost-muted"
-            aria-label={gt("Background policy details")}
+            aria-label={gt`Background policy details`}
           >
             <InfoIcon className="size-3.5" />
           </Button>
@@ -293,9 +293,7 @@ export function SettingsSection({
   const gt = useGT();
   const targetRef = useSettingsSearchTarget<HTMLElement>(sectionProps.id);
   const lock = useSettingsSectionLock();
-  const environmentWideSectionMessage = gt(
-    "Environment-wide settings. Select an environment to change them.",
-  );
+  const environmentWideSectionMessage = gt`Environment-wide settings. Select an environment to change them.`;
   const lockIndicator = lock.locked ? (
     <Tooltip>
       <TooltipTrigger
@@ -548,10 +546,10 @@ export function SettingsRow({
         <SettingResetButton
           ariaLabel={
             typeof title === "string"
-              ? gt("Reset {title} to default", { title })
-              : gt("Reset override to default")
+              ? gt`Reset ${{ title }} to default`
+              : gt`Reset override to default`
           }
-          tooltip={gt("Reset to inherited value")}
+          tooltip={gt`Reset to inherited value`}
           onClick={() => (onResetOverride ? onResetOverride() : clearOverrides(scopedKeys))}
         />
       ) : null
@@ -584,30 +582,28 @@ export function SettingsRow({
           .join(", ")
       : primaryEnvironment?.label;
     return environments
-      ? gt("This connection lacks permission to change settings on {environments}.", {
-          environments,
-        })
+      ? gt`This connection lacks permission to change settings on ${{ environments }}.`
       : context
-        ? gt("This connection lacks permission to change settings on the selected environment.")
-        : gt("This connection lacks permission to change settings on the primary environment.");
+        ? gt`This connection lacks permission to change settings on the selected environment.`
+        : gt`This connection lacks permission to change settings on the primary environment.`;
   };
   const renderedControl =
     managed !== undefined && control
       ? inertControl(managed)
       : managedBy !== undefined && control
-        ? inertControl(gt("Managed by {organization}.", { organization: managedBy }))
+        ? inertControl(gt`Managed by ${{ organization: managedBy }}.`)
         : unavailable && control
           ? inertControl(
               !canWriteSettings
                 ? lackingPermissionMessage()
                 : context
-                  ? gt("Reconnect the selected environment to change this setting.")
+                  ? gt`Reconnect the selected environment to change this setting.`
                   : PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE,
             )
           : environmentWide && control && !sectionLocked
-            ? inertControl(gt("Environment-wide setting. Select an environment to change it."))
+            ? inertControl(gt`Environment-wide setting. Select an environment to change it.`)
             : deviceReadOnly && control
-              ? inertControl(gt("Saved on this device. Select All projects to change it."))
+              ? inertControl(gt`Saved on this device. Select All projects to change it.`)
               : control;
   const customized =
     context !== null &&
@@ -621,22 +617,22 @@ export function SettingsRow({
       }),
     );
   const inheritance: { state: SettingInheritanceState; summary: string } = mixed
-    ? { state: "mixed", summary: gt("Mixed across selected environments") }
+    ? { state: "mixed", summary: gt`Mixed across selected environments` }
     : source === "project"
-      ? { state: "overridden", summary: gt("Overridden for this project") }
+      ? { state: "overridden", summary: gt`Overridden for this project` }
       : source === "t3.json"
-        ? { state: "inherited", summary: gt("Inherited from the repository's t3.json") }
+        ? { state: "inherited", summary: gt`Inherited from the repository's t3.json` }
         : source === "environment" && scopedKeys.length > 0
           ? {
               state: "inherited",
               summary:
                 inheritedFrom === null
-                  ? gt("Inherited from environment")
-                  : gt("Inherited from {environment}", { environment: inheritedFrom }),
+                  ? gt`Inherited from environment`
+                  : gt`Inherited from ${{ environment: inheritedFrom }}`,
             }
           : customized
-            ? { state: "environment", summary: gt("Set on the environment") }
-            : { state: "default", summary: gt("Built-in default") };
+            ? { state: "environment", summary: gt`Set on the environment` }
+            : { state: "default", summary: gt`Built-in default` };
   // The indicator shows only where a value was set somewhere: a project or
   // environment value, t3.json, a mixed selection, or projects overriding it.
   // A row on its built-in default, or inheriting one, stays quiet.
@@ -821,7 +817,7 @@ export function SettingResetButton({
         }}
       >
         <RotateCcwIcon aria-hidden />
-        {tooltip ?? gt("Reset to default")}
+        {tooltip ?? gt`Reset to default`}
       </Button>
     );
   }
@@ -848,7 +844,7 @@ export function SettingResetButton({
           </Button>
         }
       />
-      <TooltipPopup side="top">{tooltip ?? gt("Reset to default")}</TooltipPopup>
+      <TooltipPopup side="top">{tooltip ?? gt`Reset to default`}</TooltipPopup>
     </Tooltip>
   );
 }

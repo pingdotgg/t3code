@@ -35,7 +35,7 @@ import {
 import { useSearchableSetting } from "./settingsSearch";
 import { ProjectFavicon } from "../ProjectFavicon";
 
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { type ReactNode, useRef, useState } from "react";
 import { observeIntersection } from "~/lib/observeIntersection";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -44,14 +44,14 @@ const ARCHIVE_ACTIONS = [
   {
     action: "unarchive",
     label: msg("Unarchive"),
-    threadLabel: msg("Unarchive {title}"),
+    threadLabel: ({ title }: { title: string }) => msg`Unarchive ${{ title }}`,
     failureTitle: msg("Failed to unarchive thread"),
     Icon: ArchiveRestoreIcon,
   },
   {
     action: "delete",
-    label: msg("Delete", { $context: "verb, deletes a thread" }),
-    threadLabel: msg("Delete {title}"),
+    label: msg({ context: "verb, deletes a thread" })`Delete`,
+    threadLabel: ({ title }: { title: string }) => msg`Delete ${{ title }}`,
     failureTitle: msg("Failed to delete thread"),
     Icon: Trash2Icon,
   },
@@ -245,7 +245,7 @@ export function ArchivedThreadsPanel() {
         description:
           error instanceof Error
             ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
-            : gt("An error occurred."),
+            : gt`An error occurred.`,
       }),
     );
   };
@@ -294,7 +294,7 @@ export function ArchivedThreadsPanel() {
       if (clicked === "unarchive" || clicked === "delete")
         await handleThreadAction(clicked, thread);
     });
-    reportFailure(result, gt("Archived thread action failed"));
+    reportFailure(result, gt`Archived thread action failed`);
   };
 
   const renderRow = (thread: ArchivedThread) => {
@@ -331,9 +331,13 @@ export function ArchivedThreadsPanel() {
             </Tooltip>
             {thread.messageCount === undefined ? null : (
               <span className="mt-1 block">
-                {gt("{count, plural, one {{count} message} other {{count} messages}}", {
-                  count: thread.messageCount,
-                })}
+                {gt`${plural(
+                  { count: thread.messageCount },
+                  {
+                    one: part`${{ count: thread.messageCount }} message`,
+                    other: part`${{ count: thread.messageCount }} messages`,
+                  },
+                )}`}
               </span>
             )}
           </span>
@@ -348,7 +352,7 @@ export function ArchivedThreadsPanel() {
                     type="button"
                     variant={action === "delete" ? "destructive-outline" : "secondary"}
                     size="icon-sm"
-                    aria-label={m(threadLabel, { title: thread.title })}
+                    aria-label={m(threadLabel({ title: thread.title }))}
                     disabled={pendingKeys.has(threadKey)}
                     onClick={() => void handleThreadAction(action, thread)}
                   />
@@ -373,7 +377,7 @@ export function ArchivedThreadsPanel() {
           <SettingsSearchField
             value={archiveQuery}
             onChange={setArchiveQuery}
-            placeholder={gt("Search archived threads")}
+            placeholder={gt`Search archived threads`}
           />
         </SettingsToolbar>
       ) : null}
@@ -391,13 +395,13 @@ export function ArchivedThreadsPanel() {
           hideTitle
         >
           {isLoadingArchive ? (
-            <SettingsLoadingRows label={gt("Loading archived threads")} />
+            <SettingsLoadingRows label={gt`Loading archived threads`} />
           ) : (
             <SettingsRow
               title={
                 <span className="inline-flex items-center gap-2">
                   <ArchiveIcon className="size-3.5 text-muted-foreground" />
-                  {gt("Could not load archived threads")}
+                  {gt`Could not load archived threads`}
                 </span>
               }
               description={archiveError}
@@ -409,21 +413,19 @@ export function ArchivedThreadsPanel() {
           <SettingsEmptyState
             align="start"
             ghostRows={3}
-            title={gt("No archived threads")}
-            description={gt(
-              "Threads you archive stay searchable here and can be restored at any time.",
-            )}
+            title={gt`No archived threads`}
+            description={gt`Threads you archive stay searchable here and can be restored at any time.`}
           >
             <SettingsEmptyTiles narrow>
               <SettingsEmptyTile
                 icon={<ArchiveIcon />}
-                title={gt("Archive a thread")}
-                description={gt("From its menu in the sidebar.")}
+                title={gt`Archive a thread`}
+                description={gt`From its menu in the sidebar.`}
               />
               <SettingsEmptyTile
                 icon={<CheckCheckIcon />}
-                title={gt("Settled threads")}
-                description={gt("Cleared from Settled.")}
+                title={gt`Settled threads`}
+                description={gt`Cleared from Settled.`}
               />
             </SettingsEmptyTiles>
           </SettingsEmptyState>

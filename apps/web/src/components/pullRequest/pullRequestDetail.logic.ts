@@ -256,13 +256,13 @@ export function pullRequestHandoffLabels(inThisThread: boolean, resolve: Message
   // Beside a composer a remark's Fix shares its header with Add to chat.
   return inThisThread
     ? {
-        fixFinding: resolve(msg("Fix", { $context: "verb, fix a review finding" })),
+        fixFinding: resolve(msg({ context: "verb, fix a review finding" })`Fix`),
         fixCheck: resolve(msg("Fix in this thread")),
         fixFindings: resolve(msg("Fix findings in this thread")),
       }
     : {
         fixFinding: resolve(msg("Fix in a thread")),
-        fixCheck: resolve(msg("Fix", { $context: "verb, fix a review finding" })),
+        fixCheck: resolve(msg({ context: "verb, fix a review finding" })`Fix`),
         fixFindings: resolve(msg("Fix findings in a thread")),
       };
 }
@@ -347,18 +347,16 @@ export function describePullRequestChecks(
   const passed = checks.filter((check) => check.status === "success").length;
   const parts: string[] = [];
   const total = checks.length;
-  if (failed > 0) parts.push(resolve(msg("{failed} of {total} failing", { failed, total })));
+  if (failed > 0) parts.push(resolve(msg`${{ failed }} of ${{ total }} failing`));
   if (actionRequired > 0) {
-    parts.push(
-      resolve(msg("{actionRequired} of {total} awaiting action", { actionRequired, total })),
-    );
+    parts.push(resolve(msg`${{ actionRequired }} of ${{ total }} awaiting action`));
   }
-  if (pending > 0) parts.push(resolve(msg("{pending} of {total} running", { pending, total })));
+  if (pending > 0) parts.push(resolve(msg`${{ pending }} of ${{ total }} running`));
   if (parts.length === 0) {
     return [
       passed === total
         ? resolve(msg("All checks passed"))
-        : resolve(msg("{passed} of {total} passing", { passed, total })),
+        : resolve(msg`${{ passed }} of ${{ total }} passing`),
     ];
   }
   return parts;

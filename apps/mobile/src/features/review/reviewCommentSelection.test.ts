@@ -1,4 +1,4 @@
-import { decodeOptions, mFallback } from "gt-react-native";
+import { mFallback, type Msg } from "gt-react-native";
 import { describe, expect, it } from "vite-plus/test";
 import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
@@ -202,14 +202,16 @@ describe("review comment serialization", () => {
   });
 
   it("shows a review comment's line range in the app language", () => {
-    // Like the real catalogue lookup: only an encoded message keeps the context its key needs.
-    const french = ((message: string, options?: Record<string, unknown>) => {
-      const vars = decodeOptions(message);
-      return vars?.$_source === "{start} to {end}" &&
-        vars.$context === "a range of lines in a file or diff"
-        ? `${String(vars.start)} à ${String(vars.end)}`
-        : mFallback(message, options);
-    }) as NonNullable<Parameters<typeof parseReviewCommentMessageSegments>[1]>;
+    // Like the real catalogue lookup: only a message object keeps the context its key needs.
+    const range = JSON.stringify([["start"], " to ", ["end"]]);
+    const french = ((message: string | Msg, values?: Record<string, unknown>) =>
+      typeof message !== "string" &&
+      message.context === "a range of lines in a file or diff" &&
+      JSON.stringify(message.tree) === range
+        ? `${String(message.values.start)} à ${String(message.values.end)}`
+        : mFallback(message, values)) as NonNullable<
+      Parameters<typeof parseReviewCommentMessageSegments>[1]
+    >;
     const [segment] = parseReviewCommentMessageSegments(
       [
         '<review_comment sectionId="section-1" sectionTitle="Working tree" filePath="src/app.ts" startIndex="0" endIndex="1" rangeLabel="+12 to +13">',

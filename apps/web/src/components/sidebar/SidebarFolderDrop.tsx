@@ -39,10 +39,8 @@ export function SidebarFolderDrop(props: { children: ReactNode }) {
       toastManager.add(
         stackedThreadToast({
           type: "info",
-          title: gt("Dropping folders needs the desktop app"),
-          description: gt(
-            "Browsers do not share folder paths. Use Add project to choose a folder.",
-          ),
+          title: gt`Dropping folders needs the desktop app`,
+          description: gt`Browsers do not share folder paths. Use Add project to choose a folder.`,
         }),
       );
       return;
@@ -52,8 +50,8 @@ export function SidebarFolderDrop(props: { children: ReactNode }) {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("This computer's server is not connected yet"),
-          description: gt("Try again when it connects."),
+          title: gt`This computer's server is not connected yet`,
+          description: gt`Try again when it connects.`,
         }),
       );
       return;
@@ -75,8 +73,8 @@ export function SidebarFolderDrop(props: { children: ReactNode }) {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt('Could not add "{name}"', { name: folder.name }),
-          description: response?.message ?? gt("T3 Code could not read the folder's path."),
+          title: gt`Could not add "${{ name: folder.name }}"`,
+          description: response?.message ?? gt`T3 Code could not read the folder's path.`,
         }),
       );
     }
@@ -114,8 +112,8 @@ export function SidebarFolderDrop(props: { children: ReactNode }) {
           toastManager.add(
             stackedThreadToast({
               type: "info",
-              title: gt("Only folders can be added as projects"),
-              description: gt("Drop files on a thread to attach them."),
+              title: gt`Only folders can be added as projects`,
+              description: gt`Drop files on a thread to attach them.`,
             }),
           );
         }
@@ -129,8 +127,8 @@ export function SidebarFolderDrop(props: { children: ReactNode }) {
         >
           <FolderPlusIcon className="size-5 text-sidebar-muted-foreground" />
           {bridge === undefined
-            ? gt("Dropping folders needs the desktop app")
-            : gt("Drop folders to add projects")}
+            ? gt`Dropping folders needs the desktop app`
+            : gt`Drop folders to add projects`}
         </div>
       ) : null}
     </div>

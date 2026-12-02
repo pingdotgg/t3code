@@ -102,7 +102,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
         <SidebarTrigger
           variant={backdropVariant ? "media-navigation" : "ghost"}
           className="relative top-auto translate-y-0"
-          aria-label={gt("Toggle main sidebar")}
+          aria-label={gt`Toggle main sidebar`}
         />
       </div>
       {pillLabel ? (
@@ -197,26 +197,26 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
           <div className="flex gap-1">
             <SidebarUtilityItem
               icon={<SettingsIcon className="size-4" />}
-              label={gt("Settings")}
+              label={gt`Settings`}
               onClick={handleSettingsClick}
             />
             {pullRequestsSupported ? (
               <SidebarUtilityItem
                 icon={<PullRequestGlyph.pullRequest className="size-4" />}
-                label={gt("Pull Requests")}
+                label={gt`Pull Requests`}
                 onClick={handlePullRequestsClick}
               />
             ) : null}
             {issuesSupported ? (
               <SidebarUtilityItem
                 icon={<IssueGlyph.issue className="size-4" />}
-                label={gt("Issues", { $context: "sidebar link to the list of issues" })}
+                label={gt({ context: "sidebar link to the list of issues" })`Issues`}
                 onClick={handleIssuesClick}
               />
             ) : null}
             <SidebarUtilityItem
               icon={<ChartNoAxesColumnIcon className="size-4" />}
-              label={gt("Usage")}
+              label={gt`Usage`}
               onClick={handleUsageClick}
             />
           </div>

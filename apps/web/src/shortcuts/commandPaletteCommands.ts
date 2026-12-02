@@ -1,5 +1,5 @@
 import type { AnyRouter } from "@tanstack/react-router";
-import { msg } from "gt-react";
+import { msg, select } from "gt-react";
 
 import {
   dispatchCommandPalette,
@@ -82,10 +82,15 @@ export function installCommandPaletteCommands(
         toastManager.add({
           id: "appearance-cycle",
           title: m(
-            msg(
-              "{mode, select, system {Appearance: System} light {Appearance: Light} blackChrome {Appearance: Black chrome} other {Appearance: Dark}}",
-            ),
-            { mode: next.choice === "black-chrome" ? "blackChrome" : next.choice },
+            msg`${select(
+              { mode: next.choice === "black-chrome" ? "blackChrome" : next.choice },
+              {
+                system: "Appearance: System",
+                light: "Appearance: Light",
+                blackChrome: "Appearance: Black chrome",
+                other: "Appearance: Dark",
+              },
+            )}`,
           ),
           timeout: 1500,
         });

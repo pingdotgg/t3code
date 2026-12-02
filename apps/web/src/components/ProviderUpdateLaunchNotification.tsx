@@ -46,18 +46,9 @@ export function ProviderUpdateLaunchNotification() {
         key,
         toastManager.add({
           type: "info",
-          title: m(
-            msg("{provider} {version} is available", {
-              provider: name,
-              version: advisory.latestVersion,
-            }),
-          ),
+          title: m(msg`${{ provider: name }} ${{ version: advisory.latestVersion }} is available`),
           description: current
-            ? m(
-                msg("You''re on {version}. New sessions will use the updated provider.", {
-                  version: current,
-                }),
-              )
+            ? m(msg`You're on ${{ version: current }}. New sessions will use the updated provider.`)
             : m(msg("New sessions will use the updated provider.")),
           timeout: 0,
           actionProps: {

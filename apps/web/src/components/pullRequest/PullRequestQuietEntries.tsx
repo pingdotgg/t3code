@@ -1,5 +1,5 @@
 import type { PullRequestActor, ScopedThreadRef } from "@t3tools/contracts";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, plural, part } from "gt-react";
 import {
   ChevronDownIcon,
   CircleCheckIcon,
@@ -61,7 +61,7 @@ export function PullRequestCommentTime({
       <TooltipPopup>
         <span className="flex flex-col gap-0.5">
           <span>{formatFullTimestamp(createdAt, timestampFormat)}</span>
-          {url ? <span>{gt("Open comment on host")}</span> : null}
+          {url ? <span>{gt`Open comment on host`}</span> : null}
         </span>
       </TooltipPopup>
     </Tooltip>
@@ -125,7 +125,7 @@ export function PullRequestReviewEntry({
         {expandable ? (
           <CollapsibleTrigger
             variant="muted"
-            aria-label={open ? gt("Hide review text") : gt("Show review text")}
+            aria-label={open ? gt`Hide review text` : gt`Show review text`}
             className="min-w-0 flex-1 shrink gap-1 text-left"
           >
             <span className="min-w-0 flex-1 truncate">{open ? null : preview}</span>
@@ -176,11 +176,15 @@ export function PullRequestResolvedThreadRow({
   const [open, setOpen] = useState(defaultOpen);
   const label =
     path === null
-      ? gt("Overview", { $context: "pull request conversation, not tied to a file" })
+      ? gt({ context: "pull request conversation, not tied to a file" })`Overview`
       : `${path}${line ? `:${line}` : ""}`;
-  const comments = gt("{count, plural, one {{count} comment} other {{count} comments}}", {
-    count: commentCount,
-  });
+  const comments = gt`${plural(
+    { count: commentCount },
+    {
+      one: part`${{ count: commentCount }} comment`,
+      other: part`${{ count: commentCount }} comments`,
+    },
+  )}`;
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
       <div className="flex min-w-0 items-center pr-3">
@@ -188,8 +192,8 @@ export function PullRequestResolvedThreadRow({
           variant="muted"
           aria-label={
             dismissed
-              ? gt("Dismissed thread on {location}, {comments}", { location: label, comments })
-              : gt("Resolved thread on {location}, {comments}", { location: label, comments })
+              ? gt`Dismissed thread on ${{ location: label }}, ${{ comments }}`
+              : gt`Resolved thread on ${{ location: label }}, ${{ comments }}`
           }
           className="min-w-0 flex-1 shrink gap-2 px-3 text-left"
         >
