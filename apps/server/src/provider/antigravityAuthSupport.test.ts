@@ -685,6 +685,30 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       }),
   );
 
+  it.effect("gives the profile the user's global MCP servers from ~/.gemini", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+      const userHome = path.join(temporaryDirectory, "home");
+      const profileDirectory = path.join(temporaryDirectory, "profile");
+      const userMcpConfig = JSON.stringify({
+        mcpServers: { hub: { command: "hub-mcp", args: ["--stdio"] } },
+      });
+      yield* fs.makeDirectory(path.join(userHome, ".gemini", "config"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(userHome, ".gemini", "config", "mcp_config.json"),
+        userMcpConfig,
+      );
+
+      yield* prepareAntigravityProfile({ profileDirectory, userHome });
+
+      const profileMcpConfig = path.join(profileDirectory, "config", "mcp_config.json");
+      expect(yield* fs.exists(profileMcpConfig)).toBe(true);
+      expect(yield* fs.readFileString(profileMcpConfig)).toBe(userMcpConfig);
+    }),
+  );
+
   it.effect("copies the user's global rule files on Windows and keeps the profile's own", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
