@@ -137,6 +137,13 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       context: shortcutContext,
     });
     if (!command || (inSideChatPane && !SIDE_CHAT_PANE_COMMANDS.has(command))) return;
+    if (
+      command === "thread.stop" &&
+      event.key === "Escape" &&
+      document.querySelector("[data-expanded-image-preview][data-open]") !== null
+    ) {
+      return;
+    }
     if (isRightPanelShortcutBlockedByContextMenu(command)) return;
     const isBlockedByOpenLayer =
       command === "rightPanel.close" ||
