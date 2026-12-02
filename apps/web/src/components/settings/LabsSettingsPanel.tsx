@@ -25,6 +25,7 @@ export function LabsSettingsPanel() {
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <LinkedEnvironmentsRow />
         <WorkflowsRow />
+        <BotMemoryProvenanceRow />
         <PromptSuggestionsRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
@@ -206,6 +207,33 @@ function WorkflowsRow() {
           checked={settings.workflowsEnabled}
           onCheckedChange={(checked) => updateSettings({ workflowsEnabled: Boolean(checked) })}
           aria-label={gt("Workflows")}
+        />
+      }
+    />
+  );
+}
+
+function BotMemoryProvenanceRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("bot-memory-provenance")}
+      settingKeys={["botMemoryProvenanceEnabled"]}
+      description={gt(
+        "Bots propose memory notes citing the run they came from instead of rewriting MEMORY.md themselves. A person reviews and accepts each note on the Bots page. SOUL.md is never modified automatically.",
+      )}
+      control={
+        <ScopedSwitch
+          settingKeys={["botMemoryProvenanceEnabled"]}
+          checked={settings.botMemoryProvenanceEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ botMemoryProvenanceEnabled: Boolean(checked) })
+          }
+          aria-label={gt("Bot memory provenance")}
         />
       }
     />

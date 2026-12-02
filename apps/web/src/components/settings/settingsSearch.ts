@@ -574,6 +574,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta workflow durable runs automation steps schedule webhook folder")],
   },
   {
+    id: "bot-memory-provenance",
+    title: msg("Bot memory provenance"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [msg("beta bot memory proposal review accept provenance soul")],
+  },
+  {
     id: "prompt-suggestions-beta",
     title: msg("Suggest next prompt"),
     to: "/settings/labs",

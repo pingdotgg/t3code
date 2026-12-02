@@ -58,6 +58,7 @@ import {
 } from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset } from "../ui/sidebar";
+import { BotMemoryProposalsGate } from "./BotMemoryProposalsPanel";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -801,6 +802,10 @@ export function BotsPage() {
                 <span />
               )}
             </div>
+
+            {selected === null && environmentId !== null ? (
+              <BotMemoryProposalsGate environmentId={environmentId} />
+            ) : null}
 
             {botsQuery.error !== null ? (
               <p className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm text-destructive">

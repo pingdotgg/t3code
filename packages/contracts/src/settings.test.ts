@@ -135,6 +135,16 @@ describe("ClientSettings terminal close confirmation", () => {
   });
 });
 
+describe("ServerSettings bot memory provenance", () => {
+  it("requires opt-in when existing settings omit it", () => {
+    expect(decodeServerSettings({}).botMemoryProvenanceEnabled).toBe(false);
+    expect(decodeServerSettingsPatch({})).not.toHaveProperty("botMemoryProvenanceEnabled");
+    expect(
+      decodeServerSettings({ botMemoryProvenanceEnabled: true }).botMemoryProvenanceEnabled,
+    ).toBe(true);
+  });
+});
+
 describe("ServerSettings usage price overrides", () => {
   const prices = { inputCostPerMillionTokens: 2, outputCostPerMillionTokens: 8 };
 
