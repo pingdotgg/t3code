@@ -11361,6 +11361,7 @@
   "6dc6e15aee107fc5": ["De ", ["origin"]],
   "41205c2f80ac7c09": "Não foi possível retomar a thread",
   "d775066d1e25943a": "Não foi possível restaurar o rascunho",
+  "a34a93b8df05edb6": "A configuração não pode mais ser cancelada porque o agente já foi iniciado.",
   "aaefb2f83f151149": "Padrão",
   "0487e070e5500e83": "Legado",
   "d034ec1ac1e1d7ae": "Oculto",

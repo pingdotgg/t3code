@@ -8,7 +8,10 @@ import {
   type WorktreeSetupSnapshot,
   type WorktreeSetupStage,
 } from "@t3tools/contracts";
-import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
+import {
+  worktreeSetupAgentStarted,
+  worktreeSetupCancellable,
+} from "@t3tools/client-runtime/worktree-setup";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -293,7 +296,6 @@ function HeaderLabel({
 
 function SetupDetailsSheet({
   snapshot,
-  turnStarted,
   onCancel,
   onWorkLocally,
   onClose,
@@ -301,7 +303,7 @@ function SetupDetailsSheet({
 }: WorktreeSetupCardProps & { onClose: () => void; now: number }) {
   const gt = useGT();
   const insets = useSafeAreaInsets();
-  const canCancel = snapshot.phase === "running" && !turnStarted;
+  const canCancel = worktreeSetupCancellable(snapshot);
   return (
     <Sheet title={gt`Worktree setup`} onClose={onClose}>
       <ScrollView
