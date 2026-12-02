@@ -2223,6 +2223,85 @@ fn run_event(
     }))
 }
 
+fn pending_queued_event(sequence: i64, run_id: &str, message_id: &str) -> ThreadStreamItem {
+    turn_item_event(
+        sequence,
+        json!({
+            "id": format!("queued-{sequence}"), "type": "user_message", "status": "pending",
+            "runId": run_id, "messageId": message_id, "inputIntent": "queued_turn",
+            "text": "Queued prompt", "attachments": [], "createdBy": "user", "creationSource": "web"
+        }),
+    )
+}
+
+#[test]
+fn dismiss_queued_run_advances_revision_only_when_state_changes() {
+    for (tracked, has_row) in [(true, false), (false, true), (true, true)] {
+        let mut state = ThreadState::new("thread-cards");
+        if tracked {
+            state.apply(run_event(1, "run.created", "r1", 1, "queued"));
+        }
+        if has_row {
+            state.apply(pending_queued_event(2, "r1", "msg-r1"));
+        }
+        let revision = state.revision;
+        assert!(
+            !state.dismiss_queued_run("missing"),
+            "unknown run is a no-op"
+        );
+        assert_eq!(state.revision, revision, "no-op preserves the chat cache");
+        assert!(state.dismiss_queued_run("r1"), "queued state is dismissed");
+        assert!(state.entries.is_empty(), "dismissal removes the queued row");
+        assert!(
+            state.revision > revision,
+            "dismissal invalidates the chat cache"
+        );
+        let revision = state.revision;
+        assert!(
+            !state.dismiss_queued_run("r1"),
+            "repeat dismissal is a no-op"
+        );
+        assert_eq!(
+            state.revision, revision,
+            "repeat dismissal preserves the cache"
+        );
+    }
+}
+
+#[test]
+fn dismiss_queued_run_recomputes_working_from_remaining_runs() {
+    for another_active in [false, true] {
+        let mut state = ThreadState::new("thread-cards");
+        state.apply(run_event(1, "run.created", "r1", 1, "queued"));
+        if another_active {
+            state.apply(run_event(2, "run.created", "r2", 2, "running"));
+        }
+        assert!(state.working, "an unheld queued run counts as working");
+        assert!(state.dismiss_queued_run("r1"), "queued run is dismissed");
+        assert_eq!(
+            state.working, another_active,
+            "only a remaining active run keeps the thread working"
+        );
+    }
+}
+
+#[test]
+fn cancelling_a_run_preserves_a_distinct_untracked_queue_row_with_the_same_message() {
+    let mut state = ThreadState::new("thread-cards");
+    state.apply(run_event(1, "run.created", "r1", 1, "queued"));
+    state.apply(pending_queued_event(2, "r1", "msg-r1"));
+    state.apply(pending_queued_event(3, "r2", "msg-r1"));
+    assert_eq!(state.entries.len(), 2, "both distinct runs are queued");
+
+    assert!(state.apply(run_event(4, "run.updated", "r1", 1, "cancelled")));
+    assert!(
+        matches!(state.entries.as_slice(), [TimelineEntry::QueuedUser { run_id, message_id, .. }]
+            if run_id == "r2" && message_id == "msg-r1"),
+        "cancellation removes r1 but preserves r2: {:?}",
+        state.entries
+    );
+}
+
 #[test]
 fn system_notice_level_comes_from_the_contract_not_the_text() {
     use conn_state::NoticeLevel;
