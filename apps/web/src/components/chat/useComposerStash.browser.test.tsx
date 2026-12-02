@@ -994,17 +994,24 @@ it.each(fileCases)("leaves no dead chip when the file is $state", async ({ expir
 });
 
 const attachmentLimitCases = [
-  { state: "attached images", preparing: 0, staleRefs: false },
+  { state: "attached images", preparing: 0, staleRefs: false, mixedStash: false },
   {
     state: "a just-finished paste the composer has yet to see and one still preparing",
     preparing: 1,
     staleRefs: true,
+    mixedStash: false,
+  },
+  {
+    state: "files, reserved slots, and duplicate images",
+    preparing: 1,
+    staleRefs: true,
+    mixedStash: true,
   },
 ];
 
 it.each(attachmentLimitCases)(
-  "restores the prompt without a broken image chip when $state fill the attachment limit",
-  async ({ preparing, staleRefs }) => {
+  "restores only the images that fit beside $state",
+  async ({ preparing, staleRefs, mixedStash }) => {
     const target = DraftId.make("stash-restore-overflow-image");
     const store = useComposerDraftStore.getState();
     using _draft = {
@@ -1024,10 +1031,13 @@ it.each(attachmentLimitCases)(
       dataUrl:
         "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
     };
+    const pendingImports = mixedStash ? 1 : 0;
+    const heldCount =
+      PROVIDER_SEND_TURN_MAX_ATTACHMENTS - preparing - pendingImports - (mixedStash ? 3 : 0);
     store.addImages(
       target,
       hydrateImagesFromPersisted(
-        Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - preparing }, (_, index) => ({
+        Array.from({ length: heldCount }, (_, index) => ({
           ...image,
           id: `held-image-${index}`,
           name: `held-image-${index}.png`,
@@ -1049,19 +1059,46 @@ it.each(attachmentLimitCases)(
     using _preparing = {
       [Symbol.dispose]: () => removePreparingComposerImages(target, preparingIds),
     };
+    const images = mixedStash
+      ? [
+          image,
+          { ...image, id: "duplicate-screenshot" },
+          { ...image, id: "another-screenshot", name: "another.png" },
+        ]
+      : [image];
+    const input = queuedEditInput(target, { current: "" });
+    if (pendingImports) input.pendingThreadImportsRef.current.set(target, pendingImports);
     usePromptStashStore.getState().stashEntry({
       id: "stash-with-overflow-image",
       createdAt: "2026-01-01T00:00:00.000Z",
-      prompt: `Review ${formatInlineContextReference({
-        kind: "image",
-        contextId: `image_${image.id}`,
-        label: image.name,
-      })} please`,
-      attachments: [image],
+      prompt: `Review ${images
+        .map((attachment) =>
+          formatInlineContextReference({
+            kind: "image",
+            contextId: `image_${attachment.id}`,
+            label: attachment.name,
+          }),
+        )
+        .join(" ")} please`,
+      attachments: images,
+      ...(mixedStash
+        ? {
+            files: [
+              {
+                id: "stashed-report",
+                name: "report.pdf",
+                mimeType: "application/pdf",
+                sizeBytes: 4,
+                attachmentId: "uploaded-report",
+                environmentId: input.environmentId,
+              },
+            ],
+          }
+        : {}),
       droppedImageNames: [],
     });
-    const input: StashInput = {
-      ...queuedEditInput(target, { current: "" }),
+    const stashInput: StashInput = {
+      ...input,
       readAttachmentDraft: () => {
         const draft = store.getComposerDraft(target)!;
         return staleRefs ? { ...draft, images: draft.images.slice(0, -1) } : draft;
@@ -1069,7 +1106,7 @@ it.each(attachmentLimitCases)(
     };
     await using screen = await render(
       <ToastProvider timeout={0}>
-        <RestoreHarness input={input} />
+        <RestoreHarness input={stashInput} />
       </ToastProvider>,
     );
 
@@ -1080,9 +1117,21 @@ it.each(attachmentLimitCases)(
       expect(usePromptStashStore.getState().entries).toEqual([]);
     });
     const draft = store.getComposerDraft(target)!;
-    expect(draft.images).toHaveLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS - preparing);
-    expect(collectInlineContextIds(draft.prompt)).toEqual([]);
-    expect(draft.prompt).toBe("Review please");
+    if (mixedStash) {
+      expect(draft.images.slice(heldCount).map(({ id }) => id)).toEqual([
+        "stashed-screenshot",
+        "another-screenshot",
+      ]);
+      expect(collectInlineContextIds(draft.prompt)).toEqual([
+        "image_stashed-screenshot",
+        "image_another-screenshot",
+        "file_stashed-report",
+      ]);
+    } else {
+      expect(draft.images).toHaveLength(heldCount);
+      expect(collectInlineContextIds(draft.prompt)).toEqual([]);
+      expect(draft.prompt).toBe("Review please");
+    }
   },
 );
 
