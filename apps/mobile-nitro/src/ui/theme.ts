@@ -11,6 +11,10 @@ import { Appearance } from "nitro-ui-renderer";
 
 import { preferencesAtom } from "../state/preferences.ts";
 import type { ThemeId } from "../state/preferences.logic.ts";
+import {
+  materialYouPaletteToMobileThemeVariables,
+  readSystemColorPalettes,
+} from "./materialYou.ts";
 
 // Not theme variables in apps/mobile either: its adaptive Tailwind pairs (600 light, 400 dark),
 // the composer shadow, and GitHub's syntax palette from EnrichedMarkdownText.
@@ -69,7 +73,19 @@ const FIXED = {
 
 /** apps/mobile's theme tokens for a color theme, under the names Nitro's components use. */
 function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
-  const v = getMobileThemeVariables(themeId, appearance);
+  const baseVariables = getMobileThemeVariables(
+    themeId === "material-you" ? DEFAULT_MOBILE_THEME_ID : themeId,
+    appearance,
+  );
+  const systemPalettes = themeId === "material-you" ? readSystemColorPalettes() : null;
+  const v =
+    themeId === "material-you" && systemPalettes !== null
+      ? materialYouPaletteToMobileThemeVariables(
+          systemPalettes[appearance],
+          appearance,
+          baseVariables,
+        )
+      : baseVariables;
   // Clerk's profile pages keep its build-time palette (the default theme) under any app theme.
   const clerk = getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, appearance);
   return {

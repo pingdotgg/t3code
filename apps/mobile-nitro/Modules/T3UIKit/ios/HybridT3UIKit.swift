@@ -69,6 +69,10 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     }
   }
 
+  func setAndroidNavigationStyle(style: String) throws {
+    // Android-only preference; no-op on iOS.
+  }
+
   func chooseOption(title: String, options: [ChoiceOption]) throws -> any Promise<Double> {
     return .async { @MainActor in
       guard let presenter = topViewController() else { return -1 }
@@ -920,11 +924,17 @@ final class ComposeTab: UIView {
     // iOS would otherwise collapse the Duo's rail into a side handle on scroll.
     if #available(iOS 26.0, *) { controller.tabBarMinimizeBehavior = .never }
     // The Duo rail's system tab bar reads selectedImage; the capsule swaps it in updateSelection.
-    for (child, name) in zip(children, selectedSystemImages) where !name.isEmpty {
-      child.tabBarItem.selectedImage = UIImage(systemName: name)
+    for (index, child) in children.enumerated() {
+      let name = index < selectedSystemImages.count ? selectedSystemImages[index] : ""
+      child.tabBarItem.selectedImage = name.isEmpty ? nil : UIImage(systemName: name)
     }
-    // A language switch installs again with the translated title, which rebuilds the button.
-    if current?.controller === controller, current?.title == title { return }
+    // A language switch installs again with the translated title, which rebuilds the button;
+    // tab customization calls install again with the new order, so refresh buttons in place.
+    if let existing = current, existing.controller === controller, existing.title == title {
+      existing.rebuildButtons()
+      existing.applyPlacement()
+      return
+    }
     current?.removeFromSuperview()
     let bar = ComposeTab(
       controller: controller, title: title, systemImage: systemImage, onPress: onPress)

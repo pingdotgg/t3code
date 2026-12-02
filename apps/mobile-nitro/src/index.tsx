@@ -32,6 +32,11 @@ class Boundary extends Component<{ readonly children: ReactNode }, { error: unkn
   static getDerivedStateFromError(error: unknown) {
     return { error };
   }
+  override componentDidCatch(error: unknown, info: { readonly componentStack?: string | null }) {
+    void import("./features/settings/crashLog.ts")
+      .then(({ recordStartupCrash }) => recordStartupCrash(error, info.componentStack ?? undefined))
+      .catch(() => undefined);
+  }
   override render() {
     return this.state.error === undefined ? (
       this.props.children
@@ -126,11 +131,19 @@ const appLoad = Promise.all([import("./state/environments.ts"), import("./state/
         return { App, stopPrewarming };
       } catch (error) {
         stopPrewarming();
+        void import("./features/settings/crashLog.ts")
+          .then(({ recordStartupCrash }) => recordStartupCrash(error))
+          .catch(() => undefined);
         return { error };
       }
     },
   )
-  .catch((error: unknown): AppLoad => ({ error }));
+  .catch((error: unknown): AppLoad => {
+    void import("./features/settings/crashLog.ts")
+      .then(({ recordStartupCrash }) => recordStartupCrash(error))
+      .catch(() => undefined);
+    return { error };
+  });
 
 function Root() {
   const [loaded, setLoaded] = useState<AppLoad | null>(null);

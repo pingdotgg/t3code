@@ -1,19 +1,28 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
+import type {
+  EnvironmentConnectionPhase,
+  EnvironmentServerConfig,
+} from "@t3tools/client-runtime/connection";
+import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
+import { useMemo } from "react";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { useLocale, useMessages } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
+import { preferencesAtom } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { environmentProjects } from "../../state/threads.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import type { NavigationFilter } from "../../ui/NavigationBar.tsx";
 import { ChoiceRow } from "./controls.tsx";
+import { toggleSettingsEnvironment } from "./scopedServerSettings.ts";
 
 export interface SettingsTarget {
   readonly environmentId: EnvironmentId;
   readonly label: string;
+  readonly connection: { readonly phase: EnvironmentConnectionPhase };
   readonly serverConfig: EnvironmentServerConfig;
 }
 
@@ -27,18 +36,108 @@ export const settingsTargetsAtom = Atom.make((get): ReadonlyArray<SettingsTarget
     targets.push({
       environmentId,
       label: presentation.entry.target.label,
+      connection: presentation.connection,
       serverConfig: presentation.serverConfig,
     });
   }
   return targets;
 }).pipe(Atom.withLabel("nitro:settings-targets"));
 
+/** `null` means every connected environment is selected (multi-environment scope). */
+const selectedEnvironmentIdsAtom = Atom.make<ReadonlySet<EnvironmentId> | null>(null).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:settings-environment-ids"),
+);
+
+/** `null` means environment-wide settings; a project group key scopes server settings to that project. */
+const selectedSettingsProjectKeyAtom = Atom.make<string | null>(null).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:settings-project-key"),
+);
+
 const chosenEnvironmentAtom = Atom.make<EnvironmentId | null>(null).pipe(
   Atom.keepAlive,
   Atom.withLabel("nitro:settings-environment"),
 );
 
-/** The environment server-backed pages edit: the one picked last, else the first connected. */
+export function selectSettingsProject(projectKey: string | null): void {
+  appAtomRegistry.set(selectedSettingsProjectKeyAtom, projectKey);
+}
+
+export function selectAllSettingsEnvironments(): void {
+  appAtomRegistry.set(selectedEnvironmentIdsAtom, null);
+}
+
+export function toggleSettingsScopeEnvironment(
+  environmentId: EnvironmentId,
+  availableTargets: ReadonlyArray<SettingsTarget>,
+): void {
+  const current = appAtomRegistry.get(selectedEnvironmentIdsAtom);
+  const next = toggleSettingsEnvironment(current, availableTargets, environmentId);
+  appAtomRegistry.set(selectedEnvironmentIdsAtom, next);
+  appAtomRegistry.set(chosenEnvironmentAtom, environmentId);
+}
+
+/** Multi-environment + project-group scope filter for Settings and Server Settings, matching RN. */
+export function useSettingsScopeFilter() {
+  const availableTargets = useAtomValue(settingsTargetsAtom);
+  const selectedIds = useAtomValue(selectedEnvironmentIdsAtom);
+  const selectedProjectKey = useAtomValue(selectedSettingsProjectKeyAtom);
+  const projects = useAtomValue(environmentProjects.projectsAtom);
+  const groupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
+  const m = useMessages();
+  const locale = useLocale();
+
+  const selectedTargets = useMemo(
+    () =>
+      availableTargets.filter(
+        (entry) => selectedIds === null || selectedIds.has(entry.environmentId),
+      ),
+    [availableTargets, selectedIds],
+  );
+
+  const projectGroups = useMemo(
+    () =>
+      [
+        ...buildProjectGroups(
+          {
+            projects,
+            settings: {
+              sidebarProjectGroupingMode: groupingMode,
+              sidebarProjectGroupingOverrides: {},
+            },
+          },
+          m,
+        ),
+      ].sort((left, right) => left.label.localeCompare(right.label, locale)),
+    [projects, groupingMode, m, locale],
+  );
+
+  const selectableProjectGroups = useMemo(
+    () =>
+      projectGroups.filter((group) =>
+        group.members.some((member) =>
+          selectedTargets.some((target) => target.environmentId === member.project.environmentId),
+        ),
+      ),
+    [projectGroups, selectedTargets],
+  );
+
+  return {
+    availableTargets,
+    selectedTargets,
+    selectedIds,
+    projectGroups,
+    selectableProjectGroups,
+    selectedProjectKey,
+    selectProject: selectSettingsProject,
+    selectAll: selectAllSettingsEnvironments,
+    toggleEnvironment: (environmentId: EnvironmentId) =>
+      toggleSettingsScopeEnvironment(environmentId, availableTargets),
+  };
+}
+
+/** The environment single-target pages edit: the one picked last, else the first connected. */
 export function useSettingsTarget(): {
   readonly targets: ReadonlyArray<SettingsTarget>;
   readonly target: SettingsTarget | null;
@@ -50,9 +149,8 @@ export function useSettingsTarget(): {
 }
 
 /**
- * The Settings list's header filter, like apps/mobile's environment menu: which connected
- * environment the server pages edit. The trial's pages edit one environment at a time, so the
- * choice is exclusive; `filters` is null until there is more than one to pick from.
+ * The Settings header filter menu: chooses which connected environments and optional project scope
+ * server-backed pages edit.
  */
 export function useSettingsEnvironmentMenu(): {
   readonly filters: {
@@ -62,23 +160,80 @@ export function useSettingsEnvironmentMenu(): {
   readonly noServerTargets: boolean;
 } {
   const m = useMessages();
-  const { targets, target } = useSettingsTarget();
+  const {
+    availableTargets,
+    selectedIds,
+    selectedTargets,
+    selectableProjectGroups,
+    selectedProjectKey,
+    selectAll,
+    toggleEnvironment,
+    selectProject,
+  } = useSettingsScopeFilter();
+
+  const envGroup = m(msg({ context: "filter menu heading" })`Environment`);
+  const projectGroup = m(msg({ context: "filter menu heading" })`Project`);
+  const items: NavigationFilter[] = [];
+
+  if (availableTargets.length >= 2) {
+    items.push({
+      id: "env:all",
+      title: m(msg("All environments")),
+      group: envGroup,
+      on: selectedIds === null,
+    });
+    for (const entry of availableTargets) {
+      items.push({
+        id: `env:${entry.environmentId}`,
+        title: entry.label,
+        group: envGroup,
+        on: selectedIds === null || selectedIds.has(entry.environmentId),
+      });
+    }
+  }
+
+  if (selectableProjectGroups.length > 0) {
+    items.push({
+      id: "project:all",
+      title: m(msg("All projects")),
+      group: projectGroup,
+      on: selectedProjectKey === null,
+    });
+    for (const group of selectableProjectGroups) {
+      items.push({
+        id: `project:${group.key}`,
+        title: group.label,
+        group: projectGroup,
+        on: selectedProjectKey === group.key,
+      });
+    }
+  }
+
   return {
-    noServerTargets: targets.length === 0,
+    noServerTargets: selectedTargets.length === 0,
     filters:
-      targets.length < 2
+      items.length === 0
         ? null
         : {
-            items: targets.map((entry) => ({
-              id: entry.environmentId,
-              title: entry.label,
-              group: m(msg({ context: "filter menu heading" })`Environment`),
-              on: entry.environmentId === target?.environmentId,
-            })),
+            items,
             onSelect: (id) => {
-              const chosen = targets.find((entry) => entry.environmentId === id);
-              if (chosen !== undefined)
-                appAtomRegistry.set(chosenEnvironmentAtom, chosen.environmentId);
+              if (id === "env:all") {
+                selectAll();
+                return;
+              }
+              if (id.startsWith("env:")) {
+                const envId = id.slice(4) as EnvironmentId;
+                toggleEnvironment(envId);
+                return;
+              }
+              if (id === "project:all") {
+                selectProject(null);
+                return;
+              }
+              if (id.startsWith("project:")) {
+                const key = id.slice(8);
+                selectProject(selectedProjectKey === key ? null : key);
+              }
             },
           },
   };

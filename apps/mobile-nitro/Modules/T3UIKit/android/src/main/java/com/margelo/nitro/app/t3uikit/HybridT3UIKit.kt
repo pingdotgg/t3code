@@ -6,6 +6,7 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.os.Handler
 import android.os.Looper
@@ -17,7 +18,6 @@ import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.Menu
-import android.graphics.drawable.GradientDrawable
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
@@ -686,11 +686,20 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     }
   }
 
+  override fun setAndroidNavigationStyle(style: String) {
+    androidNavStyle = if (style == "one-ui") "one-ui" else "material"
+    mainHandler.post {
+      val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@post
+      applyTabBarVisibilityAndTheme(activity)
+    }
+  }
+
   companion object : HybridT3UIKitSpec.Companion {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var cancelTitle = "Cancel"
     private var okTitle = "OK"
     private var tabBarHidden = false
+    private var androidNavStyle = "material"
     private var activeSnackbar: Snackbar? = null
     private var activeSheet: BottomSheetDialog? = null
     private var voicePillView: LinearLayout? = null
@@ -767,20 +776,45 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       if (bar.visibility != desiredVis) {
         bar.visibility = desiredVis
       }
+      val density = activity.resources.displayMetrics.density
+      val dp = { value: Int -> (value * density).toInt() }
       val dark =
         (activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
           Configuration.UI_MODE_NIGHT_YES
       val surface = if (dark) 0xFF0B0B0B.toInt() else 0xFFFFFFFF.toInt()
+      val floatingSurface = if (dark) 0xFF18181B.toInt() else 0xFFFFFFFF.toInt()
       val divider = if (dark) 0xFF27272A.toInt() else 0xFFE4E4E7.toInt()
       val activePill = if (dark) 0xFF27272A.toInt() else 0xFFF4F4F5.toInt()
       val activeTint = if (dark) 0xFFFAFAFA.toInt() else 0xFF18181B.toInt()
-      val inactiveTint = if (dark) 0xFF71717A.toInt() else 0xFF71717A.toInt()
+      val inactiveTint = 0xFF71717A.toInt()
 
-      val hairline = LayerDrawable(arrayOf(ColorDrawable(divider), ColorDrawable(surface))).apply {
-        setLayerInset(1, 0, 1, 0, 0)
+      val lp = bar.layoutParams as? ViewGroup.MarginLayoutParams
+      if (androidNavStyle == "one-ui") {
+        val pill = GradientDrawable().apply {
+          shape = GradientDrawable.RECTANGLE
+          cornerRadius = dp(28).toFloat()
+          setColor(floatingSurface)
+          setStroke(dp(1), divider)
+        }
+        bar.background = pill
+        bar.elevation = dp(6).toFloat()
+        bar.clipToOutline = true
+        if (lp != null) {
+          lp.setMargins(dp(16), 0, dp(16), dp(10))
+          bar.layoutParams = lp
+        }
+      } else {
+        val hairline = LayerDrawable(arrayOf(ColorDrawable(divider), ColorDrawable(surface))).apply {
+          setLayerInset(1, 0, 1, 0, 0)
+        }
+        bar.background = hairline
+        bar.elevation = 0f
+        bar.clipToOutline = false
+        if (lp != null) {
+          lp.setMargins(0, 0, 0, 0)
+          bar.layoutParams = lp
+        }
       }
-      bar.background = hairline
-      bar.elevation = 0f
       bar.itemActiveIndicatorColor = ColorStateList.valueOf(activePill)
       val states = arrayOf(
         intArrayOf(android.R.attr.state_checked),

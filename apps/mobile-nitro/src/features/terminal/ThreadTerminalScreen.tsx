@@ -43,6 +43,7 @@ import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { EnvironmentConnectionNotice } from "../../ui/EnvironmentConnectionNotice.tsx";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { alert, confirm } from "../../ui/uikit.ts";
+import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { useTheme } from "../../ui/theme.ts";
 import {
   hostPlatformFromOs,
@@ -218,12 +219,12 @@ function ThreadTerminal(props: {
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const appearance = theme.appearance;
-  const preferences = useAtomValue(preferencesAtom);
-  const fontSize = preferences.terminalFontSize;
-  const terminalTheme = getMobileTerminalTheme(
-    appearance === "dark" ? preferences.darkThemeId : preferences.lightThemeId,
-    appearance,
+  const typography = useAppearanceTypography();
+  const activeThemeId = useAtomValue(preferencesAtom, (p) =>
+    appearance === "dark" ? p.darkThemeId : p.lightThemeId,
   );
+  const fontSize = typography.appearance.terminalFontSize;
+  const terminalTheme = getMobileTerminalTheme(activeThemeId, appearance);
   const presentation = useAtomValue(environmentPresentations.presentationAtom(environmentId));
   const isEnvironmentReady = presentation?.connection.phase === "connected";
   const environmentLabel = presentation?.entry.target.label ?? m(msg("Environment"));
@@ -690,6 +691,7 @@ function ThreadTerminal(props: {
         output={terminal.version === 0 ? null : terminal.output}
         grid={terminal.grid}
         fontSize={fontSize}
+        fontFamily={typography.nativeMonoFont}
         theme={terminalTheme}
         appearance={appearance}
         readOnly={!canOperate}

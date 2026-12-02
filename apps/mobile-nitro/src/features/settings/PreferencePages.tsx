@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
 import type { SidebarProjectGroupingMode } from "@t3tools/contracts";
 import { msg, type Msg } from "gt-i18n";
+import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 
 import { SUPPORTED_LOCALES, useMessages } from "../../i18n/messages.ts";
@@ -10,7 +11,7 @@ import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import type { ComposerEnterBehavior, FollowUpBehavior } from "../../state/preferences.logic.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { openCommandPalette } from "../keyboard/CommandPalette.tsx";
-import { ActionRow, ChoiceRow, Note, SettingsPage } from "./controls.tsx";
+import { ActionRow, ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
 
 const ENTER_BEHAVIOR_OPTIONS: ReadonlyArray<{
   readonly behavior: ComposerEnterBehavior;
@@ -20,12 +21,18 @@ const ENTER_BEHAVIOR_OPTIONS: ReadonlyArray<{
   {
     behavior: "send",
     title: msg("Send message"),
-    description: msg`${{ returnKey: "Return" }} sends the message. ${{ shiftReturn: "Shift-Return" }} inserts a new line.`,
+    description:
+      Platform.OS === "android"
+        ? msg`${{ returnKey: "Enter" }} sends the message. ${{ shiftReturn: "Shift-Enter" }} inserts a new line.`
+        : msg`${{ returnKey: "Return" }} sends the message. ${{ shiftReturn: "Shift-Return" }} inserts a new line.`,
   },
   {
     behavior: "newline",
     title: msg("Insert new line"),
-    description: msg`${{ returnKey: "Return" }} inserts a new line. ${{ sendKeys: "Command-Return" }} sends the message.`,
+    description:
+      Platform.OS === "android"
+        ? msg`${{ returnKey: "Enter" }} inserts a new line. ${{ sendKeys: "Ctrl-Enter" }} sends the message.`
+        : msg`${{ returnKey: "Return" }} inserts a new line. ${{ sendKeys: "Command-Return" }} sends the message.`,
   },
 ];
 
@@ -121,6 +128,30 @@ export function GeneralScreen() {
             onPress={() => void savePreferences({ projectGroupingMode: option.mode })}
           />
         ))}
+      </GroupedSection>
+      <GroupedSection
+        title={m(msg("Sidebar"))}
+        footer={m(
+          msg(
+            "Fold working and monitoring threads into a Working section. They return to the top of the list when they need you. While this is on, active threads are ordered by time and cannot be moved.",
+          ),
+        )}
+      >
+        <ToggleRow
+          title={m(msg("Working section"))}
+          value={preferences.workingShelfEnabled}
+          onChange={(workingShelfEnabled) => void savePreferences({ workingShelfEnabled })}
+        />
+      </GroupedSection>
+      <GroupedSection title={m(msg("New threads"))}>
+        <ToggleRow
+          title={m(msg("Use last project"))}
+          description={m(msg("Start new threads in the last project you used on this device."))}
+          value={preferences.useLastProjectForNewThreads}
+          onChange={(useLastProjectForNewThreads) =>
+            void savePreferences({ useLastProjectForNewThreads })
+          }
+        />
       </GroupedSection>
     </SettingsPage>
   );

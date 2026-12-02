@@ -27,6 +27,7 @@ import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { preferencesAtom } from "../../state/preferences.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { chooseOption } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
@@ -170,7 +171,11 @@ export function ThreadReviewScreen() {
     [parsed, comments],
   );
 
-  const [wordWrap, setWordWrap] = useState(false);
+  const defaultWordWrap = useAtomValue(preferencesAtom, (p) => p.codeWordBreak);
+  const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
+  const wordWrap = wordWrapOverride ?? defaultWordWrap;
+  const setWordWrap = (update: (current: boolean) => boolean) =>
+    setWordWrapOverride((current) => update(current ?? defaultWordWrap));
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [collapsedComments, setCollapsedComments] = useState<ReadonlySet<string>>(new Set());
   // Like apps/mobile's review sheet, viewed marks are the reader's own and last for the screen.

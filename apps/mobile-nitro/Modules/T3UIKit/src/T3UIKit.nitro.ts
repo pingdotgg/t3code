@@ -273,4 +273,7 @@ export declare class T3UIKit extends HybridObject {
 
   /** Removes the floating dictation pill, if shown. */
   hideVoicePill(): void;
+
+  /** Android-only: switches the bottom navigation bar between `"one-ui"` (floating) and `"material"` (docked). */
+  setAndroidNavigationStyle(style: string): void;
 }

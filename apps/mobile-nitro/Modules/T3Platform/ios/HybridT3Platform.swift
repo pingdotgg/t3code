@@ -1,4 +1,5 @@
 internal import CoreMotion
+internal import CoreText
 internal import CryptoKit
 internal import Foundation
 internal import Network
@@ -286,6 +287,41 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     listener: (any Callback<(Double, Double, Double, Double), Void>)?
   ) throws {
     AccelerometerSignal.shared.setListener(listener)
+  }
+
+  func isSystemColorsAvailable() throws -> Bool { false }
+
+  func getSystemColorPalettesJson() throws -> String { "" }
+
+  func deviceManufacturer() throws -> String { "Apple" }
+
+  private static let registeredFontAssetsLock = NSLock()
+  private static var registeredFontAssets = Set<String>()
+
+  func registerFontAsset(assetName: String) throws -> Bool {
+    guard !assetName.isEmpty else { return false }
+    let alreadyRegistered = Self.registeredFontAssetsLock.withLock {
+      Self.registeredFontAssets.contains(assetName)
+    }
+    if alreadyRegistered { return true }
+    guard let asset = NSDataAsset(name: assetName),
+      let provider = CGDataProvider(data: asset.data as CFData),
+      let font = CGFont(provider)
+    else { return false }
+    var error: Unmanaged<CFError>?
+    let registered = CTFontManagerRegisterGraphicsFont(font, &error)
+    if registered {
+      Self.registeredFontAssetsLock.withLock { _ = Self.registeredFontAssets.insert(assetName) }
+      return true
+    }
+    // Already registered under the same PostScript name is still usable.
+    if let cfError = error?.takeRetainedValue(),
+      CFErrorGetCode(cfError) == CTFontManagerError.alreadyRegistered.rawValue
+    {
+      Self.registeredFontAssetsLock.withLock { _ = Self.registeredFontAssets.insert(assetName) }
+      return true
+    }
+    return false
   }
 
   private static func describe(_ status: UNAuthorizationStatus) -> String {

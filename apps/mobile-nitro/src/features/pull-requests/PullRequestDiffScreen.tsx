@@ -15,6 +15,7 @@ import { pullRequests } from "../../state/forge.ts";
 import { usePullRequestReviewDraft } from "../../state/pullRequestReviewDrafts.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { preferencesAtom } from "../../state/preferences.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, chooseOption } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
@@ -50,7 +51,11 @@ export function PullRequestDiffScreen() {
   const diff = usePullRequestDiff(params);
   const viewed = usePullRequestFilesViewed(params, detail);
   const [hideTests, setHideTests] = useState(false);
-  const [wordWrap, setWordWrap] = useState(false);
+  const defaultWordWrap = useAtomValue(preferencesAtom, (p) => p.codeWordBreak);
+  const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
+  const wordWrap = wordWrapOverride ?? defaultWordWrap;
+  const setWordWrap = (update: (current: boolean) => boolean) =>
+    setWordWrapOverride((current) => update(current ?? defaultWordWrap));
   const [folds, setFolds] = useState<FoldChoices>(new Map());
   // The head the shown diff was read at; line comments anchor to it, as in apps/mobile.
   const scopeKey = pullRequestReviewKey(params);

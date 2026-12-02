@@ -34,6 +34,11 @@ import {
 import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import { canSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
+import {
+  isDefaultSidebarRowLayout,
+  MOBILE_DEFAULT_STORED_LAYOUT,
+  type SidebarRowLayout,
+} from "@t3tools/client-runtime/thread-row-layout";
 import { type EnvironmentId, type EnvironmentMachineKind } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { findSearchTokenRanges, splitSearchText } from "@t3tools/shared/paletteSearch";
@@ -66,6 +71,7 @@ import {
 } from "../thread/ThreadHostPressureIcon.tsx";
 import * as Actions from "./threadListActions.ts";
 import { threadPrBadge } from "./threadPrBadge.ts";
+import { ThreadRowLines } from "./ThreadRowLines.tsx";
 
 // apps/mobile's ThreadListV2Row (features/threads/thread-list-v2-items.tsx) and its metrics: body
 // text 16/23, label text 13/17, a 20 pt project icon, 20/10 row padding.
@@ -184,6 +190,7 @@ export interface ThreadRowContext {
   readonly reorderSupported: boolean;
   readonly searchMatch: EnvironmentThreadSearchMatch | undefined;
   readonly searchQuery: string;
+  readonly rowLayout: SidebarRowLayout;
 }
 
 function threadRowContextsEqual(left: ThreadRowContext, right: ThreadRowContext) {
@@ -628,8 +635,162 @@ function ThreadListRowView(props: ThreadRowData) {
   const projectTitle = project?.title ?? "";
   const recedeOpacity = recede ? RECEDE_OPACITY : 1;
   const recedeStyle = recede ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
+  const usesCustomLayout =
+    variant === "card" &&
+    !isDefaultSidebarRowLayout(context.rowLayout, MOBILE_DEFAULT_STORED_LAYOUT);
+  const openPr =
+    pr === null
+      ? undefined
+      : () => {
+          if (pr.opensList) {
+            navigation.push("ThreadPullRequests", {
+              environmentId: thread.environmentId,
+              threadId: thread.id,
+            });
+          } else {
+            navigation.push("PullRequest", {
+              environmentId: thread.environmentId,
+              projectId: thread.projectId,
+              host: pr.host,
+              repository: pr.repository,
+              number: pr.number,
+              title: pr.title,
+            });
+          }
+        };
+  const customStatusNode =
+    showsWoke || statusEntry !== undefined ? (
+      <Pressable
+        isUserInteractionEnabled={showsWoke}
+        onPress={() => {
+          if (showsWoke) Actions.acknowledgeWoke(thread, item.item.wokeAt ?? "");
+        }}
+        layout={ROW_CENTER_LAYOUT}
+      >
+        <Icon
+          name={showsWoke ? "bell.badge" : statusEntry!.icon}
+          size={13}
+          color={showsWoke ? theme.warningForeground : statusEntry!.color(theme)}
+          opacity={recedeOpacity}
+        />
+        {showsWoke || statusEntry!.label !== null ? (
+          <Text
+            fontSize={13}
+            fontWeight="bold"
+            color={showsWoke ? theme.warningForeground : statusEntry!.color(theme)}
+            layout={MARGIN_LEFT_4_LAYOUT}
+            style={recedeStyle}
+          >
+            {showsWoke
+              ? m(msg({ context: "thread came back from snooze" })`Woke`)
+              : m(statusEntry!.label!)}
+          </Text>
+        ) : null}
+        {!showsWoke && (status === "working" || status === "waiting") ? (
+          <View layout={MARGIN_LEFT_4_LAYOUT}>
+            <Duration
+              environmentId={thread.environmentId}
+              startedAt={
+                status === "working"
+                  ? resolveThreadWorkingStartedAt(thread)
+                  : (thread.latestRun?.completedAt ?? null)
+              }
+              color={statusEntry!.color(theme)}
+              style={recedeStyle}
+            />
+          </View>
+        ) : null}
+      </Pressable>
+    ) : undefined;
   const body =
-    variant === "card" ? (
+    variant === "card" && usesCustomLayout ? (
+      <View layout={CARD_CONTAINER_LAYOUT}>
+        <ThreadRowLines
+          layout={context.rowLayout}
+          content={{
+            environmentId: thread.environmentId,
+            title: thread.title,
+            titleDimmed: regenerating,
+            recede,
+            project:
+              project === null
+                ? null
+                : {
+                    title: projectTitle,
+                    workspaceRoot: project.workspaceRoot,
+                    faviconPath: project.faviconPath,
+                    projectIcon: project.projectIcon,
+                  },
+            branch: thread.branch,
+            issues: thread.issues,
+            pr:
+              pr === null
+                ? null
+                : {
+                    icon: pr.icon,
+                    label: pr.label,
+                    color: prColor(theme, pr),
+                    ...(openPr ? { onPress: openPr } : {}),
+                  },
+            environmentLabel: context.environmentLabel,
+            environmentMachine: context.machine,
+            agents:
+              providerInstance === null
+                ? null
+                : {
+                    instance: providerInstance,
+                    historyDrivers: resolveThreadListV2ProviderDrivers(
+                      thread,
+                      context.providers,
+                    ).slice(0, -1),
+                    iconUrl: providerIconUrl,
+                    nameLabel: providerNameLabel,
+                  },
+            subagents: thread.pendingBackgroundTasks.filter((task) => task.kind === "subagent")
+              .length,
+            timeLabel: item.timeLabel,
+          }}
+          status={customStatusNode}
+          topTrailing={
+            item.hasQueuedMessages || item.item.pinned ? (
+              <>
+                {item.hasQueuedMessages ? (
+                  <Icon
+                    name="tray.and.arrow.up"
+                    size={12}
+                    color={theme.muted}
+                    opacity={recedeOpacity}
+                  />
+                ) : null}
+                {item.item.pinned ? (
+                  <Icon name="pin" size={11} color={theme.muted} opacity={recedeOpacity} />
+                ) : null}
+              </>
+            ) : undefined
+          }
+          error={
+            (rawStatus === "failed" || rawStatus === "limited") && thread.runtime?.lastError
+              ? {
+                  text: thread.runtime.lastError,
+                  color: status === "limited" ? theme.warningForeground : theme.danger,
+                }
+              : null
+          }
+          belowTitle={
+            context.searchMatch === undefined ? undefined : (
+              <View layout={project === null ? SEARCH_FLUSH_LAYOUT : SEARCH_INSET_LAYOUT}>
+                <SearchMatchExcerpt
+                  match={context.searchMatch}
+                  query={context.searchQuery}
+                  fontSize={13}
+                  style={recedeStyle}
+                />
+              </View>
+            )
+          }
+        />
+      </View>
+    ) : variant === "card" ? (
       <View layout={CARD_CONTAINER_LAYOUT}>
         <View layout={TOP_ROW_LAYOUT}>
           {project === null ? null : (

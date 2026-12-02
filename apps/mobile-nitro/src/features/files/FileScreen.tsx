@@ -25,6 +25,7 @@ import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
+import { preferencesAtom } from "../../state/preferences.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { Markdown } from "../markdown/Markdown.tsx";
@@ -206,7 +207,11 @@ function TextFile(
   const insets = useSafeArea("left", "right");
   const { threadRef, cwd, path } = props;
   const [rendered, setRendered] = useState(props.line === undefined);
-  const [wordWrap, setWordWrap] = useState(false);
+  const defaultWordWrap = useAtomValue(preferencesAtom, (p) => p.codeWordBreak);
+  const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
+  const wordWrap = wordWrapOverride ?? defaultWordWrap;
+  const setWordWrap = (update: (current: boolean) => boolean) =>
+    setWordWrapOverride((current) => update(current ?? defaultWordWrap));
   const fileAtom = projectEnvironment.readFile({
     environmentId: threadRef.environmentId,
     input: { cwd, relativePath: path },

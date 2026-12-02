@@ -98,7 +98,14 @@ export type SettingsLinkScreen =
         | "VoiceModels"
         | "CloudVoice"
         | "ScheduledTask"
+        | "ScheduledTaskBranch"
+        | "ScheduledTaskThread"
         | "Project"
+        | "LicenseDetail"
+        | "OverflowChats"
+        | "OverflowPullRequests"
+        | "OverflowIssues"
+        | "OverflowUsage"
       >;
     };
 
@@ -113,6 +120,8 @@ const SETTINGS_PAGES: Readonly<Record<string, SettingsLinkScreen>> = {
   "environment-new": { name: "AddEnvironment" },
   notifications: { name: "Notifications" },
   appearance: { name: "Appearance" },
+  "thread-rows": { name: "ThreadRows" },
+  navigation: { name: "NavigationTabs" },
   language: { name: "Language" },
   "project-grouping": { name: "General" },
   "follow-ups": { name: "Chat" },

@@ -47,10 +47,13 @@ import { useThreadDevicePreviewCount } from "../../state/device.ts";
 import { useCanMoveThreads } from "../../state/peerLinks.ts";
 import { useServerBrowserEnabled, useThreadServerBrowserTabCount } from "../../state/preview.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { resumeThreadRun, stopThread, useThreadRunControls } from "../../state/threadRun.ts";
 import {
   composerSettingsAtom,
+  environmentProjects,
   environmentThreadDetails,
   environmentThreadShells,
   threadEnvironment,
@@ -281,9 +284,30 @@ export function ThreadScreen() {
     );
   };
 
+  const toolCallVisibility = useAtomValue(preferencesAtom, (p) => p.toolCallVisibility);
+  const projectId = shell?.projectId ?? thread?.projection.thread.projectId ?? null;
+
   useEffect(() => {
     void visitThread(threadRef);
   }, [threadRef]);
+
+  useEffect(() => {
+    if (projectId === null) return;
+    const project = appAtomRegistry.get(
+      environmentProjects.projectAtom({ environmentId, projectId }),
+    );
+    const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
+    if (
+      project === null ||
+      config === null ||
+      isScratchProject(project, config.scratchWorkspaceRoot)
+    ) {
+      return;
+    }
+    const last = readPreferences().lastThreadProject;
+    if (last?.environmentId === environmentId && last.projectId === projectId) return;
+    void savePreferences({ lastThreadProject: { environmentId, projectId } });
+  }, [environmentId, projectId]);
 
   const projection = thread?.projection ?? null;
   const isProviderSubagent = shell !== null && isProviderNativeSubagentThread(shell.source);
@@ -472,7 +496,7 @@ export function ThreadScreen() {
       worktreeSetupProps !== null && !setupTurnStarted ? null : activeWorkStartedAt,
       runlessWorkStartedAt !== null,
       feedCache,
-      { toolCallVisibility: "showAll", revealedMessageId: null },
+      { toolCallVisibility, revealedMessageId: null },
       m,
       locale,
     );
@@ -643,6 +667,7 @@ export function ThreadScreen() {
     setupTurnStarted,
     theme,
     threadId,
+    toolCallVisibility,
     worktreeSetupProps,
   ]);
 

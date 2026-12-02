@@ -107,6 +107,7 @@ export function TerminalSurface(
     readonly output: TerminalOutputState | null;
     readonly grid: TerminalGrid | null;
     readonly fontSize: number;
+    readonly fontFamily?: string;
     readonly theme: TerminalTheme;
     readonly appearance: "light" | "dark";
     readonly readOnly: boolean;
@@ -174,7 +175,7 @@ export function TerminalSurface(
       layout={{ flex: 1 }}
       terminalKey={props.terminalKey}
       fontSize={props.fontSize}
-      fontFamily="ui-monospace"
+      fontFamily={props.fontFamily ?? "ui-monospace"}
       focusRequest={props.focusRequest}
       readOnly={props.readOnly}
       autoFocus={props.autoFocus}

@@ -303,6 +303,8 @@ export type SettingsRoutes = {
   General: undefined;
   Language: undefined;
   Appearance: undefined;
+  ThreadRows: undefined;
+  NavigationTabs: undefined;
   Chat: undefined;
   Keyboard: undefined;
   Voice: undefined;
@@ -321,17 +323,25 @@ export type SettingsRoutes = {
   };
   ScheduledTasks: undefined;
   ScheduledTask: { readonly environmentId: EnvironmentId; readonly taskId: string | null };
+  ScheduledTaskBranch: undefined;
+  ScheduledTaskThread: undefined;
   Projects: undefined;
   Project: { readonly groupKey: string };
   About: undefined;
   ClientStorage: undefined;
   Diagnostics: undefined;
   Licenses: undefined;
+  LicenseDetail: { readonly entryKey: string };
   Legal: undefined;
   Labs: undefined;
   Archive: undefined;
   /** apps/mobile's ConnectOnboarding: the account's environments, after a T3 Connect sign-in. */
   ConnectOnboarding: undefined;
+  /** Overflow navigation tabs opened from the top of Settings when not pinned to the tab bar. */
+  OverflowChats: undefined;
+  OverflowPullRequests: undefined;
+  OverflowIssues: undefined;
+  OverflowUsage: undefined;
 };
 
 export type UsageRoutes = {
@@ -344,12 +354,17 @@ export type UsageRoutes = {
   };
 };
 
-/** The Chats and PRs tabs' stacks: their root screen, then the details they push. */
-export type TabStackRoutes = { Chats: undefined; PullRequestList: undefined } & DetailRoutes;
+/** The Chats, PRs, and Issues tabs' stacks: their root screen, then the details they push. */
+export type TabStackRoutes = {
+  Chats: undefined;
+  PullRequestList: undefined;
+  IssueList: undefined;
+} & DetailRoutes;
 
 export type TabRoutes = {
   Chats: undefined;
   PullRequests: undefined;
+  IssuesTab: undefined;
   UsageTab: undefined;
   SettingsTab: undefined;
 };

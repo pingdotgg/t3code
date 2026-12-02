@@ -12,6 +12,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { useMessages } from "../../i18n/messages.ts";
 import { filesystemEnvironment } from "../../state/filesystem.ts";
 import { defaultWorkspaceMode, type NewChatDraft, projectSettingsOf } from "../../state/newChat.ts";
+import { preferencesAtom } from "../../state/preferences.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { workspaceConnections } from "../../state/threadList.ts";
 import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
@@ -83,6 +84,7 @@ function useWorktreeRepositoryChoices(project: EnvironmentProject | null): {
 /** Where a new-thread draft runs, resolved against what the environment reports. */
 export function useNewChatContext(draft: NewChatDraft) {
   const m = useMessages();
+  const useLastProject = useAtomValue(preferencesAtom, (p) => p.useLastProjectForNewThreads);
   const targets = useAtomValue(newChatTargetsAtom);
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
   const target =
@@ -102,7 +104,12 @@ export function useNewChatContext(draft: NewChatDraft) {
   const projects = environmentAllProjects.filter(
     (project) => !isScratchProject(project, config?.scratchWorkspaceRoot),
   );
-  const fallbackProject = useDefaultProject(environmentId, projects);
+  const latestProject = useDefaultProject(environmentId, projects);
+  const fallbackProject = useLastProject
+    ? latestProject
+    : projects.length === 1
+      ? (projects[0] ?? null)
+      : null;
   const explicitProject =
     draft.projectId === null
       ? null

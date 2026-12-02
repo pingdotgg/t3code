@@ -336,28 +336,53 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
             {m(msg("Connect an environment in Settings to start a thread."))}
           </Text>
         ) : project === null ? (
-          <View layout={{ alignItems: "center", gap: 16 }}>
-            <Text fontSize={17} color={theme.secondary} numberOfLines={0}>
-              {m(msg`${{ environment: target.label }} has no projects yet.`)}
-            </Text>
-            <View layout={{ flexDirection: "row", gap: 10 }}>
-              <Button
-                label={m(msg("Add project"))}
-                icon="plus"
-                tone="primary"
-                onPress={addProject}
-              />
-              {scratchOffered ? (
+          projects.length > 0 ? (
+            <View layout={{ alignItems: "center", gap: 16 }}>
+              <Text fontSize={17} color={theme.secondary} numberOfLines={0}>
+                {m(msg("Choose a project to start a new thread."))}
+              </Text>
+              <View layout={{ flexDirection: "row", gap: 10 }}>
                 <Button
-                  label={openingScratch ? m(msg("Starting…")) : m(msg("No project"))}
-                  icon="text.bubble"
-                  tone="secondary"
-                  disabled={!scratchReady || openingScratch}
-                  onPress={() => void selectScratch()}
+                  label={m(msg("Choose project"))}
+                  icon="folder"
+                  tone="primary"
+                  onPress={chooseProject}
                 />
-              ) : null}
+                {scratchOffered ? (
+                  <Button
+                    label={openingScratch ? m(msg("Starting…")) : m(msg("No project"))}
+                    icon="text.bubble"
+                    tone="secondary"
+                    disabled={!scratchReady || openingScratch}
+                    onPress={() => void selectScratch()}
+                  />
+                ) : null}
+              </View>
             </View>
-          </View>
+          ) : (
+            <View layout={{ alignItems: "center", gap: 16 }}>
+              <Text fontSize={17} color={theme.secondary} numberOfLines={0}>
+                {m(msg`${{ environment: target.label }} has no projects yet.`)}
+              </Text>
+              <View layout={{ flexDirection: "row", gap: 10 }}>
+                <Button
+                  label={m(msg("Add project"))}
+                  icon="plus"
+                  tone="primary"
+                  onPress={addProject}
+                />
+                {scratchOffered ? (
+                  <Button
+                    label={openingScratch ? m(msg("Starting…")) : m(msg("No project"))}
+                    icon="text.bubble"
+                    tone="secondary"
+                    disabled={!scratchReady || openingScratch}
+                    onPress={() => void selectScratch()}
+                  />
+                ) : null}
+              </View>
+            </View>
+          )
         ) : isScratchDraft ? (
           <>
             <Text fontSize={24} fontWeight="medium" color={theme.foreground}>

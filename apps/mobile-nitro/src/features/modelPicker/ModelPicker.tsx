@@ -3,8 +3,10 @@ import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   DEFAULT_SERVER_SETTINGS,
+  managedRuntimeModeDenial,
   type EnvironmentId,
   type ModelSelection,
+  type ProjectId,
   type ProviderOptionDescriptor,
   type RuntimeMode,
   type ThreadId,
@@ -67,19 +69,36 @@ import {
 import { ProviderIcon } from "./ProviderIcon.tsx";
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
+export type DraftModelPickerTarget = {
+  readonly kind: "draft";
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId | null;
+  readonly selection: ModelSelection | null;
+  readonly runtimeMode: RuntimeMode;
+  readonly onSelectModel: (selection: ModelSelection) => void;
+  readonly onUpdateRuntimeMode: (runtimeMode: RuntimeMode) => void;
+};
+type PickerTarget = ThreadRef | DraftModelPickerTarget;
 type Rail = "favorites" | string;
 type Filters = { readonly favoritesOnly: boolean; readonly showLegacy: boolean };
 
+function isDraftTarget(target: PickerTarget | null): target is DraftModelPickerTarget {
+  return target !== null && "kind" in target && target.kind === "draft";
+}
+
 // apps/mobile's RUNTIME_MODE_CHOICES labels.
-const RUNTIME_MODES: ReadonlyArray<{ readonly mode: RuntimeMode; readonly label: string }> = [
+export const RUNTIME_MODE_CHOICES: ReadonlyArray<{
+  readonly mode: RuntimeMode;
+  readonly label: string;
+}> = [
   { mode: "approval-required", label: msg("Supervised") },
   { mode: "auto-accept-edits", label: msg("Auto-accept edits") },
   { mode: "auto", label: msg("Auto") },
   { mode: "full-access", label: msg("Full access") },
 ];
 
-// The picker is one native sheet, reused: these say which thread it edits and how it filters.
-const targetAtom = Atom.make<ThreadRef | null>(null).pipe(Atom.keepAlive);
+// The picker is one native sheet, reused: these say which thread or draft it edits and how it filters.
+const targetAtom = Atom.make<PickerTarget | null>(null).pipe(Atom.keepAlive);
 const queryAtom = Atom.make("").pipe(Atom.keepAlive);
 const filtersAtom = Atom.make<Filters>({ favoritesOnly: false, showLegacy: false }).pipe(
   Atom.keepAlive,
@@ -421,7 +440,9 @@ function OptionsCardView() {
   if (state === null) return null;
 
   const hairline = themeColorWithAlpha(theme.foreground, theme.appearance === "dark" ? 0.1 : 0.08);
-  const runtimeLabel = RUNTIME_MODES.find((choice) => choice.mode === state.runtimeMode)?.label;
+  const runtimeLabel = RUNTIME_MODE_CHOICES.find(
+    (choice) => choice.mode === state.runtimeMode,
+  )?.label;
   const runtimeTitle = m(msg({ context: "agent permission mode setting" })`Runtime`);
 
   const rows: Array<{ readonly key: string; readonly node: ReactNode }> = [];
@@ -542,7 +563,27 @@ function ModelPickerContent() {
   const query = useAtomValue(queryAtom);
   const filters = useAtomValue(filtersAtom);
   const railChoice = useAtomValue(railAtom);
-  const { config, options, selection, current, runtimeMode } = useThreadPicks(target);
+  const threadTarget = isDraftTarget(target) ? null : target;
+  const draftTarget = isDraftTarget(target) ? target : null;
+  const threadPicks = useThreadPicks(threadTarget);
+  const draftConfig = useAtomValue(
+    serverEnvironment.configValueAtom(draftTarget?.environmentId ?? null),
+  );
+  const draftOptions = draftTarget
+    ? buildModelOptions(draftConfig, draftTarget.selection, draftTarget.projectId)
+    : [];
+  const draftCurrent = draftTarget
+    ? (draftOptions.find(
+        (option) =>
+          option.selection.instanceId === draftTarget.selection?.instanceId &&
+          option.selection.model === draftTarget.selection.model,
+      ) ?? null)
+    : null;
+  const config = draftTarget ? draftConfig : threadPicks.config;
+  const options = draftTarget ? draftOptions : threadPicks.options;
+  const selection = draftTarget ? draftTarget.selection : threadPicks.selection;
+  const current = draftTarget ? draftCurrent : threadPicks.current;
+  const runtimeMode = draftTarget ? draftTarget.runtimeMode : threadPicks.runtimeMode;
 
   const favorites = resolveModelPreferences(config?.settings ?? DEFAULT_SERVER_SETTINGS).favorites;
   const favoriteKeys = new Set(
@@ -586,10 +627,12 @@ function ModelPickerContent() {
     : filtered;
 
   const descriptors = optionDescriptors(current, selection);
-  const runtimeModes = RUNTIME_MODES.filter(
+  const runtimeModes = RUNTIME_MODE_CHOICES.filter(
     (choice) =>
-      current?.supportedRuntimeModes === undefined ||
-      current.supportedRuntimeModes.includes(choice.mode),
+      (current?.supportedRuntimeModes === undefined ||
+        current.supportedRuntimeModes.includes(choice.mode)) &&
+      (managedRuntimeModeDenial(config?.managedPolicy, choice.mode) === undefined ||
+        choice.mode === runtimeMode),
   );
 
   const actionsRef = useRef<PickerActions>({
@@ -604,11 +647,15 @@ function ModelPickerContent() {
       selectRail: (id) => appAtomRegistry.set(railAtom, id),
       selectModel: (option) => {
         if (target === null) return;
+        const nextSelection =
+          option.key === current?.key && selection ? selection : option.selection;
+        if (isDraftTarget(target)) {
+          appAtomRegistry.set(targetAtom, { ...target, selection: nextSelection });
+          target.onSelectModel(nextSelection);
+          return;
+        }
         // The same model keeps its options; another model starts from its own defaults.
-        selectThreadModel(
-          target,
-          option.key === current?.key && selection ? selection : option.selection,
-        );
+        selectThreadModel(target, nextSelection);
       },
       toggleFavorite: (option) => {
         const settings = config?.settings;
@@ -631,12 +678,23 @@ function ModelPickerContent() {
         });
       },
       setOption: (id, value) => {
-        if (target !== null && selection) {
-          selectThreadModel(target, withOption(selection, id, value));
+        if (target === null || !selection) return;
+        const nextSelection = withOption(selection, id, value);
+        if (isDraftTarget(target)) {
+          appAtomRegistry.set(targetAtom, { ...target, selection: nextSelection });
+          target.onSelectModel(nextSelection);
+          return;
         }
+        selectThreadModel(target, nextSelection);
       },
       setRuntimeMode: (mode) => {
-        if (target !== null) setComposerRuntimeMode(target, mode);
+        if (target === null) return;
+        if (isDraftTarget(target)) {
+          appAtomRegistry.set(targetAtom, { ...target, runtimeMode: mode });
+          target.onUpdateRuntimeMode(mode);
+          return;
+        }
+        setComposerRuntimeMode(target, mode);
       },
     };
   });
@@ -845,9 +903,8 @@ const filterItems = (filters: Filters) => [
   { id: "showLegacy", title: mNow(msg("Show legacy models")), on: filters.showLegacy },
 ];
 
-/** Opens the native model sheet for `ref`. Its React root is created once and reused. */
-export function openModelPicker(ref: ThreadRef): void {
-  appAtomRegistry.set(targetAtom, ref);
+function presentModelSheet(target: PickerTarget): void {
+  appAtomRegistry.set(targetAtom, target);
   appAtomRegistry.set(queryAtom, "");
   appAtomRegistry.set(railAtom, null);
   if (sheet === undefined) {
@@ -872,4 +929,14 @@ export function openModelPicker(ref: ThreadRef): void {
     },
     () => appAtomRegistry.set(queryAtom, ""),
   );
+}
+
+/** Opens the native model sheet for `ref`. Its React root is created once and reused. */
+export function openModelPicker(ref: ThreadRef): void {
+  presentModelSheet(ref);
+}
+
+/** Opens the native model sheet for an external draft (e.g. a scheduled task). */
+export function openModelPickerForDraft(target: Omit<DraftModelPickerTarget, "kind">): void {
+  presentModelSheet({ ...target, kind: "draft" });
 }

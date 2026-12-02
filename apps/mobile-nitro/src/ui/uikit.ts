@@ -207,6 +207,12 @@ export function setComposeTabHidden(hidden: boolean): void {
   native.setComposeTabHidden(hidden);
 }
 
+/** Android-only: switches bottom navigation between One UI floating pill and Material docked bar. */
+export function setAndroidNavigationStyle(style: "one-ui" | "material"): void {
+  native ??= new T3UIKit();
+  native.setAndroidNavigationStyle(style);
+}
+
 /** A native alert with Cancel and `actionTitle`; resolves whether the action was chosen. */
 export function confirmAction(input: {
   readonly title: string;

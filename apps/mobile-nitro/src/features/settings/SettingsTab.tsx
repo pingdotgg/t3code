@@ -3,34 +3,45 @@ import { msg } from "gt-i18n";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { createSheetStackNavigator } from "../../navigation/createSheetStackNavigator.tsx";
+import { detailScreens } from "../../navigation/detailScreens.tsx";
 import { routePresentation } from "../../navigation/routePresentations.ts";
-import type { AddProjectRoutes, SettingsRoutes } from "../../routes.ts";
-import { addProjectScreens } from "../projects/addProjectStack.tsx";
+import type { DetailRoutes, SettingsRoutes, UsageRoutes } from "../../routes.ts";
+import { HomeScreen } from "../home/HomeScreen.tsx";
+import { IssuesScreen } from "../issues/IssuesScreen.tsx";
+import { PullRequestsScreen } from "../pull-requests/PullRequestsScreen.tsx";
+import { UsageAccountScreen } from "../usage/UsageAccountScreen.tsx";
+import { UsageScreen } from "../usage/UsageScreen.tsx";
 import {
   AboutScreen,
   ClientStorageScreen,
   DiagnosticsScreen,
   LegalScreen,
+  LicenseDetailScreen,
   LicensesScreen,
 } from "./AboutScreens.tsx";
 import { AddEnvironmentScreen } from "./AddEnvironmentScreen.tsx";
+import { AppearanceScreen } from "./AppearanceScreen.tsx";
+import { ArchiveScreen } from "./ArchiveScreen.tsx";
+import { ConnectOnboardingScreen } from "./ConnectOnboardingScreen.tsx";
 import { EnvironmentScreen } from "./EnvironmentScreen.tsx";
 import { EnvironmentsScreen } from "./EnvironmentsScreen.tsx";
-import { AppearanceScreen } from "./AppearanceScreen.tsx";
-import { ConnectOnboardingScreen } from "./ConnectOnboardingScreen.tsx";
-import { ArchiveScreen } from "./ArchiveScreen.tsx";
 import { LabsScreen } from "./LabsScreen.tsx";
+import { NavigationTabsScreen } from "./NavigationTabsScreen.tsx";
 import { NotificationsScreen } from "./NotificationsScreen.tsx";
 import { ChatScreen, GeneralScreen, KeyboardScreen, LanguageScreen } from "./PreferencePages.tsx";
 import { ProjectScreen, ProjectsScreen } from "./ProjectsScreen.tsx";
 import { ProvidersScreen } from "./ProvidersScreen.tsx";
+import { ScheduledTaskBranchScreen, ScheduledTaskThreadScreen } from "./ScheduledTaskPickers.tsx";
 import { ScheduledTaskScreen, ScheduledTasksScreen } from "./ScheduledTasksScreen.tsx";
 import { SERVER_SETTINGS_TITLES, ServerSettingsScreen } from "./ServerSettingsScreen.tsx";
 import { SettingsScreen } from "./SettingsScreen.tsx";
 import { IssueTrackerScreen, SourceControlProviderScreen } from "./SourceControlScreens.tsx";
+import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
 import { CloudVoiceScreen, VoiceModelsScreen, VoiceScreen } from "./VoiceScreens.tsx";
 
-const SettingsStack = createSheetStackNavigator<SettingsRoutes & AddProjectRoutes>();
+const SettingsStack = createSheetStackNavigator<
+  SettingsRoutes & DetailRoutes & Pick<UsageRoutes, "UsageAccount">
+>();
 
 export function SettingsTab() {
   const m = useMessages();
@@ -75,6 +86,16 @@ export function SettingsTab() {
         name="Appearance"
         component={AppearanceScreen}
         options={{ title: m(msg("Appearance")) }}
+      />
+      <SettingsStack.Screen
+        name="ThreadRows"
+        component={ThreadRowsScreen}
+        options={{ title: m(msg("Thread rows")) }}
+      />
+      <SettingsStack.Screen
+        name="NavigationTabs"
+        component={NavigationTabsScreen}
+        options={{ title: m(msg("Navigation tabs")) }}
       />
       <SettingsStack.Screen
         name="Chat"
@@ -139,6 +160,16 @@ export function SettingsTab() {
         })}
       />
       <SettingsStack.Screen
+        name="ScheduledTaskBranch"
+        component={ScheduledTaskBranchScreen}
+        options={{ title: m(msg("Base branch")) }}
+      />
+      <SettingsStack.Screen
+        name="ScheduledTaskThread"
+        component={ScheduledTaskThreadScreen}
+        options={{ title: m(msg("Destination")) }}
+      />
+      <SettingsStack.Screen
         name="Projects"
         component={ProjectsScreen}
         options={{ title: m(msg("Projects")) }}
@@ -169,6 +200,11 @@ export function SettingsTab() {
         options={{ title: m(msg("Open source licenses")) }}
       />
       <SettingsStack.Screen
+        name="LicenseDetail"
+        component={LicenseDetailScreen}
+        options={{ title: m(msg("License notice")) }}
+      />
+      <SettingsStack.Screen
         name="Legal"
         component={LegalScreen}
         options={{ title: m(msg({ context: "legal documents page title" })`Legal`) }}
@@ -188,7 +224,32 @@ export function SettingsTab() {
         component={ArchiveScreen}
         options={{ title: m(msg("Archived threads")) }}
       />
-      {addProjectScreens(m)}
+      <SettingsStack.Screen
+        name="OverflowChats"
+        component={HomeScreen}
+        options={{ title: m(msg({ context: "navigation tab, list of chat threads" })`Chats`) }}
+      />
+      <SettingsStack.Screen
+        name="OverflowPullRequests"
+        component={PullRequestsScreen}
+        options={{ title: m(msg("Pull requests")) }}
+      />
+      <SettingsStack.Screen
+        name="OverflowIssues"
+        component={IssuesScreen}
+        options={{ title: m(msg({ context: "screen title, list of issues" })`Issues`) }}
+      />
+      <SettingsStack.Screen
+        name="OverflowUsage"
+        component={UsageScreen}
+        options={{ title: m(msg({ context: "navigation tab, provider usage limits" })`Usage`) }}
+      />
+      <SettingsStack.Screen
+        name="UsageAccount"
+        component={UsageAccountScreen}
+        options={{ title: m(msg({ context: "screen title" })`Account`) }}
+      />
+      {detailScreens(m)}
     </SettingsStack.Navigator>
   );
 }

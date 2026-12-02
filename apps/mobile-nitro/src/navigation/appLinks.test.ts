@@ -55,6 +55,18 @@ describe("parseAppLink", () => {
       environmentId: "env",
       threadId: "thread",
     });
+    expect(parseAppLink("t3nitro://settings/thread-rows")).toEqual({
+      kind: "settings",
+      screen: { name: "ThreadRows" },
+    });
+    expect(parseAppLink("t3nitro://settings/navigation")).toEqual({
+      kind: "settings",
+      screen: { name: "NavigationTabs" },
+    });
+    expect(parseAppLink("t3nitro://settings/diagnostics")).toEqual({
+      kind: "settings",
+      screen: { name: "Diagnostics" },
+    });
   });
 
   it("parses workflow runs and all thread sub-routes", () => {

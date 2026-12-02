@@ -9,6 +9,8 @@ import {
 } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
+import { appearanceTypographyAtom, useAppearanceTypography } from "../../ui/fonts.ts";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { type MarkdownImage, markdownLinksJson, markdownParts } from "./markdownDocument.ts";
 import { fileLinkColor, markdownStyleJson } from "./markdownStyle.ts";
@@ -57,7 +59,8 @@ export function prewarmMarkdown(
 ): void {
   if (text.trim().length === 0) return;
   prewarmHost ??= new T3MarkdownView();
-  const styleJson = markdownStyleJson(theme, m);
+  const typography = appAtomRegistry.get(appearanceTypographyAtom);
+  const styleJson = markdownStyleJson(theme, m, typography);
   const fileColor = fileLinkColor(theme);
   const width = options?.width ?? 0;
   if (options?.splitImages) {
@@ -142,9 +145,10 @@ const MarkdownText = memo(function MarkdownText(props: {
   readonly onBlockSlotsLayout?: ((layoutJson: string) => void) | undefined;
 }) {
   const theme = useTheme();
+  const typography = useAppearanceTypography();
   const requestLayout = useContext(RootLayoutContext);
   const m = useMessages();
-  const styleJson = markdownStyleJson(theme, m);
+  const styleJson = markdownStyleJson(theme, m, typography);
   const linksJson = markdownLinksJson(props.text, fileLinkColor(theme));
   const { onLinkPress, onTaskListItemPress, onBlockSlotsLayout } = props;
   const bind = useCallback(

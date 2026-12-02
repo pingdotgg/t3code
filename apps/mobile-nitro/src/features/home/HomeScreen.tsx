@@ -30,6 +30,11 @@ import {
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { createThreadRowProviderInstanceResolver } from "@t3tools/client-runtime/state/thread-provider-instance";
 import {
+  MOBILE_DEFAULT_STORED_LAYOUT,
+  resolveSidebarRowLayout,
+  withoutSidebarRowItem,
+} from "@t3tools/client-runtime/thread-row-layout";
+import {
   type EnvironmentId,
   type EnvironmentMachineKind,
   THREAD_JUMP_KEYBINDING_COMMANDS,
@@ -567,6 +572,14 @@ function ChatsContent() {
     () => createThreadRowProviderInstanceResolver(providersByEnvironmentId),
     [providersByEnvironmentId],
   );
+  const threadRowLayout = useMemo(
+    () =>
+      withoutSidebarRowItem(
+        resolveSidebarRowLayout(preferences.threadRowLayout, MOBILE_DEFAULT_STORED_LAYOUT),
+        "terminals",
+      ),
+    [preferences.threadRowLayout],
+  );
   const contextFor = useCallback(
     (item: ThreadListV2ThreadListItem): ThreadRowContext => {
       const { thread, pinned } = item.item;
@@ -599,6 +612,7 @@ function ChatsContent() {
           ? searchMatches.get(matchKey)
           : undefined,
         searchQuery: rowSearchQuery,
+        rowLayout: threadRowLayout,
       };
     },
     [
@@ -616,6 +630,7 @@ function ChatsContent() {
       layout.contentOnlyThreadKeys,
       searchMatches,
       rowSearchQuery,
+      threadRowLayout,
     ],
   );
   const toggleShelf = useCallback((kind: ShelfKind) => {

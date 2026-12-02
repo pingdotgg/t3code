@@ -6,15 +6,22 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages, type MessageResolver } from "../../i18n/messages.ts";
+import {
+  NAVIGATION_TAB_SETTINGS_LABELS,
+  overflowNavigationTabs,
+  type NavigationTab,
+} from "../../navigation/navigationTabs.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
 import { environmentCatalog } from "../../state/environments.ts";
+import { preferencesAtom } from "../../state/preferences.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { NOT_AVAILABLE_YET } from "./controls.tsx";
 import { useSettingsEnvironmentMenu } from "./EnvironmentPicker.tsx";
+import { NAVIGATION_TAB_ICONS } from "./NavigationTabsScreen.tsx";
 import { filterSettingsSections } from "./settingsSearch.ts";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
 
@@ -40,8 +47,21 @@ interface SettingsListSection {
 const serverPage = (page: SettingsRoutes["ServerSettings"]["page"]) => (navigation: Navigation) =>
   navigation.push("ServerSettings", { page });
 
+const OVERFLOW_ROUTE: Readonly<
+  Record<
+    NavigationTab,
+    "OverflowChats" | "OverflowPullRequests" | "OverflowIssues" | "OverflowUsage"
+  >
+> = {
+  threads: "OverflowChats",
+  pullRequests: "OverflowPullRequests",
+  issues: "OverflowIssues",
+  usage: "OverflowUsage",
+};
+
 /** apps/mobile's settings list, in its groups. Terms mirror its settings search keywords. */
 function settingsSections(input: {
+  readonly overflowTabs: ReadonlyArray<NavigationTab>;
   readonly environmentCount: number;
   readonly accountLabel: string;
   readonly accountLoaded: boolean;
@@ -50,7 +70,21 @@ function settingsSections(input: {
 }): ReadonlyArray<SettingsListSection> {
   const m = input.m;
   const noServer = input.noServerTargets;
+  const overflowSection: ReadonlyArray<SettingsListSection> =
+    input.overflowTabs.length === 0
+      ? []
+      : [
+          {
+            rows: input.overflowTabs.map((tab) => ({
+              id: `overflow-${tab}`,
+              icon: NAVIGATION_TAB_ICONS[tab],
+              title: m(NAVIGATION_TAB_SETTINGS_LABELS[tab]),
+              open: (navigation) => navigation.push(OVERFLOW_ROUTE[tab], undefined),
+            })),
+          },
+        ];
   return [
+    ...overflowSection,
     {
       title: m(msg("Connections")),
       rows: [
@@ -110,6 +144,9 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`project grouping`,
             msg({ context: "settings search keyword" })`group projects`,
             msg({ context: "settings search keyword" })`organization`,
+            msg({ context: "settings search keyword" })`working section`,
+            msg({ context: "settings search keyword" })`use last project`,
+            msg({ context: "settings search keyword" })`new threads`,
           ],
           open: (navigation) => navigation.push("General", undefined),
         },
@@ -122,8 +159,42 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`dark mode`,
             msg({ context: "settings search keyword" })`light mode`,
             msg({ context: "settings search keyword" })`colors`,
+            msg({ context: "settings search keyword" })`tool calls`,
+            msg({ context: "settings search keyword" })`zen`,
+            msg({ context: "settings search keyword" })`font`,
+            msg({ context: "settings search keyword" })`text size`,
+            msg({ context: "settings search keyword" })`code size`,
+            msg({ context: "settings search keyword" })`word break`,
+            msg({ context: "settings search keyword" })`terminal size`,
+            "material you",
           ],
           open: (navigation) => navigation.push("Appearance", undefined),
+        },
+        {
+          id: "thread-rows",
+          icon: "text.alignleft",
+          title: m(msg("Thread rows")),
+          terms: [
+            msg({ context: "settings search keyword" })`thread list`,
+            msg({ context: "settings search keyword" })`row layout`,
+            msg({ context: "settings search keyword" })`row height`,
+            msg({ context: "settings search keyword" })`density`,
+            msg({ context: "settings search keyword" })`spacer`,
+          ],
+          open: (navigation) => navigation.push("ThreadRows", undefined),
+        },
+        {
+          id: "navigation-tabs",
+          icon: "line.3.horizontal",
+          title: m(msg("Navigation tabs")),
+          terms: [
+            msg({ context: "settings search keyword" })`tab bar`,
+            msg({ context: "settings search keyword" })`tab order`,
+            msg({ context: "settings search keyword" })`bottom tabs`,
+            msg({ context: "settings search keyword" })`hide tab`,
+            msg({ context: "settings search keyword" })`issues tab`,
+          ],
+          open: (navigation) => navigation.push("NavigationTabs", undefined),
         },
         {
           id: "chat",
@@ -296,6 +367,9 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`version`,
             msg({ context: "settings search keyword" })`client storage`,
             msg({ context: "settings search keyword" })`cache`,
+            msg({ context: "settings search keyword" })`diagnostics`,
+            msg({ context: "settings search keyword" })`crash log`,
+            msg({ context: "settings search keyword" })`connection traces`,
             msg({ context: "settings search keyword" })`legal`,
             msg({ context: "settings search keyword" })`privacy`,
             msg({ context: "settings search keyword" })`terms`,
@@ -325,11 +399,17 @@ export function SettingsScreen() {
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const account = useAtomValue(cloudAccountAtom);
   const accountLoaded = useAtomValue(cloudAccountLoadedAtom);
+  const preferences = useAtomValue(preferencesAtom);
   const environmentMenu = useSettingsEnvironmentMenu();
   const m = useMessages();
   const [query, setQuery] = useState("");
+  const overflowTabs = overflowNavigationTabs(
+    preferences.navigationTabOrder,
+    preferences.hiddenNavigationTabs,
+  );
   const sections = filterSettingsSections(
     settingsSections({
+      overflowTabs,
       environmentCount: catalog.entries.size,
       accountLabel: !accountLoaded
         ? m(msg("Checking"))

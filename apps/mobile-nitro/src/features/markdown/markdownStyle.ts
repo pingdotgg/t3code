@@ -12,12 +12,10 @@ import {
 import { msg } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
+import { DEFAULT_BASE_FONT_SIZE, resolveMarkdownFontSizes } from "../../state/preferences.logic.ts";
+import type { AppearanceTypography } from "../../ui/fonts.ts";
 import type { Theme } from "../../ui/theme.ts";
 
-// apps/mobile's resolveNativeMarkdownTypography at the default text size.
-const BODY_SIZE = 16;
-const BODY_LINE_HEIGHT = 23;
-const HEADING_SIZES = [21, 19, 17, 15, 15, 15];
 const SYSTEM = "System";
 // FontUtils maps this to the system monospaced face.
 const MONOSPACE = "ui-monospace";
@@ -89,29 +87,51 @@ function hostLinkVariants(linkColor: string) {
   });
 }
 
-// Keyed by resolver too: the native menu labels follow the UI language.
-const styleJsons = new WeakMap<Theme, WeakMap<MessageResolver, string>>();
+// Keyed by theme, resolver, and typography key so mounting a row costs no serialization.
+const styleJsons = new WeakMap<Theme, WeakMap<MessageResolver, Map<string, string>>>();
 
 /**
  * The renderer's StyleConfig as flat keys, mirroring apps/mobile's `enrichedStyle()` for an
  * assistant message. Every color the renderer reads is set: the native side has no defaults.
- * Built once per theme, so mounting a row costs no serialization.
+ * Built once per (theme, resolver, typography), so mounting a row costs no serialization.
  */
-export function markdownStyleJson(theme: Theme, resolve: MessageResolver): string {
+export function markdownStyleJson(
+  theme: Theme,
+  resolve: MessageResolver,
+  typography?: AppearanceTypography,
+): string {
   let byResolver = styleJsons.get(theme);
   if (byResolver === undefined) {
     byResolver = new WeakMap();
     styleJsons.set(theme, byResolver);
   }
-  let json = byResolver.get(resolve);
+  let byTypography = byResolver.get(resolve);
+  if (byTypography === undefined) {
+    byTypography = new Map();
+    byResolver.set(resolve, byTypography);
+  }
+  const cacheKey = typography?.key ?? "default";
+  let json = byTypography.get(cacheKey);
   if (json === undefined) {
-    json = buildStyleJson(theme, resolve);
-    byResolver.set(resolve, json);
+    if (byTypography.size >= 8) byTypography.clear();
+    json = buildStyleJson(theme, resolve, typography);
+    byTypography.set(cacheKey, json);
   }
   return json;
 }
 
-function buildStyleJson(theme: Theme, resolve: MessageResolver): string {
+function buildStyleJson(
+  theme: Theme,
+  resolve: MessageResolver,
+  typography?: AppearanceTypography,
+): string {
+  const sizes = resolveMarkdownFontSizes(
+    typography?.appearance.baseFontSize ?? DEFAULT_BASE_FONT_SIZE,
+    typography?.appearance.isCodeFontSizeCustom ? typography.appearance.codeFontSize : null,
+  );
+  const uiFamily = typography?.nativeUiFonts.regular ?? SYSTEM;
+  const uiBoldFamily = typography?.nativeUiFonts.bold ?? "";
+  const monoFamily = typography?.nativeMonoFont ?? MONOSPACE;
   const v = theme.variables;
   const bodyColor = hex(theme, v["--color-md-body"]);
   const strongColor = hex(theme, v["--color-md-strong"]);
@@ -120,13 +140,13 @@ function buildStyleJson(theme: Theme, resolve: MessageResolver): string {
   const codeBackground = hex(theme, v["--color-md-code-bg"]);
   const mutedColor = bodyColor;
   const body = {
-    FontSize: BODY_SIZE,
-    FontFamily: SYSTEM,
+    FontSize: sizes.body,
+    FontFamily: uiFamily,
     FontWeight: "",
     Color: bodyColor,
     MarginTop: 0,
     MarginBottom: 8,
-    LineHeight: BODY_LINE_HEIGHT,
+    LineHeight: sizes.bodyLineHeight,
   };
   const block = {
     MarginTop: 4,
@@ -136,9 +156,10 @@ function buildStyleJson(theme: Theme, resolve: MessageResolver): string {
     BorderColor: dividerColor,
   };
   const heading = (level: number) => {
-    const fontSize = HEADING_SIZES[level - 1]!;
+    const fontSize = sizes.headingSizes[level - 1]!;
     return {
       ...body,
+      FontFamily: uiBoldFamily || uiFamily,
       Color: strongColor,
       FontWeight: "bold",
       FontSize: fontSize,
@@ -155,13 +176,13 @@ function buildStyleJson(theme: Theme, resolve: MessageResolver): string {
     h5: heading(5),
     h6: heading(6),
     link: { FontFamily: "", Color: linkColor, Underline: false },
-    strong: { FontFamily: "", FontWeight: "bold", Color: strongColor },
+    strong: { FontFamily: uiBoldFamily, FontWeight: "bold", Color: strongColor },
     emphasis: { FontFamily: "", FontStyle: "italic" },
     strikethrough: { Color: theme.tertiary },
     underline: { Color: bodyColor },
     code: {
-      FontFamily: MONOSPACE,
-      FontSize: BODY_SIZE * 0.9,
+      FontFamily: monoFamily,
+      FontSize: sizes.inlineCode,
       Color: hex(theme, v["--color-foreground-secondary"]),
       BackgroundColor: TRANSPARENT,
       BorderColor: TRANSPARENT,
@@ -169,8 +190,9 @@ function buildStyleJson(theme: Theme, resolve: MessageResolver): string {
     codeBlock: {
       ...body,
       ...block,
-      FontFamily: MONOSPACE,
-      FontSize: BODY_SIZE * 0.9,
+      FontFamily: monoFamily,
+      FontSize: sizes.codeBlock,
+      LineHeight: sizes.codeBlockLineHeight,
       Color: hex(theme, v["--color-md-code-text"]),
       BackgroundColor: codeBackground,
       Padding: 12,
@@ -239,7 +261,7 @@ function buildStyleJson(theme: Theme, resolve: MessageResolver): string {
       BackgroundColor: codeBackground,
     },
     math: {
-      FontSize: BODY_SIZE * 1.15,
+      FontSize: Math.round(sizes.body * 1.15),
       Color: bodyColor,
       BackgroundColor: codeBackground,
       Padding: 12,

@@ -18,6 +18,10 @@ import { msg } from "gt-i18n";
 
 import { m } from "../../i18n/messages.ts";
 import { resolveHighlightLanguage } from "../../lib/highlightLanguage.ts";
+import {
+  DEFAULT_CODE_FONT_SIZE,
+  resolveCodeSurfaceMetrics,
+} from "../../state/preferences.logic.ts";
 
 /** apps/mobile's draft review comment, reduced to what the rows show. */
 export interface ReviewInlineComment {
@@ -117,14 +121,29 @@ function opaqueNativeHexColor(color: string, background: string): string {
   return `#${channels.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
 }
 
-// apps/mobile's default code surface (13 pt, compact rows), with the platform fonts.
-export function createNativeReviewDiffStyle(wordWrap: boolean) {
+export interface NativeReviewDiffTypography {
+  readonly codeFontSize: number;
+  readonly codeFontFamily: string;
+  readonly uiFontFamily: string;
+  readonly uiBoldFontFamily: string;
+}
+
+// apps/mobile's code surface, scaled by the user's code font size and font family preferences.
+export function createNativeReviewDiffStyle(
+  wordWrap: boolean,
+  typography?: NativeReviewDiffTypography,
+) {
+  const metrics = resolveCodeSurfaceMetrics(typography?.codeFontSize ?? DEFAULT_CODE_FONT_SIZE);
+  const codeFontFamily =
+    typography?.codeFontFamily === "ui-monospace"
+      ? "Menlo"
+      : (typography?.codeFontFamily ?? "Menlo");
   return {
     wordWrap,
-    codeFontFamily: "Menlo",
-    uiFontFamily: "System",
-    uiBoldFontFamily: "System",
-    rowHeight: NATIVE_REVIEW_DIFF_ROW_HEIGHT,
+    codeFontFamily,
+    uiFontFamily: typography?.uiFontFamily ?? "System",
+    uiBoldFontFamily: typography?.uiBoldFontFamily ?? "System",
+    rowHeight: metrics.rowHeight,
     contentWidth: NATIVE_REVIEW_DIFF_CONTENT_WIDTH,
     changeBarWidth: 4,
     gutterWidth: 40,
@@ -138,9 +157,9 @@ export function createNativeReviewDiffStyle(wordWrap: boolean) {
     fileHeaderPathRightPadding: 118,
     fileHeaderCountColumnWidth: 38,
     fileHeaderCountGap: 5,
-    codeFontSize: 12,
+    codeFontSize: metrics.fontSize,
     codeFontWeight: "regular",
-    lineNumberFontSize: 11,
+    lineNumberFontSize: metrics.lineNumberFontSize,
     lineNumberFontWeight: "regular",
     hunkFontSize: 11,
     hunkFontWeight: "medium",

@@ -5,11 +5,11 @@ import {
   CommandId,
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_SERVER_SETTINGS,
-  type EnvironmentId,
+  EnvironmentId,
   MessageId,
   type ModelSelection,
   type OrchestrationMessageContext,
-  type ProjectId,
+  ProjectId,
   type RuntimeMode,
   type ServerConfig,
   ThreadId,
@@ -23,6 +23,8 @@ import { buildModelOptions } from "../features/modelPicker/modelOptions.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
 import type { DraftAttachment } from "./composerAttachments.ts";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { readPreferences, savePreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
 import { takeReviewComments } from "./reviewComments.ts";
@@ -71,12 +73,28 @@ export const newChatDraftAtom = Atom.make<NewChatDraft | null>(null).pipe(
   Atom.withLabel("nitro:new-chat-draft"),
 );
 
-/** Opens a draft that starts where the last one did. */
+/** Opens a draft: reuses the last project when `useLastProjectForNewThreads` is enabled. */
 export function beginNewChat(): void {
-  appAtomRegistry.set(
-    newChatDraftAtom,
-    freshDraft(appAtomRegistry.get(newChatDraftAtom) ?? undefined),
-  );
+  const preferences = readPreferences();
+  if (!preferences.useLastProjectForNewThreads) {
+    appAtomRegistry.set(newChatDraftAtom, freshDraft());
+    return;
+  }
+  const previous = appAtomRegistry.get(newChatDraftAtom);
+  const remembered = preferences.lastThreadProject;
+  const seed =
+    remembered !== null
+      ? {
+          environmentId: EnvironmentId.make(remembered.environmentId),
+          projectId: ProjectId.make(remembered.projectId),
+        }
+      : previous !== null
+        ? { environmentId: previous.environmentId, projectId: previous.projectId }
+        : undefined;
+  appAtomRegistry.set(newChatDraftAtom, {
+    ...freshDraft(),
+    ...(seed === undefined ? {} : seed),
+  });
 }
 
 /** Opens a draft on the pull request's project, to run in the PR's worktree. */
@@ -249,6 +267,15 @@ export async function startNewChat(input: {
     chips.restore();
     return { failure: outcome.message };
   }
-  appAtomRegistry.set(newChatDraftAtom, freshDraft(draft));
+  if (!isScratchProject(project, config?.scratchWorkspaceRoot)) {
+    const last = readPreferences().lastThreadProject;
+    if (last?.environmentId !== environmentId || last?.projectId !== project.id) {
+      void savePreferences({ lastThreadProject: { environmentId, projectId: project.id } });
+    }
+  }
+  appAtomRegistry.set(
+    newChatDraftAtom,
+    readPreferences().useLastProjectForNewThreads ? freshDraft(draft) : freshDraft(),
+  );
   return { failure: null, queued: outcome._tag === "Queued" };
 }

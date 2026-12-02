@@ -326,6 +326,68 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     AndroidAccelerometerSignal.setListener(listener)
   }
 
+  override fun isSystemColorsAvailable(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+  override fun getSystemColorPalettesJson(): String {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return ""
+    val ctx = AndroidHost.context
+    fun hex(resId: Int): String = String.format("#%06X", 0xFFFFFF and ctx.getColor(resId))
+    fun toneObj(dark: Boolean): String {
+      val primary = hex(if (dark) android.R.color.system_accent1_200 else android.R.color.system_accent1_600)
+      val onPrimary = hex(if (dark) android.R.color.system_accent1_800 else android.R.color.system_accent1_0)
+      val primaryContainer = hex(if (dark) android.R.color.system_accent1_700 else android.R.color.system_accent1_100)
+      val onPrimaryContainer = hex(if (dark) android.R.color.system_accent1_100 else android.R.color.system_accent1_900)
+      val inversePrimary = hex(if (dark) android.R.color.system_accent1_600 else android.R.color.system_accent1_200)
+      val secondaryContainer = hex(if (dark) android.R.color.system_accent2_700 else android.R.color.system_accent2_100)
+      val onSecondaryContainer = hex(if (dark) android.R.color.system_accent2_100 else android.R.color.system_accent2_900)
+      val tertiary = hex(if (dark) android.R.color.system_accent3_200 else android.R.color.system_accent3_600)
+      val tertiaryContainer = hex(if (dark) android.R.color.system_accent3_700 else android.R.color.system_accent3_100)
+      val onTertiaryContainer = hex(if (dark) android.R.color.system_accent3_100 else android.R.color.system_accent3_900)
+      val surface = hex(if (dark) android.R.color.system_neutral1_900 else android.R.color.system_neutral1_10)
+      val onSurface = hex(if (dark) android.R.color.system_neutral1_100 else android.R.color.system_neutral1_900)
+      val onSurfaceVariant = hex(if (dark) android.R.color.system_neutral2_200 else android.R.color.system_neutral2_700)
+      val surfaceContainer = hex(if (dark) android.R.color.system_neutral1_800 else android.R.color.system_neutral1_50)
+      val surfaceContainerHigh = hex(if (dark) android.R.color.system_neutral1_700 else android.R.color.system_neutral1_100)
+      val surfaceContainerHighest = hex(if (dark) android.R.color.system_neutral1_700 else android.R.color.system_neutral1_200)
+      val surfaceContainerLow = hex(if (dark) android.R.color.system_neutral1_900 else android.R.color.system_neutral1_50)
+      val surfaceContainerLowest = hex(if (dark) android.R.color.system_neutral1_1000 else android.R.color.system_neutral1_0)
+      val errorContainer = if (dark) "#93000A" else "#FFDAD6"
+      val onErrorContainer = if (dark) "#FFDAD6" else "#410002"
+      val outline = hex(if (dark) android.R.color.system_neutral2_400 else android.R.color.system_neutral2_500)
+      val outlineVariant = hex(if (dark) android.R.color.system_neutral2_700 else android.R.color.system_neutral2_200)
+      val scrim = "#000000"
+      return "{" +
+        "\"primary\":\"$primary\"," +
+        "\"onPrimary\":\"$onPrimary\"," +
+        "\"primaryContainer\":\"$primaryContainer\"," +
+        "\"onPrimaryContainer\":\"$onPrimaryContainer\"," +
+        "\"inversePrimary\":\"$inversePrimary\"," +
+        "\"secondaryContainer\":\"$secondaryContainer\"," +
+        "\"onSecondaryContainer\":\"$onSecondaryContainer\"," +
+        "\"tertiary\":\"$tertiary\"," +
+        "\"tertiaryContainer\":\"$tertiaryContainer\"," +
+        "\"onTertiaryContainer\":\"$onTertiaryContainer\"," +
+        "\"surface\":\"$surface\"," +
+        "\"onSurface\":\"$onSurface\"," +
+        "\"onSurfaceVariant\":\"$onSurfaceVariant\"," +
+        "\"surfaceContainer\":\"$surfaceContainer\"," +
+        "\"surfaceContainerHigh\":\"$surfaceContainerHigh\"," +
+        "\"surfaceContainerHighest\":\"$surfaceContainerHighest\"," +
+        "\"surfaceContainerLow\":\"$surfaceContainerLow\"," +
+        "\"surfaceContainerLowest\":\"$surfaceContainerLowest\"," +
+        "\"errorContainer\":\"$errorContainer\"," +
+        "\"onErrorContainer\":\"$onErrorContainer\"," +
+        "\"outline\":\"$outline\"," +
+        "\"outlineVariant\":\"$outlineVariant\"," +
+        "\"scrim\":\"$scrim\"" +
+        "}"
+    }
+    return "{\"light\":${toneObj(false)},\"dark\":${toneObj(true)}}"
+  }
+
+  override fun deviceManufacturer(): String = Build.MANUFACTURER ?: ""
+
+  override fun registerFontAsset(assetName: String): Boolean = assetName.isNotEmpty()
   private fun privateKey(scalar: ArrayBuffer) =
     KeyFactory.getInstance("EC").generatePrivate(ECPrivateKeySpec(BigInteger(1, scalar.toByteArray()), P256))
 
