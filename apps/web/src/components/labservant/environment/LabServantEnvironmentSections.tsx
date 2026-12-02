@@ -313,30 +313,32 @@ function EnvironmentSections(props: {
   };
 
   return (
-    <div className="mx-auto flex min-h-full w-full max-w-5xl min-w-0 flex-1 flex-col">
-      <TargetHeader
-        environmentId={environmentId}
-        view={view}
-        context={context}
-        capabilities={snapshot.capabilities}
-        browser={props.browser}
-        canAct={canAct}
-        devRunning={devRunning}
-        canOpenTerminal={thread?.openTerminal != null}
-        canOpenPreview={thread !== null}
-        act={fire}
-        onBack={props.onBack}
-        onOpenEditor={() => void openEditor()}
-        onOpenTerminal={() => thread?.openTerminal?.()}
-        onOpenPreview={openSite}
-        devOutputOpen={devOutputOpen}
-        onDevOutputOpenChange={setDevOutputOpen}
-      />
-      <div className="sticky top-0 z-10 flex items-center border-y bg-background px-3 py-1.5">
+    <div className="flex min-h-full w-full min-w-0 flex-1 flex-col">
+      <div className="w-full max-w-4xl min-w-0">
+        <TargetHeader
+          environmentId={environmentId}
+          view={view}
+          context={context}
+          capabilities={snapshot.capabilities}
+          browser={props.browser}
+          canAct={canAct}
+          devRunning={devRunning}
+          canOpenTerminal={thread?.openTerminal != null}
+          canOpenPreview={thread !== null}
+          act={fire}
+          onBack={props.onBack}
+          onOpenEditor={() => void openEditor()}
+          onOpenTerminal={() => thread?.openTerminal?.()}
+          onOpenPreview={openSite}
+          devOutputOpen={devOutputOpen}
+          onDevOutputOpenChange={setDevOutputOpen}
+        />
+      </div>
+      <div className="sticky top-0 z-10 border-y bg-background">
         <div
           role="tablist"
           aria-label={gt("Environment sections")}
-          className="flex min-w-0 flex-1 gap-1 overflow-x-auto"
+          className="flex w-full max-w-4xl min-w-0 gap-1 overflow-x-auto px-3 py-1.5"
         >
           {tabs.map((candidate) => (
             <button
@@ -364,7 +366,7 @@ function EnvironmentSections(props: {
           ))}
         </div>
       </div>
-      <div role="tabpanel" className="min-w-0 flex-1 px-4 py-3">
+      <div role="tabpanel" className="w-full max-w-4xl min-w-0 flex-1 px-4 py-3">
         {sections
           .filter((section) => section !== "status")
           .map((section) => (
