@@ -48,23 +48,25 @@ export function threadSearchPullRequests(thread: {
       .map((link, index) => ({ link, index, updatedAt: threadPullRequestUpdatedAtMs(link) }))
       .sort((left, right) => right.updatedAt - left.updatedAt || left.index - right.index);
     // The synced link carries the title, so the same PR from the branch would only shadow it.
-    // Only the URL names the host; another forge can share the repository path and number.
+    // Match by identity, since a link can be a comment or files-tab URL; only the URL names the
+    // host, and another forge can share the repository path and number.
     const branchPullRequest = thread.branchPullRequest;
-    const branchUrl = branchPullRequest?.url;
-    const branchHost = branchUrl && parseUrl(branchUrl)?.host;
-    const branchLink = thread.pullRequests.find((link) =>
+    const branchHost = branchPullRequest && parseUrl(branchPullRequest.url)?.host;
+    const branchLink =
       branchPullRequest && branchHost
-        ? link.number === branchPullRequest.number &&
-          link.repository.toLowerCase() === branchPullRequest.repository.toLowerCase() &&
-          parseUrl(link.url)?.host === branchHost
-        : false,
-    );
+        ? thread.pullRequests.find(
+            (link) =>
+              link.number === branchPullRequest.number &&
+              link.repository.toLowerCase() === branchPullRequest.repository.toLowerCase() &&
+              parseUrl(link.url)?.host === branchHost,
+          )
+        : undefined;
     return (branchLink ? [] : branch).concat(
       newestFirst.map(({ link }, index) => {
         const title = index < SEARCHED_PULL_REQUEST_TITLES ? link.snapshot?.title : null;
         const result = entry(link, title ?? null);
-        return link === branchLink && branchUrl && link.url !== branchUrl
-          ? { ...result, references: [...result.references, branchUrl] }
+        return branchPullRequest && link === branchLink && link.url !== branchPullRequest.url
+          ? { ...result, references: [...result.references, branchPullRequest.url] }
           : result;
       }),
     );
