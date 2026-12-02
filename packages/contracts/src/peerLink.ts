@@ -121,6 +121,16 @@ export const PeerLinkThreadInput = Schema.Struct({
 });
 export type PeerLinkThreadInput = typeof PeerLinkThreadInput.Type;
 
+export const PeerLinkThreadSubscribeInput = Schema.Struct({
+  ...PeerLinkThreadInput.fields,
+  /**
+   * The user opened the thread or asked to try again: a linked environment that does not answer
+   * may be started with its link's wake command. A client's automatic retries leave it out.
+   */
+  wake: Schema.optionalKey(Schema.Boolean),
+});
+export type PeerLinkThreadSubscribeInput = typeof PeerLinkThreadSubscribeInput.Type;
+
 export const PeerLinkThreadHistoryInput = Schema.Struct({
   ...PeerLinkThreadInput.fields,
   /** The `historyCursor` of the snapshot or of the page before. */

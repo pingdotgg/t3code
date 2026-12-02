@@ -304,6 +304,8 @@ export const keepLinkedThreadView = (
  */
 export const followLinkedThread = <E, R, E2, R2>(source: {
   readonly items: Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>;
+  /** What an automatic retry reads, when it should ask for less than the first read. */
+  readonly retryItems?: Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>;
   readonly historyPage: (cursor: string) => Effect.Effect<OrchestrationV2ThreadHistoryPage, E2, R2>;
   readonly previous?: LinkedThreadView | null;
 }): Stream.Stream<LinkedThreadView, E, R | R2> =>
@@ -388,19 +390,25 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
         });
       };
 
-      const attempt = (): Stream.Stream<
+      const attempt = (
+        items: Stream.Stream<OrchestrationV2ThreadStreamItem, E, R> = source.items,
+      ): Stream.Stream<
         | { readonly kind: "item"; readonly item: OrchestrationV2ThreadStreamItem }
         | { readonly kind: "unreachable"; readonly error: E },
         E,
         R
       > =>
-        source.items.pipe(
+        items.pipe(
           Stream.map((item) => ({ kind: "item" as const, item })),
           Stream.catch((error) =>
             isLinkedThreadUnreachable(error)
               ? Stream.make({ kind: "unreachable" as const, error }).pipe(
                   Stream.concat(
-                    Stream.unwrap(Effect.sleep(LINKED_THREAD_RETRY_MS).pipe(Effect.map(attempt))),
+                    Stream.unwrap(
+                      Effect.sleep(LINKED_THREAD_RETRY_MS).pipe(
+                        Effect.map(() => attempt(source.retryItems)),
+                      ),
+                    ),
                   ),
                 )
               : Stream.fail(error),

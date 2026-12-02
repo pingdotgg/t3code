@@ -54,6 +54,8 @@ const LINK_REDIRECT_URI = "http://127.0.0.1/t3code-peer-link";
  */
 export const probeTimeout = (origin: string) =>
   isLocalLoopbackHost(new URL(origin).hostname) ? Duration.seconds(3) : Duration.seconds(10);
+/** A machine that comes back at a new address each time keeps only its latest few. */
+const MAX_LINK_URLS = 8;
 /** How long a listing waits on a link's addresses; a real call still gives a waking peer `probeTimeout`. */
 const LIST_PROBE_TIMEOUT = Duration.seconds(3);
 
@@ -138,6 +140,15 @@ export class PeerLinks extends Context.Service<
     readonly wakeCommand: (
       environmentId: EnvironmentId,
     ) => Effect.Effect<Option.Option<string>, PeerLinkError>;
+    /**
+     * Puts addresses a wake reported for the peer ahead of the stored ones. Only addresses that
+     * linking would accept are kept, and `resolve` still sends the token only to one that answers
+     * as the peer.
+     */
+    readonly addUrls: (
+      environmentId: EnvironmentId,
+      urls: ReadonlyArray<string>,
+    ) => Effect.Effect<void>;
     /** Sets or clears the wake command. False when there is no such link. */
     readonly setWakeCommand: (
       environmentId: EnvironmentId,
@@ -828,6 +839,27 @@ const make = Effect.gen(function* () {
       Effect.map(Option.flatMap((row) => Option.fromNullishOr(row.wake_command))),
     );
 
+  const addUrls: PeerLinks["Service"]["addUrls"] = Effect.fn("PeerLinks.addUrls")(
+    function* (environmentId, urls) {
+      const fresh = (yield* Effect.forEach(urls, (url) => Effect.option(peerOrigin(url)))).flatMap(
+        (origin) =>
+          Option.isSome(origin) && !isOwnLoopback(new URL(origin.value).hostname)
+            ? [origin.value]
+            : [],
+      );
+      if (fresh.length === 0) return;
+      const row = yield* readRow(environmentId);
+      if (Option.isNone(row)) return;
+      const stored = yield* decodeUrls(row.value.urls_json);
+      const next = [...new Set([...fresh, ...stored])].slice(0, MAX_LINK_URLS);
+      yield* sql`
+        UPDATE peer_environment_links SET urls_json = ${yield* encodeUrls(next)}
+        WHERE environment_id = ${environmentId}
+      `;
+    },
+    Effect.ignoreCause({ log: true }),
+  );
+
   const setWakeCommand: PeerLinks["Service"]["setWakeCommand"] = (environmentId, command) =>
     sql<{ environment_id: string }>`
       UPDATE peer_environment_links SET wake_command = ${command}
@@ -850,6 +882,7 @@ const make = Effect.gen(function* () {
     recordOutcome,
     recordExpiry,
     wakeCommand,
+    addUrls,
     setWakeCommand,
   });
 });

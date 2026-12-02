@@ -11,6 +11,7 @@ import {
   type PeerLinkThreadInput,
   type PeerLinkThreadItemInput,
   PeerLinkThreadReadError,
+  type PeerLinkThreadSubscribeInput,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -40,7 +41,7 @@ import * as PeerLinks from "./PeerLinks.ts";
  */
 const SILENT_STREAM_TIMEOUT = Duration.seconds(75);
 const WAKE_COMMAND_TIMEOUT = Duration.minutes(2);
-/** How long a machine whose wake command succeeded may take to answer before it is woken again. */
+/** How long a machine whose wake command succeeded is shown as starting before it counts as not answering. */
 const WAKE_BOOT_GRACE = Duration.minutes(3);
 
 type WakeState =
@@ -67,7 +68,7 @@ export class PeerThreadRelay extends Context.Service<
   {
     /** A snapshot of the thread, then its live items, until the client or the peer ends it. */
     readonly subscribe: (
-      input: PeerLinkThreadInput,
+      input: PeerLinkThreadSubscribeInput,
     ) => Stream.Stream<OrchestrationV2ThreadStreamItem, PeerLinkThreadReadError>;
     /** The turns before a snapshot's window, as the owner's client pages them. */
     readonly historyPage: (
@@ -161,8 +162,21 @@ const make = Effect.gen(function* () {
         outputMode: "truncate",
       })
       .pipe(
-        Effect.map((output) =>
-          output.code === 0 ? null : wakeFailureMessage(Number(output.code)),
+        Effect.flatMap((output) =>
+          output.code === 0
+            ? // A machine that comes back at a new address prints it, one per line.
+              links
+                .addUrls(
+                  environmentId,
+                  output.stdout.split("\n").flatMap((line) => {
+                    const url = URL.parse(line.trim());
+                    return url?.protocol === "https:" || url?.protocol === "http:"
+                      ? [url.href]
+                      : [];
+                  }),
+                )
+                .pipe(Effect.as(null))
+            : Effect.succeed(wakeFailureMessage(Number(output.code))),
         ),
         Effect.catch((error) =>
           Effect.logWarning("A linked environment's wake command failed", {
@@ -187,14 +201,15 @@ const make = Effect.gen(function* () {
       );
 
   /**
-   * No address of the link answers. With a wake command set, the machine is started once and
-   * reads report it waking until it answers; a failed wake is reported once, and the next read
-   * wakes it again.
+   * No address of the link answers. Only a read the user asked for (`wakeRequested`) runs the
+   * wake command, and not while an earlier wake is still starting the machine: each start counts
+   * against the host's allowance. Other reads only report how the last wake went.
    */
   const notAnswering = Effect.fn("PeerThreadRelay.notAnswering")(function* (
     environmentId: EnvironmentId,
     label: string,
     error: PeerLinkError,
+    wakeRequested: boolean,
   ): Effect.fn.Return<never, PeerLinkThreadReadError> {
     const command = yield* links
       .wakeCommand(environmentId)
@@ -203,14 +218,14 @@ const make = Effect.gen(function* () {
       new PeerLinkThreadReadError({ reason: "unreachable", label, message, wake, cause: error });
     if (Option.isNone(command)) return yield* fail("none", error.message);
     const current = wakes.get(environmentId);
-    if (current?.state === "failed") {
-      wakes.delete(environmentId);
-      return yield* fail("failed", current.message);
-    }
     const now = yield* Clock.currentTimeMillis;
-    if (current === undefined || (current.until !== null && current.until <= now)) {
+    const starting = current?.state === "waking" && (current.until === null || current.until > now);
+    if (!starting && wakeRequested) {
       wakes.set(environmentId, { state: "waking", until: null });
       yield* runWake(environmentId, command.value);
+    } else if (!starting) {
+      if (current?.state === "failed") return yield* fail("failed", current.message);
+      return yield* fromLinkError(error, label);
     }
     return yield* fail("waking", `${label} is starting.`);
   });
@@ -223,6 +238,7 @@ const make = Effect.gen(function* () {
     input: PeerLinkThreadInput,
     route: string,
     params: Record<string, string>,
+    wakeRequested = false,
   ): Effect.fn.Return<
     {
       readonly label: string;
@@ -264,7 +280,7 @@ const make = Effect.gen(function* () {
       .pipe(
         Effect.catch((error) =>
           error.reason === "unreachable"
-            ? notAnswering(input.environmentId, label, error)
+            ? notAnswering(input.environmentId, label, error, wakeRequested)
             : Effect.fail(fromLinkError(error, label)),
         ),
       );
@@ -328,7 +344,7 @@ const make = Effect.gen(function* () {
 
   const subscribe: PeerThreadRelay["Service"]["subscribe"] = (input) =>
     Stream.unwrap(
-      open(input, PEER_LINK_THREAD_STREAM_ROUTE, {}).pipe(
+      open(input, PEER_LINK_THREAD_STREAM_ROUTE, {}, input.wake === true).pipe(
         Effect.map(({ label, response }) =>
           response.stream.pipe(
             Stream.timeoutOrElse({

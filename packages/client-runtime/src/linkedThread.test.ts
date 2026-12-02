@@ -92,6 +92,32 @@ it.effect("keeps what it read while a linked environment is out of reach, and as
   }),
 );
 
+it.effect("asks again with the retry's own read, not the first one", () =>
+  Effect.gen(function* () {
+    const reads: Array<string> = [];
+    const views = yield* Queue.unbounded<LinkedThreadView>();
+    yield* followLinkedThread({
+      items: Stream.suspend(() => {
+        reads.push("open");
+        return Stream.fail(failure("unreachable"));
+      }),
+      retryItems: Stream.suspend(() => {
+        reads.push("retry");
+        return Stream.make(snapshot(1)).pipe(Stream.concat(Stream.never));
+      }),
+      historyPage: () => Effect.die("unused"),
+    }).pipe(
+      Stream.runForEach((view) => Queue.offer(views, view)),
+      Effect.forkChild,
+    );
+
+    expect((yield* Queue.take(views)).error).toEqual(failure("unreachable"));
+    yield* TestClock.adjust(LINKED_THREAD_RETRY_MS);
+    expect((yield* Queue.take(views)).thread.sequence).toBe(1);
+    expect(reads).toEqual(["open", "retry"]);
+  }),
+);
+
 it.effect("keeps the thread a view showed while its reopened stream has read nothing", () =>
   Effect.gen(function* () {
     const attempts = [

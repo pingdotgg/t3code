@@ -24,6 +24,7 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -113,6 +114,7 @@ const makeLaptop = Effect.fnUntraced(function* (
   return {
     links: Context.get(linking, PeerLinks.PeerLinks),
     settings: Context.get(linking, ServerSettings.ServerSettingsService),
+    sql: Context.get(linking, SqlClient.SqlClient),
     relay: Context.get(relay, PeerThreadRelay.PeerThreadRelay),
     /** The status of each answer the relay got, once its headers arrived. */
     answered,
@@ -336,7 +338,7 @@ it.effect("gives up on an answer whose body never arrives", () =>
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("wakes a stopped linked machine with the link's wake command", () =>
+it.effect("wakes a stopped linked machine only when a read asks for it", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const b = yield* serveBox;
@@ -346,19 +348,20 @@ it.effect("wakes a stopped linked machine with the link's wake command", () =>
         Queue.offer(ran, input.args).pipe(Effect.andThen(Queue.take(outcomes)), Effect.flatten),
       );
       yield* linkTo(a.links, b);
-      const readOnce = a.relay.subscribe(input).pipe(Stream.runHead);
-      const failure = readOnce.pipe(
-        Effect.flip,
-        Effect.map(({ reason, wake, message }: PeerLinkThreadReadError) => ({
-          reason,
-          wake,
-          message,
-        })),
-      );
-      const exited = (code: number, stderr = "") =>
+      const read = (wake: boolean) => a.relay.subscribe({ ...input, wake }).pipe(Stream.runHead);
+      const failure = (wake: boolean) =>
+        read(wake).pipe(
+          Effect.flip,
+          Effect.map(({ reason, wake, message }: PeerLinkThreadReadError) => ({
+            reason,
+            wake,
+            message,
+          })),
+        );
+      const exited = (code: number, output: { stdout?: string; stderr?: string } = {}) =>
         Effect.succeed({
-          stdout: "",
-          stderr,
+          stdout: output.stdout ?? "",
+          stderr: output.stderr ?? "",
           code: code as ProcessRunner.ProcessRunOutput["code"],
           timedOut: false,
           stdoutTruncated: false,
@@ -366,33 +369,50 @@ it.effect("wakes a stopped linked machine with the link's wake command", () =>
           stdoutInvalidUtf8: false,
           stderrInvalidUtf8: false,
         });
-      const stopped = descriptorOf("environment-elsewhere", "Elsewhere", {
-        linkThreadStream: true,
-      });
+      // A stopped box: the only address the link knows answers as another machine.
+      // Peers here share the test's server, so this one gets a server of its own.
+      const elsewhere = yield* servePeer(
+        descriptorOf("environment-elsewhere", "Elsewhere", { linkThreadStream: true }),
+        Layer.empty,
+      ).pipe(Effect.provide(yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest))));
+      yield* a.sql`UPDATE peer_environment_links SET urls_json = ${JSON.stringify([elsewhere.url])}`;
+      expect(yield* failure(true)).toMatchObject({ reason: "unreachable", wake: "none" });
 
-      // Stopped, with no wake command: offline.
-      yield* Ref.set(b.descriptor, stopped);
-      expect(yield* failure).toMatchObject({ reason: "unreachable", wake: "none" });
-
-      // A failed wake is reported once by how it failed, never with its output, then tried again.
+      // A retry the user did not ask for never starts the machine.
       yield* a.links.setWakeCommand(box.environmentId, "fleetctl resume box");
-      yield* Queue.offer(outcomes, exited(1, "resuming box\nbox: no such machine\n"));
-      expect(yield* failure).toMatchObject({ wake: "waking" });
+      expect((yield* failure(false)).wake).toBeUndefined();
+      expect(yield* Queue.size(ran)).toBe(0);
+
+      // A failed wake says how it failed, never with its output, until the user tries again.
+      yield* Queue.offer(outcomes, exited(1, { stderr: "resuming box\nbox: no such machine\n" }));
+      expect(yield* failure(true)).toMatchObject({ wake: "waking" });
       expect((yield* Queue.take(ran)).at(-1)).toBe("fleetctl resume box");
-      expect(yield* failure).toEqual({
+      const failed = {
         reason: "unreachable",
         wake: "failed",
         message: "The wake command exited with code 1.",
-      });
-
-      // The wake runs once while the machine starts, and the thread reads once it answers.
-      expect(yield* failure).toMatchObject({ wake: "waking" });
-      expect((yield* Queue.take(ran)).at(-1)).toBe("fleetctl resume box");
-      expect(yield* failure).toMatchObject({ wake: "waking" });
+      };
+      expect(yield* failure(false)).toEqual(failed);
+      expect(yield* failure(false)).toEqual(failed);
       expect(yield* Queue.size(ran)).toBe(0);
-      yield* Ref.set(b.descriptor, box);
+
+      // While the machine starts, neither retries nor another open start it again.
       yield* Queue.offer(outcomes, exited(0));
-      expect(yield* readOnce).toMatchObject({ _tag: "Some", value: { kind: "snapshot" } });
+      expect(yield* failure(true)).toMatchObject({ wake: "waking" });
+      expect(yield* Queue.take(ran)).toBeDefined();
+      expect(yield* failure(true)).toMatchObject({ wake: "waking" });
+      expect(yield* failure(false)).toMatchObject({ wake: "waking" });
+      expect(yield* Queue.size(ran)).toBe(0);
+      // One that never answers stops showing as starting, and only the user wakes it again.
+      yield* TestClock.adjust(Duration.minutes(3));
+      expect((yield* failure(false)).wake).toBeUndefined();
+      expect(yield* Queue.size(ran)).toBe(0);
+
+      // It comes back at a new address, which the wake command prints.
+      yield* Queue.offer(outcomes, exited(0, { stdout: `resumed\n${b.url}\n` }));
+      expect(yield* failure(true)).toMatchObject({ wake: "waking" });
+      expect(yield* Queue.take(ran)).toBeDefined();
+      expect(yield* read(false)).toMatchObject({ _tag: "Some", value: { kind: "snapshot" } });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

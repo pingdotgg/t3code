@@ -81,7 +81,9 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
           environmentId,
           Stream.suspend(() =>
             followLinkedThread({
-              items: subscribe(WS_METHODS.peerLinksSubscribeThread, input),
+              // Only opening the view, or trying again, may start a stopped machine.
+              items: subscribe(WS_METHODS.peerLinksSubscribeThread, { ...input, wake: true }),
+              retryItems: subscribe(WS_METHODS.peerLinksSubscribeThread, input),
               historyPage: (cursor) =>
                 request(WS_METHODS.peerLinksThreadHistoryPage, { ...input, cursor }),
               previous: registry.get(kept),
