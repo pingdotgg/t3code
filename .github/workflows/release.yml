@@ -459,7 +459,6 @@ jobs:
           {
             echo "T3CODE_RELAY_CLIENT_OTLP_TRACES_URL=$url"
             echo "T3CODE_RELAY_CLIENT_OTLP_TRACES_DATASET=$dataset"
-            echo "T3CODE_RELAY_CLIENT_OTLP_TRACES_TOKEN=$token"
           } > "$RUNNER_TEMP/relay-client-tracing.env"
 
       - name: Upload relay client tracing config
