@@ -16,7 +16,12 @@ import { vcsEnvironment } from "../../state/vcs";
 import { useTerminalUiStateStore } from "../../terminalUiStateStore";
 import type { Thread } from "../../types";
 import { focusTerminal } from "../../lib/terminalFocus";
-import { resolveVisibleWorktreeSetup, resolveWorktreeSetupProgress } from "../ChatView.logic";
+import {
+  holdWorktreeSetupSnapshot,
+  resolveVisibleWorktreeSetup,
+  resolveWorktreeSetupProgress,
+  type HeldWorktreeSetup,
+} from "../ChatView.logic";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 
 // Share in-flight preparation retries across ChatView instances.
@@ -58,7 +63,8 @@ export function useWorktreeSetup(input: {
     readonly ownerKey: string;
   } | null>(null);
   // Retain the dropped snapshot until settled activity reaches the projection.
-  const [heldSnapshot, setHeldSnapshot] = useState<WorktreeSetupSnapshot | null>(null);
+  const [held, setHeld] = useState<HeldWorktreeSetup | null>(null);
+  const heldSnapshot = held?.snapshot ?? null;
   const started = startedSetup !== null && startedSetup.ownerKey === ownerKey;
   const target = started ? startedSetup : routeThreadRef;
   const runPreparing = activityRun?.status === "preparing";
@@ -92,13 +98,9 @@ export function useWorktreeSetup(input: {
     const routeChanged = heldFor.routeThreadRef !== routeThreadRef;
     setHeldFor({ routeThreadRef, latestSnapshot });
     if (routeChanged) {
-      setHeldSnapshot(null);
-    } else if (latestSnapshot) {
-      setHeldSnapshot((current) =>
-        current?.threadId === latestSnapshot.threadId && current.sequence > latestSnapshot.sequence
-          ? current
-          : latestSnapshot,
-      );
+      setHeld(null);
+    } else if (latestSnapshot !== undefined) {
+      setHeld((current) => holdWorktreeSetupSnapshot(current, latestSnapshot));
     }
   }
   const { snapshot: liveSnapshot, isPreparingWorktree } = resolveWorktreeSetupProgress({

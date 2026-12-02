@@ -310,6 +310,25 @@ export function shouldReleaseTimelineAnchorForToolActivity(input: {
 
 export { resolveVisibleWorktreeSetup } from "@t3tools/client-runtime/worktree-setup";
 
+export interface HeldWorktreeSetup {
+  readonly snapshot: WorktreeSetupSnapshot;
+  readonly released: boolean;
+}
+
+// The tracker restarts sequences once it drops a finished setup, so the next attempt wins.
+export function holdWorktreeSetupSnapshot(
+  held: HeldWorktreeSetup | null,
+  latest: WorktreeSetupSnapshot | null,
+): HeldWorktreeSetup | null {
+  if (latest === null) return held && { ...held, released: true };
+  return held &&
+    !held.released &&
+    held.snapshot.threadId === latest.threadId &&
+    held.snapshot.sequence > latest.sequence
+    ? held
+    : { snapshot: latest, released: false };
+}
+
 export function resolveWorktreeSetupProgress(input: {
   threadId: ThreadId;
   localPreparing: boolean;
