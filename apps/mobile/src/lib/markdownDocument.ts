@@ -93,7 +93,9 @@ function attribute(tag: string, name: string): string | null {
 }
 
 function markdownDestination(url: string): string {
-  return `<${url.replace(/&/g, "\\&").replace(/</g, "%3C").replace(/>/g, "%3E").replace(/\|/g, "%7C").replace(/\n/g, "")}>`;
+  const normalized = url.replace(/\n/g, "");
+  const escaped = normalized.replace(/&/g, isWindowsAbsolutePath(normalized) ? "&amp;" : "\\&");
+  return `<${escaped.replace(/</g, "%3C").replace(/>/g, "%3E").replace(/\|/g, "%7C")}>`;
 }
 
 const ANCHOR_TAG = /^<\/?a[\s/>]/i;
@@ -477,7 +479,7 @@ interface DestinationToken {
 /**
  * Markdown reads `C:\work\.t3` as `C:\work.t3`. Web keeps authored Windows destinations
  * literally (see `remarkKeepWindowsPaths` in shared), so escape their backslashes to give
- * both parsers here the same path. `\&` stays an escape, as `markdownWithHtml` emits it.
+ * both parsers here the same path.
  * Expects authored Markdown: already escaped output would be escaped twice.
  */
 function markdownWithWindowsPathDestinations(markdown: string): string {
@@ -495,7 +497,7 @@ function markdownWithWindowsPathDestinations(markdown: string): string {
       return;
     const start = token.start.offset;
     const end = token.end.offset;
-    const escaped = authored.replace(/\\(?!&)/g, "\\\\");
+    const escaped = authored.replaceAll("\\", "\\\\");
     // A bare destination ends at an unescaped `)`, so wrap it to keep `\)` inside.
     const angled = source[start - 1] === "<";
     edits.push({ start, end, content: angled ? escaped : `<${escaped}>` });
