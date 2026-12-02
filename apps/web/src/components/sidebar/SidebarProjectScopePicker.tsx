@@ -47,6 +47,7 @@ import {
   projectPickerTileCount,
   rankProjectsForPicker,
   summarizeProjectPickerActivity,
+  type ProjectPickerActivity,
   type ProjectPickerSize,
 } from "./projectPicker.logic";
 import {
@@ -56,6 +57,33 @@ import {
   type ProjectScopeItem,
 } from "./ProjectScopeRow";
 import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
+
+/**
+ * Chat activity per project while the stage shows. A hook of its own, so the compiler caches the
+ * walk over every thread and a keystroke in the search field does not repeat it.
+ */
+function useProjectPickerActivity(
+  projects: ReadonlyArray<SidebarProjectSnapshot>,
+  enabled: boolean,
+): {
+  readonly activity: ReadonlyMap<string, ProjectPickerActivity> | null;
+  readonly nowMs: number;
+} {
+  const threads = useQuietThreadShells();
+  const delegatedUnderParent = useDelegatedUnderParent();
+  const nowMinute = useNowMinute();
+  const nowMs = Date.parse(`${nowMinute}:00Z`);
+  const activity = enabled
+    ? summarizeProjectPickerActivity({
+        projects,
+        threads,
+        delegatedUnderParent,
+        isWorking: isThreadWorking,
+        nowMs,
+      })
+    : null;
+  return { activity, nowMs };
+}
 
 /**
  * The sidebar's project scope picker. Phones keep the compact dropdown; wider windows and the
@@ -137,23 +165,12 @@ export function SidebarProjectScopePicker(props: {
   const matches = (item: ProjectScopeItem, query: string) =>
     filter.contains(item, query, (candidate) => candidate.label);
 
-  // The stage ranks by chat activity; the dropdown keeps the sidebar's order.
-  const threads = useQuietThreadShells();
-  const delegatedUnderParent = useDelegatedUnderParent();
-  const nowMs = Date.parse(`${useNowMinute()}:00Z`);
   // True from open until the closing fade ends, so the sheet keeps its tiles as it fades out.
   const [stageShown, setStageShown] = useState(false);
   if (menuState.open && size !== null && !stageShown) setStageShown(true);
   const staging = size !== null && (menuState.open || stageShown);
-  const activity = staging
-    ? summarizeProjectPickerActivity({
-        projects: props.pickableProjects,
-        threads,
-        delegatedUnderParent,
-        isWorking: isThreadWorking,
-        nowMs,
-      })
-    : null;
+  // The stage ranks by chat activity; the dropdown keeps the sidebar's order.
+  const { activity, nowMs } = useProjectPickerActivity(props.pickableProjects, staging);
   const ranked = useOrderWhileOpen(
     activity === null ? [] : rankProjectsForPicker(props.pickableProjects, activity),
     (project) => project.projectKey,
