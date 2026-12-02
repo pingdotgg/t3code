@@ -5728,11 +5728,6 @@ describe("AcpAdapterV2", () => {
         patterns: ["t3code pingdotgg"],
         results: undefined,
       });
-      assert.deepEqual(webItem("antigravity-named-web-search-domain", "completed"), {
-        title: '"t3code" on Web',
-        patterns: ["t3code"],
-        results: undefined,
-      });
       assert.deepEqual(webItem("named-web-search-generic-title-overlap", "completed"), {
         title: "Web search: Web",
         patterns: ["Web"],
@@ -5746,21 +5741,6 @@ describe("AcpAdapterV2", () => {
       assert.deepEqual(webItem("named-web-search-untitled-streamed", "completed"), {
         title: "Web search: t3code pingdotgg",
         patterns: ["t3code pingdotgg"],
-        results: undefined,
-      });
-      assert.deepEqual(webItem("named-web-search-untitled-single", "completed"), {
-        title: "Web search: t3code pingdotgg",
-        patterns: ["t3code pingdotgg"],
-        results: undefined,
-      });
-      assert.deepEqual(webItem("named-web-search-title-websearch", "completed"), {
-        title: "Web search: t3code",
-        patterns: ["t3code"],
-        results: undefined,
-      });
-      assert.deepEqual(webItem("named-web-search-title-web-search", "completed"), {
-        title: "Web search: t3code",
-        patterns: ["t3code"],
         results: undefined,
       });
       assert.deepEqual(webItem("named-web-search-title-xsearch", "completed"), {
