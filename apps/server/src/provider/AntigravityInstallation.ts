@@ -1,4 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - Effect has no incremental digest or free-space query.
+import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ModelManifest from "./ModelManifest.ts";
 import { cliArchiveTarCommand } from "@t3tools/shared/cliRelease";
@@ -66,6 +67,7 @@ const MAX_EXECUTABLE_BYTES = 512 * 1024 * 1024;
 const UPDATE_CHECK_INTERVAL = 60 * 60 * 1000;
 const FREE_SPACE_MARGIN = 256 * 1024 * 1024;
 const RECORD_MAX_BYTES = 8 * 1024;
+const PROBE_MAX_OUTPUT_BYTES = 16 * 1024;
 const RELEASE_RECORD = ".install-complete.json";
 const LARGE_PAGE_KERNEL_MESSAGE =
   "Google's linux-arm64 Antigravity runtime needs a kernel with 4 KiB memory pages, and this kernel uses larger pages (as on Asahi Linux or Raspberry Pi 5). Use a remote environment or a custom Antigravity executable.";
@@ -197,7 +199,7 @@ function hashLauncherEnvironment(env: NodeJS.ProcessEnv): string {
 interface ProbedExternalAntigravity {
   readonly version: string | null;
   readonly supportsAcp: boolean;
-  readonly timedOut?: boolean;
+  readonly retryable?: boolean;
 }
 
 function isRunning(state: ProviderInstallState) {
@@ -240,9 +242,9 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     fs,
     path,
     toPersisted: (probed) =>
-      probed.supportsAcp && probed.version !== null && !probed.timedOut ? probed.version : null,
+      probed.supportsAcp && probed.version !== null && !probed.retryable ? probed.version : null,
     fromPersisted: (version) => ({ version, supportsAcp: true }),
-    shouldRetry: (probed) => probed?.timedOut === true,
+    shouldRetry: (probed) => probed?.retryable === true,
   });
   // Windows briefly keeps handles on fresh runtime files after taskkill or an antivirus scan; retry for up to 10 seconds.
   const retryWhileWindowsHoldsHandles = <A, R>(effect: Effect.Effect<A, PlatformError, R>) =>
@@ -607,6 +609,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       executablePath: string,
       args: ReadonlyArray<string>,
       processEnvironment: NodeJS.ProcessEnv,
+      collectStdout: boolean,
     ) {
       const spawnEnv: Record<string, string> = {};
       for (const [key, value] of Object.entries(processEnvironment)) {
@@ -628,11 +631,12 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       );
       const [output, exitCode] = yield* Effect.all(
         [
-          child.stdout.pipe(
-            Stream.decodeText(),
-            Stream.runCollect,
-            Effect.map((chunks) => chunks.join("")),
-          ),
+          collectStdout
+            ? collectUint8StreamText({
+                stream: child.stdout,
+                maxBytes: PROBE_MAX_OUTPUT_BYTES,
+              }).pipe(Effect.map((result) => (result.truncated ? null : result.text)))
+            : Stream.runDrain(child.stdout).pipe(Effect.as("")),
           child.exitCode,
         ],
         { concurrency: "unbounded" },
@@ -643,12 +647,13 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     Effect.timeoutOption("5 seconds"),
     Effect.map((result) =>
       Option.isSome(result)
-        ? { output: result.value, timedOut: false }
-        : { output: null, timedOut: true },
+        ? { output: result.value, retryable: false }
+        : { output: null, retryable: true },
     ),
     // Node throws ENOEXEC synchronously for non-executable-format files, which Effect surfaces as a defect.
-    Effect.catchDefect(() => Effect.succeed({ output: null, timedOut: false })),
-    Effect.orElseSucceed(() => ({ output: null, timedOut: false })),
+    Effect.catchDefect(() => Effect.succeed({ output: null, retryable: false })),
+    // Transient spawn/stream errors retry after the cooldown instead of poisoning the cache.
+    Effect.orElseSucceed(() => ({ output: null, retryable: true })),
   );
 
   const probeExternalVersion = Effect.fn("AntigravityInstallation.probeExternalVersion")(
@@ -671,12 +676,13 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
             executablePath,
             ["--version"],
             processEnvironment,
+            true,
           );
-          if (versionResult.timedOut) {
+          if (versionResult.retryable) {
             return {
               version: null,
               supportsAcp: false,
-              timedOut: true,
+              retryable: true,
             } satisfies ProbedExternalAntigravity;
           }
           const version =
@@ -686,11 +692,12 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
             executablePath,
             ["acp", "--help"],
             processEnvironment,
+            false,
           );
           return {
             version,
             supportsAcp: acpResult.output !== null,
-            ...(acpResult.timedOut ? { timedOut: true } : {}),
+            ...(acpResult.retryable ? { retryable: true } : {}),
           } satisfies ProbedExternalAntigravity;
         }),
       });
@@ -1407,20 +1414,36 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   );
 
   let lastUpdateCheck: number | undefined;
+  const currentEligibleReleaseVersion = Effect.gen(function* () {
+    const asset = releaseAsset;
+    return asset !== null && !(yield* isWithdrawn(asset.version)) ? asset.version : null;
+  });
+
   const refreshRelease = Effect.fn("AntigravityInstallation.refreshRelease")(function* (
     explicit = false,
   ) {
-    yield* refreshLock.withPermit(
+    return yield* refreshLock.withPermit(
       Effect.gen(function* () {
-        if (options.releaseAsset !== undefined || !supported) return;
-        if (!explicit && !(yield* options.updateChecksEnabled ?? Effect.succeed(true))) return;
+        if (!supported) {
+          yield* SubscriptionRef.set(manifestVersion, null);
+          return null;
+        }
+        if (options.releaseAsset !== undefined) {
+          const version = yield* currentEligibleReleaseVersion;
+          yield* SubscriptionRef.set(manifestVersion, version);
+          return version;
+        }
+        if (!explicit && !(yield* options.updateChecksEnabled ?? Effect.succeed(true))) {
+          return yield* SubscriptionRef.get(manifestVersion);
+        }
         const now = yield* Clock.currentTimeMillis;
         if (
           !explicit &&
           lastUpdateCheck !== undefined &&
           now - lastUpdateCheck < UPDATE_CHECK_INTERVAL
-        )
-          return;
+        ) {
+          return yield* SubscriptionRef.get(manifestVersion);
+        }
         lastUpdateCheck = now;
         const musl =
           platform === "linux" &&
@@ -1435,16 +1458,28 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           Effect.timeout("10 seconds"),
           Effect.orElseSucceed(() => null),
         );
-        if (latest === null) return;
+        if (latest === null) {
+          const version = yield* currentEligibleReleaseVersion;
+          yield* SubscriptionRef.set(manifestVersion, version);
+          return version;
+        }
         if (yield* isWithdrawn(latest.version)) {
           releaseAsset = null;
           yield* SubscriptionRef.set(manifestVersion, null);
-          yield* SubscriptionRef.update(state, (value) =>
-            isRunning(value) || value.version !== latest.version
-              ? value
-              : { ...value, version: null },
+          yield* SubscriptionRef.updateEffect(state, (value) =>
+            isRunning(value)
+              ? Effect.succeed(value)
+              : Effect.gen(function* () {
+                  const keepInstalled =
+                    value.installedVersion !== null &&
+                    !(yield* isWithdrawn(value.installedVersion));
+                  return {
+                    ...value,
+                    version: keepInstalled ? value.installedVersion : null,
+                  };
+                }),
           );
-          return;
+          return null;
         }
         releaseAsset = latest;
         yield* SubscriptionRef.set(manifestVersion, latest.version);
@@ -1463,6 +1498,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                 };
               }),
         );
+        return latest.version;
       }),
     );
   });
@@ -1647,6 +1683,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                 operationId: null,
                 phase: "idle",
                 downloadedBytes: 0,
+                totalBytes: null,
                 source: null,
                 installedVersion: null,
                 executablePath: null,
@@ -1735,15 +1772,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   // A startup install prunes when it activates; pruning now could delete the release it is verifying.
   if (!isRunning(yield* SubscriptionRef.get(state))) yield* pruneInactiveReleases;
 
-  const fetchLatestVersion = Effect.gen(function* () {
-    yield* refreshRelease(true);
-    const version =
-      releaseAsset !== null && !(yield* isWithdrawn(releaseAsset.version))
-        ? releaseAsset.version
-        : null;
-    yield* SubscriptionRef.set(manifestVersion, version);
-    return version;
-  }).pipe(Effect.orElseSucceed(() => null));
+  const fetchLatestVersion = refreshRelease(true).pipe(Effect.orElseSucceed(() => null));
 
   return AntigravityInstallation.of({
     managedDirectory,
@@ -1757,7 +1786,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
     changes: SubscriptionRef.changes(state),
     latestVersion: SubscriptionRef.get(manifestVersion),
     latestVersionChanges: SubscriptionRef.changes(manifestVersion),
-    checkForUpdate: refreshRelease().pipe(Effect.ignore),
+    checkForUpdate: refreshRelease().pipe(Effect.asVoid, Effect.ignore),
     fetchLatestVersion,
     invalidateUpdateCheck: Effect.sync(() => {
       lastUpdateCheck = undefined;

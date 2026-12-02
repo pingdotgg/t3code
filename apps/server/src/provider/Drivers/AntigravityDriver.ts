@@ -166,8 +166,8 @@ function isAntigravityOfficialStandalonePath(input: {
   readonly realLocalAppData: string | null;
   readonly path: Path.Path;
 }): boolean {
-  const normalizedReal = normalizeCommandPath(input.realCommandPath);
   if (input.platform === "win32") {
+    const normalizedReal = normalizeCommandPath(input.realCommandPath);
     const roots = [
       input.localAppData,
       input.realLocalAppData,
@@ -186,7 +186,7 @@ function isAntigravityOfficialStandalonePath(input: {
   return [
     input.path.join(input.userHome, ".local", "bin", "agy"),
     input.path.join(input.realUserHome, ".local", "bin", "agy"),
-  ].some((candidate) => normalizedReal === normalizeCommandPath(candidate));
+  ].some((candidate) => input.realCommandPath === candidate);
 }
 
 // Prove standalone ownership before offering `agy update`; leave package-managed, wrapped,

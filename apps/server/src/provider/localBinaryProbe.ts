@@ -92,6 +92,7 @@ export function makeLocalBinaryProbeCache<T = string>(input: {
     string,
     { readonly fingerprint: string; readonly value: T | null; readonly expiresAt: number | null }
   >();
+  let generation = 0;
 
   const readPersisted = (executablePath: string, fingerprint: string) =>
     fs.readFileString(probePath).pipe(
@@ -112,6 +113,7 @@ export function makeLocalBinaryProbeCache<T = string>(input: {
       persists,
       run,
     }) {
+      const startGeneration = generation;
       const now = yield* Clock.currentTimeMillis;
       const cached = cache.get(cacheKey);
       if (
@@ -122,10 +124,15 @@ export function makeLocalBinaryProbeCache<T = string>(input: {
       }
       const persisted = persists ? yield* readPersisted(executablePath, fingerprint) : null;
       if (persisted !== null) {
-        cache.set(cacheKey, { fingerprint, value: persisted, expiresAt: null });
+        if (generation === startGeneration) {
+          cache.set(cacheKey, { fingerprint, value: persisted, expiresAt: null });
+        }
         return persisted;
       }
       const value = yield* run;
+      if (generation !== startGeneration) {
+        return value;
+      }
       const persistedVersion = value !== null && persists ? toPersisted(value) : null;
       // Only successful probes persist, so a slow or failed one is retried on the next start.
       if (persistedVersion !== null) {
@@ -137,13 +144,16 @@ export function makeLocalBinaryProbeCache<T = string>(input: {
           Effect.ignore,
         );
       }
-      const expiresAt = shouldRetry?.(value)
-        ? (yield* Clock.currentTimeMillis) + retryAfterMs
-        : null;
-      cache.set(cacheKey, { fingerprint, value, expiresAt });
+      if (generation === startGeneration) {
+        const expiresAt = shouldRetry?.(value)
+          ? (yield* Clock.currentTimeMillis) + retryAfterMs
+          : null;
+        cache.set(cacheKey, { fingerprint, value, expiresAt });
+      }
       return value;
     }),
     clear: () => {
+      generation += 1;
       cache.clear();
     },
   };
