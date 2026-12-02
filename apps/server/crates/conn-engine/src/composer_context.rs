@@ -508,7 +508,7 @@ fn known_payload(kind: &str, record: &Value) -> Option<String> {
         "environment" => [
             format!("label: {}", f.string("label")?),
             format!("environmentId: {}", f.trimmed("environmentId")?),
-            "For an Orbit instance, use Orbit's conn-environment-list and conn-environment-session. For a requested external machine, pass this environmentId to Conn tools (target.environmentId for delegate_task). If unlinked, call conn_environment_link with this environmentId.".to_owned(),
+            "For an Orbit instance, use Orbit's conn-environment-list and conn-environment-session. For a requested external machine, pass this environmentId to Conn tools (target.environmentId for delegate_task).".to_owned(),
         ]
         .join("\n"),
         _ => return None,

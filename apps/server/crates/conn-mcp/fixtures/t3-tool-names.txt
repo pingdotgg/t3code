@@ -40,7 +40,6 @@ conn_thread_send
 conn_thread_wait
 conn_thread_interrupt
 conn_environment_links
-conn_environment_link
 conn_environment_unlink
 run_scheduled_task_now
 conn_thread_search

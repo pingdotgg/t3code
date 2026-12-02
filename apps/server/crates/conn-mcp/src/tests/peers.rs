@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use conn_engine::BoxFuture;
 
 use super::*;
-use crate::{LinkAsk, LinkInfo, PeerCall, PeerFailure, PeerSender, Peers};
+use crate::{LinkInfo, PeerCall, PeerFailure, PeerSender, Peers};
 
 #[derive(Default)]
 struct StandIn {
@@ -127,10 +127,6 @@ impl Peers for StandIn {
             }
         })
     }
-
-    fn request_link(&self, _ask: LinkAsk) -> BoxFuture<'_, Result<Value, PeerFailure>> {
-        Box::pin(async { Ok(json!({"status": "pending", "turnItemId": "card"})) })
-    }
 }
 
 fn remote_read(run: &str) -> Value {
@@ -245,11 +241,42 @@ async fn forwards_with_the_callers_limits_and_a_scoped_retry_key() {
         unlinked,
         json!({"environmentId": "env-peer", "removed": true})
     );
-    let (code, _) = swamp.failure("conn_environment_link", json!({})).await;
-    assert_eq!(
-        code, "thread_credential_required",
-        "a card needs a calling thread"
-    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn removed_link_tool_is_never_listed_or_callable() {
+    for enabled in [false, true] {
+        let peers = Arc::new(StandIn {
+            enabled,
+            ..StandIn::default()
+        });
+        let f = fixture_full(
+            "peers-removed-link",
+            None,
+            FakeProvider::new("claudeAgent"),
+            Some(peers.clone()),
+        );
+        let mut client = Client::open(&f.service, client(true)).await;
+        let list = client.request("tools/list", json!({})).await;
+        let names: Vec<&str> = list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|tool| tool["name"].as_str())
+            .collect();
+        assert_eq!(names.contains(&"conn_environment_links"), enabled);
+        assert!(!names.contains(&"conn_environment_link"));
+        for arguments in [json!({}), json!({"environmentId": "env-peer"})] {
+            let reply = client
+                .request(
+                    "tools/call",
+                    json!({"name": "conn_environment_link", "arguments": arguments}),
+                )
+                .await;
+            assert_eq!(reply["error"]["code"], -32602, "{reply}");
+        }
+        assert!(crate::lock(&peers.calls).is_empty());
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]

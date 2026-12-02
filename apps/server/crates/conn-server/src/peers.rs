@@ -20,7 +20,7 @@ use std::{
 };
 
 use conn_engine::{BoxFuture, Engine};
-use conn_mcp::{LinkAsk, LinkInfo, PeerCall, PeerFailure, Peers};
+use conn_mcp::{LinkInfo, PeerCall, PeerFailure, Peers};
 use conn_source_control::Secret;
 use conn_support::{base64, ids::encode_component as enc, time::iso_from_ms};
 use serde::{Deserialize, Serialize};
@@ -1574,33 +1574,6 @@ fn write_file(file: &std::path::Path, links: Vec<Row>) -> Result<(), PeerLinkErr
 
 // ---- Link cards (`PeerLinkRequests.ts`) ----
 
-/// Turn item ids are global: scope the key to the thread and the provider session.
-fn card_id(thread_id: &str, namespace: &str, key: &str) -> String {
-    format!(
-        "turn-item:link-request:{}:{}:{}",
-        enc(thread_id),
-        enc(namespace),
-        enc(key)
-    )
-}
-
-fn card_result(card: &Value) -> Value {
-    match card["linkStatus"].as_str().unwrap_or_default() {
-        "pending" => json!({"status": "pending", "turnItemId": card["id"]}),
-        "linked" => json!({
-            "status": "linked",
-            "environmentId": card["linkedEnvironmentId"],
-            "label": card["linkedLabel"].as_str().map_or_else(|| link_target(card), str::to_owned),
-            "access": card["linkedAccess"],
-        }),
-        "failed" => json!({
-            "status": "failed",
-            "message": card["failure"].as_str().unwrap_or("The link could not be made."),
-        }),
-        other => json!({"status": other}),
-    }
-}
-
 fn link_target(card: &Value) -> String {
     card["url"]
         .as_str()
@@ -1635,7 +1608,7 @@ fn outcome_notice(card: &Value, outcome: &Map<String, Value>) -> (String, Value)
         }
         Some("failed") => (
             format!(
-                "Linking {target} failed: {}. Call conn_environment_link again if the user still wants it.",
+                "Linking {target} failed: {}. Use Orbit to manage node grants and sessions.",
                 outcome
                     .get("failure")
                     .and_then(Value::as_str)
@@ -1729,125 +1702,6 @@ impl PeerLinks {
             });
         }
         self.engine.record_link_request(command).await
-    }
-
-    /// `PeerLinkRequests.request`: a card in the calling thread, answered later.
-    pub async fn request_link(self: &Arc<Self>, ask: LinkAsk) -> Result<Value, PeerFailure> {
-        let arg = |key: &str| {
-            ask.arguments
-                .get(key)
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-        };
-        let unreadable = |e: String| {
-            failure(
-                "orchestration_error",
-                format!("Unable to read the link request: {e}"),
-            )
-        };
-        if arg("url").is_some() && arg("environmentId").is_some() {
-            return Err(failure(
-                "invalid_request",
-                "Pass either environmentId or url, not both. Pass neither to let the user pick the machine.",
-            ));
-        }
-        if let Some(environment) = arg("environmentId")
-            && let Some(link) = self
-                .usable_link(&environment)
-                .await
-                .map_err(|e| failure("orchestration_error", e.message))?
-        {
-            if let Some(key) = arg("clientRequestId") {
-                let id = card_id(&ask.thread_id, &ask.namespace, &key);
-                if let Ok(Some(card)) = self.read_card(&ask.thread_id, &id).await
-                    && card["linkStatus"] == "pending"
-                    && card["runId"].is_string()
-                    && card["nodeId"].is_string()
-                {
-                    let _ = self
-                        .record_card(
-                            &card,
-                            &linked_outcome(&link),
-                            format!("link-request:{id}:linked-on-retry"),
-                            false,
-                        )
-                        .await;
-                }
-            }
-            return Ok(json!({
-                "status": "linked",
-                "environmentId": link.environment_id,
-                "label": link.label,
-                "access": link.access,
-            }));
-        }
-        let key = arg("clientRequestId").unwrap_or_else(conn_support::uuid_v4);
-        let item_id = card_id(&ask.thread_id, &ask.namespace, &key);
-        if arg("clientRequestId").is_some()
-            && let Some(card) = self
-                .read_card(&ask.thread_id, &item_id)
-                .await
-                .map_err(unreadable)?
-        {
-            return Ok(card_result(&card));
-        }
-        let projection = self
-            .engine
-            .get_thread_projection(conn_contract::ThreadId::from(ask.thread_id.as_str()))
-            .await
-            .map_err(|e| unreadable(format!("{e:?}")))?;
-        let run = projection["runs"].as_array().and_then(|runs| {
-            runs.iter()
-                .filter(|r| {
-                    matches!(
-                        r["status"].as_str(),
-                        Some("preparing" | "starting" | "running" | "waiting")
-                    )
-                })
-                .max_by_key(|r| r["ordinal"].as_i64().unwrap_or_default())
-                .cloned()
-        });
-        let Some(run) = run.filter(|r| {
-            r["rootNodeId"].is_string()
-                && r["providerInstanceId"].as_str() == Some(ask.provider_instance_id.as_str())
-        }) else {
-            return Err(failure(
-                "parent_not_active",
-                "Asking to link an environment requires an active run owned by this MCP provider session.",
-            ));
-        };
-        let mut card = json!({
-            "id": item_id,
-            "threadId": ask.thread_id,
-            "runId": run["id"],
-            "nodeId": run["rootNodeId"],
-            "reason": arg("reason").unwrap_or_default(),
-        });
-        for key in ["url", "environmentId", "hint", "requestedAccess"] {
-            if let Some(value) = arg(key) {
-                card[key] = json!(value);
-            }
-        }
-        let mut pending = Map::new();
-        pending.insert("linkStatus".into(), json!("pending"));
-        self.record_card(
-            &card,
-            &pending,
-            format!(
-                "command:mcp:{}:link-pending:{}",
-                enc(&ask.namespace),
-                enc(&key)
-            ),
-            false,
-        )
-        .await
-        .map_err(|e| {
-            failure(
-                "orchestration_error",
-                format!("Could not record the link request: {e}"),
-            )
-        })?;
-        Ok(json!({"status": "pending", "turnItemId": item_id}))
     }
 
     /// `PeerLinkRequests.answer`: links the machine the user picked and tells the agent.
@@ -2005,10 +1859,6 @@ impl Peers for McpPeers {
 
     fn call(&self, call: PeerCall) -> BoxFuture<'_, Result<Value, PeerFailure>> {
         Box::pin(async move { self.0.call(call).await })
-    }
-
-    fn request_link(&self, ask: LinkAsk) -> BoxFuture<'_, Result<Value, PeerFailure>> {
-        Box::pin(async move { self.0.request_link(ask).await })
     }
 }
 
@@ -2559,19 +2409,22 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn a_link_answer_outlives_its_client() {
         let (peers, thread) = links_with_a_running_thread("answer").await;
-        let pending = peers
-            .request_link(LinkAsk {
-                thread_id: thread.clone(),
-                provider_instance_id: "claudeAgent".into(),
-                namespace: "p".into(),
-                arguments: json!({"reason": "test", "clientRequestId": "k"})
-                    .as_object()
-                    .cloned()
-                    .unwrap(),
-            })
+        let projection = peers
+            .engine
+            .get_thread_projection(conn_contract::ThreadId::from(thread.as_str()))
             .await
             .unwrap();
-        let card = pending["turnItemId"].as_str().unwrap().to_owned();
+        let run = &projection["runs"][0];
+        let card = "turn-item:legacy-link-request";
+        peers
+            .engine
+            .record_link_request(json!({
+                "commandId": "seed-legacy-link-request", "threadId": thread,
+                "runId": run["id"], "nodeId": run["rootNodeId"],
+                "turnItemId": card, "reason": "test", "linkStatus": "pending",
+            }))
+            .await
+            .unwrap();
         let counter = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let peer = silent_peer(counter.clone(), counter.clone()).await;
         let answer = json!({"threadId": thread, "turnItemId": card, "answer": {
@@ -2586,7 +2439,7 @@ mod tests {
         let mut status = String::new();
         let mut freed = false;
         for _ in 0..200 {
-            let found = peers.read_card(&thread, &card).await.unwrap().unwrap();
+            let found = peers.read_card(&thread, card).await.unwrap().unwrap();
             status = found["linkStatus"].as_str().unwrap_or_default().to_owned();
             freed = crate::lock(&peers.answering).is_empty();
             if status != "pending" && freed {
@@ -2678,6 +2531,19 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_legacy_link_does_not_offer_the_removed_tool() {
+        let (notice, notification) = outcome_notice(
+            &json!({"environmentId": "env-peer"}),
+            &failed_outcome("peer unavailable"),
+        );
+        assert_eq!(
+            notice,
+            "Linking env-peer failed: peer unavailable. Use Orbit to manage node grants and sessions."
+        );
+        assert_eq!(notification["outcome"], "failed");
+    }
+
+    #[test]
     fn reads_sse_and_json_answers() {
         let sse = HttpResponse {
             status: 200,
@@ -2686,6 +2552,5 @@ mod tests {
             truncated: false,
         };
         assert_eq!(response_json(&sse), "{\"a\":1}");
-        assert_eq!(card_id("t", "p:1", "k"), "turn-item:link-request:t:p%3A1:k");
     }
 }

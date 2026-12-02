@@ -204,7 +204,6 @@ pub(crate) const HANDLED: &[&str] = &[
     "conn_project_clone",
     "conn_environment_read",
     "conn_environment_links",
-    "conn_environment_link",
     "conn_environment_unlink",
     "conn_environment_preferences_update",
 ];
@@ -358,7 +357,6 @@ async fn call_in(cx: &Cx<'_>, name: &str, args: Args) -> ToolResult {
         "conn_project_clone" => projects::clone(cx, &args).await,
         "conn_environment_read" => Ok(projects::environment(cx)),
         "conn_environment_links" => crate::peers::links(cx).await,
-        "conn_environment_link" => crate::peers::link(cx, &args).await,
         "conn_environment_unlink" => crate::peers::unlink(cx, &args).await,
         "conn_environment_preferences_update" => crate::peers::preferences_update(cx, &args).await,
         "conn_thread_list" => threads::list(cx, &args).await,

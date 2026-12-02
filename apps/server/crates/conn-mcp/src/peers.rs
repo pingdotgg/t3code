@@ -1,5 +1,5 @@
 //! Linked environments as `/mcp` sees them: the port to the server's peer links, the tools
-//! that run in another environment, and the four link tools. Reference:
+//! that run in another environment, and the link tools. Reference:
 //! `apps/server/src/peer/PeerForwarding.ts`, `McpToolAccess.routed` and the link handlers in
 //! `toolkits/orchestrator/handlers.ts`.
 //!
@@ -69,7 +69,7 @@ pub const LINKS_OFF_HERE: &str =
 pub(crate) fn native_scope(tool: &str) -> Option<&'static str> {
     match tool {
         "conn_environment_links" => Some("access:read"),
-        "conn_environment_link" | "conn_environment_unlink" => Some("access:write"),
+        "conn_environment_unlink" => Some("access:write"),
         "conn_environment_preferences_update" => Some("settings:write"),
         _ => None,
     }
@@ -78,7 +78,8 @@ pub(crate) fn native_scope(tool: &str) -> Option<&'static str> {
 /// What `threadNotFound` adds while links are on, for a caller that may use them.
 pub(crate) const THREAD_IDS_HINT: &str = " Thread ids belong to one environment: for a thread on a linked one, find it with `conn_environment_links` and pass its `environmentId` to a tool that takes one.";
 
-const NOT_LISTED: &str = "For an Orbit instance, use Orbit's conn-environment-list and conn-environment-session. For an unlisted external machine the user explicitly requests, call conn_environment_link with a hint from their words.";
+const NOT_LISTED: &str =
+    "For an Orbit instance, use Orbit's conn-environment-list and conn-environment-session.";
 
 fn full_access(limits: &crate::tools::Limits) -> Result<(), ToolError> {
     if limits.runtime_mode == "full-access" && limits.interaction_mode == "default" {
@@ -133,16 +134,6 @@ pub struct LinkInfo {
     pub expired: bool,
 }
 
-/// An agent's `conn_environment_link` call, checked here.
-#[derive(Clone, Debug)]
-pub struct LinkAsk {
-    pub thread_id: String,
-    pub provider_instance_id: String,
-    /// `requestNamespace`: retries with the same clientRequestId find their card.
-    pub namespace: String,
-    pub arguments: Map<String, Value>,
-}
-
 /// The server's peer links, as `/mcp` uses them.
 pub trait Peers: Send + Sync {
     /// Whether the Linked environments beta (Settings → Labs) is on here.
@@ -153,8 +144,6 @@ pub trait Peers: Send + Sync {
     fn unlink(&self, environment_id: &str) -> BoxFuture<'_, Result<bool, String>>;
     /// Runs a tool there and returns its structured result.
     fn call(&self, call: PeerCall) -> BoxFuture<'_, Result<Value, PeerFailure>>;
-    /// Shows a link card in the calling thread (`PeerLinkRequests.request`).
-    fn request_link(&self, ask: LinkAsk) -> BoxFuture<'_, Result<Value, PeerFailure>>;
 }
 
 pub(crate) fn peer_failure(error: PeerFailure) -> ToolError {
@@ -466,24 +455,6 @@ pub(crate) async fn unlink(cx: &Cx<'_>, args: &Args) -> ToolResult {
         .await
         .map_err(|message| fail("orchestration_error", message))?;
     Ok(json!({"environmentId": environment, "removed": removed}))
-}
-
-/// `conn_environment_link`: a card in the calling thread; returns at once.
-pub(crate) async fn link(cx: &Cx<'_>, args: &Args) -> ToolResult {
-    cx.environment_writer().await?;
-    let thread = cx.require_thread("conn_environment_link")?.clone();
-    let Some(peers) = cx.peers().filter(|p| p.enabled()) else {
-        return Err(fail("capability_denied", LINKS_OFF_HERE));
-    };
-    peers
-        .request_link(LinkAsk {
-            thread_id: thread.thread_id.clone(),
-            provider_instance_id: thread.provider_instance_id.clone(),
-            namespace: cx.caller.namespace(),
-            arguments: args.clone(),
-        })
-        .await
-        .map_err(peer_failure)
 }
 
 /// T3's `preferences` of default settings (hand-owned).

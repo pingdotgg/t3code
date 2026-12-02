@@ -1998,6 +1998,13 @@ fn names_word(text: &str, name: &str) -> bool {
 }
 
 #[test]
+fn agent_texts_do_not_name_the_removed_link_tool() {
+    for text in agent_texts() {
+        assert!(!names_word(text, "conn_environment_link"), "{text}");
+    }
+}
+
+#[test]
 fn agent_texts_name_only_known_unserved_tools() {
     // Every tool apps/server registers, whoever may see it (`fixtures/t3-tool-names.txt`).
     let all: Vec<String> = include_str!("../fixtures/t3-tool-names.txt")

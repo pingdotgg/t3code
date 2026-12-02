@@ -31,3 +31,20 @@ fn a_thread_chip_names_the_thread_to_read() {
     assert!(projected.starts_with("See [Thread: Old; ref=thread_abc]\n\n<t3_context"));
     assert!(projected.contains(r#"conn_thread_read({"threadId":"abc","environmentId":"env-1"})"#));
 }
+
+#[test]
+fn an_environment_chip_does_not_offer_the_removed_link_tool() {
+    let record = serde_json::json!({
+        "version": 1, "kind": "environment", "contextId": "env_ref", "label": "Remote",
+        "environmentId": "env-1",
+    });
+    let projected = project_for_provider(
+        "Use [Remote](t3-context://v1/environment/env_ref)",
+        &[record],
+    );
+    assert!(
+        projected.contains("conn-environment-session"),
+        "{projected}"
+    );
+    assert!(!projected.contains("conn_environment_link"), "{projected}");
+}

@@ -81,12 +81,12 @@
         "list_scheduled_tasks",
         "delete_scheduled_task",
         "conn_environment_links",
-        "conn_environment_link",
         "conn_environment_unlink",
         "run_scheduled_task_now",
         "conn_environment_read",
         "conn_environment_preferences_update",
-        "preview_navigate"
+        "preview_navigate",
+        "conn_project_list"
       ]
     }
   ]

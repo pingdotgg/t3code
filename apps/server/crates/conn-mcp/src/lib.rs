@@ -39,9 +39,7 @@ mod view;
 mod worktrees;
 
 pub use credentials::ThreadCredentialRequest;
-pub use peers::{
-    LINKS_OFF_HERE, LinkAsk, LinkInfo, PeerCall, PeerFailure, PeerLimits, PeerSender, Peers,
-};
+pub use peers::{LINKS_OFF_HERE, LinkInfo, PeerCall, PeerFailure, PeerLimits, PeerSender, Peers};
 pub use ports::{
     AnnotationsPort, PanelPortError, PanelsPort, ScheduledTaskRunOutcome, ScheduledTaskUpsertError,
     ScheduledTasksPort, SecretPermit, SecretsPort, TestLoginsPort,
