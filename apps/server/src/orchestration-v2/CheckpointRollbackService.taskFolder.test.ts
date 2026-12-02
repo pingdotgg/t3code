@@ -114,7 +114,7 @@ const layerFor = (state: State, options: Options) => {
         layerNode,
         layerCheckpointStore,
         WorkspaceFolders.layer.pipe(
-          Layer.provide(Layer.mergeAll(layerProjects, layerTaskFolders, layerNode)),
+          Layer.provide(Layer.mergeAll(layerProjects, layerTaskFolders, layerGit)),
         ),
       ),
     ),
@@ -178,6 +178,7 @@ const layerFor = (state: State, options: Options) => {
           ServerSettings.layerTest(),
           ThreadCommandExecutor.layer,
           Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+            checkCompatible: () => Effect.void,
             open: () =>
               Effect.succeed({
                 rollbackThread: (input: { readonly providerThread: unknown }) =>

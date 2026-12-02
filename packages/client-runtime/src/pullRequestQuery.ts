@@ -158,8 +158,50 @@ export function parsePullRequestQuery(raw: string): {
   };
 }
 
+function uniqueBy<T>(values: ReadonlyArray<T>, key: (value: T) => string): T[] {
+  const byKey = new Map<string, T>();
+  for (const value of values) if (!byKey.has(key(value))) byKey.set(key(value), value);
+  return [...byKey.values()];
+}
+
+const labelKey = (name: string) => name.trim().toLowerCase();
+
+/**
+ * Typed qualifiers outrank the menu's values, but label groups from both apply together. Not
+ * capped, so local filtering keeps every group; `boundPullRequestFilters` fits it to a request.
+ */
+export function combinePullRequestFilters(
+  menuFilters: PullRequestListFilters,
+  typed: PullRequestListFilters,
+): PullRequestListFilters {
+  const labels = uniqueBy([...(menuFilters.labels ?? []), ...(typed.labels ?? [])], (group) =>
+    JSON.stringify([...new Set(group.map(labelKey))].sort()),
+  );
+  const excludedLabels = uniqueBy(
+    [...(menuFilters.excludedLabels ?? []), ...(typed.excludedLabels ?? [])],
+    labelKey,
+  );
+  return {
+    ...menuFilters,
+    ...typed,
+    ...(labels.length === 0 ? {} : { labels }),
+    ...(excludedLabels.length === 0 ? {} : { excludedLabels }),
+  };
+}
+
+/** Cuts combined filters to what a list request carries; the client still applies the rest. */
+export function boundPullRequestFilters(filters: PullRequestListFilters): PullRequestListFilters {
+  return {
+    ...filters,
+    ...(filters.labels ? { labels: filters.labels.slice(0, MAX_QUALIFIER_VALUES) } : {}),
+    ...(filters.excludedLabels
+      ? { excludedLabels: filters.excludedLabels.slice(0, MAX_QUALIFIER_VALUES) }
+      : {}),
+  };
+}
+
 /** The Filters menu's radio qualifiers: it shows a typed one in place of its own value. */
-const MENU_QUALIFIERS = ["draft", "review", "checks"] as const;
+const MENU_QUALIFIERS = ["author", "draft", "review", "checks"] as const;
 type MenuQualifier = (typeof MENU_QUALIFIERS)[number];
 
 export function pullRequestMenuFilters(
@@ -168,6 +210,7 @@ export function pullRequestMenuFilters(
 ): PullRequestListFilters {
   return {
     ...menuFilters,
+    author: typed.author ?? menuFilters.author,
     draft: typed.draft ?? menuFilters.draft,
     review: typed.review ?? menuFilters.review,
     checks: typed.checks ?? menuFilters.checks,
@@ -207,6 +250,7 @@ export function applyPullRequestFilterChange(
             .trim(),
     filters: {
       ...next,
+      author: changed("author") ? next.author : menuFilters.author,
       draft: changed("draft") ? next.draft : menuFilters.draft,
       review: changed("review") ? next.review : menuFilters.review,
       checks: changed("checks") ? next.checks : menuFilters.checks,
