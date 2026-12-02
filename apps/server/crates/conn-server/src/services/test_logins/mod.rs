@@ -17,7 +17,7 @@ use conn_contract::{
 };
 use conn_engine::BoxFuture;
 use conn_mcp::TestLoginsPort;
-use laravel::model::{create, update};
+use laravel::model::update;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
@@ -31,8 +31,13 @@ pub mod totp;
 pub const MAX_LOGINS: usize = 1024;
 /// Bounds the legacy secret-store file read, including files written by T3.
 const MAX_LEGACY_BYTES: u64 = 16 * 1024 * 1024;
-/// Marker key in `legacy_imports` preventing re-import after user deletions.
+/// Legacy #596 marker key in `legacy_imports` preventing re-import after user deletions.
+/// Retained for #596 upgrade compatibility; NOT sufficient on its own to unlink the legacy file
+/// because #596 wrote it even when entries were skipped or over capacity.
 const LEGACY_IMPORT_SOURCE: &str = "test_logins";
+/// Verified completion marker in `legacy_imports` written only when every login in
+/// `test-logins.bin` imported cleanly; required before retiring the file.
+const LEGACY_IMPORT_SOURCE_V2: &str = "test_logins_v2";
 
 #[derive(Debug, thiserror::Error)]
 pub enum TestLoginError {
@@ -107,24 +112,39 @@ impl TestLogins {
             return Ok(());
         }
 
-        let already_recorded = self
+        let (has_v2, has_v1) = self
             .inner
             .app
-            .scope(async || {
-                let source = LEGACY_IMPORT_SOURCE;
-                let rows = laravel::db::query!(
-                    "SELECT source FROM legacy_imports WHERE source = {source}"
+            .scope(async || -> laravel::Result<(bool, bool)> {
+                let v2 = LEGACY_IMPORT_SOURCE_V2;
+                let v1 = LEGACY_IMPORT_SOURCE;
+                let has_v2 = !laravel::db::query!(
+                    "SELECT source FROM legacy_imports WHERE source = {v2} LIMIT 1"
                 )
                 .select()
-                .await?;
-                Ok::<bool, laravel::Error>(!rows.is_empty())
+                .await?
+                .is_empty();
+                let has_v1 = !laravel::db::query!(
+                    "SELECT source FROM legacy_imports WHERE source = {v1} LIMIT 1"
+                )
+                .select()
+                .await?
+                .is_empty();
+                Ok((has_v2, has_v1))
             })
             .await
             .map_err(|_| TestLoginError::Store)?;
 
         let legacy_path = self.inner.legacy_dir.join("test-logins.bin");
-        if already_recorded {
+        if has_v2 {
             retire_legacy_file_after_checkpoint(&self.inner.app, legacy_path).await;
+            self.inner.imported.store(true, Ordering::Release);
+            return Ok(());
+        }
+        if has_v1 {
+            // Legacy #596 marker without verified v2 completion: never re-import (so intentional
+            // deletions cannot resurrect) and never unlink the source file (so skipped or
+            // over-cap logins from #596 are never destroyed).
             self.inner.imported.store(true, Ordering::Release);
             return Ok(());
         }
@@ -134,82 +154,163 @@ impl TestLogins {
             .await
             .map_err(|_| TestLoginError::Store)??;
 
+        enum ImportOutcome {
+            VerifiedComplete,
+            LegacyV1Retained,
+            CapacityReached,
+        }
+
         let now_ms = conn_support::time::now_ms() as i64;
-        let unimported_due_to_capacity = self
+        let outcome = self
             .inner
             .app
-            .scope(async || -> Result<bool, TestLoginError> {
-                let mut capacity_reached = false;
-                if let Some(logins) = legacy_logins {
-                    for login in logins {
-                        let login_id = login.id.clone();
-                        let login_marker = format!("{LEGACY_IMPORT_SOURCE}:login:{login_id}");
-                        let exists = !laravel::db::query!(
-                            "SELECT 1 FROM test_logins WHERE login_id = {login_id} LIMIT 1"
-                        )
-                        .select()
-                        .await
-                        .map_err(|_| TestLoginError::Store)?
-                        .is_empty();
-                        let previously_imported = !laravel::db::query!(
-                            "SELECT 1 FROM legacy_imports WHERE source = {login_marker} LIMIT 1"
-                        )
-                        .select()
-                        .await
-                        .map_err(|_| TestLoginError::Store)?
-                        .is_empty();
-                        if exists || previously_imported {
-                            continue;
+            .scope(async || -> Result<ImportOutcome, TestLoginError> {
+                laravel::db::transaction(async |tx| {
+                    // Acquire SQLite's RESERVED write lock BEFORE any decision-making reads so
+                    // row insert, capacity check, and per-login markers commit atomically.
+                    acquire_write_lock_tx(tx).await?;
+                    let v2 = LEGACY_IMPORT_SOURCE_V2;
+                    let v1 = LEGACY_IMPORT_SOURCE;
+                    let already_v2 = !laravel::db::query!(
+                        tx,
+                        "SELECT source FROM legacy_imports WHERE source = {v2} LIMIT 1"
+                    )
+                    .select()
+                    .await?
+                    .is_empty();
+                    if already_v2 {
+                        return Ok(ImportOutcome::VerifiedComplete);
+                    }
+                    let already_v1 = !laravel::db::query!(
+                        tx,
+                        "SELECT source FROM legacy_imports WHERE source = {v1} LIMIT 1"
+                    )
+                    .select()
+                    .await?
+                    .is_empty();
+                    if already_v1 {
+                        return Ok(ImportOutcome::LegacyV1Retained);
+                    }
+
+                    let count_rows =
+                        laravel::db::query!(tx, "SELECT COUNT(*) AS count FROM test_logins")
+                            .select()
+                            .await?;
+                    let mut current_count = count_rows
+                        .first()
+                        .and_then(|row| row.try_get::<i64>("count").ok())
+                        .and_then(|n| usize::try_from(n).ok())
+                        .unwrap_or(usize::MAX);
+                    let mut capacity_reached = false;
+
+                    if let Some(logins) = legacy_logins {
+                        let ts = laravel::time::Timestamp::now();
+                        for login in logins {
+                            let login_id = login.id.clone();
+                            let login_marker = format!("{LEGACY_IMPORT_SOURCE}:login:{login_id}");
+                            let exists = !laravel::db::query!(
+                                tx,
+                                "SELECT 1 FROM test_logins WHERE login_id = {login_id} LIMIT 1"
+                            )
+                            .select()
+                            .await?
+                            .is_empty();
+                            let previously_imported = !laravel::db::query!(
+                                tx,
+                                "SELECT 1 FROM legacy_imports WHERE source = {login_marker} LIMIT 1"
+                            )
+                            .select()
+                            .await?
+                            .is_empty();
+                            if exists {
+                                if !previously_imported {
+                                    laravel::db::query!(
+                                        tx,
+                                        "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms) VALUES ({login_marker}, {now_ms})"
+                                    )
+                                    .insert()
+                                    .await?;
+                                }
+                                continue;
+                            }
+                            if previously_imported {
+                                continue;
+                            }
+                            if current_count >= MAX_LOGINS {
+                                capacity_reached = true;
+                                continue;
+                            }
+                            let password_enc = laravel::crypt::encrypt_string(&login.password)?;
+                            let otp_enc = nonempty(login.otp_secret)
+                                .as_deref()
+                                .map(laravel::crypt::encrypt_string)
+                                .transpose()?;
+                            let label = login.label;
+                            let url = login.url;
+                            let username = login.username;
+                            let created_by = created_by_str(login.created_by);
+                            let created_at_iso = login.created_at;
+                            laravel::db::query!(
+                                tx,
+                                "INSERT INTO test_logins ( \
+                                    login_id, label, url, username, password, otp_secret, \
+                                    created_by, created_at_iso, created_at, updated_at \
+                                 ) VALUES ( \
+                                    {login_id}, {label}, {url}, {username}, {password_enc}, {otp_enc}, \
+                                    {created_by}, {created_at_iso}, {ts}, {ts} \
+                                 )"
+                            )
+                            .insert()
+                            .await?;
+                            laravel::db::query!(
+                                tx,
+                                "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms) VALUES ({login_marker}, {now_ms})"
+                            )
+                            .insert()
+                            .await?;
+                            current_count += 1;
                         }
-                        let current_count = count_logins().await?;
-                        if current_count >= MAX_LOGINS {
-                            capacity_reached = true;
-                            break;
-                        }
-                        create!(TestLogin {
-                            login_id: login.id,
-                            label: login.label,
-                            url: login.url,
-                            username: login.username,
-                            password: login.password,
-                            otp_secret: nonempty(login.otp_secret),
-                            created_by: created_by_str(login.created_by),
-                            created_at_iso: login.created_at,
-                        })
-                        .await
-                        .map_err(|_| TestLoginError::Store)?;
+                    }
+                    if !capacity_reached {
                         laravel::db::query!(
-                            "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms) VALUES ({login_marker}, {now_ms})"
+                            tx,
+                            "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms) VALUES ({v1}, {now_ms})"
                         )
                         .insert()
-                        .await
-                        .map_err(|_| TestLoginError::Store)?;
+                        .await?;
+                        laravel::db::query!(
+                            tx,
+                            "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms) VALUES ({v2}, {now_ms})"
+                        )
+                        .insert()
+                        .await?;
+                        return Ok(ImportOutcome::VerifiedComplete);
                     }
-                }
-                if !capacity_reached {
-                    let source = LEGACY_IMPORT_SOURCE;
-                    laravel::db::query!(
-                        "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms) VALUES ({source}, {now_ms})"
-                    )
-                    .insert()
-                    .await
-                    .map_err(|_| TestLoginError::Store)?;
-                }
-                Ok(capacity_reached)
+                    Ok(ImportOutcome::CapacityReached)
+                })
+                .await
+                .map_err(|_| TestLoginError::Store)
             })
             .await?;
 
-        if unimported_due_to_capacity {
-            eprintln!(
-                "test logins: store reached {MAX_LOGINS} entries with unimported legacy logins remaining; retaining {} and keeping legacy import incomplete",
-                legacy_path.display()
-            );
-            return Ok(());
+        match outcome {
+            ImportOutcome::CapacityReached => {
+                eprintln!(
+                    "test logins: store reached {MAX_LOGINS} entries with unimported legacy logins remaining; retaining {} and keeping legacy import incomplete",
+                    legacy_path.display()
+                );
+                Ok(())
+            }
+            ImportOutcome::LegacyV1Retained => {
+                self.inner.imported.store(true, Ordering::Release);
+                Ok(())
+            }
+            ImportOutcome::VerifiedComplete => {
+                retire_legacy_file_after_checkpoint(&self.inner.app, legacy_path).await;
+                self.inner.imported.store(true, Ordering::Release);
+                Ok(())
+            }
         }
-
-        retire_legacy_file_after_checkpoint(&self.inner.app, legacy_path).await;
-        self.inner.imported.store(true, Ordering::Release);
-        Ok(())
     }
 
     pub async fn list(&self) -> Result<TestLoginList, TestLoginError> {
@@ -319,28 +420,93 @@ impl TestLogins {
         self.ensure_imported().await?;
         let _guard = self.inner.write_lock.lock().await;
         let created_at_iso = conn_support::time::iso_from_ms(conn_support::time::now_ms());
-        let login = self
-            .inner
+        let login_id = conn_support::uuid_v4();
+        let label = conn_support::text::js_trim(&input.label.unwrap_or_default()).to_owned();
+        let url = conn_support::text::js_trim(&input.url).to_owned();
+        let username = input.username;
+        let password = input.password;
+        let otp_secret = nonempty(input.otp_secret);
+        let has_otp = otp_secret.is_some();
+        let created_by_text = created_by_str(created_by);
+
+        self.inner
             .app
-            .scope(async || -> Result<TestLogin, TestLoginError> {
-                if count_logins().await? >= MAX_LOGINS {
+            .scope(async || -> Result<TestLoginSummary, TestLoginError> {
+                let mut capacity_exceeded = false;
+                let tx_outcome = laravel::db::transaction(async |tx| {
+                    // Acquire SQLite's RESERVED write lock BEFORE existence/capacity checks so
+                    // concurrent saves and partial legacy imports serialize on the DB write
+                    // boundary and can never exceed MAX_LOGINS.
+                    acquire_write_lock_tx(tx).await?;
+                    let exists = !laravel::db::query!(
+                        tx,
+                        "SELECT 1 FROM test_logins WHERE login_id = {login_id} LIMIT 1"
+                    )
+                    .select()
+                    .await?
+                    .is_empty();
+                    let password_enc = laravel::crypt::encrypt_string(&password)?;
+                    let otp_enc = otp_secret
+                        .as_deref()
+                        .map(laravel::crypt::encrypt_string)
+                        .transpose()?;
+                    let ts = laravel::time::Timestamp::now();
+                    if exists {
+                        laravel::db::query!(
+                            tx,
+                            "UPDATE test_logins \
+                             SET label = {label}, url = {url}, username = {username}, \
+                                 password = {password_enc}, otp_secret = {otp_enc}, \
+                                 updated_at = {ts} \
+                             WHERE login_id = {login_id}"
+                        )
+                        .update()
+                        .await?;
+                    } else {
+                        let count_rows =
+                            laravel::db::query!(tx, "SELECT COUNT(*) AS count FROM test_logins")
+                                .select()
+                                .await?;
+                        let count = count_rows
+                            .first()
+                            .and_then(|row| row.try_get::<i64>("count").ok())
+                            .and_then(|n| usize::try_from(n).ok())
+                            .unwrap_or(usize::MAX);
+                        if count >= MAX_LOGINS {
+                            capacity_exceeded = true;
+                            return Err(laravel::Error::msg("test_logins_capacity"));
+                        }
+                        laravel::db::query!(
+                            tx,
+                            "INSERT INTO test_logins ( \
+                                login_id, label, url, username, password, otp_secret, \
+                                created_by, created_at_iso, created_at, updated_at \
+                             ) VALUES ( \
+                                {login_id}, {label}, {url}, {username}, {password_enc}, {otp_enc}, \
+                                {created_by_text}, {created_at_iso}, {ts}, {ts} \
+                             )"
+                        )
+                        .insert()
+                        .await?;
+                    }
+                    Ok(())
+                })
+                .await;
+                if capacity_exceeded {
                     return Err(TestLoginError::Store);
                 }
-                create!(TestLogin {
-                    login_id: conn_support::uuid_v4(),
-                    label: conn_support::text::js_trim(&input.label.unwrap_or_default()).to_owned(),
-                    url: conn_support::text::js_trim(&input.url).to_owned(),
-                    username: input.username,
-                    password: input.password,
-                    otp_secret: nonempty(input.otp_secret),
-                    created_by: created_by_str(created_by),
-                    created_at_iso,
+                tx_outcome.map_err(|_| TestLoginError::Store)?;
+                Ok(TestLoginSummary {
+                    id: login_id,
+                    label,
+                    url,
+                    username,
+                    has_otp,
+                    created_at: created_at_iso,
+                    created_by,
                 })
-                .await
-                .map_err(|_| TestLoginError::Store)
             })
-            .await?;
-        Ok(row_to_summary(&login))
+            .await
     }
 
     pub async fn update(
@@ -503,16 +669,14 @@ async fn retire_legacy_file_after_checkpoint(app: &AppHandle, legacy_path: PathB
     .await;
 }
 
-async fn count_logins() -> Result<usize, TestLoginError> {
-    let rows = laravel::db::query!("SELECT COUNT(*) AS count FROM test_logins")
-        .select()
-        .await
-        .map_err(|_| TestLoginError::Store)?;
-    let count = rows
-        .first()
-        .and_then(|row| row.try_get::<i64>("count").ok())
-        .unwrap_or(0);
-    Ok(usize::try_from(count).unwrap_or(usize::MAX))
+async fn acquire_write_lock_tx(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
+    laravel::db::query!(
+        tx,
+        "DELETE FROM legacy_imports WHERE source = '__test_logins_write_lock__'"
+    )
+    .delete()
+    .await?;
+    Ok(())
 }
 
 fn created_by_str(created_by: TestLoginSummaryCreatedBy) -> String {

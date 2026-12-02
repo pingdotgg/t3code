@@ -29,6 +29,13 @@ fn main() -> ExitCode {
 
     let raw_args: Vec<String> = std::env::args().skip(1).collect();
     if should_dispatch_laravel_console(&raw_args) {
+        let (prescanned_state_dir, prescanned_base_dir) = match validate_console_args(&raw_args) {
+            Ok(dirs) => dirs,
+            Err(error) => {
+                eprintln!("{error}");
+                return ExitCode::from(2);
+            }
+        };
         if has_flag_before_separator(&raw_args, &["--version", "-V"]) {
             println!(
                 "conn-server {} (T3 server {} contract, contract digest {})",
@@ -49,7 +56,10 @@ fn main() -> ExitCode {
                 }
             }
         } else {
-            let state_dir = match prescan_state_dir(&raw_args) {
+            let state_dir = match conn_server::home::resolve_state_dir(
+                prescanned_state_dir,
+                prescanned_base_dir,
+            ) {
                 Ok(dir) => dir,
                 Err(error) => {
                     eprintln!("{error}");
@@ -102,17 +112,22 @@ fn takes_value(flag: &str) -> bool {
     )
 }
 
+/// Splits raw CLI arguments once at the first `--` separator so flag inspection NEVER crosses `--`
+/// and no value-taking flag can consume `--` as its value.
+fn split_before_separator(raw: &[String]) -> (&[String], &[String]) {
+    let sep = raw.iter().position(|a| a == "--").unwrap_or(raw.len());
+    (&raw[..sep], &raw[sep..])
+}
+
 /// Returns true when any of `flags` appears as a flag (not a flag value) before `--`.
 fn has_flag_before_separator(raw: &[String], flags: &[&str]) -> bool {
-    let mut iter = raw.iter();
+    let (before_sep, _) = split_before_separator(raw);
+    let mut iter = before_sep.iter();
     while let Some(arg) = iter.next() {
-        if arg == "--" {
-            break;
-        }
         if flags.contains(&arg.as_str()) {
             return true;
         }
-        if takes_value(arg) {
+        if !arg.contains('=') && takes_value(arg) {
             let _ = iter.next();
         }
     }
@@ -142,8 +157,7 @@ fn normalize_console_args(
     raw: &[String],
     resolved_state_dir: Option<&std::path::Path>,
 ) -> Option<Vec<String>> {
-    let sep = raw.iter().position(|a| a == "--").unwrap_or(raw.len());
-    let before_sep = &raw[..sep];
+    let (before_sep, after_sep) = split_before_separator(raw);
 
     let mut leading = Vec::new();
     let mut had_leading_options = false;
@@ -244,7 +258,7 @@ fn normalize_console_args(
             normalized.push(winner_str);
         }
     }
-    normalized.extend_from_slice(&raw[sep..]);
+    normalized.extend_from_slice(after_sep);
     Some(normalized)
 }
 
@@ -281,15 +295,22 @@ fn run_normalized_console(app: laravel::Application, args: Vec<String>) -> ExitC
     ExitCode::from(result.exit_code())
 }
 
+#[cfg(test)]
+#[derive(Debug, PartialEq, Eq)]
+enum PrescanError {
+    /// Missing or invalid CLI option value (CLI usage error -> exit code 2).
+    Usage(String),
+    /// Could not resolve the resulting state directory path.
+    Resolve(String),
+}
+
 /// Returns true ONLY when the command line targets one of Conn's known console subcommands
 /// (`pair`, `auth`, `project`, `thread`, `environment`), while keeping `serve`/`start`,
 /// `--help`/`-h`/`help`, `--version`, paths containing `:`, and unknown commands off Laravel.
 fn should_dispatch_laravel_console(raw: &[String]) -> bool {
-    let mut iter = raw.iter();
+    let (before_sep, _) = split_before_separator(raw);
+    let mut iter = before_sep.iter();
     while let Some(arg) = iter.next() {
-        if arg == "--" {
-            return false;
-        }
         if arg.starts_with('-') {
             if !arg.contains('=') && takes_value(arg) {
                 let _ = iter.next();
@@ -301,38 +322,68 @@ fn should_dispatch_laravel_console(raw: &[String]) -> bool {
     false
 }
 
-/// Pre-scans raw CLI arguments (before `--`) for `--state-dir`, `--base-dir`, and `--home-dir`
-/// before booting the Laravel CLI application. Repeated flags take the last value in original
-/// argument order (`--base-dir` and `--home-dir` share one alias slot; `--state-dir` overrides
-/// `--base-dir`/`--home-dir`).
-fn prescan_state_dir(raw: &[String]) -> Result<PathBuf, String> {
+fn validate_state_dir_value(flag: &str, value: &str) -> Result<PathBuf, String> {
+    if value.trim().is_empty() || value == "--" {
+        return Err(format!(
+            "error: a non-empty value is required for '{flag} <PATH>'"
+        ));
+    }
+    Ok(PathBuf::from(value))
+}
+
+/// Validates raw console CLI arguments strictly before the first `--` and extracts any explicit
+/// `--state-dir` and `--base-dir`/`--home-dir` overrides.
+///
+/// - Repeated state/base dir flags take the last value in original argument order.
+/// - Missing, empty, or `--` values for `--state-dir`/`--base-dir`/`--home-dir` return a usage
+///   error string (exit code 2).
+/// - Any other known value-taking console option immediately followed by `--` or end-of-args
+///   (missing its value) also returns a usage error before any state directory or `AppHandle` is
+///   initialized.
+fn validate_console_args(raw: &[String]) -> Result<(Option<PathBuf>, Option<PathBuf>), String> {
+    let (before_sep, _) = split_before_separator(raw);
     let mut state_dir = None;
     let mut base_dir = None;
-    let mut iter = raw.iter();
+    let mut iter = before_sep.iter();
     while let Some(arg) = iter.next() {
-        if arg == "--" {
-            break;
-        }
         if let Some(value) = arg.strip_prefix("--state-dir=") {
-            state_dir = Some(PathBuf::from(value));
+            state_dir = Some(validate_state_dir_value("--state-dir", value)?);
         } else if arg == "--state-dir" {
-            if let Some(value) = iter.next() {
-                state_dir = Some(PathBuf::from(value));
-            }
-        } else if let Some(value) = arg
+            let Some(value) = iter.next() else {
+                return Err(
+                    "error: a value is required for '--state-dir <PATH>' but none was supplied"
+                        .to_owned(),
+                );
+            };
+            state_dir = Some(validate_state_dir_value("--state-dir", value)?);
+        } else if let Some((flag, value)) = arg
             .strip_prefix("--base-dir=")
-            .or_else(|| arg.strip_prefix("--home-dir="))
+            .map(|v| ("--base-dir", v))
+            .or_else(|| arg.strip_prefix("--home-dir=").map(|v| ("--home-dir", v)))
         {
-            base_dir = Some(PathBuf::from(value));
+            base_dir = Some(validate_state_dir_value(flag, value)?);
         } else if arg == "--base-dir" || arg == "--home-dir" {
-            if let Some(value) = iter.next() {
-                base_dir = Some(PathBuf::from(value));
-            }
-        } else if !arg.contains('=') && takes_value(arg) {
-            let _ = iter.next();
+            let Some(value) = iter.next() else {
+                return Err(format!(
+                    "error: a value is required for '{arg} <PATH>' but none was supplied"
+                ));
+            };
+            base_dir = Some(validate_state_dir_value(arg, value)?);
+        } else if !arg.contains('=') && takes_value(arg) && iter.next().is_none() {
+            return Err(format!(
+                "error: a value is required for '{arg} <VALUE>' but none was supplied"
+            ));
         }
     }
-    conn_server::home::resolve_state_dir(state_dir, base_dir)
+    Ok((state_dir, base_dir))
+}
+
+/// Pre-scans raw CLI arguments (strictly before the first `--`) for `--state-dir`, `--base-dir`,
+/// and `--home-dir` before booting the Laravel CLI application.
+#[cfg(test)]
+fn prescan_state_dir(raw: &[String]) -> Result<PathBuf, PrescanError> {
+    let (state_dir, base_dir) = validate_console_args(raw).map_err(PrescanError::Usage)?;
+    conn_server::home::resolve_state_dir(state_dir, base_dir).map_err(PrescanError::Resolve)
 }
 
 fn run_server() {
@@ -626,5 +677,109 @@ mod tests {
                 "/tmp/home-b/userdata",
             ])
         );
+    }
+
+    #[test]
+    fn missing_option_value_never_consumes_separator_or_crosses_past_it() {
+        let err = prescan_state_dir(&s(&[
+            "auth",
+            "session",
+            "list",
+            "--state-dir",
+            "--",
+            "--state-dir",
+            "/tmp/other",
+        ]))
+        .expect_err("missing value before `--` must error");
+        assert!(matches!(err, PrescanError::Usage(_)));
+
+        let err_end = prescan_state_dir(&s(&["auth", "session", "list", "--base-dir"]))
+            .expect_err("missing value at end of args must error");
+        assert!(matches!(err_end, PrescanError::Usage(_)));
+
+        assert!(
+            !has_flag_before_separator(
+                &s(&["auth", "session", "list", "--label", "--", "--help"]),
+                &["--help", "-h"]
+            ),
+            "value-taking flag before `--` must not consume `--` and treat post-`--` args as flags"
+        );
+        assert!(
+            !should_dispatch_laravel_console(&s(&["--label", "--", "auth"])),
+            "value-taking flag before `--` must not consume `--` and dispatch post-`--` command"
+        );
+    }
+
+    #[test]
+    fn prescan_rejects_empty_and_separator_state_dir_values_as_usage_errors() {
+        for case in [
+            vec!["auth", "session", "list", "--state-dir="],
+            vec!["auth", "session", "list", "--base-dir="],
+            vec!["auth", "session", "list", "--home-dir="],
+            vec!["auth", "session", "list", "--state-dir", ""],
+            vec!["auth", "session", "list", "--base-dir", "   "],
+            vec!["auth", "session", "list", "--state-dir=--"],
+            vec!["auth", "session", "list", "--base-dir=--"],
+            vec!["auth", "session", "list", "--home-dir=--"],
+            vec!["auth", "session", "list", "--base-dir", "--"],
+            vec!["auth", "session", "list", "--home-dir", "--"],
+        ] {
+            let err = prescan_state_dir(&s(&case))
+                .expect_err(&format!("expected usage error for {case:?}"));
+            assert!(
+                matches!(err, PrescanError::Usage(_)),
+                "expected PrescanError::Usage for {case:?}, got {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_console_args_rejects_malformed_flags_before_version_and_dangling_value_options() {
+        // Malformed --state-dir= combined with --version MUST fail validation with Usage (exit 2).
+        let version_err = validate_console_args(&s(&["auth", "--state-dir=", "--version"]))
+            .expect_err("auth --state-dir= --version must be a usage error");
+        assert!(version_err.contains("--state-dir"));
+
+        // Every value-taking console option missing its value before `--` or at end-of-args MUST
+        // return a usage error.
+        for flag in [
+            "--state-dir",
+            "--base-dir",
+            "--home-dir",
+            "--label",
+            "--subject",
+            "--ttl",
+            "--scope",
+            "--scopes",
+            "--base-url",
+            "--title",
+            "--access",
+            "--gateway-url",
+            "--project",
+            "--provider",
+            "--model",
+            "--worktree",
+            "--branch",
+            "--messages",
+        ] {
+            let before_sep = validate_console_args(&s(&["auth", "session", "issue", flag, "--"]))
+                .expect_err(&format!("{flag} before `--` must error"));
+            assert!(
+                before_sep.contains(flag),
+                "expected usage error mentioning {flag} before `--`, got {before_sep}"
+            );
+
+            let at_end = validate_console_args(&s(&["auth", "session", "issue", flag]))
+                .expect_err(&format!("{flag} at end of args must error"));
+            assert!(
+                at_end.contains(flag),
+                "expected usage error mentioning {flag} at end, got {at_end}"
+            );
+        }
+
+        // Valid `--label=--` and post-separator `--label` remain allowed.
+        assert!(validate_console_args(&s(&["auth", "session", "issue", "--label=--"])).is_ok());
+        assert!(validate_console_args(&s(&["thread", "send", "t1", "--", "--label"])).is_ok());
+        assert!(validate_console_args(&s(&["auth", "--version"])).is_ok());
     }
 }

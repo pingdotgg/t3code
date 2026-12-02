@@ -627,8 +627,12 @@ struct Ticket {
     expires_at_ms: u64,
 }
 
-/// Marker key in `legacy_imports` preventing re-import of `auth.json`.
+/// Legacy #596 marker key in `legacy_imports` (retained for backwards compatibility; NOT
+/// sufficient on its own to retire `auth.json` without a T3-only reconciliation pass).
 const LEGACY_IMPORT_SOURCE: &str = "auth_json";
+/// Versioned completion marker in `legacy_imports` written only after full #597 reconciliation;
+/// required before retiring `auth.json` on disk.
+const LEGACY_IMPORT_SOURCE_V2: &str = "auth_json_v2";
 /// Marker key in `legacy_imports` tracking that Conn-native records from `auth.json` were
 /// already imported once, so subsequent T3 carry retries only reconcile T3-origin records.
 const LEGACY_IMPORT_NATIVE_SOURCE: &str = "auth_json_native";
@@ -2317,28 +2321,36 @@ fn i64_to_ms(ms: i64) -> u64 {
 
 /// Safe one-shot legacy import of `<state-dir>/auth.json` into `app.sqlite`.
 ///
-/// - Skips if `legacy_imports` already has `source = "auth_json"` (rechecked inside the write
-///   transaction after acquiring SQLite's write lock), and retries retiring any leftover
-///   `auth.json` on disk once T3 cutover is complete.
+/// - Skips if `legacy_imports` already has the verified completion marker `source = "auth_json_v2"`
+///   (rechecked inside the write transaction after acquiring SQLite's write lock), and retries
+///   retiring any leftover `auth.json` on disk once T3 cutover is complete.
+/// - Handles upgrades from PR #596 cleanly:
+///   - If legacy `legacy_imports("auth_json")` exists without `"auth_json_v2"` and `auth.json` is
+///     still on disk, runs T3-only reconciliation against `auth.json` (never re-inserting native
+///     rows), records `"auth_json_native"` and `"auth_json_v2"`, durably checkpoints, and only then
+///     retires `auth.json`.
+///   - If an interrupted #596 carry already wrote `auth_json_carry_digest:*` without
+///     `"auth_json_native"`, treats native credentials as already imported, records
+///     `"auth_json_native"` without re-inserting native rows, and reconciles only T3 rows.
 /// - Holds `auth.lock` across checking pending/cutover markers, reading and hashing `auth.json`,
 ///   applying the SQLite transaction, and retiring `auth.json`, so no process can read a stale
 ///   carry generation and apply it after a newer generation.
 /// - Whenever the carry digest changed (including during finalization when `mark_imported` is
-///   true), reconciles all T3-origin rows from the latest `auth.json` so sessions/links revoked
-///   upstream in T3 are removed, while skipping any T3 session previously revoked locally in
-///   SQLite (`t3_revoked_session:<id>`).
+///   true) or when upgrading from #596, reconciles all T3-origin rows from the latest `auth.json`
+///   so sessions/links revoked upstream in T3 are removed, while skipping any T3 session
+///   previously revoked locally in SQLite (`t3_revoked_session:<id>`).
 /// - Tracks Conn-native `auth.json` import separately (`legacy_imports("auth_json_native")`) so
 ///   subsequent T3 carry retries or finalization with a changed digest only reconcile T3-origin
 ///   records and never resurrect revoked native sessions or spent native pairing links.
-/// - Writes `legacy_imports("auth_json")` and retires `auth.json` on disk ONLY when
-///   `t3-carry.pending` does not list `auth.json` AND T3 cutover is not unstarted
+/// - Writes `legacy_imports("auth_json_v2")` (and `"auth_json"`) and retires `auth.json` on disk
+///   ONLY when `t3-carry.pending` does not list `auth.json` AND T3 cutover is not unstarted
 ///   (`!(statev2.sqlite && !engine.sqlite)`).
 fn ensure_imported(state_dir: &Path, app: &AppHandle) -> io::Result<()> {
     let app_check = app.clone();
-    let already_imported = run_async(async move {
+    let already_imported_v2 = run_async(async move {
         app_check
             .scope(async || -> laravel::Result<bool> {
-                let source = LEGACY_IMPORT_SOURCE;
+                let source = LEGACY_IMPORT_SOURCE_V2;
                 let row = laravel::db::query!(
                     "SELECT source FROM legacy_imports WHERE source = {source}"
                 )
@@ -2352,7 +2364,7 @@ fn ensure_imported(state_dir: &Path, app: &AppHandle) -> io::Result<()> {
     })
     .map_err(|error| io::Error::other(format!("cannot check legacy_imports: {error}")))?;
     let auth_path = state_dir.join("auth.json");
-    if already_imported {
+    if already_imported_v2 {
         if auth_path.try_exists().unwrap_or(false) {
             let _import_lock = lock_file(&auth_path)?;
             if !t3_carry_pending_lists_auth(state_dir).unwrap_or(true)
@@ -2394,21 +2406,32 @@ fn ensure_imported(state_dir: &Path, app: &AppHandle) -> io::Result<()> {
                     // Acquire SQLite's write lock BEFORE rechecking `legacy_imports` and carry
                     // state so concurrent opens serialize cleanly.
                     acquire_write_lock_tx(tx).await?;
-                    let source = LEGACY_IMPORT_SOURCE;
-                    let already = laravel::db::query!(
+                    let source_v2 = LEGACY_IMPORT_SOURCE_V2;
+                    let already_v2 = laravel::db::query!(
                         tx,
-                        "SELECT source FROM legacy_imports WHERE source = {source}"
+                        "SELECT source FROM legacy_imports WHERE source = {source_v2}"
                     )
                     .select()
                     .await?
                     .into_iter()
                     .next();
-                    if already.is_some() {
+                    if already_v2.is_some() {
                         return Ok(());
                     }
 
+                    let source_v1 = LEGACY_IMPORT_SOURCE;
+                    let legacy_v1_present = laravel::db::query!(
+                        tx,
+                        "SELECT source FROM legacy_imports WHERE source = {source_v1}"
+                    )
+                    .select()
+                    .await?
+                    .into_iter()
+                    .next()
+                    .is_some();
+
                     let native_source = LEGACY_IMPORT_NATIVE_SOURCE;
-                    let native_already_imported = laravel::db::query!(
+                    let native_marker_present = laravel::db::query!(
                         tx,
                         "SELECT source FROM legacy_imports WHERE source = {native_source}"
                     )
@@ -2428,13 +2451,28 @@ fn ensure_imported(state_dir: &Path, app: &AppHandle) -> io::Result<()> {
                     .next()
                     .and_then(|row| row.try_get::<String>("key").ok());
 
+                    // Upgrading from PR #596:
+                    // 1) Legacy `auth_json` exists without `auth_json_v2` (may have skipped T3
+                    //    deletion on finalize), OR
+                    // 2) An interrupted #596 carry wrote `auth_json_carry_digest:*` without
+                    //    `auth_json_native`.
+                    // In both cases, native credentials were already imported by #596 and MUST NOT
+                    // be re-inserted, while T3-origin rows must be reconciled against `auth.json`.
+                    let upgrading_from_596 =
+                        legacy_v1_present || (!native_marker_present && applied_digest_key.is_some());
+                    let native_already_imported =
+                        native_marker_present || legacy_v1_present || applied_digest_key.is_some();
+
                     if let Some((file, digest)) = legacy_file {
                         let digest_key = format!("{AUTH_META_CARRY_DIGEST_PREFIX}{digest}");
-                        if applied_digest_key.as_deref() != Some(digest_key.as_str()) {
+                        let should_reconcile = upgrading_from_596
+                            || applied_digest_key.as_deref() != Some(digest_key.as_str());
+                        if should_reconcile {
                             // Whenever the carry digest changed (including during finalization
-                            // when `mark_imported` is true), reconcile all T3-origin rows from the
-                            // latest `auth.json` so sessions/links revoked upstream in T3 are
-                            // deleted, while Conn-native credentials stay untouched.
+                            // when `mark_imported` is true) or when upgrading from #596, reconcile
+                            // all T3-origin rows from the latest `auth.json` so sessions/links
+                            // revoked upstream in T3 are deleted, while Conn-native credentials
+                            // stay untouched.
                             laravel::db::query!(
                                 tx,
                                 "DELETE FROM auth_sessions WHERE t3_signed = 1"
@@ -2528,7 +2566,7 @@ fn ensure_imported(state_dir: &Path, app: &AppHandle) -> io::Result<()> {
                                 .statement()
                                 .await?;
                             }
-                            if !native_already_imported {
+                            if !native_marker_present {
                                 laravel::db::query!(
                                     tx,
                                     "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms)
@@ -2557,12 +2595,27 @@ fn ensure_imported(state_dir: &Path, app: &AppHandle) -> io::Result<()> {
                             .statement()
                             .await?;
                         }
+                    } else if !native_marker_present && native_already_imported {
+                        laravel::db::query!(
+                            tx,
+                            "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms)
+                             VALUES ({native_source}, {imported_at_ms})"
+                        )
+                        .statement()
+                        .await?;
                     }
                     if mark_imported {
                         laravel::db::query!(
                             tx,
                             "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms)
-                             VALUES ({source}, {imported_at_ms})"
+                             VALUES ({source_v1}, {imported_at_ms})"
+                        )
+                        .statement()
+                        .await?;
+                        laravel::db::query!(
+                            tx,
+                            "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms)
+                             VALUES ({source_v2}, {imported_at_ms})"
                         )
                         .statement()
                         .await?;
@@ -5511,6 +5564,417 @@ mod tests {
             "session 0's oldest live ticket must STILL remain valid"
         );
         assert_eq!(store.tracked_ticket_count(), MAX_TRACKED_TICKET_KEYS);
+
+        drop(store);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Round 3 H1(a): Upgrading from PR #596 with legacy `legacy_imports("auth_json")` (without
+    /// `"auth_json_v2"`) and `auth.json` still on disk must reconcile T3-origin rows against
+    /// `auth.json` (removing upstream-revoked T3 rows that #596 left behind) WITHOUT resurrecting
+    /// revoked native sessions or spent native pairing links, record `"auth_json_v2"`, and only
+    /// then retire `auth.json`.
+    #[test]
+    fn upgrading_from_596_auth_json_marker_reconciles_t3_without_resurrecting_native() {
+        let dir = temp_dir("auth-upgrade-596-marker");
+        let key = [17u8; 32];
+        conn_support::secret_store::write(&dir.join("secrets"), "server-signing-key", &key)
+            .expect("write signing key");
+        let now = now_ms();
+        let later = now + 60 * MINUTE_MS;
+        let auth_path = dir.join("auth.json");
+
+        // Final `auth.json` left on disk by #596: T3 upstream revoked `s-t3-revoked` and
+        // `p-t3-revoked`, keeping `s-t3-keep` and `p-t3-keep`, while still containing an old
+        // native session (`s-native-revoked`) and native pairing link (`p-native-spent`) that
+        // were already imported and revoked/spent in SQLite.
+        let native_revoked_token =
+            "1111111111111111111111111111111111111111111111111111111111111111";
+        let native_keep_token = "2222222222222222222222222222222222222222222222222222222222222222";
+        let t3_keep_hash = hex(&t3_session_key("s-t3-keep"));
+        let t3_revoked_hash = hex(&t3_session_key("s-t3-revoked"));
+        let auth_file = AuthFile {
+            version: 1,
+            t3_carried_at_ms: Some(now),
+            spent_t3_pairing: Vec::new(),
+            sessions: vec![
+                StoredSession {
+                    id: "s-t3-keep".to_owned(),
+                    token_hash: t3_keep_hash.clone(),
+                    subject: SUBJECT_ONE_TIME_TOKEN.to_owned(),
+                    scopes: vec!["orchestration:read".to_owned()],
+                    method: METHOD_BEARER.to_owned(),
+                    client: ClientInfo::default(),
+                    issued_at_ms: now,
+                    expires_at_ms: later,
+                    last_connected_at_ms: None,
+                    runtime_mode_ceiling: None,
+                    peer_link: false,
+                    t3_signed: true,
+                },
+                StoredSession {
+                    id: "s-native-revoked".to_owned(),
+                    token_hash: hex(&hash(native_revoked_token)),
+                    subject: SUBJECT_CLI_SESSION.to_owned(),
+                    scopes: vec!["orchestration:read".to_owned()],
+                    method: METHOD_BEARER.to_owned(),
+                    client: ClientInfo::default(),
+                    issued_at_ms: now,
+                    expires_at_ms: later,
+                    last_connected_at_ms: None,
+                    runtime_mode_ceiling: None,
+                    peer_link: false,
+                    t3_signed: false,
+                },
+            ],
+            pairing_links: vec![
+                StoredPairing {
+                    id: "p-t3-keep".to_owned(),
+                    code_hash: hex(&hash("T3KEEP123456")),
+                    scopes: vec!["orchestration:read".to_owned()],
+                    subject: SUBJECT_ONE_TIME_TOKEN.to_owned(),
+                    label: Some("T3 Keep".to_owned()),
+                    created_at_ms: now,
+                    expires_at_ms: later,
+                    t3: true,
+                    session_ttl_ms: None,
+                },
+                StoredPairing {
+                    id: "p-native-spent".to_owned(),
+                    code_hash: hex(&hash("NATIVESPENT1")),
+                    scopes: vec!["orchestration:read".to_owned()],
+                    subject: SUBJECT_ONE_TIME_TOKEN.to_owned(),
+                    label: Some("Native Spent".to_owned()),
+                    created_at_ms: now,
+                    expires_at_ms: later,
+                    t3: false,
+                    session_ttl_ms: None,
+                },
+            ],
+        };
+        let bytes = serde_json::to_vec(&auth_file).expect("serialize auth.json");
+        let digest = hex(&Sha256::digest(&bytes));
+        fs::write(&auth_path, &bytes).expect("write auth.json");
+
+        // Seed #596 SQLite state: legacy `auth_json` marker WITHOUT `auth_json_v2` or
+        // `auth_json_native`, matching carry digest, stale upstream-revoked T3 rows left behind
+        // by #596, plus an existing native session (and `s-native-revoked` / `p-native-spent`
+        // already deleted).
+        let dir_boot = dir.clone();
+        let app =
+            run_async(async move { AppHandle::boot_with_options(&dir_boot, None, None).await })
+                .expect("boot app");
+        let app_seed = app.clone();
+        let digest_key = format!("{AUTH_META_CARRY_DIGEST_PREFIX}{digest}");
+        let native_keep_hash = hex(&hash(native_keep_token));
+        let t3_link_revoked_hash = hex(&hash("T3REVOKED123"));
+        let now_i64 = ms_to_i64(now);
+        let later_i64 = ms_to_i64(later);
+        run_async(async move {
+            app_seed
+                .scope(async || -> laravel::Result<()> {
+                    let v1 = LEGACY_IMPORT_SOURCE;
+                    laravel::db::query!(
+                        "INSERT INTO legacy_imports (source, imported_at_ms) VALUES ({v1}, {now_i64})"
+                    )
+                    .statement()
+                    .await?;
+                    laravel::db::query!(
+                        "INSERT INTO auth_meta (key, int_value) VALUES ({digest_key}, 1)"
+                    )
+                    .statement()
+                    .await?;
+                    laravel::db::query!(
+                        "INSERT INTO auth_sessions (
+                            session_id, token_hash, subject, scopes_json, method,
+                            client_device_type, issued_at_ms, expires_at_ms, peer_link, t3_signed
+                        ) VALUES
+                            ('s-t3-revoked', {t3_revoked_hash}, 'one-time-token', '[\"orchestration:read\"]', 'bearer-access-token', 'bot', {now_i64}, {later_i64}, 0, 1),
+                            ('s-t3-keep', {t3_keep_hash}, 'one-time-token', '[\"orchestration:read\"]', 'bearer-access-token', 'bot', {now_i64}, {later_i64}, 0, 1),
+                            ('s-native-keep', {native_keep_hash}, 'cli-issued-session', '[\"orchestration:read\"]', 'bearer-access-token', 'bot', {now_i64}, {later_i64}, 0, 0)"
+                    )
+                    .statement()
+                    .await?;
+                    laravel::db::query!(
+                        "INSERT INTO pairing_links (
+                            id, code_hash, scopes_json, subject, label,
+                            created_at_ms, expires_at_ms, t3, session_ttl_ms
+                        ) VALUES (
+                            'p-t3-revoked', {t3_link_revoked_hash}, '[\"orchestration:read\"]',
+                            'one-time-token', 'Revoked T3', {now_i64}, {later_i64}, 1, NULL
+                        )"
+                    )
+                    .statement()
+                    .await?;
+                    Ok(())
+                })
+                .await
+        })
+        .expect("seed #596 state");
+        run_async(async move { app.shutdown().await });
+
+        let claims = |sid: &str| {
+            serde_json::json!({
+                "v": 1, "kind": "session", "sid": sid, "sub": "one-time-token",
+                "scopes": ["orchestration:read"], "method": "bearer-access-token",
+                "iat": now, "exp": later
+            })
+        };
+        let t3_revoked_tok = t3_token(&key, claims("s-t3-revoked"));
+        let t3_keep_tok = t3_token(&key, claims("s-t3-keep"));
+
+        // Opening AuthStore upgrades from #596: reconciles T3 rows, skips native rows, writes v2,
+        // and retires auth.json.
+        let store = AuthStore::open(auth_path.clone()).expect("open upgraded store");
+        assert!(
+            !auth_path.exists(),
+            "auth.json must be retired after #596 upgrade reconciliation and v2 marker"
+        );
+        assert!(
+            store
+                .authenticate_bearer(&t3_revoked_tok)
+                .expect("check t3 revoked")
+                .is_none(),
+            "upstream-revoked T3 session left behind by #596 must be removed on upgrade"
+        );
+        assert!(
+            store
+                .authenticate_bearer(&t3_keep_tok)
+                .expect("check t3 keep")
+                .is_some(),
+            "surviving T3 session must remain valid"
+        );
+        assert!(
+            store
+                .authenticate_bearer(native_keep_token)
+                .expect("check native keep")
+                .is_some(),
+            "existing native session must remain valid"
+        );
+        assert!(
+            store
+                .authenticate_bearer(native_revoked_token)
+                .expect("check native revoked")
+                .is_none(),
+            "revoked native session from legacy auth.json must NOT be resurrected on #596 upgrade"
+        );
+        let links = store.pairing_links();
+        let link_ids: Vec<&str> = links.iter().map(|l| l.id.as_str()).collect();
+        assert_eq!(
+            link_ids,
+            vec!["p-t3-keep"],
+            "upstream-revoked T3 link must be removed and spent native link must NOT resurrect"
+        );
+
+        let app_check = store.app.as_ref().expect("app handle").clone();
+        let (has_v2, has_native) = run_async(async move {
+            app_check
+                .scope(async || -> laravel::Result<(bool, bool)> {
+                    let v2 = LEGACY_IMPORT_SOURCE_V2;
+                    let native = LEGACY_IMPORT_NATIVE_SOURCE;
+                    let has_v2 = !laravel::db::query!(
+                        "SELECT source FROM legacy_imports WHERE source = {v2}"
+                    )
+                    .select()
+                    .await?
+                    .is_empty();
+                    let has_native = !laravel::db::query!(
+                        "SELECT source FROM legacy_imports WHERE source = {native}"
+                    )
+                    .select()
+                    .await?
+                    .is_empty();
+                    Ok((has_v2, has_native))
+                })
+                .await
+        })
+        .expect("query markers");
+        assert!(has_v2, "auth_json_v2 marker must be recorded");
+        assert!(has_native, "auth_json_native marker must be recorded");
+
+        drop(store);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    /// Round 3 H1(b): Upgrading from an interrupted PR #596 carry that already recorded
+    /// `auth_json_carry_digest:*` WITHOUT `auth_json_native` must treat native credentials as
+    /// already imported (recording `auth_json_native` without re-inserting native rows) and
+    /// reconcile only T3-origin rows when the carry digest changes.
+    #[test]
+    fn upgrading_from_interrupted_596_carry_digest_does_not_resurrect_native() {
+        let dir = temp_dir("auth-upgrade-596-carry-digest");
+        let key = [19u8; 32];
+        conn_support::secret_store::write(&dir.join("secrets"), "server-signing-key", &key)
+            .expect("write signing key");
+        let now = now_ms();
+        let later = now + 60 * MINUTE_MS;
+        let auth_path = dir.join("auth.json");
+        let pending_path = dir.join("t3-carry.pending");
+        fs::write(&pending_path, "auth.json\n").expect("write t3-carry.pending");
+
+        let native_revoked_token =
+            "3333333333333333333333333333333333333333333333333333333333333333";
+        let refreshed_file = AuthFile {
+            version: 1,
+            t3_carried_at_ms: Some(now),
+            spent_t3_pairing: Vec::new(),
+            sessions: vec![
+                StoredSession {
+                    id: "s-t3-new".to_owned(),
+                    token_hash: hex(&t3_session_key("s-t3-new")),
+                    subject: SUBJECT_ONE_TIME_TOKEN.to_owned(),
+                    scopes: vec!["orchestration:read".to_owned()],
+                    method: METHOD_BEARER.to_owned(),
+                    client: ClientInfo::default(),
+                    issued_at_ms: now,
+                    expires_at_ms: later,
+                    last_connected_at_ms: None,
+                    runtime_mode_ceiling: None,
+                    peer_link: false,
+                    t3_signed: true,
+                },
+                StoredSession {
+                    id: "s-native-revoked".to_owned(),
+                    token_hash: hex(&hash(native_revoked_token)),
+                    subject: SUBJECT_CLI_SESSION.to_owned(),
+                    scopes: vec!["orchestration:read".to_owned()],
+                    method: METHOD_BEARER.to_owned(),
+                    client: ClientInfo::default(),
+                    issued_at_ms: now,
+                    expires_at_ms: later,
+                    last_connected_at_ms: None,
+                    runtime_mode_ceiling: None,
+                    peer_link: false,
+                    t3_signed: false,
+                },
+            ],
+            pairing_links: vec![StoredPairing {
+                id: "p-native-spent".to_owned(),
+                code_hash: hex(&hash("NATIVESPENT2")),
+                scopes: vec!["orchestration:read".to_owned()],
+                subject: SUBJECT_ONE_TIME_TOKEN.to_owned(),
+                label: Some("Native Spent".to_owned()),
+                created_at_ms: now,
+                expires_at_ms: later,
+                t3: false,
+                session_ttl_ms: None,
+            }],
+        };
+        fs::write(
+            &auth_path,
+            serde_json::to_vec(&refreshed_file).expect("serialize refreshed auth.json"),
+        )
+        .expect("write refreshed auth.json");
+
+        // Seed interrupted #596 carry state: `auth_json_carry_digest:<old>` exists, NO
+        // `auth_json`, NO `auth_json_v2`, NO `auth_json_native`, and stale T3 row `s-t3-old`.
+        let dir_boot = dir.clone();
+        let app =
+            run_async(async move { AppHandle::boot_with_options(&dir_boot, None, None).await })
+                .expect("boot app");
+        let app_seed = app.clone();
+        let old_digest_key = format!("{AUTH_META_CARRY_DIGEST_PREFIX}deadbeef");
+        let old_t3_hash = hex(&t3_session_key("s-t3-old"));
+        let now_i64 = ms_to_i64(now);
+        let later_i64 = ms_to_i64(later);
+        run_async(async move {
+            app_seed
+                .scope(async || -> laravel::Result<()> {
+                    laravel::db::query!(
+                        "INSERT INTO auth_meta (key, int_value) VALUES ({old_digest_key}, 1)"
+                    )
+                    .statement()
+                    .await?;
+                    laravel::db::query!(
+                        "INSERT INTO auth_sessions (
+                            session_id, token_hash, subject, scopes_json, method,
+                            client_device_type, issued_at_ms, expires_at_ms, peer_link, t3_signed
+                        ) VALUES (
+                            's-t3-old', {old_t3_hash}, 'one-time-token', '[\"orchestration:read\"]',
+                            'bearer-access-token', 'bot', {now_i64}, {later_i64}, 0, 1
+                        )"
+                    )
+                    .statement()
+                    .await?;
+                    Ok(())
+                })
+                .await
+        })
+        .expect("seed interrupted #596 carry state");
+        run_async(async move { app.shutdown().await });
+
+        let claims = |sid: &str| {
+            serde_json::json!({
+                "v": 1, "kind": "session", "sid": sid, "sub": "one-time-token",
+                "scopes": ["orchestration:read"], "method": "bearer-access-token",
+                "iat": now, "exp": later
+            })
+        };
+        let t3_old_tok = t3_token(&key, claims("s-t3-old"));
+        let t3_new_tok = t3_token(&key, claims("s-t3-new"));
+
+        let store = AuthStore::open(auth_path.clone()).expect("open upgraded store");
+        assert!(
+            auth_path.exists(),
+            "auth.json must stay on disk while t3-carry.pending is present"
+        );
+        assert!(
+            store
+                .authenticate_bearer(&t3_old_tok)
+                .expect("check t3 old")
+                .is_none(),
+            "old T3 session must be reconciled away"
+        );
+        assert!(
+            store
+                .authenticate_bearer(&t3_new_tok)
+                .expect("check t3 new")
+                .is_some(),
+            "new T3 session must be imported"
+        );
+        assert!(
+            store
+                .authenticate_bearer(native_revoked_token)
+                .expect("check native revoked")
+                .is_none(),
+            "revoked native session must NOT resurrect when upgrading from interrupted #596 carry"
+        );
+        assert!(
+            store.pairing_links().is_empty(),
+            "spent native pairing link must NOT resurrect when upgrading from interrupted #596 carry"
+        );
+
+        let app_check = store.app.as_ref().expect("app handle").clone();
+        let (has_v2, has_native) = run_async(async move {
+            app_check
+                .scope(async || -> laravel::Result<(bool, bool)> {
+                    let v2 = LEGACY_IMPORT_SOURCE_V2;
+                    let native = LEGACY_IMPORT_NATIVE_SOURCE;
+                    let has_v2 = !laravel::db::query!(
+                        "SELECT source FROM legacy_imports WHERE source = {v2}"
+                    )
+                    .select()
+                    .await?
+                    .is_empty();
+                    let has_native = !laravel::db::query!(
+                        "SELECT source FROM legacy_imports WHERE source = {native}"
+                    )
+                    .select()
+                    .await?
+                    .is_empty();
+                    Ok((has_v2, has_native))
+                })
+                .await
+        })
+        .expect("query markers");
+        assert!(
+            !has_v2,
+            "auth_json_v2 must NOT be written while t3-carry.pending is still present"
+        );
+        assert!(
+            has_native,
+            "auth_json_native must be backfilled on upgrade from interrupted #596 carry"
+        );
 
         drop(store);
         let _ = fs::remove_dir_all(&dir);

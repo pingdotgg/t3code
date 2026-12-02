@@ -105,12 +105,131 @@ pub fn format_response_body(response: &ApiResponse) -> String {
 /// `JSON.stringify(JSON.parse(text), null, 2)`: two-space indent, keys in source order,
 /// numbers written as JavaScript writes them. `None` when `text` is not JSON.
 pub fn pretty_json(text: &str) -> Option<String> {
-    let value: serde_json::Value = serde_json::from_str(text).ok()?;
+    let value: serde_json::Value = match serde_json::from_str(text) {
+        Ok(value) => value,
+        Err(_) => {
+            let normalized = normalize_overflowing_json_numbers(text)?;
+            serde_json::from_str(&normalized).ok()?
+        }
+    };
     let mut out = Vec::new();
     let mut serializer =
         serde_json::Serializer::with_formatter(&mut out, JsFormatter(PrettyFormatter::new()));
     value.serialize(&mut serializer).ok()?;
     String::from_utf8(out).ok()
+}
+
+/// Replaces syntactically valid RFC 8259 JSON number tokens that overflow IEEE-754 `f64`
+/// (e.g., `1e400`, `-1e400`) with `null`, matching JavaScript's `JSON.stringify(JSON.parse(...))`
+/// even when `serde_json/arbitrary_precision` is disabled. Returns `None` when no overflowing
+/// number token is present so invalid JSON is still rejected unchanged.
+fn normalize_overflowing_json_numbers(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    let mut last_copied = 0;
+    let mut changed = false;
+
+    while i < bytes.len() {
+        match bytes[i] {
+            b'"' => {
+                i += 1;
+                while i < bytes.len() {
+                    if bytes[i] == b'\\' {
+                        i = (i + 2).min(bytes.len());
+                    } else if bytes[i] == b'"' {
+                        i += 1;
+                        break;
+                    } else {
+                        i += 1;
+                    }
+                }
+            }
+            b'-' | b'0'..=b'9' => {
+                let prev_ok = i == 0
+                    || matches!(
+                        bytes[i - 1],
+                        b' ' | b'\t' | b'\r' | b'\n' | b'[' | b',' | b':'
+                    );
+                if prev_ok
+                    && let Some(end) = scan_rfc8259_number(bytes, i)
+                    && (end == bytes.len()
+                        || matches!(
+                            bytes[end],
+                            b' ' | b'\t' | b'\r' | b'\n' | b',' | b']' | b'}'
+                        ))
+                {
+                    if let Some(token) = text.get(i..end)
+                        && token.parse::<i64>().is_err()
+                        && token.parse::<u64>().is_err()
+                        && token.parse::<f64>().is_ok_and(|n| !n.is_finite())
+                    {
+                        out.push_str(&text[last_copied..i]);
+                        out.push_str("null");
+                        last_copied = end;
+                        changed = true;
+                    }
+                    i = end;
+                    continue;
+                }
+                i += 1;
+            }
+            _ => {
+                i += 1;
+            }
+        }
+    }
+
+    if !changed {
+        return None;
+    }
+    out.push_str(&text[last_copied..]);
+    Some(out)
+}
+
+/// Scans a single RFC 8259 JSON number starting at `start`, returning its exclusive end index.
+fn scan_rfc8259_number(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut i = start;
+    if bytes.get(i) == Some(&b'-') {
+        i += 1;
+    }
+    match bytes.get(i).copied()? {
+        b'0' => {
+            i += 1;
+            if bytes.get(i).is_some_and(u8::is_ascii_digit) {
+                return None;
+            }
+        }
+        b'1'..=b'9' => {
+            i += 1;
+            while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+                i += 1;
+            }
+        }
+        _ => return None,
+    }
+    if bytes.get(i) == Some(&b'.') {
+        i += 1;
+        if !bytes.get(i).is_some_and(u8::is_ascii_digit) {
+            return None;
+        }
+        while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+    }
+    if matches!(bytes.get(i), Some(b'e' | b'E')) {
+        i += 1;
+        if matches!(bytes.get(i), Some(b'+' | b'-')) {
+            i += 1;
+        }
+        if !bytes.get(i).is_some_and(u8::is_ascii_digit) {
+            return None;
+        }
+        while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+        }
+    }
+    Some(i)
 }
 
 /// JavaScript's `Number.prototype.toString` for a finite double.
@@ -306,6 +425,39 @@ mod tests {
         assert_eq!(format_str("1.0"), "1", "integral float");
         assert_eq!(format_str("1e21"), "1e+21", "scientific notation");
         assert_eq!(format_str("9007199254740993"), "9007199254740993", "i64");
+    }
+
+    #[test]
+    fn format_response_body_handles_negative_zero_and_overflowing_numbers_in_desktop_features() {
+        assert_eq!(
+            format_response_body(&response("[-0]", Some("application/json"))),
+            "[\n  0\n]",
+            "[-0] formats as 0 through format_response_body"
+        );
+        assert_eq!(
+            format_response_body(&response("[1e400]", Some("application/json"))),
+            "[\n  null\n]",
+            "[1e400] formats as null through format_response_body even without arbitrary_precision"
+        );
+        assert_eq!(
+            format_response_body(&response(
+                r#"{"neg":-1e400,"str":"1e400","escaped":"\"1e400\"","bs":"\\","after":1e400}"#,
+                Some("application/json"),
+            )),
+            "{\n  \"neg\": null,\n  \"str\": \"1e400\",\n  \"escaped\": \"\\\"1e400\\\"\",\n  \"bs\": \"\\\\\",\n  \"after\": null\n}",
+            "strings containing 1e400 stay untouched while unquoted overflowing numbers become null"
+        );
+        // Invalid JSON with overflowing-looking tokens stays raw as sent.
+        assert_eq!(
+            format_response_body(&response("[01e400]", Some("application/json"))),
+            "[01e400]",
+            "leading-zero invalid number must remain rejected"
+        );
+        assert_eq!(
+            format_response_body(&response("[1e400, oops", Some("application/json"))),
+            "[1e400, oops",
+            "broken json with overflowing number must stay raw"
+        );
     }
 
     #[test]

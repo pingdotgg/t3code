@@ -189,6 +189,20 @@ impl Installer {
     }
 }
 
+fn version_probe_command(path: &Path) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new(path);
+    command
+        .arg("--version")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    for key in conn_support::login_env::SCRUBBED_SERVER_ENV {
+        command.env_remove(key);
+    }
+    command
+}
+
 async fn configured_browser(path: PathBuf) -> Result<PathBuf, ExecutableError> {
     use std::os::unix::fs::PermissionsExt;
     use tokio::io::AsyncReadExt;
@@ -205,15 +219,7 @@ async fn configured_browser(path: PathBuf) -> Result<PathBuf, ExecutableError> {
     if !info.is_file() || info.permissions().mode() & 0o111 == 0 {
         return Err(fail("the path is not an executable file".into()));
     }
-    let mut command = tokio::process::Command::new(&path);
-    command
-        .arg("--version")
-        .env_remove("CONN_LARAVEL_APP_KEY")
-        .env_remove("CONN_LARAVEL_APP_PREVIOUS_KEYS")
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::null())
-        .kill_on_drop(true);
+    let mut command = version_probe_command(&path);
     let mut child = tokio::task::spawn_blocking(move || command.spawn())
         .await
         .map_err(|error| fail(error.to_string()))?
@@ -653,5 +659,30 @@ mod tests {
             path
         );
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn version_probe_command_scrubs_laravel_app_keys() {
+        let cmd = version_probe_command(Path::new("/usr/bin/true"));
+        let envs: std::collections::HashMap<_, _> = cmd
+            .as_std()
+            .get_envs()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.map(|v| v.to_os_string()),
+                )
+            })
+            .collect();
+        assert_eq!(
+            envs.get("CONN_LARAVEL_APP_KEY"),
+            Some(&None),
+            "version probe must remove CONN_LARAVEL_APP_KEY"
+        );
+        assert_eq!(
+            envs.get("CONN_LARAVEL_APP_PREVIOUS_KEYS"),
+            Some(&None),
+            "version probe must remove CONN_LARAVEL_APP_PREVIOUS_KEYS"
+        );
     }
 }

@@ -226,3 +226,189 @@ fn mixed_leading_and_trailing_state_dir_issues_credential_only_in_winning_direct
         "losing state dir A must have zero sessions"
     );
 }
+
+#[test]
+fn missing_state_dir_value_before_separator_exits_2_without_initializing_later_dir() {
+    let other_dir = TempDir::new("post-separator-other");
+    let other_str = other_dir.0.to_str().expect("utf8 path");
+
+    let out = Command::new(bin())
+        .args([
+            "auth",
+            "session",
+            "list",
+            "--state-dir",
+            "--",
+            "--state-dir",
+            other_str,
+        ])
+        .output()
+        .expect("run conn-server with dangling --state-dir before --");
+
+    assert_eq!(
+        out.status.code(),
+        Some(2),
+        "missing value for --state-dir before -- must exit 2, got {:?}: stderr={}",
+        out.status.code(),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !other_dir.0.join("app.sqlite").exists(),
+        "directory after `--` must NEVER have app.sqlite initialized"
+    );
+    assert!(
+        !other_dir.0.join("laravel-app.key").exists(),
+        "directory after `--` must NEVER have laravel-app.key initialized"
+    );
+}
+
+#[test]
+fn empty_dir_flag_values_and_serve_separator_exit_2_without_initializing_state() {
+    let work_dir = TempDir::new("empty-dir-cwd");
+    let post_sep_dir = TempDir::new("serve-post-sep");
+    let post_sep_str = post_sep_dir.0.to_str().expect("utf8 path");
+
+    let cases: &[Vec<&str>] = &[
+        vec!["auth", "session", "list", "--base-dir="],
+        vec!["auth", "session", "list", "--state-dir="],
+        vec!["auth", "session", "list", "--home-dir="],
+        vec!["auth", "session", "list", "--base-dir", ""],
+        vec!["serve", "--state-dir", "--"],
+        vec!["serve", "--state-dir", "--", "--state-dir", post_sep_str],
+        vec!["serve", "--base-dir="],
+        vec!["serve", "--state-dir="],
+        vec!["serve", "--home-dir="],
+    ];
+
+    for args in cases {
+        let out = Command::new(bin())
+            .current_dir(&work_dir.0)
+            .args(args)
+            .output()
+            .expect("run conn-server");
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "args {args:?} must exit 2, got {:?}: stderr={}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    assert!(
+        fs::read_dir(&work_dir.0)
+            .expect("read work_dir")
+            .next()
+            .is_none(),
+        "invalid directory flags must NEVER initialize any files or userdata/ in cwd"
+    );
+    assert!(
+        !post_sep_dir.0.join("app.sqlite").exists()
+            && !post_sep_dir.0.join("laravel-app.key").exists()
+            && !post_sep_dir.0.join("server-owner.sqlite").exists(),
+        "serve --state-dir -- must NEVER initialize any state past `--`"
+    );
+}
+
+#[test]
+fn malformed_args_before_version_and_dangling_value_options_exit_2_without_initializing_state() {
+    let state_dir = TempDir::new("dangling-opt-state");
+    let work_dir = TempDir::new("dangling-opt-cwd");
+    let state_str = state_dir.0.to_str().expect("utf8 path");
+
+    // 1. `auth --state-dir= --version` must exit 2 instead of printing version and exiting 0.
+    let bad_version = Command::new(bin())
+        .current_dir(&work_dir.0)
+        .args(["auth", "--state-dir=", "--version"])
+        .output()
+        .expect("run auth --state-dir= --version");
+    assert_eq!(
+        bad_version.status.code(),
+        Some(2),
+        "auth --state-dir= --version must exit 2, got {:?}: stdout={} stderr={}",
+        bad_version.status.code(),
+        String::from_utf8_lossy(&bad_version.stdout),
+        String::from_utf8_lossy(&bad_version.stderr),
+    );
+    assert!(
+        bad_version.stdout.is_empty(),
+        "auth --state-dir= --version must not print version to stdout"
+    );
+
+    // 2. Top-level `--version` continues to succeed.
+    let top_version = Command::new(bin())
+        .args(["--version"])
+        .output()
+        .expect("run --version");
+    assert!(
+        top_version.status.success(),
+        "top-level --version must still exit 0"
+    );
+
+    // 3. Value-taking console options missing their value before `--` or at end-of-args MUST exit
+    //    2 BEFORE initializing AppHandle (no laravel-app.key or app.sqlite created).
+    let dangling_cases: &[Vec<&str>] = &[
+        vec!["auth", "session", "issue", "--label", "--"],
+        vec![
+            "auth",
+            "session",
+            "issue",
+            "--state-dir",
+            state_str,
+            "--label",
+            "--",
+        ],
+        vec![
+            "auth",
+            "session",
+            "issue",
+            "--state-dir",
+            state_str,
+            "--label",
+        ],
+        vec![
+            "project",
+            "add",
+            "/tmp/p",
+            "--state-dir",
+            state_str,
+            "--title",
+            "--",
+        ],
+        vec![
+            "thread",
+            "list",
+            "--state-dir",
+            state_str,
+            "--project",
+            "--",
+        ],
+        vec!["auth", "--label", "--", "--version"],
+    ];
+    for args in dangling_cases {
+        let out = Command::new(bin())
+            .current_dir(&work_dir.0)
+            .args(args)
+            .output()
+            .expect("run conn-server");
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "args {args:?} must exit 2, got {:?}: stderr={}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr),
+        );
+    }
+
+    assert!(
+        !state_dir.0.join("laravel-app.key").exists() && !state_dir.0.join("app.sqlite").exists(),
+        "dangling value-taking console options must NEVER create laravel-app.key or app.sqlite in state_dir"
+    );
+    assert!(
+        fs::read_dir(&work_dir.0)
+            .expect("read work_dir")
+            .next()
+            .is_none(),
+        "dangling value-taking console options must NEVER initialize files in cwd"
+    );
+}

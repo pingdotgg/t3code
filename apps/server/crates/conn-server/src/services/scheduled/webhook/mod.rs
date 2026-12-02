@@ -132,6 +132,10 @@ pub(super) struct State {
     pub(super) replay_import_failed: bool,
     /// Tracked in-flight webhook dispatch tasks drained on `ScheduledTasks::stop()`.
     pub(super) dispatch_tasks: tokio::sync::Mutex<tokio::task::JoinSet<()>>,
+    /// Accepted webhook deliveries that have not yet called the runner's launch or send
+    /// (`delivery_id -> task_id`). Drained on shutdown if any task is aborted before finishing
+    /// cleanup so no never-started delivery stays `accepted` holding a 7-day replay key.
+    pending_deliveries: StdMutex<HashMap<String, String>>,
     /// Read-locked across `trigger_webhook` admission through `dispatch_tasks.spawn(...)`;
     /// write-locked by `ScheduledTasks::stop()` so shutdown cannot finish draining while an
     /// admission is between the stopped check and `JoinSet::spawn`.
@@ -212,11 +216,23 @@ impl State {
         true
     }
 
-    fn permit(&self, id: &str) -> Arc<tokio::sync::Semaphore> {
+    pub(super) fn permit(&self, id: &str) -> Arc<tokio::sync::Semaphore> {
         lock(&self.permits)
             .entry(id.to_owned())
             .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(1)))
             .clone()
+    }
+
+    pub(super) fn track_pending_delivery(&self, delivery_id: &str, task_id: &str) {
+        lock(&self.pending_deliveries).insert(delivery_id.to_owned(), task_id.to_owned());
+    }
+
+    pub(super) fn untrack_pending_delivery(&self, delivery_id: &str) {
+        lock(&self.pending_deliveries).remove(delivery_id);
+    }
+
+    pub(super) fn snapshot_pending_deliveries(&self) -> Vec<String> {
+        lock(&self.pending_deliveries).keys().cloned().collect()
     }
 
     /// `forgetWebhookTask`: a deleted task's windows, queue count and permit.
@@ -226,6 +242,7 @@ impl State {
         lock(&self.dedupe_log).remove(id);
         lock(&self.filtered_log).remove(id);
         lock(&self.permits).remove(id);
+        lock(&self.pending_deliveries).retain(|_, task_id| task_id != id);
         let prefix = format!("{id}\u{0}");
         lock(&self.queued).retain(|key, _| !key.starts_with(&prefix));
     }
@@ -756,12 +773,11 @@ impl ScheduledTasks {
         }
     }
 
-    async fn log(
-        &self,
+    fn build_delivery_row(
         logged: &Logged<'_>,
         outcome: &str,
         details: LogDetails,
-    ) -> Result<(), TaskError> {
+    ) -> store::DeliveryRow {
         let Logged {
             task_id,
             delivery_id,
@@ -769,19 +785,15 @@ impl ScheduledTasks {
             request,
             body,
         } = *logged;
-        // Require the task to exist, so a delete cannot leave deliveries behind.
-        if self.find(task_id).await.is_none() {
-            return Ok(());
-        }
-        let (logged, truncated) = logged_body(body);
-        let row = store::DeliveryRow {
+        let (logged_text, truncated) = logged_body(body);
+        store::DeliveryRow {
             delivery_id: delivery_id.to_owned(),
             task_id: task_id.to_owned(),
             received_at: received_at.to_owned(),
             method: request.method.clone(),
             query: template::redact_query(&request.query),
             headers_json: ordered_object(&template::redact_headers(&request.headers)),
-            body: logged,
+            body: logged_text,
             body_bytes: i64::try_from(body.len()).unwrap_or(i64::MAX),
             body_truncated: truncated,
             outcome: outcome.to_owned(),
@@ -791,18 +803,55 @@ impl ScheduledTasks {
                 .rendered_prompt
                 .map(|p| js_prefix(&p, LOG_PROMPT_LIMIT).to_owned()),
             error: details.error,
-        };
+        }
+    }
+
+    async fn log(
+        &self,
+        logged: &Logged<'_>,
+        outcome: &str,
+        details: LogDetails,
+    ) -> Result<(), TaskError> {
+        // Require the task to exist, so a delete cannot leave deliveries behind.
+        if self.find(logged.task_id).await.is_none() {
+            return Ok(());
+        }
+        let row = Self::build_delivery_row(logged, outcome, details);
         store::record(&self.inner.app, &row)
             .await
-            .map_err(|_| TaskError::new("Could not record webhook delivery.", Some(task_id)))
+            .map_err(|_| TaskError::new("Could not record webhook delivery.", Some(logged.task_id)))
     }
 
-    async fn release_replay(&self, delivery_id: &str) {
-        let _ = store::release_replay(&self.inner.app, delivery_id).await;
+    pub(super) async fn release_replay(&self, delivery_id: &str) {
+        if let Err(error) = store::release_replay(&self.inner.app, delivery_id).await {
+            eprintln!(
+                "scheduled tasks: could not release webhook replay key for {delivery_id}: {error}"
+            );
+        }
     }
 
-    async fn mark_delivery_failed(&self, delivery_id: &str, message: &str) {
-        let _ = store::mark_failed(&self.inner.app, delivery_id, message).await;
+    pub(super) async fn cancel_unstarted_webhook_delivery(
+        &self,
+        delivery_id: &str,
+        reason: &str,
+    ) -> Result<bool, String> {
+        let settled =
+            store::settle_unstarted_delivery(&self.inner.app, delivery_id, reason).await?;
+        self.hooks().untrack_pending_delivery(delivery_id);
+        Ok(settled)
+    }
+
+    pub(super) async fn settle_pending_deliveries(&self, reason: &str) {
+        for delivery_id in self.hooks().snapshot_pending_deliveries() {
+            if let Err(error) = self
+                .cancel_unstarted_webhook_delivery(&delivery_id, reason)
+                .await
+            {
+                eprintln!(
+                    "scheduled tasks: could not settle pending webhook delivery {delivery_id}: {error}"
+                );
+            }
+        }
     }
 
     /// `triggerWebhook`: checks a request in T3's order and starts the run. A wrong token
@@ -986,27 +1035,12 @@ impl ScheduledTasks {
             drop(place);
             return Err(TaskError::new("Server is shutting down.", None));
         }
-        // Checked and claimed in one transaction, so two requests with one key run once.
-        if !replay_key.is_empty() {
-            let claimed = store::claim_replay_key(
-                &self.inner.app,
-                &hooks.replay_claim_lock,
-                &task.id,
-                &replay_key,
-                &delivery_id,
-                now,
-            )
-            .await
-            .map_err(|_| dedupe_error())?;
-            if !claimed {
-                drop(place);
-                return Ok(TriggerResult::Accepted {
-                    delivery_id,
-                    outcome: "duplicate",
-                });
-            }
+        if self.find(&task.id).await.is_none() {
+            drop(place);
+            return Ok(TriggerResult::NotFound);
         }
-        if let Err(error) = log(
+        let pending_row = Self::build_delivery_row(
+            &logged,
             "accepted",
             LogDetails {
                 signature_verified: signed,
@@ -1014,11 +1048,41 @@ impl ScheduledTasks {
                 rendered_prompt: Some(rendered.prompt.clone()),
                 error: None,
             },
+        );
+        // Check and claim the replay key together with inserting the `'pending'` accepted delivery
+        // row in ONE SQLite write-locked transaction, so a crash cannot leave an orphan replay key
+        // without a pending delivery row for startup recovery to settle.
+        let claimed = store::claim_and_record_pending_delivery(
+            &self.inner.app,
+            &hooks.replay_claim_lock,
+            &replay_key,
+            now,
+            &pending_row,
         )
         .await
-        {
-            self.release_replay(&delivery_id).await;
-            return Err(error);
+        .map_err(|_| {
+            if replay_key.is_empty() {
+                TaskError::new("Could not record webhook delivery.", Some(&task.id))
+            } else {
+                dedupe_error()
+            }
+        })?;
+        if !claimed {
+            drop(place);
+            if State::take_log_slot(&hooks.dedupe_log, &task.id, now, DEDUPE_LOG_PER_MINUTE) {
+                log(
+                    "duplicate",
+                    LogDetails {
+                        signature_verified: signed,
+                        ..LogDetails::default()
+                    },
+                )
+                .await?;
+            }
+            return Ok(TriggerResult::Accepted {
+                delivery_id,
+                outcome: "duplicate",
+            });
         }
         #[cfg(test)]
         {
@@ -1043,16 +1107,46 @@ impl ScheduledTasks {
         {
             drop(dispatches);
             drop(place);
-            self.release_replay(&delivery_id).await;
-            self.mark_delivery_failed(&delivery_id, "Server is shutting down.")
-                .await;
+            if let Err(error) = store::settle_unstarted_delivery(
+                &self.inner.app,
+                &delivery_id,
+                "Server is shutting down.",
+            )
+            .await
+            {
+                eprintln!(
+                    "scheduled tasks: could not settle rejected webhook delivery {delivery_id}: {error}"
+                );
+                self.hooks().track_pending_delivery(&delivery_id, &task.id);
+            }
+            drop(admission);
             return Err(TaskError::new("Server is shutting down.", None));
         }
         while dispatches.try_join_next().is_some() {}
+        self.hooks().track_pending_delivery(&run_delivery, &task.id);
         dispatches.spawn(async move {
             let _place = place;
             let permit = service.hooks().permit(&task.id);
-            let Ok(_permit) = permit.acquire_owned().await else {
+            let permit_guard = match Arc::clone(&permit).try_acquire_owned() {
+                Ok(guard) => Some(guard),
+                Err(_) => {
+                    let mut shutdown_rx = service.inner.stopped.subscribe();
+                    tokio::select! {
+                        biased;
+                        _ = shutdown_rx.wait_for(|stopped| *stopped) => None,
+                        acquired = permit.acquire_owned() => acquired.ok(),
+                    }
+                }
+            };
+            let Some(_permit) = permit_guard else {
+                if let Err(error) = service
+                    .cancel_unstarted_webhook_delivery(&run_delivery, "Server is shutting down.")
+                    .await
+                {
+                    eprintln!(
+                        "scheduled tasks: could not settle cancelled webhook delivery {run_delivery}: {error}"
+                    );
+                }
                 return;
             };
             service
@@ -1085,20 +1179,40 @@ impl ScheduledTasks {
             Some(_) => None,
         };
         if let Some(reason) = skipped {
-            self.mark_delivery_failed(delivery_id, reason).await;
-            self.release_replay(delivery_id).await;
+            if let Err(error) = self
+                .cancel_unstarted_webhook_delivery(delivery_id, reason)
+                .await
+            {
+                eprintln!(
+                    "scheduled tasks: could not settle skipped webhook delivery {delivery_id}: {error}"
+                );
+            }
             return;
         }
+        // Keep `delivery_id` in `pending_deliveries` until `run_task` actually marks the delivery
+        // dispatched immediately before handing it to the runner (after `mark_running` and any
+        // pre-dispatch workspace lookup).
         let run = super::WebhookRun {
             delivery_id: delivery_id.to_owned(),
             prompt,
         };
-        match self.run_task(task, Trigger::Webhook, Some(&run)).await {
-            Ok(outcome) if outcome.thread_id.is_some() => {}
-            Ok(_) | Err(_) => {
-                self.mark_delivery_failed(delivery_id, "The run failed to start.")
-                    .await;
-                self.release_replay(delivery_id).await;
+        if self
+            .run_task(task, Trigger::Webhook, Some(&run))
+            .await
+            .is_err()
+        {
+            let reason = if self.is_stopped() {
+                "Server is shutting down."
+            } else {
+                "The run failed to start."
+            };
+            if let Err(error) = self
+                .cancel_unstarted_webhook_delivery(delivery_id, reason)
+                .await
+            {
+                eprintln!(
+                    "scheduled tasks: could not settle failed webhook delivery {delivery_id}: {error}"
+                );
             }
         }
     }

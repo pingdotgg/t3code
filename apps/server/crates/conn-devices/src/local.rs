@@ -824,8 +824,12 @@ fn reap_stale_hub(hub_file: &Path) {
         return;
     };
     if process_alive(previous.pid) {
-        let command = std::process::Command::new("ps")
-            .args(["-o", "command=", "-p", &previous.pid.to_string()])
+        let mut ps = std::process::Command::new("ps");
+        ps.args(["-o", "command=", "-p", &previous.pid.to_string()]);
+        for key in conn_support::login_env::SCRUBBED_SERVER_ENV {
+            ps.env_remove(key);
+        }
+        let command = ps
             .output()
             .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
             .unwrap_or_default();

@@ -1651,11 +1651,12 @@ async fn process_name(pid: i32) -> Option<String> {
     let raw = match tokio::fs::read_to_string(format!("/proc/{pid}/comm")).await {
         Ok(name) => name,
         Err(_) => {
-            let output = tokio::process::Command::new("ps")
-                .args(["-o", "comm=", "-p", &pid.to_string()])
-                .output()
-                .await
-                .ok()?;
+            let mut command = tokio::process::Command::new("ps");
+            command.args(["-o", "comm=", "-p", &pid.to_string()]);
+            for key in conn_support::login_env::SCRUBBED_SERVER_ENV {
+                command.env_remove(key);
+            }
+            let output = command.output().await.ok()?;
             String::from_utf8_lossy(&output.stdout).into_owned()
         }
     };
