@@ -41,7 +41,36 @@ export interface GitHubCredential {
   readonly host: string;
   readonly token: Redacted.Redacted<string>;
   readonly source: GitHubCredentialSource;
+  /** The login the token belongs to, when T3 asked for that account by name. */
+  readonly account?: string;
   readonly fingerprint: string;
+}
+
+const SETTINGS = "Settings → Source control & issues";
+
+/**
+ * Which credential a refused request carried and how to change it, for errors an agent or user
+ * reads. Built from the source and login only, never from the token.
+ */
+export function credentialAccessHint(input: {
+  readonly host: string;
+  readonly source?: GitHubCredentialSource | undefined;
+  readonly account?: string | undefined;
+}): string {
+  const { host, source, account } = input;
+  const as = account === undefined ? "" : ` (account ${account})`;
+  switch (source) {
+    case "gh":
+      return `T3 Code used ${account === undefined ? "the active gh account" : `the gh account ${account}`} for ${host}. If another account can see it, pick that account in ${SETTINGS}.`;
+    case "settings":
+      return `T3 Code used the token saved in Settings for ${host}${as}. If another account can see it, replace the token in ${SETTINGS}.`;
+    case "env":
+      return `T3 Code used the server's environment token for ${host}${as}, which outranks the account picked in ${SETTINGS}. If another account can see it, change or unset that token.`;
+    case "app":
+      return `T3 Code used its ${GitHubClient.APP_SIGN_IN.appName} sign-in for ${host}${as}, which reaches only repositories where the app is installed. Change how T3 Code signs in under ${SETTINGS}.`;
+    case undefined:
+      return `If another GitHub account can see it, pick that account in ${SETTINGS}.`;
+  }
 }
 
 export class GitHubCliMissingError extends Schema.TaggedError<GitHubCliMissingError>()(
@@ -236,18 +265,25 @@ export const make = Effect.gen(function* () {
   const lookup = Effect.fn("GitHubCredentials.lookup")(function* (key: string) {
     const [host = key, choice] = key.split("\u0000");
     const fromEnv = environmentToken(host, environment);
-    const token =
-      fromEnv ??
-      (yield* fromGh(host, choice).pipe(
-        Effect.catchTags({
-          GitHubNotSignedInError: (error) =>
-            choice === undefined ? Effect.fail(error) : fromGh(host, undefined),
-        }),
-      ));
+    const { token, account } =
+      fromEnv !== null
+        ? { token: fromEnv, account: undefined }
+        : yield* fromGh(host, choice).pipe(
+            Effect.map((token) => ({ token, account: choice })),
+            Effect.catchTags({
+              GitHubNotSignedInError: (error) =>
+                choice === undefined
+                  ? Effect.fail(error)
+                  : fromGh(host, undefined).pipe(
+                      Effect.map((token) => ({ token, account: undefined })),
+                    ),
+            }),
+          );
     return {
       host,
       token: Redacted.make(token),
       source: fromEnv !== null ? "env" : "gh",
+      ...(account === undefined ? {} : { account }),
       fingerprint: yield* fingerprintOf(host, token),
     } satisfies GitHubCredential;
   });

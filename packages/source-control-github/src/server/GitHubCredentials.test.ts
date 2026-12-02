@@ -144,11 +144,28 @@ describe("GitHubCredentials", () => {
     const { layer, calls } = harness({ "github.com": { account: "gone" } }, ["gone"]);
     return Effect.gen(function* () {
       const credentials = yield* GitHubCredentials.GitHubCredentials;
-      expect(Redacted.value((yield* credentials.get("github.com")).token)).toBe("active-token");
+      const credential = yield* credentials.get("github.com");
+      expect(Redacted.value(credential.token)).toBe("active-token");
+      // The active login's name is unknown, so the pinned one must not be reported as used.
+      expect(credential.account).toBeUndefined();
       expect(calls).toEqual([
         ["auth", "token", "--hostname", "github.com", "--user", "gone"],
         ["auth", "token", "--hostname", "github.com"],
       ]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("names the account whose token gh handed over", () => {
+    const { layer } = harness({ "github.com": { account: "work" } });
+    return Effect.gen(function* () {
+      const credentials = yield* GitHubCredentials.GitHubCredentials;
+      const credential = yield* credentials.get("github.com");
+      expect(credential.account).toBe("work");
+      const hint = GitHubCredentials.credentialAccessHint(credential);
+      expect(hint).toBe(
+        "T3 Code used the gh account work for github.com. If another account can see it, pick that account in Settings → Source control & issues.",
+      );
+      expect(hint).not.toContain(Redacted.value(credential.token));
     }).pipe(Effect.provide(layer));
   });
 
