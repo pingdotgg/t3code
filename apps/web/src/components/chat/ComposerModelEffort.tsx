@@ -725,6 +725,14 @@ function PermissionsMenu(props: {
             setMenuOpen(false);
           }
         }}
+        onKeyDown={(event) => {
+          const modified = event.shiftKey || event.altKey || event.ctrlKey || event.metaKey;
+          if (event.key !== "Tab" || modified) return;
+          // Tab past the last footer item hits the popover's guard and focuses its trigger.
+          event.preventDefault();
+          setMenuOpen(false);
+          triggerRef.current?.focus();
+        }}
       >
         <ComposerPermissionsSection
           runtimeMode={props.runtimeMode}

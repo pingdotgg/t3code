@@ -12277,6 +12277,7 @@
     }
   ],
   "e7f35f60e6229cf5": "Skrivbordsapp",
+  "16203ae7ad6bf2e4": "Inget att uppdatera",
   "77be1b7e2a1d3d31": "{count, plural, one {Uppdatera {count} dator?} other {Uppdatera {count} datorer?}}",
   "e4892b21e88abb60": "{count, plural, one {{count} leverantörsuppdatering} other {{count} leverantörsuppdateringar}}",
   "36d530903a763a14": "Söker efter fler…",
@@ -13146,6 +13147,10 @@
   "cfa1fc62923d3d32": "Ritverktyg",
   "3b7a720d84d54cd5": "Rita på fri hand (D)",
   "2f5782fab3b69ec0": "Rita",
+  "3382cbb90327e90a": "Rita en pil (A)",
+  "e8e7d2cfbcb6b0df": "Pil",
+  "7aa35bf615bee310": "Lägg till en textetikett (T)",
+  "c0d2a2bfa7216eb5": "Textetikett",
   "d921a0a1ba87a665": "Sudda ett streck (E)",
   "449a265c477785b0": "Sudda",
   "a8ed2dbdd7333ead": "Streckfärg",
