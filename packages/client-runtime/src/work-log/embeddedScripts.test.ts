@@ -108,6 +108,7 @@ describe("embeddedScripts", () => {
     [`py -3 -c 'print(1)'`, "python", "print(1)"],
     [`"C:\\Program Files\\Python312\\python.exe" -c 'print(1)'`, "python", "print(1)"],
     [`node --eval "process.exit(0)"`, "javascript", "process.exit(0)"],
+    [`node -p "1 + 2"`, "javascript", "1 + 2"],
     [`node -p -e "1 + 2"`, "javascript", "1 + 2"],
     [`node --print --eval "1 + 2"`, "javascript", "1 + 2"],
     [`bun -e 'console.log(Bun.version)'`, "typescript", "console.log(Bun.version)"],
