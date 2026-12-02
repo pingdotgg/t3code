@@ -29,6 +29,15 @@ describe("truncate", () => {
   });
 
   it.each([
+    ["Thai AM vowel", "ก\u0e33"],
+    ["Lao AM vowel", "ກ\u0eb3"],
+  ] as const)("keeps %s intact at the cutoff", (_label, cluster) => {
+    const prefix = "a".repeat(49);
+    expect(truncate(`${prefix}${cluster} notes`)).toBe(`${prefix}...`);
+    expect(truncate(`${"a".repeat(48)}${cluster} notes`)).toBe(`${"a".repeat(48)}${cluster}...`);
+  });
+
+  it.each([
     ["before a joiner", "👩‍💻", 1],
     ["after a joiner", "👩‍💻", 2],
     ["inside a multi-part emoji", "👩🏽‍❤️‍👩🏻", 5],
