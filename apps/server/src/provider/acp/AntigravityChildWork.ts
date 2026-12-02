@@ -1633,7 +1633,8 @@ export const readAntigravityChildrenAtWork = Effect.fn("readAntigravityChildrenA
           try {
             reported = new Set(
               (await readInbox(profileRoot, input.rootSessionId)).map((message) =>
-                // agy 1.5.18 names an idle child only in the system notice's content.
+                // A child that ends its turn without send_message is reported by the runtime's
+                // "has gone idle" notice; agy 1.5.18 names the child only in its content.
                 message.sender === "system"
                   ? (message.sourceMetadata?.conversationId ??
                     SUBAGENT_IDLE_NOTICE.exec(message.content ?? "")?.[1])
