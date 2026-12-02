@@ -718,9 +718,11 @@ it("folds finished and automatic runs in place, counts primary comments, and rev
   );
   const bot = { login: "coderabbitai", name: null, avatarUrl: null, isBot: true };
   const human = { login: "reviewer", name: null, avatarUrl: null };
-  const linkedUrl = `${detail.url}#discussion_r99`;
+  const foldPrUrl = "https://github.com/owner/repo/pull/98";
+  const linkedUrl = `${foldPrUrl}#discussion_r99`;
   const value: PullRequestDetailView = {
     ...detail,
+    url: foldPrUrl,
     commentCount: 4,
     comments: [
       {
@@ -729,7 +731,7 @@ it("folds finished and automatic runs in place, counts primary comments, and rev
         author: bot,
         body: "**Actionable comments posted: 1**",
         createdAt: "2026-09-01T10:00:00Z",
-        url: `${detail.url}#pullrequestreview-1`,
+        url: `${foldPrUrl}#pullrequestreview-1`,
         path: null,
         reviewState: "COMMENTED",
       },
@@ -739,7 +741,7 @@ it("folds finished and automatic runs in place, counts primary comments, and rev
         author: bot,
         body: "Walkthrough summary body",
         createdAt: "2026-09-01T10:02:00Z",
-        url: `${detail.url}#issuecomment-bot`,
+        url: `${foldPrUrl}#issuecomment-bot`,
         path: null,
         reviewState: null,
       },
@@ -749,7 +751,7 @@ it("folds finished and automatic runs in place, counts primary comments, and rev
         author: human,
         body: "Human note stays visible",
         createdAt: "2026-09-01T11:00:00Z",
-        url: `${detail.url}#issuecomment-1`,
+        url: `${foldPrUrl}#issuecomment-1`,
         path: null,
         reviewState: null,
       },

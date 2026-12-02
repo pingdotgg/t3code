@@ -76,7 +76,7 @@ export function PullRequestCommentTime({
   );
 }
 
-const ALIGNED_TIME_COLUMN_CLASS = "flex w-13 shrink-0 justify-end whitespace-nowrap tabular-nums";
+const ALIGNED_TIME_COLUMN_CLASS = "flex w-12 shrink-0 justify-end whitespace-nowrap tabular-nums";
 
 function trailingActionSlotClass(actionSlotCount: 0 | 1 | 2): string {
   return cn(
@@ -226,7 +226,7 @@ export function PullRequestReviewEntry({
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
       {aligned ? (
-        <div className="flex min-h-7 min-w-0 items-center gap-1 px-1 text-meta text-muted-foreground @[400px]:px-1.5">
+        <div className="flex min-h-7 min-w-0 items-center gap-0.5 px-1 text-meta text-muted-foreground @[400px]:px-1.5 @[520px]:gap-1">
           <PullRequestActorLabel
             actor={actor}
             profileUrl={profileUrl}
@@ -237,7 +237,7 @@ export function PullRequestReviewEntry({
             <CollapsibleTrigger
               variant="muted"
               aria-label={open ? gt("Hide review text") : gt("Show review text")}
-              className="flex-auto shrink-0 gap-1 px-1 text-left @[520px]:min-w-0 @[520px]:flex-1"
+              className="flex-auto shrink-0 gap-1 px-0.5 text-left @[400px]:px-1 @[520px]:min-w-0 @[520px]:flex-1"
             >
               {verdict}
               <span className="hidden min-w-0 flex-1 truncate @[520px]:block">
@@ -252,7 +252,7 @@ export function PullRequestReviewEntry({
               />
             </CollapsibleTrigger>
           ) : (
-            <span className="flex flex-auto shrink-0 items-center gap-1 px-1 @[520px]:min-w-0 @[520px]:flex-1">
+            <span className="flex flex-auto shrink-0 items-center gap-1 px-0.5 @[400px]:px-1 @[520px]:min-w-0 @[520px]:flex-1">
               {verdict}
             </span>
           )}
@@ -358,7 +358,7 @@ export function PullRequestResolvedThreadRow({
       <div
         className={cn(
           "flex min-h-7 min-w-0 items-center text-meta text-muted-foreground",
-          aligned ? "gap-1 pr-1 pl-0 @[400px]:pr-1.5 @[400px]:pl-0.5" : "pr-3",
+          aligned ? "gap-0.5 pr-1 pl-0 @[400px]:pr-1.5 @[400px]:pl-0.5 @[520px]:gap-1" : "pr-3",
         )}
       >
         <CollapsibleTrigger
@@ -368,7 +368,10 @@ export function PullRequestResolvedThreadRow({
               ? gt("Dismissed thread on {location}, {comments}", { location: label, comments })
               : gt("Resolved thread on {location}, {comments}", { location: label, comments })
           }
-          className={cn("min-w-0 flex-1 shrink text-left", aligned ? "gap-1.5 px-1" : "gap-2 px-3")}
+          className={cn(
+            "min-w-0 flex-1 shrink text-left",
+            aligned ? "gap-1.5 pr-0.5 pl-1 @[400px]:pr-1" : "gap-2 px-3",
+          )}
         >
           {dismissed || (outdated && !path) ? (
             <CircleDashedIcon
