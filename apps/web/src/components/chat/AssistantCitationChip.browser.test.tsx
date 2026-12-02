@@ -98,6 +98,7 @@ vi.mock(import("@tanstack/react-router"), async (importOriginal) => ({
 }));
 
 import { AssistantCitationChip } from "./AssistantCitationChip";
+import { ignoresComposerDrag } from "./composerEventScope";
 import {
   dropThreadContext,
   threadContextDropTargetProps,
@@ -451,6 +452,7 @@ describe("citation comment drops", () => {
       const [open, setOpen] = useState(true);
       return (
         <div
+          {...threadContextDropTargetProps()}
           onDrop={(event) => {
             event.preventDefault();
             events.push(`drop ${event.dataTransfer.files[0]?.name}`);
@@ -476,6 +478,58 @@ describe("citation comment drops", () => {
 
     expect(events).toEqual(["save compare with", "drop notes.txt"]);
     await vi.waitFor(() => expect(textarea()).toBeNull());
+  });
+
+  it("saves on release when Escape cancels a held drag", async () => {
+    using _source = setup();
+    const onSave = vi.fn(() => true);
+    await using _screen = await mount(undefined, onSave);
+    await typeComment("compare with");
+
+    await pressOutside();
+    await userEvent.keyboard("{Escape}");
+    expect(textarea(), "comment box after Escape").not.toBeNull();
+    await act(async () => {
+      window.dispatchEvent(new PointerEvent("pointerup", { isPrimary: true }));
+    });
+
+    expect(onSave).toHaveBeenCalledWith("compare with");
+    await vi.waitFor(() => expect(textarea()).toBeNull());
+  });
+
+  it("holds a drop on a box that cannot close and lets other drops pass", async () => {
+    using _source = setup();
+    await using _screen = await mount(undefined, () => false);
+    await typeComment("compare with");
+
+    const fileDrop = (target: Element) => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File(["notes"], "notes.txt", { type: "text/plain" }));
+      const drop = new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer });
+      target.dispatchEvent(drop);
+      return drop;
+    };
+    const outside = page.getByRole("button", { name: "Outside" }).element();
+    let onBox: DragEvent | undefined;
+    let elsewhere: DragEvent | undefined;
+    await act(async () => {
+      onBox = fileDrop(textarea()!);
+      elsewhere = fileDrop(outside);
+    });
+
+    expect(onBox?.defaultPrevented).toBe(true);
+    expect(elsewhere?.defaultPrevented).toBe(false);
+    expect(textarea()).not.toBeNull();
+  });
+
+  it("lets composer drags reach the composer over the box", async () => {
+    using _source = setup();
+    await using _screen = await mount(undefined, () => true);
+    const layer = document.createElement("div");
+    Object.assign(layer.dataset, { chatComposerFloatingLayer: "true" });
+
+    expect(ignoresComposerDrag(layer)).toBe(true);
+    expect(ignoresComposerDrag(textarea())).toBe(false);
   });
 
   it("saves and closes when a held press outside is released", async () => {

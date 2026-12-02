@@ -36,11 +36,10 @@ import { observeAssistantCitationCommentSource } from "./AssistantCitationSource
 import { composerDropLayerProps, composerFloatingLayerProps } from "./composerEventScope";
 import { dataTransferHasComposerMention } from "./composerMentionDrag";
 import {
-  forwardThreadContextDrop,
+  closestThreadContextDropTarget,
   THREAD_CONTEXT_DROP_EVENT,
   threadContextDropTargetProps,
 } from "./threadContextDrag";
-import type { ThreadContextDropRef } from "./threadContextDrop.logic";
 import { textDirection } from "~/textDirection";
 
 function composerAcceptsDrop(types: ReadonlyArray<string>): boolean {
@@ -260,39 +259,37 @@ export function AssistantCitationChip({
     if (closeOnReleaseRef.current) closeComment();
   });
   const settledForDropRef = useRef(false);
-  // The composer rewriting its text under an open box discards the comment, so any drop the
-  // composer takes saves the comment first. A drop on the box itself then goes to the composer.
+  // The composer rewriting its text under an open box discards the comment, so a drop saves
+  // the comment first. A drop on the box itself then goes to the composer.
   const settleBeforeDrop = useEffectEvent((event: Event) => {
-    if (settledForDropRef.current) return;
-    const onBox =
-      event.target instanceof Node && (commentPopupRef.current?.contains(event.target) ?? false);
+    if (settledForDropRef.current || !(event.target instanceof Node)) return;
+    const onBox = commentPopupRef.current?.contains(event.target) ?? false;
+    const composer = chipRef.current ? closestThreadContextDropTarget(chipRef.current) : null;
     const drag = event instanceof DragEvent ? event : null;
     if (onBox && drag?.dataTransfer && !composerAcceptsDrop(drag.dataTransfer.types)) return;
     if (!closeComment()) {
-      event.preventDefault();
-      event.stopPropagation();
+      if (onBox || composer?.contains(event.target)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
       return;
     }
     settledForDropRef.current = true;
-    const chip = chipRef.current;
-    if (!onBox || !chip) return;
+    if (!onBox || !composer) return;
     event.preventDefault();
     event.stopPropagation();
     // Puts the caret after the citation, where a dropped thread lands.
     commentEditor?.onRestoreFocus?.();
-    if (!drag) {
-      const threads = (event as CustomEvent<ReadonlyArray<ThreadContextDropRef>>).detail;
-      forwardThreadContextDrop(chip, threads);
-      return;
-    }
-    chip.dispatchEvent(
-      new DragEvent("drop", {
-        bubbles: true,
-        cancelable: true,
-        clientX: drag.clientX,
-        clientY: drag.clientY,
-        dataTransfer: drag.dataTransfer,
-      }),
+    composer.dispatchEvent(
+      drag
+        ? new DragEvent("drop", {
+            bubbles: true,
+            cancelable: true,
+            clientX: drag.clientX,
+            clientY: drag.clientY,
+            dataTransfer: drag.dataTransfer,
+          })
+        : new CustomEvent(THREAD_CONTEXT_DROP_EVENT, { detail: (event as CustomEvent).detail }),
     );
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks document presses and drops while the comment box is open, which happen outside React's event tree
@@ -380,7 +377,11 @@ export function AssistantCitationChip({
         <Popover
           open={commentEditor.open && !voiceSetupOpen}
           onOpenChange={(open, eventDetails) => {
-            if (!open && eventDetails.reason === "focus-out" && pressHeldRef.current) {
+            // Escape after focus left for a held press only cancels the drag; the release saves.
+            const heldClose =
+              eventDetails.reason === "focus-out" ||
+              (eventDetails.reason === "escape-key" && closeOnReleaseRef.current);
+            if (!open && heldClose && pressHeldRef.current) {
               eventDetails.cancel();
               closeOnReleaseRef.current = true;
               return;
