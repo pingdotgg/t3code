@@ -925,6 +925,16 @@ Third}`;
     );
   });
 
+  it("keeps underline and strikethrough set by an ODT heading paragraph style", async () => {
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0"><office:automatic-styles><style:style style:name="P2" style:family="paragraph"><style:text-properties fo:font-weight="bold" style:text-underline-style="solid"/></style:style><style:style style:name="P3" style:family="paragraph"><style:text-properties style:text-line-through-style="solid"/></style:style></office:automatic-styles><office:body><office:text><text:h text:style-name="P2" text:outline-level="2">Underlined</text:h><text:h text:style-name="P3" text:outline-level="3">Struck</text:h></office:text></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe("<h2><u>Underlined</u></h2><h3><s>Struck</s></h3>");
+  });
+
   it("resets bold inside an ODT span styled at normal weight", async () => {
     const archive = new JSZip().file(
       "content.xml",
