@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as NodeURL from "node:url";
 
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import {
@@ -138,7 +139,7 @@ export const piUsageReader: ProviderUsageReader<PiSettings, Path.Path> = {
     const launchHome = piHome(environment, home, platform);
     const sessionDirArg = config === undefined ? undefined : piLaunchSessionDir(config.launchArgs);
     const launchDir =
-      sessionDirArg === undefined ? undefined : expandHomePath(sessionDirArg, launchHome);
+      sessionDirArg === undefined ? undefined : expandPiPath(sessionDirArg, launchHome);
     // --session-dir moves only T3-launched sessions; terminal sessions stay in Pi's own directory.
     return [
       ...(launchDir !== undefined && path.isAbsolute(launchDir)
@@ -162,6 +163,17 @@ function piLaunchSessionDir(launchArgs: string): string | undefined {
   return sessionDir;
 }
 
+function expandPiPath(value: string, home: string): string {
+  if (value.startsWith("file://")) {
+    try {
+      return NodeURL.fileURLToPath(value);
+    } catch {
+      return value;
+    }
+  }
+  return expandHomePath(value, home);
+}
+
 /** The home Pi resolves `~` against: the instance's HOME (USERPROFILE on Windows), else the host's. */
 export function piHome(
   environment: NodeJS.ProcessEnv,
@@ -178,10 +190,10 @@ export function resolvePiSessionsDir(
   path: Path.Path,
 ): string {
   const sessionDir = environment.PI_CODING_AGENT_SESSION_DIR;
-  if (sessionDir) return path.resolve(expandHomePath(sessionDir, home));
+  if (sessionDir) return path.resolve(expandPiPath(sessionDir, home));
   const agentDir = environment.PI_CODING_AGENT_DIR;
   return path.resolve(
-    agentDir ? expandHomePath(agentDir, home) : path.join(home, ".pi", "agent"),
+    agentDir ? expandPiPath(agentDir, home) : path.join(home, ".pi", "agent"),
     "sessions",
   );
 }
