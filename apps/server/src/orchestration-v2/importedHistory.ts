@@ -5,11 +5,13 @@ import {
   TurnItemId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-/** One message of a conversation that happened before its thread ran here. */
+/** One message read from an external conversation's history. */
 export interface ImportedHistoryMessage {
   readonly role: "user" | "assistant" | "reasoning";
   readonly text: string;
@@ -17,27 +19,30 @@ export interface ImportedHistoryMessage {
 }
 
 /**
- * The run-less events for one imported message. A thread marked `v1_import` hands these to its
- * first run as context. `prefix` names the importer, so two importers' ids never collide.
+ * Initial history is run-less; refreshed turns retain their run and provider ownership.
+ * `prefix` names the importer, so two importers' ids never collide.
  */
 export function importedMessageEvents(input: {
   readonly prefix: string;
   readonly threadId: ThreadId;
   readonly index: number;
   readonly message: ImportedHistoryMessage;
+  readonly turn?: OrchestrationV2ProviderTurn;
+  readonly run?: OrchestrationV2Run;
 }): ReadonlyArray<OrchestrationV2DomainEvent> {
   const ordinal = input.index + 1;
   const suffix = String(input.index).padStart(6, "0");
-  const messageId = MessageId.make(`${input.threadId}:${suffix}`);
-  const turnItemId = TurnItemId.make(`${input.prefix}:turn-item:${input.threadId}:${suffix}`);
+  const messageKey = `${input.run?.id ?? input.threadId}:${suffix}`;
+  const messageId = MessageId.make(messageKey);
+  const turnItemId = TurnItemId.make(`${input.prefix}:turn-item:${messageKey}`);
   const at = DateTime.makeUnsafe(input.message.createdAt);
   const common = {
     id: turnItemId,
     threadId: input.threadId,
-    runId: null,
-    nodeId: null,
-    providerThreadId: null,
-    providerTurnId: null,
+    runId: input.run?.id ?? null,
+    nodeId: input.turn?.nodeId ?? null,
+    providerThreadId: input.turn?.providerThreadId ?? null,
+    providerTurnId: input.turn?.id ?? null,
     nativeItemRef: null,
     parentItemId: null,
     ordinal,
@@ -61,11 +66,11 @@ export function importedMessageEvents(input: {
   }
   const message: OrchestrationV2ConversationMessage = {
     createdBy: input.message.role === "user" ? "user" : "agent",
-    creationSource: "server",
+    creationSource: input.run === undefined ? "server" : "provider",
     id: messageId,
     threadId: input.threadId,
-    runId: null,
-    nodeId: null,
+    runId: common.runId,
+    nodeId: common.nodeId,
     role: input.message.role,
     text: input.message.text,
     attachments: [],
@@ -78,10 +83,13 @@ export function importedMessageEvents(input: {
       ? {
           ...common,
           createdBy: "user",
-          creationSource: "server",
+          creationSource: message.creationSource,
           type: "user_message",
           messageId,
-          inputIntent: "turn_start",
+          inputIntent:
+            input.run !== undefined && input.run.userMessageId !== messageId
+              ? "steer"
+              : "turn_start",
           text: input.message.text,
           attachments: [],
         }
@@ -94,7 +102,7 @@ export function importedMessageEvents(input: {
         };
   return [
     {
-      id: EventId.make(`${input.prefix}:message:${input.threadId}:${suffix}`),
+      id: EventId.make(`${input.prefix}:message:${messageKey}`),
       type: "message.updated",
       threadId: input.threadId,
       occurredAt: at,

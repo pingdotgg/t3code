@@ -4374,7 +4374,14 @@ export default function ChatView(props: ChatViewProps) {
       />
       {embedded ? null : <LinkPullRequestDialogHost />}
       {embedded || backgroundThread ? null : <ThreadHandoffFollower shell={activeThreadShell} />}
-      <ThreadVisitWatermark threadRef={routeThreadRef} />
+      <ThreadVisitWatermark
+        threadRef={routeThreadRef}
+        canRefreshCodexHistory={
+          activeProviderThread?.driver === "codex" &&
+          activeProviderThread.nativeThreadRef?.strength === "strong" &&
+          activeThread?.archivedAt == null
+        }
+      />
       <ExpandedImageDialogHost threadKey={routeThreadKey} />
     </div>
   );
