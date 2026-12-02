@@ -512,6 +512,56 @@ describe("GhosttyTerminalSurface visibility", () => {
     expect(harness.onData.mock.calls).toEqual([["echo hi"]]);
   });
 
+  it.each([
+    { platform: "Linux x86_64", shiftKey: false },
+    { platform: "Linux x86_64", shiftKey: true },
+    { platform: "Win32", shiftKey: false },
+    { platform: "Win32", shiftKey: true },
+  ])(
+    "pastes with Ctrl+V / Ctrl+Shift+V on $platform (shift=$shiftKey) instead of forwarding ^V",
+    async ({ platform, shiftKey }) => {
+      const harness = createHarness();
+      const read = Promise.resolve("line1\r\nline2");
+      vi.stubGlobal("navigator", {
+        platform,
+        clipboard: { readText: () => read },
+      });
+      const surface = await harness.create({ beforeKey: () => true });
+      surface.write("\x1b[?2004h");
+
+      const down = key(surface, shiftKey ? "V" : "v", "KeyV", { ctrlKey: true, shiftKey });
+      expect(down.defaultPrevented).toBe(false);
+      await read;
+      // Native paste on the same gesture may normalize CRLF to LF; it must not double-paste.
+      paste(surface, "line1\nline2");
+      key(surface, shiftKey ? "V" : "v", "KeyV", { ctrlKey: true, shiftKey }, "keyup");
+
+      expect(harness.onData.mock.calls).toEqual([["\x1b[200~line1\r\nline2\x1b[201~"]]);
+    },
+  );
+
+  it("keeps raw Ctrl+V on macOS and Ctrl+Alt+V on Linux", async () => {
+    const harness = createHarness();
+    const readText = vi.fn(() => Promise.resolve("hi"));
+    vi.stubGlobal("navigator", {
+      platform: "MacIntel",
+      clipboard: { readText },
+    });
+    const macSurface = await harness.create({ beforeKey: () => true });
+    key(macSurface, "v", "KeyV", { ctrlKey: true });
+    expect(harness.onData.mock.calls).toEqual([["\x16"]]);
+
+    harness.onData.mockClear();
+    vi.stubGlobal("navigator", {
+      platform: "Linux x86_64",
+      clipboard: { readText },
+    });
+    const linuxSurface = await harness.create({ beforeKey: () => true });
+    key(linuxSurface, "v", "KeyV", { ctrlKey: true, altKey: true });
+    expect(harness.onData.mock.calls).toEqual([["\x1b\x16"]]);
+    expect(readText).not.toHaveBeenCalled();
+  });
+
   it.each(["V keyup", "blur", "Meta keyup without V keyup"])(
     "accepts a later identical menu paste after %s",
     async (end) => {
