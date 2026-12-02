@@ -185,7 +185,7 @@ export function BrowserDocumentFrame(props: {
     />
   ) : props.staticPreview ? (
     <div className="pointer-events-none relative min-h-0 flex-1" inert>
-      <SandboxedFileFrame key={key} src={props.src} title={props.title} />
+      <SandboxedFileFrame key={key} src={props.src} title={props.title} staticPreview />
     </div>
   ) : (
     <FileDocument
@@ -197,18 +197,22 @@ export function BrowserDocumentFrame(props: {
   );
 }
 
-function SandboxedFileFrame(
-  props: Pick<
-    ComponentProps<"iframe">,
-    "ref" | "src" | "title" | "inert" | "aria-hidden" | "onLoad"
-  >,
-) {
+function SandboxedFileFrame({
+  staticPreview,
+  ...props
+}: Pick<ComponentProps<"iframe">, "ref" | "src" | "title" | "inert" | "aria-hidden" | "onLoad"> & {
+  readonly staticPreview?: boolean;
+}) {
   return (
     <iframe
       {...props}
       className="absolute inset-0 size-full border-0"
       style={{ backgroundColor: "Canvas" }}
-      sandbox="allow-scripts allow-forms allow-popups allow-downloads"
+      sandbox={
+        staticPreview
+          ? "allow-scripts allow-forms"
+          : "allow-scripts allow-forms allow-popups allow-downloads"
+      }
     />
   );
 }

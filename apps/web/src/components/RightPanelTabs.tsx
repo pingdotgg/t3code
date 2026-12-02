@@ -603,7 +603,7 @@ function RightPanelEmptyState(props: {
               </div>
             ) : (
               <DisabledReasonTooltip
-                key={action.shortcut}
+                key={action.shortcut ?? "canvas"}
                 reason={action.disabledReason}
                 trigger={
                   <div

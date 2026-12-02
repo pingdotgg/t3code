@@ -13,7 +13,7 @@ import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime"
 import { type McpServerConfig, isManagedSettingPath } from "@t3tools/contracts";
 import * as Equal from "effect/Equal";
 import { CircleAlertIcon, PlusIcon } from "lucide-react";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { T, useGT, useMessages } from "gt-react";
 
 import { serverEnvironment } from "../../state/server";
@@ -42,14 +42,14 @@ export function DesignToolsSettingsPanel() {
           <>
             {DESIGN_TOOL_PRESETS.map((preset) => (
               <DesignToolCard
-                key={preset.name}
+                key={`${environment.environmentId}:${preset.name}`}
                 preset={preset}
                 environment={environment}
                 config={config}
                 projectScoped={scope.kind === "project" || scope.kind === "checkout"}
               />
             ))}
-            <PenDesignToolCard environment={environment.label} />
+            <PenDesignToolCard key={environment.environmentId} environment={environment.label} />
           </>
         ) : (
           <SettingsSection title={gt`Design tools`} hideTitle>
@@ -120,16 +120,23 @@ function DesignToolCard({
         ? gt`This connection lacks permission to manage design tools.`
         : null;
   const [saving, setSaving] = useState(false);
+  const pending = useRef<AbortController | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops the pending save's UI response when the card unmounts
+  useLayoutEffect(() => () => pending.current?.abort(), []);
   const update = useAtomCommand(serverEnvironment.updateDesignTool, { reportFailure: true });
   const disabled = saving || restriction !== null;
 
   async function save(next: McpServerConfig | null) {
-    if (disabled || status === "custom") return;
+    if (pending.current || disabled || status === "custom") return;
+    const attempt = new AbortController();
+    pending.current = attempt;
     setSaving(true);
     const result = await update({
       environmentId,
       input: { name, previous: saved ?? null, patch: { mcpServers: { [name]: next } } },
     });
+    pending.current = null;
+    if (attempt.signal.aborted) return;
     setSaving(false);
     if (isAtomCommandInterrupted(result)) return;
     if (result._tag === "Failure" || !Equal.equals(result.value.mcpServers[name] ?? null, next)) {

@@ -223,8 +223,35 @@ export function attachCanvasCamera(input: {
     drag = null;
     delete viewport.dataset.panning;
   };
+  const onFocusIn = (event: FocusEvent) => {
+    const target = event.target;
+    if (
+      !(target instanceof Element) ||
+      !layer.contains(target) ||
+      !target.matches(":focus-visible")
+    )
+      return;
+    const bounds = target.getBoundingClientRect();
+    const view = viewport.getBoundingClientRect();
+    const marginX = Math.max(0, Math.min(FIT_PADDING, (view.width - bounds.width) / 2));
+    const marginY = Math.max(0, Math.min(FIT_PADDING, (view.height - bounds.height) / 2));
+    const dx =
+      bounds.left < view.left
+        ? view.left + marginX - bounds.left
+        : bounds.right > view.right
+          ? view.right - marginX - bounds.right
+          : 0;
+    const dy =
+      bounds.top < view.top
+        ? view.top + marginY - bounds.top
+        : bounds.bottom > view.bottom
+          ? view.bottom - marginY - bounds.bottom
+          : 0;
+    if (dx || dy) pan(dx, dy);
+  };
   const listeners = new AbortController();
   const options = { signal: listeners.signal };
+  viewport.addEventListener("focusin", onFocusIn, options);
   viewport.addEventListener("wheel", onWheel, { ...options, passive: false });
   viewport.addEventListener("gesturestart", onGestureStart, { ...options, passive: false });
   viewport.addEventListener("gesturechange", onGestureChange, { ...options, passive: false });
@@ -254,6 +281,9 @@ export function attachCanvasCamera(input: {
       stopObserving();
       if (request !== null) cancelAnimationFrame(request);
       if (settle !== null) clearTimeout(settle);
+      if (drag && viewport.hasPointerCapture(drag.id)) viewport.releasePointerCapture(drag.id);
+      delete viewport.dataset.panning;
+      layer.style.willChange = "";
       return camera;
     },
   };
