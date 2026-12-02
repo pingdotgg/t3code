@@ -5,7 +5,10 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { DraftId } from "../composerDraftStore";
 import { render } from "../../test/render";
+import { readWorktreeBaseBranch, setWorktreeBaseBranch } from "../worktreeRepositoryChoiceStore";
 import { WorktreeRepositoriesControl } from "./WorktreeRepositoriesControl";
+
+const refresh = vi.fn();
 
 vi.mock("../hooks/useWorktreeRepositoryChoices", () => ({
   useWorktreeRepositoryChoices: () => ({
@@ -14,6 +17,7 @@ vi.mock("../hooks/useWorktreeRepositoryChoices", () => ({
       name: `repo-${index + 1}`,
     })),
     tracksGitRepositories: true,
+    refresh,
   }),
 }));
 
@@ -44,7 +48,27 @@ it("focuses the repository filter when the menu opens from the keyboard", async 
   await userEvent.keyboard("{Enter}");
   const filter = page.getByPlaceholder("Filter repositories");
   await expect.element(filter).toHaveFocus();
+  // A repository may have had its first commit since the folders were read.
+  expect(refresh).toHaveBeenCalledOnce();
   await userEvent.keyboard("repo-9");
   await expect.element(filter).toHaveValue("repo-9");
   await expect.element(page.getByRole("menuitemcheckbox")).toHaveTextContent("repo-9");
+});
+
+it("keeps Unicode whitespace in the base branch while trimming ASCII padding", async () => {
+  setWorktreeBaseBranch(project, "");
+  await using screen = await render(
+    <WorktreeRepositoriesControl
+      project={project}
+      draftTarget={DraftId.make("draft")}
+      offersBaseBranch
+    />,
+  );
+
+  await userEvent.click(screen.getByRole("button", { name: /^Repositories in the new worktree/ }));
+  const baseBranch = page.getByRole("textbox", { name: "Base branch" });
+
+  await userEvent.fill(baseBranch, "  release\u00a0  ");
+  await expect.element(baseBranch).toHaveValue("release\u00a0");
+  expect(readWorktreeBaseBranch(project)).toBe("release\u00a0");
 });

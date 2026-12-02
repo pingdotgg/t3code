@@ -45,6 +45,10 @@ describe("projectMonogram", () => {
     expect(projectMonogram("ಕ್ಷಮೆ")).toBe("ಕ್ಷಮೆ");
     expect(projectMonogram("ক্\u200Dষমা দল")).toBe("ক্\u200Dষদ");
     expect(projectMonogram("क्\u200Dবাংলা দল")).toBe("क्দ");
+    expect(projectMonogram("ශ්\u200Dරී")).toBe("ශ්\u200Dරී");
+    expect(projectMonogram("ශ්\u200Dරී ලංකා")).toBe("ශ්\u200Dරීලං");
+    expect(projectMonogram("ප්\u200Dරොජෙක්ට්")).toBe("ප්\u200Dරොට්");
+    expect(projectMonogram("ක්\u200DAPI2")).toBe("ක්A");
     expect(projectMonogram("ക്ഷേമം")).toBe("ക്ഷേമം");
     expect(projectMonogram("പ്രോജക്റ്റ്")).toBe("പ്രോക്റ്റ്");
     expect(projectMonogram("ഓര്\u200Dമ")).toBe("ഓമ");
@@ -52,6 +56,8 @@ describe("projectMonogram", () => {
     expect(projectMonogram("\u1B13\u1B44\u1B31 Alpha")).toBe("\u1B13\u1B44\u1B31A");
     expect(projectMonogram("\u1000\u1039\u1000")).toBe("\u1000\u1039\u1000");
     expect(projectMonogram("\u1B05\u1B44")).toBe("\u1B05\u1B44\u1B05\u1B44");
+    expect(projectMonogram("\uA98F\uA9C0\uA9B1 Alpha")).toBe("\uA98F\uA9C0\uA9B1A");
+    expect(projectMonogram("\uA98F\uA9C0\uA9B1")).toBe("\uA98F\uA9C0\uA9B1");
   });
 
   it("keeps Khmer subscript consonants in the first cluster", () => {
