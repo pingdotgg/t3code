@@ -622,6 +622,42 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
+  it.effect("prefixes desktop artifacts with CoveCode", () =>
+    Effect.gen(function* () {
+      const mac = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "0.0.39",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      assert.equal(mac.artifactName, "CoveCode-${version}-${arch}.${ext}");
+
+      const linux = yield* createBuildConfig(
+        "linux",
+        "AppImage",
+        "0.0.39",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      assert.equal(linux.artifactName, "CoveCode-${version}-${arch}.${ext}");
+      assert.equal(
+        (linux.appImage as { artifactName: string }).artifactName,
+        "CoveCode-${arch}.${ext}",
+      );
+    }).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "pingdotgg/t3code" } }),
+        ),
+      ),
+    ),
+  );
+
   it.effect("configures macOS signing and declares Calendar and Apple Events access", () =>
     Effect.gen(function* () {
       for (const version of ["0.1.0", "0.1.1-nightly.20261019.1"]) {

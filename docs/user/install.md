@@ -56,7 +56,7 @@ Download from [GitHub Releases](https://github.com/reonokiy/covecode/releases). 
 | Debian / Ubuntu       | `.deb`                         |
 | Linux                 | `.AppImage` (x86_64 and ARM64) |
 
-- **Linux AppImage**: `chmod +x ./Cove-Code-*.AppImage && ./Cove-Code-*.AppImage`. The `.deb` self-updates with a password prompt.
+- **Linux AppImage**: `chmod +x ./CoveCode-*.AppImage && ./CoveCode-*.AppImage`. The `.deb` self-updates with a password prompt.
 - **Arch Linux, Nix, and other package repositories**: Cove Code is not packaged there. T3 Code packages from those repositories install T3 Code, not Cove Code. Use a release installer instead.
 
 ### The `cove` command
