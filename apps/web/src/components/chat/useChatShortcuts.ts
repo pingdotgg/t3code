@@ -78,9 +78,9 @@ function sideChatOwnerFor(target: EventTarget | null): Element | null {
 interface ChatShortcutsInput {
   readonly enabled: boolean;
   /**
-   * A side chat inside another chat handles its pane's find and queue, composer chords, and portalled
-   * composer popups via a capture listener on `window`, while keeping Escape find dismissal
-   * on its pane and leaving non-composer window shortcuts to the outer chat.
+   * A side chat inside another chat handles its pane's find and queue, composer chords, and
+   * portalled composer popups via a capture listener on `window`, while keeping Escape find
+   * dismissal on its pane and leaving non-composer window shortcuts to the outer chat.
    */
   readonly embedded?: boolean;
   readonly composerElement?: HTMLElement | null;

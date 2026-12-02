@@ -70,6 +70,7 @@ function Chat(props: {
   findCloses?: string[];
   scriptKeybindings?: ResolvedKeybindingsConfig;
   scriptsRan?: string[];
+  queued?: string[];
 }) {
   useChatShortcuts({
     enabled: true,
@@ -77,6 +78,10 @@ function Chat(props: {
       ctrl("f", "chat.find"),
       ctrl("m", "modelPicker.toggle", true),
       ctrl("x", "thread.stop", true),
+      ...compileResolvedKeybindingsConfig([
+        { key: "ctrl+shift+enter", command: "thread.steerQueuedMessage" },
+        { key: "alt+arrowup", command: "thread.editQueuedMessage" },
+      ]),
     ],
     scriptKeybindings: props.scriptKeybindings ?? [],
     getShortcutContext: () => shortcutContext,
@@ -97,6 +102,8 @@ function Chat(props: {
     commands: {
       "chat.find": () => void props.finds?.push("main"),
       "thread.stop": () => void props.stops?.push("main"),
+      "thread.steerQueuedMessage": () => void props.queued?.push("main steer"),
+      "thread.editQueuedMessage": () => void props.queued?.push("main edit"),
     },
     fallback: (command) =>
       props.scriptsRan ? () => void props.scriptsRan?.push(command) : undefined,
@@ -237,8 +244,8 @@ const sideChatKeybindings: ResolvedKeybindingsConfig = [
   ]),
 ];
 
-// A side chat in the main chat's right panel: no window listeners, only its pane's find and its
-// composer's own chords. Passing `findCloses` opens its find.
+// A side chat in the main chat's right panel: only its pane's find and queue, and its composer's
+// own chords. Passing `findCloses` opens its find.
 function SideChat(props: {
   toggles: string[];
   stops: string[];
@@ -293,7 +300,7 @@ function SideChat(props: {
   );
 }
 
-it("runs a side chat's composer chords only from its composer, and never thread commands", async () => {
+it("runs a side chat's composer chords only from its composer, and never thread.stop", async () => {
   const toggles: string[] = [];
   const stops: string[] = [];
   await using screen = await render(<SideChat toggles={toggles} stops={stops} />, options);
@@ -325,9 +332,15 @@ it("opens the side chat's own find for mod+F anywhere in its pane, not the main 
   expect(finds).toEqual(["side", "side"]);
 });
 
-it("steers and edits the side chat's own queue from its pane", async () => {
+it("steers and edits the side chat's own queue from its pane, not the main chat's", async () => {
   const queued: string[] = [];
-  await using screen = await render(<SideChat toggles={[]} stops={[]} queued={queued} />, options);
+  await using screen = await render(
+    <>
+      <Chat composerKeys={[]} queued={queued} />
+      <SideChat toggles={[]} stops={[]} queued={queued} />
+    </>,
+    options,
+  );
 
   await userEvent.click(screen.getByLabelText("Side chat composer"));
   await userEvent.keyboard("{Control>}{Shift>}{Enter}{/Shift}{/Control}");
