@@ -479,8 +479,9 @@ describe("learned routes", () => {
     expect(profileOf(moved![0]!)).toMatchObject({ httpBaseUrl: "https://desk.local:3773/" });
   });
 
-  it("early-dials index-0 remembered routes directly while restricting non-zero early routes to host-proving addresses", () => {
+  it("early-dials index-0 remembered routes directly while falling back to index-0 for non-host-proving alternates", () => {
     const tlsFirst = entryWithRoutes(relayOnly, [PUBLIC, RELAY]);
+    expect(earlyDialRoute(tlsFirst, undefined)).toBeUndefined();
     expect(earlyDialRoute(tlsFirst, "public")).toEqual(PUBLIC);
     expect(earlyDialRoute(tlsFirst, "relay")).toEqual(RELAY);
 
@@ -488,7 +489,7 @@ describe("learned routes", () => {
     expect(earlyDialRoute(lanFirst, "lan")).toEqual(LAN);
 
     const lanSecond = entryWithRoutes(relayOnly, [PUBLIC, LAN, RELAY]);
-    expect(earlyDialRoute(lanSecond, "lan")).toBeUndefined();
+    expect(earlyDialRoute(lanSecond, "lan")).toEqual(PUBLIC);
     expect(earlyDialRoute(lanSecond, "relay")).toEqual(RELAY);
   });
 });
