@@ -4328,6 +4328,7 @@
   "7c1d4c58aeb9e1b3": "Contexte : {used} % utilisé",
   "4214d97447ddd9e9": "Contexte : {usedTokens} tokens utilisés",
   "66be4fb43249bbd2": "{used} tokens sur {max}",
+  "2400b3052ea7c86c": "Le modèle accepte jusqu’à {max} tokens.",
   "ee3ae58c8b38a425": "{left} % restant",
   "ebb26f93fb83a71b": "{label} : {left} % restant",
   "1b16346722b65812": "{timeLeft} % de la fenêtre restant",

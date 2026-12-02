@@ -4328,6 +4328,7 @@
   "7c1d4c58aeb9e1b3": "Kontext: {used} % använt",
   "4214d97447ddd9e9": "Kontext: {usedTokens} token använda",
   "66be4fb43249bbd2": "{used} av {max} token",
+  "2400b3052ea7c86c": "Modellen tillåter upp till {max} token.",
   "ee3ae58c8b38a425": "{left} % kvar",
   "ebb26f93fb83a71b": "{label}: {left} % kvar",
   "1b16346722b65812": "{timeLeft} % av fönstret kvar",
