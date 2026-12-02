@@ -5,6 +5,7 @@ import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import { isSpentOnceTask } from "@t3tools/client-runtime/scheduled-task-spent";
 import { AsyncResult } from "effect/reactivity";
 import {
+  CheckIcon,
   ChevronDownIcon,
   Clock3Icon,
   CopyIcon,
@@ -54,7 +55,7 @@ import {
 import { msg, T, useGT, useLocale, useMessages, Var, plural, part, type Msg } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
 
-import { formatRelativeTime } from "../../timestampFormat";
+import { formatDateTimeTimestamp, formatRelativeTime } from "../../timestampFormat";
 import { useClientSettings, useEnvironmentSettings } from "../../hooks/useSettings";
 import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
@@ -393,13 +394,6 @@ const RUN_STATUS_LABELS: Record<ScheduledTask["lastRunStatus"], string | Msg> = 
   succeeded: msg("Succeeded"),
   failed: msg({ context: "scheduled task run status" })`Failed`,
 };
-
-function statusVariant(status: ScheduledTask["lastRunStatus"]) {
-  if (status === "failed") return "error";
-  if (status === "succeeded") return "success";
-  if (status === "running") return "info";
-  return "outline";
-}
 
 export function ScheduledTasksSettings(target: {
   readonly environmentId?: EnvironmentId | undefined;
@@ -864,45 +858,75 @@ function ScheduledTaskRow({
     task,
     useNowAfter(task.schedule.type === "once" ? Date.parse(task.schedule.runAt) : null),
   );
+  const boundThreadId = scheduledTaskThreadMode(task) === "new_thread" ? null : task.threadId;
+  const outputThreadId = task.lastRunThreadId ?? boundThreadId;
   return (
     <SettingsRow
-      title={task.title}
-      description={<span className="line-clamp-2">{task.prompt}</span>}
+      title={
+        task.enabled && !spent ? (
+          task.title
+        ) : (
+          <span className="text-muted-foreground">{task.title}</span>
+        )
+      }
+      description={<span className="line-clamp-1">{task.prompt}</span>}
       status={
-        <div className="flex flex-wrap items-center gap-2">
-          <span>
-            {scheduleLabel(
-              task.schedule,
-              timestampFormat,
-              timeZone,
-              task.nextRunAt,
-              messages,
-              locale,
-            )}{" "}
-            ·{" "}
-            {task.blockedByPolicy !== undefined ? (
-              task.blockedByPolicy
-            ) : spent ? (
-              gt`Finished`
-            ) : !task.enabled ? (
-              gt`Paused`
-            ) : isWebhook ? (
-              gt`Listening`
-            ) : task.nextRunAt ? (
-              <T>
-                Next run <ScheduledRelativeLabel value={task.nextRunAt} />
-              </T>
-            ) : (
-              gt`Not scheduled`
-            )}
-          </span>
-          {task.lastRunStatus !== "never" ? (
-            <Badge variant={statusVariant(task.lastRunStatus)}>
-              {messages(RUN_STATUS_LABELS[task.lastRunStatus])}
-            </Badge>
-          ) : null}
-          {task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread" ? (
-            <ScheduledTaskThreadLink environmentId={environmentId} threadId={task.threadId} />
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          {spent && task.lastRunAt !== null ? null : (
+            <span>
+              {scheduleLabel(
+                task.schedule,
+                timestampFormat,
+                timeZone,
+                task.nextRunAt,
+                messages,
+                locale,
+              )}{" "}
+              ·{" "}
+              {task.blockedByPolicy !== undefined ? (
+                task.blockedByPolicy
+              ) : spent ? (
+                gt`Finished`
+              ) : !task.enabled ? (
+                gt`Paused`
+              ) : isWebhook ? (
+                gt`Listening`
+              ) : task.nextRunAt ? (
+                <T>
+                  Next run <ScheduledRelativeLabel value={task.nextRunAt} />
+                </T>
+              ) : (
+                gt`Not scheduled`
+              )}
+            </span>
+          )}
+          {task.lastRunStatus === "running" ? (
+            <Badge variant="info">{messages(RUN_STATUS_LABELS.running)}</Badge>
+          ) : task.lastRunStatus === "never" || task.lastRunAt === null ? null : (
+            <span className="inline-flex items-center gap-1">
+              {task.lastRunStatus === "failed" ? (
+                <Badge variant="error">{messages(RUN_STATUS_LABELS.failed)}</Badge>
+              ) : (
+                <>
+                  <CheckIcon aria-hidden className="size-3.5 text-success" />
+                  <span className="sr-only">{messages(RUN_STATUS_LABELS.succeeded)}</span>
+                </>
+              )}
+              {spent ? (
+                gt`Ran once, ${{ time: formatDateTimeTimestamp(task.lastRunAt, timestampFormat) }}`
+              ) : (
+                <T>
+                  Last run <ScheduledRelativeLabel value={task.lastRunAt} />
+                </T>
+              )}
+            </span>
+          )}
+          {outputThreadId ? (
+            <ScheduledTaskThreadLink
+              environmentId={environmentId}
+              threadId={outputThreadId}
+              label={boundThreadId === null ? gt`View output` : undefined}
+            />
           ) : null}
           {task.lastRunError ? <span className="text-destructive">{task.lastRunError}</span> : null}
         </div>
@@ -969,9 +993,11 @@ function ScheduledTaskRow({
 function ScheduledTaskThreadLink({
   environmentId,
   threadId,
+  label,
 }: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  readonly label?: string | undefined;
 }) {
   const gt = useGT();
   const ref = scopeThreadRef(environmentId, threadId);
@@ -980,9 +1006,12 @@ function ScheduledTaskThreadLink({
     <Link
       to="/$environmentId/$threadId"
       params={buildThreadRouteParams(ref)}
-      className="max-w-64 truncate underline underline-offset-2 hover:text-foreground"
+      className="inline-flex max-w-64 items-center gap-1 hover:text-foreground"
     >
-      {title || gt`Open thread`}
+      <MessageSquareIcon aria-hidden className="size-3.5 shrink-0" />
+      <span className="truncate underline underline-offset-2">
+        {label ?? (title || gt`Open thread`)}
+      </span>
     </Link>
   );
 }

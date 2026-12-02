@@ -22344,5 +22344,14 @@
   "329513aa4f6f5551": "Dieses Disk-Image verwendet ein Komprimierungsformat, das nicht in der Vorschau angezeigt werden kann. Unterstützt werden zlib- und ADC-Images.",
   "9f09c8b236bb151d": "Diese Datei ist komprimiert gespeichert und kann nicht in der Vorschau angezeigt werden.",
   "a566f3a686c0a46f": "abgeschlossen",
-  "153dca26049e2574": "Abgeschlossen"
+  "153dca26049e2574": "Abgeschlossen",
+  "2853b3f94573cd25": ["Einmal ausgeführt, ", ["time"]],
+  "f98e3e6d5df4e6a2": "Ergebnis ansehen",
+  "4cb546c7fcd2ea84": [
+    "Letzter Lauf ",
+    {
+      "t": "ScheduledRelativeLabel",
+      "i": 1
+    }
+  ]
 }

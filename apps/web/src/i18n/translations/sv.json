@@ -22140,5 +22140,14 @@
   "329513aa4f6f5551": "Den här skivavbilden använder ett komprimeringsformat som inte kan förhandsvisas. Zlib- och ADC-avbilder stöds.",
   "9f09c8b236bb151d": "Den här filen är lagrad komprimerad och kan inte förhandsvisas.",
   "a566f3a686c0a46f": "avslutad",
-  "153dca26049e2574": "Avslutad"
+  "153dca26049e2574": "Avslutad",
+  "2853b3f94573cd25": ["Kördes en gång, ", ["time"]],
+  "f98e3e6d5df4e6a2": "Visa resultat",
+  "4cb546c7fcd2ea84": [
+    "Senaste körning ",
+    {
+      "t": "ScheduledRelativeLabel",
+      "i": 1
+    }
+  ]
 }

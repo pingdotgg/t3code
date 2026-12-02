@@ -245,6 +245,7 @@ interface ScheduledTaskRow {
   readonly last_run_at: string | null;
   readonly last_run_status: string;
   readonly last_run_error: string | null;
+  readonly last_run_thread_id: string | null;
   readonly run_count: number;
   readonly webhook_token: string | null;
   readonly webhook_secret: string | null;
@@ -438,6 +439,7 @@ const decodeRow = Effect.fnUntraced(
       lastRunAt: row.last_run_at,
       lastRunStatus: row.last_run_status,
       lastRunError: row.last_run_error,
+      lastRunThreadId: row.last_run_thread_id,
       runCount: row.run_count,
       ...(webhook === undefined ? {} : { webhook }),
     });
@@ -576,6 +578,7 @@ export const layer = Layer.effect(
         last_run_at,
         last_run_status,
         last_run_error,
+        last_run_thread_id,
         run_count,
         webhook_token,
         webhook_secret
@@ -618,6 +621,7 @@ export const layer = Layer.effect(
         last_run_at,
         last_run_status,
         last_run_error,
+        last_run_thread_id,
         run_count,
         webhook_token,
         webhook_secret
@@ -822,6 +826,7 @@ export const layer = Layer.effect(
       readonly nextRunAtIso: string | null;
       readonly status: "succeeded" | "failed";
       readonly error: string | null;
+      readonly threadId: ThreadId | null;
       readonly startedAtIso: string;
       readonly pendingOutcome: {
         readonly threadId: ThreadId;
@@ -836,6 +841,7 @@ export const layer = Layer.effect(
             last_run_error = ${input.error},
             pending_outcome_thread_id = ${input.pendingOutcome?.threadId ?? null},
             pending_outcome_message_id = ${input.pendingOutcome?.messageId ?? null},
+            last_run_thread_id = ${input.threadId},
             run_count = run_count + 1
         WHERE task_id = ${input.id}
           AND last_run_status = 'running'
@@ -1240,6 +1246,7 @@ export const layer = Layer.effect(
             nextRunAt: nextRunAfterRun({ ...scheduleSource, lastRunAt: startedAtIso }, completedAt),
             lastRunStatus,
             lastRunError,
+            lastRunThreadId: threadId,
             runCount: scheduleSource.runCount + 1,
           };
           if (current === null) return { recorded: completed, written: false };
@@ -1252,6 +1259,7 @@ export const layer = Layer.effect(
             nextRunAtIso: completed.nextRunAt,
             status: lastRunStatus,
             error: lastRunError,
+            threadId,
             startedAtIso,
             pendingOutcome: threadId === null ? null : { threadId, messageId },
           });

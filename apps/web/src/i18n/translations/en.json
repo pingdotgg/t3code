@@ -21986,5 +21986,14 @@
   "329513aa4f6f5551": "This disk image uses a compression format that cannot be previewed. Zlib and ADC images are supported.",
   "9f09c8b236bb151d": "This file is stored compressed and cannot be previewed.",
   "a566f3a686c0a46f": "finished",
-  "153dca26049e2574": "Finished"
+  "153dca26049e2574": "Finished",
+  "2853b3f94573cd25": ["Ran once, ", ["time"]],
+  "f98e3e6d5df4e6a2": "View output",
+  "4cb546c7fcd2ea84": [
+    "Last run ",
+    {
+      "t": "ScheduledRelativeLabel",
+      "i": 1
+    }
+  ]
 }
