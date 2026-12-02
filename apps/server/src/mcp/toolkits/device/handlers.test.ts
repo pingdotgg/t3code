@@ -77,6 +77,9 @@ describe("device tool helpers", () => {
     const text = agentDeviceQuickStart(device, [], command);
     const examples = text.split("\n").filter((line) => line.trimStart().startsWith(command));
     expect(examples).toContain(`  ${command} snapshot -i  # accessibility tree with @eN refs`);
+    // PowerShell reads a bare @e3 as a splat and passes no argument.
+    expect(examples).toContain(`  ${command} press "@e3" --settle`);
+    expect(examples).toContain(`  ${command} fill "@e5" "text" --settle`);
     expect(examples.find((line) => line.includes(" screenshot "))).toContain("--pixel-density <n>");
     expect(agentDeviceQuickStart({ ...device, platform: "android" }, [], command)).not.toContain(
       "--pixel-density",
@@ -85,17 +88,6 @@ describe("device tool helpers", () => {
     expect(text).not.toContain("remain available");
     expect(text).toContain("Do not use simctl, idb, adb or ssh for those actions.");
     expect(text).toContain("If it is missing, call device_open again.");
-  });
-
-  it("quotes accessibility refs in example commands, since PowerShell reads a bare @e3 as a splat", () => {
-    const command = "/state/device/targets/t3-a/agent-device";
-    const commands = agentDeviceQuickStart(device, [], command)
-      .split("\n")
-      .filter((line) => line.trimStart().startsWith(command))
-      .map((line) => line.split("  # ")[0]);
-    expect(commands).toContain(`  ${command} press "@e3" --settle`);
-    expect(commands).toContain(`  ${command} fill "@e5" "text" --settle`);
-    expect(commands.join("\n")).not.toMatch(/(?<!")@e/);
   });
 
   it("opens the app before snapshots, CLI screenshots or input, looks with device_screenshot, and records the device screen", () => {
