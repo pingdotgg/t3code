@@ -12682,5 +12682,11 @@
   "0ee67c40e79362f8": "Arbetsmappen saknas",
   "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
   "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
-  "6837963e9a802a65": "Nuvarande mapp"
+  "6837963e9a802a65": "Nuvarande mapp",
+  "c3b0cbe2d8f3bd88": "Kör en gång om missad",
+  "28802448438c2f76": "Kör en gång om missad",
+  "08be609613f1be70": [
+    " ",
+    "”Kör en gång om missad” tar igen körningen om miljön var avstängd eller i viloläge vid den tiden."
+  ]
 }

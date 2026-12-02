@@ -22100,5 +22100,7 @@
   "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
   "6837963e9a802a65": "Nuvarande mapp",
   "cf13d3cec58613fb": "Inget projekt",
-  "dbdefddd97dbdbac": "Flytta tråd"
+  "dbdefddd97dbdbac": "Flytta tråd",
+  "28802448438c2f76": "Kör en gång om missad",
+  "cb6a9fca98dcf52b": "Om T3 Code var avstängt eller i viloläge vid den tiden körs uppgiften en gång när det är tillbaka i stället för att vänta till nästa gång."
 }

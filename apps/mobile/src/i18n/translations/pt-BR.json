@@ -12809,5 +12809,11 @@
   "0ee67c40e79362f8": "Pasta de trabalho ausente",
   "2df76011417604dd": "Esta conversa continuará em uma pasta vazia. O histórico permanece aqui.",
   "9ed416604a3e6a5f": "O histórico da conversa é mantido. Os arquivos ficam na pasta atual.",
-  "6837963e9a802a65": "Pasta atual"
+  "6837963e9a802a65": "Pasta atual",
+  "c3b0cbe2d8f3bd88": "Executar uma vez se perdido",
+  "28802448438c2f76": "Executar uma vez se perdido",
+  "08be609613f1be70": [
+    " ",
+    "“Executar uma vez se perdido” recupera a execução se o ambiente estava desligado ou em suspensão nesse horário."
+  ]
 }

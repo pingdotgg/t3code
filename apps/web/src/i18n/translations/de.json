@@ -22304,5 +22304,7 @@
   "9ed416604a3e6a5f": "Der Gesprächsverlauf bleibt im Thread. Die Dateien bleiben in ihrem aktuellen Ordner.",
   "6837963e9a802a65": "Aktueller Ordner",
   "cf13d3cec58613fb": "Kein Projekt",
-  "dbdefddd97dbdbac": "Thread verschieben"
+  "dbdefddd97dbdbac": "Thread verschieben",
+  "28802448438c2f76": "Einmal nachholen, falls verpasst",
+  "cb6a9fca98dcf52b": "Wenn T3 Code zu diesem Zeitpunkt aus war oder geschlafen hat, läuft die Aufgabe einmal, sobald es wieder läuft, statt auf den nächsten Termin zu warten."
 }

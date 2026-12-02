@@ -22345,5 +22345,7 @@
   "9ed416604a3e6a5f": "L’historique de la conversation est conservé. Les fichiers restent dans leur dossier actuel.",
   "6837963e9a802a65": "Dossier actuel",
   "cf13d3cec58613fb": "Aucun projet",
-  "dbdefddd97dbdbac": "Déplacer le fil"
+  "dbdefddd97dbdbac": "Déplacer le fil",
+  "28802448438c2f76": "Exécuter une fois si manqué",
+  "cb6a9fca98dcf52b": "Si T3 Code était éteint ou en veille à ce moment-là, la tâche s’exécute une fois à son retour au lieu d’attendre la prochaine fois."
 }

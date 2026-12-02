@@ -13853,5 +13853,11 @@
   "0ee67c40e79362f8": "Brak folderu roboczego",
   "2df76011417604dd": "Ten wątek będzie kontynuowany w pustym folderze. Historia rozmowy zostanie tutaj.",
   "9ed416604a3e6a5f": "Historia rozmowy zostanie w wątku. Pliki pozostaną w bieżącym folderze.",
-  "6837963e9a802a65": "Bieżący folder"
+  "6837963e9a802a65": "Bieżący folder",
+  "c3b0cbe2d8f3bd88": "Uruchom raz, jeśli pominięto",
+  "28802448438c2f76": "Uruchom raz, jeśli pominięto",
+  "08be609613f1be70": [
+    " ",
+    "„Uruchom raz, jeśli pominięto” nadrabia uruchomienie, gdy środowisko było wtedy wyłączone lub uśpione."
+  ]
 }

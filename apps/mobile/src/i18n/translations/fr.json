@@ -12862,5 +12862,11 @@
   "0ee67c40e79362f8": "Dossier de travail introuvable",
   "2df76011417604dd": "Cette conversation continuera dans un dossier vide. Son historique reste ici.",
   "9ed416604a3e6a5f": "L’historique de la conversation est conservé. Les fichiers restent dans leur dossier actuel.",
-  "6837963e9a802a65": "Dossier actuel"
+  "6837963e9a802a65": "Dossier actuel",
+  "c3b0cbe2d8f3bd88": "Exécuter une fois si manqué",
+  "28802448438c2f76": "Exécuter une fois si manqué",
+  "08be609613f1be70": [
+    " ",
+    "« Exécuter une fois si manqué » rattrape l’exécution si l’environnement était éteint ou en veille à ce moment-là."
+  ]
 }

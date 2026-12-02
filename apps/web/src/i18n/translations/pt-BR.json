@@ -22250,5 +22250,7 @@
   "9ed416604a3e6a5f": "O histórico da conversa é mantido. Os arquivos ficam na pasta atual.",
   "6837963e9a802a65": "Pasta atual",
   "cf13d3cec58613fb": "Nenhum projeto",
-  "dbdefddd97dbdbac": "Mover thread"
+  "dbdefddd97dbdbac": "Mover thread",
+  "28802448438c2f76": "Executar uma vez se perdido",
+  "cb6a9fca98dcf52b": "Se o T3 Code estava desligado ou em suspensão nesse horário, executa uma vez quando voltar em vez de esperar o próximo horário."
 }

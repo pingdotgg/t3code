@@ -23844,5 +23844,7 @@
   "9ed416604a3e6a5f": "Historia rozmowy zostanie w wątku. Pliki pozostaną w bieżącym folderze.",
   "6837963e9a802a65": "Bieżący folder",
   "cf13d3cec58613fb": "Brak projektu",
-  "dbdefddd97dbdbac": "Przenieś wątek"
+  "dbdefddd97dbdbac": "Przenieś wątek",
+  "28802448438c2f76": "Uruchom raz, jeśli pominięto",
+  "cb6a9fca98dcf52b": "Jeśli T3 Code był wtedy wyłączony lub uśpiony, uruchom zadanie raz po jego powrocie zamiast czekać na następny termin."
 }
