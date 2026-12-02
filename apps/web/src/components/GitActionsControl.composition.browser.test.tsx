@@ -14,7 +14,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../test/render";
 import { GitActionsControl, PublishRepositoryDialog } from "./GitActionsControl";
 
-const publish = vi.hoisted(() => ({ run: vi.fn(), isPending: false }));
+const publish = vi.hoisted(() => ({ run: vi.fn() }));
 const commit = vi.hoisted(() => ({
   status: undefined as VcsStatusResult | undefined,
   run: vi.fn(),
@@ -59,7 +59,7 @@ vi.mock("~/state/sourceControlActions", () => ({
   useVcsPullAction: vi.fn(),
   useSourceControlPublishRepositoryAction: () => ({
     isAllowed: true,
-    isPending: publish.isPending,
+    isPending: false,
     run: publish.run,
   }),
 }));
@@ -67,7 +67,6 @@ vi.mock("~/state/sourceControlActions", () => ({
 function setup() {
   commit.status = undefined;
   publish.run.mockReset();
-  publish.isPending = false;
   publish.run.mockReturnValue(new Promise(() => {}));
 }
 
@@ -125,7 +124,6 @@ it("keeps the submitted provider in the publish summary", async () => {
   await page.getByRole("textbox", { name: "Repository" }).fill("demo/new-repository");
   await page.getByRole("button", { name: "Publish", exact: true }).click();
   expect(publish.run).toHaveBeenCalledWith(expect.objectContaining({ provider: "gitlab" }));
-  publish.isPending = true;
   offeredProviders = { gitlab: false };
   await screen.rerender(ui());
 
@@ -142,8 +140,6 @@ it("keeps the submitted provider in the publish summary", async () => {
     );
     await published.promise;
   });
-  publish.isPending = false;
-  await screen.rerender(ui());
   await expect.element(page.getByRole("heading", { name: "Repository published" })).toBeVisible();
   expect(page.getByText(/^main is now live on /).element().textContent).toBe(
     "main is now live on GitLab.",
