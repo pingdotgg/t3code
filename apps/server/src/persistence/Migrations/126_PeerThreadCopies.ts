@@ -24,4 +24,15 @@ export default Effect.gen(function* () {
       PRIMARY KEY (environment_id, thread_id, cursor)
     )
   `;
+  // An item is asked for by the thread it was written in, which a fork's copy only inherits it from.
+  yield* sql`
+    CREATE TABLE IF NOT EXISTS peer_thread_copy_items (
+      environment_id TEXT NOT NULL,
+      item_thread_id TEXT NOT NULL,
+      item_id TEXT NOT NULL,
+      thread_id TEXT NOT NULL,
+      item_json TEXT NOT NULL,
+      PRIMARY KEY (environment_id, item_thread_id, item_id)
+    )
+  `;
 });

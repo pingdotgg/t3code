@@ -1,9 +1,11 @@
 import {
   EnvironmentId,
+  OrchestrationV2GetTurnItemResult,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadStreamItem,
   type PeerLinkName,
   type PeerLinkThreadInput,
+  type PeerLinkThreadItemInput,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
@@ -22,12 +24,15 @@ const encodeSnapshot = Schema.encodeEffect(SnapshotJson);
 const decodeSnapshot = Schema.decodeUnknownEffect(SnapshotJson);
 const encodePage = Schema.encodeEffect(PageJson);
 const decodePage = Schema.decodeUnknownEffect(PageJson);
+const ItemJson = Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2GetTurnItemResult));
+const encodeItem = Schema.encodeEffect(ItemJson);
+const decodeItem = Schema.decodeUnknownEffect(ItemJson);
 
 export type SavedSnapshot = Extract<OrchestrationV2ThreadStreamItem, { kind: "snapshot" }>;
 
 /**
- * The copies this environment keeps of linked environments' threads: a thread's snapshot and the
- * history pages behind it, as the linked environment served them. A copy does not depend on its
+ * The copies this environment keeps of linked environments' threads: a thread's snapshot, the
+ * history pages behind it and its rows' full items, as the linked environment served them. A copy does not depend on its
  * link, so it is read after the link expired or was removed. Storage failures are logged and read
  * as no copy: a copy is a fallback, never the reason a read or a run fails.
  */
@@ -73,6 +78,12 @@ export const make = Effect.gen(function* () {
             SELECT environment_id, thread_id FROM peer_thread_copies WHERE saved_at < ${expired}
           )
         `;
+        yield* sql`
+          DELETE FROM peer_thread_copy_items
+          WHERE (environment_id, thread_id) IN (
+            SELECT environment_id, thread_id FROM peer_thread_copies WHERE saved_at < ${expired}
+          )
+        `;
         yield* sql`DELETE FROM peer_thread_copies WHERE saved_at < ${expired}`;
       }),
     );
@@ -90,6 +101,36 @@ export const make = Effect.gen(function* () {
       ON CONFLICT (environment_id, thread_id, cursor) DO UPDATE SET
         page_json = excluded.page_json
     `;
+  });
+
+  const saveItem = Effect.fn("PeerThreadCopies.saveItem")(function* (
+    input: PeerLinkThreadInput,
+    item: Pick<PeerLinkThreadItemInput, "threadId" | "itemId">,
+    detail: OrchestrationV2GetTurnItemResult,
+  ) {
+    const json = yield* encodeItem(detail);
+    yield* sql`
+      INSERT INTO peer_thread_copy_items (
+        environment_id, item_thread_id, item_id, thread_id, item_json
+      )
+      VALUES (
+        ${input.environmentId}, ${item.threadId}, ${item.itemId}, ${input.threadId}, ${json}
+      )
+      ON CONFLICT (environment_id, item_thread_id, item_id) DO UPDATE SET
+        thread_id = excluded.thread_id,
+        item_json = excluded.item_json
+    `;
+  });
+
+  const item = Effect.fn("PeerThreadCopies.item")(function* (input: PeerLinkThreadItemInput) {
+    const rows = yield* sql<{ item_json: string }>`
+      SELECT item_json FROM peer_thread_copy_items
+      WHERE environment_id = ${input.environmentId}
+        AND item_thread_id = ${input.threadId}
+        AND item_id = ${input.itemId}
+    `.pipe(NodeSqliteClient.readOnly);
+    const row = rows[0];
+    return row === undefined ? Option.none() : Option.some(yield* decodeItem(row.item_json));
   });
 
   const snapshot = Effect.fn("PeerThreadCopies.snapshot")(function* (input: PeerLinkThreadInput) {
@@ -125,6 +166,10 @@ export const make = Effect.gen(function* () {
           WHERE environment_id = ${input.environmentId} AND thread_id = ${input.threadId}
         `;
         yield* sql`
+          DELETE FROM peer_thread_copy_items
+          WHERE environment_id = ${input.environmentId} AND thread_id = ${input.threadId}
+        `;
+        yield* sql`
           DELETE FROM peer_thread_copies
           WHERE environment_id = ${input.environmentId} AND thread_id = ${input.threadId}
         `;
@@ -154,6 +199,9 @@ export const make = Effect.gen(function* () {
     /** Replaces the thread's copy with this snapshot; its pages are saved after, one by one. */
     save: (...args: Parameters<typeof save>) => quiet(save(...args), undefined),
     savePage: (...args: Parameters<typeof savePage>) => quiet(savePage(...args), undefined),
+    saveItem: (...args: Parameters<typeof saveItem>) => quiet(saveItem(...args), undefined),
+    item: (input: PeerLinkThreadItemInput) =>
+      quiet(item(input), Option.none<OrchestrationV2GetTurnItemResult>()),
     snapshot: (input: PeerLinkThreadInput) => quiet(snapshot(input), Option.none<SavedSnapshot>()),
     page: (input: PeerLinkThreadInput, cursor: string) =>
       quiet(page(input, cursor), Option.none<OrchestrationV2ThreadHistoryPage>()),

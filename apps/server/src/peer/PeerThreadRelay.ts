@@ -1,5 +1,6 @@
 import {
   OrchestrationV2GetTurnItemResult,
+  type OrchestrationV2ProjectedTurnItem,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadStreamItem,
   PEER_LINK_THREAD_HISTORY_ROUTE,
@@ -41,6 +42,17 @@ const SILENT_STREAM_TIMEOUT = Duration.seconds(75);
 const CAPTURE_TIMEOUT = Duration.seconds(30);
 /** The most history pages one copy holds; a longer thread keeps its newest turns. */
 const CAPTURE_MAX_PAGES = 200;
+
+/**
+ * Whether the stream leaves part of a row out for its reader to ask for: command and tool output,
+ * a file change's body, a command notification's detail. Those are copied with the thread.
+ */
+const hasDetailToFetch = ({ item }: OrchestrationV2ProjectedTurnItem) =>
+  item.type === "command_execution"
+    ? item.outputOmitted === true
+    : item.type === "dynamic_tool" ||
+      item.type === "file_change" ||
+      (item.type === "notification" && item.detailTruncated === true);
 
 /**
  * Relays a linked environment's thread to a client of this environment over the link it holds,
@@ -283,6 +295,28 @@ const make = Effect.gen(function* () {
       decodeHistoryPage,
     );
 
+  const liveItem = (input: PeerLinkThreadItemInput) =>
+    readJson(open(input, PEER_LINK_THREAD_ITEM_ROUTE, { item: input.itemId }), decodeItem);
+
+  /** Saves what the rows' readers would ask the machine for; one that fails is only left out. */
+  const copyItems = (
+    input: PeerLinkThreadInput,
+    rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  ) =>
+    Effect.forEach(
+      rows.filter(hasDetailToFetch),
+      (row) => {
+        const item = { threadId: row.sourceThreadId, itemId: row.sourceItemId };
+        return liveItem({ environmentId: input.environmentId, ...item }).pipe(
+          Effect.flatMap((detail) =>
+            detail.item === null ? Effect.void : copies.saveItem(input, item, detail),
+          ),
+          Effect.ignore,
+        );
+      },
+      { concurrency: 4, discard: true },
+    );
+
   const copyThread = Effect.fn("PeerThreadRelay.copyThread")(function* (
     input: PeerLinkThreadInput,
   ) {
@@ -296,12 +330,15 @@ const make = Effect.gen(function* () {
     const snapshot = first.value;
     // Saved as each part arrives, so a copy the deadline cuts short keeps what was read.
     yield* copies.save(input, { label: link.value.label, snapshot });
+    // Newest first: the turns a reader opens a failed agent's thread for come before older pages.
+    yield* copyItems(input, snapshot.projection.visibleTurnItems);
     let cursor = snapshot.hasMoreHistory === true ? (snapshot.historyCursor ?? null) : null;
     for (let pages = 0; cursor !== null && pages < CAPTURE_MAX_PAGES; pages++) {
       // A copy cut short by a page that failed still opens; only its oldest turns are missing.
       const page = yield* livePage({ ...input, cursor }).pipe(Effect.option);
       if (Option.isNone(page)) break;
       yield* copies.savePage(input, cursor, page.value);
+      yield* copyItems(input, page.value.items);
       const next = page.value.hasMoreHistory ? page.value.nextCursor : null;
       cursor = next === cursor ? null : next;
     }
@@ -352,7 +389,16 @@ const make = Effect.gen(function* () {
       enabledOr<ReadonlyArray<PeerLinkName>>([]),
     ),
     item: Effect.fn("PeerThreadRelay.item")((input) =>
-      readJson(open(input, PEER_LINK_THREAD_ITEM_ROUTE, { item: input.itemId }), decodeItem),
+      liveItem(input).pipe(
+        Effect.catchIf(
+          (error) => error.reason !== "disabled" && error.reason !== "thread_not_found",
+          (error) =>
+            copies.item(input).pipe(
+              Effect.flatMap(Effect.fromOption),
+              Effect.mapError(() => error),
+            ),
+        ),
+      ),
     ),
   });
 });

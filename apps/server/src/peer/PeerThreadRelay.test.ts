@@ -2,7 +2,9 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import {
   EnvironmentId,
   EventId,
+  OrchestrationV2GetTurnItemResult,
   OrchestrationV2ThreadHistoryPage,
+  type OrchestrationV2TurnItem,
   type OrchestrationV2StoredEvent,
   OrchestrationV2ThreadStreamItem,
   type PeerLinkThreadReadError,
@@ -532,6 +534,114 @@ it.effect("keeps the snapshot and the pages read so far when paging outlasts the
       expect(yield* a.relay.historyPage({ ...input, cursor: "cursor-14" })).toMatchObject({
         nextCursor: "cursor-15",
       });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+const encodeItemResult = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2GetTurnItemResult));
+
+it.effect("keeps a row's full item, so a command's output opens after its machine is gone", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const command = (
+        id: string,
+        detail: { readonly output: string } | { readonly outputOmitted: true },
+      ): OrchestrationV2TurnItem => ({
+        id: TurnItemId.make(id),
+        threadId: boxThread,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "failed",
+        title: null,
+        startedAt: null,
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe(0),
+        type: "command_execution",
+        input: `vp test ${id}`,
+        ...detail,
+      });
+      // The stream and its pages leave the output out, as the owner's client is served them.
+      const row = (id: string, position: number) => ({
+        position,
+        visibility: "local" as const,
+        sourceThreadId: boxThread,
+        sourceItemId: TurnItemId.make(id),
+        item: command(id, { outputOmitted: true }),
+      });
+      const frame = encodeStreamItem({
+        kind: "snapshot",
+        snapshotSequence: 7,
+        projection: { ...boxProjection, visibleTurnItems: [row("item:latest", 1)] },
+        historyCursor: "cursor-1",
+        hasMoreHistory: true,
+      });
+      const b = yield* servePeer(
+        box,
+        Layer.empty,
+        Layer.mergeAll(
+          HttpRouter.add(
+            "GET",
+            PEER_LINK_THREAD_STREAM_ROUTE,
+            Effect.succeed(
+              HttpServerResponse.stream(
+                Stream.make(`data: ${frame}\n\n`).pipe(
+                  Stream.concat(Stream.never),
+                  Stream.encodeText,
+                ),
+                { contentType: "text/event-stream" },
+              ),
+            ),
+          ),
+          HttpRouter.add(
+            "GET",
+            PEER_LINK_THREAD_HISTORY_ROUTE,
+            Effect.succeed(
+              HttpServerResponse.jsonUnsafe(
+                encodeHistoryPage({
+                  snapshotSequence: 7,
+                  items: [row("item:earlier", 0)],
+                  hasMoreHistory: false,
+                  nextCursor: null,
+                }),
+              ),
+            ),
+          ),
+          HttpRouter.add(
+            "GET",
+            PEER_LINK_THREAD_ITEM_ROUTE,
+            Effect.gen(function* () {
+              const request = yield* HttpServerRequest.HttpServerRequest;
+              const id = new URL(request.url, "http://box").searchParams.get("item")!;
+              return HttpServerResponse.jsonUnsafe(
+                encodeItemResult({ item: command(id, { output: `FAIL ${id}\n` }) }),
+              );
+            }),
+          ),
+        ),
+      );
+      const a = yield* makeLaptop;
+      yield* linkTo(a.links, b);
+      yield* a.relay.capture(input);
+
+      // The worker is deleted and unlinked: the reader expands the failed command all the same.
+      yield* a.links.unlink(box.environmentId);
+      for (const id of ["item:latest", "item:earlier"]) {
+        const detail = yield* a.relay.item({ ...input, itemId: TurnItemId.make(id) });
+        expect(detail.item).toMatchObject({ input: `vp test ${id}`, output: `FAIL ${id}\n` });
+      }
+      // An item the copy does not hold fails as the live read did.
+      expect(
+        yield* a.relay.item({ ...input, itemId: TurnItemId.make("item:other") }).pipe(Effect.flip),
+      ).toMatchObject({ reason: "unknown_link" });
+      yield* a.settings.updateSettings({ linkedEnvironmentsEnabled: false });
+      expect(
+        yield* a.relay.item({ ...input, itemId: TurnItemId.make("item:latest") }).pipe(Effect.flip),
+      ).toMatchObject({ reason: "disabled" });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
