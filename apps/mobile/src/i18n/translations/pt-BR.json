@@ -5878,5 +5878,19 @@
   "f8cfb0a4af931a49": "Favoritos",
   "47d674b1232b75b5": "{count, plural, =1 {Pull requests buscados} other {Pull requests buscados {count} vezes}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Tentou buscar pull requests} other {Tentou buscar pull requests {count} vezes}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Pull requests buscados} failed {Falha ao buscar pull requests} declined {Busca de pull requests recusada} stopped {Busca de pull requests interrompida} other {Buscando pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Pull requests buscados} failed {Falha ao buscar pull requests} declined {Busca de pull requests recusada} stopped {Busca de pull requests interrompida} other {Buscando pull requests}}",
+  "3a281319cf68d966": "Abrir canvas",
+  "3147f1a1e4ece7b0": "Esta conversa não tem uma pasta de trabalho.",
+  "2cb8c08242233364": "Carregando canvas…",
+  "62aecee3b03eb68a": "Não foi possível carregar o canvas.",
+  "1794ed4c3f483044": "Exibindo os primeiros {limit} quadros. {count, plural, one {{count} quadro está oculto.} other {{count} quadros estão ocultos.}}",
+  "a5a7abeb2a814fb8": "Ainda não há um canvas",
+  "8e2febd04d6c71ee": "Peça ao agente para criar um design. Um canvas é um painel de arquivos HTML na pasta {folder} da pasta de trabalho desta conversa.",
+  "38093c11ce810ffb": "Canvas",
+  "1c38875fd699d1fd": "Atualizar canvas",
+  "fd4fc1c8018cf2ea": "O arquivo {file} é inválido. Os quadros usam o layout padrão.",
+  "081f0f637f74d1a5": "O arquivo {file} é grande demais. Os quadros usam o layout padrão.",
+  "7fd124df32fa87e3": "Não foi possível ler o arquivo {file}. Os quadros usam o layout padrão.",
+  "ef2c08da078e1973": "Não foi possível carregar a prévia do arquivo.",
+  "ee0b1d4690da5222": "Fechar canvas"
 }

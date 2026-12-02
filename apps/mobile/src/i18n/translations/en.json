@@ -5886,5 +5886,19 @@
   "f8cfb0a4af931a49": "Favorites",
   "47d674b1232b75b5": "{count, plural, =1 {Searched pull requests} other {Searched pull requests {count} times}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Tried to search pull requests} other {Tried to search pull requests {count} times}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Searching pull requests} completed {Searched pull requests} failed {Failed to search pull requests} declined {Declined to search pull requests} stopped {Stopped searching pull requests} other {Searching pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Searching pull requests} completed {Searched pull requests} failed {Failed to search pull requests} declined {Declined to search pull requests} stopped {Stopped searching pull requests} other {Searching pull requests}}",
+  "3a281319cf68d966": "Open canvas",
+  "3147f1a1e4ece7b0": "This thread has no working folder.",
+  "2cb8c08242233364": "Loading canvas…",
+  "62aecee3b03eb68a": "Unable to load the canvas.",
+  "1794ed4c3f483044": "Showing the first {limit} frames. {count, plural, one {{count} frame is hidden.} other {{count} frames are hidden.}}",
+  "a5a7abeb2a814fb8": "No canvas yet",
+  "8e2febd04d6c71ee": "Ask the agent to design something. A canvas is a board of HTML files in the {folder} folder in this thread's working folder.",
+  "38093c11ce810ffb": "Canvas",
+  "1c38875fd699d1fd": "Refresh canvas",
+  "fd4fc1c8018cf2ea": "{file} is invalid. Frames use the default layout.",
+  "081f0f637f74d1a5": "{file} is too large. Frames use the default layout.",
+  "7fd124df32fa87e3": "{file} could not be read. Frames use the default layout.",
+  "ef2c08da078e1973": "Unable to load file preview.",
+  "ee0b1d4690da5222": "Close canvas"
 }

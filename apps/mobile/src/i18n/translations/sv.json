@@ -5884,5 +5884,19 @@
   "f8cfb0a4af931a49": "Favoriter",
   "47d674b1232b75b5": "{count, plural, =1 {Sökte efter pull requests} other {Sökte efter pull requests {count} gånger}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Försökte söka efter pull requests} other {Försökte söka efter pull requests {count} gånger}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Söker efter pull requests} completed {Sökte efter pull requests} failed {Det gick inte att söka efter pull requests} declined {Sökning efter pull requests nekades} stopped {Sökning efter pull requests stoppades} other {Söker efter pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Söker efter pull requests} completed {Sökte efter pull requests} failed {Det gick inte att söka efter pull requests} declined {Sökning efter pull requests nekades} stopped {Sökning efter pull requests stoppades} other {Söker efter pull requests}}",
+  "3a281319cf68d966": "Öppna arbetsyta",
+  "3147f1a1e4ece7b0": "Den här tråden har ingen arbetsmapp.",
+  "2cb8c08242233364": "Läser in arbetsytan…",
+  "62aecee3b03eb68a": "Det gick inte att läsa in arbetsytan.",
+  "1794ed4c3f483044": "Visar de första {limit} ramarna. {count, plural, one {{count} ram är dold.} other {{count} ramar är dolda.}}",
+  "a5a7abeb2a814fb8": "Ingen arbetsyta än",
+  "8e2febd04d6c71ee": "Be agenten att designa något. En arbetsyta är en tavla med HTML-filer i mappen {folder} i trådens arbetsmapp.",
+  "38093c11ce810ffb": "Arbetsyta",
+  "1c38875fd699d1fd": "Uppdatera arbetsytan",
+  "fd4fc1c8018cf2ea": "{file} är ogiltig. Ramarna använder standardlayouten.",
+  "081f0f637f74d1a5": "{file} är för stor. Ramarna använder standardlayouten.",
+  "7fd124df32fa87e3": "Det gick inte att läsa {file}. Ramarna använder standardlayouten.",
+  "ef2c08da078e1973": "Det gick inte att läsa in förhandsvisningen av filen.",
+  "ee0b1d4690da5222": "Stäng arbetsytan"
 }

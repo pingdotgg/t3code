@@ -5878,5 +5878,19 @@
   "f8cfb0a4af931a49": "Favoris",
   "47d674b1232b75b5": "{count, plural, =1 {Pull requests recherchées} other {Recherche de pull requests effectuée {count} fois}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Tentative de recherche de pull requests} other {{count} tentatives de recherche de pull requests}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Recherche de pull requests} completed {Pull requests recherchées} failed {Échec de la recherche de pull requests} declined {Recherche de pull requests refusée} stopped {Recherche de pull requests arrêtée} other {Recherche de pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Recherche de pull requests} completed {Pull requests recherchées} failed {Échec de la recherche de pull requests} declined {Recherche de pull requests refusée} stopped {Recherche de pull requests arrêtée} other {Recherche de pull requests}}",
+  "3a281319cf68d966": "Ouvrir le canevas",
+  "3147f1a1e4ece7b0": "Cette discussion n’a pas de dossier de travail.",
+  "2cb8c08242233364": "Chargement du canevas…",
+  "62aecee3b03eb68a": "Impossible de charger le canevas.",
+  "1794ed4c3f483044": "Les {limit} premiers cadres sont affichés. {count, plural, one {{count} cadre est masqué.} other {{count} cadres sont masqués.}}",
+  "a5a7abeb2a814fb8": "Aucun canevas pour le moment",
+  "8e2febd04d6c71ee": "Demandez à l’agent de concevoir quelque chose. Un canevas est un tableau de fichiers HTML dans le dossier {folder} du dossier de travail de cette discussion.",
+  "38093c11ce810ffb": "Canevas",
+  "1c38875fd699d1fd": "Actualiser le canevas",
+  "fd4fc1c8018cf2ea": "{file} est invalide. Les cadres utilisent la disposition par défaut.",
+  "081f0f637f74d1a5": "{file} est trop volumineux. Les cadres utilisent la disposition par défaut.",
+  "7fd124df32fa87e3": "Impossible de lire {file}. Les cadres utilisent la disposition par défaut.",
+  "ef2c08da078e1973": "Impossible de charger l’aperçu du fichier.",
+  "ee0b1d4690da5222": "Fermer le canevas"
 }

@@ -5886,5 +5886,19 @@
   "f8cfb0a4af931a49": "Ulubione",
   "47d674b1232b75b5": "{count, plural, =1 {Wyszukano pull requesty} other {Wyszukano pull requesty {count} razy}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Podjęto próbę wyszukania pull requestów} few {Podjęto {count} próby wyszukania pull requestów} other {Podjęto {count} prób wyszukania pull requestów}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Wyszukiwanie pull requestów} completed {Wyszukano pull requesty} failed {Nie udało się wyszukać pull requestów} declined {Odrzucono wyszukiwanie pull requestów} stopped {Przerwano wyszukiwanie pull requestów} other {Wyszukiwanie pull requestów}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Wyszukiwanie pull requestów} completed {Wyszukano pull requesty} failed {Nie udało się wyszukać pull requestów} declined {Odrzucono wyszukiwanie pull requestów} stopped {Przerwano wyszukiwanie pull requestów} other {Wyszukiwanie pull requestów}}",
+  "3a281319cf68d966": "Otwórz płótno",
+  "3147f1a1e4ece7b0": "Ten wątek nie ma folderu roboczego.",
+  "2cb8c08242233364": "Wczytywanie płótna…",
+  "62aecee3b03eb68a": "Nie udało się wczytać płótna.",
+  "1794ed4c3f483044": "Wyświetlono pierwsze {limit} ramek. {count, plural, one {Ukryto {count} ramkę.} few {Ukryto {count} ramki.} many {Ukryto {count} ramek.} other {Ukryto {count} ramki.}}",
+  "a5a7abeb2a814fb8": "Nie ma jeszcze płótna",
+  "8e2febd04d6c71ee": "Poproś agenta o zaprojektowanie czegoś. Płótno to tablica plików HTML z katalogu {folder} w folderze roboczym tego wątku.",
+  "38093c11ce810ffb": "Płótno",
+  "1c38875fd699d1fd": "Odśwież płótno",
+  "fd4fc1c8018cf2ea": "Plik {file} jest nieprawidłowy. Ramki mają domyślny układ.",
+  "081f0f637f74d1a5": "Plik {file} jest za duży. Ramki mają domyślny układ.",
+  "7fd124df32fa87e3": "Nie udało się odczytać pliku {file}. Ramki mają domyślny układ.",
+  "ef2c08da078e1973": "Nie udało się wczytać podglądu pliku.",
+  "ee0b1d4690da5222": "Zamknij płótno"
 }

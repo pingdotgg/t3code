@@ -5884,5 +5884,19 @@
   "f8cfb0a4af931a49": "Favoriten",
   "47d674b1232b75b5": "{count, plural, =1 {Pull Requests gesucht} other {{count}-mal nach Pull Requests gesucht}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Versucht, nach Pull Requests zu suchen} other {{count}-mal versucht, nach Pull Requests zu suchen}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Pull Requests werden gesucht} completed {Pull Requests gesucht} failed {Suche nach Pull Requests fehlgeschlagen} declined {Suche nach Pull Requests abgelehnt} stopped {Suche nach Pull Requests beendet} other {Pull Requests werden gesucht}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Pull Requests werden gesucht} completed {Pull Requests gesucht} failed {Suche nach Pull Requests fehlgeschlagen} declined {Suche nach Pull Requests abgelehnt} stopped {Suche nach Pull Requests beendet} other {Pull Requests werden gesucht}}",
+  "3a281319cf68d966": "Canvas öffnen",
+  "3147f1a1e4ece7b0": "Dieser Thread hat keinen Arbeitsordner.",
+  "2cb8c08242233364": "Canvas wird geladen…",
+  "62aecee3b03eb68a": "Der Canvas konnte nicht geladen werden.",
+  "1794ed4c3f483044": "Die ersten {limit} Frames werden angezeigt. {count, plural, one {{count} Frame ist ausgeblendet.} other {{count} Frames sind ausgeblendet.}}",
+  "a5a7abeb2a814fb8": "Noch kein Canvas",
+  "8e2febd04d6c71ee": "Bitte den Agenten um einen Entwurf. Ein Canvas ist eine Sammlung von HTML-Dateien im Ordner {folder} im Arbeitsordner dieses Threads.",
+  "38093c11ce810ffb": "Canvas",
+  "1c38875fd699d1fd": "Canvas aktualisieren",
+  "fd4fc1c8018cf2ea": "{file} ist ungültig. Die Frames verwenden das Standardlayout.",
+  "081f0f637f74d1a5": "{file} ist zu groß. Die Frames verwenden das Standardlayout.",
+  "7fd124df32fa87e3": "{file} konnte nicht gelesen werden. Die Frames verwenden das Standardlayout.",
+  "ef2c08da078e1973": "Die Dateivorschau konnte nicht geladen werden.",
+  "ee0b1d4690da5222": "Canvas schließen"
 }

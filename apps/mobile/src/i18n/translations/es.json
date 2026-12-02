@@ -5878,5 +5878,19 @@
   "f8cfb0a4af931a49": "Favoritos",
   "47d674b1232b75b5": "{count, plural, =1 {Se buscaron pull requests} other {Se buscaron pull requests {count} veces}}",
   "bd9130b2a7ca2500": "{count, plural, =1 {Se intentó buscar pull requests} other {Se intentó buscar pull requests {count} veces}}",
-  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Se buscaron pull requests} failed {No se pudieron buscar pull requests} declined {Se rechazó la búsqueda de pull requests} stopped {Se detuvo la búsqueda de pull requests} other {Buscando pull requests}}"
+  "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Se buscaron pull requests} failed {No se pudieron buscar pull requests} declined {Se rechazó la búsqueda de pull requests} stopped {Se detuvo la búsqueda de pull requests} other {Buscando pull requests}}",
+  "3a281319cf68d966": "Abrir lienzo",
+  "3147f1a1e4ece7b0": "Este hilo no tiene una carpeta de trabajo.",
+  "2cb8c08242233364": "Cargando lienzo…",
+  "62aecee3b03eb68a": "No se pudo cargar el lienzo.",
+  "1794ed4c3f483044": "Se muestran los primeros {limit} marcos. {count, plural, one {Se oculta {count} marco.} other {Se ocultan {count} marcos.}}",
+  "a5a7abeb2a814fb8": "Aún no hay lienzo",
+  "8e2febd04d6c71ee": "Pídele al agente que diseñe algo. Un lienzo es un tablero de archivos HTML en la carpeta {folder} de la carpeta de trabajo de este hilo.",
+  "38093c11ce810ffb": "Lienzo",
+  "1c38875fd699d1fd": "Actualizar lienzo",
+  "fd4fc1c8018cf2ea": "{file} no es válido. Los marcos usan la disposición predeterminada.",
+  "081f0f637f74d1a5": "{file} es demasiado grande. Los marcos usan la disposición predeterminada.",
+  "7fd124df32fa87e3": "No se pudo leer {file}. Los marcos usan la disposición predeterminada.",
+  "ef2c08da078e1973": "No se pudo cargar la vista previa del archivo.",
+  "ee0b1d4690da5222": "Cerrar lienzo"
 }
