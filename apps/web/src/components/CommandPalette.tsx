@@ -675,7 +675,7 @@ function OpenCommandPaletteDialog(props: {
   ): Promise<void> => {
     // A moved draft is keyed from the project record, so wait for it to reach this client.
     const project =
-      addProjectDraftId === null ? null : await waitForProject(projectRef, 3_000).catch(() => null);
+      addProjectDraftId === null ? null : await waitForProject(projectRef).catch(() => null);
     await openSyncedProject(projectRef, project, projectOpen);
   };
   const createNewProject = useNewProject();
