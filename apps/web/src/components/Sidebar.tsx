@@ -936,12 +936,6 @@ const SIDEBAR_DRAG_DISTANCE = 6;
 // dnd-kit's 20% edge zone at full speed runs the list away while the pointer rests near the bottom.
 const SIDEBAR_AUTO_SCROLL: AutoScrollOptions = { threshold: { x: 0, y: 0.05 }, acceleration: 3 };
 
-function sameProjectFolderSection(source: SidebarProjectSnapshot, target: SidebarProjectSnapshot) {
-  return (
-    source.archived === target.archived && (source.archived || source.pinned === target.pinned)
-  );
-}
-
 function rectContainsPoint(rect: ClientRect, { x, y }: Coordinates) {
   return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
 }
@@ -1793,7 +1787,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     })();
   };
   const restrictThreadDrag: Modifier = (args) =>
-    args.active && projectFolderById?.has(String(args.active.id)) === true
+    args.active && projectFolderById.has(String(args.active.id))
       ? args.transform
       : restrictToFirstScrollableAncestor({
           ...args,
@@ -1829,7 +1823,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     };
   };
 
-  // Folder rows only drag out to the composer; folders own their order, so nothing drops in the list.
+  // In folder mode thread rows only drag out to the composer; folders reorder as whole groups.
   const isContextDrag =
     projectFolders !== null ||
     dragState?.contextDrag === true ||
@@ -1911,8 +1905,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return true;
   };
   // useSensor memoizes options identity; fresh options rebuild DndContext and every sortable row.
-  const completeSortOnLostRelease = useStableCallback(
-    (activeId: string) => projectFolderById?.has(activeId) === true,
+  const completeSortOnLostRelease = useStableCallback((activeId: string) =>
+    projectFolderById.has(activeId),
   );
   const pointerSensorOptions = {
     distance: SIDEBAR_DRAG_DISTANCE,
@@ -2032,7 +2026,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const handleSidebarDragStart = (event: DragStartEvent) => {
     const activeKey = String(event.active.id);
-    if (projectFolderById?.has(activeKey) === true) {
+    if (projectFolderById.has(activeKey)) {
       listMotionRef.current?.suspend();
       projectReleasePointRef.current = null;
       setDraggedProjectFolderId(activeKey);
@@ -2123,8 +2117,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the dnd-kit drag sensor when the dragged row leaves the list
   useEffect(() => {
     if (
-      (draggedProjectFolderId !== null &&
-        projectFolderById?.has(draggedProjectFolderId) !== true) ||
+      (draggedProjectFolderId !== null && !projectFolderById.has(draggedProjectFolderId)) ||
       (dragState !== null &&
         !sidebarListItems.some(
           (item) => item.kind === "thread" && item.key === dragState.activeKey,
@@ -2234,8 +2227,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     );
   })();
   const dndCollisionDetection: CollisionDetection = (args) => {
-    const source = projectFolderById?.get(String(args.active.id));
-    if (source === undefined) return threadCollisionDetection(args);
+    if (!projectFolderById.has(String(args.active.id))) return threadCollisionDetection(args);
     // A sortable target keeps the dragged folder translated even in a gap.
     const stayOnSource = [{ id: args.active.id }];
     if (!args.pointerCoordinates || !pointerInsideSidebarViewport(args.pointerCoordinates)) {
@@ -2243,10 +2235,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     }
     const collisions = pointerWithin({
       ...args,
-      droppableContainers: args.droppableContainers.filter(({ id }) => {
-        const target = projectFolderById?.get(String(id));
-        return target !== undefined && sameProjectFolderSection(source, target);
-      }),
+      droppableContainers: args.droppableContainers.filter(({ id }) =>
+        projectFolderById.has(String(id)),
+      ),
     });
     return collisions.length === 0 ? stayOnSource : collisions;
   };
@@ -2254,7 +2245,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (projectFolders !== null) {
       const point = projectReleasePointRef.current;
       projectReleasePointRef.current = null;
-      const source = projectFolderById?.get(String(event.active.id));
+      const source = projectFolderById.get(String(event.active.id));
       if (!point || !source) return;
       const folders = threadListRef.current?.querySelectorAll<HTMLElement>(
         ":scope > [data-sidebar-folder-group]",
@@ -2262,10 +2253,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       let target: SidebarProjectSnapshot | undefined;
       // The preview displaces other folders, so hit-test their untransformed slots.
       for (const folder of folders ?? []) {
-        const candidate = projectFolderById?.get(folder.dataset.sidebarFolderGroup!);
+        const candidate = projectFolderById.get(folder.dataset.sidebarFolderGroup!);
         if (
           candidate &&
-          sameProjectFolderSection(source, candidate) &&
           rectContainsPoint(getClientRect(folder, { ignoreTransform: true }), point)
         ) {
           target = candidate;

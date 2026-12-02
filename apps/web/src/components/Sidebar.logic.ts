@@ -545,8 +545,6 @@ type SidebarProject = {
   title: string;
   createdAt?: string | undefined;
   updatedAt?: string | undefined;
-  pinned?: boolean | undefined;
-  archived?: boolean | undefined;
 };
 
 type ScopedSidebarProject = SidebarProject & {
@@ -1436,29 +1434,14 @@ function getProjectSortTimestamp(
   return toSortableTimestamp(project.updatedAt ?? project.createdAt) ?? Number.NEGATIVE_INFINITY;
 }
 
-/**
- * Pinned projects lead and archived projects trail. Services built from the ordered list
- * (the boring sidebar's folder drag sections and its pin action) rely on this grouping.
- */
-function projectSectionRank(project: {
-  pinned?: boolean | undefined;
-  archived?: boolean | undefined;
-}): number {
-  if (project.archived === true) return 2;
-  return project.pinned === true ? 0 : 1;
-}
-
 function sortProjectsByActivity<TProject extends SidebarProject>(
   projects: readonly TProject[],
   sortOrder: SidebarProjectSortOrder,
   getProjectThreads: (project: TProject) => readonly ThreadSortInput[],
   compareTies: (left: TProject, right: TProject) => number,
 ): TProject[] {
-  const bySection = (left: TProject, right: TProject) =>
-    projectSectionRank(left) - projectSectionRank(right);
   if (sortOrder === "manual") {
-    // Stable, so the saved manual order within a section survives.
-    return [...projects].sort(bySection);
+    return [...projects];
   }
 
   // Project timestamps scan all threads; compute once per project instead of per comparison.
@@ -1468,8 +1451,6 @@ function sortProjectsByActivity<TProject extends SidebarProject>(
       timestamp: getProjectSortTimestamp(project, getProjectThreads(project), sortOrder),
     }))
     .sort((left, right) => {
-      const section = bySection(left.project, right.project);
-      if (section !== 0) return section;
       const byTimestamp =
         right.timestamp === left.timestamp ? 0 : right.timestamp > left.timestamp ? 1 : -1;
       return byTimestamp || compareTies(left.project, right.project);
