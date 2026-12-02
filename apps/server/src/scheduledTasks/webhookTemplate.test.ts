@@ -198,8 +198,10 @@ describe("renderWebhookPrompt", () => {
 
   it("redacts query credentials whose names hold malformed escapes or line breaks", () => {
     assert.equal(
-      redactQuery("%74oken%ZZ=a&api_%6bey%2=b&x-t3-relay-a%0Ab%ZZ=c&%4Auth=blue&source=github"),
-      "%74oken%ZZ=[redacted]&api_%6bey%2=[redacted]&x-t3-relay-a%0Ab%ZZ=[redacted]&%4Auth=blue&source=github",
+      redactQuery(
+        "%74oken%ZZ=a&api_%6bey%2=b&x-t3-relay-a%0Ab%ZZ=c&%78-t3-relay-d%0Ae%ZZ=f&%4Auth=blue&source=github",
+      ),
+      "%74oken%ZZ=[redacted]&api_%6bey%2=[redacted]&x-t3-relay-a%0Ab%ZZ=[redacted]&%78-t3-relay-d%0Ae%ZZ=[redacted]&%4Auth=blue&source=github",
     );
   });
 
