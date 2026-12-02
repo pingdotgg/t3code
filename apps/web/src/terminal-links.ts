@@ -120,6 +120,8 @@ function trimClosingDelimiters(rawValue: string, kind: TerminalLinkKind, emphasi
 // after text closes the open run of the same length. Code spans hold no emphasis.
 function openingEmphasisBefore(line: string, start: number): string {
   const text = line.slice(0, start).replace(/`[^`]*`/gu, (span) => " ".repeat(span.length));
+  // A backtick still open at the URL puts it inside a code span.
+  if (text.includes("`")) return "";
   const open: string[] = [];
   for (const run of text.matchAll(/\*+/gu)) {
     const before = text.charAt(run.index - 1);
