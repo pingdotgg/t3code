@@ -110,6 +110,8 @@ export interface GitActionProgressReporter {
 export interface GitRunStackedActionOptions {
   readonly actionId?: string;
   readonly progressReporter?: GitActionProgressReporter;
+  /** Runs right before a feature branch is checked out, after its name is prepared. */
+  readonly beforeCheckout?: Effect.Effect<void, GitManagerServiceError>;
 }
 
 export interface GitLocalStatusOptions {
@@ -665,6 +667,9 @@ function truncateText(
 function withDescription(title: string, description: string | undefined) {
   return description ? { title, description } : { title };
 }
+
+const COMMIT_INDEX_SYNC_FAILED_DESCRIPTION =
+  "Git could not update its index after the commit. Check git status before your next commit.";
 
 function summarizeGitActionResult(
   result: Pick<GitRunStackedActionResult, "commit" | "push" | "pr">,
@@ -2858,7 +2863,7 @@ export const make = Effect.gen(function* () {
     if (!committed) {
       return { status: "skipped_no_changes" as const };
     }
-    const { commitSha } = committed;
+    const { commitSha, indexSyncFailed = false } = committed;
     if (currentHookName !== null) {
       yield* emit({
         kind: "hook_finished",
@@ -2872,6 +2877,7 @@ export const make = Effect.gen(function* () {
       status: "created" as const,
       commitSha,
       subject: suggestion.subject,
+      indexSyncFailed,
     };
   });
 
@@ -4402,6 +4408,7 @@ export const make = Effect.gen(function* () {
     cwd: string,
     branch: string | null,
     recordCheckout: (branch: string) => Effect.Effect<void>,
+    beforeCheckout: Effect.Effect<void, GitManagerServiceError>,
     commitMessage?: string,
     filePaths?: readonly string[],
   ) {
@@ -4425,6 +4432,7 @@ export const make = Effect.gen(function* () {
     const existingBranchNames = yield* gitCore.listLocalBranchNames(cwd);
     const resolvedBranch = resolveAutoFeatureBranchName(existingBranchNames, preferredBranch);
 
+    yield* beforeCheckout;
     yield* gitCore.createRef({ cwd, refName: resolvedBranch });
     yield* Effect.scoped(gitCore.switchRef({ cwd, refName: resolvedBranch })).pipe(
       Effect.tap(() => recordCheckout(resolvedBranch)),
@@ -4556,6 +4564,7 @@ export const make = Effect.gen(function* () {
             input.cwd,
             initialStatus.branch,
             (branch) => Ref.set(createdBranch, branch),
+            options?.beforeCheckout ?? Effect.void,
             input.commitMessage,
             input.filePaths,
           );
@@ -4579,7 +4588,7 @@ export const make = Effect.gen(function* () {
           );
         }
 
-        const commit = commitAction
+        const commitStep = commitAction
           ? yield* Ref.set(currentPhase, Option.some("commit")).pipe(
               Effect.flatMap(() =>
                 runCommitStep(
@@ -4597,6 +4606,7 @@ export const make = Effect.gen(function* () {
               ),
             )
           : { status: "skipped_not_requested" as const };
+        const { indexSyncFailed, ...commit } = { indexSyncFailed: false, ...commitStep };
 
         const push = wantsPush
           ? yield* progress
@@ -4635,13 +4645,16 @@ export const make = Effect.gen(function* () {
               )
           : { status: "skipped_not_requested" as const };
 
-        const toast = yield* buildCompletionToast(input.cwd, {
+        const completionToast = yield* buildCompletionToast(input.cwd, {
           action: input.action,
           branch: branchStep,
           commit,
           push,
           pr,
         });
+        const toast = indexSyncFailed
+          ? { ...completionToast, description: COMMIT_INDEX_SYNC_FAILED_DESCRIPTION }
+          : completionToast;
 
         const result = {
           action: input.action,
