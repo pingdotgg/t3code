@@ -394,6 +394,9 @@ interface PullRequestHeadRemoteInfo {
   headRepositoryOwnerLogin?: string | null | undefined;
 }
 
+type MaterializedPullRequest = ResolvedPullRequest &
+  PullRequestHeadRemoteInfo & { headSha?: string | undefined };
+
 interface BranchHeadContext {
   localBranch: string;
   headBranch: string;
@@ -1340,21 +1343,41 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  // A closed PR's head branch may have moved past the head recorded at closure, so only the
+  // host's own ref will do, and only when it still names the head the host reported.
+  const fetchRecordedHeadIntoBranch = Effect.fn("GitManager.fetchRecordedHeadIntoBranch")(
+    function* (cwd: string, pullRequest: MaterializedPullRequest, branch: string) {
+      const ref = yield* changeRequestHeadRef(cwd, pullRequest.number);
+      const { commitSha } = yield* gitCore.fetchRefCommit({ cwd, ref });
+      if (pullRequest.headSha !== undefined && commitSha !== pullRequest.headSha) {
+        return yield* new GitManagerError({
+          operation: "fetchRecordedHeadIntoBranch",
+          cwd,
+          detail: "The fetched ref does not match the pull request head.",
+        });
+      }
+      yield* gitCore.createBranch({ cwd, branch, startPoint: commitSha });
+    },
+  );
+
   const materializePullRequestHeadBranchBase = Effect.fn("materializePullRequestHeadBranch")(
     function* (
       cwd: string,
-      pullRequest: ResolvedPullRequest & PullRequestHeadRemoteInfo,
+      pullRequest: MaterializedPullRequest,
       localBranch = pullRequest.headBranch,
     ) {
+      if (pullRequest.state !== "open") {
+        return yield* fetchRecordedHeadIntoBranch(cwd, pullRequest, localBranch);
+      }
+
       const repositoryNameWithOwner = resolveHeadRepositoryNameWithOwner(pullRequest) ?? "";
 
       if (repositoryNameWithOwner.length === 0) {
         yield* fetchChangeRequestHeadIntoBranch(cwd, pullRequest.number, localBranch).pipe(
-          // Fall back to a branch fetch only for an open PR in the primary remote's repository.
+          // Fall back to a branch fetch only in the primary remote's repository.
           // A host can resolve a PR number from another repository, so verify the repository first.
-          // Closed PR branches may have moved past the head recorded at closure.
           Effect.catch((cause) =>
-            pullRequest.isCrossRepository === true || pullRequest.state !== "open"
+            pullRequest.isCrossRepository === true
               ? Effect.fail(cause)
               : Effect.gen(function* () {
                   const remoteName = yield* gitCore.resolvePrimaryRemoteName(cwd);
@@ -1380,21 +1403,6 @@ export const make = Effect.gen(function* () {
           ),
         );
         return;
-      }
-
-      // A closed PR's head branch may have moved past the head recorded at closure.
-      if (pullRequest.state !== "open") {
-        const fetchedRecordedHead = yield* fetchChangeRequestHeadIntoBranch(
-          cwd,
-          pullRequest.number,
-          localBranch,
-        ).pipe(
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
-        );
-        if (fetchedRecordedHead) {
-          return;
-        }
       }
 
       const cloneUrls = yield* (yield* sourceControlProvider(cwd)).getRepositoryCloneUrls({
@@ -1431,12 +1439,15 @@ export const make = Effect.gen(function* () {
 
   const materializePullRequestHeadBranch = (
     cwd: string,
-    pullRequest: ResolvedPullRequest & PullRequestHeadRemoteInfo,
+    pullRequest: MaterializedPullRequest,
     localBranch = pullRequest.headBranch,
   ) =>
     materializePullRequestHeadBranchBase(cwd, pullRequest, localBranch).pipe(
       Effect.catch((primaryCause) =>
-        fetchChangeRequestHeadIntoBranch(cwd, pullRequest.number, localBranch).pipe(
+        (pullRequest.state === "open"
+          ? fetchChangeRequestHeadIntoBranch(cwd, pullRequest.number, localBranch)
+          : fetchRecordedHeadIntoBranch(cwd, pullRequest, localBranch)
+        ).pipe(
           Effect.mapError(
             (fallbackCause) =>
               new GitPullRequestMaterializationError({
@@ -4046,6 +4057,7 @@ export const make = Effect.gen(function* () {
       const pullRequestWithRemoteInfo = {
         ...pullRequest,
         ...toPullRequestHeadRemoteInfo(pullRequestSummary),
+        headSha: pullRequestSummary.headSha,
       } as const;
       const localBranches = pullRequestWithRemoteInfo.isCrossRepository
         ? new Set(
