@@ -236,6 +236,7 @@ export function makeAntigravityAcpAdapterFlavor(
     capabilities: AntigravityProviderCapabilitiesV2,
     supportsNativeGoals: options.supportsNativeGoals ?? Effect.succeed(false),
     // Agents that advertise HTTP MCP skip the stdio bridge process; others keep stdio.
+    // agy takes the user's HTTP MCP servers without advertising mcpCapabilities.http.
     mcpOverHttp: true,
     // Antigravity freezes its toolbox per turn, so optional T3 tools run through `tool_call`.
     deferMcpTools: "proxy",

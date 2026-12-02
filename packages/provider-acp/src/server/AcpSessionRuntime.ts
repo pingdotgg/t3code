@@ -2390,7 +2390,8 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           : (activationOptions?.mcpServers ?? options.mcpServers ?? []);
     // Stdio is the only transport every agent must accept; an agent that
     // does not advertise http rejects the whole session over one entry.
-    return mcpCapabilities?.http === true
+    // A caller that supplies an HTTP list has declared that its agent takes HTTP.
+    return mcpCapabilities?.http === true || httpServers.length > 0
       ? selected
       : selected.filter((server) => !("type" in server) || server.type !== "http");
   };
