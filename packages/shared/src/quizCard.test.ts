@@ -68,6 +68,12 @@ describe("quiz cards", () => {
       ['<SCRIPT type="module"></SCRIPT><text>Q_S</text>', false],
       ["<!-- $F_N$ Q_S --><p>Force</p>", false],
       [
+        String.raw`<pre>x_1 = a_b; printf("%d\n", n); /\d+/</pre><code>\usepackage{x}</code>`,
+        false,
+      ],
+      [String.raw`<p>C:\Users\me\temp and \\server\share</p>`, false],
+      ["<title>F_N</title><p>Force</p>", false],
+      [
         '<p>F<sub>N</sub> x<sup>2</sup> θ</p><text>Q<tspan baseline-shift="sub">S</tspan></text>',
         false,
       ],

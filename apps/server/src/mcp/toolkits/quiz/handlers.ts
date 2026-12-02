@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure, TurnItemId } from "@t3tools/contracts";
+import { OrchestratorMcpFailure, type RunId, TurnItemId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -54,6 +54,7 @@ export const shownTutorText = (
     readonly text: string;
     readonly createdAt: DateTime.Utc;
     readonly creationSource?: string;
+    readonly runId?: RunId | null;
   }>,
 ) => {
   const ordered = messages.toSorted(
@@ -102,6 +103,10 @@ export const shownTutorText = (
     answeredCardId,
     answeredCardText,
     previousText,
+    // A server message (nudge, /compact) starts its own run after the learner's.
+    runIdsSinceAnswer: [
+      ...new Set(ordered.slice(Math.max(lastUser, 0)).flatMap((message) => message.runId ?? [])),
+    ],
   };
 };
 
@@ -113,7 +118,7 @@ const readShownTutor = readThread(undefined, ["messages"]).pipe(
       const open = openLessonCardItemId(projection.messages);
       const reply = projection.messages.find((message) => message.id === `${open}:reply`);
       const lastUser = projection.messages
-        .filter((message) => message.role === "user")
+        .filter((message) => message.role === "user" && message.creationSource !== "server")
         .toSorted(
           (a, b) => DateTime.toEpochMillis(a.createdAt) - DateTime.toEpochMillis(b.createdAt),
         )
@@ -162,7 +167,7 @@ const refuseCardProblem = Effect.fn("quiz.refuseCardProblem")(function* (input: 
           const records = yield* threads.getProjectThreadRecords(
             { projectId: caller.projectId, threadId: caller.id },
             ["turnItems"],
-            { runIds: [caller.activeRunId] },
+            { runIds: [...new Set([...shown.runIdsSinceAnswer, caller.activeRunId])] },
           );
           checksExplainBack = !records.turnItems.some(
             (turnItem) =>

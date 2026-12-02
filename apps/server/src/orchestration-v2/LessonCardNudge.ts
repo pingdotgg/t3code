@@ -14,8 +14,6 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { ACTIVE_RUN_STATUSES } from "./ThreadManagementService.ts";
 
-// The quiz handler counts only teaching shown since the last user message, which this one becomes,
-// so the card's reply must carry its own case.
 const LESSON_CARD_NUDGE_TEXT =
   "The learner has nothing to answer: your last reply ended without a card. Ask one card now (quiz_card or question_card) that applies what you just taught to a new case, and write that case out in full in the card's reply. If the learner asked to stop or not to be quizzed, reply with one short line instead.";
 

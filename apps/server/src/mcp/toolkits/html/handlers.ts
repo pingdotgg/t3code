@@ -1,4 +1,4 @@
-import { OrchestratorMcpFailure, TurnItemId } from "@t3tools/contracts";
+import { isSideChatThread, OrchestratorMcpFailure, TurnItemId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import {
   hasUnrenderedPictureMath,
@@ -52,6 +52,21 @@ const pageSource = Effect.fn("HtmlToolkit.pageSource")(function* (input: {
     });
   }
   return { path: input.path } satisfies HtmlRender.HtmlRenderSource;
+});
+
+// Lesson pictures are plain HTML, so TeX shows raw; other threads may draw code or paths.
+const refuseLessonPictureMath = Effect.fn("HtmlToolkit.refuseLessonPictureMath")(function* (
+  html: string,
+) {
+  if (!hasUnrenderedPictureMath(html)) return;
+  const { caller } = yield* loadCaller();
+  if (caller === undefined || (!caller.tags?.includes("lesson") && !isSideChatThread(caller)))
+    return;
+  return yield* new OrchestratorMcpFailure({
+    code: "invalid_request",
+    message:
+      'Pictures do not render TeX; write labels as plain words or Unicode, or use <sub>/<sup> in HTML (<tspan baseline-shift="sub"> in SVG). Then call html_render again.',
+  });
 });
 
 // A side chat's picture must not show the answer to the card still open in its lesson.
@@ -109,13 +124,10 @@ const handlers = {
       const { thread } = yield* McpInvocationContext.requireThreadScope(scope, "html_render");
       const htmlRender = yield* HtmlRender.HtmlRender;
       const source = yield* pageSource(input);
-      if (input.html !== undefined && hasUnrenderedPictureMath(input.html))
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message:
-            'Pictures do not render TeX; write labels as plain words or Unicode, or use <sub>/<sup> in HTML (<tspan baseline-shift="sub"> in SVG). Then call html_render again.',
-        });
-      if (input.html !== undefined) yield* refuseOpenCardSpoiler(input.html);
+      if (input.html !== undefined) {
+        yield* refuseLessonPictureMath(input.html);
+        yield* refuseOpenCardSpoiler(input.html);
+      }
       const reference = yield* htmlRender
         .publish({ ...source, threadId: thread.threadId, title: input.title, height: input.height })
         .pipe(Effect.mapError(toFailure));

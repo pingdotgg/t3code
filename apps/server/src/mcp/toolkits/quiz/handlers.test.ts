@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   ProviderInstanceId,
+  RunId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2ThreadProjection,
@@ -575,11 +576,17 @@ it.effect(
   () => {
     const shell = McpToolAccessTestkit.liveThreadShell(ThreadId.make("quiz-handler-test"));
     const projection = McpToolAccessTestkit.idleThreadProjection(shell);
-    const explained = at(
-      26,
-      "user",
-      "A dead fail caps the reward at about 0.499.\n\n(card card-e)",
-    );
+    const learnerRunId = RunId.make("run:learner");
+    const explained = {
+      ...at(26, "user", "A dead fail caps the reward at about 0.499.\n\n(card card-e)"),
+      runId: learnerRunId,
+    };
+    // The lesson card nudge: a server message that starts its own run.
+    const nudge = {
+      ...at(40, "user", "The learner has nothing to answer."),
+      creationSource: "server",
+      runId: RunId.make("run:nudge"),
+    };
     const explainBack = {
       type: "dynamic_tool",
       toolName: "question_card",
@@ -592,6 +599,7 @@ it.effect(
       output: { content: [{ type: "text", text: '{"saved":"CW2"}' }] },
     };
     let saved = false;
+    let activeRunId = learnerRunId;
     return Effect.gen(function* () {
       const toolkit = yield* QuizToolkit;
       const ask = (extra: object) =>
@@ -628,6 +636,11 @@ it.effect(
       saved = true;
       const afterSave = yield* ask({});
       expect((yield* Fiber.join(afterSave)).at(-1)?.result).toMatchObject({ questionCard: {} });
+      // The save sits in the learner's run, not the nudge's (APP-145 review).
+      activeRunId = nudge.runId;
+      const afterNudge = yield* ask({});
+      yield* TestClock.adjust("1 second");
+      expect((yield* Fiber.join(afterNudge)).at(-1)?.result).toMatchObject({ questionCard: {} });
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
@@ -645,12 +658,12 @@ it.effect(
             issuedAt: 0,
           }),
           Layer.mock(ThreadManagement.ThreadManagementService)({
-            getThreadShell: () => Effect.succeed(shell),
-            getProjectThreadRecords: () =>
+            getThreadShell: () => Effect.succeed({ ...shell, activeRunId }),
+            getProjectThreadRecords: (_input, _fields, filter) =>
               Effect.succeed({
                 ...projection,
-                messages: [explained],
-                turnItems: saved ? [save] : [],
+                messages: activeRunId === learnerRunId ? [explained] : [explained, nudge],
+                turnItems: saved && filter?.runIds?.includes(learnerRunId) ? [save] : [],
               } as unknown as OrchestrationV2ThreadProjection),
             getTurnItem: ({ itemId }) =>
               Effect.succeed({ item: (itemId === "card-e" ? explainBack : null) as never }),
