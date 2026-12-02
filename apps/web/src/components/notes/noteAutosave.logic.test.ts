@@ -130,13 +130,17 @@ describe("createNoteAutosave", () => {
     expect(save.mock.calls[0]![1].aborted).toBe(true);
   });
 
-  it("keeps the reason a save failed, and none once it succeeds", async () => {
+  it("says whether a save was refused or timed out, and neither once it succeeds", async () => {
     const { autosave, save } = setup();
-    const error = new Error("disk full");
-    save.mockRejectedValueOnce(error);
+    save.mockRejectedValueOnce(new Error("disk full"));
     autosave.edit({ body: "Kept" });
     await vi.advanceTimersByTimeAsync(800);
-    expect(autosave.getSnapshot().failure).toEqual({ error });
+    expect(autosave.getSnapshot().failure).toBe("refused");
+
+    save.mockReturnValueOnce(new Promise(() => {}));
+    autosave.flush();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(autosave.getSnapshot().failure).toBe("timed-out");
 
     autosave.flush();
     await vi.advanceTimersByTimeAsync(0);

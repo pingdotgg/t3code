@@ -422,12 +422,17 @@ describe("NoteEditorPane autosave", () => {
     });
   });
 
-  it("reads Not saved with an alert icon and the reason in a tooltip", async () => {
+  it("reads Not saved with an alert icon and a fixed sentence in a tooltip", async () => {
     using pane = setup(AsyncResult.success(detail()));
     using _timers = fakeTimers();
     await using _screen = await pane.render();
+    const serverPath = "/home/someone/.t3/notes/.2026-12-01-abcd.md.gqit61.tmp";
     calls.update.mockResolvedValueOnce(
-      AsyncResult.fail(new Error("Couldn't write to the notes folder")),
+      AsyncResult.fail(
+        new Error(
+          `Issue operation update failed: PermissionDenied: FileSystem.writeFile (${serverPath})`,
+        ),
+      ),
     );
 
     await typeInto(bodyField().element(), "Kept");
@@ -442,24 +447,32 @@ describe("NoteEditorPane autosave", () => {
     await act(() => saveStatus().hover());
     await act(() => vi.advanceTimersByTimeAsync(2_000));
     await expect
-      .element(page.getByText("Couldn't write to the notes folder", { exact: true }))
+      .element(
+        page.getByText(
+          "The last change was not saved. Check that the notes folder can be written, then try again.",
+          { exact: true },
+        ),
+      )
       .toBeVisible();
+    expect(document.body.textContent).not.toContain("/home/someone");
+    expect(document.body.textContent).not.toContain("gqit61");
+    expect(document.body.textContent).not.toContain("Issue operation");
     expect(page.getByRole("button", { name: "Retry", exact: true }).query()).not.toBeNull();
   });
 
-  it("falls back to a general reason when the failure names none", async () => {
+  it("says the server did not answer in the tooltip when the save outlives the deadline", async () => {
     using pane = setup(AsyncResult.success(detail()));
     using _timers = fakeTimers();
     await using _screen = await pane.render();
-    calls.update.mockResolvedValueOnce(AsyncResult.fail(new Error("")));
+    calls.update.mockReturnValueOnce(new Promise(() => {}));
 
     await typeInto(bodyField().element(), "Kept");
-    await act(() => vi.advanceTimersByTimeAsync(800));
+    await act(() => vi.advanceTimersByTimeAsync(800 + 30_000));
     await act(() => saveStatus().hover());
     await act(() => vi.advanceTimersByTimeAsync(2_000));
 
     await expect
-      .element(page.getByText("The last change was not saved", { exact: true }))
+      .element(page.getByText("The server did not answer.", { exact: true }))
       .toBeVisible();
   });
 });

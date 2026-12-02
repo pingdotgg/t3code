@@ -42,8 +42,7 @@ type NoteAutosaveStatus = "saved" | "saving" | "failed";
 interface NoteAutosaveSnapshot {
   readonly draft: NoteFields;
   readonly status: NoteAutosaveStatus;
-  /** Why the last save failed; its `error` is undefined when it outlived the deadline. */
-  readonly failure: { readonly error: unknown } | null;
+  readonly failure: "refused" | "timed-out" | null;
   readonly titleInvalid: boolean;
 }
 
@@ -84,13 +83,14 @@ export function createNoteAutosave(options: {
   let queued = false;
   let failed = false;
   let failedWith: unknown;
+  let timedOut = false;
   let leaving = false;
   const listeners = new Set<() => void>();
 
   const computeSnapshot = (): NoteAutosaveSnapshot => ({
     draft,
     status: inFlight || timer !== null ? "saving" : failed ? "failed" : "saved",
-    failure: failed ? { error: failedWith } : null,
+    failure: failed ? (timedOut ? "timed-out" : "refused") : null,
     titleInvalid: draft.title.trim().length === 0,
   });
   let snapshot = computeSnapshot();
@@ -116,6 +116,7 @@ export function createNoteAutosave(options: {
     if (settled.status === "ok") saved = { ...saved, ...patch };
     else {
       failed = true;
+      timedOut = settled.status === "timed-out";
       failedWith = settled.status === "failed" ? settled.error : undefined;
     }
     if (queued) {

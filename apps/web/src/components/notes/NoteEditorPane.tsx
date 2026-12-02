@@ -704,11 +704,10 @@ function NoteEditor({
                       {statusLabel}
                     </TooltipTrigger>
                     <TooltipPopup side="bottom">
-                      {snapshot.failure.error === undefined
+                      {snapshot.failure === "timed-out"
                         ? gt("The server did not answer.")
-                        : readableFailure(
-                            snapshot.failure.error,
-                            gt("The last change was not saved"),
+                        : gt(
+                            "The last change was not saved. Check that the notes folder can be written, then try again.",
                           )}
                     </TooltipPopup>
                   </Tooltip>
