@@ -60,7 +60,7 @@ export function useThreadServersMenu(
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       Dialog.alert(
-        gt("Could not stop server"),
+        gt`Could not stop server`,
         thrownErrorMessage(error, messages) ?? String(error),
       );
     }
@@ -69,11 +69,11 @@ export function useThreadServersMenu(
   if (servers.length === 0) return null;
   return {
     id: "thread-servers",
-    title: gt("Servers", { $context: "thread details section: running dev servers" }),
+    title: gt({ context: "thread details section: running dev servers" })`Servers`,
     inline: true,
     items: servers.map((server) => ({
       id: `stop-server-${server.pid}:${server.port}`,
-      title: gt("Stop localhost:{port}", { port: server.port }),
+      title: gt`Stop localhost:${{ port: server.port }}`,
       subtitle: server.processName ?? undefined,
       icon: "stop.fill",
       destructive: true,
