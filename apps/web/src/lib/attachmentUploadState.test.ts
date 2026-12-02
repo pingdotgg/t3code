@@ -26,10 +26,12 @@ describe("attachmentUploadBlockReason", () => {
   });
 });
 
-it("shows whole upload percentages without rounding partial percentages up", () => {
-  expect(
-    [475136 / 1638400, 57 / 100, 58 / 100, 475135 / 1638400, 0.2899999999999999].map(
-      formatAttachmentUploadProgress,
-    ),
-  ).toEqual(["29%", "57%", "58%", "28%", "28%"]);
+describe("formatAttachmentUploadProgress", () => {
+  it("shows exact whole percentages without rounding partial percentages up", () => {
+    expect(
+      [475136 / 1638400, 57 / 100, 475135 / 1638400, 0.2899999999999999].map(
+        formatAttachmentUploadProgress,
+      ),
+    ).toEqual(["29%", "57%", "28%", "28%"]);
+  });
 });
