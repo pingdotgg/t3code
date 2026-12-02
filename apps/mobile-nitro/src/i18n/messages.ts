@@ -25,16 +25,22 @@ const CATALOGS: Readonly<Record<string, () => Promise<{ readonly default: unknow
   sv: () => import("../../../mobile/src/i18n/translations/sv.json", { with: { type: "json" } }),
 };
 
-// Sets GT up before it returns its promise; the default locale ("en") renders synchronously with
-// no catalog load, so unit tests and first paint work immediately without waiting on async setup.
-void initializeGT({
-  defaultLocale: DEFAULT_LOCALE,
-  locales: [...SUPPORTED_LOCALES],
-  loadTranslations: async (locale) => {
-    const load = CATALOGS[locale];
-    return load ? (await load()).default : {};
-  },
-});
+let gtInitialized = false;
+
+// Defer GT setup until first translation lookup or locale change so Hermes has installed the
+// Intl.Locale / Intl.PluralRules polyfills before initializeGT() canonicalizes locales.
+function ensureGTInitialized(): void {
+  if (gtInitialized) return;
+  gtInitialized = true;
+  void initializeGT({
+    defaultLocale: DEFAULT_LOCALE,
+    locales: [...SUPPORTED_LOCALES],
+    loadTranslations: async (locale) => {
+      const load = CATALOGS[locale];
+      return load ? (await load()).default : {};
+    },
+  });
+}
 
 const listeners = new Set<() => void>();
 let activeLocale = DEFAULT_LOCALE;
@@ -45,14 +51,16 @@ let requestedGeneration = 0;
 // string is already the output; in other locales cache each plain string per active locale.
 function makeResolver(locale: string): MessageResolver {
   if (locale === DEFAULT_LOCALE) {
-    return ((message, values) =>
-      message == null || typeof message === "string"
-        ? message
-        : gtM(message, values)) as MessageResolver;
+    return ((message, values) => {
+      if (message == null || typeof message === "string") return message;
+      ensureGTInitialized();
+      return gtM(message, values);
+    }) as MessageResolver;
   }
   const plainCache = new Map<string, string>();
   return ((message, values) => {
     if (message == null) return message;
+    ensureGTInitialized();
     if (typeof message === "string") {
       const cached = plainCache.get(message);
       if (cached !== undefined) return cached;
@@ -109,6 +117,7 @@ export async function applyLanguage(
     DEFAULT_LOCALE,
   );
   const generation = ++requestedGeneration;
+  ensureGTInitialized();
   await setLocale(selection.catalogLocale);
   // A later call may have asked for another language while this catalog loaded.
   if (generation !== requestedGeneration) return;

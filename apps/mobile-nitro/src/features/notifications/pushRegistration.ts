@@ -89,29 +89,49 @@ async function registerOnce(): Promise<void> {
   const permission = await t3Platform().getNotificationPermission();
   const pushToken = permission === "granted" ? await readPushToken() : null;
   const build = t3Platform().getAppBuild();
-  const iosMajorVersion = Number.parseInt(build.systemVersion.split(".")[0] ?? "", 10);
-  const payload: RelayDeviceRegistrationRequest = {
-    deviceId: loadOrCreateDeviceId(),
-    // oxlint-disable-next-line t3code/no-untranslated-copy -- stored by the relay as the device's name
-    label: build.deviceName.trim() || "iOS device",
-    platform: "ios",
-    // The relay's schema starts at 18 (apps/mobile's floor); it only gates Live Activities, which
-    // this app never enables.
-    iosMajorVersion: Number.isFinite(iosMajorVersion) ? Math.max(iosMajorVersion, 18) : 18,
-    ...(build.version ? { appVersion: build.version } : {}),
-    // The relay sends to this bundle id as the APNs topic, in this APNs environment.
-    bundleId: build.bundleId,
-    apsEnvironment: build.apsEnvironment === "sandbox" ? "sandbox" : "production",
-    ...(pushToken ? { pushToken } : {}),
-    preferences: {
-      liveActivitiesEnabled: false,
-      notificationsEnabled: permission === "granted",
-      notifyOnApproval: true,
-      notifyOnInput: true,
-      notifyOnCompletion: true,
-      notifyOnFailure: true,
-    },
-  };
+  const isAndroid = build.apsEnvironment === "";
+  const parsedMajor = Number.parseInt(build.systemVersion.split(".")[0] ?? "", 10);
+  const payload: RelayDeviceRegistrationRequest = isAndroid
+    ? {
+        deviceId: loadOrCreateDeviceId(),
+        // oxlint-disable-next-line t3code/no-untranslated-copy -- stored by the relay as the device's name
+        label: build.deviceName.trim() || "Android device",
+        platform: "android",
+        androidApiLevel: Number.isFinite(parsedMajor) ? Math.max(parsedMajor, 24) : 26,
+        ...(build.version ? { appVersion: build.version } : {}),
+        bundleId: build.bundleId,
+        ...(pushToken ? { pushToken } : {}),
+        preferences: {
+          liveActivitiesEnabled: false,
+          notificationsEnabled: permission === "granted",
+          notifyOnApproval: true,
+          notifyOnInput: true,
+          notifyOnCompletion: true,
+          notifyOnFailure: true,
+        },
+      }
+    : {
+        deviceId: loadOrCreateDeviceId(),
+        // oxlint-disable-next-line t3code/no-untranslated-copy -- stored by the relay as the device's name
+        label: build.deviceName.trim() || "iOS device",
+        platform: "ios",
+        // The relay's schema starts at 18 (apps/mobile's floor); it only gates Live Activities, which
+        // this app never enables.
+        iosMajorVersion: Number.isFinite(parsedMajor) ? Math.max(parsedMajor, 18) : 18,
+        ...(build.version ? { appVersion: build.version } : {}),
+        // The relay sends to this bundle id as the APNs topic, in this APNs environment.
+        bundleId: build.bundleId,
+        apsEnvironment: build.apsEnvironment === "sandbox" ? "sandbox" : "production",
+        ...(pushToken ? { pushToken } : {}),
+        preferences: {
+          liveActivitiesEnabled: false,
+          notificationsEnabled: permission === "granted",
+          notifyOnApproval: true,
+          notifyOnInput: true,
+          notifyOnCompletion: true,
+          notifyOnFailure: true,
+        },
+      };
   const signature = JSON.stringify(payload);
   if (signature === acceptedSignature) {
     setState({ status: "registered", withPushToken: Boolean(pushToken) });

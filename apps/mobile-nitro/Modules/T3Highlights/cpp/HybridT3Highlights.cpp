@@ -13,6 +13,10 @@ namespace {
 std::mutex lexerMutex;
 } // namespace
 
+std::mutex& t3HighlightsLexerMutex() {
+  return lexerMutex;
+}
+
 std::optional<ArrayBuffer> HybridT3Highlights::tokenize(const std::string& source, double language) {
   if (!(language >= 0 && language <= UINT8_MAX)) return std::nullopt;
   const auto languageId = static_cast<uint8_t>(language);

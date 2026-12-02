@@ -1,9 +1,13 @@
-import { iOS, type HybridObject } from "nitro-core";
+import { Android, iOS, type HybridObject } from "nitro-core";
 
 export * from "#nitro/T3Highlights";
 
 /** apps/mobile's @pierre/highlights lexer (modules/t3-highlights), compiled to C with wasm2c. */
 @iOS({
+  language: "c++",
+  implementation: { include: '"HybridT3Highlights.hpp"', className: "HybridT3Highlights" },
+})
+@Android({
   language: "c++",
   implementation: { include: '"HybridT3Highlights.hpp"', className: "HybridT3Highlights" },
 })

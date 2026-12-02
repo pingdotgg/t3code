@@ -1,11 +1,13 @@
 package com.margelo.nitro.app.t3platform
 
+import android.Manifest
 import android.app.Activity
 import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -25,14 +27,20 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.google.firebase.FirebaseApp
+import com.google.firebase.messaging.FirebaseMessaging
 import com.margelo.nitro.core.ArrayBuffer
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.Promise
 import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.renderer.AndroidHost
 import java.io.File
-import java.io.IOException
 import java.math.BigInteger
+import java.net.URI
 import java.nio.ByteBuffer
 import java.security.AlgorithmParameters
 import java.security.KeyFactory
@@ -48,11 +56,18 @@ import java.security.spec.ECParameterSpec
 import java.security.spec.ECPoint
 import java.security.spec.ECPrivateKeySpec
 import java.security.spec.ECPublicKeySpec
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
@@ -60,6 +75,7 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okio.BufferedSink
 import okio.source
+import org.json.JSONObject
 
 class HybridT3Platform : HybridT3PlatformSpec() {
   private val random = SecureRandom()
@@ -80,10 +96,11 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     Log.i(STARTUP_TAG, "phase=Live thread shell submitted t=${SystemClock.elapsedRealtime()}")
   }
 
-  override fun takePrefetchedGetSync(url: String): PrefetchedHttpResponse? = null
+  override fun takePrefetchedGetSync(url: String): PrefetchedHttpResponse? =
+    AndroidStartupPrefetch.takeIfReady(url)
 
   override fun takePrefetchedGet(url: String): Promise<PrefetchedHttpResponse?> =
-    Promise.resolved(null)
+    Promise.async { AndroidStartupPrefetch.take(url) }
 
   override fun randomBytes(length: Double): ArrayBuffer {
     val bytes = ByteArray(length.toInt())
@@ -113,7 +130,6 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     return ArrayBuffer.copy(ByteBuffer.wrap(output))
   }
 
-  // java.security cannot derive a public point, so a throwaway signature proves the pair.
   override fun dpopKeyMatches(privateKey: ArrayBuffer, publicKey: ArrayBuffer): Boolean {
     val point = publicKey.toByteArray()
     if (point.size != 65 || point[0] != 0x04.toByte()) return false
@@ -269,9 +285,7 @@ class HybridT3Platform : HybridT3PlatformSpec() {
           addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(intent)
-      } catch (_: Throwable) {
-        // Ignore if settings activity cannot be resolved.
-      }
+      } catch (_: Throwable) {}
     }
   }
 
@@ -299,7 +313,7 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     return AppBuild(
       bundleId = context.packageName,
       version = version,
-      systemVersion = Build.VERSION.RELEASE ?: "",
+      systemVersion = Build.VERSION.SDK_INT.toString(),
       deviceName = Build.MODEL ?: "Android device",
       apsEnvironment = "",
     )
@@ -309,16 +323,99 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     AndroidAppEvents.setOpenURLListener(listener)
   }
 
-  override fun getNotificationPermission(): Promise<String> = Promise.resolved("denied")
+  override fun getNotificationPermission(): Promise<String> =
+    Promise.resolved(currentNotificationPermission())
 
-  override fun requestNotificationPermission(): Promise<String> = Promise.resolved("denied")
+  override fun requestNotificationPermission(): Promise<String> =
+    Promise.async {
+      val current = currentNotificationPermission()
+      if (current == "granted" || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+        return@async current
+      }
+      suspendCancellableCoroutine { cont ->
+        mainHandler.post {
+          val activity = runCatching { AndroidHost.activity }.getOrNull()
+          if (activity == null) {
+            if (cont.isActive) cont.resume(currentNotificationPermission())
+            return@post
+          }
+          AndroidHost.context
+            .getSharedPreferences(PERMS_PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_ASKED_NOTIF, true)
+            .apply()
+          val key = "t3_platform_notif_${requestSeq.incrementAndGet()}"
+          val launcher = activity.activityResultRegistry.register(
+            key,
+            ActivityResultContracts.RequestPermission(),
+          ) {
+            if (cont.isActive) cont.resume(currentNotificationPermission())
+          }
+          cont.invokeOnCancellation { mainHandler.post { launcher.unregister() } }
+          launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+      }
+    }
 
   override fun registerForPushNotifications(): Promise<String> =
-    Promise.rejected(UnsupportedOperationException("Push notifications are not implemented on Android yet"))
+    Promise.async {
+      cachedPushToken?.takeIf { it.isNotEmpty() }?.let { return@async it }
+      val context = AndroidHost.context.applicationContext
+      val hasFirebase = runCatching {
+        FirebaseApp.getApps(context).isNotEmpty() || FirebaseApp.initializeApp(context) != null
+      }.getOrDefault(false)
+      if (!hasFirebase) {
+        throw IllegalStateException(
+          "Firebase Messaging is not configured in this build (missing google-services.json)",
+        )
+      }
+      suspendCancellableCoroutine { cont ->
+        try {
+          FirebaseMessaging.getInstance().token
+            .addOnSuccessListener { token ->
+              if (!token.isNullOrEmpty()) {
+                cachedPushToken = token
+                if (cont.isActive) cont.resume(token)
+              } else if (cont.isActive) {
+                cont.resumeWithException(IllegalStateException("FCM returned an empty token"))
+              }
+            }
+            .addOnFailureListener { error ->
+              if (cont.isActive) cont.resumeWithException(error)
+            }
+        } catch (error: Throwable) {
+          if (cont.isActive) cont.resumeWithException(error)
+        }
+      }
+    }
 
-  override fun setNotificationResponseListener(listener: Callback<(body: String) -> Unit>?) = Unit
+  override fun setNotificationResponseListener(listener: Callback<(body: String) -> Unit>?) {
+    AndroidAppEvents.setNotificationResponseListener(listener)
+  }
 
-  override fun setForegroundSuppressedDeepLink(deepLink: String?) = Unit
+  override fun setForegroundSuppressedDeepLink(deepLink: String?) {
+    AndroidAppEvents.setForegroundSuppressedDeepLink(deepLink)
+  }
+
+  private fun currentNotificationPermission(): String {
+    val context = AndroidHost.context
+    val notificationsEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+      return if (notificationsEnabled) "granted" else "denied"
+    }
+    if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+      PackageManager.PERMISSION_GRANTED
+    ) {
+      return if (notificationsEnabled) "granted" else "denied"
+    }
+    val prefs = context.getSharedPreferences(PERMS_PREFS, Context.MODE_PRIVATE)
+    val askedBefore = prefs.getBoolean(KEY_ASKED_NOTIF, false)
+    if (!askedBefore) return "undetermined"
+    val activity = runCatching { AndroidHost.activity }.getOrNull()
+    val rationale = activity != null &&
+      ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.POST_NOTIFICATIONS)
+    return if (rationale) "undetermined" else "denied"
+  }
 
   override fun setAccelerometerListener(
     listener: Callback<(x: Double, y: Double, z: Double, timestampMs: Double) -> Unit>?,
@@ -392,11 +489,16 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     KeyFactory.getInstance("EC").generatePrivate(ECPrivateKeySpec(BigInteger(1, scalar.toByteArray()), P256))
 
   companion object : HybridT3PlatformSpec.Companion {
+    const val EXTRA_NOTIFICATION_BODY = "com.t3tools.nitrotrial.NOTIFICATION_BODY"
     private const val STARTUP_TAG = "T3Startup"
+    private const val PERMS_PREFS = "com.t3tools.nitrotrial.permissions"
+    private const val KEY_ASKED_NOTIF = "asked_post_notifications"
     private val DIGESTS = setOf("MD5", "SHA-1", "SHA-256", "SHA-384", "SHA-512")
     private val mainHandler = Handler(Looper.getMainLooper())
     private val uploadClient = OkHttpClient()
     private val activeUploads = ConcurrentHashMap<String, Call>()
+    private val requestSeq = AtomicInteger(0)
+    @Volatile private var cachedPushToken: String? = null
 
     private val P256: ECParameterSpec =
       AlgorithmParameters.getInstance("EC").run {
@@ -404,8 +506,26 @@ class HybridT3Platform : HybridT3PlatformSpec() {
         getParameterSpec(ECParameterSpec::class.java)
       }
 
+    fun startStartupPrefetch(appContext: Context) {
+      AndroidStartupPrefetch.start(appContext.applicationContext)
+    }
+
     fun handleOpenURL(url: String) {
       AndroidAppEvents.emitURL(url)
+    }
+
+    fun handleNotificationResponse(bodyJson: String) {
+      AndroidAppEvents.emitNotificationResponse(bodyJson)
+    }
+
+    fun handlePushToken(token: String) {
+      if (token.isNotEmpty()) cachedPushToken = token
+    }
+
+    fun isDeepLinkForegroundSuppressed(deepLink: String?): Boolean {
+      if (deepLink.isNullOrEmpty()) return false
+      if (AndroidDeviceSignals.appState != "active") return false
+      return AndroidAppEvents.suppressedDeepLink == deepLink
     }
 
     private fun cacheFile(path: String): File {
@@ -433,7 +553,6 @@ class HybridT3Platform : HybridT3PlatformSpec() {
       }
     }
 
-    /** ASN.1 `SEQUENCE { INTEGER r, INTEGER s }` to the JOSE `r‖s` form. */
     private fun derToRaw(der: ByteArray): ByteArray {
       var offset = 2 + if (der[1].toInt() and 0x80 != 0) der[1].toInt() and 0x7f else 0
       val integers = List(2) {
@@ -449,6 +568,137 @@ class HybridT3Platform : HybridT3PlatformSpec() {
   }
 }
 
+private object AndroidStartupPrefetch {
+  private const val CATALOG_KEY = "t3code.connection-catalog.v1"
+  private const val PREFETCH_TTL_MS = 5_000L
+  private const val MAX_PREFETCH_HOSTS = 4
+
+  private data class Entry(
+    val startedAtMs: Long,
+    val future: CompletableFuture<PrefetchedHttpResponse?>,
+  )
+
+  private val client = OkHttpClient.Builder()
+    .connectTimeout(3, TimeUnit.SECONDS)
+    .readTimeout(3, TimeUnit.SECONDS)
+    .build()
+
+  private val executor = Executors.newCachedThreadPool { r ->
+    Thread(r, "t3-startup-prefetch").apply { isDaemon = true }
+  }
+
+  private val entries = ConcurrentHashMap<String, Entry>()
+
+  fun start(appContext: Context) {
+    executor.execute {
+      val raw = AndroidSecureStore.getWithContext(appContext, CATALOG_KEY) ?: return@execute
+      val urls = extractDescriptorUrls(raw)
+      for (url in urls.take(MAX_PREFETCH_HOSTS)) {
+        beginPrefetch(url)
+      }
+    }
+  }
+
+  fun takeIfReady(rawUrl: String): PrefetchedHttpResponse? {
+    val key = normalizeUrl(rawUrl)
+    val entry = entries[key] ?: return null
+    if (SystemClock.elapsedRealtime() - entry.startedAtMs > PREFETCH_TTL_MS) {
+      entries.remove(key, entry)
+      return null
+    }
+    if (!entry.future.isDone) return null
+    entries.remove(key, entry)
+    return runCatching { entry.future.getNow(null) }.getOrNull()
+  }
+
+  fun take(rawUrl: String): PrefetchedHttpResponse? {
+    val key = normalizeUrl(rawUrl)
+    val entry = entries.remove(key) ?: return null
+    val elapsed = SystemClock.elapsedRealtime() - entry.startedAtMs
+    if (elapsed > PREFETCH_TTL_MS) return null
+    return runCatching {
+      entry.future.get((PREFETCH_TTL_MS - elapsed).coerceAtLeast(100L), TimeUnit.MILLISECONDS)
+    }.getOrNull()
+  }
+
+  private fun beginPrefetch(url: String) {
+    val key = normalizeUrl(url)
+    val future = CompletableFuture<PrefetchedHttpResponse?>()
+    val entry = Entry(SystemClock.elapsedRealtime(), future)
+    entries[key] = entry
+    executor.execute {
+      val result = runCatching {
+        val req = Request.Builder()
+          .url(url)
+          .get()
+          .header("Cache-Control", "no-cache")
+          .build()
+        client.newCall(req).execute().use { resp ->
+          val body = resp.body?.string().orEmpty()
+          val contentType = resp.header("Content-Type") ?: "application/json"
+          PrefetchedHttpResponse(
+            status = resp.code.toDouble(),
+            body = body,
+            contentType = contentType,
+          )
+        }
+      }.getOrNull()
+      future.complete(result)
+    }
+  }
+
+  private fun extractDescriptorUrls(raw: String): List<String> = try {
+    val json = JSONObject(raw)
+    val disabled = HashSet<String>()
+    json.optJSONArray("disabledEnvironmentIds")?.let { arr ->
+      for (i in 0 until arr.length()) disabled.add(arr.optString(i))
+    }
+    val profileById = HashMap<String, String>()
+    json.optJSONArray("profiles")?.let { arr ->
+      for (i in 0 until arr.length()) {
+        val p = arr.optJSONObject(i) ?: continue
+        if (p.optString("_tag") != "BearerConnectionProfile") continue
+        val connId = p.optString("connectionId")
+        val httpBase = p.optString("httpBaseUrl")
+        if (connId.isNotEmpty() && httpBase.isNotEmpty()) profileById[connId] = httpBase
+      }
+    }
+    val seen = HashSet<String>()
+    val urls = ArrayList<String>()
+    json.optJSONArray("targets")?.let { arr ->
+      for (i in 0 until arr.length()) {
+        val t = arr.optJSONObject(i) ?: continue
+        if (t.optString("_tag") != "BearerConnectionTarget") continue
+        val envId = t.optString("environmentId")
+        if (envId.isEmpty() || disabled.contains(envId)) continue
+        val connId = t.optString("connectionId")
+        val base = profileById[connId] ?: continue
+        val resolved = runCatching {
+          val baseWithSlash = if (base.endsWith("/")) base else "$base/"
+          URI(baseWithSlash).resolve(".well-known/t3/environment").toString()
+        }.getOrNull() ?: continue
+        val norm = normalizeUrl(resolved)
+        if (seen.add(norm)) urls.add(resolved)
+      }
+    }
+    urls
+  } catch (_: Throwable) {
+    emptyList()
+  }
+
+  private fun normalizeUrl(url: String): String = try {
+    val uri = URI(url)
+    val scheme = uri.scheme?.lowercase() ?: return url
+    val host = uri.host?.lowercase() ?: return url
+    val portPart = if (uri.port != -1) ":${uri.port}" else ""
+    val path = uri.rawPath ?: ""
+    val query = if (uri.rawQuery != null) "?${uri.rawQuery}" else ""
+    "$scheme://$host$portPart$path$query"
+  } catch (_: Throwable) {
+    url
+  }
+}
+
 private object AndroidSecureStore {
   private const val KEYSTORE_PROVIDER = "AndroidKeyStore"
   private const val KEY_ALIAS = "com.t3tools.nitrotrial.secure-store.v1"
@@ -460,8 +710,8 @@ private object AndroidSecureStore {
   private val lock = Any()
   private val memoryCache = mutableMapOf<String, String?>()
 
-  private fun prefs() =
-    AndroidHost.context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+  private fun prefs(context: Context = AndroidHost.context.applicationContext) =
+    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
   private fun secretKey(): SecretKey {
     val store = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
@@ -480,9 +730,11 @@ private object AndroidSecureStore {
     return generator.generateKey()
   }
 
-  fun get(key: String): String? = synchronized(lock) {
+  fun get(key: String): String? = getWithContext(AndroidHost.context.applicationContext, key)
+
+  fun getWithContext(context: Context, key: String): String? = synchronized(lock) {
     if (memoryCache.containsKey(key)) return memoryCache[key]
-    val encoded = prefs().getString(key, null) ?: run {
+    val encoded = prefs(context).getString(key, null) ?: run {
       memoryCache[key] = null
       return null
     }
@@ -522,14 +774,18 @@ private object AndroidSecureStore {
 
 private object AndroidAppEvents {
   private val lock = Any()
-  private var listener: Callback<(url: String) -> Unit>? = null
-  private val pending = mutableListOf<String>()
+  private var urlListener: Callback<(url: String) -> Unit>? = null
+  private val pendingUrls = mutableListOf<String>()
+  private var notifListener: Callback<(body: String) -> Unit>? = null
+  private val pendingNotifs = mutableListOf<String>()
+  @Volatile var suppressedDeepLink: String? = null
+    private set
 
   fun emitURL(url: String) {
     val target = synchronized(lock) {
-      val current = listener
+      val current = urlListener
       if (current == null) {
-        pending.add(url)
+        pendingUrls.add(url)
         null
       } else {
         current
@@ -540,13 +796,41 @@ private object AndroidAppEvents {
 
   fun setOpenURLListener(next: Callback<(url: String) -> Unit>?) {
     val queued = synchronized(lock) {
-      listener = next
-      if (next == null || pending.isEmpty()) emptyList()
-      else pending.toList().also { pending.clear() }
+      urlListener = next
+      if (next == null || pendingUrls.isEmpty()) emptyList()
+      else pendingUrls.toList().also { pendingUrls.clear() }
     }
     if (next != null) {
       for (url in queued) next.callAndForget(url)
     }
+  }
+
+  fun emitNotificationResponse(body: String) {
+    val target = synchronized(lock) {
+      val current = notifListener
+      if (current == null) {
+        pendingNotifs.add(body)
+        null
+      } else {
+        current
+      }
+    }
+    target?.callAndForget(body)
+  }
+
+  fun setNotificationResponseListener(next: Callback<(body: String) -> Unit>?) {
+    val queued = synchronized(lock) {
+      notifListener = next
+      if (next == null || pendingNotifs.isEmpty()) emptyList()
+      else pendingNotifs.toList().also { pendingNotifs.clear() }
+    }
+    if (next != null) {
+      for (body in queued) next.callAndForget(body)
+    }
+  }
+
+  fun setForegroundSuppressedDeepLink(deepLink: String?) {
+    suppressedDeepLink = deepLink
   }
 }
 
@@ -627,9 +911,7 @@ private object AndroidDeviceSignals {
           }
         },
       )
-    } catch (_: Throwable) {
-      // Missing ACCESS_NETWORK_STATE or restricted environment.
-    }
+    } catch (_: Throwable) {}
   }
 
   private fun updateState(next: String) {

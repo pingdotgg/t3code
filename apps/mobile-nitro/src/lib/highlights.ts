@@ -17,8 +17,7 @@ const LINE_END = 0xffffffff;
 // thousands of native text runs.
 const MAX_HIGHLIGHTED_LINE_LENGTH = 1_000;
 
-// @pierre/highlights compiled to native code (Modules/T3Highlights). Android has no lexer,
-// so code there renders as plain text.
+// @pierre/highlights compiled to native code (Modules/T3Highlights) on iOS and Android.
 let nativeHighlights: T3Highlights | null | undefined;
 function highlighter(): T3Highlights | null {
   if (nativeHighlights === undefined) {

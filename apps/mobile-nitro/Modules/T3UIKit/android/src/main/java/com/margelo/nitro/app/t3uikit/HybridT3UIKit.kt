@@ -1,18 +1,22 @@
 package com.margelo.nitro.app.t3uikit
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.util.Base64
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
@@ -21,19 +25,30 @@ import android.view.Menu
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
+import android.webkit.MimeTypeMap
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.TextView
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.fragment.app.FragmentActivity
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.bottomsheet.BottomSheetDragHandleView
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.datepicker.CalendarConstraints
+import com.google.android.material.datepicker.DateValidatorPointForward
+import com.google.android.material.datepicker.MaterialDatePicker
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
+import com.google.android.material.timepicker.MaterialTimePicker
+import com.google.android.material.timepicker.TimeFormat
 import com.margelo.nitro.core.ArrayBuffer
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.Promise
@@ -43,22 +58,40 @@ import com.margelo.nitro.renderer.AndroidHost
 import com.margelo.nitro.renderer.HybridViewController
 import com.margelo.nitro.renderer.HybridViewControllerSpec
 import com.margelo.nitro.renderer.ListScrollActivity
+import java.io.File
+import java.nio.ByteBuffer
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 
 class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
   init {
     AndroidHost.register(this)
     mainHandler.post {
-      runCatching { AndroidHost.activity }.getOrNull()?.let { styleTabBar(it) }
+      runCatching { AndroidHost.activity }.getOrNull()?.let { activity ->
+        styleTabBar(activity)
+        AndroidHitchMonitor.attach(activity)
+      }
     }
   }
 
   override fun onActivityAttached(activity: FragmentActivity) {
-    mainHandler.post { styleTabBar(activity) }
+    mainHandler.post {
+      styleTabBar(activity)
+      AndroidHitchMonitor.attach(activity)
+    }
   }
 
-  override fun onActivityDetached() = Unit
+  override fun onActivityDetached() {
+    AndroidHitchMonitor.detach()
+  }
   override fun dismiss() {
     mainHandler.post {
       val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@post
@@ -292,9 +325,57 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       }
     }
 
-  override fun cameraPermission(): String = "restricted"
+  override fun cameraPermission(): String {
+    val context = AndroidHost.context
+    if (!context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
+      return "restricted"
+    }
+    if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+      PackageManager.PERMISSION_GRANTED
+    ) {
+      return "granted"
+    }
+    val prefs = context.getSharedPreferences(PERMS_PREFS, Context.MODE_PRIVATE)
+    val askedBefore = prefs.getBoolean(KEY_ASKED_CAMERA, false)
+    if (!askedBefore) return "undetermined"
+    val activity = runCatching { AndroidHost.activity }.getOrNull()
+    val canAskAgain = activity != null &&
+      ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.CAMERA)
+    return if (canAskAgain) "undetermined" else "denied"
+  }
 
-  override fun requestCameraPermission(): Promise<Boolean> = Promise.resolved(false)
+  override fun requestCameraPermission(): Promise<Boolean> =
+    Promise.async {
+      val context = AndroidHost.context
+      if (!context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)) {
+        return@async false
+      }
+      if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+        PackageManager.PERMISSION_GRANTED
+      ) {
+        return@async true
+      }
+      suspendCancellableCoroutine { cont ->
+        mainHandler.post {
+          val activity = runCatching { AndroidHost.activity }.getOrNull()
+          if (activity == null) {
+            if (cont.isActive) cont.resume(false)
+            return@post
+          }
+          context.getSharedPreferences(PERMS_PREFS, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_ASKED_CAMERA, true).apply()
+          val key = "t3_uikit_camera_${requestSeq.incrementAndGet()}"
+          val launcher = activity.activityResultRegistry.register(
+            key,
+            ActivityResultContracts.RequestPermission(),
+          ) { granted ->
+            if (cont.isActive) cont.resume(granted)
+          }
+          cont.invokeOnCancellation { mainHandler.post { launcher.unregister() } }
+          launcher.launch(Manifest.permission.CAMERA)
+        }
+      }
+    }
 
   override fun alert(title: String, message: String, buttons: Array<AlertButton>): Promise<Double> =
     Promise.async {
@@ -388,7 +469,36 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
   }
 
   override fun shareFile(base64: String, fileName: String): Promise<Boolean> =
-    Promise.resolved(false)
+    Promise.async {
+      val bytes = withContext(Dispatchers.IO) { Base64.decode(base64, Base64.DEFAULT) }
+      val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "shared-file" }
+      val dir = File(AndroidHost.context.cacheDir, "t3code/shared").apply { mkdirs() }
+      val file = File(dir, safeName)
+      withContext(Dispatchers.IO) { file.writeBytes(bytes) }
+      suspendCancellableCoroutine { cont ->
+        mainHandler.post {
+          val activity = runCatching { AndroidHost.activity }.getOrNull()
+          if (activity == null) {
+            if (cont.isActive) cont.resume(false)
+            return@post
+          }
+          val ok = runCatching {
+            val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.fileprovider", file)
+            val ext = safeName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
+            val intent = Intent(Intent.ACTION_SEND).apply {
+              type = mime
+              putExtra(Intent.EXTRA_STREAM, uri)
+              putExtra(Intent.EXTRA_SUBJECT, safeName)
+              addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            activity.startActivity(Intent.createChooser(intent, safeName))
+            true
+          }.getOrDefault(false)
+          if (cont.isActive) cont.resume(ok)
+        }
+      }
+    }
 
   override fun prompt(title: String, initialValue: String, confirmTitle: String): Promise<String?> =
     Promise.async {
@@ -490,7 +600,128 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     confirmTitle: String,
     initialIso: String,
     minimumIso: String,
-  ): Promise<String?> = Promise.resolved(null)
+  ): Promise<String?> =
+    Promise.async {
+      val initialInstant = runCatching { Instant.parse(initialIso) }.getOrNull() ?: Instant.now()
+      val minInstant = runCatching { Instant.parse(minimumIso) }.getOrNull()
+      val zone = ZoneId.systemDefault()
+      val initialLocal = initialInstant.atZone(zone)
+      val initialUtcMidnight = initialLocal.toLocalDate()
+        .atStartOfDay(ZoneOffset.UTC)
+        .toInstant()
+        .toEpochMilli()
+
+      val pickedDateUtcMs = suspendCancellableCoroutine<Long?> { cont ->
+        mainHandler.post {
+          val activity = runCatching { AndroidHost.activity }.getOrNull()
+          if (activity == null || activity.supportFragmentManager.isStateSaved) {
+            if (cont.isActive) cont.resume(null)
+            return@post
+          }
+          val constraintsBuilder = CalendarConstraints.Builder()
+          if (minInstant != null) {
+            val minUtcMidnight = minInstant.atZone(zone).toLocalDate()
+              .atStartOfDay(ZoneOffset.UTC)
+              .toInstant()
+              .toEpochMilli()
+            constraintsBuilder.setStart(minUtcMidnight)
+            constraintsBuilder.setValidator(DateValidatorPointForward.from(minUtcMidnight))
+          }
+          var resolved = false
+          val datePicker = MaterialDatePicker.Builder.datePicker()
+            .setTitleText(title.ifEmpty { "Select date" })
+            .setSelection(initialUtcMidnight)
+            .setCalendarConstraints(constraintsBuilder.build())
+            .build()
+          datePicker.addOnPositiveButtonClickListener { selection ->
+            if (!resolved) {
+              resolved = true
+              if (cont.isActive) cont.resume(selection)
+            }
+          }
+          datePicker.addOnNegativeButtonClickListener {
+            if (!resolved) {
+              resolved = true
+              if (cont.isActive) cont.resume(null)
+            }
+          }
+          datePicker.addOnCancelListener {
+            if (!resolved) {
+              resolved = true
+              if (cont.isActive) cont.resume(null)
+            }
+          }
+          datePicker.addOnDismissListener {
+            if (!resolved) {
+              resolved = true
+              if (cont.isActive) cont.resume(null)
+            }
+          }
+          datePicker.show(activity.supportFragmentManager, "t3_date_picker")
+        }
+      } ?: return@async null
+
+      val pickedTime = suspendCancellableCoroutine<Pair<Int, Int>?> { cont ->
+        mainHandler.post {
+          val activity = runCatching { AndroidHost.activity }.getOrNull()
+          if (activity == null || activity.supportFragmentManager.isStateSaved) {
+            if (cont.isActive) cont.resume(null)
+            return@post
+          }
+          val is24h = android.text.format.DateFormat.is24HourFormat(activity)
+          var resolved = false
+          val timePicker = MaterialTimePicker.Builder()
+            .setTitleText(title.ifEmpty { "Select time" })
+            .setPositiveButtonText(confirmTitle.ifEmpty { okTitle })
+            .setNegativeButtonText(cancelTitle)
+            .setTimeFormat(if (is24h) TimeFormat.CLOCK_24H else TimeFormat.CLOCK_12H)
+            .setHour(initialLocal.hour)
+            .setMinute(initialLocal.minute)
+            .build()
+          timePicker.addOnPositiveButtonClickListener {
+            if (!resolved) {
+              resolved = true
+              if (cont.isActive) cont.resume(timePicker.hour to timePicker.minute)
+            }
+          }
+          timePicker.addOnNegativeButtonClickListener {
+            if (!resolved) {
+              resolved = true
+              if (cont.isActive) cont.resume(null)
+            }
+          }
+          timePicker.addOnCancelListener {
+            if (!resolved) {
+              resolved = true
+              if (cont.isActive) cont.resume(null)
+            }
+          }
+          timePicker.addOnDismissListener {
+            if (!resolved) {
+              resolved = true
+              if (cont.isActive) cont.resume(null)
+            }
+          }
+          timePicker.show(activity.supportFragmentManager, "t3_time_picker")
+        }
+      } ?: return@async null
+
+      val pickedLocalDate = Instant.ofEpochMilli(pickedDateUtcMs).atZone(ZoneOffset.UTC).toLocalDate()
+      var chosen = ZonedDateTime.of(
+        pickedLocalDate.year,
+        pickedLocalDate.monthValue,
+        pickedLocalDate.dayOfMonth,
+        pickedTime.first,
+        pickedTime.second,
+        0,
+        0,
+        zone,
+      ).toInstant()
+      if (minInstant != null && chosen.isBefore(minInstant)) {
+        chosen = minInstant
+      }
+      chosen.toString()
+    }
 
   override fun showToast(
     message: String,
@@ -527,17 +758,95 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
   }
 
   override fun pickMedia(options: AttachmentPickerOptions): Promise<AttachmentPickResult> =
-    Promise.resolved(AttachmentPickResult(arrayOf(), arrayOf()))
+    Promise.async {
+      val limit = options.selectionLimit.toInt().coerceAtLeast(1)
+      val mediaType = if (options.includeVideos) {
+        ActivityResultContracts.PickVisualMedia.ImageAndVideo
+      } else {
+        ActivityResultContracts.PickVisualMedia.ImageOnly
+      }
+      val uris = suspendCancellableCoroutine<List<Uri>> { cont ->
+        mainHandler.post {
+          val activity = runCatching { AndroidHost.activity }.getOrNull()
+          if (activity == null) {
+            if (cont.isActive) cont.resume(emptyList())
+            return@post
+          }
+          val key = "t3_uikit_media_${requestSeq.incrementAndGet()}"
+          if (limit == 1) {
+            val launcher = activity.activityResultRegistry.register(
+              key,
+              ActivityResultContracts.PickVisualMedia(),
+            ) { uri ->
+              if (cont.isActive) cont.resume(if (uri != null) listOf(uri) else emptyList())
+            }
+            cont.invokeOnCancellation { mainHandler.post { launcher.unregister() } }
+            launcher.launch(PickVisualMediaRequest(mediaType))
+          } else {
+            val launcher = activity.activityResultRegistry.register(
+              key,
+              ActivityResultContracts.PickMultipleVisualMedia(limit),
+            ) { list ->
+              if (cont.isActive) cont.resume(list)
+            }
+            cont.invokeOnCancellation { mainHandler.post { launcher.unregister() } }
+            launcher.launch(PickVisualMediaRequest(mediaType))
+          }
+        }
+      }
+      if (uris.isEmpty()) return@async AttachmentPickResult(emptyArray(), emptyArray())
+      withContext(Dispatchers.IO) {
+        AttachmentImporter.importUris(AndroidHost.context, uris, options, treatImagesOnlyAsImage = true)
+      }
+    }
 
   override fun pickDocuments(options: AttachmentPickerOptions): Promise<AttachmentPickResult> =
-    Promise.resolved(AttachmentPickResult(arrayOf(), arrayOf()))
+    Promise.async {
+      val uris = suspendCancellableCoroutine<List<Uri>> { cont ->
+        mainHandler.post {
+          val activity = runCatching { AndroidHost.activity }.getOrNull()
+          if (activity == null) {
+            if (cont.isActive) cont.resume(emptyList())
+            return@post
+          }
+          val key = "t3_uikit_docs_${requestSeq.incrementAndGet()}"
+          val launcher = activity.activityResultRegistry.register(
+            key,
+            ActivityResultContracts.OpenMultipleDocuments(),
+          ) { list ->
+            if (cont.isActive) cont.resume(list)
+          }
+          cont.invokeOnCancellation { mainHandler.post { launcher.unregister() } }
+          launcher.launch(arrayOf("*/*"))
+        }
+      }
+      if (uris.isEmpty()) return@async AttachmentPickResult(emptyArray(), emptyArray())
+      withContext(Dispatchers.IO) {
+        AttachmentImporter.importUris(AndroidHost.context, uris, options, treatImagesOnlyAsImage = false)
+      }
+    }
 
   override fun importAttachmentFiles(
     fileURLs: Array<String>,
     options: AttachmentPickerOptions,
-  ): Promise<AttachmentPickResult> = Promise.resolved(AttachmentPickResult(arrayOf(), fileURLs))
+  ): Promise<AttachmentPickResult> =
+    Promise.async {
+      if (fileURLs.isEmpty()) return@async AttachmentPickResult(emptyArray(), emptyArray())
+      val uris = fileURLs.map { raw ->
+        if (raw.startsWith("file://") || raw.startsWith("content://")) Uri.parse(raw)
+        else Uri.fromFile(File(raw))
+      }
+      withContext(Dispatchers.IO) {
+        AttachmentImporter.importUris(AndroidHost.context, uris, options, treatImagesOnlyAsImage = true)
+      }
+    }
 
-  override fun previewCacheFiles(paths: Array<String>, names: Array<String>, index: Double) = Unit
+  override fun previewCacheFiles(paths: Array<String>, names: Array<String>, index: Double) {
+    mainHandler.post {
+      val activity = runCatching { AndroidHost.activity }.getOrNull() ?: return@post
+      CacheFilePreviewer.show(activity, paths, names, index.toInt())
+    }
+  }
 
   override fun impactHaptic() {
     mainHandler.post {
@@ -546,16 +855,26 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     }
   }
 
-  override fun isHitchRecording(): Boolean = false
+  override fun isHitchRecording(): Boolean = AndroidHitchMonitor.isEnabled(AndroidHost.context)
 
-  override fun setHitchRecording(enabled: Boolean) = Unit
+  override fun setHitchRecording(enabled: Boolean) {
+    val activity = runCatching { AndroidHost.activity }.getOrNull()
+    AndroidHitchMonitor.setEnabled(AndroidHost.context, activity, enabled)
+  }
 
-  override fun hitchReport(): String = "Use adb shell dumpsys gfxinfo framestats on Android."
+  override fun hitchReport(): String = AndroidHitchMonitor.report(AndroidHost.context)
 
-  override fun clearHitches() = Unit
+  override fun clearHitches() {
+    AndroidHitchMonitor.clear()
+  }
 
   override fun rasterizeSvg(svg: String, pixelSize: Double): Promise<ArrayBuffer> =
-    Promise.rejected(UnsupportedOperationException("SVG rasterizing is iOS-only in the trial"))
+    Promise.async {
+      val png = withContext(Dispatchers.Default) {
+        SvgRasterizer.rasterizeToPng(svg, pixelSize.toInt())
+      }
+      ArrayBuffer.copy(ByteBuffer.wrap(png))
+    }
 
   override fun setFocusedTextSelection(start: Double, end: Double) {
     mainHandler.post {
@@ -695,6 +1014,9 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
   }
 
   companion object : HybridT3UIKitSpec.Companion {
+    private const val PERMS_PREFS = "com.t3tools.nitrotrial.permissions"
+    private const val KEY_ASKED_CAMERA = "asked_camera"
+    private val requestSeq = AtomicInteger(0)
     private val mainHandler = Handler(Looper.getMainLooper())
     private var cancelTitle = "Cancel"
     private var okTitle = "OK"
