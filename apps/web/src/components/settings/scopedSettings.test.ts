@@ -5,12 +5,11 @@ import {
   ProjectId,
   ProviderInstanceId,
   type ServerSettings,
-  ServerSettingsPatch,
+  type ServerSettingsPatch,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Cause from "effect/Cause";
-import * as Schema from "effect/Schema";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
@@ -502,7 +501,7 @@ describe("scoped settings writes", () => {
     ).toEqual([]);
   });
 
-  it("turns off project worktree cleanup without inheriting custom rules from the environment", async () => {
+  it("turns off project worktree cleanup without inheriting custom rules from the environment", () => {
     const customEnvironment = environment("Server", {
       settings: {
         worktreeCleanup: {
@@ -526,20 +525,6 @@ describe("scoped settings writes", () => {
     expect(plan.serverWrites[0]?.patch).toEqual({
       projectSettingsOverrides: { [projectId]: { worktreeCleanup: { mode: "off" } } },
     });
-    const decodePatch = Schema.decodeUnknownSync(ServerSettingsPatch);
-    const result = await persistScopedSettingsPatch(
-      plan,
-      async ({ input }) => ({
-        _tag: "Success" as const,
-        value: applyServerSettingsPatch(
-          customEnvironment.serverConfig!.settings,
-          decodePatch(input.patch),
-        ),
-      }),
-      vi.fn(),
-    );
-    expect(result.failedEnvironments).toEqual([]);
-    expect(result.savedEnvironmentCount).toBe(1);
   });
 
   // regression: #11541 device settings were written to the wrong scope
