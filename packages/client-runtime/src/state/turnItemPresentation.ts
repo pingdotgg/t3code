@@ -8,9 +8,18 @@ import type { ThreadStructureTurnItem } from "./models.ts";
 
 const WORKSPACE_PREPARATION_INPUT = "Preparing workspace";
 
+function isWorkspacePreparationCommand(item: ThreadStructureTurnItem): boolean {
+  return (
+    item.type === "command_execution" &&
+    item.input === WORKSPACE_PREPARATION_INPUT &&
+    item.providerTurnId === null &&
+    item.nativeItemRef === null
+  );
+}
+
 export function turnItemIsWorkspacePreparation(item: OrchestrationV2TurnItem): boolean {
   return (
-    (item.type === "command_execution" && item.input === WORKSPACE_PREPARATION_INPUT) ||
+    isWorkspacePreparationCommand(item) ||
     (item.status === "cancelled" &&
       (item.type === "run_interrupt_request" ||
         item.type === "run_interrupt_result" ||
@@ -58,8 +67,7 @@ export function workspacePreparationRetryRunIds(
         item.status === "failed" &&
         item.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE) ||
       (runStatus === "interrupted" &&
-        item.type === "command_execution" &&
-        item.input === WORKSPACE_PREPARATION_INPUT &&
+        isWorkspacePreparationCommand(item) &&
         item.status === "interrupted")
     ) {
       retryable.add(item.runId);
