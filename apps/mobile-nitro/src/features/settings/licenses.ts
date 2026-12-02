@@ -57,7 +57,7 @@ function oflNotice(copyright: string): string {
 
 export const NITRO_LICENSES: ReadonlyArray<LicenseEntry> = [
   {
-    key: "nitro-ui@0.2.0",
+    key: "nitro-ui@0.3.0",
     name: "NitroUI (renderer, runtime, navigation, networking, glass, CLI)",
     version: "0.2.0",
     license: "MIT",

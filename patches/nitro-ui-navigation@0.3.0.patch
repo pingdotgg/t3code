@@ -1,5 +1,5 @@
 diff --git a/Sources/NitroUINavigation/HybridNavigationScreen.swift b/Sources/NitroUINavigation/HybridNavigationScreen.swift
-index bfd86d8..8b512a3 100644
+index 4f57d30..5b74eca 100644
 --- a/Sources/NitroUINavigation/HybridNavigationScreen.swift
 +++ b/Sources/NitroUINavigation/HybridNavigationScreen.swift
 @@ -15,6 +15,10 @@ final class HybridNavigationScreen: HybridNavigationScreenSpec {
@@ -13,7 +13,7 @@ index bfd86d8..8b512a3 100644
    }
  
    var onAndroidBackPress: (any Callback<(), Void>)? {
-@@ -183,7 +187,7 @@ final class HybridNavigationScreen: HybridNavigationScreenSpec {
+@@ -189,7 +193,7 @@ final class HybridNavigationScreen: HybridNavigationScreenSpec {
      }
      switch tabBarImage {
      case .first(let image):
@@ -22,7 +22,7 @@ index bfd86d8..8b512a3 100644
      case .second(let loader):
        try loadTabBarIcon(from: loader, into: item)
      case nil:
-@@ -191,13 +195,25 @@ final class HybridNavigationScreen: HybridNavigationScreenSpec {
+@@ -197,13 +201,25 @@ final class HybridNavigationScreen: HybridNavigationScreenSpec {
      }
    }
  
@@ -50,7 +50,7 @@ index bfd86d8..8b512a3 100644
          UIErrorHandler.report(error)
        }
 diff --git a/Sources/NitroUINavigation/HybridNavigationStack.swift b/Sources/NitroUINavigation/HybridNavigationStack.swift
-index a026b3d..2827a14 100644
+index 51580e6..607eb8b 100644
 --- a/Sources/NitroUINavigation/HybridNavigationStack.swift
 +++ b/Sources/NitroUINavigation/HybridNavigationStack.swift
 @@ -18,7 +18,9 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
@@ -64,8 +64,8 @@ index a026b3d..2827a14 100644
    private var listeners: [UUID: any Callback<Double, Void>] = [:]
  
    override init() throws {
-@@ -119,13 +121,35 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
-     item.backBarButtonItem = back
+@@ -110,13 +112,35 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
+     navigationController.applyHeaderTint(tint, for: controller)
    }
  
 +  private var updateScheduled = false
@@ -102,7 +102,7 @@ index a026b3d..2827a14 100644
      updateModals(animated: animated)
    }
  
-@@ -179,8 +203,8 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
+@@ -170,8 +194,8 @@ final class HybridNavigationStack: HybridNavigationStackSpec {
  
    private func didShow() {
      let count = navigationController.viewControllers.count
@@ -114,16 +114,20 @@ index a026b3d..2827a14 100644
      notifyPop(removedCount)
    }
 diff --git a/src/index.ts b/src/index.ts
-index 52f8557..ceda0af 100644
+index 7172c64..63ed835 100644
 --- a/src/index.ts
 +++ b/src/index.ts
-@@ -7,3 +7,9 @@ export type { StackNavigationProp } from './StackNavigationProp'
- export type { ScreenPresentation, TabBarImage } from './specs/NavigationScreen.nitro'
+@@ -20,3 +20,13 @@ export type { SplitBehavior, SplitDisplayMode } from './specs/NavigationSplit.ni
  export type { TabBarIcon, TabBarSymbol, TabNavigationOptions } from './TabNavigationOptions'
  export type { TabNavigationProp } from './TabNavigationProp'
-+// T3 Code: the stack's parts, for apps/mobile-nitro's navigator that presents routes as sheets.
-+export { createNavigatorFactory, useNavigationBuilder, type DefaultNavigatorOptions, type ParamListBase, type TypedNavigator } from '@react-navigation/core'
+ export { useSplitView, type SplitView } from './useSplitView'
++// T3 Code: the stack and split parts, for apps/mobile-nitro's navigators that present routes as sheets.
++export { createNavigatorFactory, NavigationProvider, useNavigationBuilder, type DefaultNavigatorOptions, type ParamListBase, type TypedNavigator } from '@react-navigation/core'
 +export { StackActions, StackRouter, type StackActionHelpers, type StackNavigationState, type StackRouterOptions } from '@react-navigation/routers'
 +export { NativeStackHost } from './NativeStackHost'
++export { NativeSplitHost } from './NativeSplitHost'
 +export { StackScreen } from './StackScreen'
 +export { NavigationStack } from './specs/NavigationStack.nitro'
++export { NavigationSplit } from './specs/NavigationSplit.nitro'
++export { SplitRouter, type SplitActionHelpers } from './SplitRouter'
++export { shownDisplayMode, SplitViewContext, useSplitLayout } from './useSplitView'

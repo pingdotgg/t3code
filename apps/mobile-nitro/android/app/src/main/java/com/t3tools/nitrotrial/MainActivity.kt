@@ -15,7 +15,9 @@ class MainActivity : NitroActivity() {
     System.loadLibrary("ghostty-vt")
     HybridT3Platform.startStartupPrefetch(applicationContext)
     super.onCreate(savedInstanceState)
-    forwardIntent(intent)
+    if (savedInstanceState == null) {
+      forwardIntent(intent)
+    }
   }
 
   override fun onNewIntent(intent: Intent) {

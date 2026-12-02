@@ -1,5 +1,5 @@
 diff --git a/Sources/NitroUIRenderer/Components/HybridLabel.swift b/Sources/NitroUIRenderer/Components/HybridLabel.swift
-index 017556ae92a66ec03a7ccdfa97b0748b9d5c0559..9b7163ed75d7549cac2ac3cf0e65001a19ee0281 100644
+index 017556a..9b7163e 100644
 --- a/Sources/NitroUIRenderer/Components/HybridLabel.swift
 +++ b/Sources/NitroUIRenderer/Components/HybridLabel.swift
 @@ -2,6 +2,116 @@ internal import NitroModules
@@ -375,7 +375,7 @@ index 017556ae92a66ec03a7ccdfa97b0748b9d5c0559..9b7163ed75d7549cac2ac3cf0e65001a
      needsTextUpdate = false
    }
 diff --git a/Sources/NitroUIRenderer/Components/Image/CustomImageView.swift b/Sources/NitroUIRenderer/Components/Image/CustomImageView.swift
-index 31757fdd13a07189fb643fe0cad32a6bceb69b75..a11740702f999a79e3359573e3582a093fcda92f 100644
+index 31757fd..a117407 100644
 --- a/Sources/NitroUIRenderer/Components/Image/CustomImageView.swift
 +++ b/Sources/NitroUIRenderer/Components/Image/CustomImageView.swift
 @@ -7,7 +7,16 @@ final class CustomImageView: UIImageView, ShadowContentHost {
@@ -426,7 +426,7 @@ index 31757fdd13a07189fb643fe0cad32a6bceb69b75..a11740702f999a79e3359573e3582a09
      do {
        try delegate?.displayTraitsDidChange()
 diff --git a/Sources/NitroUIRenderer/Components/Image/HybridImageLoader.swift b/Sources/NitroUIRenderer/Components/Image/HybridImageLoader.swift
-index e3df4ec7f3291c59c5234de1329bb4c473cd08c4..892a0e8f1dd2d28007cc1ac3174594f7150d4599 100644
+index e3df4ec..892a0e8 100644
 --- a/Sources/NitroUIRenderer/Components/Image/HybridImageLoader.swift
 +++ b/Sources/NitroUIRenderer/Components/Image/HybridImageLoader.swift
 @@ -6,9 +6,23 @@
@@ -625,7 +625,7 @@ index e3df4ec7f3291c59c5234de1329bb4c473cd08c4..892a0e8f1dd2d28007cc1ac3174594f7
          guard isCurrent() else { return }
          UIErrorHandler.report(error)
 diff --git a/Sources/NitroUIRenderer/Components/Image/HybridImageView.swift b/Sources/NitroUIRenderer/Components/Image/HybridImageView.swift
-index f4812f5494a8ef63f5961ac69f3c5985e6c4beb5..0a2f80fd37bf8fff1e3619d1d3a319258967ed29 100644
+index f4812f5..0a2f80f 100644
 --- a/Sources/NitroUIRenderer/Components/Image/HybridImageView.swift
 +++ b/Sources/NitroUIRenderer/Components/Image/HybridImageView.swift
 @@ -30,14 +30,20 @@ final class HybridImageView: HybridImageViewSpec, ViewLifecycleDelegate {
@@ -699,7 +699,7 @@ index f4812f5494a8ef63f5961ac69f3c5985e6c4beb5..0a2f80fd37bf8fff1e3619d1d3a31925
      }
    }
 diff --git a/Sources/NitroUIRenderer/Components/Image/ImageDecodeTarget.swift b/Sources/NitroUIRenderer/Components/Image/ImageDecodeTarget.swift
-index ac64704d592b58ccd93892d6ad761c7319eec60f..55d4c5fdfd33196cd4882199507c7b10e16ec12c 100644
+index ac64704..55d4c5f 100644
 --- a/Sources/NitroUIRenderer/Components/Image/ImageDecodeTarget.swift
 +++ b/Sources/NitroUIRenderer/Components/Image/ImageDecodeTarget.swift
 @@ -2,7 +2,7 @@ internal import ImageIO
@@ -712,7 +712,7 @@ index ac64704d592b58ccd93892d6ad761c7319eec60f..55d4c5fdfd33196cd4882199507c7b10
    let height: CGFloat
    let contain: Bool
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCell.swift b/Sources/NitroUIRenderer/Components/List/NativeListCell.swift
-index 7a200d3d72630a7b0c61063fe0391c5630e8ee88..6d091eecbb207aa358b17ccd8c5845a1deee4415 100644
+index 7a200d3..6d091ee 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCell.swift
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListCell.swift
 @@ -6,6 +6,9 @@ final class NativeListCell: UICollectionViewCell {
@@ -760,7 +760,7 @@ index 7a200d3d72630a7b0c61063fe0391c5630e8ee88..6d091eecbb207aa358b17ccd8c5845a1
    }
  
 diff --git a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
-index a48e0c60f771618bb1aa32484a32289e46fd1cab..27db2d496d759678b8669c06efce12548241c7fa 100644
+index a48e0c6..27db2d4 100644
 --- a/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 +++ b/Sources/NitroUIRenderer/Components/List/NativeListCollectionView.swift
 @@ -1,9 +1,56 @@
@@ -1254,7 +1254,7 @@ index a48e0c60f771618bb1aa32484a32289e46fd1cab..27db2d496d759678b8669c06efce1254
    }
  }
 diff --git a/Sources/NitroUIRenderer/Components/View.swift b/Sources/NitroUIRenderer/Components/View.swift
-index a33af5723376a633dfe3ec16b48227fc13ef1091..bd7020ff6763c4039ad6a4fc31e969a2cbead026 100644
+index a33af57..bd7020f 100644
 --- a/Sources/NitroUIRenderer/Components/View.swift
 +++ b/Sources/NitroUIRenderer/Components/View.swift
 @@ -247,9 +247,14 @@ public extension View {
@@ -1276,7 +1276,7 @@ index a33af5723376a633dfe3ec16b48227fc13ef1091..bd7020ff6763c4039ad6a4fc31e969a2
  
    func afterUpdate() {}
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
-index 8c3d3672a02f8e2b8358146bd9e0ab2b9f5163da..c262b57b06eecad7139227bd330dfbb12a875a69 100644
+index 8c3d367..c262b57 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridImageLoader.kt
 @@ -22,9 +22,8 @@ private constructor(
@@ -1397,7 +1397,7 @@ index 8c3d3672a02f8e2b8358146bd9e0ab2b9f5163da..c262b57b06eecad7139227bd330dfbb1
      load = null
    }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridImageView.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridImageView.kt
-index 0893ec187eb029a354988ef627f38031374ca5ef..720857d53ac6b717f64c3adf83297d73dd71eb57 100644
+index 0893ec1..720857d 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridImageView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridImageView.kt
 @@ -11,6 +11,8 @@ class HybridImageView
@@ -1498,7 +1498,7 @@ index 0893ec187eb029a354988ef627f38031374ca5ef..720857d53ac6b717f64c3adf83297d73
      imageView.onSizeChange = null
      imageView.onVisibility = null
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridLabel.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridLabel.kt
-index 2181987c7366a0d9e158eaee701b8e7018860920..e87470c4d2cd4cebcfbb6ddb3ff35b41d54b7861 100644
+index 2181987..e87470c 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridLabel.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridLabel.kt
 @@ -3,6 +3,7 @@ package com.margelo.nitro.renderer
@@ -1722,7 +1722,7 @@ index 2181987c7366a0d9e158eaee701b8e7018860920..e87470c4d2cd4cebcfbb6ddb3ff35b41
    }
  }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
-index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..157ab26571e32602e2df342c3bc813005be0e52d 100644
+index e0e8bc3..157ab26 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 @@ -1,24 +1,59 @@
@@ -2164,7 +2164,7 @@ index e0e8bc31b66e9a6494dc6d9c4e5f993fc0770987..157ab26571e32602e2df342c3bc81300
    }
  
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/TextMeasurement.kt b/android/src/main/java/com/margelo/nitro/renderer/TextMeasurement.kt
-index d465380c57630e4480d2844a2f46eded33b1f394..db95a4d6bbea3dd1064d7c64dc4de0837de4cbc0 100644
+index d465380..db95a4d 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/TextMeasurement.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/TextMeasurement.kt
 @@ -2,34 +2,192 @@ package com.margelo.nitro.renderer
@@ -2378,10 +2378,10 @@ index d465380c57630e4480d2844a2f46eded33b1f394..db95a4d6bbea3dd1064d7c64dc4de083
      pixels = integer.coerceAtLeast(0)
    }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt b/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt
-index 85f264f8f959fbc3bba8929c258570c8263f13ed..fd55692930c444016efcc754bf86d918ae417e0a 100644
+index ba7162b..fdfdb20 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt
-@@ -92,6 +92,7 @@ class ViewState(
+@@ -95,6 +95,7 @@ class ViewState(
      get() = backgroundColorValue
  
    override fun setBackgroundColor(color: Double?) {
@@ -2389,7 +2389,7 @@ index 85f264f8f959fbc3bba8929c258570c8263f13ed..fd55692930c444016efcc754bf86d918
      val argb = color?.let(::colorToArgb)
      HybridAnimator.record(this)
      backgroundColorValue = color
-@@ -123,16 +124,20 @@ class ViewState(
+@@ -126,16 +127,20 @@ class ViewState(
    override var opacity: Double
      get() = view.alpha.toDouble()
      set(value) {
@@ -2412,7 +2412,7 @@ index 85f264f8f959fbc3bba8929c258570c8263f13ed..fd55692930c444016efcc754bf86d918
        HybridAnimator.record(this)
        field = value
        updateBorder()
-@@ -143,6 +148,7 @@ class ViewState(
+@@ -146,6 +151,7 @@ class ViewState(
      get() = borderColorValue
  
    override fun setBorderColor(color: Double?) {
@@ -2420,7 +2420,7 @@ index 85f264f8f959fbc3bba8929c258570c8263f13ed..fd55692930c444016efcc754bf86d918
      HybridAnimator.record(this)
      if (color != null) colorToArgb(color)
      borderColorValue = color
-@@ -157,6 +163,7 @@ class ViewState(
+@@ -160,6 +166,7 @@ class ViewState(
  
    override var cornerRadius = 0.0
      set(value) {
@@ -2428,7 +2428,7 @@ index 85f264f8f959fbc3bba8929c258570c8263f13ed..fd55692930c444016efcc754bf86d918
        HybridAnimator.record(this)
        field = value
        updateCorners()
-@@ -164,6 +171,7 @@ class ViewState(
+@@ -167,6 +174,7 @@ class ViewState(
  
    override var maskedCorners = Corner.entries.toTypedArray()
      set(value) {
@@ -2436,7 +2436,7 @@ index 85f264f8f959fbc3bba8929c258570c8263f13ed..fd55692930c444016efcc754bf86d918
        HybridAnimator.record(this)
        field = value
        updateCorners()
-@@ -275,33 +283,53 @@ class ViewState(
+@@ -278,33 +286,53 @@ class ViewState(
    }
  
    override fun setFrame(frame: Frame) {
@@ -2503,7 +2503,7 @@ index 85f264f8f959fbc3bba8929c258570c8263f13ed..fd55692930c444016efcc754bf86d918
    }
  
    override fun appendChild(child: HybridViewSpec) {
-@@ -342,7 +370,9 @@ class ViewState(
+@@ -345,7 +373,9 @@ class ViewState(
        view.invalidate()
      }
  
@@ -2514,18 +2514,23 @@ index 85f264f8f959fbc3bba8929c258570c8263f13ed..fd55692930c444016efcc754bf86d918
  
    internal fun updateClipping() {
      val paintsOutside = when (view) {
-@@ -350,13 +380,17 @@ class ViewState(
+@@ -353,15 +383,22 @@ class ViewState(
        is VisibleImageView -> view.hasDropShadows
        else -> false
      }
 -    view.clipToOutline = clipsToBounds && cornerRadius > 0 && !paintsOutside
 +    val nextClip = clipsToBounds && cornerRadius > 0 && !paintsOutside
 +    if (view.clipToOutline != nextClip) view.clipToOutline = nextClip
-     // NitroViewGroup clips at its own edge while allowing each child to paint its shadow.
--    if (view is ViewGroup && view !is NitroViewGroup) view.clipChildren = clipsToBounds
-+    if (view is ViewGroup && view !is NitroViewGroup && view.clipChildren != clipsToBounds) {
-+      view.clipChildren = clipsToBounds
-+    }
+     // Both containers clip at their own edge in dispatchDraw.
+-    if (view is ViewGroup && view !is NitroViewGroup && view !is NitroScrollView) {
++    if (
++      view is ViewGroup &&
++        view !is NitroViewGroup &&
++        view !is NitroScrollView &&
++        view.clipChildren != clipsToBounds
++    ) {
+       view.clipChildren = clipsToBounds
+     }
    }
  
    override var isUserInteractionEnabled = true
@@ -2535,7 +2540,7 @@ index 85f264f8f959fbc3bba8929c258570c8263f13ed..fd55692930c444016efcc754bf86d918
        view.isEnabled = value
      }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/VisibleImageView.kt b/android/src/main/java/com/margelo/nitro/renderer/VisibleImageView.kt
-index 4f2fbccc95e69a4c6bd74996388b1dfc46f5dc87..decde0383e7eb5b47e2deec76adfab1f4c2a3324 100644
+index 4f2fbcc..decde03 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/VisibleImageView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/VisibleImageView.kt
 @@ -8,6 +8,7 @@ import android.view.View
@@ -2615,7 +2620,7 @@ index 4f2fbccc95e69a4c6bd74996388b1dfc46f5dc87..decde0383e7eb5b47e2deec76adfab1f
    }
  
 diff --git a/src/NitroRendererHostConfig.ts b/src/NitroRendererHostConfig.ts
-index ee393e2daec04508793b637ac9888b9dccded975..63a4d6aab61a8e932a3c525bdbb3f525c02a935d 100644
+index 3fa6ee8..6a9e75c 100644
 --- a/src/NitroRendererHostConfig.ts
 +++ b/src/NitroRendererHostConfig.ts
 @@ -39,7 +39,8 @@ export function createNitroRenderer(rootView: View) {
@@ -2628,9 +2633,9 @@ index ee393e2daec04508793b637ac9888b9dccded975..63a4d6aab61a8e932a3c525bdbb3f525
  
    const HostConfig: NitroUIReconcilerHostConfig = {
      // As react is running on the UI thread, we can use mutation mode directly!
-@@ -95,7 +96,10 @@ export function createNitroRenderer(rootView: View) {
-     appendChildToContainer(container, child) {
+@@ -94,7 +95,10 @@ export function createNitroRenderer(rootView: View) {
        appendChild(container.rootView, child);
+       mountedViews.set(getViewLayoutNode(child), child);
        if (container.rootView !== rootView) {
 -        portalRoots.add(container);
 +        portalRoots.set(container, getViewLayoutNode(container.rootView));
@@ -2641,8 +2646,8 @@ index ee393e2daec04508793b637ac9888b9dccded975..63a4d6aab61a8e932a3c525bdbb3f525
      },
  
 @@ -104,7 +108,10 @@ export function createNitroRenderer(rootView: View) {
-     insertInContainerBefore(container, child, beforeChild) {
        insertBefore(container.rootView, child, beforeChild);
+       mountedViews.set(getViewLayoutNode(child), child);
        if (container.rootView !== rootView) {
 -        portalRoots.add(container);
 +        portalRoots.set(container, getViewLayoutNode(container.rootView));
@@ -2652,7 +2657,7 @@ index ee393e2daec04508793b637ac9888b9dccded975..63a4d6aab61a8e932a3c525bdbb3f525
        }
      },
  
-@@ -178,9 +185,18 @@ export function createNitroRenderer(rootView: View) {
+@@ -180,9 +187,18 @@ export function createNitroRenderer(rootView: View) {
        return null;
      },
      resetAfterCommit() {
@@ -2673,7 +2678,7 @@ index ee393e2daec04508793b637ac9888b9dccded975..63a4d6aab61a8e932a3c525bdbb3f525
        }
      },
      commitUpdate(instance, type, prevProps, nextProps) {
-@@ -291,30 +307,28 @@ export function createNitroRenderer(rootView: View) {
+@@ -293,25 +309,28 @@ export function createNitroRenderer(rootView: View) {
      queueMicrotask(() => {
        if (isLayoutPending) {
          performLayout();
@@ -2702,19 +2707,14 @@ index ee393e2daec04508793b637ac9888b9dccded975..63a4d6aab61a8e932a3c525bdbb3f525
      isLayoutPending = false;
 -    const node = getViewLayoutNode(rootView);
      const { width, height } = rootView.getFrame();
--    const start = performance.now();
 -    nitroLayout.NLSolve(node, width, height);
--    const end = performance.now();
--    console.log(`Layout calculation took ${end - start} ms`);
 -    nitroLayout.NLApplyLayout(node);
--    const applicationEnd = performance.now();
--    console.log(`Layout application took ${applicationEnd - end} ms`);
 +    nitroLayout.NLSolve(layoutRootNode, width, height);
 +    nitroLayout.NLApplyLayout(layoutRootNode);
    }
  
    const reconciler = createReconciler(HostConfig);
-@@ -326,11 +340,16 @@ export function createNitroRenderer(rootView: View) {
+@@ -323,11 +342,16 @@ export function createNitroRenderer(rootView: View) {
      return reconciler.createPortal(children, container, null, key);
    }
  
@@ -2733,7 +2733,7 @@ index ee393e2daec04508793b637ac9888b9dccded975..63a4d6aab61a8e932a3c525bdbb3f525
    }
  
    function requestPortalLayout(container: ReactRoot) {
-@@ -379,6 +398,7 @@ const updatePropsOnView = ((
+@@ -376,6 +400,7 @@ const updatePropsOnView = ((
    prevProps?: ReconcilerProps,
  ) => {
    const propSetters = reconcilerViewRegistry.propSetters[type]
@@ -2741,7 +2741,7 @@ index ee393e2daec04508793b637ac9888b9dccded975..63a4d6aab61a8e932a3c525bdbb3f525
  
    // Check if a prop has been removed
    if (prevProps != null) {
-@@ -393,6 +413,7 @@ const updatePropsOnView = ((
+@@ -390,6 +415,7 @@ const updatePropsOnView = ((
        const propSetter = propSetters?.[key]
        if (propSetter != null) {
          propSetter(view, undefined, prevProps[key])
@@ -2749,7 +2749,7 @@ index ee393e2daec04508793b637ac9888b9dccded975..63a4d6aab61a8e932a3c525bdbb3f525
        }
      }
    }
-@@ -418,6 +439,9 @@ const updatePropsOnView = ((
+@@ -415,6 +441,9 @@ const updatePropsOnView = ((
        }
      }
      propSetter(view, propValue, previousPropValue)
@@ -2761,7 +2761,7 @@ index ee393e2daec04508793b637ac9888b9dccded975..63a4d6aab61a8e932a3c525bdbb3f525
 -  view.afterUpdate();
  });
 diff --git a/src/components/List/List.tsx b/src/components/List/List.tsx
-index 9bc7e81f45086005f5f9b4debdb17df793918b17..14e56a8a817582d08530fea77266c52a65bf4175 100644
+index 9bc7e81..14e56a8 100644
 --- a/src/components/List/List.tsx
 +++ b/src/components/List/List.tsx
 @@ -1,4 +1,4 @@
@@ -2909,7 +2909,7 @@ index 9bc7e81f45086005f5f9b4debdb17df793918b17..14e56a8a817582d08530fea77266c52a
  
    return (
 diff --git a/src/index.ts b/src/index.ts
-index be53b8700520428a48d654c5a24bdbf793bab661..f62069c589ae7d4352bf710a1ecde451c0ac3e0b 100644
+index a1df5fb..ec09076 100644
 --- a/src/index.ts
 +++ b/src/index.ts
 @@ -29,6 +29,7 @@ export {
