@@ -11,14 +11,7 @@ test(
   async ({ t3, app, browser, screen }) => {
     const contents = Array.from({ length: 28 }, (_, index) => `Line ${index + 1}\n`).join("");
     const project = await t3.project("demo", { "notes.txt": contents });
-    const input = { project, title: "Review notes", messages: ["Start"] };
-    // Replay can advertise only its default before discovery finishes.
-    const thread = await t3.thread({ ...input, model: "default" }).catch((error: unknown) => {
-      if (!String(error).includes("Model default is not advertised by provider devReplay.")) {
-        throw error;
-      }
-      return t3.thread(input);
-    });
+    const thread = await t3.thread({ project, title: "Review notes", messages: ["Start"] });
     await runPromise(
       Effect.flatMap(FileSystem.FileSystem, (fs) =>
         fs.writeFileString(
