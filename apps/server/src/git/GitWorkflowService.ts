@@ -110,6 +110,10 @@ export class GitWorkflowService extends Context.Service<
       readonly refName: string;
     }) => Effect.Effect<boolean, GitCommandError>;
     readonly resolvePrimaryRemoteName: (cwd: string) => Effect.Effect<string, GitCommandError>;
+    readonly resolvePublishedBranchRef: (
+      cwd: string,
+      branch: string,
+    ) => Effect.Effect<string | null, GitCommandError>;
     readonly resolveRemoteTrackingCommit: (input: {
       readonly cwd: string;
       readonly refName: string;
@@ -489,6 +493,13 @@ export const make = Effect.gen(function* () {
       function (cwd) {
         return ensureGitCommand("GitWorkflowService.resolvePrimaryRemoteName", cwd).pipe(
           Effect.andThen(git.resolvePrimaryRemoteName(cwd)),
+        );
+      },
+    ),
+    resolvePublishedBranchRef: Effect.fn("GitWorkflowService.resolvePublishedBranchRef")(
+      function (cwd, branch) {
+        return ensureGitCommand("GitWorkflowService.resolvePublishedBranchRef", cwd).pipe(
+          Effect.andThen(git.resolvePublishedBranchRef(cwd, branch)),
         );
       },
     ),
