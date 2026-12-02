@@ -2136,19 +2136,18 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       let index = 0;
       for (const item of all(packageXml, "itemref")) {
         yield `\n\n## Chapter ${++index}\n`;
-        let id = item.attrs.idref;
-        let source = items.get(id);
-        const chain: string[] = [];
-        while (id && source?.fallback) {
+        let source = items.get(item.attrs.idref);
+        const seen = new Set<string>();
+        while (source?.fallback) {
           const mime = source["media-type"]?.trim().toLowerCase();
           if (source.href && (!mime || EPUB_TEXT_MEDIA_TYPES.has(mime))) break;
-          // Removing each hop breaks cycles. Cache the resolved item for other spine entries.
-          chain.push(id);
-          items.delete(id);
-          id = source.fallback;
-          source = items.get(id);
+          if (seen.has(source.fallback)) {
+            source = undefined;
+            break;
+          }
+          seen.add(source.fallback);
+          source = items.get(source.fallback);
         }
-        if (source) for (const previous of chain) items.set(previous, source);
         const href = source?.href;
         if (!href) {
           skip(`chapter ${index}`);
