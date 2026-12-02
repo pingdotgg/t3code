@@ -56,6 +56,24 @@ const clerkRequest = Effect.fn(function* (
 });
 
 describe("Clerk webhook", () => {
+  it.effect("rejects an oversized declared body before reading it", () =>
+    Effect.gen(function* () {
+      const request = HttpServerRequest.fromWeb(
+        new Request("https://relay.test/v1/webhooks/clerk", {
+          method: "POST",
+          headers: {
+            "content-length": String(AccountDeletion.CLERK_WEBHOOK_MAX_BODY_BYTES + 1),
+          },
+        }),
+      );
+      expect((yield* AccountDeletion.handleClerkWebhook(request)).status).toBe(413);
+    }).pipe(
+      Effect.provideService(RelayConfiguration.RelayConfiguration, config),
+      Effect.provideService(AccountDeletion.AccountDeletion, {} as never),
+      Effect.provideService(Mac.Mac, {} as never),
+    ),
+  );
+
   it.effect("records a deletion only for a signed user.deleted event", () => {
     const requested: Array<string> = [];
     const respond = (request: ReturnType<typeof clerkRequest>) =>
