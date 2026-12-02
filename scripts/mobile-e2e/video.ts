@@ -107,7 +107,7 @@ export async function lagCheck(
 ): Promise<{ check: Check; frame?: string }> {
   // A recording the device failed to export is a gap in evidence, not a lag.
   if (!(await NodeFSP.stat(input.video).catch(() => null)))
-    return { check: check(name, true, "no recording; not checked") };
+    return { check: check(name, false, "no recording; not checked") };
   const scale = (await pixelWidth(input.video)) / input.viewportWidth;
   const [navFrames, chromeFrames] = await Promise.all([
     grayFrames(input.video, input.nav, scale),
