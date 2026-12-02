@@ -3976,6 +3976,47 @@ it.effect("a desktop tab reports the size the desktop draws after a resize", () 
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("a desktop tab refuses a snapshot after the desktop did not draw a resize", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { broker } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      desktopRendersNext = true;
+      const opened = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        operation: "open",
+        input: { reuseExistingTab: false, show: false },
+      });
+      const tabId = PreviewTabId.make(opened.tabId!);
+      const events = yield* manager.subscribeEvents;
+      const unpainted = Promise.withResolvers<void>();
+      heldStill = () => unpainted.promise;
+      // A window that does not paint keeps the page at its old size, so the resize fails.
+      const undrawn = yield* broker
+        .invoke<PreviewAutomationResizeResult>({
+          scope,
+          tabId,
+          operation: "resize",
+          input: { mode: "freeform", width: 375, height: 1200 },
+        })
+        .pipe(Effect.exit, Effect.forkScoped);
+      let event = yield* PubSub.take(events);
+      while (event.type !== "resized" || event.tabId !== tabId) {
+        event = yield* PubSub.take(events);
+      }
+      yield* TestClock.adjust("1 second");
+      expect(Exit.isFailure(yield* Fiber.join(undrawn))).toBe(true);
+      heldStill = null;
+      unpainted.resolve();
+      // The page still has the old size, so a capture would not show the size the agent asked for.
+      const snapshot = yield* broker
+        .invoke<PreviewAutomationSnapshot>({ scope, tabId, operation: "snapshot", input: {} })
+        .pipe(Effect.exit);
+      expect(Exit.isFailure(snapshot)).toBe(true);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("a stalled desktop viewer still gets its size, control and reconnect", () =>
   Effect.scoped(
     Effect.gen(function* () {
