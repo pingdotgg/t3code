@@ -374,7 +374,7 @@ it.effect("wakes a stopped linked machine with the link's wake command", () =>
       yield* Ref.set(b.descriptor, stopped);
       expect(yield* failure).toMatchObject({ reason: "unreachable", wake: "none" });
 
-      // A failed wake is reported once with the command's last line, then tried again.
+      // A failed wake is reported once by how it failed, never with its output, then tried again.
       yield* a.links.setWakeCommand(box.environmentId, "fleetctl resume box");
       yield* Queue.offer(outcomes, exited(1, "resuming box\nbox: no such machine\n"));
       expect(yield* failure).toMatchObject({ wake: "waking" });
@@ -382,7 +382,7 @@ it.effect("wakes a stopped linked machine with the link's wake command", () =>
       expect(yield* failure).toEqual({
         reason: "unreachable",
         wake: "failed",
-        message: "box: no such machine",
+        message: "The wake command exited with code 1.",
       });
 
       // The wake runs once while the machine starts, and the thread reads once it answers.

@@ -45,13 +45,17 @@ const WAKE_BOOT_GRACE = Duration.minutes(3);
 
 type WakeState =
   | { readonly state: "waking"; readonly until: number | null }
-  | { readonly state: "failed"; readonly detail: string };
+  | { readonly state: "failed"; readonly message: string };
 
-const lastLine = (text: string) =>
-  text
-    .split("\n")
-    .map((line) => line.trim())
-    .findLast((line) => line.length > 0);
+// The command's output stays on this machine: a reader of the thread sees only how it failed.
+const wakeFailureMessage = (failure: ProcessRunner.ProcessRunError | number) =>
+  typeof failure === "number"
+    ? `The wake command exited with code ${failure}.`
+    : failure._tag === "ProcessTimeoutError"
+      ? `The wake command did not finish within ${Duration.toMinutes(WAKE_COMMAND_TIMEOUT)} minutes.`
+      : failure._tag === "ProcessSpawnError"
+        ? "The wake command could not be started."
+        : "The wake command failed.";
 
 /**
  * Relays a linked environment's thread to a client of this environment, over the link this
@@ -153,18 +157,19 @@ const make = Effect.gen(function* () {
           ? { command: "cmd.exe", args: ["/d", "/s", "/c", command] }
           : { command: "/bin/sh", args: ["-c", command] }),
         timeout: WAKE_COMMAND_TIMEOUT,
-        maxOutputBytes: 65_536,
+        maxOutputBytes: 4_096,
         outputMode: "truncate",
       })
       .pipe(
         Effect.map((output) =>
-          output.code === 0
-            ? null
-            : (lastLine(output.stderr) ??
-              lastLine(output.stdout) ??
-              `The wake command exited with code ${output.code}.`),
+          output.code === 0 ? null : wakeFailureMessage(Number(output.code)),
         ),
-        Effect.catch((error) => Effect.succeed(error.message)),
+        Effect.catch((error) =>
+          Effect.logWarning("A linked environment's wake command failed", {
+            environmentId,
+            failure: error._tag,
+          }).pipe(Effect.as(wakeFailureMessage(error))),
+        ),
         Effect.flatMap((failure) =>
           Clock.currentTimeMillis.pipe(
             Effect.map((now) => {
@@ -172,7 +177,7 @@ const make = Effect.gen(function* () {
                 environmentId,
                 failure === null
                   ? { state: "waking", until: now + Duration.toMillis(WAKE_BOOT_GRACE) }
-                  : { state: "failed", detail: failure },
+                  : { state: "failed", message: failure },
               );
             }),
           ),
@@ -200,7 +205,7 @@ const make = Effect.gen(function* () {
     const current = wakes.get(environmentId);
     if (current?.state === "failed") {
       wakes.delete(environmentId);
-      return yield* fail("failed", current.detail);
+      return yield* fail("failed", current.message);
     }
     const now = yield* Clock.currentTimeMillis;
     if (current === undefined || (current.until !== null && current.until <= now)) {

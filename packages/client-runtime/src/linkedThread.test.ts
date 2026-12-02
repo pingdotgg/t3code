@@ -373,9 +373,11 @@ describe("linkedThreadFailure", () => {
       retryable: true,
       waking: true,
     });
-    expect(linkedThreadFailure(unreachable("failed", "box: no such machine"), names)).toEqual({
+    expect(
+      linkedThreadFailure(unreachable("failed", "The wake command exited with code 1."), names),
+    ).toEqual({
       title: "Could not wake Box",
-      detail: "box: no such machine",
+      detail: "The wake command exited with code 1.",
       retryable: true,
     });
     expect(linkedThreadFailure(unreachable("none"), names)).toMatchObject({
