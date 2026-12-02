@@ -8,6 +8,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   AuthAccessReadScope,
+  AuthAdministrativeClientScopes,
+  AuthKinChatScope,
   AuthEnvironmentScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -51,6 +53,7 @@ import {
 import { SOCKET_FRAME_PARTS_QUERY_PARAM } from "@t3tools/shared/socketFrameParts";
 import * as Deferred from "effect/Deferred";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -3044,6 +3047,8 @@ const workflowTags = [
   WS_METHODS.workflowsAnswer,
   WS_METHODS.workflowsResume,
   WS_METHODS.workflowsCancel,
+  WS_METHODS.workflowsSaveDefinition,
+  WS_METHODS.workflowsDeleteDefinition,
 ] as const;
 const workflowRpcs = WsRpcGroup.omit(
   ...[...WsRpcGroup.requests.keys()].filter(
@@ -3090,6 +3095,7 @@ const workflowStep: WorkflowStep = {
 const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
   scopes: ReadonlyArray<AuthEnvironmentScope>,
   calls: Array<unknown>,
+  definitions?: WorkflowRuntime.WorkflowDefinitions["Service"],
 ) {
   const services = Layer.mergeAll(
     layerUnusedConfigRpcServices,
@@ -3119,6 +3125,9 @@ const makeWorkflowClient = Effect.fn("test.makeWorkflowClient")(function* (
       resume: (runId) => Effect.sync(() => calls.push({ resume: runId })),
       cancel: (runId, reason) => Effect.sync(() => calls.push({ cancel: runId, reason })),
     }),
+    definitions === undefined
+      ? Layer.mock(WorkflowRuntime.WorkflowDefinitions)({})
+      : Layer.succeed(WorkflowRuntime.WorkflowDefinitions, definitions),
   );
   return yield* RpcTest.makeClient(workflowRpcs).pipe(
     Effect.provide(
@@ -3331,4 +3340,84 @@ it.effect("a session that can only read sees a workflow run but cannot steer it"
     );
     assert.deepEqual(calls, []);
   }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
+);
+
+it.effect.each([
+  { host: "Kin", scopes: AuthAdministrativeClientScopes, outcome: "owner refused" },
+  { host: "Kin", scopes: [AuthKinChatScope], outcome: "teammate refused" },
+  { host: "T3", scopes: AuthAdministrativeClientScopes, outcome: "allowed" },
+])(
+  "workflow definition writes with persisted Workflows on: $host $outcome",
+  ({ host, scopes, outcome }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { settingsPath, workflowsDir } = yield* ServerConfigModule.ServerConfig;
+      yield* fs.writeFileString(settingsPath, JSON.stringify({ workflowsEnabled: true }));
+      const settings = yield* ServerSettings.readServerSettingsFromDisk.pipe(
+        Effect.provide(ManagedPolicy.layerTest()),
+      );
+      yield* fs.makeDirectory(workflowsDir, { recursive: true });
+      const existing = path.join(workflowsDir, "existing.ts");
+      const added = path.join(workflowsDir, "added.ts");
+      const source = (name: string) =>
+        `T3.workflow("${name}", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () => Effect.succeed("hello"));`;
+      yield* fs.writeFileString(existing, source("existing"));
+
+      const writes: string[] = [];
+      const gated = yield* WorkflowRuntime.gate(
+        WorkflowRuntime.make(
+          Effect.succeed(() => Layer.succeed(Workflows.Workflows, Workflows.off)),
+          workflowsDir,
+          Effect.succeed(false),
+        ).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            watch: () => Stream.never,
+            writeFileString: (file, value, options) =>
+              Effect.sync(() => writes.push(file)).pipe(
+                Effect.andThen(fs.writeFileString(file, value, options)),
+              ),
+          }),
+        ),
+        workflowsDir,
+      );
+      // Leave the real definition service enabled to test the RPC fence independently of the lock.
+      assert.isTrue(settings.workflowsEnabled);
+      yield* gated.turn(settings.workflowsEnabled);
+      const client = yield* makeWorkflowClient(
+        scopes,
+        [],
+        Context.get(gated.context, WorkflowRuntime.WorkflowDefinitions),
+      ).pipe(
+        Effect.provide(
+          ConfigProvider.layer(ConfigProvider.fromUnknown({ KIN_ENABLED: host === "Kin" })),
+        ),
+      );
+      const save = client[WS_METHODS.workflowsSaveDefinition]({
+        name: "added.ts",
+        source: source("added"),
+      });
+      const remove = client[WS_METHODS.workflowsDeleteDefinition]({ name: "existing.ts" });
+      if (outcome === "teammate refused") {
+        assert.equal((yield* Effect.flip(save))._tag, "EnvironmentAuthorizationError");
+        assert.equal((yield* Effect.flip(remove))._tag, "EnvironmentAuthorizationError");
+      } else if (outcome === "owner refused") {
+        const refused = {
+          changed: false,
+          problems: [{ message: "Workflow definitions are disabled on Kin hosts." }],
+        };
+        assert.deepEqual(yield* save, refused);
+        assert.deepEqual(yield* remove, refused);
+      } else {
+        assert.deepEqual(yield* save, { changed: true, problems: [] });
+        assert.deepEqual(yield* remove, { changed: true, problems: [] });
+        assert.equal(yield* fs.readFileString(added), source("added"));
+        assert.isFalse(yield* fs.exists(existing));
+        return;
+      }
+      assert.deepEqual(writes, []);
+      assert.isFalse(yield* fs.exists(added));
+      assert.equal(yield* fs.readFileString(existing), source("existing"));
+    }).pipe(Effect.provide(layerWorkflowRpcTest), Effect.scoped),
 );

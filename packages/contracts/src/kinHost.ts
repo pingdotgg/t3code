@@ -11,6 +11,7 @@ export const KIN_HOST_POLICY = {
   settings: {
     linkedEnvironmentsEnabled: { value: false, locked: true },
     guestSharingEnabled: { value: false, locked: true },
+    workflowsEnabled: { value: false, locked: true },
   },
   limits: {
     telemetry: false,

@@ -1,4 +1,5 @@
 import { decodeKinAfterAccess, makeKinHandlers, servedGroup } from "./kin/rpcHandlers.ts";
+import { guardWorkflowDefinitions } from "./kin/workflowDefinitions.ts";
 import { filesSwitch } from "./kin/files/switch.ts";
 import { authorizeAttachmentReadOnHost } from "./kin/chat/attachmentAccess.ts";
 import {
@@ -153,7 +154,6 @@ import * as ThreadMessageIntake from "./orchestration-v2/ThreadMessageIntake.ts"
 import * as DocumentText from "./provider/DocumentText.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
-import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
@@ -1593,7 +1593,7 @@ export const layerWsRpc = (
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
       const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
       const workflows = yield* Workflows.Workflows;
-      const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
+      const workflowDefinitions = yield* guardWorkflowDefinitions();
       // The service's messages are built from its own attributes, so they are safe to send.
       const toWorkflowRequestError = (error: Workflows.WorkflowError) =>
         new WorkflowRequestError({ message: error.message });
