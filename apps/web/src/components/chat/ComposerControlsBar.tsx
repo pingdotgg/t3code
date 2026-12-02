@@ -79,8 +79,8 @@ type PinnedModelContextMenuAction = "rename" | "unpin";
 const buildPinnedModelContextMenuItems = (
   gt: ReturnType<typeof useGT>,
 ): ReadonlyArray<ContextMenuItem<PinnedModelContextMenuAction>> => [
-  { id: "rename", label: gt("Rename"), icon: "pencil" },
-  { id: "unpin", label: gt("Unpin"), icon: "pin-off" },
+  { id: "rename", label: gt`Rename`, icon: "pencil" },
+  { id: "unpin", label: gt`Unpin`, icon: "pin-off" },
 ];
 
 // Mounted only while renaming, so each rename starts uncommitted.
@@ -109,7 +109,7 @@ function PinnedModelRenameInput(props: {
     <input
       autoFocus
       dir="auto"
-      aria-label={gt("Pinned model nickname")}
+      aria-label={gt`Pinned model nickname`}
       defaultValue={props.initialValue}
       placeholder={props.placeholder}
       ref={(element) => {
@@ -433,7 +433,7 @@ export function ComposerPinnedModelsRow(props: {
         type="button"
         variant="outline"
         size="sm"
-        aria-label={gt("Select {model}", { model: selectTargetLabel })}
+        aria-label={gt`Select ${{ model: selectTargetLabel }}`}
         data-chat-model-pin="true"
         disabled={isDisabled}
         onClick={() => {
@@ -789,7 +789,7 @@ export function ComposerControlsBar(props: {
         }
       : null;
   const pinTriggerDisabled = providerCatalogPending || isSendBusy || currentPinCandidate === null;
-  const pinTooltipLabel = gt("Pin model");
+  const pinTooltipLabel = gt`Pin model`;
   const composerModelPicker = (
     <div
       data-chat-provider-model-segmented="true"
@@ -843,7 +843,7 @@ export function ComposerControlsBar(props: {
       className="shrink-0"
     >
       <CircleAlertIcon className="size-4" />
-      {providerSetupInstanceId ? gt("Open provider settings") : gt("No provider available")}
+      {providerSetupInstanceId ? gt`Open provider settings` : gt`No provider available`}
     </ComposerControl>
   ) : (
     <>

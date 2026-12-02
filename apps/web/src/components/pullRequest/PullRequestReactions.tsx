@@ -81,11 +81,9 @@ export function ReactionBar({
             <button
               type="button"
               aria-pressed={reaction.viewerHasReacted}
-              aria-label={gt("{reaction}, {count}", {
-                reaction: pullRequestReactionName(reaction.content, messages),
-                count: reaction.count,
-                $context: "reaction button: reaction name and how many people used it",
-              })}
+              aria-label={gt({
+                context: "reaction button: reaction name and how many people used it",
+              })`${{ reaction: pullRequestReactionName(reaction.content, messages) }}, ${{ count: reaction.count }}`}
               disabled={!canReact}
               className={cn(
                 PILL_CLASS,
@@ -110,7 +108,7 @@ export function ReactionBar({
             render={
               <button
                 type="button"
-                aria-label={gt("Add a reaction")}
+                aria-label={gt`Add a reaction`}
                 className={cn(
                   PILL_CLASS,
                   "border-border/70 px-1.5 text-muted-foreground hover:border-primary/60 hover:text-foreground",

@@ -20,6 +20,8 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   private saving = false;
   private disposed = false;
   private flushing = false;
+  /** Set when the editor flushes or closes during a write, so a failed write is retried once. */
+  private retryFailedWrite = false;
 
   constructor(private readonly options: FileSaveCoordinatorOptions<A, E>) {}
 
@@ -41,12 +43,14 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
   flush(): void {
     this.clearTimer();
     this.flushing = true;
+    this.retryFailedWrite = this.saving;
     void this.persistLatest();
   }
 
   dispose(): void {
     this.disposed = true;
     this.clearTimer();
+    this.retryFailedWrite = this.saving;
     if (this.latestRevision > 0) void this.persistLatest();
   }
 
@@ -83,7 +87,9 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
     }
 
     this.saving = false;
-    if (revision === this.latestRevision) {
+    const retry = this.retryFailedWrite && !succeeded;
+    this.retryFailedWrite = false;
+    if (revision === this.latestRevision && !retry) {
       if (confirmed) this.options.onPendingChange(false);
       this.settle();
       return;
