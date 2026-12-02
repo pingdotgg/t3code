@@ -93,13 +93,22 @@ describe("inline code that names a file", () => {
     expect(rewrite("See `src/math.ts:2` and `./README.md`.")).toBe(
       "See [src/math.ts:2](<src/math.ts:2>) and [./README.md](<./README.md>).",
     );
-    for (const path of ["src/數學.ts:2", "數學/math.ts:2", "數學.ts:2", "src/數學.ts:2-4"]) {
+    for (const path of [
+      "src/數學.ts:2",
+      "數學/math.ts:2",
+      "數學.ts:2",
+      "src/數學.ts:2-4",
+      "docker/Dockerfile",
+      "/Users/me/Path Test/notes with spaces.md",
+      "~/Library/Mobile Documents/notes.md",
+    ]) {
       expect(rewrite(`See \`${path}\`.`), path).toBe(`See [${path}](<${path}>).`);
     }
   });
 
   it("keeps commands, identifiers and URLs as code", () => {
-    const markdown = "Run `vp test run`, call `useMemo`, open `https://example.com/a.ts`.";
+    const markdown =
+      "Run `vp test run`, `/usr/bin/python3 -m venv .venv`, call `useMemo`, open `https://example.com/a.ts`.";
     expect(rewrite(markdown)).toBe(markdown);
   });
 
@@ -133,7 +142,7 @@ function previousFileLinks(markdown: string, fileLink: RegExp): string {
     if (node.type === "inlineCode") {
       const start = node.position?.start.offset;
       const end = node.position?.end.offset;
-      const escaped = node.value.replace(/[\\[\]&]/g, "\\$&");
+      const escaped = node.value.replace(/[\\[\]&|]/g, "\\$&");
       if (
         start !== undefined &&
         end !== undefined &&

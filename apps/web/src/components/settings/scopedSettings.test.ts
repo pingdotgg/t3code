@@ -24,6 +24,7 @@ import {
   resolveScopedSettingsTargets,
   scopedSettingsAreMixed,
   scopedSettingsSource,
+  scopedSettingsTargetMember,
   selectScopedSettingsEnvironments,
   settlePendingScopedWrites,
   type PendingScopedWrite,
@@ -143,6 +144,43 @@ describe("scoped settings targets", () => {
     expect(scopedSettingsSource([targets[0]!], ["defaultAutoPull"])).toBe("project");
     expect(scopedSettingsSource(targets, ["enableProviderUpdateChecks"])).toBe("environment");
     expect(scopedSettingsAreMixed(targets, ["defaultAutoPull"])).toBe(true);
+  });
+
+  it("pairs each target with its own environment's member when project IDs match", () => {
+    const sharedId = ProjectId.make("shared");
+    const memberA = {
+      ...laptopMember,
+      id: sharedId,
+      workspaceRoot: "/A/repo",
+      physicalProjectKey: `${laptop.environmentId}:/A/repo`,
+    };
+    const memberB = {
+      ...member,
+      id: sharedId,
+      workspaceRoot: "/B/repo",
+      physicalProjectKey: `${server.environmentId}:/B/repo`,
+    };
+    const shared = resolveSettingsScope(
+      { project: "shared-group" },
+      [
+        {
+          ...group,
+          ...memberA,
+          projectKey: "shared-group",
+          memberProjects: [memberA, memberB],
+          memberProjectRefs: [
+            { environmentId: laptop.environmentId, projectId: sharedId },
+            { environmentId: server.environmentId, projectId: sharedId },
+          ],
+        },
+      ],
+      environments,
+    );
+    const targets = resolveScopedSettingsTargets(shared, [laptop, server]);
+    expect(targets.map((target) => scopedSettingsTargetMember(shared, target))).toEqual([
+      memberA,
+      memberB,
+    ]);
   });
 });
 
@@ -461,6 +499,32 @@ describe("scoped settings writes", () => {
         storageCleanup: { browserArtifactsAfterDays: 8 },
       }).serverWrites,
     ).toEqual([]);
+  });
+
+  it("turns off project worktree cleanup without inheriting custom rules from the environment", () => {
+    const customEnvironment = environment("Server", {
+      settings: {
+        worktreeCleanup: {
+          mode: "custom",
+          rules: {
+            worktreeKeepWhen: "uncommitted-changes",
+            worktreeAfterDays: 7,
+            worktreeSettledAfterDays: 3,
+            worktreeOnMerge: true,
+            worktreeOnDelete: true,
+            worktreeUnchanged: true,
+          },
+        },
+        projectSettingsOverrides: {},
+      },
+    });
+    const plan = planScopedSettingsPatch(project, [customEnvironment], {
+      worktreeCleanup: { mode: "off" },
+    });
+    expect(plan.serverWrites).toHaveLength(1);
+    expect(plan.serverWrites[0]?.patch).toEqual({
+      projectSettingsOverrides: { [projectId]: { worktreeCleanup: { mode: "off" } } },
+    });
   });
 
   // regression: #11541 device settings were written to the wrong scope
