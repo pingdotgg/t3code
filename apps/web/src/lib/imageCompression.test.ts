@@ -584,7 +584,7 @@ describe("snapshot coordinates after compression", () => {
 });
 
 describe("readImageColorSpace", () => {
-  function displayP3JpegIccSegment(): number[] {
+  function displayP3IccProfile(): Uint8Array {
     const primaries = [
       [0x7258595a, 0.5151, 0.2412, -0.0011],
       [0x6758595a, 0.292, 0.6922, 0.0419],
@@ -600,22 +600,49 @@ describe("readImageColorSpace", () => {
       profile.setUint32(tag, 0x58595a20);
       xyz.forEach((value, axis) => profile.setInt32(tag + 8 + axis * 4, Math.round(value * 65536)));
     });
+    return new Uint8Array(profile.buffer);
+  }
+
+  function jpegIccSegment(sequence: number, count: number, chunk: Uint8Array): number[] {
     const payload = [
       ..."ICC_PROFILE\0".split("").map((char) => char.charCodeAt(0)),
-      1,
-      1,
-      ...new Uint8Array(profile.buffer),
+      sequence,
+      count,
+      ...chunk,
     ];
     const length = payload.length + 2;
     return [0xff, 0xe2, length >> 8, length & 0xff, ...payload];
   }
 
   const jpeg = (...prefix: number[]) =>
-    new Blob([new Uint8Array([0xff, 0xd8, ...prefix, ...displayP3JpegIccSegment(), 0xff, 0xd9])]);
+    new Blob([
+      new Uint8Array([
+        0xff,
+        0xd8,
+        ...prefix,
+        ...jpegIccSegment(1, 1, displayP3IccProfile()),
+        0xff,
+        0xd9,
+      ]),
+    ]);
 
   it("skips JPEG fill bytes and standalone markers before the ICC profile", async () => {
     await expect(readImageColorSpace(jpeg())).resolves.toBe("display-p3");
     await expect(readImageColorSpace(jpeg(0xff))).resolves.toBe("display-p3");
     await expect(readImageColorSpace(jpeg(0xff, 0x01, 0xff, 0xd0))).resolves.toBe("display-p3");
+  });
+
+  it("assembles JPEG ICC profile chunks by sequence number, not file order", async () => {
+    const profile = displayP3IccProfile();
+    const first = jpegIccSegment(1, 2, profile.subarray(0, 120));
+    const second = jpegIccSegment(2, 2, profile.subarray(120));
+    const jpegFrom = (...segments: number[][]) =>
+      new Blob([new Uint8Array([0xff, 0xd8, ...segments.flat(), 0xff, 0xd9])]);
+
+    await expect(readImageColorSpace(jpegFrom(first, second))).resolves.toBe("display-p3");
+    await expect(readImageColorSpace(jpegFrom(second, first))).resolves.toBe("display-p3");
+    const stray = jpegIccSegment(0, 1, profile.subarray(0, 4));
+    await expect(readImageColorSpace(jpegFrom(stray, second, first))).resolves.toBe("display-p3");
+    await expect(readImageColorSpace(jpegFrom(second))).resolves.toBe("srgb");
   });
 });
