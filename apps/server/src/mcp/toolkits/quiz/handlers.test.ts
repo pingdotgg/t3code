@@ -43,6 +43,27 @@ describe("quiz card reply visibility", () => {
     expect(shownTutorText(messages).count).toBe(321);
   });
 
+  it("keeps teaching and the learner's answer across server-created user messages", () => {
+    const teaching = "t".repeat(321);
+    const messages = [
+      at(26, "user", "The water beads on wax.\n\n(card card-1)"),
+      at(30, "assistant", "Right: wax repels water."),
+      at(36, "assistant", teaching),
+      {
+        ...at(40, "user", "Continue the lesson.\n\n(card server-message)"),
+        createdBy: "agent",
+        creationSource: "server",
+      },
+    ];
+    expect(shownTutorText(messages)).toMatchObject({
+      count: teaching.length,
+      answeredCard: true,
+      answeredCardId: "card-1",
+      answeredCardText: "The water beads on wax.",
+      visibleSinceAnswer: true,
+    });
+  });
+
   it("does not count promoted thinking summaries or course outlines", () => {
     const thinking = at(
       36,

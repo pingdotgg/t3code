@@ -53,12 +53,15 @@ export const shownTutorText = (
     readonly role: string;
     readonly text: string;
     readonly createdAt: DateTime.Utc;
+    readonly creationSource?: string;
   }>,
 ) => {
   const ordered = messages.toSorted(
     (a, b) => DateTime.toEpochMillis(a.createdAt) - DateTime.toEpochMillis(b.createdAt),
   );
-  const lastUser = ordered.findLastIndex((message) => message.role === "user");
+  const lastUser = ordered.findLastIndex(
+    (message) => message.role === "user" && message.creationSource !== "server",
+  );
   const texts: string[] = [];
   let verdictPending =
     lastUser !== -1 && withoutCardAnswerTag(ordered[lastUser]!.text) !== ordered[lastUser]!.text;

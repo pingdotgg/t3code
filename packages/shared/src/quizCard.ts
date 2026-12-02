@@ -138,6 +138,20 @@ function leadPicksOption(
 
 const collapse = (value: string) => value.trim().replace(/\s+/gu, " ");
 
+export function hasUnrenderedPictureMath(html: string): boolean {
+  if (/<script\b/iu.test(html)) return false;
+  const text = html
+    .replace(/<!--[^]*?-->/gu, " ")
+    .replace(/<(script|style)\b[^]*?<\/\1\s*>/giu, " ")
+    .replace(/<(?:"[^"]*"|'[^']*'|[^'">])*>/gu, " ");
+  if (/\\[a-z]+\b/iu.test(text)) return true;
+  if (/(?<![\p{L}\p{N}_])[a-z]_(?:[a-z0-9]{1,2}|\{[^{}]+\})(?![\p{L}\p{N}_])/iu.test(text))
+    return true;
+  return [...text.matchAll(/\$([^$]+)\$|\\\(([^]*?)\\\)|\\\[([^]*?)\\\]/gu)].some((match) =>
+    match.slice(1).some((content) => content !== undefined && /[\\_^{]/u.test(content)),
+  );
+}
+
 /** Whether `text` (HTML markup, scripts and styles ignored) states `answer` as a whole word or number. */
 export function statesAnswer(text: string, answer: string): boolean {
   const wanted = collapse(answer).replace(/[−–]/gu, "-");

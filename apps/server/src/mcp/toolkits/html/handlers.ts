@@ -1,6 +1,11 @@
 import { OrchestratorMcpFailure, TurnItemId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import { lessonCardAnswers, openLessonCardItemId, statesAnswer } from "@t3tools/shared/quizCard";
+import {
+  hasUnrenderedPictureMath,
+  lessonCardAnswers,
+  openLessonCardItemId,
+  statesAnswer,
+} from "@t3tools/shared/quizCard";
 import { lessonCardFromToolItem } from "@t3tools/shared/toolOutput";
 
 import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
@@ -104,6 +109,12 @@ const handlers = {
       const { thread } = yield* McpInvocationContext.requireThreadScope(scope, "html_render");
       const htmlRender = yield* HtmlRender.HtmlRender;
       const source = yield* pageSource(input);
+      if (input.html !== undefined && hasUnrenderedPictureMath(input.html))
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message:
+            'Pictures do not render TeX; write labels as plain words or Unicode, or use <sub>/<sup> in HTML (<tspan baseline-shift="sub"> in SVG). Then call html_render again.',
+        });
       if (input.html !== undefined) yield* refuseOpenCardSpoiler(input.html);
       const reference = yield* htmlRender
         .publish({ ...source, threadId: thread.threadId, title: input.title, height: input.height })
