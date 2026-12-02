@@ -8,7 +8,7 @@ import type {
 } from "@t3tools/contracts";
 import { FolderGit2Icon, LayersIcon, ListFilterIcon, TagIcon, UserIcon } from "lucide-react";
 import { T, useGT, plural, part } from "gt-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
 import {
@@ -96,7 +96,7 @@ export function IssueFiltersMenu(props: {
           onChange={props.onInvolvement}
         />
         {props.projects.length > 0 || props.hiddenProjects.size > 0 ? (
-          <MenuSub>
+          <ProjectsFilter on={props.projects.length > 8}>
             <MenuSubTrigger>
               <FolderGit2Icon aria-hidden className="size-3.5" />
               <span className="flex-1">{gt`Projects`}</span>
@@ -113,7 +113,7 @@ export function IssueFiltersMenu(props: {
                 onChange={props.onHiddenProjects}
               />
             </MenuSubPopup>
-          </MenuSub>
+          </ProjectsFilter>
         ) : null}
         <MenuSeparator />
         <MenuPrimitive.FilterProvider filter={null}>
@@ -163,6 +163,13 @@ export function IssueFiltersMenu(props: {
   );
 }
 
+function ProjectsFilter(p: { on: boolean; search?: ReactNode; children: ReactNode }) {
+  if (!p.on) return p.search ? p.children : <MenuSub>{p.children}</MenuSub>;
+  if (p.search) return [p.search, <MenuPrimitive.List key="l">{p.children}</MenuPrimitive.List>];
+  const sub = <MenuSub>{p.children}</MenuSub>;
+  return <MenuPrimitive.FilterProvider filter={null}>{sub}</MenuPrimitive.FilterProvider>;
+}
+
 function ProjectChoices(props: {
   projects: ReadonlyArray<ProjectFaviconProject & { readonly id: ProjectId }>;
   hidden: ReadonlySet<string>;
@@ -178,16 +185,20 @@ function ProjectChoices(props: {
     [...keys].map((key) => JSON.parse(key) as readonly [EnvironmentId, ProjectId]);
   const allShown = props.hidden.size === 0;
   return (
-    <>
-      {props.projects.length > 8 ? (
+    <ProjectsFilter
+      on={props.projects.length > 8}
+      search={
         <MenuSearchInput
+          key="s"
           autoFocus
+          render={<MenuPrimitive.Input />}
           value={query}
           onChange={(event) => setQuery(event.currentTarget.value)}
           placeholder={gt`Search projects`}
           aria-label={gt`Search projects`}
         />
-      ) : null}
+      }
+    >
       <MenuCheckboxItem
         checked={allShown}
         onCheckedChange={(shown) =>
@@ -223,7 +234,7 @@ function ProjectChoices(props: {
           </MenuCheckboxItem>
         );
       })}
-    </>
+    </ProjectsFilter>
   );
 }
 
