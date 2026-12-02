@@ -2963,7 +2963,7 @@ it.effect.each([
   },
   {
     read: "feed binding",
-    query: "c.patch_json AS patch, COALESCE(s.pending_enabled",
+    query: "JOIN kin_profile_changes c ON",
     line: "Kin couldn't check this turn whether this scheduled run feeds a watched number, so don't run it; send one line with kin_send saying this run was skipped.",
     turn: "feed",
   },
