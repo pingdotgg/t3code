@@ -494,38 +494,40 @@ describe("resolveComposerBottomRowMode", () => {
     override: null,
   } as const;
 
-  it("defaults to showing both custom controls and pinned models on new and existing threads when pins are available", () => {
+  it("defaults to both rows on a thread with no prompts yet", () => {
     expect(resolveComposerBottomRowMode(base)).toStrictEqual({
       canUsePinMode: true,
       mode: "both",
-    });
-    expect(resolveComposerBottomRowMode({ ...base, threadStarted: true })).toStrictEqual({
-      canUsePinMode: true,
-      mode: "both",
-    });
-    expect(resolveComposerBottomRowMode({ ...base, isTurnRunning: true })).toStrictEqual({
-      canUsePinMode: true,
-      mode: "both",
+      pinsOpenedManually: false,
     });
   });
 
-  it("defaults to custom controls while editing a queued prompt", () => {
-    expect(resolveComposerBottomRowMode({ ...base, isEditingQueuedMessage: true })).toStrictEqual({
-      canUsePinMode: true,
-      mode: "custom",
-    });
+  it("defaults to custom controls once the thread has prompts, a running turn, or a queued edit", () => {
+    for (const patch of [
+      { threadStarted: true },
+      { isTurnRunning: true },
+      { isEditingQueuedMessage: true },
+    ]) {
+      expect(resolveComposerBottomRowMode({ ...base, ...patch })).toStrictEqual({
+        canUsePinMode: true,
+        mode: "custom",
+        pinsOpenedManually: false,
+      });
+    }
   });
 
-  it("honors a per-prompt toggle override when pin mode is available", () => {
+  it("reopens pinned models manually as both rows with the toggle active", () => {
     expect(
       resolveComposerBottomRowMode({ ...base, threadStarted: true, override: "pins" }),
     ).toStrictEqual({
       canUsePinMode: true,
-      mode: "pins",
+      mode: "both",
+      pinsOpenedManually: true,
     });
     expect(resolveComposerBottomRowMode({ ...base, override: "custom" })).toStrictEqual({
       canUsePinMode: true,
       mode: "custom",
+      pinsOpenedManually: false,
     });
   });
 
@@ -535,12 +537,14 @@ describe("resolveComposerBottomRowMode", () => {
     ).toStrictEqual({
       canUsePinMode: false,
       mode: "custom",
+      pinsOpenedManually: false,
     });
     expect(
       resolveComposerBottomRowMode({ ...base, answeringQuestion: true, override: "pins" }),
     ).toStrictEqual({
       canUsePinMode: false,
       mode: "custom",
+      pinsOpenedManually: false,
     });
   });
 });

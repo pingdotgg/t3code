@@ -223,7 +223,7 @@ export function applyPinnedModelToDraft(input: {
   });
 }
 
-export type ComposerBottomRowMode = "both" | "pins" | "custom";
+export type ComposerBottomRowMode = "both" | "custom";
 
 export interface ComposerBottomRowModeInput {
   readonly hasPinnedModels: boolean;
@@ -232,23 +232,32 @@ export interface ComposerBottomRowModeInput {
   readonly threadStarted: boolean;
   readonly isTurnRunning: boolean;
   readonly isEditingQueuedMessage: boolean;
-  readonly override: Exclude<ComposerBottomRowMode, "both"> | null;
+  /** A manual toggle: "pins" opens the pinned models row beneath the custom controls. */
+  readonly override: "pins" | "custom" | null;
 }
 
 export function resolveComposerBottomRowMode(input: ComposerBottomRowModeInput): {
   readonly canUsePinMode: boolean;
   readonly mode: ComposerBottomRowMode;
+  readonly pinsOpenedManually: boolean;
 } {
   const canUsePinMode = input.hasPinnedModels && !input.answeringQuestion;
   if (!canUsePinMode) {
-    return { canUsePinMode: false, mode: "custom" };
+    return { canUsePinMode: false, mode: "custom", pinsOpenedManually: false };
   }
   if (input.override !== null) {
-    return { canUsePinMode: true, mode: input.override };
+    return {
+      canUsePinMode: true,
+      mode: input.override === "pins" ? "both" : "custom",
+      pinsOpenedManually: input.override === "pins",
+    };
   }
-  const showBothByDefault = !input.isEditingQueuedMessage;
+  // Only a thread with no prompts yet starts with the pinned models open.
+  const showBothByDefault =
+    !input.threadStarted && !input.isTurnRunning && !input.isEditingQueuedMessage;
   return {
     canUsePinMode: true,
     mode: showBothByDefault ? "both" : "custom",
+    pinsOpenedManually: false,
   };
 }

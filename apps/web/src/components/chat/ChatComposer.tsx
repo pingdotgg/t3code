@@ -243,7 +243,6 @@ import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
 import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
 import {
-  type ComposerBottomRowMode,
   getComposerPromptInjectionState,
   getComposerReasoningStep,
   applyPinnedModelToDraft,
@@ -272,8 +271,6 @@ import { ComposerControl } from "./ComposerControl";
 import { BookPinIcon } from "../Icons";
 
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
-const COMPOSER_PINS_FOOTER_WRAP_CLASS =
-  "flex-wrap gap-y-1.5 data-[pinned-models-wrapped=true]:gap-y-3 data-[pinned-models-wrapped=true]:pb-3";
 import { toastManager } from "../ui/toast";
 import { m as resolveMessage } from "../../i18n/messages";
 import { BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
@@ -338,11 +335,7 @@ import {
   useSubmitAfterPreparingImages,
 } from "./preparingComposerImages";
 import { HELD_COMPOSER_SEND_BANNER_ID } from "./ComposerHeldSendBanner";
-import {
-  ComposerControlsBar,
-  ComposerPinnedModelsRow,
-  resolveVisiblePinnedModels,
-} from "./ComposerControlsBar";
+import { ComposerControlsBar, ComposerPinnedModelsRow } from "./ComposerControlsBar";
 import { composerCommandKeyHandler } from "./composerCommandKey";
 import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
 import { useFreshSessionArmed } from "./freshSessionArms";
@@ -1172,7 +1165,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerPinModeScopeKey = `${composerDraftTargetKey}:${hasStartedThread ? "1" : "0"}:${isEditingQueuedMessage ? "edit" : "compose"}`;
   const [composerModeOverride, setComposerModeOverride] = useState<{
     scopeKey: string;
-    mode: Exclude<ComposerBottomRowMode, "both">;
+    mode: "pins" | "custom";
   } | null>(null);
   const [pendingPinnedModel, setPendingPinnedModel] = useState<{
     pin: ModelPin;
@@ -1213,7 +1206,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const mobileComposerExpandInFlightRef = useRef(false);
   const pendingThreadImportsRef = useRef<Map<string, number>>(new Map());
   const isRevertingCheckpointRef = useRef(isRevertingCheckpoint);
-  const isPinViewOpenRef = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the committed checkpoint revert flag to a ref read by async handlers
   useLayoutEffect(() => {
     isRevertingCheckpointRef.current = isRevertingCheckpoint;
@@ -2500,36 +2492,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
       });
       return false;
-    }
-    if (isPinViewOpenRef.current) {
-      event?.preventDefault();
-      if (
-        (!hasMessageToSend && promptRef.current.trim().length === 0 && !showResumeAction) ||
-        providerCatalogPending ||
-        !canOperateThread ||
-        !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
-      ) {
-        return false;
-      }
-      const firstVisiblePin = resolveVisiblePinnedModels({
-        pins: settings.pins,
-        pendingPinnedModel,
-        providerInstanceEntries,
-        modelOptionsByInstance,
-      })[0];
-      if (
-        !firstVisiblePin ||
-        getModelDisabledReason(firstVisiblePin.pin.provider, firstVisiblePin.resolvedSlug) !== null
-      ) {
-        return false;
-      }
-      // Flush the selected pin before submitting so getSendContext reads the new model synchronously.
-      flushSync(() => {
-        handleSelectPinnedModel(firstVisiblePin.pin, firstVisiblePin.resolvedSlug, {
-          focus: false,
-        });
-      });
-      return submitComposerRef.current(dispatchMode, submissionIntent, options);
     }
     if (submissionBlocked || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) {
       event?.preventDefault();
@@ -3912,7 +3874,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         providerInstanceEntries.some(
           (entry) => entry.instanceId === pendingPinnedModel.pin.provider,
         )));
-  const { canUsePinMode, mode: composerBottomRowMode } = resolveComposerBottomRowMode({
+  const {
+    canUsePinMode,
+    mode: composerBottomRowMode,
+    pinsOpenedManually,
+  } = resolveComposerBottomRowMode({
     hasPinnedModels,
     answeringQuestion: pendingPrimaryAction !== null,
     threadStarted: hasStartedThread,
@@ -3922,15 +3888,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerModeOverride?.scopeKey === composerPinModeScopeKey ? composerModeOverride.mode : null,
   });
   const showBothComposerRows = composerBottomRowMode === "both";
-  const isPinViewOpen = composerBottomRowMode === "pins";
-  const showCustomControlsInBottomRow = !isPinViewOpen;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the active pin-view state to a ref checked by submit handlers
-  useLayoutEffect(() => {
-    isPinViewOpenRef.current = isPinViewOpen;
-  }, [isPinViewOpen]);
-  const modeSwapLabel = showCustomControlsInBottomRow ? gt("Pinned models") : gt("Custom model");
+  const modeSwapLabel = gt("Pinned models");
   const modeSwapButton =
-    canUsePinMode && !showBothComposerRows ? (
+    canUsePinMode && (!showBothComposerRows || pinsOpenedManually) ? (
       <Tooltip>
         <TooltipTrigger
           render={
@@ -3938,18 +3898,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               type="button"
               size="sm"
               aria-label={modeSwapLabel}
-              aria-pressed={isPinViewOpen}
+              aria-pressed={pinsOpenedManually}
               data-chat-model-pins-expand="true"
               onPointerDown={(event) => event.preventDefault()}
               onClick={() =>
                 setComposerModeOverride({
                   scopeKey: composerPinModeScopeKey,
-                  mode: showCustomControlsInBottomRow ? "pins" : "custom",
+                  mode: pinsOpenedManually ? "custom" : "pins",
                 })
               }
               className={cn(
                 "size-8 shrink-0 p-0 sm:size-7",
-                isPinViewOpen &&
+                pinsOpenedManually &&
                   "bg-info/15 text-info-foreground hover:bg-info/20 hover:text-info-foreground aria-pressed:bg-info/15 aria-pressed:text-info-foreground aria-pressed:hover:bg-info/20 [&_svg:not([class*='text-'])]:text-info-foreground",
               )}
             />
@@ -4007,7 +3967,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         />
       </>
     ) : null;
-  const composerFooterModelControls = showCustomControlsInBottomRow ? (
+  const composerFooterModelControls = (
     <div
       ref={attachExpandedComposerControls}
       data-chat-composer-controls="footer"
@@ -4019,21 +3979,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     >
       {composerControls}
     </div>
-  ) : (
-    <ComposerPinnedModelsRow
-      environmentId={environmentId}
-      showProviderUnavailable={showProviderUnavailable}
-      providerCatalogPending={providerCatalogPending}
-      disabled={!canOperateThread}
-      providerInstanceEntries={providerInstanceEntries}
-      modelOptionsByInstance={modelOptionsByInstance}
-      getModelDisabledReason={getModelDisabledReason}
-      onSelectPin={handleSelectPinnedModelStable}
-      pendingPinnedModel={pendingPinnedModel}
-      onPendingPinnedModelEntered={() => setPendingPinnedModel(null)}
-      inline
-      className={cn(dictationTakesFooter && "hidden")}
-    />
   );
   return (
     <form
@@ -4459,7 +4404,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   data-chat-composer-footer="true"
                   className={cn(
                     "relative flex min-w-0 items-center overflow-visible px-2 pb-2",
-                    showCustomControlsInBottomRow ? "flex-nowrap" : COMPOSER_PINS_FOOTER_WRAP_CLASS,
+                    "flex-nowrap",
                     pendingUserInputs.length > 0 && "pt-2",
                     showMobilePendingAnswerActions &&
                       speechInput.state.phase === "idle" &&
@@ -4473,79 +4418,56 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     data-chat-composer-primary-actions-compact={
                       isComposerPrimaryActionsCompact ? "true" : "false"
                     }
-                    className={cn(
-                      "flex min-w-0 flex-1 items-center gap-2",
-                      showCustomControlsInBottomRow
-                        ? "flex-nowrap justify-end"
-                        : "flex-wrap justify-start",
-                    )}
+                    className={cn("flex min-w-0 flex-1 flex-nowrap items-center justify-end gap-2")}
                   >
                     {composerFooterModelControls}
-                    {showCustomControlsInBottomRow ? (
-                      <ComposerFooterPrimaryActions
-                        // Stop state belongs to one thread; the composer stays mounted across threads.
-                        key={`${environmentId}:${activeThreadId ?? "new"}`}
-                        compact={isComposerPrimaryActionsCompact}
-                        canOperateThread={canOperateThread}
-                        pendingAction={pendingPrimaryAction}
-                        isRunning={
-                          (phase === "running" || phase === "connecting") && !draftRunsLocally
-                        }
-                        canInterrupt={canInterrupt}
-                        runId={activeThread?.runtime?.activeRunId ?? null}
-                        followUpBehavior={followUpBehavior}
-                        canSteer={canSteer}
-                        alternateShortcutLabel={shortcutLabelForCommand(
-                          keybindings,
-                          "composer.sendAlternate",
-                          {
-                            context: {
-                              composerFocus: true,
-                              draftThreadRoute: routeKind === "draft",
-                              turnRunning: true,
-                              composerRequiresModifier: composerRequiresModifier(
-                                settings.sendShortcut,
-                                prompt,
-                              ),
-                            },
+                    <ComposerFooterPrimaryActions
+                      // Stop state belongs to one thread; the composer stays mounted across threads.
+                      key={`${environmentId}:${activeThreadId ?? "new"}`}
+                      compact={isComposerPrimaryActionsCompact}
+                      canOperateThread={canOperateThread}
+                      pendingAction={pendingPrimaryAction}
+                      isRunning={
+                        (phase === "running" || phase === "connecting") && !draftRunsLocally
+                      }
+                      canInterrupt={canInterrupt}
+                      runId={activeThread?.runtime?.activeRunId ?? null}
+                      followUpBehavior={followUpBehavior}
+                      canSteer={canSteer}
+                      alternateShortcutLabel={shortcutLabelForCommand(
+                        keybindings,
+                        "composer.sendAlternate",
+                        {
+                          context: {
+                            composerFocus: true,
+                            draftThreadRoute: routeKind === "draft",
+                            turnRunning: true,
+                            composerRequiresModifier: composerRequiresModifier(
+                              settings.sendShortcut,
+                              prompt,
+                            ),
                           },
-                        )}
-                        voiceInputActive={voiceInputActive}
-                        isSendBusy={isSendBusy}
-                        isSendHeld={composerSendHeld}
-                        sendDisabledReason={primaryActionSendDisabledReason}
-                        isEnvironmentUnavailable={primaryActionEnvironmentUnavailable}
-                        isPreparingWorktree={isPreparingWorktree}
-                        hasSendableContent={hasMessageToSend || voiceInputActive}
-                        canResume={showResumeAction}
-                        preserveComposerFocusOnPointerDown={isMobileViewport}
-                        isEditingQueuedMessage={isEditingQueuedMessage}
-                        onSubmitMessage={handleSubmitMessageStable}
-                        onResume={onResume}
-                        onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}
-                        onInterrupt={handleInterruptPrimaryActionStable}
-                        compactBeforeSendTokens={props.resumeCompactionTokens}
-                        hideCompactToggle={dictationTakesFooter}
-                        keepFullHistory={props.keepFullHistory}
-                        onToggleKeepFullHistory={props.onToggleKeepFullHistory}
-                      >
-                        <VoiceInputSetup
-                          environmentId={speechInput.transcriptionEnvironmentId}
-                          open={speechInput.setup.open}
-                          step={speechInput.setup.step}
-                          status={speechInput.status}
-                          model={speechInput.setup.model}
-                          language={speechInput.setup.language}
-                          downloading={speechInput.setup.downloading}
-                          error={speechInput.setup.error}
-                          onOpenChange={speechInput.setup.setOpen}
-                          onRetryCatalog={speechInput.setup.retryCatalog}
-                          onDownload={() => void speechInput.setup.download()}
-                          onCancelDownload={() => void speechInput.setup.cancelDownload()}
-                          onStartRecording={() => void speechInput.setup.startRecording()}
-                        />
-                      </ComposerFooterPrimaryActions>
-                    ) : (
+                        },
+                      )}
+                      voiceInputActive={voiceInputActive}
+                      isSendBusy={isSendBusy}
+                      isSendHeld={composerSendHeld}
+                      sendDisabledReason={primaryActionSendDisabledReason}
+                      isEnvironmentUnavailable={primaryActionEnvironmentUnavailable}
+                      isPreparingWorktree={isPreparingWorktree}
+                      hasSendableContent={hasMessageToSend || voiceInputActive}
+                      canResume={showResumeAction}
+                      preserveComposerFocusOnPointerDown={isMobileViewport}
+                      isEditingQueuedMessage={isEditingQueuedMessage}
+                      onSubmitMessage={handleSubmitMessageStable}
+                      onResume={onResume}
+                      onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}
+                      onInterrupt={handleInterruptPrimaryActionStable}
+                      compactBeforeSendTokens={props.resumeCompactionTokens}
+                      hideCompactToggle={dictationTakesFooter}
+                      keepFullHistory={props.keepFullHistory}
+                      onToggleKeepFullHistory={props.onToggleKeepFullHistory}
+                    >
                       <VoiceInputSetup
                         environmentId={speechInput.transcriptionEnvironmentId}
                         open={speechInput.setup.open}
@@ -4561,7 +4483,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         onCancelDownload={() => void speechInput.setup.cancelDownload()}
                         onStartRecording={() => void speechInput.setup.startRecording()}
                       />
-                    )}
+                    </ComposerFooterPrimaryActions>
                   </div>
                 </div>
                 {showBothComposerRows && !dictationTakesFooter ? (
