@@ -2033,6 +2033,7 @@ function KinChatFeed(props: {
             }}
           >
             <KinPresenceLines
+              environmentId={props.environmentId}
               presence={props.presence}
               held={props.held}
               direct={props.direct}
