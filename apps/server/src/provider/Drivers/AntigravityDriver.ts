@@ -10,6 +10,8 @@ import {
 } from "@t3tools/contracts";
 import {
   createProviderVersionAdvisory,
+  homebrewOwnershipFromCommandPath,
+  isNixStoreCommandPath,
   makeManualOnlyProviderMaintenanceCapabilities,
   makeProviderMaintenanceCapabilities,
   normalizeCommandPath,
@@ -47,6 +49,7 @@ import {
 } from "../../textGeneration/AntigravityTextGeneration.ts";
 import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
+import { isLauncherExecutable } from "../localBinaryProbe.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
 import {
@@ -154,6 +157,133 @@ function antigravityPathMaintenanceCapabilities(input: {
   };
 }
 
+function isAntigravityOfficialStandalonePath(input: {
+  readonly realCommandPath: string;
+  readonly platform: NodeJS.Platform;
+  readonly userHome: string;
+  readonly realUserHome: string;
+  readonly localAppData: string | null;
+  readonly realLocalAppData: string | null;
+  readonly path: Path.Path;
+}): boolean {
+  const normalizedReal = normalizeCommandPath(input.realCommandPath);
+  if (input.platform === "win32") {
+    const roots = [
+      input.localAppData,
+      input.realLocalAppData,
+      ...(input.localAppData === null
+        ? [
+            input.path.join(input.userHome, "AppData", "Local"),
+            input.path.join(input.realUserHome, "AppData", "Local"),
+          ]
+        : []),
+    ].filter((root): root is string => root !== null);
+    return roots.some(
+      (root) =>
+        normalizedReal === normalizeCommandPath(input.path.join(root, "agy", "bin", "agy.exe")),
+    );
+  }
+  return [
+    input.path.join(input.userHome, ".local", "bin", "agy"),
+    input.path.join(input.realUserHome, ".local", "bin", "agy"),
+  ].some((candidate) => normalizedReal === normalizeCommandPath(candidate));
+}
+
+// Prove standalone ownership before offering `agy update`; leave package-managed, wrapped,
+// read-only, or non-standard PATH installs manual-only.
+const resolveAntigravityPathMaintenance = Effect.fn(
+  "AntigravityDriver.resolveAntigravityPathMaintenance",
+)(function* (input: {
+  readonly executablePath: string;
+  readonly latestVersion: string | null;
+  readonly lookupLatestVersion: Effect.Effect<string | null>;
+  readonly env: NodeJS.ProcessEnv;
+  readonly platform: NodeJS.Platform;
+  readonly userHome: string;
+  readonly fileSystem: FileSystem.FileSystem;
+  readonly path: Path.Path;
+}): Effect.fn.Return<ProviderMaintenanceCapabilities> {
+  const manual = (installPath?: string) =>
+    makeManualOnlyProviderMaintenanceCapabilities({
+      provider: DRIVER,
+      packageName: null,
+      ...(installPath ? { installPath } : {}),
+    });
+  const realCommandPath = yield* input.fileSystem
+    .realPath(input.executablePath)
+    .pipe(Effect.orElseSucceed(() => null));
+  if (realCommandPath === null) {
+    return manual(input.executablePath);
+  }
+  const commandPaths = [input.executablePath, realCommandPath];
+  if (
+    commandPaths.some(isNixStoreCommandPath) ||
+    homebrewOwnershipFromCommandPath(realCommandPath) !== null
+  ) {
+    return manual(realCommandPath);
+  }
+  const launcher = yield* isLauncherExecutable({
+    realExecutablePath: realCommandPath,
+    platform: input.platform,
+    fs: input.fileSystem,
+    path: input.path,
+  });
+  if (launcher) {
+    return manual(realCommandPath);
+  }
+  const realUserHome = yield* input.fileSystem
+    .realPath(input.userHome)
+    .pipe(Effect.orElseSucceed(() => input.userHome));
+  const localAppData =
+    input.platform === "win32"
+      ? Object.entries(input.env)
+          .findLast(([key]) => key.toUpperCase() === "LOCALAPPDATA")?.[1]
+          ?.trim() || null
+      : null;
+  const realLocalAppData =
+    localAppData === null
+      ? null
+      : yield* input.fileSystem
+          .realPath(localAppData)
+          .pipe(Effect.orElseSucceed(() => localAppData));
+  if (
+    !isAntigravityOfficialStandalonePath({
+      realCommandPath,
+      platform: input.platform,
+      userHome: input.userHome,
+      realUserHome,
+      localAppData,
+      realLocalAppData,
+      path: input.path,
+    })
+  ) {
+    return manual(realCommandPath);
+  }
+  const writable = yield* input.fileSystem.access(realCommandPath, { writable: true }).pipe(
+    Effect.andThen(
+      input.fileSystem.access(input.path.dirname(realCommandPath), { writable: true }),
+    ),
+    Effect.as(true),
+    Effect.orElseSucceed(() => false),
+  );
+  if (!writable) {
+    return manual(realCommandPath);
+  }
+  return antigravityPathMaintenanceCapabilities({
+    executablePath: realCommandPath,
+    latestVersion: input.latestVersion,
+    lookupLatestVersion: input.lookupLatestVersion,
+    env: input.env,
+    platform: input.platform,
+  });
+});
+
+interface AntigravityActiveObservation {
+  readonly executable: AntigravityInstallation.AntigravityExecutable;
+  readonly pathCompatible: boolean;
+  readonly pathMaintenance: ProviderMaintenanceCapabilities | undefined;
+}
+
 /**
  * The managed runtime can only move to the release the installation offers, so any other
  * version is behind it, the same rule as the setup section's update button.
@@ -171,22 +301,19 @@ function antigravityManagedMaintenanceCapabilities(
   };
 }
 
-// Route advisories by whichever runtime T3 resolves: PATH `agy` updates via `agy update` against
-// the channel manifest, while T3's managed download updates through the installer.
+// Route advisories by whichever runtime T3 resolves: standalone PATH `agy` updates via
+// `agy update`, other PATH installs stay manual-only, and managed installs use the installer.
 function withVersionAdvisory(input: {
   readonly snapshot: ServerProvider;
   readonly state: ProviderInstallState | undefined;
   readonly manifestLatestVersion: string | null;
-  readonly activeExecutable: AntigravityInstallation.AntigravityExecutable | undefined;
+  readonly activeObservation: AntigravityActiveObservation | undefined;
   readonly runManagedUpdate: ProviderMaintenanceManagedAction["run"];
-  readonly lookupLatestVersion: Effect.Effect<string | null>;
-  readonly env: NodeJS.ProcessEnv;
-  readonly platform: NodeJS.Platform;
 }): ServerProvider {
-  const { snapshot, state, manifestLatestVersion, activeExecutable } = input;
+  const { snapshot, state, manifestLatestVersion, activeObservation } = input;
   if (state === undefined) return snapshot;
-  if (activeExecutable?.source === "path") {
-    const currentVersion = activeExecutable.version ?? snapshot.version;
+  if (activeObservation?.executable.source === "path") {
+    const currentVersion = activeObservation.executable.version ?? snapshot.version;
     if (!currentVersion || manifestLatestVersion === null) return snapshot;
     return {
       ...snapshot,
@@ -195,13 +322,7 @@ function withVersionAdvisory(input: {
         currentVersion,
         latestVersion: manifestLatestVersion,
         checkedAt: snapshot.checkedAt,
-        maintenanceCapabilities: antigravityPathMaintenanceCapabilities({
-          executablePath: activeExecutable.executablePath,
-          latestVersion: manifestLatestVersion,
-          lookupLatestVersion: input.lookupLatestVersion,
-          env: input.env,
-          platform: input.platform,
-        }),
+        maintenanceCapabilities: activeObservation.pathMaintenance ?? manualAntigravityMaintenance,
       }),
     };
   }
@@ -393,8 +514,7 @@ export const AntigravityDriver: ProviderDriver<
         });
       }
     });
-    let activeExecutable: AntigravityInstallation.AntigravityExecutable | undefined;
-    let activePathCompatible = false;
+    let activeObservation: AntigravityActiveObservation | undefined;
     const resolveMaintenance = Effect.gen(function* () {
       const state = yield* managedRuntimeState;
       if (state === undefined) return manualAntigravityMaintenance;
@@ -402,14 +522,16 @@ export const AntigravityDriver: ProviderDriver<
         .resolve(settings.binaryPath, processEnvironment)
         .pipe(Effect.option);
       if (Option.isSome(resolved)) {
-        activeExecutable = resolved.value;
         if (resolved.value.source === "path") {
-          return antigravityPathMaintenanceCapabilities({
+          return yield* resolveAntigravityPathMaintenance({
             executablePath: resolved.value.executablePath,
             latestVersion: yield* installation.latestVersion,
             lookupLatestVersion: installation.fetchLatestVersion,
             env: processEnvironment,
             platform: hostPlatform,
+            userHome,
+            fileSystem,
+            path,
           });
         }
         if (resolved.value.source === "managed") {
@@ -429,7 +551,9 @@ export const AntigravityDriver: ProviderDriver<
         Effect.map(([catalog, state, manifestLatestVersion, checksEnabled]) => {
           const snapshot = stampIdentity(ModelCatalog.applyModelCatalog(draft, catalog));
           const canInstall =
-            installation.supported && settings.binaryPath.trim() === "" && !activePathCompatible;
+            installation.supported &&
+            settings.binaryPath.trim() === "" &&
+            !(activeObservation?.pathCompatible ?? false);
           return withVersionAdvisory({
             snapshot: {
               ...snapshot,
@@ -440,11 +564,8 @@ export const AntigravityDriver: ProviderDriver<
             },
             state: checksEnabled ? state : undefined,
             manifestLatestVersion: checksEnabled ? manifestLatestVersion : null,
-            activeExecutable,
+            activeObservation,
             runManagedUpdate: updateManagedRuntime,
-            lookupLatestVersion: installation.fetchLatestVersion,
-            env: processEnvironment,
-            platform: hostPlatform,
           });
         }),
       );
@@ -807,8 +928,7 @@ export const AntigravityDriver: ProviderDriver<
       const executable = yield* installation.resolve(settings.binaryPath, processEnvironment).pipe(
         Effect.tapError(() =>
           Effect.sync(() => {
-            activeExecutable = undefined;
-            activePathCompatible = false;
+            activeObservation = undefined;
           }),
         ),
         Effect.mapError(
@@ -821,8 +941,19 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
-      activeExecutable = executable;
-      activePathCompatible = false;
+      const pathMaintenance =
+        executable.source === "path"
+          ? yield* resolveAntigravityPathMaintenance({
+              executablePath: executable.executablePath,
+              latestVersion: null,
+              lookupLatestVersion: installation.fetchLatestVersion,
+              env: processEnvironment,
+              platform: hostPlatform,
+              userHome,
+              fileSystem,
+              path,
+            })
+          : undefined;
       if (managedState !== undefined && executable.source === "path" && !checkedBeforeResolve) {
         yield* Effect.forkIn(installation.checkForUpdate, driverScope);
       }
@@ -849,10 +980,15 @@ export const AntigravityDriver: ProviderDriver<
       if (version) {
         const refused = yield* runtimeIncompatibility(executable, version);
         if (refused) {
+          activeObservation = { executable, pathCompatible: false, pathMaintenance };
           return yield* new AntigravityProbeIncompatibility({ version, detail: refused.detail });
         }
       }
-      activePathCompatible = executable.source === "path";
+      activeObservation = {
+        executable,
+        pathCompatible: executable.source === "path",
+        pathMaintenance,
+      };
       return {
         protocolVersion: 1,
         ...(invalidatedVersion === undefined ? {} : { invalidatedVersion }),
@@ -904,7 +1040,8 @@ export const AntigravityDriver: ProviderDriver<
               ? managedRuntimeState.pipe(
                   Effect.flatMap((state) =>
                     state !== undefined &&
-                    (state.installedVersion != null || activeExecutable?.source === "path")
+                    (state.installedVersion != null ||
+                      activeObservation?.executable.source === "path")
                       ? Effect.forkIn(installation.checkForUpdate, driverScope)
                       : Effect.void,
                   ),

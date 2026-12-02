@@ -1251,6 +1251,67 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           executablePath: externalExecutable,
           version: "1.5.19",
         });
+
+        // A timed-out probe must retry after the bounded cooldown instead of staying cached forever.
+        let timeoutAttempts = 0;
+        const slowBinDir = path.join(baseDir, "slow-bin");
+        const slowAgy = path.join(slowBinDir, "agy");
+        yield* fs.makeDirectory(slowBinDir);
+        yield* fs.writeFileString(slowAgy, "\x7fELF-fake-agy", { mode: 0o755 });
+        const hungSpawned = yield* Deferred.make<void>();
+        const retryingSpawner = ChildProcessSpawner.make((command) =>
+          Effect.gen(function* () {
+            if (command._tag !== "StandardCommand") {
+              return yield* Effect.die("unexpected command");
+            }
+            timeoutAttempts += 1;
+            const isVersion = command.args[0] === "--version";
+            const shouldHang = timeoutAttempts === 1;
+            if (shouldHang) {
+              yield* Deferred.succeed(hungSpawned, undefined);
+            }
+            return ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(999),
+              stdin: Sink.drain,
+              stdout: shouldHang
+                ? Stream.never
+                : Stream.fromIterable([new TextEncoder().encode(isVersion ? "1.5.18\n" : "acp\n")]),
+              stderr: Stream.empty,
+              all: Stream.empty,
+              exitCode: shouldHang ? Effect.never : Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+              isRunning: Effect.succeed(shouldHang),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            });
+          }),
+        );
+        const { installation: retryInstallation } = yield* makeHarness({
+          baseDir,
+          spawner: retryingSpawner,
+        });
+        const firstAttempt = yield* retryInstallation
+          .resolve(undefined, { PATH: slowBinDir })
+          .pipe(Effect.flip, Effect.forkScoped);
+        yield* Deferred.await(hungSpawned);
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust("5 seconds");
+        expect(yield* Fiber.join(firstAttempt)).toMatchObject({ operation: "resolve" });
+        expect(timeoutAttempts).toBe(1);
+        // Within the cooldown, passive lookups reuse the cached miss without respawning.
+        expect(
+          yield* retryInstallation.resolve(undefined, { PATH: slowBinDir }).pipe(Effect.flip),
+        ).toMatchObject({ operation: "resolve" });
+        expect(timeoutAttempts).toBe(1);
+        // Once the cooldown elapses, the next lookup re-probes and succeeds.
+        yield* TestClock.adjust("60 seconds");
+        expect(yield* retryInstallation.resolve(undefined, { PATH: slowBinDir })).toMatchObject({
+          source: "path",
+          executablePath: slowAgy,
+          version: "1.5.18",
+        });
+        expect(timeoutAttempts).toBe(3);
       }),
   );
 
@@ -1336,7 +1397,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
     "blocks removal of custom managed paths and leaves external executables and profiles intact",
     () =>
       Effect.gen(function* () {
-        const { installation, fs, path, baseDir } = yield* makeHarness({ previous: true });
+        let externalSpawns = 0;
+        const trackingSpawner = ChildProcessSpawner.make(() => {
+          externalSpawns += 1;
+          return Effect.die("remove() must not spawn external CLIs while checking protected paths");
+        });
+        const { installation, fs, path, baseDir } = yield* makeHarness({
+          previous: true,
+          spawner: trackingSpawner,
+        });
         const managed = yield* installation.resolve();
         const externalDirectory = path.join(baseDir, "external");
         const profileDirectory = path.join(baseDir, "providers", "antigravity", "profile");
@@ -1353,6 +1422,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         });
         yield* expectPreviousRelease(installation);
         yield* installation.remove([externalExecutable]);
+        expect(externalSpawns).toBe(0);
         expect(yield* installation.state).toMatchObject({
           phase: "idle",
           operationId: null,

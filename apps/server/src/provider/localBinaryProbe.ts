@@ -1,3 +1,4 @@
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -71,18 +72,26 @@ export interface LocalBinaryProbeCache<T = string> {
   readonly clear: () => void;
 }
 
+const DEFAULT_RETRY_AFTER_MS = 60_000;
+
 export function makeLocalBinaryProbeCache<T = string>(input: {
   readonly probePath: string;
   readonly fs: FileSystem.FileSystem;
   readonly path: Path.Path;
   readonly toPersisted?: (value: T) => string | null;
   readonly fromPersisted?: (version: string) => T;
+  readonly shouldRetry?: (value: T | null) => boolean;
+  readonly retryAfterMs?: number;
 }): LocalBinaryProbeCache<T> {
-  const { probePath, fs, path } = input;
+  const { probePath, fs, path, shouldRetry } = input;
+  const retryAfterMs = input.retryAfterMs ?? DEFAULT_RETRY_AFTER_MS;
   const toPersisted =
     input.toPersisted ?? ((value: T) => (typeof value === "string" ? value : null));
   const fromPersisted = input.fromPersisted ?? ((version: string) => version as unknown as T);
-  const cache = new Map<string, { readonly fingerprint: string; readonly value: T | null }>();
+  const cache = new Map<
+    string,
+    { readonly fingerprint: string; readonly value: T | null; readonly expiresAt: number | null }
+  >();
 
   const readPersisted = (executablePath: string, fingerprint: string) =>
     fs.readFileString(probePath).pipe(
@@ -103,11 +112,17 @@ export function makeLocalBinaryProbeCache<T = string>(input: {
       persists,
       run,
     }) {
+      const now = yield* Clock.currentTimeMillis;
       const cached = cache.get(cacheKey);
-      if (cached?.fingerprint === fingerprint) return cached.value;
+      if (
+        cached?.fingerprint === fingerprint &&
+        (cached.expiresAt === null || now < cached.expiresAt)
+      ) {
+        return cached.value;
+      }
       const persisted = persists ? yield* readPersisted(executablePath, fingerprint) : null;
       if (persisted !== null) {
-        cache.set(cacheKey, { fingerprint, value: persisted });
+        cache.set(cacheKey, { fingerprint, value: persisted, expiresAt: null });
         return persisted;
       }
       const value = yield* run;
@@ -122,7 +137,10 @@ export function makeLocalBinaryProbeCache<T = string>(input: {
           Effect.ignore,
         );
       }
-      cache.set(cacheKey, { fingerprint, value });
+      const expiresAt = shouldRetry?.(value)
+        ? (yield* Clock.currentTimeMillis) + retryAfterMs
+        : null;
+      cache.set(cacheKey, { fingerprint, value, expiresAt });
       return value;
     }),
     clear: () => {

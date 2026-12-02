@@ -805,19 +805,27 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
   );
 
   it.effect.skipIf(windowsHost)(
-    "routes outdated PATH agy updates through agy update even when an older managed runtime exists",
+    "routes outdated standalone PATH agy updates through agy update even when an older managed runtime exists",
     () =>
       Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const fakeHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-home-" });
+        const standalonePath = path.join(fakeHome, ".local", "bin", "agy");
+        yield* fs.makeDirectory(path.dirname(standalonePath), { recursive: true });
+        yield* fs.writeFileString(standalonePath, "\x7fELF-fake-agy", { mode: 0o755 });
+        const realStandalonePath = yield* fs.realPath(standalonePath);
+
         const h = yield* makeHarness({
+          environment: [{ name: "HOME", value: fakeHome }],
           installState: {
             ...outdatedManagedRuntime,
             installedVersion: "1.5.10",
             version: "1.5.18",
           },
         });
-        const pathAgy = yield* h.makeExecutable("1.5.11", { agentVersion: "1.5.11" });
         h.controls.selected = {
-          ...pathAgy,
+          executablePath: standalonePath,
           source: "path",
           version: "1.5.11",
           managedVersionDirectory: null,
@@ -837,7 +845,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         const maintenance = yield* h.instance.snapshot.resolveMaintenance();
         expect(maintenance.managedUpdate).toBeUndefined();
         expect(maintenance.update).toMatchObject({
-          executable: pathAgy.executablePath,
+          executable: realStandalonePath,
           args: ["update"],
           command: "agy update",
         });
@@ -851,7 +859,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           version: "1.5.20",
         });
         h.controls.selected = {
-          ...pathAgy,
+          executablePath: standalonePath,
           source: "path",
           version: "1.5.18",
           managedVersionDirectory: null,
@@ -861,6 +869,141 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           status: "current",
           latestVersion: "1.5.18",
         });
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "keeps package-managed, wrapped, read-only, and non-standard PATH agy installs manual-only",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const fakeHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-manual-home-" });
+        const localBin = path.join(fakeHome, ".local", "bin");
+        yield* fs.makeDirectory(localBin, { recursive: true });
+
+        // 1. A wrapper script at ~/.local/bin/agy must stay manual-only.
+        const wrapperPath = path.join(localBin, "agy");
+        yield* fs.writeFileString(wrapperPath, '#!/bin/sh\nexec /opt/agy "$@"\n', { mode: 0o755 });
+        const realWrapperPath = yield* fs.realPath(wrapperPath);
+
+        // 2. A Homebrew Cellar binary symlinked from PATH must stay manual-only.
+        const brewTarget = path.join(
+          fakeHome,
+          "opt",
+          "homebrew",
+          "Cellar",
+          "agy",
+          "1.5.11",
+          "bin",
+          "agy",
+        );
+        yield* fs.makeDirectory(path.dirname(brewTarget), { recursive: true });
+        yield* fs.writeFileString(brewTarget, "\x7fELF-brew-agy", { mode: 0o755 });
+        const brewLink = path.join(fakeHome, "brew-bin", "agy");
+        yield* fs.makeDirectory(path.dirname(brewLink), { recursive: true });
+        yield* fs.symlink(brewTarget, brewLink);
+        const realBrewTarget = yield* fs.realPath(brewTarget);
+
+        // 3. A native binary outside ~/.local/bin must stay manual-only.
+        const customDirBinary = path.join(fakeHome, "custom-bin", "agy");
+        yield* fs.makeDirectory(path.dirname(customDirBinary), { recursive: true });
+        yield* fs.writeFileString(customDirBinary, "\x7fELF-custom-agy", { mode: 0o755 });
+        const realCustomBinary = yield* fs.realPath(customDirBinary);
+
+        const h = yield* makeHarness({
+          environment: [{ name: "HOME", value: fakeHome }],
+          installState: {
+            ...noManagedRuntime,
+            version: "1.5.18",
+          },
+        });
+
+        for (const [candidate, expectedInstallPath] of [
+          [wrapperPath, realWrapperPath],
+          [brewLink, realBrewTarget],
+          [customDirBinary, realCustomBinary],
+        ] as const) {
+          h.controls.selected = {
+            executablePath: candidate,
+            source: "path",
+            version: "1.5.11",
+            managedVersionDirectory: null,
+          };
+          yield* h.instance.snapshot.refresh;
+          const snapshot = yield* h.instance.snapshot.getSnapshot;
+          expect(snapshot.setup?.canInstall).toBe(false);
+          expect(snapshot.versionAdvisory).toMatchObject({
+            status: "behind_latest",
+            currentVersion: "1.5.11",
+            latestVersion: "1.5.18",
+            canUpdate: false,
+            updateCommand: null,
+          });
+          expect(snapshot.versionAdvisory?.message).toContain(expectedInstallPath);
+          const maintenance = yield* h.instance.snapshot.resolveMaintenance();
+          expect(maintenance.update).toBeNull();
+          expect(maintenance.managedUpdate).toBeUndefined();
+          expect(maintenance.installPath).toBe(expectedInstallPath);
+        }
+
+        // 4. A read-only ~/.local/bin/agy native binary must stay manual-only.
+        yield* fs.writeFileString(wrapperPath, "\x7fELF-readonly-agy", { mode: 0o555 });
+        yield* fs.chmod(wrapperPath, 0o555);
+        h.controls.selected = {
+          executablePath: wrapperPath,
+          source: "path",
+          version: "1.5.11",
+          managedVersionDirectory: null,
+        };
+        yield* h.instance.snapshot.refresh;
+        expect((yield* h.instance.snapshot.getSnapshot).versionAdvisory).toMatchObject({
+          status: "behind_latest",
+          canUpdate: false,
+          updateCommand: null,
+        });
+        expect((yield* h.instance.snapshot.resolveMaintenance()).update).toBeNull();
+        yield* fs.chmod(wrapperPath, 0o755);
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "keeps health-check selection and compatibility consistent when resolveMaintenance sees a newer PATH binary",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const fakeHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-race-home-" });
+        const standalonePath = path.join(fakeHome, ".local", "bin", "agy");
+        yield* fs.makeDirectory(path.dirname(standalonePath), { recursive: true });
+        yield* fs.writeFileString(standalonePath, "\x7fELF-fake-agy", { mode: 0o755 });
+
+        const h = yield* makeHarness({
+          environment: [{ name: "HOME", value: fakeHome }],
+          installState: outdatedManagedRuntime,
+        });
+        yield* h.instance.snapshot.refresh;
+        const before = yield* h.instance.snapshot.getSnapshot;
+        expect(before.setup?.canInstall).toBe(true);
+        expect(before.versionAdvisory).toMatchObject({
+          status: "behind_latest",
+          currentVersion: "1.5.17",
+          latestVersion: "1.5.18",
+          canUpdate: true,
+          updateCommand: null,
+        });
+
+        // A compatible PATH CLI appears after the health check; resolveMaintenance sees it
+        // without mutating the snapshot's observed selection.
+        h.controls.selected = {
+          executablePath: standalonePath,
+          source: "path",
+          version: "1.5.11",
+          managedVersionDirectory: null,
+        };
+        const maintenance = yield* h.instance.snapshot.resolveMaintenance();
+        expect(maintenance.update?.command).toBe("agy update");
+        expect(yield* h.instance.snapshot.getSnapshot).toEqual(before);
       }),
   );
 
