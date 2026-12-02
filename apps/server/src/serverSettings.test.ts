@@ -1144,14 +1144,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       );
       assert.equal(settings.defaultModelSelection?.instanceId, "cursor_work");
       assert.equal(settings.defaultModelSelection?.model, "auto");
-      assert.equal(settings.textGenerationModelSelection.instanceId, "codex");
+      assert.equal(settings.textGenerationModelSelection.instanceId, "grok_work");
       const legacy = settings.providerInstances[ProviderInstanceId.make("grok_work")];
       assert.deepEqual(legacy, {
         driver: ProviderDriverKind.make("grok"),
         enabled: true,
         config: { binaryPath: "/opt/grok" },
       });
-      assert.isFalse(resolveProviderInstanceEnabled(legacy!));
+      assert.isTrue(resolveProviderInstanceEnabled(legacy!));
 
       assert.isTrue(settings.providerInstances[ProviderInstanceId.make("cursor")]?.enabled);
       const unused = settings.providerInstances[ProviderInstanceId.make("opencode_unused")];

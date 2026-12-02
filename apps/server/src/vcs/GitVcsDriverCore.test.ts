@@ -197,8 +197,9 @@ it.effect("runs background Git in its own lane so user commands never queue behi
       concurrency: "unbounded",
     }).pipe(Effect.forkChild);
 
-    yield* TestClock.adjust("2 seconds");
-    const started = yield* Queue.takeAll(starts);
+    const started = yield* TestClock.withLive(
+      Queue.takeN(starts, 6).pipe(Effect.timeout("5 seconds")),
+    );
     assert.deepStrictEqual([...started].toSorted(), [
       "background",
       "background",

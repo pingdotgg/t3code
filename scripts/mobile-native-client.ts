@@ -19,6 +19,8 @@ import { Argument, Command, Flag } from "effect/cli";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import { expoIosProject } from "./mobile-ios-project.ts";
+
 export type NativePlatform = "ios" | "android";
 const NativeClientRecord = Schema.Struct({ fingerprint: Schema.String, binary: Schema.String });
 const encodeRecord = Schema.encodeEffect(Schema.fromJsonString(NativeClientRecord));
@@ -736,16 +738,22 @@ const build = Effect.fn("nativeClient.build")(function* (
       yield* buildIosOnEas(staging);
     } else if (platform === "ios") {
       const output = yield* fs.makeTempDirectoryScoped({ prefix: "t3-native-client-" });
-      yield* command("pod", ["install"], true, path.join(mobile, "ios"));
+      const ios = path.join(mobile, "ios");
+      yield* command("pod", ["install"], true, ios);
+      const entries = yield* fs.readDirectory(ios);
+      const project = yield* Effect.try({
+        try: () => expoIosProject(entries),
+        catch: (error) => new NativeClientError({ message: String(error) }),
+      });
       // One device-independent arm64 simulator build installs on every iPhone and iPad simulator.
       yield* command(
         "xcrun",
         [
           "xcodebuild",
           "-workspace",
-          path.join(mobile, "ios/T3CodeDev.xcworkspace"),
+          path.join(ios, project.workspace),
           "-scheme",
-          "T3CodeDev",
+          project.scheme,
           "-configuration",
           "Debug",
           "-destination",
@@ -759,7 +767,7 @@ const build = Effect.fn("nativeClient.build")(function* (
         true,
       );
       yield* command("ditto", [
-        path.join(output, "Build/Products/Debug-iphonesimulator", artifactNames.ios),
+        path.join(output, "Build/Products/Debug-iphonesimulator", project.product),
         path.join(staging, artifactNames.ios),
       ]);
     } else {

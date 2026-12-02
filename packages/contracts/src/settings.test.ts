@@ -393,14 +393,10 @@ describe("provider enabled defaults", () => {
     ).toBe(false);
   });
 
-  it("keeps the retired Grok ACP driver disabled even when explicitly enabled", () => {
-    expect(
-      resolveProviderInstanceEnabled({
-        driver: ProviderDriverKind.make("grok"),
-        enabled: true,
-        config: { enabled: true },
-      }),
-    ).toBe(false);
+  it("keeps Grok ACP opt-in", () => {
+    const driver = ProviderDriverKind.make("grok");
+    expect(resolveProviderInstanceEnabled({ driver, config: {} })).toBe(false);
+    expect(resolveProviderInstanceEnabled({ driver, enabled: true, config: {} })).toBe(true);
   });
 });
 

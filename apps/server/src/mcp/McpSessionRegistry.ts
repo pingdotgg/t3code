@@ -363,13 +363,15 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
   });
   const harnessSessionThread: McpSessionRegistryShape["harnessSessionThread"] = Effect.fn(
     "McpSessionRegistry.harnessSessionThread",
-  )(function* (providerInstanceId, harnessSessionId) {
-    for (const threadOf of harnessSessions.get(providerInstanceId) ?? []) {
-      const threadId = threadOf(harnessSessionId);
-      if (threadId !== undefined) return threadId;
-    }
-    return undefined;
-  });
+  )((providerInstanceId, harnessSessionId) =>
+    Effect.sync(() => {
+      for (const threadOf of harnessSessions.get(providerInstanceId) ?? []) {
+        const threadId = threadOf(harnessSessionId);
+        if (threadId !== undefined) return threadId;
+      }
+      return undefined;
+    }),
+  );
 
   const touch: McpSessionRegistryShape["touch"] = Effect.fn("McpSessionRegistry.touch")(
     function* (threadId) {

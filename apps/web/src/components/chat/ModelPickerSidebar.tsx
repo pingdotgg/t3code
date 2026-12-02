@@ -242,7 +242,11 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
             <ModelPickerSidebarItem
               key={entry.instanceId}
               entry={entry}
-              label={providerInstanceInferenceLabel(entry.displayName, entry.snapshot, inferenceServers)}
+              label={providerInstanceInferenceLabel(
+                entry.displayName,
+                entry.snapshot,
+                inferenceServers,
+              )}
               instanceEntries={props.instanceEntries}
               selected={props.selectedInstanceId === entry.instanceId}
               hovered={hoveredInstanceId === entry.instanceId}

@@ -78,7 +78,6 @@ import { grokPromptErrorInput } from "./grok_prompt_error/input.ts";
 import { assertGrokPromptErrorOutput } from "./grok_prompt_error/output.ts";
 import { grokSubagentLineageInput } from "./grok_subagent_lineage/input.ts";
 import { assertGrokSubagentLineageOutput } from "./grok_subagent_lineage/output.ts";
-import { assertGrokMessageSteeringOutput } from "./message_steering/grok_output.ts";
 import { assertTodoListGrokOutput } from "./todo_list/grok_output.ts";
 import { assertFxMessageSteeringOutput } from "./message_steering/fx_output.ts";
 import { assertSteeredMessageOutput } from "./message_steering/shared_output.ts";

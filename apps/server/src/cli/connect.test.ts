@@ -340,7 +340,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         ]).pipe(
           Effect.provide(
             ConfigProvider.layer(
-              ConfigProvider.fromEnv({ env: { T3CODE_CLOUDFLARED_PATH: relayClientPath } }),
+              ConfigProvider.fromEnv({
+                env: {
+                  T3CODE_RELAY_URL: "https://relay.example.test",
+                  T3CODE_CLOUDFLARED_PATH: relayClientPath,
+                },
+              }),
             ),
           ),
         );
@@ -385,7 +390,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
           Effect.provide(
             ConfigProvider.layer(
               ConfigProvider.fromEnv({
-                env: { T3CODE_CLOUDFLARED_PATH: `${baseDir}/missing/cloudflared` },
+                env: {
+                  T3CODE_RELAY_URL: "https://relay.example.test",
+                  T3CODE_CLOUDFLARED_PATH: `${baseDir}/missing/cloudflared`,
+                },
               }),
             ),
           ),

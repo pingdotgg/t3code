@@ -4583,7 +4583,7 @@ it.layer(
           decodeServerSettings(
             deepMerge(encodedDefaultServerSettings, {
               providerInstances: {
-                ...disabledDefaultSlots("claudeAgent", "cursor", "grok", "opencode"),
+                ...disabledDefaultSlots("claudeAgent", "cursor", "grok", "opencode", "pi"),
                 [ProviderInstanceId.make("codex")]: {
                   driver: ProviderDriverKind.make("codex"),
                   enabled: true,
@@ -4686,7 +4686,7 @@ it.layer(
           );
           yield* serverSettings.updateSettings({
             providerInstances: {
-              ...disabledDefaultSlots("claudeAgent", "cursor", "grok", "opencode"),
+              ...disabledDefaultSlots("claudeAgent", "cursor", "grok", "opencode", "pi"),
               [ProviderInstanceId.make("codex")]: {
                 driver: ProviderDriverKind.make("codex"),
                 enabled: true,
@@ -4783,13 +4783,17 @@ it.layer(
           assert.strictEqual(ghost?.availability, "unavailable");
           assert.strictEqual(Object.hasOwn(ghost ?? {}, "setup"), false);
           assert.match(ghost?.unavailableReason ?? "", /ghostDriver/);
-          assert.isFalse(providers.some((provider) => provider.instanceId === "grok"));
+          assert.include(
+            providers.find((provider) => provider.instanceId === "grok"),
+            {
+              driver: ProviderDriverKind.make("grok"),
+            },
+          );
           assert.include(
             providers.find((provider) => provider.instanceId === "grok_work"),
             {
               driver: ProviderDriverKind.make("grok"),
-              enabled: false,
-              availability: "unavailable",
+              enabled: true,
             },
           );
           assert.include(

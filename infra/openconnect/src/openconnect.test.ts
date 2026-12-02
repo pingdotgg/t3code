@@ -3050,64 +3050,167 @@ describe("OpenConnect Cloudflare Relay (End-to-End)", () => {
     expect(verified.filter(Boolean)).toHaveLength(1);
   });
 
-  it("retries a failed unlink after restart and prevents an older registration", async () => {
-    const { env, edges, vaults, indexDb } = await createTestHarness();
-    const userId = "owner";
-    const environmentId = "env-revocation";
-    const endpointKey = "dddddddddddddddd";
-    const hostname = endpointKey + ".env.example.com";
-    const vault = env.USER_VAULT.get(env.USER_VAULT.idFromName(userId));
-    const request = (path: string, body: unknown) =>
-      new Request("https://vault.internal/internal/links/" + path, {
+  it.each([false, true])(
+    "retries a failed unlink after restart and prevents an older registration (legacy: %s)",
+    async (legacy) => {
+      const { env, edges, vaults, indexDb } = await createTestHarness();
+      const userId = "owner";
+      const environmentId = "env-revocation";
+      const endpointKey = "dddddddddddddddd";
+      const hostname = endpointKey + ".env.example.com";
+      const vault = env.USER_VAULT.get(env.USER_VAULT.idFromName(userId));
+      await vault.fetch("https://vault.internal/internal/profile/ensure", {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify({ userId }),
       });
-    const config = {
-      userId,
-      environmentId,
-      environmentPublicKey: "test-key",
-      endpointKey,
-      rawCredential: "connector",
-      label: "Test environment",
-      hostname,
-      endpointHttpBaseUrl: "https://" + hostname + "/",
-      endpointWsBaseUrl: "wss://" + hostname + "/ws",
-      endpointProviderKind: "t3_relay" as const,
-      managedTunnelsEnabled: true,
-      holdWebhooksWhileOffline: false,
-      lanHints: [],
-    };
-    expect((await vault.fetch(request("provision", config))).status).toBe(200);
-    const { core, doInstance: edge } = edges.get(environmentId)!;
-    const fetchSpy = vi
-      .spyOn(edge, "fetch")
-      .mockResolvedValueOnce(new Response(null, { status: 503 }));
+      const request = (path: string, body: unknown) =>
+        new Request("https://vault.internal/internal/links/" + path, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      const config = {
+        userId,
+        environmentId,
+        environmentPublicKey: "test-key",
+        endpointKey,
+        rawCredential: "connector",
+        label: "Test environment",
+        hostname,
+        endpointHttpBaseUrl: "https://" + hostname + "/",
+        endpointWsBaseUrl: "wss://" + hostname + "/ws",
+        endpointProviderKind: "t3_relay" as const,
+        managedTunnelsEnabled: true,
+        holdWebhooksWhileOffline: false,
+        lanHints: [],
+      };
+      expect((await vault.fetch(request("provision", config))).status).toBe(200);
+      expect(
+        (await vault.fetch(request("revoke", { userId: "wrong-owner", environmentId }))).status,
+      ).toBe(400);
+      const malformed = await vault.fetch(request("revoke", { environmentId: {} }));
+      expect(malformed.status).toBe(400);
+      await expect(malformed.json()).rejects.toThrow();
+      const revoke = () =>
+        request("revoke", legacy ? { environmentId } : { userId, environmentId });
+      const { core, doInstance: edge } = edges.get(environmentId)!;
+      const fetchSpy = vi
+        .spyOn(edge, "fetch")
+        .mockResolvedValueOnce(new Response(null, { status: 503 }));
 
-    expect((await vault.fetch(request("revoke", { userId, environmentId }))).status).toBe(502);
-    expect(
-      await indexDb
-        .prepare("SELECT 1 FROM endpoints_by_key WHERE endpoint_key = ?")
-        .bind(endpointKey)
-        .first(),
-    ).toBeNull();
-    expect(await core.verifyEnvironmentCredential(config.rawCredential)).toBeTruthy();
-    fetchSpy.mockRestore();
+      const failed = await vault.fetch(revoke());
+      expect(failed.status).toBe(502);
+      if (legacy) await expect(failed.json()).rejects.toThrow();
+      expect(
+        await indexDb
+          .prepare("SELECT 1 FROM endpoints_by_key WHERE endpoint_key = ?")
+          .bind(endpointKey)
+          .first(),
+      ).toBeNull();
+      expect(await core.verifyEnvironmentCredential(config.rawCredential)).toBeTruthy();
+      fetchSpy.mockRestore();
 
-    const state = vaults.get(userId)!.state;
-    const restarted = new UserVaultDO(state as unknown as DurableObjectState, env);
-    expect((await restarted.fetch(request("revoke", { userId, environmentId }))).status).toBe(200);
-    expect(await core.verifyEnvironmentCredential(config.rawCredential)).toBeNull();
-    expect(
-      await core.registerLinkAndCredential({
-        ...config,
-        nowIso: TEST_NOW_ISO,
-        revision: 1,
-      }),
-    ).toEqual({ ok: false, error: "stale_link" });
-    expect((await restarted.fetch(request("provision", config))).status).toBe(200);
-    expect(await core.verifyEnvironmentCredential(config.rawCredential)).toBeTruthy();
-  });
+      const state = vaults.get(userId)!.state;
+      const restarted = new UserVaultDO(state as unknown as DurableObjectState, env);
+      const removed = await restarted.fetch(revoke());
+      expect(removed.status).toBe(200);
+      expect(await removed.json()).toEqual(legacy ? { revoked: null } : { ok: true });
+      expect(await core.verifyEnvironmentCredential(config.rawCredential)).toBeNull();
+      expect(
+        await core.registerLinkAndCredential({
+          ...config,
+          nowIso: TEST_NOW_ISO,
+          revision: 1,
+        }),
+      ).toEqual({ ok: false, error: "stale_link" });
+      expect((await restarted.fetch(request("provision", config))).status).toBe(200);
+      expect(await core.verifyEnvironmentCredential(config.rawCredential)).toBeTruthy();
+    },
+  );
+
+  it.each(["unlink", "account deletion"])(
+    "repairs a revoked legacy link without an outbox during %s",
+    async (operation) => {
+      const { env, edges, vaults, indexDb } = await createTestHarness();
+      const userId = "owner";
+      const environmentId = "env-legacy-revoked";
+      const endpointKey = "ffffffffffffffff";
+      const hostname = endpointKey + ".env.example.com";
+      const rawCredential = "legacy-connector";
+      const vault = env.USER_VAULT.get(env.USER_VAULT.idFromName(userId));
+      const post = (path: string, body: unknown) =>
+        vault.fetch("https://vault.internal/internal/" + path, {
+          method: "POST",
+          body: JSON.stringify(body),
+        });
+      expect((await post("profile/ensure", { userId })).status).toBe(200);
+      expect(
+        (
+          await post("links/provision", {
+            userId,
+            environmentId,
+            environmentPublicKey: "test-key",
+            endpointKey,
+            rawCredential,
+            label: "Legacy environment",
+            hostname,
+            endpointHttpBaseUrl: "https://" + hostname + "/",
+            endpointWsBaseUrl: "wss://" + hostname + "/ws",
+            endpointProviderKind: "t3_relay",
+            managedTunnelsEnabled: true,
+            holdWebhooksWhileOffline: false,
+            lanHints: [],
+          })
+        ).status,
+      ).toBe(200);
+      const { store, doInstance, getAlarm } = vaults.get(userId)!;
+      const { core, doInstance: edge } = edges.get(environmentId)!;
+      // The older worker revoked the vault row before calling the edge.
+      expect(store.revokeEnvironmentLink(environmentId, TEST_NOW_ISO)).not.toBeNull();
+      expect(await core.verifyEnvironmentCredential(rawCredential)).toBeTruthy();
+
+      if (operation === "unlink") {
+        expect((await post("links/revoke", { userId, environmentId })).status).toBe(200);
+      } else {
+        const edgeFetch = vi
+          .spyOn(edge, "fetch")
+          .mockResolvedValueOnce(new Response(null, { status: 503 }));
+        const token = await signEd25519Jwt({
+          privateKeyPem: env.OPENCONNECT_SIGNING_PRIVATE_KEY_PEM,
+          typ: "openconnect-access+jwt",
+          payload: {
+            iss: env.OPENCONNECT_RELAY_ORIGIN,
+            aud: env.OPENCONNECT_RELAY_ORIGIN,
+            sub: userId,
+            iat: TEST_NOW_SEC,
+            exp: TEST_NOW_SEC + 60,
+            scope: "openid",
+          },
+        });
+        const response = await createOpenConnectFetchHandler()(
+          new Request(env.OPENCONNECT_RELAY_ORIGIN + "/v1/auth/account", {
+            method: "DELETE",
+            headers: { authorization: "Bearer " + token },
+          }),
+          env,
+        );
+        expect(response.status).toBe(202);
+        expect(await response.json()).toEqual({ cleanupPending: true });
+        expect(store.isDeleted(userId)).toBe(true);
+        expect(getAlarm()).not.toBeNull();
+        expect(await core.verifyEnvironmentCredential(rawCredential)).toBeTruthy();
+        edgeFetch.mockRestore();
+        await doInstance.alarm();
+      }
+      expect(await core.verifyEnvironmentCredential(rawCredential)).toBeNull();
+      expect(
+        await indexDb
+          .prepare("SELECT 1 FROM endpoints_by_key WHERE endpoint_key = ?")
+          .bind(endpointKey)
+          .first(),
+      ).toBeNull();
+    },
+  );
 
   it("fences a delayed D1 registration batch after the vault has revoked the link", async () => {
     const { env, indexDb } = await createTestHarness();

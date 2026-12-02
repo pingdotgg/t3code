@@ -3167,7 +3167,8 @@ const make = Effect.gen(function* () {
           // Electron resizes no hidden guest it does not paint; a pending capture makes the desktop paint it.
           let waiting = true;
           void (async () => {
-            while (waiting && !tab.closing) {
+            while (true) {
+              if (!waiting || tab.closing) return;
               await tab.cdp.send("Page.captureScreenshot", DESKTOP_PAINT_CAPTURE);
             }
           })().catch(constVoid);

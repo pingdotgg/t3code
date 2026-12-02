@@ -1331,6 +1331,7 @@ it.effect("keeps the macOS VS Code Insiders bundle out of stable VS Code", () =>
         layerTest({
           platform: "darwin",
           env: { HOME: home, PATH: path.join(home, "empty") },
+          path: withSystemBin(path, path.join(home, "system-applications")),
           onSpawn: (command) => {
             spawned = command;
           },
@@ -1417,6 +1418,13 @@ it.effect.skipIf(windowsHost)("opens the Linux and Windows Kiro IDE launchers wi
     const kiro = EDITORS.find((editor) => editor.id === "kiro")!;
     const resolve = (platform: NodeJS.Platform, PATH: string) =>
       resolveEditorCommand(kiro, { HOME: home, PATH, PATHEXT: ".CMD" }).pipe(
+        Effect.map(
+          Option.map((launch) =>
+            platform === "win32"
+              ? { ...launch, command: launch.command.replace(/\.cmd$/iu, ".cmd") }
+              : launch,
+          ),
+        ),
         Effect.map(Option.getOrUndefined),
         Effect.provideService(HostProcess.Platform, platform),
       );

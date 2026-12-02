@@ -117,9 +117,15 @@ it.effect("finds Android Studio Java for a non-interactive SSH session", () =>
           "#!/bin/sh\necho test-java\n",
           { mode: 0o755 },
         );
-        const result = await exec("/bin/sh", ["-c", `${remoteDeviceEnvironment}\njava`], {
-          env: { HOME: home, PATH: "/nonexistent", JAVA_HOME: "" },
-        });
+        // Simulate a host without Java on its default PATH even if Homebrew provides one locally.
+        const withoutPathJava = "command() { return 1; }";
+        const result = await exec(
+          "/bin/sh",
+          ["-c", `${withoutPathJava}\n${remoteDeviceEnvironment}\njava`],
+          {
+            env: { HOME: home, PATH: "/nonexistent", JAVA_HOME: "" },
+          },
+        );
         expect(result.stdout.trim()).toBe("test-java");
       } finally {
         await NodeFSP.rm(home, { recursive: true, force: true });

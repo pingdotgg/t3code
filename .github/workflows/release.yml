@@ -387,12 +387,7 @@ jobs:
 
   relay_public_config:
     name: Resolve OpenConnect relay public config
-    # Consumes only the release commit, not preflight's resolved version, so it
-    # runs alongside preflight instead of after it. The condition mirrors preflight's.
-    needs: [resolve_commit]
-    if: |
-      needs.resolve_commit.result == 'success' &&
-      (github.event_name != 'schedule' || needs.resolve_commit.outputs.has_changes == 'true')
+    needs: [preflight]
     runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 5
     # Previews build any branch, but production admits only main and v* tags.
@@ -410,7 +405,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          ref: ${{ needs.resolve_commit.outputs.ref }}
+          ref: ${{ needs.preflight.outputs.ref }}
           sparse-checkout: |
             /*
             !/.repos/
@@ -420,11 +415,12 @@ jobs:
         name: Resolve production relay public config
         shell: bash
         env:
-          PREVIEW: ${{ inputs.channel == 'preview' }}
+          RELEASE_CHANNEL: ${{ needs.preflight.outputs.release_channel }}
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
         run: |
           set -euo pipefail
 
-          if [[ "$PREVIEW" == "true" ]]; then
+          if [[ "$RELEASE_CHANNEL" == "preview" ]]; then
             relay_url="$(sed -n 's|^T3CODE_RELAY_URL=||p' .env.example)"
           elif [[ -n "${OPENCONNECT_RELAY_ORIGIN:-}" ]]; then
             relay_url="$OPENCONNECT_RELAY_ORIGIN"
@@ -441,13 +437,25 @@ jobs:
             echo "Relay URL must be an HTTPS origin" >&2
             exit 1
           fi
-          if [[ "$PREVIEW" != "true" ]]; then
+          if [[ "$RELEASE_CHANNEL" != "preview" ]]; then
             if [[ "$relay_url" == https://example.com || "$relay_url" == https://*.example.com ]]; then
               echo "Production release requires a real relay origin" >&2
               exit 1
             fi
-            curl --fail --silent --show-error --max-time 15 "$relay_url/health" |
-            jq --exit-status '.ok == true and .engine == "openconnect-cf" and (.version | type == "string" and length > 0)' >/dev/null
+            expected_version="$RELEASE_VERSION"
+            if [[ "$RELEASE_CHANNEL" == "nightly" ]]; then
+              # The nightly suffix identifies the artifact. The relay deploy uses the source version.
+              expected_version="$(jq --exit-status --raw-output .version apps/server/package.json)"
+            fi
+            if [[ ! "$expected_version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]]; then
+              echo "Invalid candidate relay version" >&2
+              exit 1
+            fi
+            if ! curl --fail --silent --show-error --max-time 15 "$relay_url/health" |
+              jq --exit-status --arg version "$expected_version" '.ok == true and .engine == "openconnect-cf" and .version == $version' >/dev/null; then
+              echo "Production relay is not serving the required release ($expected_version)" >&2
+              exit 1
+            fi
           fi
 
           echo "relay_url=$relay_url" >> "$GITHUB_OUTPUT"
@@ -458,8 +466,6 @@ jobs:
   # than to the packaging jobs.
   build_bundle:
     name: Build JS bundle
-    # Same gating as relay_public_config: only the release commit is needed, so
-    # this runs alongside preflight. See the condition comment there.
     needs: [preflight, relay_public_config]
     if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.relay_public_config.result == 'success' }}
     runs-on: blacksmith-32vcpu-ubuntu-2404

@@ -1943,21 +1943,24 @@ export class AuthCore {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ userId: authResult.userId }),
       });
-      if (!delRes.ok) {
+      // Older Workers treat any successful vault status as complete.
+      const cleanupPending =
+        delRes.status === 503 &&
+        ((await delRes.json().catch(() => null)) as { readonly cleanupPending?: unknown } | null)
+          ?.cleanupPending === true;
+      if (!delRes.ok && !cleanupPending) {
         return Response.json(
           { error: "account_deletion_failed" },
           { status: delRes.status >= 400 ? delRes.status : 500 },
         );
       }
-      return Response.json(
-        { ok: true },
-        {
-          headers: {
-            "set-cookie": `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`,
-            "cache-control": "no-store",
-          },
+      return Response.json(cleanupPending ? { cleanupPending: true } : { ok: true }, {
+        status: cleanupPending ? 202 : 200,
+        headers: {
+          "set-cookie": `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`,
+          "cache-control": "no-store",
         },
-      );
+      });
     }
 
     return null;

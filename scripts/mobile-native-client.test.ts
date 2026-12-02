@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
+import { expoIosProject } from "./mobile-ios-project.ts";
 import {
   androidSdk,
   buildRunTitle,
@@ -12,6 +13,25 @@ import {
   prebuildAndroid,
   remoteBuildState,
 } from "./mobile-native-client.ts";
+
+it("uses Expo's workspace name for each iOS scheme and product", () => {
+  for (const scheme of ["mncodeDev", "mncodePreview", "mncode", "T3CodeDev"]) {
+    const workspace = `${scheme}.xcworkspace`;
+    assert.deepStrictEqual(expoIosProject(["Pods", `${scheme}.xcodeproj`, workspace]), {
+      workspace,
+      scheme,
+      product: `${scheme}.app`,
+    });
+  }
+});
+
+it("rejects missing and ambiguous iOS workspaces", () => {
+  assert.throws(() => expoIosProject(["Pods"]), /found none/);
+  assert.throws(
+    () => expoIosProject(["A.xcworkspace", "B.xcworkspace"]),
+    /found A.xcworkspace, B.xcworkspace/,
+  );
+});
 
 const caches = [".gradle/history", "app/.cxx/object"];
 

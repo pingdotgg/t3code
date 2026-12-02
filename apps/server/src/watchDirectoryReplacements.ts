@@ -107,16 +107,26 @@ export const watchDirectoryPath = (
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         let childEnded = false;
-        const watchContents = Stream.suspend(() => {
-          childEnded = false;
-          return watchChild.pipe(
-            Stream.onEnd(
-              Effect.sync(() => {
-                childEnded = true;
-              }),
-            ),
-          );
-        });
+        const watchContents = (link: Option.Option<string>) =>
+          Stream.suspend(() => {
+            childEnded = false;
+            return watchChild.pipe(
+              // An old watcher can fire on a directory-to-link swap before the new path is watched.
+              Stream.filterEffect(() =>
+                fs.readLink(entry).pipe(
+                  Effect.option,
+                  Effect.map(
+                    (current) => Option.getOrUndefined(current) === Option.getOrUndefined(link),
+                  ),
+                ),
+              ),
+              Stream.onEnd(
+                Effect.sync(() => {
+                  childEnded = true;
+                }),
+              ),
+            );
+          });
 
         const statIdentity = fs
           .stat(entry)
@@ -187,18 +197,27 @@ export const watchDirectoryPath = (
                 }),
               ),
               Effect.andThen(fs.readLink(entry).pipe(Effect.option)),
-              Effect.flatMap((link) =>
-                Option.isSome(link) ? resolveLinkedPath(entry, link.value) : Effect.succeed(entry),
-              ),
-              Effect.map((target) => {
-                if (target === entry || target === NodePath.dirname(target)) return watchContents;
-                return watchDirectoryReplacements(
-                  (ready) => watchDirectoryEntry(NodePath.dirname(target), ready),
-                  watchDirectoryReplacements(
-                    (ready) => watchDirectoryEntry(target, ready),
-                    watchContents,
-                  ),
-                );
+              Effect.flatMap((link) => {
+                const target = Option.isSome(link)
+                  ? resolveLinkedPath(entry, link.value)
+                  : Effect.succeed(entry);
+                return Effect.map(target, (resolved) => ({ link, target: resolved }));
+              }),
+              Effect.map(({ link, target }) => {
+                let events = watchContents(link);
+                if (target === entry) return events;
+                let watched = target;
+                // A macOS watcher inside a moved subtree may stay attached to its old inode.
+                for (let depth = 0; depth < 3; depth++) {
+                  const anchor = watched;
+                  watched = NodePath.dirname(anchor);
+                  if (watched === anchor) break;
+                  events = watchDirectoryReplacements(
+                    (ready) => watchDirectoryEntry(anchor, ready),
+                    events,
+                  );
+                }
+                return events;
               }),
             ),
           ),

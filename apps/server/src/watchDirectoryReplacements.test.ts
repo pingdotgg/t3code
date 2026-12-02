@@ -50,7 +50,7 @@ vi.mock("node:fs", async (importOriginal) => {
   return { ...actual, watch, realpath: Object.assign(actual.realpath.bind(undefined), { native }) };
 });
 
-it.live.each(["linked", "plain"] as const)(
+it.effect.each(["linked", "plain"] as const)(
   "backs off stopped watches for an unchanged %s directory",
   (kind) =>
     Effect.gen(function* () {
@@ -58,12 +58,16 @@ it.live.each(["linked", "plain"] as const)(
       const path = yield* Path.Path;
       const base = yield* fs.makeTempDirectoryScoped();
       const entry = path.join(base, "linked");
-      const first = path.join(base, "first", "themes");
-      const second = path.join(base, "second", "themes");
+      const first = path.join(base, "owner", "first", "themes");
+      const second = path.join(base, "owner", "second", "themes");
       yield* fs.makeDirectory(first, { recursive: true });
       yield* fs.makeDirectory(second, { recursive: true });
       if (kind === "linked" && !symlinksSupported) return;
       yield* kind === "linked" ? fs.symlink(first, entry) : fs.makeDirectory(entry);
+      silent.root = base;
+      silent.links.clear();
+      silent.missing.clear();
+      if (kind === "linked") silent.links.set(entry, first);
       const firstIdentity = yield* fs.stat(first);
       const secondIdentity = yield* fs.stat(second);
       let identity = firstIdentity;
@@ -84,29 +88,22 @@ it.live.each(["linked", "plain"] as const)(
         ),
         Effect.forkScoped,
       );
-      assert.deepEqual(
-        yield* Queue.takeN(events, 10),
-        // Each acquire stats too: the first, a retry after 1 tick, then after 2 more.
-        [
-          "probe",
-          "probe",
-          "refresh",
-          "probe",
-          "probe",
-          "refresh",
-          "probe",
-          "probe",
-          "probe",
-          "refresh",
-        ],
-      );
+      assert.deepEqual(yield* Queue.takeN(events, 3), ["probe", "probe", "refresh"]);
+      yield* TestClock.adjust("1 second");
+      assert.deepEqual(yield* Queue.takeN(events, 3), ["probe", "probe", "refresh"]);
+
+      yield* TestClock.adjust("1 second");
+      assert.equal(yield* Queue.take(events), "probe");
+      yield* TestClock.adjust("1 second");
+      assert.deepEqual(yield* Queue.takeN(events, 3), ["probe", "probe", "refresh"]);
 
       identity = secondIdentity;
+      yield* TestClock.adjust("1 second");
       assert.deepEqual(yield* Queue.takeN(events, 3), ["probe", "probe", "refresh"]);
     }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.live.skipIf(!symlinksSupported)(
+it.effect.skipIf(!symlinksSupported)(
   "rebuilds when a probe sees a tree other than the one the watches were acquired on",
   () =>
     Effect.gen(function* () {
@@ -114,11 +111,15 @@ it.live.skipIf(!symlinksSupported)(
       const path = yield* Path.Path;
       const base = yield* fs.makeTempDirectoryScoped();
       const entry = path.join(base, "linked");
-      const first = path.join(base, "first");
-      const second = path.join(base, "second");
-      yield* fs.makeDirectory(first);
-      yield* fs.makeDirectory(second);
+      const first = path.join(base, "owner", "targets", "first");
+      const second = path.join(base, "owner", "targets", "second");
+      yield* fs.makeDirectory(first, { recursive: true });
+      yield* fs.makeDirectory(second, { recursive: true });
       yield* fs.symlink(first, entry);
+      silent.root = base;
+      silent.links.clear();
+      silent.missing.clear();
+      silent.links.set(entry, first);
       const a = yield* fs.stat(first);
       const b = yield* fs.stat(second);
       // Probe A, acquire A, probe B, swap back and acquire A, then B returns for the next probe.
@@ -141,8 +142,70 @@ it.live.skipIf(!symlinksSupported)(
         ),
         Effect.forkScoped,
       );
-      yield* Queue.takeN(refreshes, 3);
+      yield* Queue.take(refreshes);
+      yield* TestClock.adjust("1 second");
+      yield* Queue.take(refreshes);
+      yield* TestClock.adjust("1 second");
+      yield* Queue.take(refreshes);
       assert.deepEqual(identities, []);
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect.skipIf(!symlinksSupported)(
+  "waits for the new watch before forwarding events for a directory turned into a link",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const base = yield* fs.makeTempDirectoryScoped();
+      const entry = path.join(base, "themes");
+      const target = path.join(base, "owner", "shared", "themes");
+      yield* fs.makeDirectory(entry);
+      yield* fs.makeDirectory(target, { recursive: true });
+      silent.root = base;
+      silent.links.clear();
+      silent.missing.clear();
+      const changes = yield* Queue.unbounded<void>();
+      const checks = yield* Queue.unbounded<void>();
+      const sources = yield* Queue.unbounded<Queue.Queue<void>>();
+
+      const child = Stream.unwrap(
+        Effect.gen(function* () {
+          const events = yield* Queue.unbounded<void>();
+          yield* Queue.offer(sources, events);
+          return Stream.fromQueue(events);
+        }),
+      );
+      yield* watchDirectoryPath(entry, child, Effect.succeed(false)).pipe(
+        Stream.runForEach(() => Queue.offer(changes, undefined)),
+        Effect.provideService(
+          FileSystem.FileSystem,
+          FileSystem.FileSystem.of({
+            ...fs,
+            readLink: (file) =>
+              fs.readLink(file).pipe(Effect.ensuring(Queue.offer(checks, undefined))),
+          }),
+        ),
+        Effect.forkScoped,
+      );
+      const original = yield* Queue.take(sources);
+      yield* Queue.takeAll(checks);
+      yield* fs.rename(entry, path.join(base, "original"));
+      yield* fs.symlink(target, entry);
+      silent.links.set(entry, target);
+      yield* Queue.offer(original, undefined);
+      const observed = yield* Effect.race(
+        Queue.take(checks).pipe(Effect.as("checked")),
+        Queue.take(changes).pipe(Effect.as("forwarded")),
+      );
+      assert.equal(observed, "checked");
+      // Drain the check and let the old watch handle the event before the probe changes the path.
+      yield* TestClock.adjust("0 millis");
+      assert.equal(yield* Queue.size(changes), 0);
+      yield* TestClock.adjust("1 second");
+      const current = yield* Queue.take(sources);
+      yield* Queue.offer(current, undefined);
+      yield* Queue.take(changes);
     }).pipe(Effect.provide(NodeServices.layer)),
 );
 

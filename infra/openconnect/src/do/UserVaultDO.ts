@@ -277,6 +277,12 @@ export class UserVaultStore {
     return Boolean(row?.deleted_at);
   }
 
+  getAccountOwner(): string | undefined {
+    const rows = this.sql.exec("SELECT user_id FROM user_profile LIMIT 2").toArray();
+    const owner = rows[0]?.user_id;
+    return rows.length === 1 && typeof owner === "string" && owner.length > 0 ? owner : undefined;
+  }
+
   private isAnyProfileDeleted(): boolean {
     const row = this.sql
       .exec(`SELECT 1 FROM user_profile WHERE deleted_at IS NOT NULL LIMIT 1`)
@@ -676,10 +682,21 @@ export class UserVaultStore {
     nowIso: string,
     nowMs: number,
   ): Promise<Response> {
-    const previous = this.getActiveEnvironmentLink(environmentId);
-    if (previous) {
-      this.enqueueUnlink(userId, previous, nowIso);
+    const active = this.getActiveEnvironmentLink(environmentId);
+    if (active) {
+      this.enqueueUnlink(userId, active, nowIso);
       this.revokeEnvironmentLink(environmentId, nowIso);
+    } else {
+      const orphaned = this.sql
+        .exec(
+          `SELECT * FROM environment_links
+           WHERE environment_id = ? AND revoked_at IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM deletion_outbox WHERE id = ?)`,
+          environmentId,
+          "unlink:" + environmentId,
+        )
+        .toArray()[0];
+      if (orphaned) this.enqueueUnlink(userId, this.mapLinkRow(orphaned), nowIso);
     }
     const id = "unlink:" + environmentId;
     if (
@@ -967,7 +984,11 @@ export class UserVaultStore {
    * Authoritative tombstone + durable outbox for cross-DO/D1 account deletion.
    * Preserves `(environmentId, environmentPublicKey)` last-link checks inside each EnvironmentEdgeDO.
    */
-  async requestAccountDeletion(userId: string, nowIso: string, nowMs: number): Promise<void> {
+  async requestAccountDeletion(
+    userId: string,
+    nowIso: string,
+    nowMs: number,
+  ): Promise<{ readonly pending: number }> {
     this.sql.exec(
       `UPDATE user_profile SET deleted_at = COALESCE(deleted_at, ?), updated_at = ? WHERE user_id = ?`,
       nowIso,
@@ -975,11 +996,20 @@ export class UserVaultStore {
       userId,
     );
     this.sql.exec(`UPDATE refresh_sessions SET revoked_at = COALESCE(revoked_at, ?)`, nowIso);
-    const links = this.listActiveEnvironmentLinks();
+    const links = this.sql
+      .exec(
+        `SELECT * FROM environment_links AS link
+         WHERE revoked_at IS NULL OR NOT EXISTS (
+           SELECT 1 FROM deletion_outbox WHERE id = 'unlink:' || link.environment_id
+         )`,
+      )
+      .toArray()
+      .map((row) => this.mapLinkRow(row));
     for (const link of links) {
       this.enqueueUnlink(userId, link, nowIso);
       this.sql.exec(
-        `UPDATE environment_links SET revoked_at = ?, updated_at = ? WHERE environment_id = ?`,
+        `UPDATE environment_links SET revoked_at = ?, updated_at = ?
+         WHERE environment_id = ? AND revoked_at IS NULL`,
         nowIso,
         nowIso,
         link.environmentId,
@@ -1000,7 +1030,7 @@ export class UserVaultStore {
 
     // Schedule retry alarm before external cleanup calls so isolate eviction cannot strand outbox items.
     await this.scheduleAlarmAt(nowMs + DELETION_RETRY_DELAY_MS);
-    await this.processDeletionOutbox(nowIso, nowMs);
+    return this.processDeletionOutbox(nowIso, nowMs);
   }
 
   async processDeletionOutbox(
@@ -1302,15 +1332,40 @@ export class UserVaultDO implements DurableObject {
               String(url.searchParams.get("environmentId") ?? ""),
             ),
           });
-        case "/internal/links/revoke":
-          return await this.store.runLinkOperation(() =>
-            this.store.unlinkEnvironment(
-              String(body.userId),
-              String(body.environmentId),
-              nowIso,
-              nowMs,
-            ),
-          );
+        case "/internal/links/revoke": {
+          if (typeof body !== "object" || body === null || Array.isArray(body)) {
+            return new Response("Invalid unlink request", { status: 400 });
+          }
+          const legacy = !Object.hasOwn(body, "userId");
+          const environmentId = body.environmentId;
+          const owner = this.store.getAccountOwner();
+          if (
+            typeof environmentId !== "string" ||
+            environmentId.trim().length === 0 ||
+            owner === undefined ||
+            (!legacy && owner !== body.userId)
+          ) {
+            return legacy
+              ? new Response("Invalid unlink request", { status: 400 })
+              : Response.json({ code: "invalid_unlink_request" }, { status: 400 });
+          }
+          if (!legacy) {
+            return await this.store.runLinkOperation(() =>
+              this.store.unlinkEnvironment(owner, environmentId, nowIso, nowMs),
+            );
+          }
+          // Older Workers parse JSON regardless of status and issue their own unfenced
+          // cleanup when revoked is non-null. Keep all cleanup inside the vault.
+          try {
+            const result = await this.store.runLinkOperation(() =>
+              this.store.unlinkEnvironment(owner, environmentId, nowIso, nowMs),
+            );
+            if (result.ok) return Response.json({ revoked: null });
+          } catch {
+            // A non-JSON failure prevents old Workers from acknowledging the unlink.
+          }
+          return new Response("Unlink pending", { status: 502 });
+        }
         case "/internal/devices/upsert":
           this.store.upsertMobileDevice({
             ...(body as unknown as Parameters<UserVaultStore["upsertMobileDevice"]>[0]),
@@ -1329,11 +1384,14 @@ export class UserVaultDO implements DurableObject {
         case "/internal/devices/delete":
           this.store.deleteMobileDevice(String(body.deviceId));
           return Response.json({ ok: true });
-        case "/internal/account/delete":
-          await this.store.runLinkOperation(() =>
+        case "/internal/account/delete": {
+          const { pending } = await this.store.runLinkOperation(() =>
             this.store.requestAccountDeletion(String(body.userId), nowIso, nowMs),
           );
-          return Response.json({ ok: true });
+          return pending > 0
+            ? Response.json({ cleanupPending: true }, { status: 503 })
+            : Response.json({ ok: true });
+        }
         default:
           return new Response("Not Found", { status: 404 });
       }

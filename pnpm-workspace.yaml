@@ -73,7 +73,7 @@ catalog:
   undici: 8.12.4
   vite: npm:@voidzero-dev/vite-plus-core@8.3.8001
   vite-plus: 1.8.0
-  ws: 8.22.0
+  ws: 8.23.0
   yaml: ^2.9.0
   # Markdown pipeline: the server counts find matches with the same parser the
   # web renders with, so both must resolve to one version.
@@ -93,6 +93,15 @@ catalog:
   unified: 11.0.5
 
 overrides:
+  "cross-spawn@>=7 <7.1.0": 7.1.0
+  "ws@>=7 <7.5.14": 7.5.14
+  "glob@>=13.0.5 <14.0.6": 14.0.6
+  "minimatch@>=7 <11.0.8": 11.0.8
+  "node-forge@<=1.4.3": 1.4.4
+  "terser@>=5 <5.51.3": 5.51.3
+  "tar@>=7.5.22 <8.0.2": 8.0.2
+  "dbus-next>xml2js": 0.6.2
+  "katex@>=0.11.0 <0.18.2": 0.18.2
   # Pin every patched package, including transitive dependencies, so lockfile-free
   # release installs cannot drift past the patch. Update these with patchedDependencies.
   react-native-image-viewing: 0.2.2

@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { test } = require("node:test");
@@ -84,7 +85,7 @@ test("production config rejects unsafe targets or credentials before remote writ
   );
 });
 
-test("a production app release requires a configured and healthy relay", () => {
+test("a production app release requires a configured relay serving the candidate version", () => {
   const release = readFileSync(join(__dirname, "../workflows/release.yml"), "utf8");
   const configJob = release.split("\n  relay_public_config:")[1].split("\n  build_bundle:")[0];
   assert.match(configJob, /Missing required production relay origin/);
@@ -92,6 +93,31 @@ test("a production app release requires a configured and healthy relay", () => {
   assert.match(configJob, /curl .*"\$relay_url\/health"/);
   assert.match(configJob, /"openconnect-cf"/);
   assert.match(release, /needs: \[preflight, relay_public_config\]/);
+
+  const command = /        run: \|\n((?:          .*\n|\n)+)/.exec(configJob)[1];
+  const cwd = join(__dirname, "../..");
+  const sourceVersion = require("../../apps/server/package.json").version;
+  const run = (channel, candidate, liveVersion) =>
+    spawnSync("bash", ["-c", 'curl() { printf "%s\\n" "$RELAY_HEALTH"; }\n' + command], {
+      cwd,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        RELEASE_CHANNEL: channel,
+        RELEASE_VERSION: candidate,
+        OPENCONNECT_RELAY_ORIGIN: env.OPENCONNECT_RELAY_ORIGIN,
+        RELAY_HEALTH: JSON.stringify({ ok: true, engine: "openconnect-cf", version: liveVersion }),
+        GITHUB_OUTPUT: "/dev/null",
+      },
+    });
+  const candidate = "0.1.13-pr.16076.45";
+  const oldRelay = run("stable", candidate, "0.1.13-pr.16076.44");
+  assert.equal(oldRelay.status, 1);
+  assert.match(oldRelay.stderr, /not serving the required release/);
+  const sameRelay = run("stable", candidate, candidate);
+  assert.equal(sameRelay.status, 0, sameRelay.stderr);
+  const nightly = run("nightly", "0.1.13-nightly.20261202.1", sourceVersion);
+  assert.equal(nightly.status, 0, nightly.stderr);
 });
 
 test("workflow verifies the target and recovery bookmark before migration and deploy", () => {

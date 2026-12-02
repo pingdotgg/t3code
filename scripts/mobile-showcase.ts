@@ -17,6 +17,7 @@ import * as NodeURL from "node:url";
 
 import { PNG } from "pngjs";
 
+import { expoIosProject } from "./mobile-ios-project.ts";
 import showcaseConfig, {
   type ShowcaseAppearance,
   type ShowcaseAndroidDevice,
@@ -45,10 +46,9 @@ const DEV_CLIENT_LAUNCH_FLAGS = "disableOnboarding=1&disableFab=1&disableAutoLau
 const IOS_READY_FILENAME = "T3ShowcaseReadyScene";
 const SERVER_HOST = "0.0.0.0";
 const IOS_SIMULATOR_ARCH = NodeProcess.arch === "arm64" ? "arm64" : "x86_64";
-const IOS_APP_PATH = NodePath.join(
-  MOBILE_ROOT,
-  ".showcase/ios-derived-data/Build/Products/Debug-iphonesimulator/T3Code.app",
-);
+const IOS_DERIVED_DATA = NodePath.join(MOBILE_ROOT, ".showcase/ios-derived-data");
+const iosProductPath = (product: string): string =>
+  NodePath.join(IOS_DERIVED_DATA, "Build/Products/Debug-iphonesimulator", product);
 const ANDROID_APK_PATH = NodePath.join(
   MOBILE_ROOT,
   "android/app/build/outputs/apk/debug/app-debug.apk",
@@ -765,24 +765,25 @@ async function warmMetroBundle(
 }
 
 async function buildIos(): Promise<string> {
-  const derivedData = NodePath.join(MOBILE_ROOT, ".showcase/ios-derived-data");
   await runCommand("pnpm", ["exec", "expo", "prebuild", "--clean", "--platform", "ios"], {
     cwd: MOBILE_ROOT,
     env: MOBILE_BUILD_ENV,
   });
+  const ios = NodePath.join(MOBILE_ROOT, "ios");
+  const project = expoIosProject(await NodeFSP.readdir(ios));
   await runCommand(
     "xcodebuild",
     [
       "-workspace",
-      NodePath.join(MOBILE_ROOT, "ios/T3Code.xcworkspace"),
+      NodePath.join(ios, project.workspace),
       "-scheme",
-      "T3Code",
+      project.scheme,
       "-configuration",
       "Debug",
       "-sdk",
       "iphonesimulator",
       "-derivedDataPath",
-      derivedData,
+      IOS_DERIVED_DATA,
       "-quiet",
       `ARCHS=${IOS_SIMULATOR_ARCH}`,
       "ONLY_ACTIVE_ARCH=YES",
@@ -790,7 +791,7 @@ async function buildIos(): Promise<string> {
     ],
     { cwd: MOBILE_ROOT, env: MOBILE_BUILD_ENV },
   );
-  return IOS_APP_PATH;
+  return iosProductPath(project.product);
 }
 
 async function buildAndroid(abis: ReadonlyArray<string>): Promise<string> {
@@ -817,6 +818,17 @@ async function existingArtifact(path: string): Promise<string | null> {
     () => path,
     () => null,
   );
+}
+
+async function existingIosArtifact(): Promise<string | null> {
+  const entries = await NodeFSP.readdir(NodePath.join(MOBILE_ROOT, "ios")).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    },
+  );
+  if (!entries.some((name) => name.endsWith(".xcworkspace"))) return null;
+  return existingArtifact(iosProductPath(expoIosProject(entries).product));
 }
 
 interface SimctlDevice {
@@ -1588,7 +1600,7 @@ async function main(): Promise<void> {
 
     const iosAppPath = hasIos
       ? options.skipBuild
-        ? await existingArtifact(IOS_APP_PATH)
+        ? await existingIosArtifact()
         : await buildIos()
       : null;
     const androidAbis = captures.flatMap((capture) =>
