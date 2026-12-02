@@ -27,6 +27,9 @@ describe("versionSkew", () => {
     expect(
       manualServerUpdateCommand("0.0.45", { kind: "npm-global", prefix: "/opt/maria's node" }),
     ).toBe("npm install --global --prefix '/opt/maria'\\''s node' t3@0.0.45");
+    expect(manualServerUpdateCommand("0.0.45", { kind: "npm-global", prefix: "/opt/node " })).toBe(
+      "T3_UPDATE_PREFIX='/opt/node ' npm install --global --prefix '/${T3_UPDATE_PREFIX}' t3@0.0.45",
+    );
     expect(
       manualServerUpdateCommand("0.0.45", {
         kind: "t3-launcher",
