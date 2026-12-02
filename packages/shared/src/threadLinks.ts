@@ -383,7 +383,7 @@ function parseMarkdown(markdown: string) {
 }
 
 function parsedLinkSource(markdown: string) {
-  const scanHtml = markdown.includes("`") && /<[A-Za-z][A-Za-z0-9-]*\s/.test(markdown);
+  const scanHtml = markdown.includes("`") && /<[A-Za-z][A-Za-z0-9-]*\s[^>]*`/.test(markdown);
   // Parse only when an indented line could be code, when a list could end an unclosed fence,
   // or when a definition, complex label, or HTML attribute can fool the scanner.
   const scanCode =
