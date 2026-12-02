@@ -73,7 +73,7 @@ function CommandForm({ selection }: { selection: Selection }) {
         try {
           input = JSON.parse(argumentsText);
         } catch {
-          setOutput(gt("Enter valid JSON arguments."));
+          setOutput(gt`Enter valid JSON arguments.`);
           return;
         }
         setBusy(true);
@@ -107,7 +107,7 @@ function CommandForm({ selection }: { selection: Selection }) {
           <Textarea
             value={argumentsText}
             onChange={(event) => setArgumentsText(event.target.value)}
-            aria-label={gt("Command arguments (JSON)")}
+            aria-label={gt`Command arguments (JSON)`}
           />
         </label>
         {selection.command.inputSchema && (
@@ -128,7 +128,7 @@ function CommandForm({ selection }: { selection: Selection }) {
       </DialogPanel>
       <DialogFooter>
         <Button type="submit" disabled={busy || !permission}>
-          {busy ? gt("Running...") : gt("Run command")}
+          {busy ? gt`Running...` : gt`Run command`}
         </Button>
       </DialogFooter>
     </form>

@@ -385,6 +385,7 @@ export type Wire44 = Wire45 | undefined;
 export type Wire46 =
   | {
       readonly openedAt: number;
+      readonly scoredAt?: number | undefined;
       readonly score: number;
       readonly picks: globalThis.ReadonlyArray<{ readonly query: string; readonly at: number }>;
     }

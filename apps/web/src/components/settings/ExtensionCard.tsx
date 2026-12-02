@@ -82,19 +82,19 @@ export function ExtensionCard({
               }
             >
               {entry.status === "running"
-                ? gt("Running")
+                ? gt`Running`
                 : entry.status === "failed"
-                  ? gt("Failed")
+                  ? gt`Failed`
                   : entry.status === "starting"
-                    ? gt("Starting")
-                    : gt("Disabled")}
+                    ? gt`Starting`
+                    : gt`Disabled`}
             </Badge>
           </div>
           <p className="text-sm text-muted-foreground">{entry.manifest.description}</p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <Switch
-            aria-label={gt("Enable {name}", { name: entry.manifest.name })}
+            aria-label={gt`Enable ${{ name: entry.manifest.name }}`}
             checked={entry.enabled}
             disabled={busy || !permission}
             onCheckedChange={(enabled) =>
@@ -112,7 +112,7 @@ export function ExtensionCard({
                 <Button
                   size="icon-sm"
                   variant="ghost"
-                  aria-label={gt("Actions for {name}", { name: entry.manifest.name })}
+                  aria-label={gt`Actions for ${{ name: entry.manifest.name }}`}
                   disabled={busy || !permission}
                 />
               }
@@ -185,7 +185,7 @@ export function ExtensionCard({
                 }
               >
                 <Settings2Icon />
-                {(entry.manifest.settingsPages?.length ?? 0) === 1 ? gt("Settings") : page.title}
+                {(entry.manifest.settingsPages?.length ?? 0) === 1 ? gt`Settings` : page.title}
               </Button>
             ))}
         </div>
@@ -210,7 +210,7 @@ export function ExtensionCard({
                 })
               }
             >
-              {gt("Open {title}", { title: item.title })}
+              {gt`Open ${{ title: item.title }}`}
             </Button>
           ))}
         </div>
@@ -249,7 +249,7 @@ export function ExtensionCard({
               </p>
               {(entry.manifest.commands?.length ?? 0) > 0 && (
                 <Input
-                  aria-label={gt("Command arguments (JSON)")}
+                  aria-label={gt`Command arguments (JSON)`}
                   value={argumentsText}
                   onChange={(event) => setArgumentsText(event.target.value)}
                 />
@@ -268,7 +268,7 @@ export function ExtensionCard({
                         try {
                           input = JSON.parse(argumentsText);
                         } catch {
-                          setError(gt("Enter valid JSON arguments."));
+                          setError(gt`Enter valid JSON arguments.`);
                           return;
                         }
                         const result = await invoke({
@@ -304,15 +304,14 @@ export function ExtensionCard({
           <div className="space-y-1 pt-2">
             <p>{entry.manifest.id}</p>
             <p className="break-all">
-              {entry.sourceType === "local" ? gt("Local folder") : gt("npm package")}:{" "}
-              {entry.source}
+              {entry.sourceType === "local" ? gt`Local folder` : gt`npm package`}: {entry.source}
             </p>
           </div>
         </details>
         {opened && entry.status === "running" && opened.runtimeId === entry.runtimeId && (
           <>
             <Button size="sm" variant="ghost" onClick={() => setOpened(null)}>
-              {gt("Close {title}", { title: opened.title })}
+              {gt`Close ${{ title: opened.title }}`}
             </Button>
             <ExtensionPanel
               key={opened.html}

@@ -65,7 +65,7 @@ function Page({
       </p>
       {entry.status !== "running" && (
         <p role="alert">
-          {entry.diagnostic ?? gt("This extension is not running. Reload it in Extensions.")}
+          {entry.diagnostic ?? gt`This extension is not running. Reload it in Extensions.`}
         </p>
       )}
       <div className="space-y-4 py-4">

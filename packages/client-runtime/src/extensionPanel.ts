@@ -1,4 +1,4 @@
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 import { extensionFailureMessage } from "./state/extensions.ts";
 import type { HtmlRenderTheme } from "@t3tools/shared/htmlRender";
 
@@ -85,7 +85,7 @@ export async function extensionPanelResponse(
     command: (name: string, input: unknown) => Promise<unknown>;
     settings: (patch: Record<string, unknown>) => Promise<unknown>;
   },
-  resolve: MFunctionType,
+  resolve: M,
 ): Promise<{ result: unknown } | { error: string }> {
   try {
     return {

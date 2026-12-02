@@ -69,10 +69,10 @@ export function FolderBrowser(props: {
 
   return (
     <>
-      <SectionTitle>{gt("Browse folders")}</SectionTitle>
+      <SectionTitle>{gt`Browse folders`}</SectionTitle>
       {!canReadFiles && !fileAccess.isPending ? (
         <ErrorBanner
-          message={fileAccess.error ?? gt("This connection cannot browse host folders.")}
+          message={fileAccess.error ?? gt`This connection cannot browse host folders.`}
         />
       ) : null}
       {browseState.error === null ? null : isMissingCloneParentBrowseFailure({
@@ -80,7 +80,7 @@ export function FolderBrowser(props: {
           failure: browseState.failure,
         }) ? (
         <Text className="text-sm text-foreground-muted">
-          {gt("This folder does not exist yet. Cloning creates it.")}
+          {gt`This folder does not exist yet. Cloning creates it.`}
         </Text>
       ) : (
         <ErrorBanner message={browseState.error} />

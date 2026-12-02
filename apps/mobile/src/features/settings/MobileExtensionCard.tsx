@@ -69,7 +69,7 @@ export function MobileExtensionCard({
           <Text className="text-xs text-foreground-muted">v{entry.manifest.version}</Text>
         </View>
         <ThemedSwitch
-          accessibilityLabel={gt("Enable {name}", { name: entry.manifest.name })}
+          accessibilityLabel={gt`Enable ${{ name: entry.manifest.name }}`}
           value={entry.enabled}
           disabled={busy || !permission}
           onValueChange={(enabled) =>
@@ -86,21 +86,21 @@ export function MobileExtensionCard({
           actions={[
             {
               id: "reload",
-              title: gt("Reload"),
+              title: gt`Reload`,
               attributes: { disabled: busy || !permission || !entry.enabled },
             },
             ...(entry.sourceType === "npm"
               ? [
                   {
                     id: "update",
-                    title: gt("Update package"),
+                    title: gt`Update package`,
                     attributes: { disabled: busy || !permission },
                   },
                 ]
               : []),
             {
               id: "uninstall",
-              title: gt("Uninstall"),
+              title: gt`Uninstall`,
               attributes: { destructive: true, disabled: busy || !permission },
             },
           ]}
@@ -112,7 +112,7 @@ export function MobileExtensionCard({
         >
           <Button
             label=""
-            accessibilityLabel={gt("Actions for {name}", { name: entry.manifest.name })}
+            accessibilityLabel={gt`Actions for ${{ name: entry.manifest.name }}`}
             icon="ellipsis"
             tone="text"
             size="compact"
@@ -130,12 +130,12 @@ export function MobileExtensionCard({
           }
         >
           {entry.status === "running"
-            ? gt("Running on this server")
+            ? gt`Running on this server`
             : entry.status === "failed"
-              ? gt("Failed to start")
+              ? gt`Failed to start`
               : entry.status === "starting"
-                ? gt("Starting...")
-                : gt("Disabled")}
+                ? gt`Starting...`
+                : gt`Disabled`}
         </Text>
         <Text className="text-sm leading-5 text-foreground-muted">
           {entry.manifest.description}
@@ -151,9 +151,7 @@ export function MobileExtensionCard({
           entry.manifest.settingsPages?.map((page) => (
             <Button
               key={page.id}
-              label={
-                (entry.manifest.settingsPages?.length ?? 0) === 1 ? gt("Settings") : page.title
-              }
+              label={(entry.manifest.settingsPages?.length ?? 0) === 1 ? gt`Settings` : page.title}
               icon="gearshape"
               size="compact"
               onPress={() =>
@@ -169,7 +167,7 @@ export function MobileExtensionCard({
       {entry.manifest.panels?.map((item) => (
         <Button
           key={item.id}
-          label={gt("Open {title}", { title: item.title })}
+          label={gt`Open ${{ title: item.title }}`}
           icon="arrow.up.right"
           size="compact"
           disabled={busy || !permission || entry.status !== "running"}
@@ -191,7 +189,7 @@ export function MobileExtensionCard({
       {Object.keys(entry.manifest.settings ?? {}).length > 0 && (
         <View className="gap-3">
           <Button
-            label={gt("Extension settings")}
+            label={gt`Extension settings`}
             icon={showSettings ? "chevron.up" : "chevron.down"}
             tone="text"
             size="compact"
@@ -218,7 +216,7 @@ export function MobileExtensionCard({
       {(entry.manifest.commands?.length ?? 0) > 0 && (
         <View className="gap-3">
           <Button
-            label={gt("Advanced commands")}
+            label={gt`Advanced commands`}
             icon={advanced ? "chevron.up" : "chevron.down"}
             tone="text"
             size="compact"
@@ -234,7 +232,7 @@ export function MobileExtensionCard({
               </Text>
               {(entry.manifest.commands?.length ?? 0) > 0 && (
                 <TextInput
-                  accessibilityLabel={gt("Command arguments (JSON)")}
+                  accessibilityLabel={gt`Command arguments (JSON)`}
                   className="rounded border border-border p-3 text-foreground"
                   value={argumentsText}
                   onChangeText={setArgumentsText}
@@ -252,7 +250,7 @@ export function MobileExtensionCard({
                       try {
                         input = JSON.parse(argumentsText);
                       } catch {
-                        setError(gt("Enter valid JSON arguments."));
+                        setError(gt`Enter valid JSON arguments.`);
                         return;
                       }
                       const result = await invoke({
@@ -280,7 +278,7 @@ export function MobileExtensionCard({
         </View>
       )}
       <Button
-        label={gt("Installation details")}
+        label={gt`Installation details`}
         icon={details ? "chevron.up" : "chevron.down"}
         tone="text"
         size="compact"
@@ -292,16 +290,13 @@ export function MobileExtensionCard({
             {entry.manifest.id}
           </Text>
           <Text selectable className="text-xs text-foreground-muted">
-            {entry.sourceType === "local" ? gt("Local folder") : gt("npm package")}: {entry.source}
+            {entry.sourceType === "local" ? gt`Local folder` : gt`npm package`}: {entry.source}
           </Text>
         </View>
       )}
       {opened && entry.status === "running" && opened.runtimeId === entry.runtimeId && (
         <>
-          <Button
-            label={gt("Close {title}", { title: opened.title })}
-            onPress={() => setOpened(null)}
-          />
+          <Button label={gt`Close ${{ title: opened.title }}`} onPress={() => setOpened(null)} />
           <MobileExtensionPanel
             key={opened.html}
             environmentId={environmentId}

@@ -19,7 +19,7 @@ export function SettingsExtensionsRouteScreen() {
   const { selectedTargets } = useSettingsEnvironmentFilter();
   const environmentMenu = useSettingsEnvironmentMenu();
   return (
-    <SettingsScreen title={gt("Extensions")} menus={[environmentMenu]}>
+    <SettingsScreen title={gt`Extensions`} menus={[environmentMenu]}>
       <ScreenScrollView keyboardShouldPersistTaps="handled">
         <View className="gap-6 p-4">
           <Text className="text-sm leading-5 text-foreground-muted">
@@ -63,8 +63,7 @@ function MobileExtensionManager({
   );
   const permission = useAtomValue(extensionEnvironment.install.permissionAtom(environmentId));
   const [adding, setAdding] = useState<boolean | null>(null);
-  if (!supported)
-    return <Text>{gt("Update T3 Code on {label} to use extensions.", { label })}</Text>;
+  if (!supported) return <Text>{gt`Update T3 Code on ${{ label }} to use extensions.`}</Text>;
   const entries = query.data ?? [];
   const showInstall = adding ?? (entries.length === 0 && query.data !== null);
   return (
@@ -75,14 +74,11 @@ function MobileExtensionManager({
             {label}
           </Text>
           <Text className="text-xs text-foreground-muted">
-            {gt("{installed} installed, {running} running", {
-              installed: entries.length,
-              running: entries.filter((entry) => entry.status === "running").length,
-            })}
+            {gt`${{ installed: entries.length }} installed, ${{ running: entries.filter((entry) => entry.status === "running").length }} running`}
           </Text>
         </View>
         <Button
-          label={showInstall ? gt("Cancel") : gt("Add extension")}
+          label={showInstall ? gt`Cancel` : gt`Add extension`}
           icon={showInstall ? "xmark" : "plus"}
           size="compact"
           disabled={!permission}

@@ -48,7 +48,7 @@ export function useExtensionMenu(
       }),
   }));
   return {
-    title: gt("Extensions"),
+    title: gt`Extensions`,
     icon: "wrench.and.screwdriver",
     status: status.map((item) => item.title).join(" · "),
     items,

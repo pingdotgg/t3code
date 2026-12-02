@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonBlankString, ProjectId, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 /** `git` folders are repositories with their own history; `plain` folders are only files. */
 export const WorkspaceFolderState = Schema.Literals(["git", "plain", "missing"]);
@@ -8,10 +8,12 @@ export type WorkspaceFolderState = typeof WorkspaceFolderState.Type;
 
 export const WorkspaceFolder = Schema.Struct({
   name: TrimmedNonEmptyString,
-  path: TrimmedNonEmptyString,
+  path: NonBlankString,
   state: WorkspaceFolderState,
   /** Found inside the project folder by the server, not added by someone. */
   discovered: Schema.optional(Schema.Boolean),
+  /** False for a `git` folder with no commit yet, which a worktree has nothing to check out of. */
+  hasCommits: Schema.optional(Schema.Boolean),
 });
 export type WorkspaceFolder = typeof WorkspaceFolder.Type;
 

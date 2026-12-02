@@ -46,8 +46,8 @@ export function MobileExtensionInstallForm({
       </Text>
       <SegmentedControl
         options={[
-          { value: "local", label: gt("Local folder") },
-          { value: "npm", label: gt("npm package") },
+          { value: "local", label: gt`Local folder` },
+          { value: "npm", label: gt`npm package` },
         ]}
         selected={sourceType}
         onSelect={(type) => {
@@ -61,10 +61,10 @@ export function MobileExtensionInstallForm({
       />
       <View className="gap-2">
         <Text className="text-sm font-t3-medium">
-          {sourceType === "local" ? gt("Folder on this server") : gt("Package name")}
+          {sourceType === "local" ? gt`Folder on this server` : gt`Package name`}
         </Text>
         <TextInput
-          accessibilityLabel={gt("Extension source")}
+          accessibilityLabel={gt`Extension source`}
           className="rounded-xl border border-border bg-field px-3 py-3 text-base text-foreground"
           value={source}
           onChangeText={setSource}
@@ -75,7 +75,7 @@ export function MobileExtensionInstallForm({
         />
         {sourceType === "local" ? (
           <Button
-            label={browsing ? gt("Hide folders") : gt("Browse server folders")}
+            label={browsing ? gt`Hide folders` : gt`Browse server folders`}
             icon="folder"
             tone="text"
             size="compact"
@@ -116,7 +116,7 @@ export function MobileExtensionInstallForm({
         </Text>
       )}
       <Button
-        label={busy ? gt("Installing...") : gt("Install extension")}
+        label={busy ? gt`Installing...` : gt`Install extension`}
         icon="plus"
         tone="primary"
         fullWidth

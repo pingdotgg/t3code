@@ -25,8 +25,7 @@ const shared = {
 export const ExtensionsToolkit = Toolkit.make(
   Tool.make("extensions_settings", {
     ...shared,
-    description:
-      "Patch settings; omitted keys stay. Get keys, types and values from extensions_list first.",
+    description: "Patch settings. Omitted keys stay. See extensions_list for keys and values.",
     parameters: Schema.Struct({
       ...ExtensionSettingsInput.fields,
       environmentId: OrchestratorMcpEnvironmentTarget,
@@ -36,7 +35,7 @@ export const ExtensionsToolkit = Toolkit.make(
   Tool.make("extensions_development", {
     ...shared,
     description:
-      "For developing, debugging, packaging or testing T3 extensions: load the skill and its guide paths.",
+      "Load skill and guide paths for T3 extension development, debugging, packaging or testing.",
     parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
     success: Schema.Struct({
       path: Schema.String,
@@ -52,8 +51,7 @@ export const ExtensionsToolkit = Toolkit.make(
   }).annotate(Tool.Readonly, true),
   Tool.make("extensions_invoke", {
     ...shared,
-    description:
-      "Run a command/tool on its server; use id, kind, name and input from extensions_list.",
+    description: "Run a command/tool on its server. Get inputs from extensions_list.",
     parameters: Schema.Struct({
       ...ExtensionInvokeInput.fields,
       environmentId: OrchestratorMcpEnvironmentTarget,
@@ -63,7 +61,7 @@ export const ExtensionsToolkit = Toolkit.make(
   Tool.make("extensions_install", {
     ...shared,
     description:
-      "Install a user-requested trusted server folder (absolute path) or npm package, with full host access.",
+      "Install a user-requested trusted folder (absolute server path) or npm package. Full host access.",
     parameters: Schema.Struct({
       ...ExtensionInstallInput.fields,
       environmentId: OrchestratorMcpEnvironmentTarget,
@@ -72,8 +70,7 @@ export const ExtensionsToolkit = Toolkit.make(
   }),
   Tool.make("extensions_manage", {
     ...shared,
-    description:
-      "Enable, disable, reload, update or uninstall. Uninstall keeps local source and stored data.",
+    description: "Enable, disable, reload, update or uninstall. Uninstall keeps source and data.",
     parameters: Schema.Struct({
       ...ExtensionManageInput.fields,
       environmentId: OrchestratorMcpEnvironmentTarget,

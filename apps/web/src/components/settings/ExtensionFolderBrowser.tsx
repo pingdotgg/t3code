@@ -39,13 +39,13 @@ export function ExtensionFolderBrowser({
     browse.filterQuery,
   );
   return (
-    <div className="space-y-2" aria-label={gt("Server folders")}>
+    <div className="space-y-2" aria-label={gt`Server folders`}>
       <p className="text-sm text-muted-foreground">
         <T>Browse folders on this environment.</T>
       </p>
       {query.error && <p role="alert">{query.error}</p>}
       {!access.canReadFiles && !access.isPending && (
-        <p role="alert">{access.error ?? gt("This connection cannot browse host folders.")}</p>
+        <p role="alert">{access.error ?? gt`This connection cannot browse host folders.`}</p>
       )}
       {(access.isPending || (query.isPending && !query.data)) && (
         <p>

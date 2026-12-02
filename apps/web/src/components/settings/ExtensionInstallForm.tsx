@@ -77,7 +77,7 @@ export function ExtensionInstallForm({
           <T>Install an extension</T>
         </h3>
         <ToggleGroup
-          aria-label={gt("Extension source type")}
+          aria-label={gt`Extension source type`}
           value={[sourceType]}
           onValueChange={(values) => {
             const type = values[0];
@@ -102,13 +102,13 @@ export function ExtensionInstallForm({
       </div>
       <div className="space-y-2">
         <Label htmlFor={id}>
-          {sourceType === "local" ? gt("Folder on this server") : gt("Package name")}
+          {sourceType === "local" ? gt`Folder on this server` : gt`Package name`}
         </Label>
         <div className="flex flex-wrap gap-2">
           <div className="min-w-40 flex-1">
             <Input
               id={id}
-              aria-label={gt("Extension source")}
+              aria-label={gt`Extension source`}
               value={source}
               disabled={busy}
               onKeyDown={(event) => {
@@ -143,7 +143,7 @@ export function ExtensionInstallForm({
               }}
             >
               <FolderOpenIcon />
-              {browsing ? gt("Hide folders") : gt("Browse")}
+              {browsing ? gt`Hide folders` : gt`Browse`}
             </Button>
           )}
         </div>
@@ -167,7 +167,7 @@ export function ExtensionInstallForm({
           <T>Extensions have full access to this server. Only install code you trust.</T>
         </p>
         <Button type="submit" disabled={busy || !source.trim() || !permission}>
-          {busy ? gt("Installing...") : gt("Install extension")}
+          {busy ? gt`Installing...` : gt`Install extension`}
         </Button>
       </div>
       {error && (

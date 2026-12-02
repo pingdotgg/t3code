@@ -66,10 +66,7 @@ function ExtensionManager({ environmentId }: { environmentId: EnvironmentId }) {
             <T>Installed</T>
           </h3>
           <p className="text-xs text-muted-foreground">
-            {gt("{installed} installed, {running} running", {
-              installed: entries.length,
-              running: entries.filter((entry) => entry.status === "running").length,
-            })}
+            {gt`${{ installed: entries.length }} installed, ${{ running: entries.filter((entry) => entry.status === "running").length }} running`}
           </p>
         </div>
         <Button
@@ -79,7 +76,7 @@ function ExtensionManager({ environmentId }: { environmentId: EnvironmentId }) {
           onClick={() => setAdding(!showInstall)}
         >
           <PlusIcon />
-          {showInstall ? gt("Cancel") : gt("Add extension")}
+          {showInstall ? gt`Cancel` : gt`Add extension`}
         </Button>
       </div>
       {showInstall && (

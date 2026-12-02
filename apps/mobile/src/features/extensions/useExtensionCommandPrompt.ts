@@ -20,15 +20,15 @@ export function useExtensionCommandPrompt() {
   ) => {
     Dialog.prompt({
       title: command.title,
-      message: command.description || gt("Arguments (JSON)"),
+      message: command.description || gt`Arguments (JSON)`,
       initialValue: "{}",
-      confirmText: gt("Run command"),
+      confirmText: gt`Run command`,
       onConfirm: (text) => {
         let input: unknown;
         try {
           input = JSON.parse(text);
         } catch {
-          Dialog.alert(gt("Invalid JSON arguments"));
+          Dialog.alert(gt`Invalid JSON arguments`);
           return;
         }
         void invoke({
@@ -45,7 +45,7 @@ export function useExtensionCommandPrompt() {
             Dialog.alert(command.title, JSON.stringify(extensionCommandValue(result), null, 2));
           })
           .catch((error: unknown) =>
-            Dialog.alert(gt("Extension request failed"), extensionFailureMessage(error, m)),
+            Dialog.alert(gt`Extension request failed`, extensionFailureMessage(error, m)),
           );
       },
     });

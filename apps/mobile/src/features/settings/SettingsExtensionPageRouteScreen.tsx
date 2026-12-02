@@ -28,14 +28,14 @@ export function SettingsExtensionPageRouteScreen({
   const entry = query.data?.find((entry) => entry.manifest.id === extensionId && entry.enabled);
   const page = entry?.manifest.settingsPages?.find((page) => page.id === pageId);
   return (
-    <SettingsScreen title={page?.title ?? gt("Extension")}>
+    <SettingsScreen title={page?.title ?? gt`Extension`}>
       <ScreenScrollView>
         {!entry || !page ? (
           <Text className="p-4">
             {query.error ??
               (query.isPending && query.data === null
-                ? gt("Loading extension...")
-                : gt("This extension page is unavailable on its environment."))}
+                ? gt`Loading extension...`
+                : gt`This extension page is unavailable on its environment.`)}
           </Text>
         ) : (
           <Page
@@ -69,7 +69,7 @@ function Page({
       <Text>{page.description ?? entry.manifest.description}</Text>
       {entry.status !== "running" && (
         <Text accessibilityRole="alert">
-          {entry.diagnostic ?? gt("This extension is not running. Reload it in Extensions.")}
+          {entry.diagnostic ?? gt`This extension is not running. Reload it in Extensions.`}
         </Text>
       )}
       <ExtensionSettingsFields
