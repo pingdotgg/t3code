@@ -135,6 +135,7 @@ it("closes an open menu when the branch picker shortcut opens and keeps an open 
       branchToolbarRef: {
         current: {
           openBranchPicker: () => branchSelectorRef.current?.open(),
+          focusBranchPicker: () => {},
           usePreviousWorktree: () => {},
         },
       },

@@ -193,7 +193,7 @@ function ThreadWorkspaceDialog({
                 {projects.map((project) => (
                   <label
                     key={project.id}
-                    className="flex cursor-pointer items-center gap-3 rounded-lg border border-border p-3"
+                    className="flex cursor-pointer items-start gap-3 rounded-control surface-well px-3 py-3"
                   >
                     <Radio value={project.id} />
                     <span className="min-w-0">
@@ -205,7 +205,7 @@ function ThreadWorkspaceDialog({
                   </label>
                 ))}
                 {!current?.isScratch ? (
-                  <label className="flex cursor-pointer items-center gap-3 rounded-lg border border-border p-3">
+                  <label className="flex cursor-pointer items-start gap-3 rounded-control surface-well px-3 py-3">
                     <Radio value="scratch" />
                     <span className="text-label">
                       <T>No project</T>
