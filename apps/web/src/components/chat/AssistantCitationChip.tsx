@@ -23,7 +23,7 @@ import {
   assistantCitationNavigation,
   assistantCitationRoute,
 } from "../../lib/assistantCitationNavigation";
-import { cn, isMacPlatform } from "~/lib/utils";
+import { cn } from "~/lib/utils";
 import { useQuietThreadShell } from "~/state/entities";
 import { ContextChip, ContextChipAction, ContextChipLabel } from "../ContextChip";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -34,17 +34,9 @@ import {
 import { resolveAssistantCitationCommentDismissal } from "./assistantCitationCommentDismissal";
 import { observeAssistantCitationCommentSource } from "./AssistantCitationSource";
 import { composerDropLayerProps, composerFloatingLayerProps } from "./composerEventScope";
-import { dataTransferHasComposerMention } from "./composerMentionDrag";
-import {
-  closestThreadContextDropTarget,
-  THREAD_CONTEXT_DROP_EVENT,
-  threadContextDropTargetProps,
-} from "./threadContextDrag";
+import { threadContextDropTargetProps } from "./threadContextDrag";
+import { useCommentBoxDropHandoff } from "./useCommentBoxDropHandoff";
 import { textDirection } from "~/textDirection";
-
-function composerAcceptsDrop(types: ReadonlyArray<string>): boolean {
-  return types.includes("Files") || dataTransferHasComposerMention(types);
-}
 
 function useCitationSourceLinkProps(citation: AssistantCitation) {
   const navigate = useNavigate();
@@ -246,94 +238,18 @@ export function AssistantCitationChip({
   };
   // Pressing a sidebar thread or a file to drag it onto the box moves focus out first, so the
   // box waits for that press to end.
-  const pressHeldRef = useRef(false);
-  const closeOnReleaseRef = useRef(false);
-  const closeComment = (): boolean => {
-    closeOnReleaseRef.current = false;
-    if (!commentEditor?.open || !settleDraftOnClose("focus-out")) return false;
-    draftCommentRef.current = null;
-    commentEditor.onOpenChange(false);
-    return true;
-  };
-  const onPressEnd = useEffectEvent(() => {
-    pressHeldRef.current = false;
-    if (closeOnReleaseRef.current) closeComment();
+  const deferClose = useCommentBoxDropHandoff({
+    open: commentOpen,
+    boxRef: commentPopupRef,
+    anchorRef: chipRef,
+    close: () => {
+      if (!commentEditor?.open || !settleDraftOnClose("focus-out")) return false;
+      draftCommentRef.current = null;
+      commentEditor.onOpenChange(false);
+      return true;
+    },
+    onRestoreFocus: commentEditor?.onRestoreFocus,
   });
-  const settledForDropRef = useRef(false);
-  // The composer rewriting its text under an open box discards the comment, so a drop saves
-  // the comment first. A drop on the box itself then goes to the composer.
-  const settleBeforeDrop = useEffectEvent((event: Event) => {
-    if (settledForDropRef.current || !(event.target instanceof Node)) return;
-    const onBox = commentPopupRef.current?.contains(event.target) ?? false;
-    const composer = chipRef.current ? closestThreadContextDropTarget(chipRef.current) : null;
-    // Files dropped anywhere in the chat pane go to the composer too.
-    const pane = chipRef.current?.closest('[data-chat-workspace-drop-target="true"]') ?? composer;
-    const drag = event instanceof DragEvent ? event : null;
-    if (onBox && drag?.dataTransfer && !composerAcceptsDrop(drag.dataTransfer.types)) {
-      // Text dragged into the box stays there, so the press that started the drag closes nothing.
-      closeOnReleaseRef.current = false;
-      return;
-    }
-    if (!closeComment()) {
-      if (onBox || pane?.contains(event.target)) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-      return;
-    }
-    settledForDropRef.current = true;
-    if (!onBox || !composer) return;
-    event.preventDefault();
-    event.stopPropagation();
-    // Puts the caret after the citation, where a dropped thread lands.
-    commentEditor?.onRestoreFocus?.();
-    composer.dispatchEvent(
-      drag
-        ? new DragEvent("drop", {
-            bubbles: true,
-            cancelable: true,
-            clientX: drag.clientX,
-            clientY: drag.clientY,
-            dataTransfer: drag.dataTransfer,
-          })
-        : new CustomEvent(THREAD_CONTEXT_DROP_EVENT, { detail: (event as CustomEvent).detail }),
-    );
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks document presses and drops while the comment box is open, which happen outside React's event tree
-  useEffect(() => {
-    if (!commentOpen) return;
-    settledForDropRef.current = false;
-    const onPressStart = (event: PointerEvent) => {
-      if (event.target instanceof Node && commentPopupRef.current?.contains(event.target)) {
-        closeOnReleaseRef.current = false;
-        return;
-      }
-      // Control-click opens the context menu on macOS, which can swallow the release.
-      if (event.button !== 0 || (event.ctrlKey && isMacPlatform(navigator.platform))) return;
-      pressHeldRef.current = true;
-    };
-    const onPressCancel = () => {
-      pressHeldRef.current = false;
-    };
-    document.addEventListener("pointerdown", onPressStart, true);
-    window.addEventListener("pointercancel", onPressCancel);
-    window.addEventListener("blur", onPressCancel);
-    window.addEventListener("pointerup", onPressEnd);
-    window.addEventListener("dragend", onPressEnd);
-    window.addEventListener("drop", settleBeforeDrop, true);
-    window.addEventListener(THREAD_CONTEXT_DROP_EVENT, settleBeforeDrop, true);
-    return () => {
-      document.removeEventListener("pointerdown", onPressStart, true);
-      window.removeEventListener("pointercancel", onPressCancel);
-      window.removeEventListener("blur", onPressCancel);
-      window.removeEventListener("pointerup", onPressEnd);
-      window.removeEventListener("dragend", onPressEnd);
-      window.removeEventListener("drop", settleBeforeDrop, true);
-      window.removeEventListener(THREAD_CONTEXT_DROP_EVENT, settleBeforeDrop, true);
-      pressHeldRef.current = false;
-      closeOnReleaseRef.current = false;
-    };
-  }, [commentOpen]);
   // The timeline virtualizes rows, so a vanished source is routine; the user may still be typing.
   const onSourceUnavailable = useEffectEvent(() => {
     if (sourceAnchor) setUnavailableSourceAnchor(sourceAnchor);
@@ -392,13 +308,8 @@ export function AssistantCitationChip({
         <Popover
           open={commentEditor.open && !voiceSetupOpen}
           onOpenChange={(open, eventDetails) => {
-            // Escape after focus left for a held press only cancels the drag; the release saves.
-            const heldClose =
-              eventDetails.reason === "focus-out" ||
-              (eventDetails.reason === "escape-key" && closeOnReleaseRef.current);
-            if (!open && heldClose && pressHeldRef.current) {
+            if (!open && deferClose(eventDetails.reason)) {
               eventDetails.cancel();
-              closeOnReleaseRef.current = true;
               return;
             }
             if (!open && !settleDraftOnClose(eventDetails.reason)) {

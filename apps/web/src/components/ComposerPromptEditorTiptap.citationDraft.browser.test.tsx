@@ -332,7 +332,7 @@ it.each(["the comment box", "the composer"] as const)(
       outside.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, isPrimary: true }));
       outside.focus();
     });
-    await expect.element(comment, { timeout: 100 }).toBeInTheDocument();
+    expect(comment.query(), "comment box during the press").not.toBeNull();
     const dropOn =
       target === "the comment box"
         ? comment.element()

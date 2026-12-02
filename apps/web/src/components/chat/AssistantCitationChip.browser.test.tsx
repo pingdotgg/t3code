@@ -99,12 +99,13 @@ vi.mock(import("@tanstack/react-router"), async (importOriginal) => ({
 
 import { AssistantCitationChip } from "./AssistantCitationChip";
 import { ignoresComposerDrag } from "./composerEventScope";
-import { COMPOSER_MENTION_DRAG_TYPE } from "./composerMentionDrag";
+import { COMPOSER_MENTION_DRAG_TYPE, makeComposerMentionDragHandlers } from "./composerMentionDrag";
 import {
   dropThreadContext,
   threadContextDropTargetProps,
   useThreadContextDrop,
 } from "./threadContextDrag";
+import { workspaceFileDropTargetProps } from "./workspaceFileDrop";
 
 const citation = {
   version: 1 as const,
@@ -609,7 +610,7 @@ describe("citation comment drops", () => {
     function Pane() {
       const [open, setOpen] = useState(true);
       return (
-        <div data-chat-workspace-drop-target="true">
+        <div {...workspaceFileDropTargetProps}>
           <p>Timeline</p>
           <form {...threadContextDropTargetProps()}>
             <AssistantCitationChip
@@ -651,14 +652,44 @@ describe("citation comment drops", () => {
     expect(textarea()).not.toBeNull();
   });
 
-  it("lets composer drags reach the composer over the box", async () => {
+  it("lets a file-tree drag over the box reach the composer's drag handlers", async () => {
     using _source = setup();
-    await using _screen = await mount(undefined, () => true);
-    const layer = document.createElement("div");
-    Object.assign(layer.dataset, { chatComposerFloatingLayer: "true" });
+    const highlights: Array<boolean> = [];
+    // Wired like ChatComposer's form, whose capture handlers skip its floating layers.
+    const handlers = makeComposerMentionDragHandlers({
+      insertMentionAtEnd: () => true,
+      insertPullRequestAtEnd: () => true,
+      setDragActive: (active) => highlights.push(active),
+      onInsertRejected: () => {},
+    });
+    function Composer() {
+      const [open, setOpen] = useState(true);
+      return (
+        <form
+          onDragOverCapture={(event) => {
+            if (ignoresComposerDrag(event.target)) return;
+            handlers.onDragOver(event);
+          }}
+        >
+          <AssistantCitationChip
+            citation={citation}
+            commentEditor={{ open, onOpenChange: setOpen, onSave: () => true }}
+          />
+        </form>
+      );
+    }
+    await using _screen = await render(<Composer />);
+    const box = page.getByRole("dialog", { name: "Edit citation comment" }).element();
 
-    expect(ignoresComposerDrag(layer)).toBe(true);
-    expect(ignoresComposerDrag(textarea())).toBe(false);
+    const dataTransfer = new DataTransfer();
+    dataTransfer.setData(COMPOSER_MENTION_DRAG_TYPE, "README.md");
+    const dragOver = new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer });
+    await act(async () => {
+      box.dispatchEvent(dragOver);
+    });
+
+    expect(dragOver.defaultPrevented, "drop allowed over the box's padding").toBe(true);
+    expect(highlights).toEqual([true]);
   });
 
   it("saves and closes when a held press outside is released", async () => {

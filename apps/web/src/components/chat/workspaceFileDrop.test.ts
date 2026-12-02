@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { splitTransferredFiles } from "./workspaceFileDrop";
+import { makeWorkspaceFileDropHandlers, splitTransferredFiles } from "./workspaceFileDrop";
 
 describe("splitTransferredFiles", () => {
   it("separates copied folders from files before attachment validation", () => {
@@ -49,5 +49,41 @@ describe("splitTransferredFiles", () => {
         ],
       }),
     ).toEqual({ files: [], folders: [] });
+  });
+});
+
+describe("makeWorkspaceFileDropHandlers", () => {
+  const leaveTo = (relatedTarget: EventTarget) => ({
+    dataTransfer: { types: ["Files"], files: [], dropEffect: "none" },
+    relatedTarget,
+    currentTarget: { contains: () => false },
+    preventDefault: () => {},
+  });
+  const host = (isWithinDropTarget?: (target: EventTarget) => boolean) => {
+    const active: Array<boolean> = [];
+    const handlers = makeWorkspaceFileDropHandlers({
+      setDragActive: (value) => active.push(value),
+      addFiles: () => {},
+      addFolders: () => {},
+      ...(isWithinDropTarget ? { isWithinDropTarget } : {}),
+    });
+    return { active, handlers };
+  };
+
+  it("keeps the drop highlight when a drag moves onto a layer the host counts as inside", () => {
+    const layer = {} as EventTarget;
+    const { active, handlers } = host((target) => target === layer);
+
+    handlers.onDragLeave(leaveTo(layer));
+
+    expect(active).toEqual([]);
+  });
+
+  it("clears the drop highlight when a drag leaves for anything else", () => {
+    const { active, handlers } = host();
+
+    handlers.onDragLeave(leaveTo({} as EventTarget));
+
+    expect(active).toEqual([false]);
   });
 });

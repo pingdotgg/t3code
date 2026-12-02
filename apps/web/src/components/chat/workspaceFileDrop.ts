@@ -1,5 +1,3 @@
-import { isInsideComposerDropLayer } from "./composerEventScope";
-
 interface WorkspaceFileDragEvent {
   readonly dataTransfer: {
     readonly types: ReadonlyArray<string>;
@@ -22,17 +20,31 @@ interface WorkspaceFileDropHost {
   setDragActive(active: boolean): void;
   addFiles(files: File[]): void;
   addFolders(folders: File[]): void;
+  /** Elements portaled out of the drop target that still count as inside it. */
+  isWithinDropTarget?(target: EventTarget): boolean;
+}
+
+/** Marks the chat pane, where dropped files go to the composer. */
+export const workspaceFileDropTargetProps = {
+  "data-chat-workspace-drop-target": "true",
+} as const;
+
+export function closestWorkspaceFileDropTarget(element: Element): Element | null {
+  return element.closest('[data-chat-workspace-drop-target="true"]');
 }
 
 function isFileDrag(event: WorkspaceFileDragEvent): boolean {
   return event.dataTransfer.types.includes("Files");
 }
 
-function movedWithinDropTarget(event: WorkspaceFileDragEvent): boolean {
+function movedWithinDropTarget(
+  event: WorkspaceFileDragEvent,
+  host: WorkspaceFileDropHost,
+): boolean {
   return (
     event.relatedTarget !== null &&
     (event.currentTarget.contains(event.relatedTarget as Node) ||
-      isInsideComposerDropLayer(event.relatedTarget))
+      host.isWithinDropTarget?.(event.relatedTarget) === true)
   );
 }
 
@@ -65,7 +77,7 @@ export function makeWorkspaceFileDropHandlers(host: WorkspaceFileDropHost) {
     onDragEnter(event: WorkspaceFileDragEvent) {
       if (!isFileDrag(event)) return;
       event.preventDefault();
-      if (movedWithinDropTarget(event)) return;
+      if (movedWithinDropTarget(event, host)) return;
       host.setDragActive(true);
     },
     onDragOver(event: WorkspaceFileDragEvent) {
@@ -77,7 +89,7 @@ export function makeWorkspaceFileDropHandlers(host: WorkspaceFileDropHost) {
     onDragLeave(event: WorkspaceFileDragEvent) {
       if (!isFileDrag(event)) return;
       event.preventDefault();
-      if (movedWithinDropTarget(event)) return;
+      if (movedWithinDropTarget(event, host)) return;
       host.setDragActive(false);
     },
     onDrop(event: WorkspaceFileDragEvent) {
