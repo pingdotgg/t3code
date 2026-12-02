@@ -20229,7 +20229,7 @@
   "ca8b75a7d7d7ce7e": "Dupliquer le thème",
   "f2043e87a10cb831": "Modifier le thème",
   "595bdeefcdc9bf31": "Exporter le fichier de thème",
-  "fa7d4ad3c25e571f": "Choisissez ce qu’affiche la carte des détails du fil. Sur la carte, faites un clic droit pour cette liste ou faites glisser un élément pour le déplacer.",
+  "c5beacc4295f426f": "Choisissez les informations de la carte de détails du fil. Les limites d'utilisation affichent aussi une jauge de cinq heures sous le modèle dans la zone de saisie. Sur la carte, faites un clic droit pour afficher cette liste ou faites glisser un élément pour le déplacer.",
   "924e03e2b25540c1": "Réinitialiser les détails du fil à la valeur par défaut",
   "6376ba05eace0f70": ["Détails du fil : ", ["enabled"], " sur ", ["total"], " activés"],
   "7d79f3ae32610465": [
