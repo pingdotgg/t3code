@@ -32,6 +32,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Tool from "effect/ai/Tool";
 import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentProjection";
+import { withoutUltracode } from "@t3tools/shared/model";
 
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
@@ -326,17 +327,18 @@ const make = Effect.gen(function* () {
           : undefined;
       // Only full access may pick an agent's own mode there, and the other side cannot see
       // that this thread already runs in one. Below that the task starts in the agent's default.
+      const carriedOptions = withoutUltracode(inheritedOptions);
       const options =
         target.options ??
-        (inheritedOptions === undefined ||
+        (carriedOptions === undefined ||
         (parent.thread.runtimeMode === "full-access" &&
           (yield* links.get(target.environmentId).pipe(
             Effect.map((link) => Option.getOrUndefined(link)?.access === "full-access"),
             Effect.orElseSucceed(() => false),
           )))
-          ? inheritedOptions
+          ? carriedOptions
           : withoutAgentModePicks(
-              inheritedOptions,
+              carriedOptions,
               providerOptionDescriptors(
                 (yield* providerRegistry.getProviders).find(
                   (provider) => provider.instanceId === instanceId,

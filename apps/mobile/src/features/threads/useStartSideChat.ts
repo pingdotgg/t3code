@@ -15,6 +15,7 @@ import {
   type RuntimeMode,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { modelSelectionWithoutUltracode } from "@t3tools/shared/model";
 import { msg, useGT } from "gt-react-native";
 import { useRef } from "react";
 import { m } from "../../i18n/messages";
@@ -131,7 +132,7 @@ export function useStartSideChat() {
       input: {
         threadId: targetThreadId,
         message: { messageId: MessageId.make(uuidv4()), role: "user", ...content },
-        modelSelection: settings.modelSelection,
+        modelSelection: modelSelectionWithoutUltracode(settings.modelSelection),
         titleSeed,
         runtimeMode: settings.runtimeMode,
         interactionMode: "default",

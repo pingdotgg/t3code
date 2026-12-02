@@ -191,6 +191,41 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
   }),
 );
 
+it.effect("keeps Ultracode off in a new fork or side chat", () =>
+  Effect.gen(function* () {
+    const sourceRun = makeSourceRun("completed");
+    const sourceProjection = makeSourceProjection(sourceRun);
+    const sourceSelection: ModelSelection = {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-opus-5-5",
+      options: [
+        { id: "effort", value: "high" },
+        { id: "ultracode", value: true },
+      ],
+    };
+    const projection = {
+      ...sourceProjection,
+      thread: {
+        ...sourceProjection.thread,
+        providerInstanceId: sourceSelection.instanceId,
+        modelSelection: sourceSelection,
+      },
+    };
+
+    for (const sideChat of [false, true]) {
+      const { targetThread } = yield* planFork(sourceRun, projection, { sideChat });
+      assert.deepEqual(targetThread.modelSelection, {
+        ...sourceSelection,
+        options: [{ id: "effort", value: "high" }],
+      });
+      assert.deepEqual(projection.thread.modelSelection.options, [
+        { id: "effort", value: "high" },
+        { id: "ultracode", value: true },
+      ]);
+    }
+  }),
+);
+
 it.effect("starts a fork without the source thread's pending title regeneration", () =>
   Effect.gen(function* () {
     const sourceRun = makeSourceRun("completed");

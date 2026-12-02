@@ -16,6 +16,7 @@ import {
   isAtomCommandOutcomeUnknown,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { modelSelectionWithoutUltracode } from "@t3tools/shared/model";
 import { useRef } from "react";
 
 import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
@@ -70,7 +71,8 @@ export function useSideChat(input: {
     input.onError(thrownErrorMessage(error, m) ?? fallback);
   };
   const start = async (threadRef: ScopedThreadRef, message: SideChatMessage | undefined) => {
-    const { runtimeMode, modelSelection } = input.readSettings();
+    const { runtimeMode, modelSelection: parentSelection } = input.readSettings();
+    const modelSelection = parentSelection && modelSelectionWithoutUltracode(parentSelection);
     const unconfirmed = unconfirmedForkRef.current;
     const { targetThreadId, commandId } =
       unconfirmed !== null &&
