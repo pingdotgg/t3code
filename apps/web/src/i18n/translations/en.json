@@ -12077,6 +12077,7 @@
   "c721b2d1d3a71b6e": "Database previews are limited to 100 tables.",
   "1dee3d6aebe912dd": "Text previews support files up to 256 MB.",
   "b32ba29fde7513d2": "This file contains binary data.",
+  "1739c231b22644c5": "This file is not UTF-8 text. Open it in another app to view its contents.",
   "6899ece6b5c96d88": "A line or record exceeds the 1 MB preview limit.",
   "01747e7d54d77bcd": "Text previews support up to 5 million rows.",
   "ff20cd8ef9ef937b": "The file download was incomplete. Close it and try again.",
@@ -14937,7 +14938,16 @@
   "739c6af9b23c2762": "Could not disable auto-merge",
   "4567f447ab644255": "The host refused it. Check that you have write access, and that the base branch has not diverged in a way the host cannot merge.",
   "5aeab156de5a401f": "The host refused it. Check that auto-merge is enabled for this repository and that you have write access.",
-  "359ab84295216d99": ["Closed ", ["closed"], " of ", ["total"], " pull requests"],
+  "7d63b633f9abbc41": [
+    [
+      "total",
+      "plural",
+      {
+        "one": ["Closed ", ["closed"], " of ", ["total"], " pull request"],
+        "other": ["Closed ", ["closed"], " of ", ["total"], " pull requests"]
+      }
+    ]
+  ],
   "57ea90f3b2eb4784": [
     [
       "closed",

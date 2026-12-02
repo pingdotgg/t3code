@@ -442,7 +442,9 @@ It is referenced in your text; removing it also removes every reference.`,
       return;
     }
     void confirmation.then((confirmed) => {
-      if (confirmed) removeComposerImageFromDraft(imageId);
+      if (!confirmed) return;
+      removeComposerImageFromDraft(imageId);
+      composerEditorRef.current?.focus();
     });
   };
 
