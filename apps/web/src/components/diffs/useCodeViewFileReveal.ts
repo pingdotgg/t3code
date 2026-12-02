@@ -1,6 +1,5 @@
 import type {
   CodeViewScrollTarget,
-  FileDiffContentsLoader,
   SelectedLineRange,
   FileDiffMetadata,
   SelectionSide,
@@ -167,14 +166,6 @@ export function createCodeViewFileReveal() {
     request(fileKey: string, range?: SelectedLineRange) {
       pending = { id: fileKey, ...(range ? { range } : {}) };
       flush();
-    },
-    /** The viewer's file loader; a reveal waiting on a load that fails expands again next render. */
-    loadDiffFiles(load: FileDiffContentsLoader): FileDiffContentsLoader {
-      return (fileDiff) =>
-        load(fileDiff).catch((error: unknown) => {
-          if (pending !== null) pending.loadingFile = false;
-          throw error;
-        });
     },
     /** The user scrolled; a reveal still being positioned must not pull them back. */
     cancel() {

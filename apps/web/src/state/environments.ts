@@ -134,6 +134,28 @@ export function useEnvironmentMachines() {
   return useAtomValue(environmentSummaries.machineByIdAtom);
 }
 
+/**
+ * Reads that fail because the connection dropped are asked again once it returns. Fails at once
+ * with `error` while the environment is connected, as the failure was not the connection's.
+ */
+export async function retryOnceReconnected<A>(
+  environmentId: EnvironmentId,
+  error: unknown,
+  read: () => Promise<A>,
+): Promise<A> {
+  const connected = () =>
+    appAtomRegistry.get(environmentSummaries.connectedEnvironmentIdsAtom).includes(environmentId);
+  if (connected()) throw error;
+  await new Promise<void>((resolve) => {
+    const stop = appAtomRegistry.subscribe(environmentSummaries.connectedEnvironmentIdsAtom, () => {
+      if (!connected()) return;
+      stop();
+      resolve();
+    });
+  });
+  return read();
+}
+
 export function useConnectedEnvironmentIds() {
   return useAtomValue(environmentSummaries.connectedEnvironmentIdsAtom);
 }

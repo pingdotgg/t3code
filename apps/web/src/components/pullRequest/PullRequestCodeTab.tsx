@@ -109,6 +109,7 @@ import {
 } from "~/reviewCommentContext";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
+import { retryOnceReconnected } from "~/state/environments";
 import { useAtomCommand } from "~/state/use-atom-command";
 
 import { ChatMarkdownAssetImage } from "../chat/ChatMarkdownMedia";
@@ -456,7 +457,6 @@ function PullRequestCodeTab({
   revealRequest = null,
   revealUrl,
   onRevealSettled,
-  environmentConnected = true,
 }: {
   scrollerRef: (node: HTMLDivElement | null) => void;
   environmentId: EnvironmentId;
@@ -478,7 +478,6 @@ function PullRequestCodeTab({
   revealUrl?: string | undefined;
   onRevealSettled?: ((revealUrl: string) => void) | undefined;
   revealRequest?: { readonly path: string; readonly nonce: number } | null;
-  environmentConnected?: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -693,19 +692,18 @@ function PullRequestCodeTab({
 
   const codeViewReveal = useCodeViewFileReveal();
   const answeredRevealNonce = useRef<number | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a reveal whose file load failed while disconnected expands again once the environment reconnects
-  useEffect(() => {
-    if (environmentConnected) codeViewReveal.flush();
-  }, [environmentConnected, codeViewReveal]);
 
-  const loadDiffFiles = codeViewReveal.loadDiffFiles(
-    createPullRequestDiffFileContentsLoader(getDiffFileContents, {
-      environmentId,
-      reference,
-      commit,
-      cacheKey: `pull-request:${referenceKey}:${detail.updatedAt}:${commit ?? "all"}`,
-    }),
-  );
+  const loadFileContents = createPullRequestDiffFileContentsLoader(getDiffFileContents, {
+    environmentId,
+    reference,
+    commit,
+    cacheKey: `pull-request:${referenceKey}:${detail.updatedAt}:${commit ?? "all"}`,
+  });
+  // The viewer keeps a failed load, so a line link waiting on it would never open.
+  const loadDiffFiles = (fileDiff: FileDiffMetadata) =>
+    loadFileContents(fileDiff).catch((error: unknown) =>
+      retryOnceReconnected(environmentId, error, () => loadFileContents(fileDiff)),
+    );
   const completionScope = pullRequestCompletionScope(detail, environmentId, reference);
   const hostReview = detail.capabilities.review;
   const review = {
