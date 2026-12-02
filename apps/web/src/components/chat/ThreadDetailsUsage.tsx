@@ -186,10 +186,6 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
       ? Math.round(Math.max(0, Math.min(100, usage.usedPercentage)))
       : null;
   const threshold = usage.autoCompactThreshold ?? null;
-  const modelWindow =
-    maxTokens !== null && usage.modelContextWindow != null && usage.modelContextWindow > maxTokens
-      ? usage.modelContextWindow
-      : null;
   const tick =
     maxTokens !== null && threshold !== null && threshold > 0 && threshold < maxTokens
       ? (threshold / maxTokens) * 100
@@ -233,13 +229,6 @@ export function ThreadDetailsContext({ usage }: { readonly usage: ContextWindowS
                   {gt("{used} of {max} tokens", {
                     used: usage.usedTokens.toLocaleString(locale),
                     max: maxTokens.toLocaleString(locale),
-                  })}
-                </span>
-              ) : null}
-              {modelWindow !== null ? (
-                <span className="text-muted-foreground">
-                  {gt("The model allows up to {max} tokens.", {
-                    max: modelWindow.toLocaleString(locale),
                   })}
                 </span>
               ) : null}

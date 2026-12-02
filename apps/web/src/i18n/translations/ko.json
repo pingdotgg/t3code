@@ -4314,7 +4314,6 @@
   "7c1d4c58aeb9e1b3": "컨텍스트: {used}% 사용됨",
   "4214d97447ddd9e9": "컨텍스트: 토큰 {usedTokens}개 사용됨",
   "66be4fb43249bbd2": "토큰 {max}개 중 {used}개",
-  "2400b3052ea7c86c": "모델은 최대 {max}토큰까지 지원합니다.",
   "ee3ae58c8b38a425": "{left}% 남음",
   "ebb26f93fb83a71b": "{label}: {left}% 남음",
   "1b16346722b65812": "기간 {timeLeft}% 남음",

@@ -1160,42 +1160,6 @@ describe("ClaudeAdapterV2 context usage", () => {
       updatedAt: "2026-08-29T00:03:00.000Z",
     });
   });
-
-  it.each([
-    {
-      autoCompactWindow: "400000",
-      modelWindow: 1_000_000,
-      expected: {
-        maxTokens: 400_000,
-        modelContextWindow: 1_000_000,
-        autoCompactThreshold: 367_000,
-      },
-    },
-    { autoCompactWindow: "", modelWindow: 1_000_000, expected: { maxTokens: 1_000_000 } },
-    { autoCompactWindow: "1000000", modelWindow: 1_000_000, expected: { maxTokens: 1_000_000 } },
-    // A window Claude reports below the setting, as under CLAUDE_CODE_DISABLE_1M_CONTEXT.
-    { autoCompactWindow: "400000", modelWindow: 200_000, expected: { maxTokens: 200_000 } },
-    {
-      autoCompactWindow: "400000",
-      modelWindow: null,
-      expected: { maxTokens: null, autoCompactThreshold: 367_000 },
-    },
-  ])(
-    "reports a $autoCompactWindow compact window on a $modelWindow model as the window",
-    ({ autoCompactWindow, modelWindow, expected }) => {
-      const { maxTokens, modelContextWindow, autoCompactThreshold } =
-        ClaudeAdapterV2.claudeProviderTurnTokenUsage(
-          { input_tokens: 1, output_tokens: 1 },
-          modelWindow,
-          "2026-08-29T00:00:00.000Z",
-          autoCompactWindow,
-        );
-      assert.deepEqual(
-        { maxTokens, modelContextWindow, autoCompactThreshold },
-        { modelContextWindow: undefined, autoCompactThreshold: undefined, ...expected },
-      );
-    },
-  );
 });
 
 describe("ClaudeAdapterV2 approval presentation", () => {

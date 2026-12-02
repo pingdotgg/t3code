@@ -4328,7 +4328,6 @@
   "7c1d4c58aeb9e1b3": "Kontekst: {used}% w użyciu",
   "4214d97447ddd9e9": "Kontekst: {usedTokens} tokenów w użyciu",
   "66be4fb43249bbd2": "{used} z {max} tokenów",
-  "2400b3052ea7c86c": "Model obsługuje do {max} tokenów.",
   "ee3ae58c8b38a425": "pozostało {left}%",
   "ebb26f93fb83a71b": "{label}: pozostało {left}%",
   "1b16346722b65812": "pozostało {timeLeft}% okna",

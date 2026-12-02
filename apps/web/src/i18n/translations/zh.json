@@ -4333,7 +4333,6 @@
   "7c1d4c58aeb9e1b3": "上下文：已使用 {used}%",
   "4214d97447ddd9e9": "上下文：已使用 {usedTokens} token",
   "66be4fb43249bbd2": "{used} / {max} token",
-  "2400b3052ea7c86c": "该模型最多支持 {max} token。",
   "ee3ae58c8b38a425": "剩余 {left}%",
   "ebb26f93fb83a71b": "{label}：剩余 {left}%",
   "1b16346722b65812": "窗口剩余 {timeLeft}%",

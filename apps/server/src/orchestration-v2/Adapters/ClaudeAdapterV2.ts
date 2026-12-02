@@ -304,19 +304,15 @@ function isClaudeEnvTruthy(value: string | undefined): boolean {
 function claudeContextWindowUsage(
   autoCompactWindow: string,
   modelWindow: number | null,
-): {
-  readonly maxTokens: number | null;
-  readonly modelContextWindow?: number;
-  readonly autoCompactThreshold?: number;
-} {
+): { readonly maxTokens: number | null; readonly autoCompactThreshold?: number } {
   const windowTokens = Number(autoCompactWindow);
   if (!(windowTokens > 0 && (modelWindow === null || windowTokens < modelWindow))) {
     return { maxTokens: modelWindow };
   }
-  const autoCompactThreshold = windowTokens - CLAUDE_AUTO_COMPACT_RESERVE_TOKENS;
-  return modelWindow === null
-    ? { maxTokens: null, autoCompactThreshold }
-    : { maxTokens: windowTokens, modelContextWindow: modelWindow, autoCompactThreshold };
+  return {
+    maxTokens: modelWindow === null ? null : windowTokens,
+    autoCompactThreshold: windowTokens - CLAUDE_AUTO_COMPACT_RESERVE_TOKENS,
+  };
 }
 
 function optionalClaudeUsageTokenCount(value: unknown): number | undefined {

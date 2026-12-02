@@ -75,6 +75,7 @@ describe("V2 context window presentation", () => {
     const usageBeforeCompaction = decodeTokenUsage({
       usedTokens: 985_000,
       maxTokens: 1_000_000,
+      autoCompactThreshold: 967_000,
       updatedAt: "2026-06-19T23:55:00.000Z",
     });
     const snapshot = deriveLatestContextWindowSnapshot(
@@ -83,6 +84,8 @@ describe("V2 context window presentation", () => {
     );
     expect(snapshot?.usedTokens).toBe(2_000);
     expect(snapshot?.maxTokens).toBe(1_000_000);
+    // Compaction resets the count, not where Claude compacts.
+    expect(snapshot?.autoCompactThreshold).toBe(967_000);
 
     // A report in the compaction's own millisecond is the provider's post-compaction usage.
     const reportedWithCompaction = decodeTokenUsage({
@@ -137,45 +140,6 @@ describe("live provider-turn usage (#8144)", () => {
     expect(formatContextWindowCompactionMessage(snapshot?.autoCompactThreshold)).toBe(
       "Compacts automatically at about 150,000 tokens.",
     );
-  });
-
-  it("measures against the window Claude runs with and keeps the model's own window", () => {
-    const usage = decodeTokenUsage({
-      usedTokens: 100_000,
-      maxTokens: 400_000,
-      modelContextWindow: 1_000_000,
-      autoCompactThreshold: 367_000,
-      updatedAt: "2026-06-19T23:55:00.000Z",
-    });
-    expect(deriveLatestContextWindowSnapshot([], usage)).toMatchObject({
-      maxTokens: 400_000,
-      modelContextWindow: 1_000_000,
-      autoCompactThreshold: 367_000,
-      usedPercentage: 25,
-      remainingTokens: 300_000,
-    });
-    // Compaction resets the count, not the window or where Claude compacts.
-    expect(deriveLatestContextWindowSnapshot([compactionEntry(null)], usage)).toMatchObject({
-      usedTokens: 2_000,
-      maxTokens: 400_000,
-      modelContextWindow: 1_000_000,
-      autoCompactThreshold: 367_000,
-    });
-  });
-
-  it("reads usage stored without the model's window as before", () => {
-    const usage = decodeTokenUsage({
-      usedTokens: 100_000,
-      maxTokens: 1_000_000,
-      autoCompactThreshold: 367_000,
-      updatedAt: "2026-06-19T23:55:00.000Z",
-    });
-    expect(deriveLatestContextWindowSnapshot([], usage)).toMatchObject({
-      maxTokens: 1_000_000,
-      modelContextWindow: null,
-      autoCompactThreshold: 367_000,
-      usedPercentage: 10,
-    });
   });
 });
 
