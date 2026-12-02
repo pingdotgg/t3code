@@ -27,11 +27,13 @@ export type FxUsageBackendId = (typeof FX_USAGE_BACKENDS)[number];
 /** Vercel Token Pass refills to $150 per billing period; `fx credits --json` reports dollars left. */
 const TOKEN_PASS_MONTHLY_LIMIT_USD = 150;
 /**
- * `fx usage --json` fetches today, 7d, and month reports (plus profile/breakdown for Codex)
- * before printing JSON, which can exceed the 10s auth timeout on a cold Gateway cache.
+ * On a cold AI Gateway cache, `fx usage --json` fetches uncached daily reports
+ * before writing JSON; for Codex it also fetches profile and breakdown data
+ * sequentially. Both can exceed the 10s auth timeout.
  */
 const USAGE_PROBE_TIMEOUT_MS = 30_000;
 const PROBE_FAILED_MESSAGE = "fx could not read usage limits.";
+const HOUR_SECONDS = 3_600;
 const DAY_SECONDS = 86_400;
 
 const FxBudget = Schema.Struct({
@@ -62,6 +64,14 @@ const FxGrokUsage = Schema.Struct({
   used_percent: Schema.optional(Schema.NullOr(Schema.Finite)),
   period: Schema.optional(Schema.NullOr(Schema.Literals(["weekly", "monthly"]))),
   resets_at_ms: Schema.optional(Schema.NullOr(Schema.Finite)),
+  products: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        used_percent: Schema.Finite,
+      }),
+    ),
+  ),
   settings: Schema.optional(
     Schema.NullOr(
       Schema.Struct({
@@ -163,24 +173,28 @@ const budgetResetsAt = (
   return undefined;
 };
 
-const codexWindowKind = (windowSeconds: number): ServerProviderUsageWindow["kind"] => {
-  if (windowSeconds <= DAY_SECONDS) return "session";
-  if (windowSeconds <= 8 * DAY_SECONDS) return "weekly";
-  if (windowSeconds <= 35 * DAY_SECONDS) return "monthly";
-  return "other";
-};
-
-const codexWindowKindLabel = (kind: ServerProviderUsageWindow["kind"]): string => {
-  switch (kind) {
-    case "session":
-      return "Session";
-    case "weekly":
-      return "Weekly";
-    case "monthly":
-      return "Monthly";
-    case "other":
-      return "Limit";
+const codexWindowDescriptor = (
+  windowSeconds: number,
+): { readonly kind: ServerProviderUsageWindow["kind"]; readonly label: string } => {
+  if (windowSeconds >= 3 * HOUR_SECONDS && windowSeconds <= 6 * HOUR_SECONDS) {
+    return { kind: "session", label: "Session" };
   }
+  if (windowSeconds >= 6 * DAY_SECONDS && windowSeconds <= 8 * DAY_SECONDS) {
+    return { kind: "weekly", label: "Weekly" };
+  }
+  if (windowSeconds >= 27 * DAY_SECONDS && windowSeconds <= 35 * DAY_SECONDS) {
+    return { kind: "monthly", label: "Monthly" };
+  }
+  if (windowSeconds === DAY_SECONDS) {
+    return { kind: "other", label: "Daily" };
+  }
+  if (windowSeconds > DAY_SECONDS && windowSeconds % DAY_SECONDS === 0) {
+    return { kind: "other", label: `${windowSeconds / DAY_SECONDS}d` };
+  }
+  if (windowSeconds > 0) {
+    return { kind: "other", label: `${Math.max(1, Math.round(windowSeconds / HOUR_SECONDS))}h` };
+  }
+  return { kind: "other", label: "Limit" };
 };
 
 const slugifyLimitName = (name: string): string =>
@@ -262,15 +276,16 @@ export function parseFxUsageOutput(input: {
         ["secondary", limit.secondary],
       ] as const) {
         if (!window) continue;
-        const kind = codexWindowKind(window.window_seconds);
-        const kindLabel = codexWindowKindLabel(kind);
+        const { kind, label: durationLabel } = codexWindowDescriptor(window.window_seconds);
         const resetsAt = formatEpochMs(window.resets_at_ms);
         const windowDurationMins =
           window.window_seconds > 0 ? Math.round(window.window_seconds / 60) : undefined;
         windows.push({
           id: `codex_${slug}_${slot}`,
           kind,
-          label: isPrimaryCodex ? `Codex · ${kindLabel}` : `Codex · ${trimmedName} · ${kindLabel}`,
+          label: isPrimaryCodex
+            ? `Codex · ${durationLabel}`
+            : `Codex · ${trimmedName} · ${durationLabel}`,
           usedPercent: clampPercent(window.used_percent),
           ...(resetsAt === undefined ? {} : { resetsAt }),
           ...(windowDurationMins === undefined ? {} : { windowDurationMins }),
@@ -281,6 +296,7 @@ export function parseFxUsageOutput(input: {
 
   if (input.backend === "grok" && decoded.grok) {
     const grok = decoded.grok;
+    const resetsAt = formatEpochMs(grok.resets_at_ms);
     if (grok.used_percent !== null && grok.used_percent !== undefined) {
       const kind: ServerProviderUsageWindow["kind"] =
         grok.period === "weekly" ? "weekly" : grok.period === "monthly" ? "monthly" : "other";
@@ -290,7 +306,6 @@ export function parseFxUsageOutput(input: {
           : grok.period === "monthly"
             ? "Grok · Monthly"
             : "Grok";
-      const resetsAt = formatEpochMs(grok.resets_at_ms);
       windows.push({
         id: "grok_allowance",
         kind,
@@ -298,6 +313,18 @@ export function parseFxUsageOutput(input: {
         usedPercent: clampPercent(grok.used_percent),
         ...(resetsAt === undefined ? {} : { resetsAt }),
       });
+    } else if (grok.products && grok.products.length > 0) {
+      for (const product of grok.products) {
+        const trimmedName = product.name.trim();
+        if (trimmedName.length === 0) continue;
+        windows.push({
+          id: `grok_${slugifyLimitName(trimmedName)}`,
+          kind: "other",
+          label: `Grok · ${trimmedName}`,
+          usedPercent: clampPercent(product.used_percent),
+          ...(resetsAt === undefined ? {} : { resetsAt }),
+        });
+      }
     }
     externalUsage = parseExternalUsage(grok.settings?.usage_url, grok.settings?.plan, "Grok");
   }
@@ -377,16 +404,13 @@ export function combineFxUsageResults(input: {
       ? `vercel-team:${input.gatewayTeam}`
       : undefined;
 
+  // Return healthy windows without `unavailable` so `collectLimitAccounts` keeps them visible
+  // even if an auxiliary probe (such as `fx credits` or another backend) failed.
   if (windows.length > 0) {
     return {
       ...makeUsageLimits({ checkedAt: input.checkedAt, windows }),
       ...(credentialFingerprint === undefined ? {} : { credentialFingerprint }),
       ...(externalUsage === undefined ? {} : { externalUsage }),
-      // Mark partial failures so `resolveUsageLimitsAfterProbe` keeps a previously complete snapshot
-      // instead of dropping a temporarily unreachable backend's windows.
-      ...(hadProbeFailure
-        ? { unavailable: { reason: "probeFailed" as const, message: PROBE_FAILED_MESSAGE } }
-        : {}),
     };
   }
 

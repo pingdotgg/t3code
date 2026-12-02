@@ -1,10 +1,11 @@
-import { TextGenerationError } from "@t3tools/contracts";
+import { type ServerProviderUsageLimits, TextGenerationError } from "@t3tools/contracts";
 import { FxSettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
@@ -134,6 +135,59 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
       ),
     );
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
+    // Keep the last probed usage limits per instance so periodic `checkFxProviderStatus`
+    // health checks preserve existing bars without blocking on `fx usage`, while clearing
+    // immediately on sign-out or a Vercel team switch.
+    const cachedUsageRef = yield* Ref.make<{
+      readonly workspaceId: string | undefined;
+      readonly usageLimits: ServerProviderUsageLimits | undefined;
+    }>({ workspaceId: undefined, usageLimits: undefined });
+    const checkProvider = checkFxProviderStatus(effectiveConfig, processEnv).pipe(
+      Effect.flatMap((draft) =>
+        Effect.gen(function* () {
+          if (!draft.enabled || !draft.installed || draft.auth.status === "unauthenticated") {
+            yield* Ref.set(cachedUsageRef, { workspaceId: undefined, usageLimits: undefined });
+            return draft;
+          }
+          const cached = yield* Ref.get(cachedUsageRef);
+          if (cached.workspaceId !== draft.auth.workspaceId) {
+            yield* Ref.set(cachedUsageRef, {
+              workspaceId: draft.auth.workspaceId,
+              usageLimits: undefined,
+            });
+            return draft;
+          }
+          return cached.usageLimits === undefined
+            ? draft
+            : { ...draft, usageLimits: cached.usageLimits };
+        }),
+      ),
+      Effect.map(stampIdentity),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
+    const checkUsageLimits = readFxUsageLimits(effectiveConfig, processEnv).pipe(
+      Effect.tap((result) =>
+        Ref.update(cachedUsageRef, (previous) => {
+          const nextWorkspaceId = result.auth?.workspaceId;
+          const switched =
+            previous.workspaceId !== undefined &&
+            nextWorkspaceId !== undefined &&
+            previous.workspaceId !== nextWorkspaceId;
+          const retained =
+            !switched &&
+            result.usageLimits?.unavailable?.reason === "probeFailed" &&
+            previous.usageLimits !== undefined &&
+            previous.usageLimits.unavailable === undefined;
+          return {
+            workspaceId: nextWorkspaceId ?? (switched ? undefined : previous.workspaceId),
+            usageLimits: retained ? previous.usageLimits : result.usageLimits,
+          };
+        }),
+      ),
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    );
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<FxSettings>>({
       resolveMaintenance,
       getSettings: snapshotSettings.getSettings,
@@ -141,16 +195,9 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
       haveSettingsChanged: haveProviderSnapshotSettingsChanged,
       initialSnapshot: (settings) =>
         buildInitialFxProviderSnapshot(settings.provider).pipe(Effect.map(stampIdentity)),
-      checkProvider: checkFxProviderStatus(effectiveConfig, processEnv).pipe(
-        Effect.map(stampIdentity),
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.provideService(Path.Path, path),
-      ),
+      checkProvider,
       awaitEnrichmentOnRefresh: true,
-      checkUsageLimits: readFxUsageLimits(effectiveConfig, processEnv).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-      ),
+      checkUsageLimits,
       recoverUsageOnInterval: true,
       enrichSnapshot: ({ settings, snapshot: currentSnapshot, publishSnapshot }) =>
         resolveMaintenance().pipe(
@@ -175,25 +222,28 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
       ),
     );
 
-    // Populate usage limits asynchronously after startup or team switch so slow
-    // `fx usage` fetches never delay initial provider readiness or model listing.
+    // Subscribe immediately so no post-startup or team-switch snapshot is missed, and fork
+    // `refreshUsage` so the stream stays responsive while a slow `fx usage` probe runs.
+    // Waiting on `checkProvider` (which itself waits on `host.awaitServerReady`) ensures no
+    // usage CLI processes spawn before server readiness.
     const triggerUsageRefreshIfMissing = snapshot.getSnapshot.pipe(
       Effect.flatMap((current) =>
         current.enabled &&
         current.installed &&
-        current.auth.status !== "unauthenticated" &&
+        current.auth.status === "authenticated" &&
         current.usageLimits === undefined
           ? (snapshot.refreshUsage ?? Effect.void)
           : Effect.void,
       ),
+      Effect.ignoreCause({ log: true }),
     );
-    yield* Stream.concat(Stream.fromEffect(snapshot.getSnapshot), snapshot.streamChanges).pipe(
+    yield* snapshot.streamChanges.pipe(
       Stream.runForEach((next) =>
         next.enabled &&
         next.installed &&
-        next.auth.status !== "unauthenticated" &&
+        next.auth.status === "authenticated" &&
         next.usageLimits === undefined
-          ? triggerUsageRefreshIfMissing
+          ? Effect.forkScoped(triggerUsageRefreshIfMissing).pipe(Effect.asVoid)
           : Effect.void,
       ),
       Effect.ignoreCause({ log: true }),

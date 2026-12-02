@@ -182,6 +182,15 @@ describe("parseFxUsageOutput", () => {
                 resets_at_ms: null,
               },
             },
+            {
+              name: "Cloud Tasks",
+              reached: false,
+              primary: {
+                used_percent: 50,
+                window_seconds: 86_400,
+                resets_at_ms: null,
+              },
+            },
           ],
         },
       }),
@@ -210,10 +219,17 @@ describe("parseFxUsageOutput", () => {
         usedPercent: 100,
         windowDurationMins: 10_080,
       },
+      {
+        id: "codex_cloud_tasks_primary",
+        kind: "other",
+        label: "Codex · Cloud Tasks · Daily",
+        usedPercent: 50,
+        windowDurationMins: 1440,
+      },
     ]);
   });
 
-  it("maps Grok allowance and external usage link", () => {
+  it("maps Grok allowance, per-product fallback, and external usage link", () => {
     const result = parseFxUsageOutput({
       backend: "grok",
       code: 0,
@@ -245,6 +261,29 @@ describe("parseFxUsageOutput", () => {
       label: "SuperGrok Heavy",
       url: "https://grok.com/settings/billing",
     });
+
+    const productOnly = parseFxUsageOutput({
+      backend: "grok",
+      code: 0,
+      stdout: JSON.stringify({
+        kind: "usage",
+        source: "grok",
+        status: "ready",
+        grok: {
+          used_percent: null,
+          period: null,
+          products: [{ name: "grok build", used_percent: 70 }],
+        },
+      }),
+    });
+    assert.deepEqual(productOnly.windows, [
+      {
+        id: "grok_grok_build",
+        kind: "other",
+        label: "Grok · grok build",
+        usedPercent: 70,
+      },
+    ]);
   });
 
   it("treats CLI usage exit code 2 and unavailable cleanly, and failed/invalid JSON as probeFailed", () => {
@@ -382,7 +421,7 @@ describe("combineFxUsageResults", () => {
     assert.isUndefined(memberBudget.credentialFingerprint);
   });
 
-  it("preserves probeFailed on partial failures and returns unsupported when signed out", () => {
+  it("keeps healthy windows visible on partial failures and returns unsupported when signed out", () => {
     const partialFailure = combineFxUsageResults({
       checkedAt: CHECKED_AT,
       signedInBackends: ["gateway", "codex"],
@@ -402,8 +441,17 @@ describe("combineFxUsageResults", () => {
         { backend: "codex", windows: [], probeFailed: true },
       ],
     });
-    assert.equal(partialFailure.unavailable?.reason, "probeFailed");
+    assert.isUndefined(partialFailure.unavailable);
     assert.equal(partialFailure.windows.length, 1);
+
+    const allFailed = combineFxUsageResults({
+      checkedAt: CHECKED_AT,
+      signedInBackends: ["gateway"],
+      unknownStatusBackends: [],
+      results: [{ backend: "gateway", windows: [], probeFailed: true }],
+    });
+    assert.equal(allFailed.unavailable?.reason, "probeFailed");
+    assert.deepEqual(allFailed.windows, []);
 
     const signedOut = combineFxUsageResults({
       checkedAt: CHECKED_AT,
