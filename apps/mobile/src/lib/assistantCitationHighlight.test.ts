@@ -39,6 +39,12 @@ describe("highlightAssistantCitation", () => {
       "mark it",
       "If a \\=\\= b then ==mark it==.",
     ],
+    [
+      "literal equals signs next to an escape",
+      "Target here.\n\nKeep \\* ==literal==.",
+      "Target",
+      "==Target== here.\n\nKeep \\* \\=\\=literal\\=\\=.",
+    ],
   ])("marks %s", (_, markdown, selected, expected) => {
     expect(highlightAssistantCitation(markdown, cite(markdown, selected))).toBe(expected);
   });

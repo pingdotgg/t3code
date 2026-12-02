@@ -16,25 +16,30 @@ const INLINE_PARENTS = new Set([
 
 /**
  * Rendered text, and how a mark can reach it: inside a text node whose characters map one to one
- * onto the source, or around a whole code span.
+ * onto the source, or around a whole code span. A text node with escapes or entities can't take a
+ * mark, but its literal `==` still needs escaping.
  */
 interface Piece {
   readonly text: string;
   readonly source?:
     | { readonly kind: "text"; readonly start: number }
-    | { readonly kind: "code"; readonly start: number; readonly end: number };
+    | { readonly kind: "escaped" | "code"; readonly start: number; readonly end: number };
 }
 
-function rewritable(node: MarkdownNode, parent: MarkdownNode | null, markdown: string) {
+function textSource(
+  node: MarkdownNode,
+  parent: MarkdownNode | null,
+  markdown: string,
+): Piece["source"] {
   const start = node.position?.start.offset;
   const end = node.position?.end.offset;
   if (start === undefined || end === undefined || node.type !== "text") return undefined;
   const raw = markdown.slice(start, end);
-  // Escapes, entities and math change the characters; an autolink's text is its URL.
-  if (raw !== node.value || raw.includes("$")) return undefined;
+  // Math changes the characters; an autolink's text is its URL.
+  if (raw.includes("$")) return undefined;
   if (parent?.type === "link" && !markdown.startsWith("[", parent.position?.start.offset ?? 0))
     return undefined;
-  return start;
+  return raw === node.value ? { kind: "text", start } : { kind: "escaped", start, end };
 }
 
 function collectPieces(
@@ -66,12 +71,8 @@ function collectPieces(
     return;
   }
   if ("value" in node) {
-    const start = rewritable(node, parent, markdown);
-    pieces.push(
-      start === undefined
-        ? { text: node.value }
-        : { text: node.value, source: { kind: "text", start } },
-    );
+    const source = textSource(node, parent, markdown);
+    pieces.push(source ? { text: node.value, source } : { text: node.value });
     return;
   }
   if (!("children" in node)) return;
@@ -124,6 +125,13 @@ export function highlightAssistantCitation(
     if (piece.source?.kind === "code" && marked) {
       const { start, end } = piece.source;
       edits.push({ start, end, content: `==${markdown.slice(start, end)}==` });
+    } else if (piece.source?.kind === "escaped" && piece.text.includes("==")) {
+      const { start, end } = piece.source;
+      // Escape each bare `=`, stepping over the escapes already there.
+      const content = markdown
+        .slice(start, end)
+        .replace(/(\\.)|=/g, (_, escape) => escape ?? "\\=");
+      edits.push({ start, end, content });
     } else if (piece.source?.kind === "text" && (marked || piece.text.includes("=="))) {
       // Literal `==` would also become a mark once highlighting is on, so it is escaped.
       edits.push({
