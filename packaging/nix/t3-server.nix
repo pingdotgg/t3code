@@ -23,7 +23,7 @@ stdenv.mkDerivation (finalAttrs: {
     inherit (finalAttrs) pname version src pnpmWorkspaces;
     pnpm = pnpm_12;
     fetcherVersion = 4;
-    hash = "sha256-vhHrBhwgJvKZyUOO/R8dIhqy9+Pj8KApl5/OKdzySmc=";
+    hash = "sha256-ppZjDIMBiDtLIUZyVd6WCNJP4yk6nSp5+m943Nlv1AI=";
   };
 
   nativeBuildInputs = [
