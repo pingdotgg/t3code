@@ -310,6 +310,16 @@ export function shouldReleaseTimelineAnchorForToolActivity(input: {
 
 export { resolveVisibleWorktreeSetup } from "@t3tools/client-runtime/worktree-setup";
 
+/** `latest` is undefined until the server answers; null means it has no setup for the thread. */
+export function resolveHeldWorktreeSetup(
+  held: WorktreeSetupSnapshot | null,
+  latest: WorktreeSetupSnapshot | null | undefined,
+): WorktreeSetupSnapshot | null {
+  if (latest === undefined) return held;
+  if (latest === null) return held?.phase === "running" ? null : held;
+  return held?.threadId === latest.threadId && held.sequence > latest.sequence ? held : latest;
+}
+
 export function resolveWorktreeSetupProgress(input: {
   threadId: ThreadId;
   localPreparing: boolean;
