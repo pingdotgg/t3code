@@ -83,10 +83,7 @@ export interface KinTaskCardView {
   readonly tone: KinTaskTone;
   /** True only while the task runs; drives the static working bar. */
   readonly working: boolean;
-  readonly detail: string | null;
-  /** The provider's own words under a failure Kin can't name, smaller than `detail`. */
-  readonly detailNote: string | null;
-  /** The words every task card and row shows under its title, in order: `detail`, then `detailNote`. */
+  /** The words every task card and row shows under its title, in order. */
   readonly lines: ReadonlyArray<KinTaskLine>;
   readonly model: string | null;
   /** Null when there is no thread, or this phone doesn't know its environment. */
@@ -214,8 +211,6 @@ function kinTaskCardView(
     statusLabel: label,
     tone,
     working: state.status === "working",
-    detail,
-    detailNote,
     lines: [
       ...(detail === null ? [] : [{ role: "detail" as const, text: detail }]),
       ...(detailNote === null ? [] : [{ role: "note" as const, text: detailNote }]),

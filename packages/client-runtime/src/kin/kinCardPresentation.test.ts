@@ -244,6 +244,8 @@ describe("kinCardView", () => {
     const error = { lastError: "Tests failed\n\n  3 of 120" };
     const lines = (overrides: Record<string, unknown>) => {
       const view = task(widget({ state: taskState(overrides) }));
+      // The lines are the only place a card reads these words from.
+      expect(Object.keys(view)).not.toContain("detailNote");
       return view.lines.map((line) => [line.role, line.text]);
     };
     expect(lines({ ...error, status: "failed" })).toEqual([
