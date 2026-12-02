@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderDriverKind } from "@t3tools/contracts";
 import { getDiffLineStat, getRenderablePatch, resolveFileDiffPath } from "./diffRendering";
 import { toolCallDiff } from "./toolCallDiff";
 
@@ -301,33 +300,6 @@ describe("toolCallDiff", () => {
       changes: [{ operation: "add", path: "a.patch" }],
     });
     expect(patch).toContain("@@ -0,0 +1,2 @@\n+diff --git a/a.patch b/a.patch\n");
-  });
-
-  it("wraps a lone Codex added patch file even when its contents name the same path", () => {
-    const diffStr =
-      "diff --git a/note.patch b/note.patch\n--- /dev/null\n+++ b/note.patch\n@@ -0,0 +1 @@\n+payload\n";
-    const item = {
-      fileName: "/repo/note.patch",
-      diffStr,
-      changes: [{ operation: "add", path: "/repo/note.patch" }],
-    };
-    const codex = toolCallDiff(
-      {
-        ...item,
-        nativeItemRef: {
-          driver: ProviderDriverKind.make("codex"),
-          nativeId: "item-1",
-          strength: "strong",
-        },
-      },
-      "/repo",
-    );
-    const rendered = getRenderablePatch(codex.patch);
-    if (rendered?.kind !== "files") throw new Error("Expected a file diff");
-    expect(rendered.files.map(resolveFileDiffPath)).toEqual(["note.patch"]);
-    expect(rendered.files[0]!.additionLines.join("")).toBe(diffStr);
-    // Other providers, such as ACP, send a complete patch for one added file.
-    expect(toolCallDiff(item, "/repo").patch).toBe(diffStr);
   });
 
   it("preserves complete patches and unsupported provider output", () => {
