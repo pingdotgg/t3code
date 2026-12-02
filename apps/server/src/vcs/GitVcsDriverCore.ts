@@ -398,6 +398,23 @@ const gitSupportsPathspecFromFile = (versionOutput: string): boolean => {
   return major > 2 || (major === 2 && Number(match[2]) >= 25);
 };
 
+function commitPathspecs(filePaths: readonly string[], fromStdin: boolean) {
+  // Status paths are repository-relative, while cwd can be a subdirectory.
+  const pathspecs = filePaths.map((file) => `:(top,literal)${file}`);
+  return fromStdin
+    ? {
+        args: ["--pathspec-from-file=-", "--pathspec-file-nul"],
+        stdin: `${pathspecs.join("\0")}\0`,
+      }
+    : { args: ["--", ...pathspecs], stdin: undefined };
+}
+
+function* gitPathParents(file: string) {
+  for (let slash = file.lastIndexOf("/"); slash > 0; slash = file.lastIndexOf("/", slash - 1)) {
+    yield file.slice(0, slash);
+  }
+}
+
 export function splitNullSeparatedGitStdoutPaths(
   result: Pick<GitVcsDriver.ExecuteGitResult, "stdout" | "stdoutTruncated">,
 ): string[] {
@@ -3961,14 +3978,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ? ["-c", "core.splitIndex=false", "-c", "splitIndex.sharedIndexExpire=never"]
       : [];
     if (filePaths && filePaths.length > 0) {
-      // Status paths are repository-relative, while cwd can be a subdirectory.
-      const pathspecs = filePaths.map((file) => `:(top,literal)${file}`);
-      const selection = (yield* supportsPathspecFromFile(cwd))
-        ? {
-            args: ["--pathspec-from-file=-", "--pathspec-file-nul"],
-            stdin: `${pathspecs.join("\0")}\0`,
-          }
-        : { args: ["--", ...pathspecs], stdin: undefined };
+      const fromStdin = yield* supportsPathspecFromFile(cwd);
+      const selection = commitPathspecs(filePaths, fromStdin);
       if (env) {
         const head = yield* executeGit(
           "GitVcsDriver.prepareCommitContext.head",
@@ -4057,7 +4068,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         [...config, "add", "-A", ...selection.args],
         { env, stdin: selection.stdin },
       );
-      return selection;
+      return { ...selection, filePaths, fromStdin };
     } else {
       // add -A marks unmerged paths resolved, so refuse while one still has conflict markers.
       const unmergedPaths = (yield* runGitStdoutWithOptions(
@@ -4289,14 +4300,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     body,
     options?: GitVcsDriver.GitCommitOptions,
   ) {
-    const diffCached = [
-      "-c",
-      "diff.relative=false",
-      "diff",
-      "--cached",
-      "--no-ext-diff",
-      "--no-textconv",
-    ];
+    const diff = ["-c", "diff.relative=false", "diff", "--no-ext-diff", "--no-textconv"];
+    const diffCached = [...diff, "--cached"];
     const requireExpectedBranch = Effect.fnUntraced(function* () {
       if (
         options?.expectedBranch !== undefined &&
@@ -4404,27 +4409,75 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
       ...(progress ? { progress } : {}),
     }).pipe(Effect.asVoid);
-    // --only runs hooks on a temporary index, so a hook's `git add` never reaches the real one.
-    // The commit is already recorded, so a failed sync is reported, not raised.
-    const indexSyncFailed = selection
-      ? yield* runGit(
-          "GitVcsDriver.commit.syncSelectedIndex",
+    const head = yield* runGitStdout(
+      "GitVcsDriver.commit.revParseHead",
+      cwd,
+      selection ? ["rev-list", "--parents", "-1", "HEAD", "--"] : ["rev-parse", "HEAD"],
+    );
+    const [commitSha = "", parent] = head.trim().split(" ");
+    const syncSelectedIndex = Effect.fnUntraced(function* () {
+      if (!selection) return;
+      // --only commits from the hook's temporary index. Keep excluded entries that already
+      // differed from the parent in the real index, even if the hook committed another version.
+      const base = parent ?? (yield* readEmptyTreeHash(cwd));
+      const names = ["--name-only", "--no-renames", "--ignore-submodules=none", "-z"];
+      const output = {
+        maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
+        appendTruncationMarker: true,
+      };
+      const committed = yield* executeGit(
+        "GitVcsDriver.commit.committedPaths",
+        cwd,
+        [...diff, ...names, base, commitSha, "--"],
+        output,
+      );
+      const selected = new Set(selection.filePaths);
+      const isSelected = (file: string) =>
+        selected.has(file) || [...gitPathParents(file)].some((parent) => selected.has(parent));
+      const extraPaths = splitNullSeparatedGitStdoutPaths(committed).filter(
+        (file) => !isSelected(file),
+      );
+      let indexPaths = { args: selection.args, stdin: selection.stdin };
+      if (extraPaths.length > 0) {
+        const staged = yield* executeGit(
+          "GitVcsDriver.commit.stagedPaths",
           cwd,
-          ["reset", "--quiet", "HEAD", ...selection.args],
-          { stdin: selection.stdin },
-        ).pipe(
-          Effect.as(false),
-          Effect.catch((cause) =>
-            Effect.logWarning("committed, but could not sync the selected paths in the index", {
-              cause,
-            }).pipe(Effect.as(true)),
-          ),
-        )
-      : false;
-    const commitSha = yield* runGitStdout("GitVcsDriver.commit.revParseHead", cwd, [
-      "rev-parse",
-      "HEAD",
-    ]).pipe(Effect.map((stdout) => stdout.trim()));
+          [...diffCached, ...names, base, "--"],
+          output,
+        );
+        if (!staged.stdoutTruncated) {
+          const excluded = new Set(
+            splitNullSeparatedGitStdoutPaths(staged).filter((file) => !isSelected(file)),
+          );
+          const excludedDirectories = new Set(
+            [...excluded].flatMap((file) => [...gitPathParents(file)]),
+          );
+          // A hook can replace a directory with a file, or vice versa.
+          const safePaths = extraPaths.filter(
+            (file) =>
+              !excluded.has(file) &&
+              !excludedDirectories.has(file) &&
+              ![...gitPathParents(file)].some((parent) => excluded.has(parent)),
+          );
+          indexPaths = commitPathspecs([...selection.filePaths, ...safePaths], selection.fromStdin);
+        }
+      }
+      yield* runGit(
+        "GitVcsDriver.commit.syncSelectedIndex",
+        cwd,
+        ["reset", "--quiet", commitSha, ...indexPaths.args],
+        { stdin: indexPaths.stdin },
+      );
+    });
+    // The commit is already recorded, so a failed sync is reported, not raised.
+    const indexSyncFailed = yield* syncSelectedIndex().pipe(
+      Effect.as(false),
+      Effect.catch((cause) =>
+        Effect.logWarning("committed, but could not sync the selected paths in the index", {
+          cause,
+        }).pipe(Effect.as(true)),
+      ),
+    );
 
     return { commitSha, indexSyncFailed };
   });
