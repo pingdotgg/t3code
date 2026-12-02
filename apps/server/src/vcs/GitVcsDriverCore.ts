@@ -7190,13 +7190,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
       const lockPath = `${indexPath}.lock`;
       let lockHeld = false;
-      // Holding index.lock keeps git switch, merge and reset out, so HEAD names the same branch
-      // from the check below until the index is committed; the move edits that locked index.
+      // Holding index.lock keeps git switch, merge and reset from starting, so HEAD names the same
+      // branch from the check below until the index is committed; the move edits that locked index.
       return yield* Effect.gen(function* () {
         yield* Effect.try({
           try: () => {
             NodeFS.copyFileSync(indexPath, lockPath, NodeFS.constants.COPYFILE_EXCL);
             lockHeld = true;
+            // A fresh index mtime would let git trust racily clean entries and overwrite an edit.
+            const { atimeNs, mtimeNs } = NodeFS.statSync(indexPath, { bigint: true });
+            const seconds = (ns: bigint) => Number(ns / 1000n) / 1e6;
+            NodeFS.utimesSync(lockPath, seconds(atimeNs), seconds(mtimeNs));
           },
           catch: lockFailed,
         });
@@ -7241,28 +7245,35 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               fallbackErrorDetail: "git failed to move the checkout onto the pull request head",
             },
           );
-        yield* checkout(headCommit, input.targetCommit);
-        // Moves only the branch HEAD named under the lock, and only from the commit just checked.
-        yield* executeGit(
-          "GitVcsDriver.refreshCheckedOutBranch.moveRef",
-          input.cwd,
-          [
-            "update-ref",
-            "-m",
-            `refresh: moving to ${input.targetCommit}`,
-            ...(headRef === null ? ["--no-deref", "HEAD"] : [headRef]),
-            input.targetCommit,
-            headCommit,
-          ],
-          { fallbackErrorDetail: "git failed to move the branch onto the pull request head" },
-        ).pipe(Effect.tapError(() => checkout(input.targetCommit, headCommit).pipe(Effect.ignore)));
-        yield* Effect.try({
-          try: () => {
-            NodeFS.renameSync(lockPath, indexPath);
-            lockHeld = false;
-          },
-          catch: lockFailed,
-        });
+        // Uninterruptible so a cancelled refresh cannot leave the files, branch and index apart.
+        yield* Effect.uninterruptible(
+          Effect.gen(function* () {
+            yield* checkout(headCommit, input.targetCommit);
+            // Moves only the branch HEAD named under the lock, and only from the commit just checked.
+            yield* executeGit(
+              "GitVcsDriver.refreshCheckedOutBranch.moveRef",
+              input.cwd,
+              [
+                "update-ref",
+                "-m",
+                `refresh: moving to ${input.targetCommit}`,
+                ...(headRef === null ? ["--no-deref", "HEAD"] : [headRef]),
+                input.targetCommit,
+                headCommit,
+              ],
+              { fallbackErrorDetail: "git failed to move the branch onto the pull request head" },
+            ).pipe(
+              Effect.tapError(() => checkout(input.targetCommit, headCommit).pipe(Effect.ignore)),
+            );
+            yield* Effect.try({
+              try: () => {
+                NodeFS.renameSync(lockPath, indexPath);
+                lockHeld = false;
+              },
+              catch: lockFailed,
+            });
+          }),
+        );
         return { headCommit: input.targetCommit, moved: true, onTarget: true };
       }).pipe(
         Effect.ensuring(
