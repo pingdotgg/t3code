@@ -13,7 +13,7 @@ import { AudioPreviewUnmountContext } from "../files/AudioPreview";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { MarkdownFindContext } from "./markdownFindContext";
 import { useChatCanvas } from "./ChatCanvasContext";
-import { WorkLogBlock } from "./WorkLog";
+import { WorkLogBlock, WorkLogButton } from "./WorkLog";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
 import { deriveTimelineMinimapItems } from "./timelineMinimapItems";
@@ -67,6 +67,7 @@ import {
   BotIcon,
   CircleAlertIcon,
   MessagesSquareIcon,
+  MessageSquareTextIcon,
   Minimize2Icon,
   ChevronDownIcon,
   ChevronRightIcon,
@@ -1954,25 +1955,27 @@ function OriginalResponseTimelineRow({
   const ctx = use(TimelineRowCtx);
 
   return (
-    <button
-      type="button"
+    <WorkLogButton
       aria-expanded={row.expanded}
       data-scroll-anchor-ignore
       onClick={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
-      className="flex w-full cursor-pointer select-none items-center gap-2 rounded-md border border-border/60 bg-muted/20 px-2.5 py-2 text-left transition-colors hover:bg-muted/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
-    >
-      {row.expanded ? (
-        <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
-      ) : (
-        <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
-      )}
-      <span className="text-xs font-medium text-foreground/80">
-        <T>Original response</T>
-      </span>
-      <span className="text-2xs text-muted-foreground">
-        <T>Before the Stop hook</T>
-      </span>
-    </button>
+      icon={<MessageSquareTextIcon className="block size-4 shrink-0 stroke-2 text-icon-muted" />}
+      label={
+        <span className="text-foreground/80">
+          <T>Original response</T>
+        </span>
+      }
+      trailing={
+        <span className="flex size-4 shrink-0 items-center justify-center" aria-hidden>
+          <ChevronRightIcon
+            className={cn(
+              "size-3 shrink-0 text-icon-muted opacity-70 transition-transform duration-200",
+              row.expanded && "rotate-90",
+            )}
+          />
+        </span>
+      }
+    />
   );
 }
 
