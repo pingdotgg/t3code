@@ -98,6 +98,7 @@ function layerTestFor(state: {
   pullCurrentBranch?: GitWorkflowService.GitWorkflowService["Service"]["pullCurrentBranch"];
   headPath?: string;
   headPathCalls?: number;
+  beforeHeadPath?: Effect.Effect<void>;
   failLocalStatus?: boolean;
   onLocalStatusFailure?: Effect.Effect<void>;
 }) {
@@ -235,10 +236,14 @@ function layerTestFor(state: {
           }),
         ...(state.pullCurrentBranch ? { pullCurrentBranch: state.pullCurrentBranch } : {}),
         headPath: () =>
-          Effect.sync(() => {
-            state.headPathCalls = (state.headPathCalls ?? 0) + 1;
-            return state.headPath ?? null;
-          }),
+          (state.beforeHeadPath ?? Effect.void).pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                state.headPathCalls = (state.headPathCalls ?? 0) + 1;
+                return state.headPath ?? null;
+              }),
+            ),
+          ),
       }),
     ),
   );
@@ -2061,13 +2066,13 @@ describe("VcsStatusBroadcaster", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("a terminal git init and checkout update a plain folder's subscribers", () =>
+  it.live("a terminal git init and checkout update a plain folder's subscribers", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "vcs-git-init-" });
-      const gitDir = path.join(cwd, ".git");
-      const headPath = path.join(gitDir, "HEAD");
+      const cwd = "/project";
+      const gitDir = `${cwd}/.git`;
+      const projectEvents = yield* Queue.unbounded<FileSystem.WatchEvent>();
+      const gitDirEvents = yield* Queue.unbounded<FileSystem.WatchEvent>();
+      let headPathReads = 0;
       const state: Parameters<typeof layerTestFor>[0] = {
         currentLocalStatus: { ...baseLocalStatus, isRepo: false, refName: null },
         currentRemoteStatus: null,
@@ -2075,6 +2080,18 @@ describe("VcsStatusBroadcaster", () => {
         remoteStatusCalls: 0,
         localInvalidationCalls: 0,
         remoteInvalidationCalls: 0,
+        // The watch start, the probe once the project watch is ready, and the probe for the
+        // `.git` event find no repository: Git has not finished writing it.
+        beforeHeadPath: Effect.sync(() => {
+          if (++headPathReads > 3) state.headPath = `${gitDir}/HEAD`;
+        }),
+        fileSystem: FileSystem.makeNoop({
+          realPath: (target) => Effect.succeed(target),
+          watch: (target, options) =>
+            Stream.fromQueue(target === cwd ? projectEvents : gitDirEvents).pipe(
+              Stream.onStart(Effect.sync(() => options?.onReady?.())),
+            ),
+        }),
       };
 
       yield* Effect.gen(function* () {
@@ -2082,19 +2099,16 @@ describe("VcsStatusBroadcaster", () => {
         const branches = yield* Stream.toPull(broadcaster.streamBranchStatus({ cwd }));
         assert.deepEqual(yield* branches, [{ refName: null, isRepo: false }]);
 
-        // `git init` creates .git, then HEAD, before the watch on it can be ready.
+        // Git wrote HEAD before its directory was watched, so no HEAD event arrives.
         state.currentLocalStatus = { ...baseLocalStatus, refName: "main" };
-        yield* fs.makeDirectory(gitDir);
-        yield* fs.writeFileString(headPath, "ref: refs/heads/main\n");
+        yield* Queue.offer(projectEvents, { _tag: "Create", path: gitDir });
         assert.deepEqual(yield* branches, [{ refName: "main", isRepo: true }]);
 
         state.currentLocalStatus = { ...baseLocalStatus, refName: "topic" };
-        const lockPath = path.join(gitDir, "HEAD.lock");
-        yield* fs.writeFileString(lockPath, "ref: refs/heads/topic\n");
-        yield* fs.rename(lockPath, headPath);
+        yield* Queue.offer(gitDirEvents, { _tag: "Update", path: `${gitDir}/HEAD` });
         assert.deepEqual(yield* branches, [{ refName: "topic", isRepo: true }]);
       }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
-    }).pipe(Effect.provide(NodeServices.layer)),
+    }),
   );
 
   it.live("a terminal commit or soft reset refreshes local-only Changes totals", () =>
