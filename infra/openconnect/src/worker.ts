@@ -15,6 +15,7 @@ import { UserVaultDO, type VaultEnvironmentLinkRow } from "./do/UserVaultDO.ts";
 import {
   AuthCore,
   MOBILE_CLIENT_IDS,
+  checkAccessFamily,
   parseAuthorizationHeader,
   REGISTERED_PUBLIC_CLIENT_IDS,
   verifyBoundRequest,
@@ -24,7 +25,6 @@ import {
   getEnvEdgeStub,
   getUserVaultStub,
   indexDbPrimary,
-  indexDbRead,
   resolveDoLocationHint,
   type OpenConnectEnv,
 } from "./types.ts";
@@ -32,9 +32,10 @@ import {
 export { EnvironmentEdgeDO, UserVaultDO };
 
 const ENDPOINT_KEY_REGEX = /^[0-9a-f]{16}$/u;
+const MAX_CONTROL_BODY_BYTES = 256 * 1024;
 const MAX_WEBHOOK_BODY_BYTES = 1_048_576;
 const INTERNAL_HEADER = "x-openconnect-internal";
-const DEFAULT_RELEASE_VERSION = "0.1.13-pr.16076.44";
+const DEFAULT_RELEASE_VERSION = "0.1.13-pr.16076.45";
 const DEFAULT_APPLE_APP_IDS: ReadonlyArray<string> = [];
 const DPOP_EXCHANGE_SCOPES = new Set([
   "environment:connect",
@@ -84,6 +85,60 @@ function withHeaders(response: Response, extra: Record<string, string>): Respons
     headers,
     ...(response.webSocket ? { webSocket: response.webSocket } : {}),
   });
+}
+
+const rateLimitedIdentityPosts = new Set([
+  "/oauth/device_authorization",
+  "/v1/auth/device/approve",
+  "/v1/auth/passkey/signup/options",
+  "/v1/auth/passkey/signup/verify",
+  "/v1/auth/passkey/login/options",
+  "/v1/auth/passkey/login/verify",
+  "/v1/auth/recovery/verify",
+]);
+
+async function limitIdentityRequest(
+  request: Request,
+  path: string,
+  env: OpenConnectEnv,
+): Promise<Response | null> {
+  const { method } = request;
+  const token = method === "POST" && path === "/oauth/token";
+  const federated = path.startsWith("/v1/auth/oidc/");
+  let bucket: string;
+  if (token || (method === "POST" && rateLimitedIdentityPosts.has(path))) {
+    bucket = path;
+  } else if (method === "GET" && path === "/oauth/authorize") {
+    bucket = path;
+  } else if (federated && method === "GET" && path.endsWith("/start")) {
+    bucket = "oidc-start";
+  } else if (federated && (method === "GET" || method === "POST") && path.endsWith("/callback")) {
+    bucket = "oidc-callback";
+  } else {
+    return null;
+  }
+
+  const limiter = token ? env.TOKEN_RATE_LIMITER : env.AUTH_RATE_LIMITER;
+  const unavailable = () =>
+    Response.json(
+      { error: "temporarily_unavailable" },
+      { status: 503, headers: { "cache-control": "no-store" } },
+    );
+  if (!limiter) return unavailable();
+
+  // Cloudflare sets this header at ingress. Missing addresses share a bucket.
+  const address = request.headers.get("cf-connecting-ip") ?? "unknown";
+  try {
+    const { success } = await limiter.limit({ key: `${bucket}:${address}` });
+    return success
+      ? null
+      : Response.json(
+          { error: token ? "slow_down" : "rate_limited" },
+          { status: 429, headers: { "cache-control": "no-store", "retry-after": "60" } },
+        );
+  } catch {
+    return unavailable();
+  }
 }
 
 export function createOpenConnectFetchHandler(options?: {
@@ -175,7 +230,31 @@ export function createOpenConnectFetchHandler(options?: {
       );
     }
 
-    // Identity Plane routes (`/.well-known/*`, `/oauth/*`, `/v1/auth/*`)
+    const controlWrite =
+      request.method !== "GET" &&
+      request.method !== "HEAD" &&
+      !url.pathname.startsWith("/v1/hooks/");
+    if (controlWrite) {
+      const origin = request.headers.get("origin");
+      // Apple's form_post returns from another origin and uses a one-time cookie-bound state.
+      const appleCallback =
+        url.pathname === "/v1/auth/oidc/apple/callback" &&
+        request.method === "POST" &&
+        origin === "https://appleid.apple.com";
+      if (origin !== null && !appleCallback && !isAllowedOrigin(origin, auth.allowedAppOrigins)) {
+        return withHeaders(Response.json({ error: "forbidden_origin" }, { status: 403 }), cors);
+      }
+    }
+    const limited = await limitIdentityRequest(request, url.pathname, env);
+    if (limited) return withHeaders(limited, cors);
+    if (controlWrite && request.body) {
+      const bounded = await readBoundedBody(request, MAX_CONTROL_BODY_BYTES);
+      if (!bounded.ok) {
+        return withHeaders(Response.json({ error: "payload_too_large" }, { status: 413 }), cors);
+      }
+      request = new Request(request, { method: request.method, body: bounded.bytes });
+    }
+
     const authResponse = await auth.handleRequest(request);
     if (authResponse !== null) {
       return withHeaders(authResponse, cors);
@@ -183,8 +262,25 @@ export function createOpenConnectFetchHandler(options?: {
 
     // Environment Uplink WS (`wss://relay.<domain>/v2/uplink/:environmentId`)
     if (url.pathname.startsWith("/v2/uplink/")) {
-      const environmentId = decodeURIComponent(url.pathname.slice("/v2/uplink/".length));
+      if (
+        request.method !== "GET" ||
+        request.headers.get("upgrade")?.toLowerCase() !== "websocket" ||
+        !/^Bearer oc_env_[\w-]{43}$/iu.test(request.headers.get("authorization") ?? "")
+      ) {
+        return new Response("Unauthorized", { status: 401 });
+      }
+      let environmentId: string;
+      try {
+        environmentId = decodeURIComponent(url.pathname.slice("/v2/uplink/".length));
+      } catch {
+        return new Response("Bad Request", { status: 400 });
+      }
       if (!environmentId) return new Response("Bad Request", { status: 400 });
+      const endpoint = await indexDbPrimary(env)
+        .prepare("SELECT 1 FROM endpoints_by_key WHERE environment_id = ? LIMIT 1")
+        .bind(environmentId)
+        .first();
+      if (!endpoint) return new Response("Unauthorized", { status: 401 });
       const edgeStub = getEnvEdgeStub(env, environmentId, hint);
       const forwarded = new Request("https://edge.internal/internal/uplink", request);
       forwarded.headers.set(INTERNAL_HEADER, "1");
@@ -242,6 +338,19 @@ export function createOpenConnectFetchHandler(options?: {
       if (!hasValidScopes) {
         return withHeaders(Response.json({ error: "invalid_scope" }, { status: 403 }), cors);
       }
+      const familyCheck = await checkAccessFamily(
+        principal,
+        getUserVaultStub(env, principal.userId, hint),
+      );
+      if (!familyCheck.ok) {
+        return withHeaders(
+          Response.json(
+            { code: familyCheck.code, reason: familyCheck.reason },
+            { status: familyCheck.status },
+          ),
+          cors,
+        );
+      }
       const dpopCheck = await verifyDpopAndConsumeReplay(request, env, principal.userId, hint);
       if (!dpopCheck.ok) {
         if (dpopCheck.status === 403) {
@@ -260,6 +369,7 @@ export function createOpenConnectFetchHandler(options?: {
         clientId,
         scopes: requestedScopes,
         dpopThumbprint: dpopCheck.thumbprint,
+        ...(principal.familyId ? { familyId: principal.familyId } : {}),
       });
       return withHeaders(
         Response.json(
@@ -327,14 +437,22 @@ export function createOpenConnectFetchHandler(options?: {
       if (url.searchParams.get("includeStatus") === "1") {
         const enriched = await Promise.all(
           environments.map(async (envRec) => {
-            const endpoint = envRec.endpoint as { readonly providerKind?: string } | undefined;
-            if (endpoint?.providerKind !== "t3_relay") {
+            const endpoint = envRec.endpoint as
+              | { readonly providerKind?: string; readonly httpBaseUrl?: string }
+              | undefined;
+            if (endpoint?.providerKind !== "t3_relay" || !endpoint.httpBaseUrl) {
               return envRec;
             }
+            const endpointKey = parseEnvSubdomain(
+              new URL(endpoint.httpBaseUrl).hostname,
+              env.OPENCONNECT_ENV_DOMAIN,
+            );
+            if (!endpointKey) return envRec;
             const edgeStub = getEnvEdgeStub(env, String(envRec.environmentId), hint);
-            const presenceRes = await edgeStub.fetch("https://edge.internal/internal/presence", {
-              headers: { [INTERNAL_HEADER]: "1" },
-            });
+            const presenceRes = await edgeStub.fetch(
+              `https://edge.internal/internal/presence?endpointKey=${encodeURIComponent(endpointKey)}`,
+              { headers: { [INTERNAL_HEADER]: "1" } },
+            );
             const presence = (await presenceRes.json()) as {
               readonly status: "online" | "offline";
               readonly checkedAt: string;
@@ -414,7 +532,14 @@ export function createOpenConnectFetchHandler(options?: {
         readonly challenge?: string;
         readonly descriptor?: { readonly label?: string; readonly environmentId?: string };
       }>(body.proof);
-      if (!unverified?.environmentId || !unverified.environmentPublicKey || !unverified.challenge) {
+      if (
+        typeof unverified?.environmentId !== "string" ||
+        !unverified.environmentId ||
+        typeof unverified.environmentPublicKey !== "string" ||
+        !unverified.environmentPublicKey ||
+        typeof unverified.challenge !== "string" ||
+        !unverified.challenge
+      ) {
         return withHeaders(
           Response.json(
             { code: "environment_link_proof_invalid", reason: "invalid_signature_or_scope" },
@@ -450,7 +575,8 @@ export function createOpenConnectFetchHandler(options?: {
         verifiedProof.sub !== verifiedProof.environmentId ||
         !Array.isArray(verifiedProof.scopes) ||
         !verifiedProof.scopes.every((s) => typeof s === "string") ||
-        verifiedProof.descriptor.environmentId !== verifiedProof.environmentId
+        verifiedProof.descriptor?.environmentId !== verifiedProof.environmentId ||
+        typeof verifiedProof.descriptor.label !== "string"
       ) {
         return withHeaders(
           Response.json(
@@ -914,7 +1040,11 @@ export function createOpenConnectFetchHandler(options?: {
         if (!principal.scope.includes("environment:status")) {
           return withHeaders(Response.json({ error: "invalid_scope" }, { status: 403 }), cors);
         }
-        if (link.endpointProviderKind !== "t3_relay" || !link.managedTunnelsEnabled) {
+        if (
+          link.endpointProviderKind !== "t3_relay" ||
+          !link.managedTunnelsEnabled ||
+          !link.endpointKey
+        ) {
           return withHeaders(
             Response.json(
               { code: "environment_status_unsupported", reason: "manual_environment_link" },
@@ -923,9 +1053,10 @@ export function createOpenConnectFetchHandler(options?: {
             cors,
           );
         }
-        const presenceRes = await edgeStub.fetch("https://edge.internal/internal/presence", {
-          headers: { [INTERNAL_HEADER]: "1" },
-        });
+        const presenceRes = await edgeStub.fetch(
+          `https://edge.internal/internal/presence?endpointKey=${encodeURIComponent(link.endpointKey)}`,
+          { headers: { [INTERNAL_HEADER]: "1" } },
+        );
         const presence = (await presenceRes.json()) as {
           readonly status: "online" | "offline";
           readonly checkedAt: string;
@@ -1119,7 +1250,9 @@ async function verifyDpopAndConsumeReplay(
 async function readBoundedBody(
   request: Request,
   maxBytes: number,
-): Promise<{ readonly ok: true; readonly bytes: Uint8Array } | { readonly ok: false }> {
+): Promise<
+  { readonly ok: true; readonly bytes: Uint8Array<ArrayBuffer> } | { readonly ok: false }
+> {
   if (request.method === "GET" || request.method === "HEAD" || !request.body) {
     return { ok: true, bytes: new Uint8Array(0) };
   }
@@ -1174,7 +1307,7 @@ async function handleRelayHookForward(
   if (!boundedBody.ok) {
     return Response.json({ error: "payload_too_large" }, { status: 413 });
   }
-  const db = indexDbRead(env);
+  const db = indexDbPrimary(env);
   const row = await db
     .prepare(`SELECT environment_id, hostname FROM endpoints_by_key WHERE endpoint_key = ?`)
     .bind(endpointKey)
@@ -1222,6 +1355,7 @@ async function handleRelayHookForward(
     forwarded.status === 503 ||
     forwarded.status === 504
   ) {
+    await forwarded.body?.cancel().catch(() => {});
     const holdRes = await edgeStub.fetch("https://edge.internal/internal/hooks/hold", {
       method: "POST",
       headers: {

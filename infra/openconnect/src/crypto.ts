@@ -77,13 +77,15 @@ export async function verifyPkceS256(
   verifier: string,
   expectedChallenge: string,
 ): Promise<boolean> {
-  if (verifier.length < 43 || verifier.length > 128) return false;
+  if (verifier.length < 43 || verifier.length > 128 || /[^A-Za-z0-9._~-]/.test(verifier)) {
+    return false;
+  }
   const computed = await sha256Base64Url(verifier);
   return timingSafeEqual(computed, expectedChallenge);
 }
 
 const importedPrivateKeyCache = new Map<string, CryptoKey>();
-const importedPublicKeyCache = new Map<string, CryptoKey>();
+let lastImportedPublicKey: { readonly pem: string; readonly key: CryptoKey } | undefined;
 
 async function importEd25519Private(pem: string): Promise<CryptoKey> {
   const cached = importedPrivateKeyCache.get(pem);
@@ -100,8 +102,9 @@ async function importEd25519Private(pem: string): Promise<CryptoKey> {
 }
 
 async function importEd25519Public(pem: string): Promise<CryptoKey> {
-  const cached = importedPublicKeyCache.get(pem);
-  if (cached) return cached;
+  // Environment link proofs can supply their own keys. Bound both import size and retention.
+  if (typeof pem !== "string" || pem.length > 256) throw new Error("Invalid Ed25519 public key");
+  if (lastImportedPublicKey?.pem === pem) return lastImportedPublicKey.key;
   const key = await globalThis.crypto.subtle.importKey(
     "spki",
     toArrayBuffer(pemToDer(pem)),
@@ -109,7 +112,7 @@ async function importEd25519Public(pem: string): Promise<CryptoKey> {
     true,
     ["verify"],
   );
-  importedPublicKeyCache.set(pem, key);
+  lastImportedPublicKey = { pem, key };
   return key;
 }
 
@@ -150,6 +153,7 @@ export async function verifyEd25519Jwt<T extends Record<string, unknown>>(input:
   readonly nowEpochSeconds?: number;
   readonly clockToleranceSeconds?: number;
 }): Promise<T | null> {
+  if (typeof input.token !== "string") return null;
   const parts = input.token.split(".");
   if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return null;
   try {
@@ -166,8 +170,11 @@ export async function verifyEd25519Jwt<T extends Record<string, unknown>>(input:
     const header = JSON.parse(headerDecoded.success) as {
       readonly alg?: unknown;
       readonly typ?: unknown;
+      readonly crit?: unknown;
+      readonly b64?: unknown;
     };
-    if (header.alg !== "EdDSA") return null;
+    if (header.alg !== "EdDSA" || header.crit !== undefined || header.b64 !== undefined)
+      return null;
     if (input.expectedTyp && header.typ !== input.expectedTyp) return null;
 
     const key = await importEd25519Public(input.publicKeyPem);
@@ -187,8 +194,19 @@ export async function verifyEd25519Jwt<T extends Record<string, unknown>>(input:
     };
     const now = input.nowEpochSeconds ?? Math.floor(Date.now() / 1_000);
     const skew = input.clockToleranceSeconds ?? 60;
-    if (typeof payload.exp !== "number" || payload.exp + skew <= now) return null;
-    if (typeof payload.nbf === "number" && payload.nbf - skew > now) return null;
+    if (
+      typeof payload.exp !== "number" ||
+      !Number.isFinite(payload.exp) ||
+      payload.exp + skew <= now
+    ) {
+      return null;
+    }
+    if (
+      payload.nbf !== undefined &&
+      (typeof payload.nbf !== "number" || !Number.isFinite(payload.nbf) || payload.nbf - skew > now)
+    ) {
+      return null;
+    }
     if (input.expectedIssuer && payload.iss !== input.expectedIssuer) return null;
     if (input.expectedAudience) {
       const aud = payload.aud;
@@ -236,7 +254,8 @@ export async function verifyEd25519Signature(input: {
   );
 }
 
-export function decodeJwtUnverifiedPayload<T>(token: string): T | null {
+export function decodeJwtUnverifiedPayload<T>(token: unknown): T | null {
+  if (typeof token !== "string") return null;
   const part = token.split(".")[1];
   if (!part) return null;
   const decoded = Base64Url.decodeString(part);
@@ -327,6 +346,7 @@ export async function verifyJwksJwt<T extends Record<string, unknown>>(input: {
   readonly nowEpochSeconds?: number;
   readonly clockToleranceSeconds?: number;
 }): Promise<T | null> {
+  if (typeof input.token !== "string") return null;
   const parts = input.token.split(".");
   if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return null;
   try {
@@ -343,9 +363,13 @@ export async function verifyJwksJwt<T extends Record<string, unknown>>(input: {
     const header = JSON.parse(headerDecoded.success) as {
       readonly alg?: unknown;
       readonly kid?: unknown;
+      readonly crit?: unknown;
+      readonly b64?: unknown;
     };
+    if (header.crit !== undefined || header.b64 !== undefined) return null;
     const alg = typeof header.alg === "string" ? header.alg : "";
     if (alg !== "RS256" && alg !== "ES256") return null;
+    if (alg === "ES256" && sigDecoded.success.byteLength !== 64) return null;
     const candidates =
       typeof header.kid === "string"
         ? input.jwks.keys.filter((k) => k.kid === header.kid)
@@ -353,6 +377,12 @@ export async function verifyJwksJwt<T extends Record<string, unknown>>(input: {
     const signingInput = toArrayBuffer(textEncoder.encode(`${parts[0]}.${parts[1]}`));
     let verified = false;
     for (const jwk of candidates) {
+      if (
+        (jwk.alg !== undefined && jwk.alg !== alg) ||
+        (jwk.use !== undefined && jwk.use !== "sig")
+      ) {
+        continue;
+      }
       if (alg === "RS256" && jwk.kty === "RSA") {
         const key = await globalThis.crypto.subtle.importKey(
           "jwk",
@@ -368,8 +398,6 @@ export async function verifyJwksJwt<T extends Record<string, unknown>>(input: {
           signingInput,
         );
       } else if (alg === "ES256" && jwk.kty === "EC" && jwk.crv === "P-256") {
-        const p1363 = derEcdsaToP1363(sigDecoded.success);
-        if (!p1363) continue;
         const key = await globalThis.crypto.subtle.importKey(
           "jwk",
           jwk,
@@ -380,7 +408,7 @@ export async function verifyJwksJwt<T extends Record<string, unknown>>(input: {
         verified = await globalThis.crypto.subtle.verify(
           { name: "ECDSA", hash: "SHA-256" },
           key,
-          toArrayBuffer(p1363),
+          toArrayBuffer(sigDecoded.success),
           signingInput,
         );
       }
@@ -396,8 +424,19 @@ export async function verifyJwksJwt<T extends Record<string, unknown>>(input: {
     };
     const now = input.nowEpochSeconds ?? Math.floor(Date.now() / 1_000);
     const skew = input.clockToleranceSeconds ?? 60;
-    if (typeof payload.exp !== "number" || payload.exp + skew <= now) return null;
-    if (typeof payload.nbf === "number" && payload.nbf - skew > now) return null;
+    if (
+      typeof payload.exp !== "number" ||
+      !Number.isFinite(payload.exp) ||
+      payload.exp + skew <= now
+    ) {
+      return null;
+    }
+    if (
+      payload.nbf !== undefined &&
+      (typeof payload.nbf !== "number" || !Number.isFinite(payload.nbf) || payload.nbf - skew > now)
+    ) {
+      return null;
+    }
     if (payload.iss !== input.expectedIssuer) return null;
     const aud = payload.aud;
     const audMatches =

@@ -18,6 +18,18 @@
       "head_sampling_rate": 0.05,
     },
   },
+  "ratelimits": [
+    {
+      "name": "AUTH_RATE_LIMITER",
+      "namespace_id": "11001",
+      "simple": { "limit": 20, "period": 60 },
+    },
+    {
+      "name": "TOKEN_RATE_LIMITER",
+      "namespace_id": "11002",
+      "simple": { "limit": 120, "period": 60 },
+    },
+  ],
   "vars": {
     "OPENCONNECT_RELAY_ORIGIN": "https://relay.example.com",
     "OPENCONNECT_ENV_DOMAIN": "env.example.com",
@@ -26,7 +38,7 @@
     "OPENCONNECT_RP_NAME": "mncode OpenConnect",
     "OPENCONNECT_SIGNUP_MODE": "owner_bootstrap_token",
     "OPENCONNECT_TRANSPORT_MODE": "edge_ws",
-    "OPENCONNECT_RELEASE_VERSION": "0.1.13-pr.16076.44",
+    "OPENCONNECT_RELEASE_VERSION": "0.1.13-pr.16076.45",
   },
   // Two-origin routing:
   // 1. Control & identity plane on relay.example.com
@@ -74,6 +86,18 @@
       "triggers": {
         "crons": [],
       },
+      "ratelimits": [
+        {
+          "name": "AUTH_RATE_LIMITER",
+          "namespace_id": "11003",
+          "simple": { "limit": 20, "period": 60 },
+        },
+        {
+          "name": "TOKEN_RATE_LIMITER",
+          "namespace_id": "11004",
+          "simple": { "limit": 120, "period": 60 },
+        },
+      ],
       "vars": {
         "OPENCONNECT_RELAY_ORIGIN": "https://openconnect-relay-staging.example.workers.dev",
         "OPENCONNECT_ENV_DOMAIN": "staging-env.example.com",
@@ -82,7 +106,7 @@
         "OPENCONNECT_RP_NAME": "mncode OpenConnect (Staging)",
         "OPENCONNECT_SIGNUP_MODE": "owner_bootstrap_token",
         "OPENCONNECT_TRANSPORT_MODE": "edge_ws",
-        "OPENCONNECT_RELEASE_VERSION": "0.1.13-pr.16076.44-beta1",
+        "OPENCONNECT_RELEASE_VERSION": "0.1.13-pr.16076.45-beta1",
       },
       "d1_databases": [
         {

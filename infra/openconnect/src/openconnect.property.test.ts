@@ -187,6 +187,8 @@ async function createPropertyHarness() {
   >();
 
   const env: OpenConnectEnv = {
+    AUTH_RATE_LIMITER: { limit: async () => ({ success: true }) },
+    TOKEN_RATE_LIMITER: { limit: async () => ({ success: true }) },
     INDEX_DB: indexDb as unknown as OpenConnectEnv["INDEX_DB"],
     USER_VAULT: {
       idFromName: (name: string) => ({ toString: () => name }) as DurableObjectId,

@@ -65,6 +65,8 @@ The most common defect in this repo is a change that works on the path you teste
 - **Languages.** Translate user-facing copy in `apps/{web,mobile}/src/i18n/translations` (`vp run i18n:generate` / `vp run i18n:check`) and `apps/marketing/src/i18n`. See [14_i18n.md](docs/internals/14_i18n.md).
 - **Docs.** Check whether the change makes existing guidance inaccurate. Follow [Documentation](#documentation).
 
+OpenConnect changes that affect authentication bindings or encrypted RPC require checking the [relay upgrade instructions](infra/openconnect/README.md#encrypted-rpc-rollout) for existing installations.
+
 ## Dev servers and test data
 
 See [00_development.md](docs/operations/00_development.md) for setup, ports, seeding (`vp run migrate-dev-db`), and [reusable dev auth](docs/operations/00_development.md#reusable-dev-credential). Agent-specific rules:

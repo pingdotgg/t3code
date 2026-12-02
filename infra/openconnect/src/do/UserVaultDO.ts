@@ -580,18 +580,6 @@ export class UserVaultStore {
     return true;
   }
 
-  revokeRefreshByClient(clientId: string | null, nowIso: string): void {
-    if (clientId) {
-      this.sql.exec(
-        `UPDATE refresh_sessions SET revoked_at = COALESCE(revoked_at, ?) WHERE client_id = ?`,
-        nowIso,
-        clientId,
-      );
-      return;
-    }
-    this.sql.exec(`UPDATE refresh_sessions SET revoked_at = COALESCE(revoked_at, ?)`, nowIso);
-  }
-
   /**
    * Persisted DPoP replay check surviving DO hibernation and eviction.
    */
@@ -1105,12 +1093,6 @@ export class UserVaultDO implements DurableObject {
           return Response.json({
             revoked: this.store.revokeRefreshByTokenHash(String(body.tokenHash), nowIso),
           });
-        case "/internal/refresh/revoke-client":
-          this.store.revokeRefreshByClient(
-            typeof body.clientId === "string" ? body.clientId : null,
-            nowIso,
-          );
-          return Response.json({ ok: true });
         case "/internal/dpop/consume":
           return Response.json({
             consumed: await this.store.consumeDpopJti({

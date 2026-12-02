@@ -164,6 +164,41 @@ describe("EdgeTunnelUplink", () => {
     expect(() => assertValidUplinkUrl("ws://relay.example.test/v2/uplink/env-1")).toThrow();
   });
 
+  it("closes an uplink on a malformed channel control frame", async () => {
+    const keys = await generateEd25519Pair();
+    const ws = new MockEdgeWebSocket("wss://relay.example.test/v2/uplink/env-uplink-test");
+    const uplink = new EdgeTunnelUplink({
+      uplinkUrl: ws.url,
+      connectorToken: "fixture-token",
+      localOrigin: "http://127.0.0.1:3773",
+      environmentId: descriptor.environmentId,
+      environmentPublicKeyPem: keys.publicKeyPem,
+      environmentPrivateKeyPem: keys.privateKeyPem,
+      getDescriptor: async () => descriptor,
+      createWebSocket: () => ws,
+    });
+    const closed = new Promise<void>((resolve) => ws.addEventListener("close", () => resolve()));
+
+    await uplink.start();
+    try {
+      ws.open();
+      ws.emit("message", {
+        data: encodeEdgeMuxFrame({
+          version: EDGE_MUX_VERSION,
+          type: EdgeMuxFrameType.TCP_OPEN,
+          flags: EdgeMuxFlags.NONE,
+          channelId: 1,
+          seq: 0,
+          payload: new TextEncoder().encode("{"),
+        }),
+      });
+      await closed;
+      expect(ws.closeCalls).toEqual([{ code: 4400, reason: "invalid_uplink_frame" }]);
+    } finally {
+      await uplink.stop();
+    }
+  });
+
   it.effect(
     "authenticates over WS, sends signed hello, handles HTTP mux + anti-SSRF, and pings every interval",
     () =>

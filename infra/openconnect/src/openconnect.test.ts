@@ -219,6 +219,8 @@ async function createTestHarness() {
   >();
 
   const env: OpenConnectEnv = {
+    AUTH_RATE_LIMITER: { limit: async () => ({ success: true }) },
+    TOKEN_RATE_LIMITER: { limit: async () => ({ success: true }) },
     INDEX_DB: indexDb as unknown as OpenConnectEnv["INDEX_DB"],
     USER_VAULT: {
       idFromName: (name: string) => ({ toString: () => name }) as DurableObjectId,
@@ -433,6 +435,78 @@ describe("OpenConnect Cloudflare Relay (End-to-End)", () => {
     vi.useRealTimers();
   });
 
+  it("rejects cross-origin account writes and bounds control bodies without Content-Length", async () => {
+    const { env } = await createTestHarness();
+    const handler = createOpenConnectFetchHandler();
+    const url = "https://relay.example.com/v1/auth/logout";
+    const crossOrigin = await handler(
+      new Request(url, {
+        method: "POST",
+        headers: { origin: "https://tenant.env.example.com" },
+      }),
+      env,
+    );
+    expect(crossOrigin.status).toBe(403);
+
+    const largeRequest = new Request(url, { method: "POST", body: "x".repeat(256 * 1024 + 1) });
+    expect(largeRequest.headers.has("content-length")).toBe(false);
+    expect((await handler(largeRequest, env)).status).toBe(413);
+  });
+
+  it("rejects an unknown uplink without allocating an environment object", async () => {
+    const { env, edges } = await createTestHarness();
+    const response = await createOpenConnectFetchHandler()(
+      new Request("https://relay.example.com/v2/uplink/unknown", {
+        headers: { upgrade: "websocket", authorization: "Bearer oc_env_" + "x".repeat(43) },
+      }),
+      env,
+    );
+    expect(response.status).toBe(401);
+    expect(edges.size).toBe(0);
+  });
+
+  it("enforces the Cloudflare identity limit before handling authentication", async () => {
+    const { env } = await createTestHarness();
+    const handler = createOpenConnectFetchHandler();
+    const limit = vi.fn(async () => ({ success: false }));
+    const token = vi.fn(async () => ({ success: false }));
+    const limitedEnv = {
+      ...env,
+      AUTH_RATE_LIMITER: { limit },
+      TOKEN_RATE_LIMITER: { limit: token },
+    };
+    const headers = {
+      "cf-connecting-ip": "192.0.2.20",
+      "x-forwarded-for": "192.0.2.21",
+    };
+    const verifyRecovery = () =>
+      new Request("https://relay.example.com/v1/auth/recovery/verify", {
+        method: "POST",
+        headers,
+      });
+
+    const request = new Request(verifyRecovery(), { method: "POST", body: "{}" });
+    const recovery = await handler(request, limitedEnv);
+    expect(request.bodyUsed).toBe(false);
+    expect(recovery.status).toBe(429);
+    expect(recovery.headers.get("retry-after")).toBe("60");
+    expect(limit).toHaveBeenCalledWith({ key: "/v1/auth/recovery/verify:192.0.2.20" });
+    expect(token).not.toHaveBeenCalled();
+
+    const grant = await handler(
+      new Request("https://relay.example.com/oauth/token", { method: "POST", headers }),
+      limitedEnv,
+    );
+    expect(grant.status).toBe(429);
+    expect(await grant.json()).toEqual({ error: "slow_down" });
+    expect(token).toHaveBeenCalledWith({ key: "/oauth/token:192.0.2.20" });
+
+    const { AUTH_RATE_LIMITER: _auth, ...withoutBinding } = env;
+    expect((await handler(verifyRecovery(), withoutBinding as OpenConnectEnv)).status).toBe(503);
+    limit.mockRejectedValueOnce(new Error("unavailable"));
+    expect((await handler(verifyRecovery(), limitedEnv)).status).toBe(503);
+  });
+
   it("supports empty-DB owner bootstrap, passkey login, explicit 404 Signal API, recovery codes, and targeted logout", async () => {
     const { env } = await createTestHarness();
     const handler = createOpenConnectFetchHandler();
@@ -558,6 +632,42 @@ describe("OpenConnect Cloudflare Relay (End-to-End)", () => {
     expect(logoutRes.headers.get("set-cookie")).toContain("Max-Age=0");
   });
 
+  it("registers only one owner when valid bootstrap signups overlap", async () => {
+    const { env, indexDb } = await createTestHarness();
+    const handler = createOpenConnectFetchHandler();
+    const requests = await Promise.all(
+      ["first@example.com", "second@example.com"].map(async (email) => {
+        const options = await handler(
+          new Request("https://relay.example.com/v1/auth/passkey/signup/options", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ email, bootstrapToken: "bootstrap-secret-123" }),
+          }),
+          env,
+        );
+        expect(options.status).toBe(200);
+        const { signupTicket, publicKey } = (await options.json()) as {
+          signupTicket: string;
+          publicKey: { challenge: string };
+        };
+        const registration = await makePasskeyRegistrationPayload(
+          publicKey.challenge,
+          "https://app.example.com",
+        );
+        return new Request("https://relay.example.com/v1/auth/passkey/signup/verify", {
+          method: "POST",
+          headers: { "content-type": "application/json", origin: "https://app.example.com" },
+          body: JSON.stringify({ signupTicket, credential: registration.credential }),
+        });
+      }),
+    );
+    const results = await Promise.all(requests.map((request) => handler(request, env)));
+    expect(results.map((response) => response.status).sort()).toEqual([201, 409]);
+    expect(await indexDb.prepare("SELECT COUNT(*) AS count FROM users_by_email").first()).toEqual({
+      count: 1,
+    });
+  });
+
   it("supports RFC 8628 Device Flow, Apple POST form_post with JWKS, Google OIDC, and GitHub OAuth 2.0", async () => {
     const { env: baseEnv } = await createTestHarness();
     const env = { ...baseEnv, OPENCONNECT_SIGNUP_MODE: "open" as const };
@@ -601,7 +711,7 @@ describe("OpenConnect Cloudflare Relay (End-to-End)", () => {
               aud: "com.example.apple",
               sub: "apple-sub-1",
               email: "apple@example.com",
-              nonce: lastAppleNonce,
+              ...(bodyParams.get("code") === "applecode" ? { nonce: lastAppleNonce } : {}),
               iat: TEST_NOW_SEC,
               exp: TEST_NOW_SEC + 300,
             }),
@@ -698,6 +808,26 @@ describe("OpenConnect Cloudflare Relay (End-to-End)", () => {
       env,
     );
     expect(appleCb.status).toBe(302);
+
+    const missingNonceStart = await handler(
+      new Request("https://relay.example.com/v1/auth/oidc/apple/start"),
+      env,
+    );
+    const missingNonceState = new URL(missingNonceStart.headers.get("location")!).searchParams.get(
+      "state",
+    )!;
+    const missingNonce = await handler(
+      new Request("https://relay.example.com/v1/auth/oidc/apple/callback", {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          cookie: missingNonceStart.headers.get("set-cookie")!.split(";")[0]!,
+        },
+        body: new URLSearchParams({ code: "missing-nonce", state: missingNonceState }).toString(),
+      }),
+      env,
+    );
+    expect(missingNonce.status).toBe(502);
 
     // RFC 8628 Device Flow start -> pending -> approve -> token
     const devRes = await handler(
@@ -1480,6 +1610,21 @@ describe("OpenConnect Cloudflare Relay (End-to-End)", () => {
     );
     const tokenUrl = "https://relay.example.com/oauth/token";
 
+    const rejectedExchange = await handler(
+      new Request(tokenUrl, {
+        method: "POST",
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code,
+          code_verifier: "x".repeat(48),
+          redirect_uri: "http://127.0.0.1:41234/callback",
+          client_id: "t3-cli",
+        }),
+      }),
+      env,
+    );
+    expect(rejectedExchange.status).toBe(400);
+
     // Concurrent PKCE code exchange: only 1 succeeds
     const [tok1, tok2] = await Promise.all([
       handler(
@@ -1625,6 +1770,43 @@ describe("OpenConnect Cloudflare Relay (End-to-End)", () => {
     expect(goodRefresh.status).toBe(200);
     const refreshed = (await goodRefresh.json()) as { refresh_token: string };
 
+    const sessionResponse = await handler(
+      new Request("https://relay.example.com/v1/auth/session", {
+        headers: { cookie: sessionCookie },
+      }),
+      env,
+    );
+    const webSession = (await sessionResponse.json()) as {
+      access_token: string;
+      user: { id: string };
+    };
+    const relayToken = await signEd25519Jwt({
+      privateKeyPem: env.OPENCONNECT_SIGNING_PRIVATE_KEY_PEM,
+      typ: "openconnect-access+jwt",
+      payload: {
+        iss: "https://relay.example.com",
+        aud: "https://relay.example.com",
+        sub: webSession.user.id,
+        iat: TEST_NOW_SEC,
+        exp: TEST_NOW_SEC + 60,
+        client_id: "t3-cli",
+        scope: "environment:status",
+      },
+    });
+    const meUrl = "https://relay.example.com/v1/auth/me";
+    const logoutUrl = "https://relay.example.com/v1/auth/logout";
+    const relayHeaders = { authorization: `Bearer ${relayToken}` };
+    expect((await handler(new Request(meUrl, { headers: relayHeaders }), env)).status).toBe(403);
+    const webHeaders = { authorization: `Bearer ${webSession.access_token}` };
+    expect((await handler(new Request(meUrl, { headers: webHeaders }), env)).status).toBe(200);
+    await handler(new Request(logoutUrl, { method: "POST", headers: webHeaders }), env);
+    expect((await handler(new Request(meUrl, { headers: webHeaders }), env)).status).toBe(401);
+    const cliHeaders = {
+      authorization: `DPoP ${tokBody.access_token}`,
+      dpop: await makeDpopHeader(dpopKp, "GET", meUrl, tokBody.access_token),
+    };
+    expect((await handler(new Request(meUrl, { headers: cliHeaders }), env)).status).toBe(200);
+
     // Logout with refresh_token in JSON body revokes the CLI token family
     const logoutCliRes = await handler(
       new Request("https://relay.example.com/v1/auth/logout", {
@@ -1656,7 +1838,7 @@ describe("OpenConnect Cloudflare Relay (End-to-End)", () => {
       ).status,
     ).toBe(400);
 
-    // Logout with sessionCookie revokes the web cookie family too
+    // Logout also expires the existing cookie on the relay origin.
     const logoutCookieRes = await handler(
       new Request("https://relay.example.com/v1/auth/logout", {
         method: "POST",
@@ -1963,6 +2145,21 @@ describe("OpenConnect Cloudflare Relay (End-to-End)", () => {
         TEST_NOW_ISO,
       )
       .run();
+    await env.ENV_EDGE.get(env.ENV_EDGE.idFromName("env-hook-off")).fetch(
+      "https://edge.internal/internal/register",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-openconnect-internal": "1" },
+        body: JSON.stringify({
+          userId: owner.user.id,
+          environmentId: "env-hook-off",
+          environmentPublicKey: "pk",
+          endpointKey: "fedcba9876543210",
+          rawCredential: "environment-hook-credential",
+          holdWebhooksWhileOffline: false,
+        }),
+      },
+    );
     const bigBody = new Uint8Array(1_048_577);
     expect(
       (
@@ -2815,13 +3012,246 @@ describe("OpenConnect Cloudflare Relay (End-to-End)", () => {
 
     const healthRes = await passthroughHandler(new Request("https://relay.example.com/health"), {
       ...env,
-      OPENCONNECT_RELEASE_VERSION: "0.1.13-pr.16076.44",
+      OPENCONNECT_RELEASE_VERSION: "0.1.13-pr.16076.45",
     });
     expect(healthRes.status).toBe(200);
     expect(await healthRes.json()).toMatchObject({
       ok: true,
       engine: "openconnect-cf",
-      version: "0.1.13-pr.16076.44",
+      version: "0.1.13-pr.16076.45",
     });
+  });
+
+  it("admits one tunnel key when two registrations for the same environment overlap", async () => {
+    const { env, edges } = await createTestHarness();
+    const environmentId = "env-concurrent";
+    env.ENV_EDGE.get(env.ENV_EDGE.idFromName(environmentId));
+    const { core } = edges.get(environmentId)!;
+    const keys = ["key-a", "key-b"];
+    const results = await Promise.all(
+      keys.map((key) =>
+        core.registerLinkAndCredential({
+          userId: key,
+          environmentId,
+          environmentPublicKey: key,
+          endpointKey: key,
+          rawCredential: key,
+          holdWebhooksWhileOffline: false,
+          nowIso: TEST_NOW_ISO,
+        }),
+      ),
+    );
+    expect(results.filter((result) => result.ok)).toHaveLength(1);
+    const verified = await Promise.all(keys.map((key) => core.verifyEnvironmentCredential(key)));
+    expect(verified.filter(Boolean)).toHaveLength(1);
+  });
+
+  it("upgrades a connector whose credential and endpoint registration are active", async () => {
+    const { env, edges } = await createTestHarness();
+    const environmentId = "env-uplink-registered";
+    const endpointKey = "cccccccccccccccc";
+    const credential = `oc_env_${"A".repeat(43)}`;
+    env.ENV_EDGE.get(env.ENV_EDGE.idFromName(environmentId));
+    const { core, sockets } = edges.get(environmentId)!;
+    await core.registerLinkAndCredential({
+      userId: "owner",
+      environmentId,
+      environmentPublicKey: "test-key",
+      endpointKey,
+      rawCredential: credential,
+      holdWebhooksWhileOffline: false,
+      nowIso: TEST_NOW_ISO,
+    });
+    await env.INDEX_DB.prepare(
+      `INSERT INTO endpoints_by_key
+       (endpoint_key, environment_id, user_id, provider_kind, hostname, environment_public_key, updated_at)
+       VALUES (?, ?, ?, 't3_relay', ?, ?, ?)`,
+    )
+      .bind(
+        endpointKey,
+        environmentId,
+        "owner",
+        `${endpointKey}.env.example.com`,
+        "test-key",
+        TEST_NOW_ISO,
+      )
+      .run();
+    const client = new FakeWebSocket();
+    const server = new FakeWebSocket();
+    vi.stubGlobal(
+      "WebSocketPair",
+      class {
+        readonly 0 = client;
+        readonly 1 = server;
+      },
+    );
+    // Node's Response rejects Cloudflare's WebSocket upgrade status.
+    vi.stubGlobal(
+      "Response",
+      class extends Response {
+        readonly webSocket: WebSocket | null;
+        constructor(body?: BodyInit | null, init?: ResponseInit & { webSocket?: WebSocket }) {
+          super(body, init?.status === 101 ? { ...init, status: 200 } : init);
+          this.webSocket = init?.webSocket ?? null;
+        }
+        override get status() {
+          return this.webSocket ? 101 : super.status;
+        }
+      },
+    );
+    try {
+      const response = await createOpenConnectFetchHandler()(
+        new Request(`https://relay.example.com/v2/uplink/${environmentId}`, {
+          headers: { authorization: `Bearer ${credential}`, upgrade: "websocket" },
+        }),
+        env,
+      );
+      expect(response.status).toBe(101);
+      expect(response.webSocket).toBe(client);
+      expect(sockets.get("uplink")).toEqual([server]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("denies stale index routes and closes only the unlinked endpoint's channels", async () => {
+    const { env, edges } = await createTestHarness();
+    const handler = createOpenConnectFetchHandler();
+    const environmentId = "env-revoked-endpoint";
+    const endpoints = ["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb"];
+    env.ENV_EDGE.get(env.ENV_EDGE.idFromName(environmentId));
+    const { core } = edges.get(environmentId)!;
+    const uplink = new FakeWebSocket();
+    core.attachUplink(uplink as unknown as WebSocket);
+    const clients = [];
+    for (const endpointKey of endpoints) {
+      const hostname = `${endpointKey}.env.example.com`;
+      await core.registerLinkAndCredential({
+        userId: endpointKey,
+        environmentId,
+        environmentPublicKey: "shared-key",
+        endpointKey,
+        rawCredential: endpointKey,
+        holdWebhooksWhileOffline: true,
+        nowIso: TEST_NOW_ISO,
+      });
+      await env.INDEX_DB.prepare(
+        `INSERT INTO endpoints_by_key
+         (endpoint_key, environment_id, user_id, provider_kind, hostname, environment_public_key, updated_at)
+         VALUES (?, ?, ?, 't3_relay', ?, ?, ?)`,
+      )
+        .bind(endpointKey, environmentId, endpointKey, hostname, "shared-key", TEST_NOW_ISO)
+        .run();
+      const client = new FakeWebSocket();
+      core.attachClientSocket({
+        serverWs: client as unknown as WebSocket,
+        role: "client_rpc",
+        protocolVersion: "v2",
+        initialPathWithSearch: "/ws",
+        headers: {},
+        endpointKey,
+      });
+      clients.push(client);
+    }
+    core.unlinkAccount({
+      userId: endpoints[0]!,
+      environmentPublicKey: "shared-key",
+      nowIso: TEST_NOW_ISO,
+    });
+    expect(clients.map((client) => client.closed)).toEqual([true, false]);
+    expect(uplink.closed).toBe(false);
+    const before = uplink.sent.length;
+    const denied = await handler(new Request(`https://${endpoints[0]}.env.example.com/`), env);
+    expect(denied.status).toBe(404);
+    expect(uplink.sent).toHaveLength(before);
+  });
+
+  it("cancels an in-flight legacy webhook and skips queued legacy deliveries on unlink", async () => {
+    const { env, edges } = await createTestHarness();
+    const environmentId = "env-legacy-webhooks";
+    env.ENV_EDGE.get(env.ENV_EDGE.idFromName(environmentId));
+    const { core } = edges.get(environmentId)!;
+    for (const account of ["first", "second"]) {
+      await core.registerLinkAndCredential({
+        userId: account,
+        environmentId,
+        environmentPublicKey: "shared-key",
+        endpointKey: account,
+        rawCredential: account,
+        holdWebhooksWhileOffline: true,
+        nowIso: TEST_NOW_ISO,
+      });
+    }
+    for (const id of ["first", "second"]) {
+      expect(
+        await core.holdWebhook({
+          id,
+          method: "POST",
+          pathWithSearch: `/api/hooks/${id}/test-token`,
+          headers: {},
+          bodyBase64: "e30=",
+          nowMs: TEST_NOW_MS,
+        }),
+      ).toBe(true);
+    }
+    const uplink = new FakeWebSocket();
+    core.attachUplink(uplink as unknown as WebSocket);
+    uplink.onPeerMessage = (raw) => {
+      if (
+        typeof raw !== "string" &&
+        decodeEdgeMuxFrame(new Uint8Array(raw)).type === EdgeMuxFrameType.HTTP_REQ_END
+      ) {
+        core.unlinkAccount({
+          userId: "first",
+          environmentPublicKey: "shared-key",
+          nowIso: TEST_NOW_ISO,
+        });
+      }
+    };
+    expect(await core.drainDueWebhooks(TEST_NOW_MS + 60_000)).toEqual({
+      delivered: 0,
+      remaining: 0,
+    });
+    expect(
+      uplink.sent.map((frame) =>
+        typeof frame === "string" ? frame : decodeEdgeMuxFrame(frame).type,
+      ),
+    ).toEqual([
+      EdgeMuxFrameType.HTTP_REQ_START,
+      EdgeMuxFrameType.HTTP_REQ_CHUNK,
+      EdgeMuxFrameType.HTTP_REQ_END,
+      EdgeMuxFrameType.CHANNEL_CLOSE,
+    ]);
+    expect(uplink.closed).toBe(false);
+  });
+
+  it("cancels an incomplete HTTP upload at the upstream head deadline", async () => {
+    const { env, edges } = await createTestHarness();
+    const environmentId = "env-slow-upload";
+    env.ENV_EDGE.get(env.ENV_EDGE.idFromName(environmentId));
+    const { core } = edges.get(environmentId)!;
+    const uplink = new FakeWebSocket();
+    core.attachUplink(uplink as unknown as WebSocket);
+    const cancel = vi.fn();
+    const upload = new ReadableStream<Uint8Array>({ cancel });
+    const request = new Request("https://environment.example.com/upload", {
+      method: "POST",
+      body: upload,
+      duplex: "half",
+    } as RequestInit);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const response = core.proxyHttpOverUplink(request);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect((await response).status).toBe(504);
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(
+        uplink.sent.map((frame) =>
+          typeof frame === "string" ? frame : decodeEdgeMuxFrame(frame).type,
+        ),
+      ).toEqual([EdgeMuxFrameType.HTTP_REQ_START, EdgeMuxFrameType.CHANNEL_CLOSE]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

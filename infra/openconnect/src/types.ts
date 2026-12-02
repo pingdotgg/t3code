@@ -18,7 +18,13 @@ export type D1DatabaseWithSessions = D1Database & {
   withSession?(constraintOrBookmark?: string): D1SessionLike;
 };
 
+interface IdentityRateLimiter {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
+}
+
 export interface OpenConnectEnv {
+  readonly AUTH_RATE_LIMITER: IdentityRateLimiter;
+  readonly TOKEN_RATE_LIMITER: IdentityRateLimiter;
   readonly INDEX_DB: D1DatabaseWithSessions;
   readonly USER_VAULT: DurableObjectNamespace;
   readonly ENV_EDGE: DurableObjectNamespace;

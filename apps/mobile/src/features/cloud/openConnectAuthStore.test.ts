@@ -238,7 +238,7 @@ describe("openConnectAuthStore", () => {
         relayUrl: "https://relay.example.test",
         accessToken: "oc_at_live",
         refreshToken: "oc_rt_live",
-        expiresAtMs: 5_000_000,
+        expiresAtMs: 999_999,
         account: {
           accountId: "usr_123",
           email: "marcus@example.com",
@@ -265,6 +265,15 @@ describe("openConnectAuthStore", () => {
     });
 
     await client.signOut();
+    expect(fetchImpl).toHaveBeenCalledWith("https://relay.example.test/v1/auth/logout", {
+      method: "POST",
+      redirect: "error",
+      headers: {
+        authorization: "Bearer oc_at_live",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ refresh_token: "oc_rt_live" }),
+    });
     expect(calls).toContainEqual({
       method: "POST",
       url: "https://relay.example.test/v1/auth/logout",

@@ -584,18 +584,23 @@ export function createOpenConnectAuthClient(
     sessionGeneration += 1;
     refreshPromise = null;
     await initialize();
-    const currentAccessToken = session?.accessToken ?? null;
+    const current = session;
     sessionGeneration += 1;
     refreshPromise = null;
     await persistSession(null);
     applySession(null, true);
 
-    if (currentAccessToken) {
+    if (current) {
       await fetchImpl(`${relayUrl}/v1/auth/logout`, {
         method: "POST",
+        redirect: "error",
         headers: {
-          authorization: `Bearer ${currentAccessToken}`,
+          authorization: `Bearer ${current.accessToken}`,
+          ...(current.refreshToken ? { "content-type": "application/json" } : {}),
         },
+        ...(current.refreshToken
+          ? { body: JSON.stringify({ refresh_token: current.refreshToken }) }
+          : {}),
       }).catch(() => undefined);
     }
   };

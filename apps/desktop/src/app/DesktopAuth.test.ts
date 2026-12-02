@@ -605,7 +605,7 @@ describe("DesktopAuth", () => {
         const revealMock = vi.fn();
         const openedUrls: Array<string> = [];
         const tokenRequests: Array<Record<string, string>> = [];
-        const logoutRequests: Array<string> = [];
+        const logoutRequests: Array<{ authorization: string; body: string }> = [];
         let refreshCount = 0;
 
         const authLayer = makeAuthTestLayer({
@@ -673,7 +673,13 @@ describe("DesktopAuth", () => {
                 }
               }
               if (url.pathname === "/v1/auth/logout") {
-                logoutRequests.push(request.headers.authorization ?? "");
+                logoutRequests.push({
+                  authorization: request.headers.authorization ?? "",
+                  body:
+                    request.body._tag === "Uint8Array"
+                      ? new TextDecoder().decode(request.body.body)
+                      : "",
+                });
                 return HttpClientResponse.fromWeb(request, Response.json({ ok: true }));
               }
               return HttpClientResponse.fromWeb(request, new Response(null, { status: 404 }));
@@ -744,9 +750,15 @@ describe("DesktopAuth", () => {
           assert.equal(yield* auth.getToken, "oc_at_refreshed");
           assert.equal(refreshCount, 1);
 
-          // signOut revokes, deletes persisted file, and emits signed-out state.
+          // Sign-out can revoke the stored session even after the access token expires.
+          yield* TestClock.adjust(Duration.seconds(601));
           yield* auth.signOut;
-          assert.deepEqual(logoutRequests, ["Bearer oc_at_refreshed"]);
+          assert.deepEqual(logoutRequests, [
+            {
+              authorization: "Bearer oc_at_refreshed",
+              body: JSON.stringify({ refresh_token: "oc_rt_2" }),
+            },
+          ]);
           assert.isFalse(NodeFS.existsSync(persistedPath));
           const afterSignOut = yield* auth.getState;
           assert.equal(afterSignOut.signedIn, false);

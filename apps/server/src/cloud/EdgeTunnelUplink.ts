@@ -9,9 +9,10 @@ import {
   decodeEdgeMuxFrame,
   decodeJsonPayload,
   decompressPayload,
-  EDGE_E2EE_SUITE_V1,
+  EDGE_E2EE_SUITE_V2,
   EDGE_MUX_DEFAULT_COALESCE_MS,
   EDGE_MUX_MAX_CHUNK_BYTES,
+  EDGE_MUX_MAX_AGGREGATE_BUFFER_BYTES,
   EDGE_MUX_VERSION,
   EdgeE2eeSession,
   type EdgeE2eeInitMessage,
@@ -26,11 +27,11 @@ import {
 } from "@t3tools/shared/edgeMux";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 import * as Base64Url from "effect/encoding/Base64Url";
-import { createRequire } from "node:module";
+import * as NodeModule from "node:module";
 import type * as Undici from "undici";
 
 // undici is external to the CLI bundle; Node single-executables load it from disk via createRequire.
-const requireUndici = createRequire(import.meta.url);
+const requireUndici = NodeModule.createRequire(import.meta.url);
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "[::1]", "localhost"]);
 const HOP_BY_HOP_HEADERS = new Set([
@@ -237,7 +238,7 @@ async function signEdgeUplinkHello(input: {
     environmentPublicKey: input.environmentPublicKeyPem.trim(),
     descriptor: input.descriptor,
     ...(input.lanHints && input.lanHints.length > 0 ? { lanHints: [...input.lanHints] } : {}),
-    e2eeSuites: input.e2eeSupported === false ? [] : [EDGE_E2EE_SUITE_V1],
+    e2eeSuites: input.e2eeSupported === false ? [] : [EDGE_E2EE_SUITE_V2],
     issuedAt,
     signature: Base64Url.encode(new Uint8Array(sig)),
   };
@@ -276,10 +277,12 @@ const defaultWebSocketFactory: EdgeUplinkWebSocketFactory = (url, options) => {
         ? [options.protocols]
         : [...options.protocols];
   const { WebSocket: UndiciWebSocket } = requireUndici("undici") as typeof Undici;
-  return new UndiciWebSocket(url, {
+  const socket = new UndiciWebSocket(url, {
     ...(protocols ? { protocols } : {}),
     ...(options?.headers ? { headers: options.headers } : {}),
-  }) as unknown as EdgeUplinkWebSocketLike;
+  });
+  socket.binaryType = "arraybuffer";
+  return socket as unknown as EdgeUplinkWebSocketLike;
 };
 
 function resolveSafeLoopbackPathUrl(pathWithSearch: string, localOriginUrl: URL): URL | null {
@@ -349,6 +352,8 @@ interface ActiveWsChannel {
   localWs: EdgeUplinkWebSocketLike | null;
   readonly coalescer: EdgeFrameCoalescer;
   readonly pendingOutboundToLocal: Array<string | Uint8Array>;
+  inboundQueuedBytes: number;
+  pendingLoopbackBytes: number;
   localOpen: boolean;
   closed: boolean;
   e2eeHandshakeStarted: boolean;
@@ -362,6 +367,7 @@ interface ActiveTcpChannel {
   readonly channelId: number;
   socket: NodeNet.Socket | null;
   readonly pendingInbound: Array<Uint8Array>;
+  pendingInboundBytes: number;
   connected: boolean;
   closed: boolean;
   seq: number;
@@ -506,7 +512,11 @@ export class EdgeTunnelUplink {
 
     ws.addEventListener("message", (event) => {
       if (this.stopped || this.activeWs !== ws) return;
-      void this.onUplinkMessage(event.data);
+      void this.onUplinkMessage(ws, event.data).catch(() => {
+        if (this.activeWs === ws && ws.readyState === 1) {
+          ws.close(4400, "invalid_uplink_frame");
+        }
+      });
     });
 
     const handleTermination = (code?: number, reason?: string) => {
@@ -576,6 +586,7 @@ export class EdgeTunnelUplink {
           ? { e2eeSupported: this.options.e2eeSupported }
           : {}),
       });
+      if (this.stopped || this.activeWs !== ws || ws.readyState !== 1) return;
       const payload = headersSent
         ? encodeJsonPayload(hello)
         : encodeJsonPayload({ ...hello, connectorToken: this.options.connectorToken });
@@ -611,19 +622,31 @@ export class EdgeTunnelUplink {
     }
   }
 
-  private async onUplinkMessage(data: unknown): Promise<void> {
+  private async onUplinkMessage(ws: EdgeUplinkWebSocketLike, data: unknown): Promise<void> {
     if (typeof data === "string") {
       // `"pong"` auto-response from EnvironmentEdgeDO (or text heartbeat).
       return;
     }
     const raw = await messageDataToBytes(data);
-    if (raw.byteLength === 0) return;
+    if (this.stopped || this.activeWs !== ws || raw.byteLength === 0) return;
 
     let frame;
     try {
       frame = decodeEdgeMuxFrame(raw);
     } catch {
       return;
+    }
+
+    const channelId = frame.channelId;
+    if (
+      (frame.type === EdgeMuxFrameType.HTTP_REQ_START ||
+        frame.type === EdgeMuxFrameType.TCP_OPEN ||
+        (frame.type === EdgeMuxFrameType.HELLO && channelId !== 0)) &&
+      (this.httpChannels.has(channelId) ||
+        this.wsChannels.has(channelId) ||
+        this.tcpChannels.has(channelId))
+    ) {
+      throw new Error("Duplicate uplink channel ID.");
     }
 
     switch (frame.type) {
@@ -648,7 +671,7 @@ export class EdgeTunnelUplink {
         this.handleClientRpcData(frame.channelId, frame);
         return;
       case EdgeMuxFrameType.TCP_OPEN:
-        void this.handleTcpOpen(frame.channelId, frame.payload);
+        await this.handleTcpOpen(frame.channelId, frame.payload);
         return;
       case EdgeMuxFrameType.TCP_DATA:
         this.handleTcpData(frame.channelId, frame.payload);
@@ -890,6 +913,20 @@ export class EdgeTunnelUplink {
   private handleHttpReqChunk(channelId: number, payload: Uint8Array): void {
     const channel = this.httpChannels.get(channelId);
     if (!channel || channel.closed) return;
+    if (channel.req.writableLength + payload.byteLength > EDGE_MUX_MAX_AGGREGATE_BUFFER_BYTES) {
+      this.sendFrame(
+        encodeEdgeMuxFrame({
+          version: EDGE_MUX_VERSION,
+          type: EdgeMuxFrameType.CHANNEL_CLOSE,
+          flags: EdgeMuxFlags.NONE,
+          channelId,
+          seq: channel.seq++,
+          payload: new Uint8Array(0),
+        }),
+      );
+      this.cleanupHttpChannel(channelId, channel);
+      return;
+    }
     channel.req.write(payload);
   }
 
@@ -940,6 +977,7 @@ export class EdgeTunnelUplink {
     localWs.addEventListener("open", () => {
       if (channel.closed) return;
       channel.localOpen = true;
+      channel.pendingLoopbackBytes = 0;
       for (const item of channel.pendingOutboundToLocal.splice(0)) {
         localWs.send(item);
       }
@@ -1024,6 +1062,8 @@ export class EdgeTunnelUplink {
         },
       }),
       pendingOutboundToLocal: [],
+      inboundQueuedBytes: 0,
+      pendingLoopbackBytes: 0,
       localOpen: false,
       closed: false,
       e2eeHandshakeStarted: false,
@@ -1146,6 +1186,15 @@ export class EdgeTunnelUplink {
   ): void {
     const channel = this.wsChannels.get(channelId);
     if (!channel || channel.closed) return;
+    const frameCost = frame.payload.byteLength + 64;
+    if (channel.inboundQueuedBytes + frameCost > EDGE_MUX_MAX_AGGREGATE_BUFFER_BYTES) {
+      this.cleanupWsChannel(channelId, channel, true, {
+        code: 1009,
+        reason: "rpc_buffer_limit_exceeded",
+      });
+      return;
+    }
+    channel.inboundQueuedBytes += frameCost;
     channel.recvChain = channel.recvChain
       .then(async () => {
         if (channel.closed) return;
@@ -1169,6 +1218,22 @@ export class EdgeTunnelUplink {
             ? unpackBatchPayloads(payload)
             : [payload];
 
+        if (channel.closed) return;
+        const buffered = channel.localWs?.bufferedAmount ?? 0;
+        const payloadCost = Math.max(1, payload.byteLength);
+        if (
+          buffered + channel.pendingLoopbackBytes + payloadCost >
+          EDGE_MUX_MAX_AGGREGATE_BUFFER_BYTES
+        ) {
+          this.cleanupWsChannel(channelId, channel, true, {
+            code: 1009,
+            reason: "rpc_buffer_limit_exceeded",
+          });
+          return;
+        }
+        if (!channel.localOpen) {
+          channel.pendingLoopbackBytes += payloadCost;
+        }
         for (const item of items) {
           const decoded = textDecoder.decode(item);
           if (channel.localOpen && channel.localWs !== null && channel.localWs.readyState === 1) {
@@ -1186,6 +1251,9 @@ export class EdgeTunnelUplink {
           4403,
         );
         this.cleanupWsChannel(channelId, channel, false);
+      })
+      .finally(() => {
+        channel.inboundQueuedBytes -= frameCost;
       });
   }
 
@@ -1263,6 +1331,7 @@ export class EdgeTunnelUplink {
       channelId,
       socket: null,
       pendingInbound: [],
+      pendingInboundBytes: 0,
       connected: false,
       closed: false,
       seq: 0,
@@ -1317,6 +1386,7 @@ export class EdgeTunnelUplink {
             payload: encodeJsonPayload({ ok: true }),
           }),
         );
+        tcpChannel.pendingInboundBytes = 0;
         for (const chunk of tcpChannel.pendingInbound.splice(0)) {
           socket.write(chunk);
         }
@@ -1369,11 +1439,20 @@ export class EdgeTunnelUplink {
 
   private handleTcpData(channelId: number, payload: Uint8Array): void {
     const channel = this.tcpChannels.get(channelId);
-    if (!channel || channel.closed) return;
+    if (!channel || channel.closed || payload.byteLength === 0) return;
+    if (
+      channel.pendingInboundBytes + (channel.socket?.writableLength ?? 0) + payload.byteLength >
+      EDGE_MUX_MAX_AGGREGATE_BUFFER_BYTES
+    ) {
+      this.sendTcpErrorAndClose(channelId, "tcp_buffer_limit_exceeded", "The TCP buffer is full.");
+      this.cleanupTcpChannel(channelId, channel, false);
+      return;
+    }
     if (channel.connected && channel.socket) {
       channel.socket.write(payload);
     } else {
-      channel.pendingInbound.push(new Uint8Array(payload));
+      channel.pendingInboundBytes += payload.byteLength;
+      channel.pendingInbound.push(payload);
     }
   }
 

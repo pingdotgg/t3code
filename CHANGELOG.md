@@ -2,6 +2,12 @@
 
 All notable changes to **mncode** are documented in this file.
 
+## [0.1.13-pr.16076.45] - 2026-12-02
+
+- OpenConnect checks profile scopes and session revocation, scopes sign-out to a session family, and serializes owner bootstrap at the database. OAuth exchanges validate PKCE before consuming codes and require the Apple nonce.
+- Unlinking an endpoint closes its active streams. Edge routing checks the current allocation, limits concurrent requests, and cancels stalled uploads. Public identity routes require Cloudflare rate-limiting bindings.
+- Encrypted RPC v2 authenticates the mux header and handshake transcript. Mixed v1/v2 peers reject the handshake. See the [relay upgrade instructions](infra/openconnect/README.md#encrypted-rpc-rollout) before updating environments or clients.
+
 ## [0.1.13-pr.16076.44] - 2026-12-02
 
 ### OpenConnect Unification, Security Hardening (`OC-01..05`), & Complete `mncode` Rebrand

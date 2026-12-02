@@ -24,10 +24,15 @@ export interface EdgeSocketAttachment {
   readonly protocolVersion: "v1" | "v2";
   readonly authenticated: boolean;
   readonly uplinkGeneration?: number;
+  readonly endpointKey?: string;
 }
 
 interface PendingHttpStream {
   readonly channelId: number;
+  readonly endpointKey?: string;
+  readonly uplink: WebSocket;
+  requestReader: ReadableStreamDefaultReader<Uint8Array> | null;
+  headReceived: boolean;
   resolveHead: (meta: {
     readonly status: number;
     readonly headers: Readonly<Record<string, string>>;
@@ -51,6 +56,7 @@ const CLIENT_GUEST_ALLOWED_FRAMES = new Set<number>();
 const v1Utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 
 const HTTP_HEAD_TIMEOUT_MS = 15_000;
+const MAX_PENDING_HTTP_STREAMS = 256;
 const HOOK_MAX_HELD_ROWS = 200;
 const HOOK_RETRY_BASE_MS = 30_000;
 const HOOK_RETRY_MAX_MS = 15 * 60_000;
@@ -126,6 +132,7 @@ export class EnvironmentEdgeCore {
 
       CREATE TABLE IF NOT EXISTS held_hooks (
         id TEXT PRIMARY KEY,
+        endpoint_key TEXT,
         method TEXT NOT NULL,
         path_with_search TEXT NOT NULL,
         headers_json TEXT NOT NULL,
@@ -136,6 +143,10 @@ export class EnvironmentEdgeCore {
         created_at TEXT NOT NULL
       );
     `);
+    const hookCols = this.sql.exec(`PRAGMA table_info(held_hooks)`).toArray();
+    if (!hookCols.some((column) => column.name === "endpoint_key")) {
+      this.sql.exec(`ALTER TABLE held_hooks ADD COLUMN endpoint_key TEXT`);
+    }
     const presenceCols = this.sql.exec(`PRAGMA table_info(presence_state)`).toArray();
     if (!presenceCols.some((c) => c.name === "uplink_generation")) {
       this.sql.exec(
@@ -216,6 +227,7 @@ export class EnvironmentEdgeCore {
   }): Promise<
     { readonly ok: true } | { readonly ok: false; readonly error: "environment_key_mismatch" }
   > {
+    const credentialHash = await sha256Hex(input.rawCredential);
     const existingCred = this.sql
       .exec(
         `SELECT environment_public_key FROM env_credentials
@@ -236,7 +248,6 @@ export class EnvironmentEdgeCore {
       return { ok: false, error: "environment_key_mismatch" };
     }
 
-    const credentialHash = await sha256Hex(input.rawCredential);
     this.sql.exec(
       `INSERT OR REPLACE INTO env_credentials
        (credential_hash, environment_id, environment_public_key, revoked_at, created_at)
@@ -275,7 +286,7 @@ export class EnvironmentEdgeCore {
   }): { readonly revokedCredential: boolean; readonly remainingActiveLinks: number } {
     const activeRow = this.sql
       .exec(
-        `SELECT 1 FROM linked_accounts
+        `SELECT endpoint_key FROM linked_accounts
          WHERE user_id = ? AND environment_public_key = ? AND revoked_at IS NULL
          LIMIT 1`,
         input.userId,
@@ -300,6 +311,24 @@ export class EnvironmentEdgeCore {
       input.userId,
       input.environmentPublicKey,
     );
+    const endpointKey = String(activeRow.endpoint_key);
+    this.sql.exec(
+      `DELETE FROM held_hooks WHERE endpoint_key = ? OR endpoint_key IS NULL`,
+      endpointKey,
+    );
+    for (const [channelId, stream] of this.pendingHttp) {
+      if (!stream.endpointKey || stream.endpointKey === endpointKey) {
+        this.cancelHttpStream(channelId, new Error("endpoint_unlinked"));
+      }
+    }
+    for (const ws of this.state.getWebSockets("client")) {
+      const attachment = this.readAttachment(ws);
+      if (!attachment?.endpointKey || attachment.endpointKey === endpointKey) {
+        try {
+          ws.close(4403, "endpoint_unlinked");
+        } catch {}
+      }
+    }
     const remainingForKey = this.sql
       .exec(
         `SELECT COUNT(*) AS cnt FROM linked_accounts
@@ -324,6 +353,15 @@ export class EnvironmentEdgeCore {
       revokedCredential = true;
     }
     if (totalRemainingCount === 0) {
+      this.updatePresence({
+        status: "offline",
+        descriptor: null,
+        lanHints: [],
+        e2eeSupported: false,
+        uplinkGeneration: this.getCurrentUplinkGeneration() + 1,
+        nowIso: input.nowIso,
+      });
+      this.sql.exec(`UPDATE presence_state SET descriptor_json = NULL WHERE id = 1`);
       this.sql.exec(`DELETE FROM held_hooks`);
       for (const ws of this.state.getWebSockets("uplink")) {
         try {
@@ -332,6 +370,17 @@ export class EnvironmentEdgeCore {
       }
     }
     return { revokedCredential, remainingActiveLinks: totalRemainingCount };
+  }
+
+  hasActiveEndpoint(endpointKey: string): boolean {
+    return (
+      this.sql
+        .exec(
+          `SELECT 1 FROM linked_accounts WHERE endpoint_key = ? AND revoked_at IS NULL LIMIT 1`,
+          endpointKey,
+        )
+        .toArray().length > 0
+    );
   }
 
   async verifyEnvironmentCredential(rawCredential: string): Promise<{
@@ -357,13 +406,22 @@ export class EnvironmentEdgeCore {
     };
   }
 
-  getPresence(): {
+  getPresence(endpointKey?: string): {
     readonly status: "online" | "offline";
     readonly checkedAt: string;
     readonly descriptor: Record<string, unknown> | null;
     readonly lanHints: ReadonlyArray<string>;
     readonly e2eeSupported: boolean;
   } {
+    if (endpointKey !== undefined && !this.hasActiveEndpoint(endpointKey)) {
+      return {
+        status: "offline",
+        checkedAt: new Date().toISOString(),
+        descriptor: null,
+        lanHints: [],
+        e2eeSupported: false,
+      };
+    }
     const uplink = this.getUplinkSocket();
     const row = this.sql.exec(`SELECT * FROM presence_state WHERE id = 1`).toArray()[0];
     const e2eeSupported = Number(row?.e2ee_supported ?? 0) === 1;
@@ -422,11 +480,13 @@ export class EnvironmentEdgeCore {
       e2eeSupportedValue,
       input.uplinkGeneration ?? null,
     );
+    if (input.uplinkGeneration !== undefined) {
+      this.cachedUplinkGeneration = input.uplinkGeneration;
+    }
   }
 
   attachUplink(serverWs: WebSocket): number {
     const nextGeneration = this.getCurrentUplinkGeneration() + 1;
-    this.cachedUplinkGeneration = nextGeneration;
     // Advance persisted generation before closing stale sockets so old close callbacks are ignored.
     this.updatePresence({
       status: "online",
@@ -467,6 +527,7 @@ export class EnvironmentEdgeCore {
     readonly role: "client_rpc" | "client_preview" | "client_guest";
     readonly protocolVersion: "v1" | "v2";
     readonly initialPathWithSearch: string;
+    readonly endpointKey?: string;
     readonly headers: Readonly<Record<string, string>>;
   }): number {
     if (input.role === "client_preview") {
@@ -484,6 +545,8 @@ export class EnvironmentEdgeCore {
       sessionId: `s:${channelId}`,
       protocolVersion: input.protocolVersion,
       authenticated: input.protocolVersion === "v1",
+      uplinkGeneration: this.getCurrentUplinkGeneration(),
+      ...(input.endpointKey ? { endpointKey: input.endpointKey } : {}),
     });
 
     uplink.send(
@@ -543,10 +606,13 @@ export class EnvironmentEdgeCore {
    * Short-lived HTTP-over-WS bridge for `/mcp`, `/api/assets/*`, `/guest`, and `/v1/hooks/*`.
    * Enforces a hard 2 MiB aggregate buffer cap across all concurrent streams to protect the 128 MB isolate.
    */
-  async proxyHttpOverUplink(request: Request): Promise<Response> {
+  async proxyHttpOverUplink(request: Request, endpointKey?: string): Promise<Response> {
     const uplink = this.getUplinkSocket();
     if (!uplink) {
       return Response.json({ error: "environment_offline" }, { status: 530 });
+    }
+    if (this.pendingHttp.size >= MAX_PENDING_HTTP_STREAMS) {
+      return Response.json({ error: "environment_overloaded" }, { status: 429 });
     }
     const channelId = this.allocateChannelId();
     const url = new URL(request.url);
@@ -573,6 +639,10 @@ export class EnvironmentEdgeCore {
 
     const pending: PendingHttpStream = {
       channelId,
+      ...(endpointKey ? { endpointKey } : {}),
+      uplink,
+      requestReader: null,
+      headReceived: false,
       resolveHead,
       rejectHead,
       controller: null,
@@ -614,19 +684,8 @@ export class EnvironmentEdgeCore {
           pending.pullPending = true;
         },
         cancel: () => {
-          this.cleanupHttpStream(channelId);
-          const currentUplink = this.getUplinkSocket();
-          if (currentUplink) {
-            currentUplink.send(
-              encodeEdgeMuxFrame({
-                version: EDGE_MUX_VERSION,
-                type: EdgeMuxFrameType.CHANNEL_CLOSE,
-                flags: EdgeMuxFlags.NONE,
-                channelId,
-                seq: 0,
-                payload: new Uint8Array(0),
-              }),
-            );
+          if (this.pendingHttp.get(channelId) === pending) {
+            this.cancelHttpStream(channelId);
           }
         },
       },
@@ -634,69 +693,77 @@ export class EnvironmentEdgeCore {
     );
     this.pendingHttp.set(channelId, pending);
 
-    // Send HTTP_REQ_START + streamed body chunks (<=256 KiB) + HTTP_REQ_END
-    let reqSeq = 0;
-    uplink.send(
-      encodeEdgeMuxFrame({
-        version: EDGE_MUX_VERSION,
-        type: EdgeMuxFrameType.HTTP_REQ_START,
-        flags: EdgeMuxFlags.NONE,
-        channelId,
-        seq: reqSeq++,
-        payload: encodeJsonPayload({
-          method: request.method,
-          pathWithSearch: `${url.pathname}${url.search}`,
-          headers: forwardedHeaders,
-        }),
-      }),
-    );
-
-    if (request.body) {
-      const reader = request.body.getReader();
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          for (let offset = 0; offset < value.byteLength; offset += EDGE_MUX_MAX_CHUNK_BYTES) {
-            const slice = value.subarray(
-              offset,
-              Math.min(offset + EDGE_MUX_MAX_CHUNK_BYTES, value.byteLength),
-            );
-            uplink.send(
-              encodeEdgeMuxFrame({
-                version: EDGE_MUX_VERSION,
-                type: EdgeMuxFrameType.HTTP_REQ_CHUNK,
-                flags: EdgeMuxFlags.NONE,
-                channelId,
-                seq: reqSeq++,
-                payload: slice,
-              }),
-            );
-          }
-        }
-      } finally {
-        reader.releaseLock();
-      }
-    }
-    uplink.send(
-      encodeEdgeMuxFrame({
-        version: EDGE_MUX_VERSION,
-        type: EdgeMuxFrameType.HTTP_REQ_END,
-        flags: EdgeMuxFlags.NONE,
-        channelId,
-        seq: reqSeq++,
-        payload: new Uint8Array(0),
-      }),
-    );
-
     // @effect-diagnostics-next-line globalTimers:off - Durable Object HTTP head deadline guard.
     const headTimer = setTimeout(() => {
-      if (this.pendingHttp.has(channelId)) {
-        this.cleanupHttpStream(channelId, new Error("upstream_http_timeout"));
+      if (this.pendingHttp.get(channelId) === pending) {
+        this.cancelHttpStream(channelId, new Error("upstream_http_timeout"));
       }
     }, HTTP_HEAD_TIMEOUT_MS);
 
     try {
+      const sendRequest = async () => {
+        let reqSeq = 0;
+        uplink.send(
+          encodeEdgeMuxFrame({
+            version: EDGE_MUX_VERSION,
+            type: EdgeMuxFrameType.HTTP_REQ_START,
+            flags: EdgeMuxFlags.NONE,
+            channelId,
+            seq: reqSeq++,
+            payload: encodeJsonPayload({
+              method: request.method,
+              pathWithSearch: `${url.pathname}${url.search}`,
+              headers: forwardedHeaders,
+            }),
+          }),
+        );
+
+        if (request.body) {
+          const reader = request.body.getReader();
+          pending.requestReader = reader;
+          try {
+            while (!pending.closed) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              for (let offset = 0; offset < value.byteLength; offset += EDGE_MUX_MAX_CHUNK_BYTES) {
+                const slice = value.subarray(
+                  offset,
+                  Math.min(offset + EDGE_MUX_MAX_CHUNK_BYTES, value.byteLength),
+                );
+                uplink.send(
+                  encodeEdgeMuxFrame({
+                    version: EDGE_MUX_VERSION,
+                    type: EdgeMuxFrameType.HTTP_REQ_CHUNK,
+                    flags: EdgeMuxFlags.NONE,
+                    channelId,
+                    seq: reqSeq++,
+                    payload: slice,
+                  }),
+                );
+              }
+            }
+          } finally {
+            pending.requestReader = null;
+            reader.releaseLock();
+          }
+        }
+        if (pending.closed) return;
+        uplink.send(
+          encodeEdgeMuxFrame({
+            version: EDGE_MUX_VERSION,
+            type: EdgeMuxFrameType.HTTP_REQ_END,
+            flags: EdgeMuxFlags.NONE,
+            channelId,
+            seq: reqSeq++,
+            payload: new Uint8Array(0),
+          }),
+        );
+      };
+      void sendRequest().catch(() => {
+        if (this.pendingHttp.get(channelId) === pending) {
+          this.cancelHttpStream(channelId, new Error("upstream_http_failed"));
+        }
+      });
       const meta = await headPromise;
       clearTimeout(headTimer);
       if (
@@ -717,12 +784,32 @@ export class EnvironmentEdgeCore {
       });
     } catch (error) {
       clearTimeout(headTimer);
-      this.cleanupHttpStream(channelId);
+      if (this.pendingHttp.get(channelId) === pending) {
+        this.cancelHttpStream(channelId);
+      }
       return Response.json(
         { error: error instanceof Error ? error.message : "upstream_http_failed" },
         { status: 504 },
       );
     }
+  }
+
+  private cancelHttpStream(channelId: number, error?: Error): void {
+    const stream = this.pendingHttp.get(channelId);
+    if (!stream) return;
+    this.cleanupHttpStream(channelId, error);
+    try {
+      stream.uplink.send(
+        encodeEdgeMuxFrame({
+          version: EDGE_MUX_VERSION,
+          type: EdgeMuxFrameType.CHANNEL_CLOSE,
+          flags: EdgeMuxFlags.NONE,
+          channelId,
+          seq: 0,
+          payload: new Uint8Array(0),
+        }),
+      );
+    } catch {}
   }
 
   private cleanupHttpStream(channelId: number, error?: Error): void {
@@ -733,6 +820,7 @@ export class EnvironmentEdgeCore {
     this.aggregateBufferedBytes = Math.max(0, this.aggregateBufferedBytes - stream.bufferedBytes);
     stream.bufferedBytes = 0;
     stream.closed = true;
+    void stream.requestReader?.cancel().catch(() => {});
     if (error) {
       try {
         stream.rejectHead(error);
@@ -879,7 +967,11 @@ export class EnvironmentEdgeCore {
           typeof hello.e2eeSupported === "boolean"
             ? hello.e2eeSupported
             : Array.isArray(hello.e2eeSuites)
-              ? hello.e2eeSuites.includes("e2ee_v1:p256-hkdf-aes256gcm")
+              ? hello.e2eeSuites.some(
+                  (suite) =>
+                    suite === "e2ee_v1:p256-hkdf-aes256gcm" ||
+                    suite === "e2ee_v2:p256-hkdf-aes256gcm",
+                )
               : undefined;
         this.updatePresence({
           status: "online",
@@ -893,23 +985,28 @@ export class EnvironmentEdgeCore {
 
       if (frame.type === EdgeMuxFrameType.HTTP_RES_START) {
         const stream = this.pendingHttp.get(frame.channelId);
-        if (!stream) return;
-        const meta = decodeJsonPayload<{
-          readonly status: number;
-          readonly headers: Readonly<Record<string, string>>;
-        }>(frame.payload);
-        stream.resolveHead(meta);
+        if (!stream || stream.headReceived) return;
+        try {
+          const meta = decodeJsonPayload<{
+            readonly status: number;
+            readonly headers: Readonly<Record<string, string>>;
+          }>(frame.payload);
+          stream.headReceived = true;
+          stream.resolveHead(meta);
+        } catch {
+          this.cancelHttpStream(frame.channelId, new Error("invalid_upstream_http_response"));
+        }
         return;
       }
 
       if (frame.type === EdgeMuxFrameType.HTTP_RES_CHUNK) {
         const stream = this.pendingHttp.get(frame.channelId);
-        if (!stream) return;
+        if (!stream || !stream.headReceived || stream.eof || frame.payload.byteLength === 0) return;
         if (
           this.aggregateBufferedBytes + frame.payload.byteLength >
           EDGE_MUX_MAX_AGGREGATE_BUFFER_BYTES
         ) {
-          this.cleanupHttpStream(frame.channelId, new Error("aggregate_buffer_limit_exceeded"));
+          this.cancelHttpStream(frame.channelId, new Error("aggregate_buffer_limit_exceeded"));
           return;
         }
         const copy = new Uint8Array(frame.payload);
@@ -929,6 +1026,10 @@ export class EnvironmentEdgeCore {
       if (frame.type === EdgeMuxFrameType.HTTP_RES_END) {
         const stream = this.pendingHttp.get(frame.channelId);
         if (!stream) return;
+        if (!stream.headReceived) {
+          this.cancelHttpStream(frame.channelId, new Error("invalid_upstream_http_response"));
+          return;
+        }
         stream.eof = true;
         if (stream.queuedChunks.length === 0) {
           this.cleanupHttpStream(frame.channelId);
@@ -959,6 +1060,13 @@ export class EnvironmentEdgeCore {
       if (!clientWs) return;
       const clientAtt = this.readAttachment(clientWs);
       if (
+        clientWs.readyState >= 2 ||
+        (clientAtt?.uplinkGeneration !== undefined &&
+          clientAtt.uplinkGeneration !== this.getCurrentUplinkGeneration())
+      ) {
+        return;
+      }
+      if (
         frame.type === EdgeMuxFrameType.CHANNEL_CLOSE ||
         frame.type === EdgeMuxFrameType.TCP_CLOSE
       ) {
@@ -984,6 +1092,13 @@ export class EnvironmentEdgeCore {
       return;
     }
 
+    if (
+      ws.readyState >= 2 ||
+      (att.uplinkGeneration !== undefined &&
+        att.uplinkGeneration !== this.getCurrentUplinkGeneration())
+    ) {
+      return;
+    }
     // Client -> Uplink routing (opaque passthrough; DO never decrypts RPC_DATA)
     const uplink = this.getUplinkSocket();
     if (!uplink) {
@@ -1071,6 +1186,12 @@ export class EnvironmentEdgeCore {
       return;
     }
     this.v1ChannelChains.delete(att.channelId);
+    if (
+      att.uplinkGeneration !== undefined &&
+      att.uplinkGeneration !== this.getCurrentUplinkGeneration()
+    ) {
+      return;
+    }
     const uplink = this.getUplinkSocket();
     if (uplink) {
       uplink.send(
@@ -1124,9 +1245,10 @@ export class EnvironmentEdgeCore {
     const nextDueMs = input.nowMs + HOOK_RETRY_BASE_MS;
     this.sql.exec(
       `INSERT OR IGNORE INTO held_hooks
-       (id, method, path_with_search, headers_json, body_base64, attempts, next_due_ms, expires_at_ms, created_at)
-       VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+       (id, endpoint_key, method, path_with_search, headers_json, body_base64, attempts, next_due_ms, expires_at_ms, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
       input.id,
+      input.endpointKey ?? null,
       input.method,
       input.pathWithSearch,
       JSON.stringify(input.headers),
@@ -1148,13 +1270,20 @@ export class EnvironmentEdgeCore {
     this.sql.exec(`DELETE FROM held_hooks WHERE expires_at_ms <= ?`, nowMs);
     const due = this.sql
       .exec(
-        `SELECT * FROM held_hooks WHERE next_due_ms <= ? ORDER BY created_at ASC LIMIT 25`,
+        `SELECT id FROM held_hooks WHERE next_due_ms <= ? ORDER BY created_at ASC LIMIT 25`,
         nowMs,
       )
       .toArray();
     let delivered = 0;
-    for (const row of due) {
-      const id = String(row.id);
+    for (const entry of due) {
+      const id = String(entry.id);
+      // An unlink can remove queued deliveries while the preceding request is in flight.
+      const row = this.sql
+        .exec(`SELECT * FROM held_hooks WHERE id = ? AND next_due_ms <= ?`, id, nowMs)
+        .toArray()[0];
+      if (!row) continue;
+      const endpointKey = typeof row.endpoint_key === "string" ? row.endpoint_key : undefined;
+      if (endpointKey && !this.hasActiveEndpoint(endpointKey)) continue;
       if (!this.getUplinkSocket()) {
         const attempts = Number(row.attempts) + 1;
         const backoff = Math.min(
@@ -1182,12 +1311,14 @@ export class EnvironmentEdgeCore {
             headers,
             body: method === "GET" || method === "HEAD" ? null : bodyBytes,
           }),
+          endpointKey,
         );
       } catch {
         // Drop malformed stored webhook rows so one bad entry cannot wedge subsequent queued deliveries.
         this.sql.exec(`DELETE FROM held_hooks WHERE id = ?`, id);
         continue;
       }
+      await res.body?.cancel().catch(() => {});
       if (res.status < 500 && res.status !== 429) {
         this.sql.exec(`DELETE FROM held_hooks WHERE id = ?`, id);
         delivered += 1;
@@ -1258,7 +1389,9 @@ export class EnvironmentEdgeDO implements DurableObject {
         return Response.json(this.core.unlinkAccount({ ...body, nowIso }));
       }
       if (url.pathname === "/internal/presence") {
-        return Response.json(this.core.getPresence());
+        return Response.json(
+          this.core.getPresence(url.searchParams.get("endpointKey") ?? undefined),
+        );
       }
       if (url.pathname === "/internal/hooks/hold") {
         const body = (await request.json()) as {
@@ -1293,7 +1426,13 @@ export class EnvironmentEdgeDO implements DurableObject {
       return new Response("Not Found", { status: 404 });
     }
 
-    // Client WebSocket upgrade (`/ws`, `/api/preview/tunnel`, `/api/guest/ws`)
+    // D1 locates the edge, whose link state controls endpoint access.
+    const endpointKey = url.hostname.split(".")[0] ?? "";
+    if (!this.core.hasActiveEndpoint(endpointKey)) {
+      return Response.json({ error: "environment_not_found" }, { status: 404 });
+    }
+
+    // Client WebSocket upgrade (`/ws`, `/api/guest/ws`)
     if (request.headers.get("upgrade")?.toLowerCase() === "websocket") {
       const upgrade = this.core.resolveClientUpgrade(request);
       const pair = new WebSocketPair();
@@ -1304,6 +1443,7 @@ export class EnvironmentEdgeDO implements DurableObject {
           role: upgrade.role,
           protocolVersion: upgrade.protocolVersion,
           initialPathWithSearch: upgrade.initialPathWithSearch,
+          endpointKey,
           headers: upgrade.headers,
         });
       } catch {
@@ -1319,7 +1459,7 @@ export class EnvironmentEdgeDO implements DurableObject {
     }
 
     // Standard HTTP proxy over uplink (`/mcp`, `/.well-known/*`, `/guest`, `/api/assets/*`, `/oauth/token`, webhooks)
-    return this.core.proxyHttpOverUplink(request);
+    return this.core.proxyHttpOverUplink(request, endpointKey);
   }
 
   webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): void {

@@ -1,6 +1,6 @@
 /**
  * Transport-agnostic binary multiplexing codec, frame coalescer, optional deflate-raw compression,
- * and blind E2EE (`e2ee_v1: p256-hkdf-aes256gcm`) for OpenConnect `edge_ws` uplinks.
+ * and blind E2EE (`e2ee_v2:p256-hkdf-aes256gcm`) for OpenConnect `edge_ws` uplinks.
  */
 import * as Base64Url from "effect/encoding/Base64Url";
 
@@ -9,7 +9,7 @@ export const EDGE_MUX_MAX_CHUNK_BYTES = 256 * 1024;
 const EDGE_MUX_COMPRESS_THRESHOLD_BYTES = 1024;
 export const EDGE_MUX_DEFAULT_COALESCE_MS = 16;
 export const EDGE_MUX_MAX_AGGREGATE_BUFFER_BYTES = 2 * 1024 * 1024;
-export const EDGE_E2EE_SUITE_V1 = "e2ee_v1:p256-hkdf-aes256gcm" as const;
+export const EDGE_E2EE_SUITE_V2 = "e2ee_v2:p256-hkdf-aes256gcm" as const;
 
 export const EdgeMuxFrameType = {
   HELLO: 0x01,
@@ -48,6 +48,7 @@ export interface EdgeMuxFrame {
   readonly payload: Uint8Array;
 }
 
+const MAX_FRAME_PAYLOAD_BYTES = EDGE_MUX_MAX_CHUNK_BYTES * 4;
 const HEADER_BYTES = 13; // [1B ver][1B type][1B flags][2B channelId][8B seq]
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
@@ -60,23 +61,37 @@ export function encodeEdgeMuxFrame(frame: EdgeMuxFrame): Uint8Array {
   if (frame.channelId < 0 || frame.channelId > 0xffff) {
     throw new RangeError(`Invalid mux channelId: ${frame.channelId}`);
   }
-  if (frame.payload.byteLength > EDGE_MUX_MAX_CHUNK_BYTES * 4) {
+  if (frame.payload.byteLength > MAX_FRAME_PAYLOAD_BYTES) {
     throw new RangeError(`Mux frame payload exceeds hard limit: ${frame.payload.byteLength}`);
   }
   const out = new Uint8Array(HEADER_BYTES + frame.payload.byteLength);
-  const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
+  writeFrameHeader(new DataView(out.buffer), frame);
+  out.set(frame.payload, HEADER_BYTES);
+  return out;
+}
+
+type FrameHeader = Omit<EdgeMuxFrame, "payload">;
+
+function writeFrameHeader(view: DataView, frame: FrameHeader): void {
   view.setUint8(0, frame.version);
   view.setUint8(1, frame.type);
   view.setUint8(2, frame.flags);
   view.setUint16(3, frame.channelId, false);
   view.setBigUint64(5, BigInt(frame.seq), false);
-  out.set(frame.payload, HEADER_BYTES);
-  return out;
+}
+
+function frameAssociatedData(frame: FrameHeader): ArrayBuffer {
+  const header = new ArrayBuffer(HEADER_BYTES);
+  writeFrameHeader(new DataView(header), frame);
+  return header;
 }
 
 export function decodeEdgeMuxFrame(raw: Uint8Array): EdgeMuxFrame {
   if (raw.byteLength < HEADER_BYTES) {
     throw new Error(`Truncated mux frame (${raw.byteLength} bytes).`);
+  }
+  if (raw.byteLength > HEADER_BYTES + MAX_FRAME_PAYLOAD_BYTES) {
+    throw new RangeError("Mux frame payload exceeds hard limit.");
   }
   const view = new DataView(raw.buffer, raw.byteOffset, raw.byteLength);
   const version = view.getUint8(0);
@@ -247,7 +262,7 @@ export class EdgeFrameCoalescer {
 }
 
 export interface EdgeE2eeInitMessage {
-  readonly suite: typeof EDGE_E2EE_SUITE_V1;
+  readonly suite: typeof EDGE_E2EE_SUITE_V2;
   readonly environmentId: string;
   readonly clientEphemeralPubRaw: string; // base64url 65B uncompressed P-256 point
   readonly clientNonce: string; // base64url 16B
@@ -255,7 +270,7 @@ export interface EdgeE2eeInitMessage {
 }
 
 export interface EdgeE2eeAckMessage {
-  readonly suite: typeof EDGE_E2EE_SUITE_V1;
+  readonly suite: typeof EDGE_E2EE_SUITE_V2;
   readonly environmentId: string;
   readonly serverEphemeralPubRaw: string; // base64url 65B uncompressed P-256 point
   readonly serverNonce: string; // base64url 16B
@@ -269,17 +284,19 @@ function buildHandshakeTranscript(input: {
   readonly serverEphemeralPubRaw: string;
   readonly clientNonce: string;
   readonly serverNonce: string;
+  readonly clientDpopThumbprint: string | undefined;
 }): Uint8Array {
   return textEncoder.encode(
-    [
-      "openconnect-e2ee-v1",
+    JSON.stringify([
+      "openconnect-e2ee-v2",
       input.suite,
       input.environmentId,
       input.clientEphemeralPubRaw,
       input.serverEphemeralPubRaw,
       input.clientNonce,
       input.serverNonce,
-    ].join("\n"),
+      input.clientDpopThumbprint ?? null,
+    ]),
   );
 }
 
@@ -388,7 +405,7 @@ export async function computeEnvironmentSasCode(
 }
 
 /**
- * Bidirectional blind-E2EE session cipher (`e2ee_v1: p256-hkdf-aes256gcm`) with strictly monotonic
+ * Bidirectional blind-E2EE session cipher (`e2ee_v2:p256-hkdf-aes256gcm`) with strictly monotonic
  * sequence numbers preventing replay and frame-reordering attacks.
  */
 export class EdgeE2eeSession {
@@ -433,17 +450,18 @@ export class EdgeE2eeSession {
     );
     const clientNonceBytes = globalThis.crypto.getRandomValues(new Uint8Array(16));
     const init: EdgeE2eeInitMessage = {
-      suite: EDGE_E2EE_SUITE_V1,
+      suite: EDGE_E2EE_SUITE_V2,
       environmentId: input.environmentId,
       clientEphemeralPubRaw: Base64Url.encode(pubRaw),
       clientNonce: Base64Url.encode(clientNonceBytes),
       ...(input.clientDpopThumbprint ? { clientDpopThumbprint: input.clientDpopThumbprint } : {}),
     };
 
+    let completed = false;
     return {
       init,
       complete: async ({ ack, expectedEnvironmentPublicKeyPem }) => {
-        if (ack.suite !== EDGE_E2EE_SUITE_V1 || ack.environmentId !== input.environmentId) {
+        if (ack.suite !== EDGE_E2EE_SUITE_V2 || ack.environmentId !== input.environmentId) {
           throw new Error("E2EE handshake suite or environmentId mismatch.");
         }
         const transcript = buildHandshakeTranscript({
@@ -453,6 +471,7 @@ export class EdgeE2eeSession {
           serverEphemeralPubRaw: ack.serverEphemeralPubRaw,
           clientNonce: init.clientNonce,
           serverNonce: ack.serverNonce,
+          clientDpopThumbprint: init.clientDpopThumbprint,
         });
         const sigBytes = Base64Url.decode(ack.hostSignature);
         if (sigBytes._tag !== "Success") {
@@ -478,6 +497,10 @@ export class EdgeE2eeSession {
           transcript,
           role: "client",
         });
+        if (completed) {
+          throw new Error("E2EE client handshake already completed.");
+        }
+        completed = true;
         return new EdgeE2eeSession({
           environmentId: input.environmentId,
           role: "client",
@@ -493,7 +516,7 @@ export class EdgeE2eeSession {
     readonly environmentPrivateKeyPem: string;
   }): Promise<{ readonly ack: EdgeE2eeAckMessage; readonly session: EdgeE2eeSession }> {
     if (
-      input.init.suite !== EDGE_E2EE_SUITE_V1 ||
+      input.init.suite !== EDGE_E2EE_SUITE_V2 ||
       input.init.environmentId !== input.environmentId
     ) {
       throw new Error("E2EE init suite or environmentId mismatch.");
@@ -514,12 +537,13 @@ export class EdgeE2eeSession {
     const serverEphemeralPubRaw = Base64Url.encode(serverPubRaw);
 
     const transcript = buildHandshakeTranscript({
-      suite: EDGE_E2EE_SUITE_V1,
+      suite: EDGE_E2EE_SUITE_V2,
       environmentId: input.environmentId,
       clientEphemeralPubRaw: input.init.clientEphemeralPubRaw,
       serverEphemeralPubRaw,
       clientNonce: input.init.clientNonce,
       serverNonce,
+      clientDpopThumbprint: input.init.clientDpopThumbprint,
     });
     const signingKey = await importEd25519PrivateKey(input.environmentPrivateKeyPem);
     const sigBuf = await globalThis.crypto.subtle.sign(
@@ -528,7 +552,7 @@ export class EdgeE2eeSession {
       toArrayBuffer(transcript),
     );
     const ack: EdgeE2eeAckMessage = {
-      suite: EDGE_E2EE_SUITE_V1,
+      suite: EDGE_E2EE_SUITE_V2,
       environmentId: input.environmentId,
       serverEphemeralPubRaw,
       serverNonce,
@@ -557,20 +581,22 @@ export class EdgeE2eeSession {
   ): Promise<EdgeMuxFrame> {
     const seq = this.sendSeq++;
     const nonce = makeCounterNonce(this.sendDir, seq);
-    const aad = textEncoder.encode(`${this.environmentId}:${channelId}:${seq}`);
-    const ciphertext = new Uint8Array(
-      await globalThis.crypto.subtle.encrypt(
-        { name: "AES-GCM", iv: toArrayBuffer(nonce), additionalData: toArrayBuffer(aad) },
-        this.sendKey,
-        toArrayBuffer(plaintext),
-      ),
-    );
-    return {
+    const header = {
       version: EDGE_MUX_VERSION,
       type: EdgeMuxFrameType.RPC_DATA,
       flags: additionalFlags | EdgeMuxFlags.ENCRYPTED_E2EE_V1,
       channelId,
       seq,
+    };
+    const ciphertext = new Uint8Array(
+      await globalThis.crypto.subtle.encrypt(
+        { name: "AES-GCM", iv: toArrayBuffer(nonce), additionalData: frameAssociatedData(header) },
+        this.sendKey,
+        toArrayBuffer(plaintext),
+      ),
+    );
+    return {
+      ...header,
       payload: ciphertext,
     };
   }
@@ -579,22 +605,24 @@ export class EdgeE2eeSession {
     if ((frame.flags & EdgeMuxFlags.ENCRYPTED_E2EE_V1) === 0) {
       throw new Error("Expected encrypted E2EE frame.");
     }
-    if (frame.seq <= this.lastRecvSeq) {
-      throw new Error(
-        `Replayed or out-of-order E2EE frame seq ${frame.seq} <= ${this.lastRecvSeq}.`,
-      );
-    }
+    this.assertNewSequence(frame.seq);
     const nonce = makeCounterNonce(this.recvDir, frame.seq);
-    const aad = textEncoder.encode(`${this.environmentId}:${frame.channelId}:${frame.seq}`);
     const plaintext = new Uint8Array(
       await globalThis.crypto.subtle.decrypt(
-        { name: "AES-GCM", iv: toArrayBuffer(nonce), additionalData: toArrayBuffer(aad) },
+        { name: "AES-GCM", iv: toArrayBuffer(nonce), additionalData: frameAssociatedData(frame) },
         this.recvKey,
         toArrayBuffer(frame.payload),
       ),
     );
+    this.assertNewSequence(frame.seq);
     this.lastRecvSeq = frame.seq;
     return plaintext;
+  }
+
+  private assertNewSequence(seq: number): void {
+    if (seq <= this.lastRecvSeq) {
+      throw new Error(`Replayed or out-of-order E2EE frame seq ${seq} <= ${this.lastRecvSeq}.`);
+    }
   }
 }
 

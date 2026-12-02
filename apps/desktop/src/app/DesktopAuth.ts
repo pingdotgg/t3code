@@ -631,12 +631,16 @@ export const make = Effect.gen(function* () {
               new URL("/v1/auth/logout", current.relayUrl).toString(),
             ).pipe(
               HttpClientRequest.bearerToken(current.accessToken),
+              (request) =>
+                current.refreshToken
+                  ? HttpClientRequest.bodyJsonUnsafe(request, {
+                      refresh_token: current.refreshToken,
+                    })
+                  : request,
               okHttpClient.execute,
               Effect.flatMap((response) => response.text),
               Effect.timeout(OAUTH_HTTP_TIMEOUT),
-              Effect.catch((cause) =>
-                Effect.logWarning("Best-effort OpenConnect logout failed.", { cause }),
-              ),
+              Effect.catch(() => Effect.logWarning("Best-effort OpenConnect logout failed.")),
             );
           }
           yield* Ref.set(sessionRef, null);

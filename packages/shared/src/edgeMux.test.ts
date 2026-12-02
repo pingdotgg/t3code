@@ -5,6 +5,7 @@ import {
   decodeEdgeMuxFrame,
   decompressPayload,
   EDGE_MUX_VERSION,
+  EDGE_MUX_MAX_CHUNK_BYTES,
   EdgeE2eeSession,
   EdgeMuxFlags,
   EdgeMuxFrameType,
@@ -68,6 +69,20 @@ describe("edgeMux codec & blind E2EE", () => {
     expect(new TextDecoder().decode(unpacked[0])).toBe('{"method":"ping","seq":1}');
   });
 
+  it("rejects incoming frames larger than the encoder limit", () => {
+    const header = encodeEdgeMuxFrame({
+      version: EDGE_MUX_VERSION,
+      type: EdgeMuxFrameType.RPC_DATA,
+      flags: EdgeMuxFlags.NONE,
+      channelId: 1,
+      seq: 0,
+      payload: new Uint8Array(0),
+    });
+    const oversized = new Uint8Array(header.length + EDGE_MUX_MAX_CHUNK_BYTES * 4 + 1);
+    oversized.set(header);
+    expect(() => decodeEdgeMuxFrame(oversized)).toThrow(/hard limit/);
+  });
+
   it("performs blind E2EE handshake, hides plaintext on wire, and rejects MITM/replay/tampering", async () => {
     const hostKeys = await generateEd25519PemPair();
     const attackerKeys = await generateEd25519PemPair();
@@ -83,6 +98,22 @@ describe("edgeMux codec & blind E2EE", () => {
       environmentPrivateKeyPem: hostKeys.privateKeyPem,
     });
 
+    // Wire input from pre-upgrade peers carries the previous suite identifier.
+    const oldSuite = "e2ee_v1:p256-hkdf-aes256gcm";
+    await expect(
+      EdgeE2eeSession.acceptClientHandshake({
+        init: { ...clientHandshake.init, suite: oldSuite as typeof clientHandshake.init.suite },
+        environmentId: envId,
+        environmentPrivateKeyPem: hostKeys.privateKeyPem,
+      }),
+    ).rejects.toThrow(/suite or environmentId mismatch/);
+    await expect(
+      clientHandshake.complete({
+        ack: { ...ack, suite: oldSuite as typeof ack.suite },
+        expectedEnvironmentPublicKeyPem: hostKeys.publicKeyPem,
+      }),
+    ).rejects.toThrow(/suite or environmentId mismatch/);
+
     // Wrong host public key (MITM) MUST fail
     await expect(
       clientHandshake.complete({
@@ -95,6 +126,10 @@ describe("edgeMux codec & blind E2EE", () => {
       ack,
       expectedEnvironmentPublicKeyPem: hostKeys.publicKeyPem,
     });
+
+    await expect(
+      clientHandshake.complete({ ack, expectedEnvironmentPublicKeyPem: hostKeys.publicKeyPem }),
+    ).rejects.toThrow(/already completed/);
 
     const canary = "TOP_SECRET_USER_PROMPT_CANARY_9981";
     const encryptedFrame = await clientSession.encryptFrame(9, new TextEncoder().encode(canary));
@@ -110,6 +145,13 @@ describe("edgeMux codec & blind E2EE", () => {
       /Replayed or out-of-order/i,
     );
 
+    const fresh = await clientSession.encryptFrame(9, new Uint8Array([1]));
+    const concurrent = await Promise.allSettled([
+      serverSession.decryptFrame(fresh),
+      serverSession.decryptFrame(fresh),
+    ]);
+    expect(concurrent.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+
     // Tampering with ciphertext MUST fail
     const nextFrame = await serverSession.encryptFrame(9, new TextEncoder().encode("reply"));
     const tamperedPayload = new Uint8Array(nextFrame.payload);
@@ -117,6 +159,16 @@ describe("edgeMux codec & blind E2EE", () => {
     await expect(
       clientSession.decryptFrame({ ...nextFrame, payload: tamperedPayload }),
     ).rejects.toThrow();
+
+    for (const flag of [EdgeMuxFlags.BATCHED_FRAMES, EdgeMuxFlags.COMPRESSED_DEFLATE_RAW]) {
+      await expect(
+        clientSession.decryptFrame({ ...nextFrame, flags: nextFrame.flags | flag }),
+      ).rejects.toThrow();
+    }
+    await expect(
+      clientSession.decryptFrame({ ...nextFrame, type: EdgeMuxFrameType.CHANNEL_CLOSE }),
+    ).rejects.toThrow();
+    expect(new TextDecoder().decode(await clientSession.decryptFrame(nextFrame))).toBe("reply");
 
     // 6-digit SAS code is deterministic
     const sas1 = await computeEnvironmentSasCode(hostKeys.publicKeyPem, "jkt-test-1");

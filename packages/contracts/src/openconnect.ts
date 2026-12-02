@@ -95,7 +95,7 @@ export const OpenConnectWsFirstFrameAuth = Schema.Struct({
   dpop: Schema.optional(TrimmedNonEmptyString),
   e2eeInit: Schema.optional(
     Schema.Struct({
-      suite: Schema.Literal("e2ee_v1:p256-hkdf-aes256gcm"),
+      suite: Schema.Literal("e2ee_v2:p256-hkdf-aes256gcm"),
       environmentId: EnvironmentId,
       clientEphemeralPubRaw: TrimmedNonEmptyString,
       clientNonce: TrimmedNonEmptyString,

@@ -93,7 +93,7 @@ async function eventDataToBytes(data: unknown): Promise<Uint8Array> {
 
 /**
  * Wraps a `Socket.WebSocketConstructor` with `t3-rpc-v2` first-frame auth and
- * `e2ee_v1:p256-hkdf-aes256gcm` blind-relay encryption against the pinned host public key.
+ * `e2ee_v2:p256-hkdf-aes256gcm` blind-relay encryption against the pinned host public key.
  */
 export function createOpenConnectE2eeWebSocketConstructor(
   baseCtor: Socket.WebSocketConstructor["Service"],

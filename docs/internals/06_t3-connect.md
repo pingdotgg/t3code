@@ -1,6 +1,6 @@
 # OpenConnect
 
-OpenConnect (`infra/openconnect`) is mncode's 100% Cloudflare-native, zero-SaaS relay (Cloudflare Workers + thin D1 index + per-user SQLite `UserVaultDO` + per-environment SQLite Hibernatable WebSocket `EnvironmentEdgeDO`) with built-in WebAuthn/Passkeys, optional GitHub/Google/Apple OAuth, OAuth 2.1 PKCE, RFC 8628 Device Flow, WebCrypto P-256 DPoP verification, and blind-relay E2EE (`e2ee_v1:p256-hkdf-aes256gcm`) over a single binary multiplexed uplink (`t3-rpc-v2`).
+OpenConnect (`infra/openconnect`) is mncode's 100% Cloudflare-native, zero-SaaS relay (Cloudflare Workers + thin D1 index + per-user SQLite `UserVaultDO` + per-environment SQLite Hibernatable WebSocket `EnvironmentEdgeDO`) with built-in WebAuthn/Passkeys, optional GitHub/Google/Apple OAuth, OAuth 2.1 PKCE, RFC 8628 Device Flow, WebCrypto P-256 DPoP verification, and blind-relay E2EE (`e2ee_v2:p256-hkdf-aes256gcm`) over a single binary multiplexed uplink (`t3-rpc-v2`).
 
 Deployment and setup live in the [Connect setup runbook](../operations/02_connect-setup.md) and [infra/openconnect/README.md](../../infra/openconnect/README.md).
 
@@ -17,14 +17,15 @@ OpenConnect splits control-plane and environment origins:
 - `EnvironmentEdgeDO` uses Cloudflare's Hibernatable WebSocket API (`setWebSocketAutoResponse("ping", "pong")` + `ws.serializeAttachment()`), keeping idle Durable Object duration billing at `$0` while enforcing authoritative `channelId` rewriting on client frames.
 - Guest live streams use Hibernatable WebSockets rather than long-lived SSE inside a DO (holding an open HTTP response prevents DO hibernation).
 - Offline webhook holding (`HookInbox`) runs inside `EnvironmentEdgeDO`'s SQLite storage and DO Alarms rather than a separate Durable Object or paid Queue.
-- In `t3-rpc-v2` blind-relay mode, `/ws` payloads are encrypted end-to-end between client and environment (`packages/shared/src/edgeMux.ts`, [`e2eeSocket.ts`](../../packages/client-runtime/src/rpc/e2eeSocket.ts)) with a 6-digit SAS verification code and monotonic replay protection; the edge routes opaque frames without decrypting user prompts or code.
+- In `t3-rpc-v2` blind-relay mode, `/ws` payloads are encrypted end-to-end between client and environment (`packages/shared/src/edgeMux.ts`, [`e2eeSocket.ts`](../../packages/client-runtime/src/rpc/e2eeSocket.ts)) with authenticated frame metadata and monotonic replay protection. The client uses the host key and E2EE capability from relay discovery. A compromised discovery service can substitute the key or suppress encryption. The [rollout and runtime requirements](../../infra/openconnect/README.md#encrypted-rpc-rollout) describe mixed-version and non-WebCrypto clients.
 
 ## The relay is a trusted broker
 
 - **DPoP-bound bootstrap minting.** For a linked user, the relay asks the environment to mint a
-  one-time bootstrap credential bound to the client's DPoP key. The client redeems it directly with
-  the environment for an [environment session](./04_environment-auth.md). The relay never sees session
-  tokens, and a bootstrap credential is useless without the client's proof key.
+  one-time bootstrap credential bound to the client's DPoP key. The client redeems it with the
+  environment for an [environment session](./04_environment-auth.md). A bootstrap credential
+  requires the client's proof key. The relay terminates HTTPS for relayed HTTP and can see its
+  headers and bodies, including credentials sent through that path.
 - **Mutual authentication.** The environment accepts only bounded, replay-guarded relay proofs for
   its own identity, linked user, and operation; the relay verifies signed environment responses
   bound to the request nonce and client proof key so nothing on the edge can impersonate the

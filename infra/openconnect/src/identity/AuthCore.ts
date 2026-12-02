@@ -432,6 +432,7 @@ export interface VerifiedAccessPrincipal {
   readonly token: string;
   readonly scope: ReadonlyArray<string>;
   readonly clientId?: string;
+  readonly familyId?: string;
   readonly proofKeyThumbprint?: string;
 }
 
@@ -453,6 +454,24 @@ export type BoundRequestVerificationResult =
       readonly reason: string;
       readonly dpopFailureReason?: string;
     };
+
+export async function checkAccessFamily(
+  principal: VerifiedAccessPrincipal,
+  vault: DurableObjectStub,
+): Promise<BoundRequestVerificationResult> {
+  if (!principal.familyId) return { ok: true };
+  const check = await vault.fetch(
+    `https://vault.internal/internal/refresh/check-family?familyId=${encodeURIComponent(principal.familyId)}`,
+  );
+  const { active, deleted } = (await check.json()) as {
+    readonly active?: boolean;
+    readonly deleted?: boolean;
+  };
+  if (deleted)
+    return { ok: false, status: 403, code: "account_deleted", reason: "account_deleted" };
+  if (check.ok && active) return { ok: true };
+  return { ok: false, status: 401, code: "auth_invalid", reason: "invalid_bearer" };
+}
 
 /**
  * Authoritative request binding verifier shared across relay and identity endpoints.
@@ -530,12 +549,13 @@ export async function verifyBoundRequest(
         dpopFailureReason: "replay",
       };
     }
-    return { ok: true };
+    return checkAccessFamily(principal, vault);
   }
 
   if (parsed.scheme.toLowerCase() !== "bearer") {
     return { ok: false, status: 401, code: "auth_invalid", reason: "invalid_bearer" };
   }
+  if (principal.familyId) return checkAccessFamily(principal, vault);
   const profileRes = await vault.fetch(
     `https://vault.internal/internal/profile/get?userId=${encodeURIComponent(principal.userId)}`,
   );
@@ -642,6 +662,7 @@ export class AuthCore {
     readonly clientId: string;
     readonly scopes: ReadonlyArray<string>;
     readonly dpopThumbprint?: string;
+    readonly familyId?: string;
     readonly nowSeconds?: number;
   }): Promise<{
     readonly token: string;
@@ -663,6 +684,7 @@ export class AuthCore {
         iat: now,
         exp,
         client_id: input.clientId,
+        ...(input.familyId ? { fam: input.familyId } : {}),
         scope: input.scopes.join(" "),
         ...(input.dpopThumbprint ? { cnf: { jkt: input.dpopThumbprint } } : {}),
       },
@@ -680,6 +702,7 @@ export class AuthCore {
       readonly sub: string;
       readonly scope?: string;
       readonly client_id?: string;
+      readonly fam?: string;
       readonly cnf?: { readonly jkt?: string };
     }>({
       publicKeyPem: this.env.OPENCONNECT_SIGNING_PUBLIC_KEY_PEM,
@@ -698,6 +721,7 @@ export class AuthCore {
         mode: "openconnect_dpop",
         token,
         scope: (dpopClaims.scope ?? "").split(/\s+/u).filter(Boolean),
+        ...(typeof dpopClaims.fam === "string" ? { familyId: dpopClaims.fam } : {}),
         ...(typeof dpopClaims.client_id === "string" ? { clientId: dpopClaims.client_id } : {}),
         proofKeyThumbprint: dpopClaims.cnf.jkt,
       };
@@ -707,6 +731,7 @@ export class AuthCore {
       readonly sub: string;
       readonly scope?: string;
       readonly client_id?: string;
+      readonly fam?: string;
     }>({
       publicKeyPem: this.env.OPENCONNECT_SIGNING_PUBLIC_KEY_PEM,
       token,
@@ -720,6 +745,7 @@ export class AuthCore {
         mode: "openconnect_bearer",
         token,
         scope: (bearerClaims.scope ?? "").split(/\s+/u).filter(Boolean),
+        ...(typeof bearerClaims.fam === "string" ? { familyId: bearerClaims.fam } : {}),
         ...(typeof bearerClaims.client_id === "string" ? { clientId: bearerClaims.client_id } : {}),
       };
     }
@@ -736,8 +762,10 @@ export class AuthCore {
     readonly locationHint?: ReturnType<typeof resolveDoLocationHint>;
   }): Promise<{ readonly body: OpenConnectSessionTokenResponse; readonly setCookie: string }> {
     const nowSeconds = Math.floor(Date.now() / 1_000);
+    const familyId = `fam_${randomBase64Url(12)}`;
     const { token, tokenType, expiresIn } = await this.mintAccessToken({
       userId: input.userId,
+      familyId,
       clientId: input.clientId,
       scopes: input.scopes,
       ...(input.dpopThumbprint ? { dpopThumbprint: input.dpopThumbprint } : {}),
@@ -745,7 +773,6 @@ export class AuthCore {
     });
     const refreshRaw = `ocrt_${input.userId}.${randomBase64Url(32)}`;
     const refreshHash = await sha256Hex(refreshRaw);
-    const familyId = `fam_${randomBase64Url(12)}`;
 
     const vault = getUserVaultStub(this.env, input.userId, input.locationHint);
     const createRes = await vault.fetch("https://vault.internal/internal/refresh/create", {
@@ -1144,6 +1171,14 @@ export class AuthCore {
       });
       if (!ticket) return Response.json({ error: "invalid_signup_ticket" }, { status: 400 });
 
+      let dpop:
+        | { readonly thumbprint: string; readonly jti: string; readonly iat: number }
+        | undefined;
+      try {
+        dpop = await this.optionalDpopWithJti(request);
+      } catch {
+        return Response.json({ error: "invalid_dpop" }, { status: 401 });
+      }
       const vault = getUserVaultStub(this.env, ticket.sub, hint);
       const challengeRes = await vault.fetch("https://vault.internal/internal/challenge/consume", {
         method: "POST",
@@ -1174,6 +1209,9 @@ export class AuthCore {
         if (Number(existingUsers?.cnt ?? 0) > 0) {
           return Response.json({ error: "owner_already_bootstrapped" }, { status: 409 });
         }
+      }
+      if (this.signupMode === "invite_only" && !ticket.inviteCodeHash) {
+        return Response.json({ error: "invite_code_required" }, { status: 403 });
       }
       if (ticket.inviteCodeHash) {
         const inviteUpd = await db
@@ -1219,10 +1257,14 @@ export class AuthCore {
         body: JSON.stringify({ hashes: recoveryHashes }),
       });
 
+      const ownerBootstrap = this.signupMode === "owner_bootstrap_token";
       const batchStmts = [
         db
           .prepare(
-            `INSERT INTO passkeys_by_cred_id (credential_id, user_id, created_at) VALUES (?, ?, ?)`,
+            ownerBootstrap
+              ? `INSERT INTO passkeys_by_cred_id (credential_id, user_id, created_at)
+                 SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM passkeys_by_cred_id)`
+              : `INSERT INTO passkeys_by_cred_id (credential_id, user_id, created_at) VALUES (?, ?, ?)`,
           )
           .bind(verified.credentialId, ticket.sub, nowIso),
       ];
@@ -1231,21 +1273,26 @@ export class AuthCore {
         batchStmts.push(
           db
             .prepare(
-              `INSERT OR IGNORE INTO users_by_email (email_hash, email, user_id, created_at) VALUES (?, ?, ?, ?)`,
+              `INSERT OR IGNORE INTO users_by_email (email_hash, email, user_id, created_at)
+               SELECT ?, ?, ?, ? WHERE EXISTS (
+                 SELECT 1 FROM passkeys_by_cred_id WHERE credential_id = ? AND user_id = ?
+               )`,
             )
-            .bind(await sha256Hex(normalized), normalized, ticket.sub, nowIso),
+            .bind(
+              await sha256Hex(normalized),
+              normalized,
+              ticket.sub,
+              nowIso,
+              verified.credentialId,
+              ticket.sub,
+            ),
         );
       }
-      await db.batch(batchStmts);
-
-      let dpop:
-        | { readonly thumbprint: string; readonly jti: string; readonly iat: number }
-        | undefined;
-      try {
-        dpop = await this.optionalDpopWithJti(request);
-      } catch {
-        return Response.json({ error: "invalid_dpop" }, { status: 401 });
+      const [registration] = await db.batch(batchStmts);
+      if (ownerBootstrap && registration?.meta?.changes !== 1) {
+        return Response.json({ error: "owner_already_bootstrapped" }, { status: 409 });
       }
+
       const session = await this.issueSessionBundle({
         userId: ticket.sub,
         clientId,
@@ -1699,6 +1746,7 @@ export class AuthCore {
       }
       const minted = await this.mintAccessToken({
         userId: cookieUser.userId,
+        familyId: cookieUser.familyId,
         clientId: "t3-web",
         scopes: ["openid", "profile", "email", "environment:connect", "environment:status"],
         ...(dpop ? { dpopThumbprint: dpop.thumbprint } : {}),
@@ -1731,6 +1779,9 @@ export class AuthCore {
           },
         );
       }
+      if (!this.isAccountManagementAuthorized(authResult)) {
+        return Response.json({ error: "invalid_scope" }, { status: 403 });
+      }
       const vault = getUserVaultStub(this.env, authResult.userId, hint);
       const res = await vault.fetch(
         `https://vault.internal/internal/profile/get?userId=${encodeURIComponent(authResult.userId)}`,
@@ -1741,7 +1792,19 @@ export class AuthCore {
       };
       if (data.deleted) return Response.json({ error: "account_deleted" }, { status: 403 });
       if (!data.profile) return Response.json({ error: "unauthorized" }, { status: 401 });
-      return Response.json({ user: data.profile }, { headers: { "cache-control": "no-store" } });
+      const canReadProfile = authResult.mode === "cookie" || authResult.scope?.includes("profile");
+      const canReadEmail = authResult.mode === "cookie" || authResult.scope?.includes("email");
+      return Response.json(
+        {
+          user: {
+            ...data.profile,
+            email: canReadEmail ? data.profile.email : null,
+            displayName: canReadProfile ? data.profile.displayName : null,
+            avatarUrl: canReadProfile ? data.profile.avatarUrl : null,
+          },
+        },
+        { headers: { "cache-control": "no-store" } },
+      );
     }
 
     if (method === "GET" && path === "/v1/auth/passkeys") {
@@ -1806,10 +1869,9 @@ export class AuthCore {
 
     if (method === "POST" && path === "/v1/auth/logout") {
       // Targeted host-only cookie expiry — NEVER `Clear-Site-Data: "cookies"`, which wipes sibling guest cookies!
-      const body = (await request.json().catch(() => ({}))) as {
+      const body = (await request.json().catch(() => null)) as {
         readonly refresh_token?: string;
-        readonly client_id?: string;
-      };
+      } | null;
       const cookieUser = await this.readSessionCookieUser(request, hint);
       if (cookieUser && cookieUser.familyId) {
         const vault = getUserVaultStub(this.env, cookieUser.userId, hint);
@@ -1819,7 +1881,7 @@ export class AuthCore {
           body: JSON.stringify({ familyId: cookieUser.familyId }),
         });
       }
-      const rawRefresh = typeof body.refresh_token === "string" ? body.refresh_token.trim() : "";
+      const rawRefresh = typeof body?.refresh_token === "string" ? body.refresh_token.trim() : "";
       if (rawRefresh) {
         const tokenUserId = parseRefreshTokenUserId(rawRefresh) || cookieUser?.userId || "";
         if (tokenUserId) {
@@ -1832,17 +1894,16 @@ export class AuthCore {
         }
       } else if (!cookieUser) {
         const authResult = await this.authenticateFromHeaderOrCookie(request, hint);
-        if (authResult.status === "ok") {
+        if (
+          authResult.status === "ok" &&
+          authResult.familyId &&
+          this.isAccountManagementAuthorized(authResult)
+        ) {
           const vault = getUserVaultStub(this.env, authResult.userId, hint);
-          await vault.fetch("https://vault.internal/internal/refresh/revoke-client", {
+          await vault.fetch("https://vault.internal/internal/refresh/revoke-family", {
             method: "POST",
             headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              clientId:
-                typeof body.client_id === "string" && body.client_id
-                  ? body.client_id
-                  : (authResult.clientId ?? null),
-            }),
+            body: JSON.stringify({ familyId: authResult.familyId }),
           });
         }
       }
@@ -1918,7 +1979,7 @@ export class AuthCore {
         readonly userId: string;
         readonly mode: "cookie" | "openconnect_bearer" | "openconnect_dpop";
         readonly scope?: ReadonlyArray<string>;
-        readonly clientId?: string;
+        readonly familyId?: string;
       }
     | { readonly status: "deleted" }
     | { readonly status: "unauthorized"; readonly wwwAuthenticate?: string }
@@ -1941,7 +2002,7 @@ export class AuthCore {
         userId: verified.userId,
         mode: verified.mode,
         scope: verified.scope,
-        ...(verified.clientId ? { clientId: verified.clientId } : {}),
+        ...(verified.familyId ? { familyId: verified.familyId } : {}),
       };
     }
     const cookie = await this.readSessionCookieUser(request, hint);
@@ -2000,19 +2061,19 @@ export class AuthCore {
           expires_at: number;
         }>();
       if (!row) return Response.json({ error: "invalid_grant" }, { status: 400 });
-      const delCode = await db
-        .prepare(`DELETE FROM oauth_auth_codes WHERE code_hash = ?`)
-        .bind(codeHash)
-        .run();
-      if ((delCode.meta?.changes ?? 0) !== 1) {
-        return Response.json({ error: "invalid_grant" }, { status: 400 });
-      }
       if (
         row.expires_at <= nowSec ||
         row.redirect_uri !== redirectUri ||
         row.client_id !== clientId ||
         !(await verifyPkceS256(codeVerifier, row.code_challenge))
       ) {
+        return Response.json({ error: "invalid_grant" }, { status: 400 });
+      }
+      const delCode = await db
+        .prepare(`DELETE FROM oauth_auth_codes WHERE code_hash = ?`)
+        .bind(codeHash)
+        .run();
+      if ((delCode.meta?.changes ?? 0) !== 1) {
         return Response.json({ error: "invalid_grant" }, { status: 400 });
       }
       const vault = getUserVaultStub(this.env, row.user_id, hint);
@@ -2167,6 +2228,7 @@ export class AuthCore {
         | {
             readonly ok: true;
             readonly clientId: string;
+            readonly familyId: string;
             readonly dpopJkt: string | null;
             readonly scope: string;
           }
@@ -2180,6 +2242,7 @@ export class AuthCore {
       const { token, tokenType, expiresIn } = await this.mintAccessToken({
         userId,
         clientId: rot.clientId,
+        familyId: rot.familyId,
         scopes: rot.scope.split(/\s+/u).filter(Boolean),
         ...((rot.dpopJkt ?? dpopJkt) ? { dpopThumbprint: (rot.dpopJkt ?? dpopJkt)! } : {}),
         nowSeconds: nowSec,
@@ -2430,7 +2493,7 @@ export class AuthCore {
         return Response.json({ error: "google_userinfo_failed" }, { status: 502 });
       }
       externalSub = userInfo.sub;
-      email = userInfo.email_verified === false ? null : (userInfo.email ?? null);
+      email = userInfo.email_verified === true ? (userInfo.email ?? null) : null;
       displayName = userInfo.name ?? null;
       avatarUrl = userInfo.picture ?? null;
     } else if (provider === "apple") {
@@ -2487,7 +2550,7 @@ export class AuthCore {
         expectedAudience: this.env.APPLE_CLIENT_ID ?? "",
         nowEpochSeconds: nowSec,
       });
-      if (!claims?.sub || (claims.nonce !== undefined && claims.nonce !== stateRow.nonce)) {
+      if (!claims?.sub || claims.nonce !== stateRow.nonce) {
         return Response.json({ error: "apple_id_token_invalid" }, { status: 502 });
       }
       externalSub = claims.sub;
