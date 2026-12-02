@@ -1,0 +1,512 @@
+import type { ServerProviderUsageLimits, ServerProviderUsageWindow } from "@t3tools/contracts";
+import type { FxSettings } from "../settings.ts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+
+import {
+  AUTH_PROBE_TIMEOUT_MS,
+  nonEmptyTrimmed,
+  providerProbeEnvironment,
+  resolveProviderProbeTimeoutMs,
+} from "@t3tools/provider-core/server/snapshotProbe";
+import {
+  clampPercent,
+  makeUnavailableUsageLimits,
+  makeUsageLimits,
+} from "@t3tools/provider-core/server/usageLimits";
+import { FX_DEFAULT_MODEL_SLUG } from "./acpSupport.ts";
+import { readFxCli, runFxCli } from "./cli.ts";
+
+/** Built-in fx backends that `fx usage --json` supports. */
+export const FX_USAGE_BACKENDS = ["gateway", "codex", "grok"] as const;
+export type FxUsageBackendId = (typeof FX_USAGE_BACKENDS)[number];
+
+/** Vercel Token Pass refills to $150 per billing period; `fx credits --json` reports dollars left. */
+const TOKEN_PASS_MONTHLY_LIMIT_USD = 150;
+const PROBE_FAILED_MESSAGE = "fx could not read usage limits.";
+const DAY_SECONDS = 86_400;
+
+export const isFxUsageBackend = (id: string): id is FxUsageBackendId =>
+  id === "gateway" || id === "codex" || id === "grok";
+
+const FxBudget = Schema.Struct({
+  limit: Schema.Finite,
+  spent: Schema.Finite,
+  period: Schema.Literals(["daily", "weekly", "monthly", "none"]),
+});
+
+const FxCodexWindow = Schema.Struct({
+  used_percent: Schema.Finite,
+  window_seconds: Schema.Finite,
+  resets_at_ms: Schema.optional(Schema.NullOr(Schema.Finite)),
+});
+
+const FxCodexLimit = Schema.Struct({
+  name: Schema.String,
+  reached: Schema.optional(Schema.Boolean),
+  primary: Schema.optional(Schema.NullOr(FxCodexWindow)),
+  secondary: Schema.optional(Schema.NullOr(FxCodexWindow)),
+});
+
+const FxCodexUsage = Schema.Struct({
+  plan: Schema.optional(Schema.NullOr(Schema.String)),
+  limits: Schema.optional(Schema.Array(FxCodexLimit)),
+});
+
+const FxGrokUsage = Schema.Struct({
+  used_percent: Schema.optional(Schema.NullOr(Schema.Finite)),
+  period: Schema.optional(Schema.NullOr(Schema.Literals(["weekly", "monthly"]))),
+  resets_at_ms: Schema.optional(Schema.NullOr(Schema.Finite)),
+  settings: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        plan: Schema.optional(Schema.NullOr(Schema.String)),
+        usage_url: Schema.optional(Schema.NullOr(Schema.String)),
+      }),
+    ),
+  ),
+});
+
+const FxUsageResponse = Schema.fromJsonString(
+  Schema.Struct({
+    kind: Schema.optional(Schema.String),
+    source: Schema.optional(Schema.String),
+    status: Schema.optional(Schema.Literals(["ready", "fetching", "failed", "unavailable"])),
+    reason: Schema.optional(Schema.NullOr(Schema.String)),
+    budget: Schema.optional(Schema.NullOr(FxBudget)),
+    codex: Schema.optional(Schema.NullOr(FxCodexUsage)),
+    grok: Schema.optional(Schema.NullOr(FxGrokUsage)),
+  }),
+);
+const decodeFxUsageResponse = Schema.decodeUnknownOption(FxUsageResponse);
+
+const FxCreditsResponse = Schema.fromJsonString(
+  Schema.Struct({
+    kind: Schema.optional(Schema.String),
+    error: Schema.optional(Schema.Unknown),
+    token_pass: Schema.optional(
+      Schema.NullOr(
+        Schema.Struct({
+          remaining: Schema.optional(Schema.NullOr(Schema.Union([Schema.String, Schema.Finite]))),
+          resets_at: Schema.optional(Schema.NullOr(Schema.String)),
+        }),
+      ),
+    ),
+  }),
+);
+const decodeFxCreditsResponse = Schema.decodeUnknownOption(FxCreditsResponse);
+
+const FxStatusAuth = Schema.fromJsonString(
+  Schema.Struct({
+    auth: Schema.optional(Schema.String),
+    team: Schema.optional(Schema.NullOr(Schema.String)),
+  }),
+);
+const decodeFxStatusAuth = Schema.decodeUnknownOption(FxStatusAuth);
+
+export interface FxBackendUsageResult {
+  readonly backend: FxUsageBackendId;
+  readonly windows: ReadonlyArray<ServerProviderUsageWindow>;
+  readonly zeroSpendCap?: boolean;
+  readonly externalUsage?: { readonly label: string; readonly url: string };
+  readonly probeFailed?: boolean;
+}
+
+const formatEpochMs = (ms: number | null | undefined): string | undefined => {
+  if (ms === null || ms === undefined || !Number.isFinite(ms)) return undefined;
+  const date = DateTime.make(ms);
+  return Option.isSome(date) ? DateTime.formatIso(date.value) : undefined;
+};
+
+const formatIsoString = (value: string | null | undefined): string | undefined => {
+  const trimmed = nonEmptyTrimmed(value ?? undefined);
+  if (trimmed === undefined) return undefined;
+  const parsed = Date.parse(trimmed);
+  return formatEpochMs(parsed);
+};
+
+const parseAmount = (value: string | number | null | undefined): number | undefined => {
+  if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return undefined;
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) ? parsed : undefined;
+};
+
+const budgetResetsAt = (
+  period: "daily" | "weekly" | "monthly" | "none",
+  nowMs: number,
+): string | undefined => {
+  const now = DateTime.make(nowMs);
+  if (Option.isNone(now)) return undefined;
+  const parts = DateTime.toPartsUtc(now.value);
+  if (period === "daily") {
+    return DateTime.formatIso(
+      DateTime.add(DateTime.makeUnsafe({ year: parts.year, month: parts.month, day: parts.day }), {
+        days: 1,
+      }),
+    );
+  }
+  if (period === "monthly") {
+    const nextYear = parts.month === 12 ? parts.year + 1 : parts.year;
+    const nextMonth = parts.month === 12 ? 1 : parts.month + 1;
+    return DateTime.formatIso(DateTime.makeUnsafe({ year: nextYear, month: nextMonth, day: 1 }));
+  }
+  return undefined;
+};
+
+const codexWindowKind = (windowSeconds: number): ServerProviderUsageWindow["kind"] => {
+  if (windowSeconds <= DAY_SECONDS) return "session";
+  if (windowSeconds <= 8 * DAY_SECONDS) return "weekly";
+  if (windowSeconds <= 35 * DAY_SECONDS) return "monthly";
+  return "other";
+};
+
+const codexWindowKindLabel = (kind: ServerProviderUsageWindow["kind"]): string => {
+  switch (kind) {
+    case "session":
+      return "Session";
+    case "weekly":
+      return "Weekly";
+    case "monthly":
+      return "Monthly";
+    case "other":
+      return "Limit";
+  }
+};
+
+const slugifyLimitName = (name: string): string =>
+  name
+    .trim()
+    .toLowerCase()
+    .replaceAll(/[^a-z0-9]+/g, "_")
+    .replaceAll(/^_+|_+$/g, "") || "limit";
+
+const parseExternalUsage = (
+  url: string | null | undefined,
+  label: string | null | undefined,
+  fallbackLabel: string,
+): { readonly label: string; readonly url: string } | undefined => {
+  const trimmed = nonEmptyTrimmed(url ?? undefined);
+  if (trimmed === undefined) return undefined;
+  const parsed = URL.parse(trimmed);
+  if (parsed?.protocol !== "http:" && parsed?.protocol !== "https:") return undefined;
+  return { label: nonEmptyTrimmed(label ?? undefined) ?? fallbackLabel, url: parsed.href };
+};
+
+const isUnknownCommandExit = (code: number, stderr: string): boolean =>
+  code === 2 && /unknown command|unrecognized/i.test(stderr);
+
+export function parseFxUsageOutput(input: {
+  readonly backend: FxUsageBackendId;
+  readonly code: number;
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly nowMs: number;
+}): FxBackendUsageResult {
+  if (isUnknownCommandExit(input.code, input.stderr)) {
+    return { backend: input.backend, windows: [] };
+  }
+  const decoded = Option.getOrUndefined(decodeFxUsageResponse(input.stdout));
+  if (decoded === undefined) {
+    return { backend: input.backend, windows: [], probeFailed: true };
+  }
+  if (decoded.status === "unavailable") {
+    return { backend: input.backend, windows: [] };
+  }
+  if (decoded.status === "failed" || input.code !== 0) {
+    return { backend: input.backend, windows: [], probeFailed: true };
+  }
+
+  const windows: ServerProviderUsageWindow[] = [];
+  let zeroSpendCap = false;
+  let externalUsage: { readonly label: string; readonly url: string } | undefined;
+
+  if (input.backend === "gateway" && decoded.budget) {
+    const { limit, spent, period } = decoded.budget;
+    if (limit === 0 && spent >= 0) {
+      zeroSpendCap = true;
+    } else if (limit > 0 && spent >= 0) {
+      const kind: ServerProviderUsageWindow["kind"] =
+        period === "monthly" ? "monthly" : period === "weekly" ? "weekly" : "other";
+      const label =
+        period === "daily"
+          ? "AI Gateway · Daily budget"
+          : period === "weekly"
+            ? "AI Gateway · Weekly budget"
+            : period === "monthly"
+              ? "AI Gateway · Monthly budget"
+              : "AI Gateway · Budget";
+      const resetsAt = budgetResetsAt(period, input.nowMs);
+      const windowDurationMins =
+        period === "daily" ? 1440 : period === "weekly" ? 10_080 : undefined;
+      windows.push({
+        id: "gateway_budget",
+        kind,
+        label,
+        usedPercent: clampPercent((spent / limit) * 100),
+        ...(resetsAt === undefined ? {} : { resetsAt }),
+        ...(windowDurationMins === undefined ? {} : { windowDurationMins }),
+      });
+    }
+  }
+
+  if (input.backend === "codex" && decoded.codex?.limits) {
+    for (const limit of decoded.codex.limits) {
+      const trimmedName = limit.name.trim();
+      const slug = slugifyLimitName(trimmedName);
+      const isPrimaryCodex = trimmedName.toLowerCase() === "codex" || trimmedName.length === 0;
+      for (const [slot, window] of [
+        ["primary", limit.primary],
+        ["secondary", limit.secondary],
+      ] as const) {
+        if (!window) continue;
+        const kind = codexWindowKind(window.window_seconds);
+        const kindLabel = codexWindowKindLabel(kind);
+        const resetsAt = formatEpochMs(window.resets_at_ms);
+        const windowDurationMins =
+          window.window_seconds > 0 ? Math.round(window.window_seconds / 60) : undefined;
+        windows.push({
+          id: `codex_${slug}_${slot}`,
+          kind,
+          label: isPrimaryCodex ? `Codex · ${kindLabel}` : `Codex · ${trimmedName} · ${kindLabel}`,
+          usedPercent: clampPercent(window.used_percent),
+          ...(resetsAt === undefined ? {} : { resetsAt }),
+          ...(windowDurationMins === undefined ? {} : { windowDurationMins }),
+        });
+      }
+    }
+  }
+
+  if (input.backend === "grok" && decoded.grok) {
+    const grok = decoded.grok;
+    if (grok.used_percent !== null && grok.used_percent !== undefined) {
+      const kind: ServerProviderUsageWindow["kind"] =
+        grok.period === "weekly" ? "weekly" : grok.period === "monthly" ? "monthly" : "other";
+      const label =
+        grok.period === "weekly"
+          ? "Grok · Weekly"
+          : grok.period === "monthly"
+            ? "Grok · Monthly"
+            : "Grok";
+      const resetsAt = formatEpochMs(grok.resets_at_ms);
+      windows.push({
+        id: "grok_allowance",
+        kind,
+        label,
+        usedPercent: clampPercent(grok.used_percent),
+        ...(resetsAt === undefined ? {} : { resetsAt }),
+      });
+    }
+    externalUsage = parseExternalUsage(grok.settings?.usage_url, grok.settings?.plan, "Grok");
+  }
+
+  return {
+    backend: input.backend,
+    windows,
+    ...(zeroSpendCap ? { zeroSpendCap: true } : {}),
+    ...(externalUsage === undefined ? {} : { externalUsage }),
+  };
+}
+
+export function parseFxCreditsOutput(input: {
+  readonly code: number;
+  readonly stdout: string;
+}): FxBackendUsageResult {
+  if (input.code !== 0) {
+    return { backend: "gateway", windows: [], probeFailed: true };
+  }
+  const decoded = Option.getOrUndefined(decodeFxCreditsResponse(input.stdout));
+  if (decoded === undefined || decoded.error !== undefined) {
+    return { backend: "gateway", windows: [], probeFailed: true };
+  }
+  if (decoded.token_pass === undefined || decoded.token_pass === null) {
+    return { backend: "gateway", windows: [] };
+  }
+  const remaining = parseAmount(decoded.token_pass.remaining);
+  if (remaining === undefined) {
+    return { backend: "gateway", windows: [], probeFailed: true };
+  }
+  const resetsAt = formatIsoString(decoded.token_pass.resets_at);
+  return {
+    backend: "gateway",
+    windows: [
+      {
+        id: "gateway_token_pass",
+        kind: "monthly",
+        label: "Token Pass",
+        usedPercent: clampPercent(
+          ((TOKEN_PASS_MONTHLY_LIMIT_USD - remaining) / TOKEN_PASS_MONTHLY_LIMIT_USD) * 100,
+        ),
+        ...(resetsAt === undefined ? {} : { resetsAt }),
+      },
+    ],
+  };
+}
+
+export function combineFxUsageResults(input: {
+  readonly checkedAt: string;
+  readonly signedInBackends: ReadonlyArray<FxUsageBackendId>;
+  readonly unknownStatusBackends: ReadonlyArray<FxUsageBackendId>;
+  readonly results: ReadonlyArray<FxBackendUsageResult>;
+  readonly gatewayTeam?: string | undefined;
+}): ServerProviderUsageLimits | undefined {
+  if (input.signedInBackends.length === 0 && input.unknownStatusBackends.length === 0) {
+    return undefined;
+  }
+
+  const windows = input.results.flatMap((result) => result.windows);
+  const zeroSpendCap = input.results.some((result) => result.zeroSpendCap === true);
+  const externalUsage = input.results.find(
+    (result) => result.externalUsage !== undefined,
+  )?.externalUsage;
+  const hadProbeFailure =
+    input.unknownStatusBackends.length > 0 ||
+    input.results.some((result) => result.probeFailed === true);
+
+  // Pool by Vercel team only when every reported limit belongs to the shared gateway team.
+  const onlyGatewayLimits =
+    (windows.length > 0 || zeroSpendCap) &&
+    windows.every((window) => window.id.startsWith("gateway_"));
+  const credentialFingerprint =
+    onlyGatewayLimits && input.gatewayTeam !== undefined
+      ? `vercel-team:${input.gatewayTeam}`
+      : undefined;
+
+  if (windows.length > 0 || zeroSpendCap) {
+    return {
+      ...makeUsageLimits({ checkedAt: input.checkedAt, windows }),
+      ...(zeroSpendCap ? { zeroSpendCap: true } : {}),
+      ...(credentialFingerprint === undefined ? {} : { credentialFingerprint }),
+      ...(externalUsage === undefined ? {} : { externalUsage }),
+    };
+  }
+
+  if (hadProbeFailure) {
+    return makeUnavailableUsageLimits({
+      checkedAt: input.checkedAt,
+      reason: "probeFailed",
+      message: PROBE_FAILED_MESSAGE,
+    });
+  }
+
+  return {
+    ...makeUnavailableUsageLimits({ checkedAt: input.checkedAt, reason: "unsupported" }),
+    ...(externalUsage === undefined ? {} : { externalUsage }),
+  };
+}
+
+/**
+ * Probes `fx usage --period today --json` (and `fx credits --json` for AI Gateway)
+ * for one signed-in built-in backend. `--period today` keeps the Gateway query to
+ * one day while returning the same budget and subscription windows.
+ */
+export const probeFxBackendUsage = Effect.fn("probeFxBackendUsage")(function* (
+  settings: FxSettings,
+  environment: NodeJS.ProcessEnv,
+  backend: FxUsageBackendId,
+): Effect.fn.Return<
+  ReadonlyArray<FxBackendUsageResult>,
+  never,
+  ChildProcessSpawner.ChildProcessSpawner
+> {
+  const timeoutMs = resolveProviderProbeTimeoutMs("fx", AUTH_PROBE_TIMEOUT_MS, environment);
+  const env = { ...environment, FX_PROVIDER: backend, FX_MODEL: FX_DEFAULT_MODEL_SLUG };
+  const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+
+  const usageEffect = runFxCli(settings, ["usage", "--period", "today", "--json"], env).pipe(
+    Effect.timeoutOption(timeoutMs),
+    Effect.result,
+    Effect.map((result): FxBackendUsageResult => {
+      if (Result.isFailure(result) || Option.isNone(result.success)) {
+        return { backend, windows: [], probeFailed: true };
+      }
+      const output = result.success.value;
+      return parseFxUsageOutput({
+        backend,
+        code: output.code,
+        stdout: output.stdout,
+        stderr: output.stderr,
+        nowMs,
+      });
+    }),
+  );
+
+  if (backend !== "gateway") {
+    return [yield* usageEffect];
+  }
+
+  const creditsEffect = runFxCli(settings, ["credits", "--json"], env).pipe(
+    Effect.timeoutOption(timeoutMs),
+    Effect.result,
+    Effect.map((result): FxBackendUsageResult => {
+      if (Result.isFailure(result) || Option.isNone(result.success)) {
+        return { backend: "gateway", windows: [], probeFailed: true };
+      }
+      const output = result.success.value;
+      return parseFxCreditsOutput({ code: output.code, stdout: output.stdout });
+    }),
+  );
+
+  return yield* Effect.all([usageEffect, creditsEffect], { concurrency: "unbounded" });
+});
+
+/** Standalone Usage -> Limits refresh without re-listing all fx model catalogs. */
+export const readFxUsageLimits = Effect.fn("readFxUsageLimits")(function* (
+  settings: FxSettings,
+  environment: NodeJS.ProcessEnv,
+): Effect.fn.Return<
+  {
+    readonly usageLimits: ServerProviderUsageLimits | undefined;
+    readonly auth?: { readonly workspaceId?: string | undefined };
+  },
+  never,
+  ChildProcessSpawner.ChildProcessSpawner
+> {
+  const checkedAt = DateTime.formatIso(yield* DateTime.now);
+  if (!settings.enabled) {
+    return { usageLimits: undefined };
+  }
+  const probeEnvironment = providerProbeEnvironment(environment);
+  const backendChecks = yield* Effect.forEach(
+    FX_USAGE_BACKENDS,
+    (backend) =>
+      Effect.gen(function* () {
+        const env = { ...probeEnvironment, FX_PROVIDER: backend, FX_MODEL: FX_DEFAULT_MODEL_SLUG };
+        const status = Option.getOrUndefined(
+          Option.flatMap(yield* readFxCli(settings, ["status", "--json"], env), decodeFxStatusAuth),
+        );
+        const auth = nonEmptyTrimmed(status?.auth);
+        const signedIn = auth === undefined ? undefined : auth !== "missing";
+        const team = backend === "gateway" ? nonEmptyTrimmed(status?.team ?? undefined) : undefined;
+        const results =
+          signedIn === true ? yield* probeFxBackendUsage(settings, probeEnvironment, backend) : [];
+        return { backend, signedIn, team, results };
+      }),
+    { concurrency: "unbounded" },
+  );
+
+  const signedInBackends = backendChecks
+    .filter((entry) => entry.signedIn === true)
+    .map((entry) => entry.backend);
+  const unknownStatusBackends = backendChecks
+    .filter((entry) => entry.signedIn === undefined)
+    .map((entry) => entry.backend);
+  const gatewayTeam = backendChecks.find((entry) => entry.backend === "gateway")?.team;
+
+  return {
+    usageLimits: combineFxUsageResults({
+      checkedAt,
+      signedInBackends,
+      unknownStatusBackends,
+      results: backendChecks.flatMap((entry) => entry.results),
+      gatewayTeam,
+    }),
+    ...(gatewayTeam === undefined ? {} : { auth: { workspaceId: gatewayTeam } }),
+  };
+});

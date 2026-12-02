@@ -18,6 +18,7 @@ import {
   checkFxProviderStatus,
   readFxDefaultChoice,
 } from "./status.ts";
+import { readFxUsageLimits } from "./usageLimits.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import {
   defaultProviderContinuationIdentity,
@@ -146,6 +147,10 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
         Effect.provideService(Path.Path, path),
       ),
       awaitEnrichmentOnRefresh: true,
+      checkUsageLimits: readFxUsageLimits(effectiveConfig, processEnv).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      ),
+      recoverUsageOnInterval: true,
       enrichSnapshot: ({ settings, snapshot: currentSnapshot, publishSnapshot }) =>
         resolveMaintenance().pipe(
           Effect.flatMap((maintenanceCapabilities) =>

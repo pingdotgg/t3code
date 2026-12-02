@@ -71,6 +71,15 @@ export function exhaustedUsageWindow(
       return exhausted.find(
         (window) => !window.id.startsWith("go_") || model.startsWith("opencode-go/"),
       );
+    case "fx":
+      return exhausted.find((window) => {
+        // Exhausted Token Pass falls back to AI Gateway team credits on fx login and standard keys.
+        if (window.id === "gateway_token_pass") return false;
+        if (window.id.startsWith("gateway_")) return model.startsWith("gateway:");
+        if (window.id.startsWith("codex_")) return model.startsWith("codex:");
+        if (window.id.startsWith("grok_")) return model.startsWith("grok:");
+        return true;
+      });
     default:
       return exhausted[0];
   }
