@@ -1,0 +1,228 @@
+name: Riparian T3 Code Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Semver package version (e.g. 0.1.13)
+        required: false
+        default: "0.1.13"
+      tag:
+        description: GitHub Release tag (e.g. v0.1.13-stage.1)
+        required: false
+        default: "v0.1.13-stage.1"
+
+permissions:
+  contents: write
+
+jobs:
+  build_bundle:
+    name: Build JS bundle
+    if: github.repository == 'RiparianDev/t3code'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ inputs.version || '0.1.13' }}
+      tag: ${{ inputs.tag || 'v0.1.13-stage.1' }}
+      ref: ${{ github.sha }}
+    env:
+      T3CODE_CLERK_PUBLISHABLE_KEY: ${{ vars.STAGE_CLERK_PUBLISHABLE_KEY }}
+      T3CODE_CLERK_JWT_TEMPLATE: ${{ vars.STAGE_CLERK_JWT_TEMPLATE }}
+      T3CODE_CLERK_CLI_OAUTH_CLIENT_ID: ${{ vars.STAGE_CLERK_CLI_OAUTH_CLIENT_ID }}
+      T3CODE_RELAY_URL: ${{ vars.STAGE_RELAY_URL }}
+      VITE_HOSTED_APP_URL: ${{ vars.STAGE_HOSTED_APP_URL }}
+      VITE_RIPARIAN_INSTALL_BASE_URL: ${{ vars.STAGE_INSTALL_BASE_URL }}
+      VITE_RIPARIAN_DESKTOP_DOWNLOAD_URL: "${{ vars.STAGE_INSTALL_BASE_URL }}/"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+
+      - name: Align package versions to release version
+        run: node scripts/update-release-package-versions.ts "${{ inputs.version || '0.1.13' }}"
+
+      - name: Build JS bundle
+        env:
+          T3CODE_TELEMETRY_CHANNEL: dev
+        run: vp run build:desktop:bundle
+
+      - name: Stage web asset manifest
+        shell: bash
+        run: |
+          manifest=apps/server/dist/client/.vite/manifest.json
+          if [[ -f "$manifest" ]]; then
+            cp "$manifest" apps/server/dist/client/vite-manifest.release.json
+          fi
+
+      - name: Upload JS bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: js-bundle
+          path: |
+            apps/server/dist
+            apps/desktop/dist-electron
+          if-no-files-found: error
+          retention-days: 1
+
+  desktop_mac_arm64:
+    name: T3 macOS arm64
+    needs: [build_bundle]
+    uses: ./.github/workflows/release-desktop.yml
+    with:
+      version: ${{ needs.build_bundle.outputs.version }}
+      ref: ${{ needs.build_bundle.outputs.ref }}
+      release_channel: stable
+      relay_client_tracing: false
+      clerk_publishable_key: ${{ vars.STAGE_CLERK_PUBLISHABLE_KEY }}
+      clerk_jwt_template: ${{ vars.STAGE_CLERK_JWT_TEMPLATE }}
+      clerk_cli_oauth_client_id: ${{ vars.STAGE_CLERK_CLI_OAUTH_CLIENT_ID }}
+      relay_url: ${{ vars.STAGE_RELAY_URL }}
+      label: macOS arm64
+      runner: macos-14
+      platform: mac
+      target: dmg
+      arch: arm64
+      rust_target: aarch64-apple-darwin
+      resource_key: darwin-arm64
+      cli_archive: true
+      launch_check: false
+
+  desktop_linux_x64:
+    name: T3 Linux x64
+    needs: [build_bundle]
+    uses: ./.github/workflows/release-desktop.yml
+    with:
+      version: ${{ needs.build_bundle.outputs.version }}
+      ref: ${{ needs.build_bundle.outputs.ref }}
+      release_channel: stable
+      relay_client_tracing: false
+      clerk_publishable_key: ${{ vars.STAGE_CLERK_PUBLISHABLE_KEY }}
+      clerk_jwt_template: ${{ vars.STAGE_CLERK_JWT_TEMPLATE }}
+      clerk_cli_oauth_client_id: ${{ vars.STAGE_CLERK_CLI_OAUTH_CLIENT_ID }}
+      relay_url: ${{ vars.STAGE_RELAY_URL }}
+      label: Linux x64
+      runner: ubuntu-latest
+      platform: linux
+      target: AppImage
+      arch: x64
+      rust_target: x86_64-unknown-linux-gnu
+      resource_key: linux-x64
+      cli_archive: true
+      launch_check: false
+
+  desktop_linux_arm64:
+    name: T3 Linux arm64
+    needs: [build_bundle]
+    uses: ./.github/workflows/release-desktop.yml
+    with:
+      version: ${{ needs.build_bundle.outputs.version }}
+      ref: ${{ needs.build_bundle.outputs.ref }}
+      release_channel: stable
+      relay_client_tracing: false
+      clerk_publishable_key: ${{ vars.STAGE_CLERK_PUBLISHABLE_KEY }}
+      clerk_jwt_template: ${{ vars.STAGE_CLERK_JWT_TEMPLATE }}
+      clerk_cli_oauth_client_id: ${{ vars.STAGE_CLERK_CLI_OAUTH_CLIENT_ID }}
+      relay_url: ${{ vars.STAGE_RELAY_URL }}
+      label: Linux arm64
+      runner: ubuntu-24.04-arm
+      platform: linux
+      target: AppImage
+      arch: arm64
+      rust_target: aarch64-unknown-linux-gnu
+      resource_key: linux-arm64
+      cli_archive: true
+      launch_check: false
+
+  desktop_win_x64:
+    name: T3 Windows x64
+    needs: [build_bundle, desktop_linux_x64]
+    uses: ./.github/workflows/release-desktop.yml
+    with:
+      version: ${{ needs.build_bundle.outputs.version }}
+      ref: ${{ needs.build_bundle.outputs.ref }}
+      release_channel: stable
+      relay_client_tracing: false
+      clerk_publishable_key: ${{ vars.STAGE_CLERK_PUBLISHABLE_KEY }}
+      clerk_jwt_template: ${{ vars.STAGE_CLERK_JWT_TEMPLATE }}
+      clerk_cli_oauth_client_id: ${{ vars.STAGE_CLERK_CLI_OAUTH_CLIENT_ID }}
+      relay_url: ${{ vars.STAGE_RELAY_URL }}
+      label: Windows x64
+      runner: ubuntu-latest
+      verify_runner: windows-latest
+      platform: win
+      target: nsis
+      arch: x64
+      rust_target: x86_64-pc-windows-msvc
+      resource_key: win32-x64
+      cli_archive: true
+      launch_check: false
+
+  publish:
+    name: Publish Riparian Stage Release
+    needs: [build_bundle, desktop_mac_arm64, desktop_linux_x64, desktop_linux_arm64, desktop_win_x64]
+    if: always() && needs.build_bundle.result == 'success' && (needs.desktop_mac_arm64.result == 'success' || needs.desktop_linux_x64.result == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: downloaded
+
+      - name: Collect release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          shopt -s nullglob
+          for f in downloaded/desktop-*/* downloaded/cli-*/*; do
+            [[ -f "$f" ]] || continue
+            base="$(basename "$f")"
+            [[ "$base" == *.yml || "$base" == *.blockmap ]] && continue
+            cp "$f" "release-assets/$base"
+          done
+
+          # Create stable unversioned CLI archive names used by Riparian's install.{sh,ps1}
+          for pair in \
+            "darwin-arm64:tar.gz" \
+            "linux-x64:tar.gz" \
+            "linux-arm64:tar.gz" \
+            "win32-x64:zip"; do
+            plat="${pair%%:*}"
+            ext="${pair##*:}"
+            matches=(release-assets/t3-*-"${plat}.${ext}")
+            if (( ${#matches[@]} > 0 )); then
+              cp "${matches[0]}" "release-assets/t3-cli-${plat}.${ext}"
+            fi
+          done
+
+          (cd release-assets && sha256sum * > SHA256SUMS)
+          ls -lh release-assets
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.build_bundle.outputs.tag }}
+          VERSION: ${{ needs.build_bundle.outputs.version }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber --repo "${{ github.repository }}"
+          else
+            gh release create "$TAG" release-assets/* \
+              --repo "${{ github.repository }}" \
+              --target "${{ needs.build_bundle.outputs.ref }}" \
+              --prerelease \
+              --title "Riparian T3 Code ${TAG}" \
+              --notes "Stage release of T3 Code Desktop installers and self-contained \`t3\` CLI archives for Riparian Cloud (\`relay.riparianai.dev\`) and On-Prem (\`T3CODE_RELAY_URL=... T3CODE_SELF_HOSTED_RELAY=1 t3 connect\`)."
+          fi
