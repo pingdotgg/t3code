@@ -42,6 +42,7 @@ import * as Clock from "effect/Clock";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
+import * as Mime from "effect/http/Mime";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -54,6 +55,7 @@ import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import { parseAttachmentFileExtension, resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { findThemeBackground } from "../environmentTheme.ts";
+import * as IssueService from "../issue/IssueService.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
@@ -164,6 +166,15 @@ const AssetClaimsSchema = Schema.Union([
     fileName: Schema.optionalKey(Schema.String),
     mimeType: Schema.optionalKey(Schema.String),
     renderIntent: Schema.optionalKey(Schema.Literal("mcp-app")),
+    expiresAt: Schema.Number,
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
+    kind: Schema.Literal("issue-attachment"),
+    filePath: Schema.String,
+    name: Schema.String,
+    device: Schema.String,
+    inode: Schema.String,
     expiresAt: Schema.Number,
   }),
   Schema.Struct({
@@ -788,6 +799,35 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       fileName = input.resource.fileName ?? path.basename(attachmentPath);
       break;
     }
+    case "issue-attachment": {
+      const { _tag, name, ...ref } = input.resource;
+      const issues = yield* Effect.serviceOption(IssueService.IssueService);
+      if (Option.isNone(issues)) {
+        return yield* new AssetAttachmentNotFoundError({ resource: input.resource });
+      }
+      const attachment = yield* issues.value.attachmentFile(ref, name).pipe(
+        Effect.flatMap((filePath) =>
+          openMediaFile(filePath).pipe(Effect.map((file) => ({ filePath, file }))),
+        ),
+        Effect.scoped,
+        Effect.orElseSucceed(() => null),
+      );
+      if (attachment?.file == null) {
+        return yield* new AssetAttachmentNotFoundError({ resource: input.resource });
+      }
+      const { dev, ino } = attachment.file.info;
+      claims = {
+        version: 1,
+        kind: "issue-attachment",
+        filePath: attachment.filePath,
+        name,
+        device: dev.toString(),
+        inode: ino.toString(),
+        expiresAt,
+      };
+      fileName = name;
+      break;
+    }
     case "project-favicon": {
       const workspaceRoot = yield* workspacePaths.normalizeWorkspaceRoot(input.resource.cwd).pipe(
         Effect.mapError(
@@ -1109,6 +1149,24 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
   const decodedPath = decodeRelativePath(relativePath);
   if (decodedPath === null) return null;
   const path = yield* Path.Path;
+  if (claims.kind === "issue-attachment") {
+    if (decodedPath !== claims.name) return null;
+    const file = yield* openMediaFile(claims.filePath, claims).pipe(
+      Effect.orElseSucceed(() => null),
+    );
+    if (file === null) return null;
+    const mimeType =
+      hostPreviewMimeTypeFromExtension(path.extname(claims.name)) ??
+      Option.getOrElse(Mime.getType(claims.name), () => "application/octet-stream");
+    return {
+      kind: "file",
+      path: claims.filePath,
+      file,
+      fileName: claims.name,
+      mimeType,
+      download: !mimeType.startsWith("image/"),
+    } satisfies ResolvedAsset;
+  }
   if (claims.kind === "media-file-exact") {
     if (decodedPath !== path.basename(claims.filePath)) return null;
     const canonicalFile = yield* resolveCanonicalFile(claims.filePath).pipe(

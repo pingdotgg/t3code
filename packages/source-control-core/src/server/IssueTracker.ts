@@ -180,7 +180,7 @@ export interface IssueTrackerApi {
 
   /**
    * Rewrites the present fields. Only called with a field the tracker declared it can write
-   * (`edit` for title and body, `labels`, `assignees`), and never with all of them absent.
+   * (`edit` for title and body, `labels`, `assignees`, `attachments`), and never with all absent.
    */
   readonly update?: (
     input: IssueTarget & {
@@ -190,6 +190,8 @@ export interface IssueTrackerApi {
       readonly assignees?: ReadonlyArray<string> | undefined;
       /** Null clears it. */
       readonly repository?: string | null | undefined;
+      readonly addAttachments?: ReadonlyArray<TrackerAttachmentUpload> | undefined;
+      readonly removeAttachmentNames?: ReadonlyArray<string> | undefined;
     },
   ) => Effect.Effect<void, IssueTrackerError>;
 
@@ -197,6 +199,11 @@ export interface IssueTrackerApi {
   readonly listAttachments?: (
     input: IssueTarget,
   ) => Effect.Effect<ReadonlyArray<TrackerAttachmentFile>, IssueTrackerError>;
+
+  /** Returns a verified absolute path to one of the issue's regular attachment files. */
+  readonly attachmentPath?: (
+    input: IssueTarget & { readonly name: string },
+  ) => Effect.Effect<string, IssueTrackerError>;
 
   /**
    * Moves the issue to the state `getIssue` listed under that name, and refuses any other: the

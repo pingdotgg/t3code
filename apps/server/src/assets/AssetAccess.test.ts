@@ -7,10 +7,17 @@ import {
   AssetAccessError,
   AssetCreateUrlInput,
   AssetPreviewTypeValidationError,
+  AuthFilesystemReadScope,
+  AuthOrchestrationReadScope,
+  IssueTrackerKind,
+  ProjectId,
   SOURCE_CONTROL_MEDIA_ASSET,
   ThreadId,
   TurnItemId,
+  WS_METHODS,
+  WsRpcGroup,
 } from "@t3tools/contracts";
+import * as NotesDriver from "@t3tools/issue-tracker-notes/server/driver";
 import { PROJECT_FAVICON_FALLBACK_MARKER } from "@t3tools/shared/projectFavicon";
 import { MCP_APP_MAX_HTML_BYTES } from "@t3tools/shared/mcpApp";
 import { describe, expect, it } from "@effect/vitest";
@@ -18,20 +25,27 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClientRequest, HttpClientResponse, HttpServerResponse } from "effect/http";
+import * as RpcTest from "effect/rpc/RpcTest";
 import { vi } from "vite-plus/test";
 
 import * as AssetSigner from "./AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as RpcAuthorization from "../auth/RpcAuthorization.ts";
 import * as ServerConfig from "../config.ts";
 import { makeFakeWslHost } from "../testUtils/fakeWsl.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
+import * as ProjectService from "../project/ProjectService.ts";
+import * as IssueService from "../issue/IssueService.ts";
+import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
+import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { assetFileResponse } from "../http.ts";
@@ -1690,6 +1704,200 @@ describe("AssetAccess", () => {
       expect(error).toBeInstanceOf(AssetPreviewTypeValidationError);
     }).pipe(Effect.provide(layerTest)),
   );
+
+  describe("issue attachment assets", () => {
+    const imageBytes = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYGAAAAAEAAH2FzhVAAAAAElFTkSuQmCC",
+      "base64",
+    );
+    const noteImage = (attachments = true) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-note-asset-" });
+        const notesDir = path.join(root, "notes");
+        const tracker = yield* NotesDriver.make({ directory: Effect.succeed(notesDir) });
+        const name = "note image.png";
+        const uploadPath = path.join(root, name);
+        yield* fs.writeFile(uploadPath, imageBytes);
+        const scope = { cwd: root, host: NotesDriver.NOTES_HOST, scope: NotesDriver.NOTES_SCOPE };
+        const { key } = yield* tracker.create!({
+          ...scope,
+          title: "A note with an image",
+          body: "",
+          labels: [],
+          assignees: [],
+          attachments: [{ name, path: uploadPath, mimeType: "image/png" }],
+        });
+        const projectId = ProjectId.make("notes-project");
+        const project = {
+          id: projectId,
+          title: "Notes project",
+          workspaceRoot: root,
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-11-30T00:00:00Z",
+          updatedAt: "2026-11-30T00:00:00Z",
+        };
+        const service = yield* IssueService.IssueService.pipe(
+          Effect.provide(
+            IssueService.layer.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  Layer.mock(ProjectService.ProjectService)({
+                    getShell: (id) =>
+                      Effect.succeed(id === projectId ? Option.some(project) : Option.none()),
+                  }),
+                  Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
+                    resolve: () => Effect.succeed(null),
+                  }),
+                  Layer.mock(IssueTrackerBindings.IssueTrackerBindingsRepository)({
+                    list: () => Effect.succeed(new Map()),
+                  }),
+                  Layer.succeed(
+                    IssueTrackerRegistry.IssueTrackerRegistry,
+                    IssueTrackerRegistry.fromTrackers([
+                      { ...tracker, capabilities: { ...tracker.capabilities, attachments } },
+                    ]),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        const resource = {
+          _tag: "issue-attachment" as const,
+          tracker: IssueTrackerKind.make(NotesDriver.NOTES_TRACKER_KIND),
+          host: scope.host,
+          scope: scope.scope,
+          projectId,
+          key,
+          name,
+        };
+        const mint = (name = resource.name) =>
+          issueAssetUrl({ resource: { ...resource, name } }).pipe(
+            Effect.provideService(IssueService.IssueService, service),
+          );
+        const folder = path.join(notesDir, "attachments", key);
+        return { fs, path, folder, resource, mint, service };
+      });
+
+    it.effect("serves a note's image bytes inline through the minted URL", () =>
+      Effect.gen(function* () {
+        const { fs, path, folder, resource, mint } = yield* noteImage();
+        const { relativeUrl } = yield* mint();
+        expect(relativeUrl).toMatch(/^\/api\/assets\//);
+        const [token, encodedName] = relativeUrl.slice(`${ASSET_ROUTE_PREFIX}/`.length).split("/");
+        expect(token).toBeTruthy();
+        expect(encodedName).toBe("note%20image.png");
+        const asset = yield* resolveAsset(token!, encodedName!);
+        expect(asset).toMatchObject({ kind: "file", mimeType: "image/png", download: false });
+        if (asset?.kind !== "file") throw new Error("Expected the note image");
+        const response = HttpServerResponse.toWeb(yield* assetFileResponse(asset));
+        expect(response.status).toBe(200);
+        expect(response.headers.get("content-type")).toBe("image/png");
+        expect(response.headers.get("content-disposition")).toBeNull();
+        const bytes = yield* Effect.promise(() => response.arrayBuffer());
+        expect(Buffer.from(bytes)).toEqual(imageBytes);
+
+        yield* fs.rename(path.join(folder, resource.name), path.join(folder, "moved.png"));
+        expect(yield* resolveAsset(token!, encodedName!)).toBeNull();
+      }).pipe(Effect.provide(layerTest)),
+    );
+
+    it.effect("refuses invalid names, directories, stray files, and missing files", () =>
+      Effect.gen(function* () {
+        const { fs, path, folder, mint } = yield* noteImage();
+        yield* fs.makeDirectory(path.join(folder, "directory.png"));
+        yield* fs.makeDirectory(path.join(folder, "nested"));
+        yield* fs.writeFile(path.join(folder, "nested", "image.png"), imageBytes);
+        yield* fs.writeFile(path.join(folder, ".DS_Store"), imageBytes);
+        for (const name of [
+          "..",
+          ".",
+          "../image.png",
+          "nested/image.png",
+          "nested\\image.png",
+          "directory.png",
+          ".DS_Store",
+          "missing.png",
+        ]) {
+          const error = yield* mint(name).pipe(Effect.flip);
+          expect(error, name).toMatchObject({ _tag: "AssetAttachmentNotFoundError" });
+        }
+      }).pipe(Effect.provide(layerTest)),
+    );
+
+    it.effect("serves a name that merely contains two consecutive dots", () =>
+      Effect.gen(function* () {
+        const { fs, path, folder, mint } = yield* noteImage();
+        yield* fs.writeFile(path.join(folder, "note..image.png"), imageBytes);
+        const { relativeUrl } = yield* mint("note..image.png");
+        expect(relativeUrl).toMatch(/\/note\.\.image\.png$/);
+      }).pipe(Effect.provide(layerTest)),
+    );
+
+    it.effect.skipIf(!symlinksSupported)("refuses a symlink to an existing image", () =>
+      Effect.gen(function* () {
+        const { fs, path, folder, resource, mint } = yield* noteImage();
+        yield* fs.symlink(path.join(folder, resource.name), path.join(folder, "link.png"));
+        expect(yield* mint("link.png").pipe(Effect.flip)).toMatchObject({
+          _tag: "AssetAttachmentNotFoundError",
+        });
+      }).pipe(Effect.provide(layerTest)),
+    );
+
+    it.effect("refuses an image when its tracker lacks the attachment capability", () =>
+      Effect.gen(function* () {
+        const { mint } = yield* noteImage(false);
+        expect(yield* mint().pipe(Effect.flip)).toMatchObject({
+          _tag: "AssetAttachmentNotFoundError",
+        });
+      }).pipe(Effect.provide(layerTest)),
+    );
+
+    it.effect("requires the note's read scope before minting an attachment URL", () =>
+      Effect.gen(function* () {
+        const { resource, service } = yield* noteImage();
+        const group = WsRpcGroup.omit(
+          ...[...WsRpcGroup.requests.keys()].filter(
+            (
+              tag,
+            ): tag is Exclude<
+              keyof typeof RpcAuthorization.RPC_REQUIRED_SCOPES,
+              typeof WS_METHODS.assetsCreateUrl
+            > => tag !== WS_METHODS.assetsCreateUrl,
+          ),
+        );
+        const mintStarted = vi.fn<() => void>();
+        const handler = group.toLayerHandler(WS_METHODS.assetsCreateUrl, (input) =>
+          Effect.sync(mintStarted).pipe(
+            Effect.andThen(issueAssetUrl(input)),
+            Effect.provideService(IssueService.IssueService, service),
+          ),
+        );
+        const filesystemReader = yield* RpcTest.makeClient(group).pipe(
+          Effect.provide(Layer.merge(handler, RpcAuthorization.layer([AuthFilesystemReadScope]))),
+        );
+        expect(
+          yield* filesystemReader[WS_METHODS.assetsCreateUrl]({ resource }).pipe(Effect.flip),
+        ).toMatchObject({
+          _tag: "EnvironmentAuthorizationError",
+          requiredScope: AuthOrchestrationReadScope,
+        });
+        expect(mintStarted).not.toHaveBeenCalled();
+
+        const noteReader = yield* RpcTest.makeClient(group).pipe(
+          Effect.provide(
+            Layer.merge(handler, RpcAuthorization.layer([AuthOrchestrationReadScope])),
+          ),
+        );
+        const { relativeUrl } = yield* noteReader[WS_METHODS.assetsCreateUrl]({ resource });
+        expect(relativeUrl).toMatch(/^\/api\/assets\//);
+        expect(mintStarted).toHaveBeenCalledOnce();
+      }).pipe(Effect.provide(layerTest)),
+    );
+  });
 
   it.effect("signs MCP render intent only for inline HTML attachments", () =>
     Effect.gen(function* () {

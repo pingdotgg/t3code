@@ -132,6 +132,7 @@ export const IssueSummary = Schema.Struct({
   labels: Schema.Array(IssueLabel),
   commentCount: NonNegativeInt,
   repository: Schema.optional(IssueRepository),
+  attachmentCount: Schema.optional(NonNegativeInt),
 });
 export type IssueSummary = typeof IssueSummary.Type;
 
@@ -444,6 +445,11 @@ export const IssueUpdateInput = Schema.Struct({
   assignees: Schema.optional(Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(25))),
   /** Null clears it. */
   repository: Schema.optional(Schema.NullOr(IssueRepository)),
+  addAttachmentIds: IssueCreateInput.fields.attachmentIds,
+  addAttachmentNames: IssueCreateInput.fields.attachmentNames,
+  removeAttachmentNames: Schema.optional(
+    Schema.Array(TrimmedNonEmptyString).check(Schema.isMaxLength(20)),
+  ),
 });
 export type IssueUpdateInput = typeof IssueUpdateInput.Type;
 

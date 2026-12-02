@@ -4,6 +4,7 @@ import {
   ArrowRightIcon,
   ChartNoAxesColumnIcon,
   LayoutDashboardIcon,
+  NotebookTextIcon,
   SettingsIcon,
   SlackIcon,
 } from "lucide-react";
@@ -50,6 +51,7 @@ import {
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
+import { notesSearchFromUrl } from "../notes/notesSearch.logic";
 import { useSlackPageEnvironmentId } from "../slack/page/useSlackPageEnvironmentId";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
@@ -368,6 +370,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
     closeMobileSidebar();
     void navigate({ to: "/issues", search: readIssueListPreferences() });
   };
+  const handleNotesClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/notes", search: notesSearchFromUrl({}) });
+  };
   const handleSettingsClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/settings" });
@@ -411,11 +417,18 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
             />
           ) : null}
           {issuesSupported ? (
-            <SidebarUtilityItem
-              icon={<IssueGlyph.issue />}
-              label={gt("Issues", { $context: "sidebar link to the list of issues" })}
-              onClick={handleIssuesClick}
-            />
+            <>
+              <SidebarUtilityItem
+                icon={<IssueGlyph.issue />}
+                label={gt("Issues", { $context: "sidebar link to the list of issues" })}
+                onClick={handleIssuesClick}
+              />
+              <SidebarUtilityItem
+                icon={<NotebookTextIcon />}
+                label={gt("Notes", { $context: "sidebar link to the notes page" })}
+                onClick={handleNotesClick}
+              />
+            </>
           ) : null}
           <SidebarSlackItem closeMobileSidebar={closeMobileSidebar} />
           <SidebarBoardItem

@@ -117,6 +117,11 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
     alongside: { key: "mod+n", command: "chat.new", when: "!terminalFocus" },
     rule: { key: "c", command: "chat.new", when: "prefixActive" },
   },
+  {
+    id: "notes.capture:alt+n",
+    alongside: { key: "mod+alt+k", command: "notes.capture", when: "!terminalFocus" },
+    rule: { key: "alt+n", command: "notes.capture", when: "!terminalFocus" },
+  },
 ];
 
 function keybindingShortcutContext(rule: KeybindingRule): string | null {

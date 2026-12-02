@@ -189,6 +189,48 @@ describe("issue contract fields added for notes", () => {
     });
   });
 
+  describe("attachments on update", () => {
+    const update = { ...scopeRef, key: "note-1" };
+
+    it.each([
+      ["addAttachmentIds", 128],
+      ["addAttachmentNames", 255],
+      ["removeAttachmentNames", null],
+    ] as const)("decodes %s only as a bounded array of nonempty strings", (field, maxLength) => {
+      expect(decode(IssueUpdateInput, update)).not.toHaveProperty(field);
+      for (const values of [[], ["image.png"], ids(20)]) {
+        expect(decode(IssueUpdateInput, { ...update, [field]: values })).toStrictEqual({
+          ...update,
+          [field]: values,
+        });
+      }
+      for (const value of [ids(21), [""], [" \t "], [1], "image.png", null]) {
+        expect(decodes(IssueUpdateInput, { ...update, [field]: value })).toBe(false);
+      }
+      expect(
+        decodes(IssueUpdateInput, { ...update, [field]: ["a".repeat(maxLength ?? 256)] }),
+      ).toBe(true);
+      if (maxLength !== null) {
+        expect(decodes(IssueUpdateInput, { ...update, [field]: ["a".repeat(maxLength + 1)] })).toBe(
+          false,
+        );
+      }
+    });
+  });
+
+  describe("summary attachmentCount", () => {
+    it.each([0, 1, 2, 21])("keeps the count %s", (attachmentCount) => {
+      expect(decode(IssueSummary, { ...summary, attachmentCount })).toStrictEqual({
+        ...summary,
+        attachmentCount,
+      });
+    });
+
+    it.each([-1, 0.5, "2", null, Infinity])("rejects %s as a count", (attachmentCount) => {
+      expect(decodes(IssueSummary, { ...summary, attachmentCount })).toBe(false);
+    });
+  });
+
   describe("detail attachments", () => {
     it("lists names and sizes, and a zero-byte file is still listed", () => {
       const file = { name: "empty.log", mimeType: "text/plain", sizeBytes: 0 };

@@ -3409,6 +3409,7 @@ export const layerWsRpc = (
             const path = yield* Path.Path;
             if (
               input.resource._tag === "attachment" ||
+              input.resource._tag === "issue-attachment" ||
               input.resource._tag === "native-app-icon" ||
               input.resource._tag === "environment-theme-background" ||
               input.resource._tag === "tool-output-image" ||
