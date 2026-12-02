@@ -51,7 +51,7 @@ it("shows the agent's next step and goal, and T3's whole status on hover", async
     },
   });
   await using _screen = await render(
-    <ThreadNow attention={null} work={null} syncPhase={null} goal={null} brief={brief} />,
+    <ThreadNow attention={null} work={null} goal={null} brief={brief} />,
   );
 
   const next = page.getByRole("button", { name: "Wait for #12 checks" });

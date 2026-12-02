@@ -39,6 +39,7 @@ vi.mock(import("../../state/entities"), async (importOriginal) => ({
 }));
 
 import { render } from "../../../test/render";
+import { makeThreadFixture } from "../../test-fixtures";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { useThreadLifecycle } from "./useThreadLifecycle";
 
@@ -288,13 +289,16 @@ it.each(["thread.settle", "thread.pin"] as const)(
     state.threadActions = { settleThread, pinThread, confirmAndUnpinThread };
     const thread = threadInput("thread:a", "main");
     let shortcuts: Shortcuts | undefined;
+    const source = makeThreadFixture({ id: thread.activeThreadId }).source;
     const harness = (shell: Partial<EnvironmentThreadShell>) => (
       <RestoreBranchHarness
         thread={thread}
         currentRouteThreadKeyRef={{ current: thread.routeThreadKey }}
         refreshGitStatus={() => undefined}
         focusComposer={() => undefined}
-        shell={{ id: thread.activeThreadId, environmentId, ...shell } as EnvironmentThreadShell}
+        shell={
+          { id: thread.activeThreadId, environmentId, source, ...shell } as EnvironmentThreadShell
+        }
         onShortcuts={(latest) => (shortcuts = latest)}
       />
     );
@@ -336,7 +340,13 @@ it("leaves settle, pin, and regenerate-title shortcuts alone while a menu is ope
         currentRouteThreadKeyRef={{ current: thread.routeThreadKey }}
         refreshGitStatus={() => undefined}
         focusComposer={() => undefined}
-        shell={{ id: thread.activeThreadId, environmentId } as EnvironmentThreadShell}
+        shell={
+          {
+            id: thread.activeThreadId,
+            environmentId,
+            source: makeThreadFixture({ id: thread.activeThreadId }).source,
+          } as EnvironmentThreadShell
+        }
         onShortcuts={(latest) => (shortcuts = latest)}
       />
       <Menu>
