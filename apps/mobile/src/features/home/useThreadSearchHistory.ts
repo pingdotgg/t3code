@@ -25,7 +25,7 @@ export function useThreadSearchHistory(onRecall: (query: string) => void, onClea
     queries.length === 0
       ? null
       : {
-          title: gt("Recent searches"),
+          title: gt`Recent searches`,
           icon: "clock",
           items: [
             ...queries.map((query) => ({
@@ -35,7 +35,7 @@ export function useThreadSearchHistory(onRecall: (query: string) => void, onClea
             })),
             {
               id: "clear-search-history",
-              title: gt("Clear search history"),
+              title: gt`Clear search history`,
               onPress: () => {
                 onClear?.();
                 void save({ threadSearchHistory: [] });

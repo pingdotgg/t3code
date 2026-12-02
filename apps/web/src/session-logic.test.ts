@@ -1391,6 +1391,40 @@ describe("native provider presentation in the v2 timeline", () => {
     expect(rows.map((row) => row.kind)).toEqual(["message"]);
   });
 
+  it("removes a withdrawn streaming reply without leaving an empty message", () => {
+    const draft: OrchestrationV2TurnItem = {
+      ...base,
+      type: "assistant_message",
+      messageId: MessageId.make("draft"),
+      status: "running",
+      text: "Draft answer",
+      streaming: true,
+    };
+    const reply: OrchestrationV2TurnItem = {
+      ...draft,
+      id: TurnItemId.make("reply"),
+      messageId: MessageId.make("reply"),
+      status: "completed",
+      text: "Final answer",
+      streaming: false,
+    };
+    const previous = deriveTimelineEntriesFromVisibleTurnItemsWithState({
+      visibleTurnItems: [visible(draft)],
+      optimisticMessages: [],
+    });
+    const next = deriveTimelineEntriesFromVisibleTurnItemsWithState(
+      {
+        visibleTurnItems: [
+          visible({ ...draft, status: "cancelled", text: "", streaming: false }),
+          visible(reply),
+        ],
+        optimisticMessages: [],
+      },
+      previous,
+    );
+    expect(next.entries).toMatchObject([{ kind: "message", message: { text: "Final answer" } }]);
+  });
+
   it.each([
     { outputIndicatesFailure: true },
     { exitCode: 2 },
