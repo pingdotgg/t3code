@@ -337,6 +337,24 @@ O, then {\up0 level} again.}
     expect((await book.page(29)).html).toBe("<figcaption></figcaption>".repeat(30_000));
   });
 
+  it("links EPUB anchors with a query and no path to the current chapter", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        '<package><manifest><item id="a" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+      )
+      .file(
+        "chapter.xhtml",
+        '<html><body><p id="note">Hi</p><a href="#note">control</a><a href="?x=1#note">query</a></body></html>',
+      );
+    const { html } = await (await openEpub(archive)).page(0);
+    expect(html).toContain('<a href="#" data-epub-index="0" data-epub-anchor="note">query</a>');
+  });
+
   it("skips broken EPUB encryption metadata and reports declared DRM", async () => {
     const archive = new JSZip()
       .file(
