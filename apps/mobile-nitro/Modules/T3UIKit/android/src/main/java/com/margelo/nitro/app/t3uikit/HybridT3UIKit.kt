@@ -36,8 +36,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.FragmentActivity
 import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.google.android.material.navigation.NavigationBarView
+import com.google.android.material.shape.CornerFamily
+import com.google.android.material.shape.ShapeAppearanceModel
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.google.android.material.bottomsheet.BottomSheetDragHandleView
@@ -65,6 +70,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.util.Locale
+import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -1077,6 +1083,18 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       }
     }
 
+    private data class TabBarState(
+      var insetLeft: Int = 0,
+      var insetRight: Int = 0,
+      var insetBottom: Int = 0,
+      var appliedStyle: String? = null,
+      var appliedDark: Boolean? = null,
+      var appliedWidthPx: Int = -1,
+      var appliedMenuCount: Int = -1,
+    )
+
+    private val tabBarStates = WeakHashMap<BottomNavigationView, TabBarState>()
+
     internal fun styleTabBar(activity: FragmentActivity) {
       applyTabBarVisibilityAndTheme(activity)
     }
@@ -1098,53 +1116,205 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       if (bar.visibility != desiredVis) {
         bar.visibility = desiredVis
       }
+
+      val state = tabBarStates[bar] ?: TabBarState().also { created ->
+        tabBarStates[bar] = created
+        ViewCompat.getRootWindowInsets(bar)
+          ?.getInsets(WindowInsetsCompat.Type.systemBars())
+          ?.let { sys ->
+            created.insetLeft = sys.left
+            created.insetRight = sys.right
+            created.insetBottom = sys.bottom
+          }
+        // Override BottomNavigationView's built-in inset listener so floating One UI pills
+        // put the gesture-bar inset into bottomMargin instead of internal bottom padding.
+        ViewCompat.setOnApplyWindowInsetsListener(bar) { view, insets ->
+          val sys = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+          if (
+            created.insetLeft != sys.left ||
+            created.insetRight != sys.right ||
+            created.insetBottom != sys.bottom
+          ) {
+            created.insetLeft = sys.left
+            created.insetRight = sys.right
+            created.insetBottom = sys.bottom
+            created.appliedStyle = null
+            runCatching { AndroidHost.activity }.getOrNull()?.let { host ->
+              applyTabBarLayoutAndTheme(host, bar, created)
+            }
+          }
+          insets
+        }
+        if (bar.isAttachedToWindow) {
+          ViewCompat.requestApplyInsets(bar)
+        } else {
+          bar.addOnAttachStateChangeListener(
+            object : View.OnAttachStateChangeListener {
+              override fun onViewAttachedToWindow(v: View) {
+                v.removeOnAttachStateChangeListener(this)
+                ViewCompat.requestApplyInsets(v)
+              }
+
+              override fun onViewDetachedFromWindow(v: View) = Unit
+            },
+          )
+        }
+        (bar.parent as? View)?.addOnLayoutChangeListener { parentView, left, _, right, _, oldLeft, _, oldRight, _ ->
+          if (right - left != oldRight - oldLeft) {
+            parentView.post {
+              runCatching { AndroidHost.activity }.getOrNull()?.let { host ->
+                applyTabBarLayoutAndTheme(host, bar, created)
+              }
+            }
+          }
+        }
+      }
+
+      applyTabBarLayoutAndTheme(activity, bar, state)
+    }
+
+    private fun applyTabBarLayoutAndTheme(
+      activity: FragmentActivity,
+      bar: BottomNavigationView,
+      state: TabBarState,
+    ) {
       val density = activity.resources.displayMetrics.density
       val dp = { value: Int -> (value * density).toInt() }
       val dark =
         (activity.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
           Configuration.UI_MODE_NIGHT_YES
+      val oneUi = androidNavStyle == "one-ui"
+      val parentWidthPx =
+        (bar.parent as? View)?.width?.takeIf { it > 0 } ?: activity.resources.displayMetrics.widthPixels
+      val menuCount = bar.menu.size()
+      val styleChanged = state.appliedStyle != androidNavStyle || state.appliedDark != dark
+      val geometryChanged =
+        styleChanged || state.appliedWidthPx != parentWidthPx || state.appliedMenuCount != menuCount
+
       val surface = if (dark) 0xFF0B0B0B.toInt() else 0xFFFFFFFF.toInt()
       val floatingSurface = if (dark) 0xFF18181B.toInt() else 0xFFFFFFFF.toInt()
       val divider = if (dark) 0xFF27272A.toInt() else 0xFFE4E4E7.toInt()
-      val activePill = if (dark) 0xFF27272A.toInt() else 0xFFF4F4F5.toInt()
+      val activePill =
+        if (dark) {
+          if (oneUi) 0xFF2E2E33.toInt() else 0xFF27272A.toInt()
+        } else {
+          0xFFEFEFF1.toInt()
+        }
       val activeTint = if (dark) 0xFFFAFAFA.toInt() else 0xFF18181B.toInt()
-      val inactiveTint = 0xFF71717A.toInt()
+      val inactiveTint = if (dark) 0xFFA1A1AA.toInt() else 0xFF71717A.toInt()
 
-      val lp = bar.layoutParams as? ViewGroup.MarginLayoutParams
-      if (androidNavStyle == "one-ui") {
-        val pill = GradientDrawable().apply {
-          shape = GradientDrawable.RECTANGLE
-          cornerRadius = dp(28).toFloat()
-          setColor(floatingSurface)
-          setStroke(dp(1), divider)
+      if (styleChanged) {
+        // Always show labels and disable shifting so 4+ tabs share one vertical icon baseline.
+        if (bar.labelVisibilityMode != NavigationBarView.LABEL_VISIBILITY_LABELED) {
+          bar.labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED
         }
-        bar.background = pill
-        bar.elevation = dp(6).toFloat()
-        bar.clipToOutline = true
-        if (lp != null) {
-          lp.setMargins(dp(16), 0, dp(16), dp(10))
-          bar.layoutParams = lp
+        if (bar.isItemHorizontalTranslationEnabled) {
+          bar.isItemHorizontalTranslationEnabled = false
         }
-      } else {
-        val hairline = LayerDrawable(arrayOf(ColorDrawable(divider), ColorDrawable(surface))).apply {
-          setLayerInset(1, 0, 1, 0, 0)
+        if (bar.itemIconGravity != NavigationBarView.ITEM_ICON_GRAVITY_TOP) {
+          bar.itemIconGravity = NavigationBarView.ITEM_ICON_GRAVITY_TOP
         }
-        bar.background = hairline
-        bar.elevation = 0f
-        bar.clipToOutline = false
-        if (lp != null) {
-          lp.setMargins(0, 0, 0, 0)
-          bar.layoutParams = lp
+        val targetItemGravity =
+          if (oneUi) NavigationBarView.ITEM_GRAVITY_CENTER else NavigationBarView.ITEM_GRAVITY_TOP_CENTER
+        if (bar.itemGravity != targetItemGravity) {
+          bar.itemGravity = targetItemGravity
+        }
+        bar.itemIconSize = dp(24)
+        bar.setLabelMaxLines(1)
+        // Matching inactive/active label text sizes keeps Material's shiftAmountY at 0 so the
+        // selected tab's icon never shifts vertically relative to unselected tabs.
+        val labelAppearance = com.google.android.material.R.style.TextAppearance_Material3_LabelMedium
+        bar.itemTextAppearanceInactive = labelAppearance
+        bar.itemTextAppearanceActive = labelAppearance
+        bar.setItemTextAppearanceActiveBoldEnabled(true)
+
+        bar.isItemActiveIndicatorEnabled = true
+        bar.itemActiveIndicatorWidth = dp(if (oneUi) 56 else 64)
+        bar.itemActiveIndicatorHeight = dp(32)
+        bar.itemActiveIndicatorColor = ColorStateList.valueOf(activePill)
+        bar.itemActiveIndicatorShapeAppearance = ShapeAppearanceModel.builder()
+          .setAllCorners(CornerFamily.ROUNDED, dp(16).toFloat())
+          .build()
+
+        val states = arrayOf(
+          intArrayOf(android.R.attr.state_checked),
+          intArrayOf(-android.R.attr.state_checked),
+        )
+        val colors = ColorStateList(states, intArrayOf(activeTint, inactiveTint))
+        bar.itemIconTintList = colors
+        bar.itemTextColor = colors
+
+        (bar.parent as? View)?.setBackgroundColor(surface)
+
+        if (oneUi) {
+          bar.itemPaddingTop = dp(6)
+          bar.activeIndicatorLabelPadding = dp(2)
+          bar.itemPaddingBottom = dp(6)
+          bar.minimumHeight = dp(66)
+          (bar.getChildAt(0) as? View)?.minimumHeight = dp(64)
+          val pill = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dp(36).toFloat()
+            setColor(floatingSurface)
+            setStroke(dp(1), divider)
+          }
+          bar.background = pill
+          bar.elevation = dp(6).toFloat()
+          bar.clipToOutline = true
+          bar.clipToPadding = false
+        } else {
+          bar.itemPaddingTop = dp(12)
+          bar.activeIndicatorLabelPadding = dp(4)
+          bar.itemPaddingBottom = dp(12)
+          bar.minimumHeight = dp(76)
+          (bar.getChildAt(0) as? View)?.minimumHeight = dp(76)
+          val hairline = LayerDrawable(arrayOf(ColorDrawable(divider), ColorDrawable(surface))).apply {
+            setLayerInset(1, 0, 1, 0, 0)
+          }
+          bar.background = hairline
+          bar.elevation = 0f
+          bar.clipToOutline = false
+          bar.clipToPadding = true
         }
       }
-      bar.itemActiveIndicatorColor = ColorStateList.valueOf(activePill)
-      val states = arrayOf(
-        intArrayOf(android.R.attr.state_checked),
-        intArrayOf(-android.R.attr.state_checked),
-      )
-      val colors = ColorStateList(states, intArrayOf(activeTint, inactiveTint))
-      bar.itemIconTintList = colors
-      bar.itemTextColor = colors
+
+      if (geometryChanged) {
+        val lp = bar.layoutParams as? ViewGroup.MarginLayoutParams
+        if (oneUi) {
+          bar.setPadding(dp(8), 0, dp(8), 0)
+          if (lp != null) {
+            val edgeLeft = maxOf(state.insetLeft, dp(16))
+            val edgeRight = maxOf(state.insetRight, dp(16))
+            val availableWidth = (parentWidthPx - edgeLeft - edgeRight).coerceAtLeast(0)
+            val tabCount = menuCount.coerceAtLeast(4)
+            val maxPillWidth = (tabCount * dp(96)).coerceAtLeast(dp(360))
+            val targetWidth =
+              if (availableWidth > maxPillWidth) maxPillWidth else ViewGroup.LayoutParams.MATCH_PARENT
+            lp.width = targetWidth
+            lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+            if (lp is LinearLayout.LayoutParams) {
+              lp.gravity = Gravity.CENTER_HORIZONTAL
+            }
+            lp.setMargins(edgeLeft, dp(4), edgeRight, state.insetBottom + dp(6))
+            bar.layoutParams = lp
+          }
+        } else {
+          bar.setPadding(state.insetLeft, 0, state.insetRight, state.insetBottom)
+          if (lp != null) {
+            lp.width = ViewGroup.LayoutParams.MATCH_PARENT
+            lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+            if (lp is LinearLayout.LayoutParams) {
+              lp.gravity = Gravity.NO_GRAVITY
+            }
+            lp.setMargins(0, 0, 0, 0)
+            bar.layoutParams = lp
+          }
+        }
+        state.appliedStyle = androidNavStyle
+        state.appliedDark = dark
+        state.appliedWidthPx = parentWidthPx
+        state.appliedMenuCount = menuCount
+      }
     }
 
     override fun constructor() = HybridT3UIKit()
