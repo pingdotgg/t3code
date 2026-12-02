@@ -16,6 +16,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
@@ -326,16 +327,21 @@ export function consumeVcsActionProgress<E, R>(
   return Effect.suspend(() => {
     let terminalEvent: GitActionProgressEvent | null = null;
     return stream.pipe(
-      Stream.runForEach((event) => {
+      Stream.filterMap((event) => {
         const normalized = normalizeVcsActionProgressEvent(
           input.target,
           input.transportActionId,
           input.actionId,
           event,
         );
-        if (normalized === null) {
-          return Effect.void;
-        }
+        return normalized === null ? Result.failVoid : Result.succeed(normalized);
+      }),
+      // The terminal event carries the result, so a lost closing reply cannot undo it.
+      Stream.takeUntil(
+        (normalized) =>
+          normalized.kind === "action_finished" || normalized.kind === "action_failed",
+      ),
+      Stream.runForEach((normalized) => {
         if (normalized.kind === "action_finished" || normalized.kind === "action_failed") {
           terminalEvent = normalized;
         }
