@@ -128,7 +128,7 @@ export const TabStrip = <M>(
                 .attr("data-selected", tab.selected === true ? "" : undefined)
                 .class(
                   panel
-                    ? "group/tab flex h-6 max-w-36 shrink-0 cursor-pointer items-center gap-0.5 rounded-md pr-2 pl-1.5 text-xs text-muted-foreground hover:bg-accent/60 hover:text-foreground data-active:bg-accent data-active:text-foreground data-active:hover:bg-accent data-selected:bg-primary/15 data-selected:text-foreground data-selected:ring-1 data-selected:ring-primary/50 data-selected:ring-inset data-selected:hover:bg-primary/20"
+                    ? "group/tab relative isolate flex h-6 max-w-36 shrink-0 cursor-pointer items-center gap-0.5 rounded-md pr-2 pl-1.5 text-xs text-muted-foreground hover:bg-accent/60 hover:text-foreground data-active:bg-accent data-active:text-foreground data-active:hover:bg-accent data-selected:bg-primary/15 data-selected:text-foreground data-selected:ring-1 data-selected:ring-primary/50 data-selected:ring-inset data-selected:hover:bg-primary/20"
                     : "group/tab inline-flex shrink-0 items-center gap-1 rounded-md pr-1 pl-2 text-muted-foreground transition-colors hover:text-foreground data-active:bg-accent data-active:font-medium data-active:text-foreground",
                   panel ? "" : TAB_SIZES[options.size ?? "sm"],
                 );
@@ -254,6 +254,10 @@ export const TabStrip = <M>(
                           .attr("title", tab.hint ?? tab.title)
                           .class(
                             "flex min-w-0 cursor-pointer items-center gap-1 outline-none focus-visible:underline disabled:cursor-default disabled:opacity-64",
+                            // The whole panel tab is its hit area, as apps/web's RightPanelTab.
+                            panel
+                              ? "before:absolute before:inset-0 before:-z-10 before:rounded-md"
+                              : "",
                           )
                           .on(
                             "keydown",

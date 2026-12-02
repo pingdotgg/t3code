@@ -25,7 +25,7 @@ const INTERACTIVE = [
   '[role="tab"]',
 ].join(",");
 // Closed popups can stay mounted; match only open or closing layers.
-const FLOATING_LAYER = [
+export const FLOATING_LAYER = [
   '[role="dialog"][aria-modal="true"]',
   ...[
     "alert-dialog-popup",
@@ -40,6 +40,15 @@ const FLOATING_LAYER = [
   ].map((slot) => `[data-slot="${slot}"]:is([data-open],[data-ending-style])`),
   '[data-context-menu="true"]',
 ].join(",");
+const LAYER_BLOCKED_COMMANDS: ReadonlySet<string> = new Set([
+  "rightPanel.close",
+  "rightPanel.toggle",
+  "terminal.toggle",
+]);
+
+/** apps/web's useChatShortcuts: these keys pass through while a menu or dialog is open. */
+export const isShortcutBlockedByOpenLayer = (command: string) =>
+  LAYER_BLOCKED_COMMANDS.has(command) && document.querySelector(FLOATING_LAYER) !== null;
 
 const pathMatches = (event: Event, selector: string) =>
   event

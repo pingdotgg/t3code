@@ -125,6 +125,7 @@ import {
   Tooltip,
 } from "../ui/index.ts";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "../lib/keybindings.ts";
+import { FLOATING_LAYER } from "./composer/promptEditor/typeToFocus.ts";
 import * as ServerConfig from "../services/ServerConfig.ts";
 
 export { ThreadViewMessage };
@@ -1469,7 +1470,9 @@ const ThreadViewBase = Html.component({
               : undefined;
           }
           case "thread.regenerateTitle":
-            return ThreadViewMessage.PickedThreadAction({ value: "regenerate-title" });
+            return document.querySelector(FLOATING_LAYER) !== null
+              ? undefined
+              : ThreadViewMessage.PickedThreadAction({ value: "regenerate-title" });
           default:
             return undefined;
         }

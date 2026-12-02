@@ -651,7 +651,7 @@ export const TerminalDrawer = Html.component({
                 return h.div
                   .key(terminalId)
                   .class(
-                    "group/tab flex h-6 w-full items-center gap-0.5 rounded-md pr-2 pl-1.5 text-xs",
+                    "group/tab relative isolate flex h-6 w-full cursor-pointer items-center gap-0.5 rounded-md pr-2 pl-1.5 text-xs",
                     isActive
                       ? "bg-accent text-foreground"
                       : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
@@ -687,7 +687,9 @@ export const TerminalDrawer = Html.component({
                       .attr("type", "button")
                       .attr("role", "tab")
                       .attr("aria-selected", isActive ? "true" : "false")
-                      .class("flex min-w-0 flex-1 cursor-pointer items-center gap-1 text-left")
+                      .class(
+                        "flex min-w-0 flex-1 cursor-pointer items-center gap-1 text-left before:absolute before:inset-0 before:-z-10 before:rounded-md",
+                      )
                       .on("click", () => TerminalDrawerMessage.SelectedTerminal({ terminalId }))
                       .children(h.span.class("truncate").children(label)),
                   );

@@ -23,6 +23,7 @@ import type { M } from "gt-i18n";
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
 import { resolveHandledCommand, shortcutLabelForCommand } from "../lib/keybindings.ts";
+import { isShortcutBlockedByOpenLayer } from "./composer/promptEditor/typeToFocus.ts";
 import * as PreviewApi from "../services/PreviewApi.ts";
 import * as ComposerApi from "../services/ComposerApi.ts";
 import * as T3Rpc from "../services/T3Rpc.ts";
@@ -1234,7 +1235,9 @@ export const DiffViewNoDeps = Html.component({
           const command = resolveHandledCommand(press, PANEL_SHORTCUTS, {
             context: { rightPanelOpen: true },
           });
-          return command === null ? undefined : DiffViewMessage.PressedShortcut({ command });
+          return command === null || isShortcutBlockedByOpenLayer(command)
+            ? undefined
+            : DiffViewMessage.PressedShortcut({ command });
         },
         { preventDefault: true },
       ),

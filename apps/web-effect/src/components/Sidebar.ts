@@ -34,6 +34,7 @@ import {
   SIDEBAR_SHORTCUT_COMMANDS,
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
+import { FLOATING_LAYER } from "./composer/promptEditor/typeToFocus.ts";
 import { I18n } from "../i18n/I18n.ts";
 import { startWithoutProject } from "./sidebar/sidebarNavigation.ts";
 import { AppRoute } from "../routes.ts";
@@ -1107,6 +1108,12 @@ export const SidebarNoDeps = SidebarDef.make({
             if (press.defaultPrevented || press.repeat) return undefined;
             if (overlayOpen && model.selection.length === 0) return undefined;
             const command = resolveHandledCommand(press, SIDEBAR_SHORTCUT_COMMANDS);
+            if (
+              (command === "thread.settle" || command === "thread.pin") &&
+              document.querySelector(FLOATING_LAYER) !== null
+            ) {
+              return undefined;
+            }
             if (command !== null) return SidebarMessage.PressedShortcut({ command });
             return (press.key === "Meta" || press.key === "Control") &&
               !model.jumpHints &&

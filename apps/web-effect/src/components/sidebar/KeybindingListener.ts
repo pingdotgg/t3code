@@ -3,6 +3,7 @@ import { Html, HtmlSubscription } from "@effect/ui/html";
 import * as Schema from "effect/Schema";
 
 import { APP_SHORTCUT_COMMANDS, resolveHandledCommand } from "../../lib/keybindings.ts";
+import { isShortcutBlockedByOpenLayer } from "../composer/promptEditor/typeToFocus.ts";
 
 export const KeybindingListenerProps = Schema.Struct({
   /** Commands the host handles; defaults to `APP_SHORTCUT_COMMANDS`. Others keep their browser default. */
@@ -59,7 +60,7 @@ export const KeybindingListener = Html.component({
               rightPanelOpen: props.rightPanelOpen === true,
             },
           });
-          return command === null
+          return command === null || isShortcutBlockedByOpenLayer(command)
             ? undefined
             : KeybindingListenerMessage.PressedShortcut({ command });
         },
