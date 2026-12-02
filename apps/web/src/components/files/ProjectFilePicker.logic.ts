@@ -1,5 +1,5 @@
 import type { ProjectEntry } from "@t3tools/contracts";
-import { normalizeSearchQuery } from "@t3tools/shared/searchRanking";
+import { normalizeSearchQuery, PATH_QUERY_PREFIX_PATTERN } from "@t3tools/shared/searchRanking";
 
 export const PROJECT_FILE_PICKER_RESULT_LIMIT = 200;
 
@@ -73,8 +73,7 @@ export function getProjectFilePickerMatches(
 
   const queryChars = Array.from(
     normalizeSearchQuery(rawQuery, {
-      // A dot is only a prefix as "./" or "../"; ".github" and ".env" name dotfiles.
-      trimLeadingPattern: /^(?:[@/]|\.{1,2}(?=\/|$))+/,
+      trimLeadingPattern: PATH_QUERY_PREFIX_PATTERN,
     }).replaceAll(/\s/g, ""),
   );
   const matches: ProjectFilePickerMatch[] = [];
