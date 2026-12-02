@@ -1320,6 +1320,33 @@ it.effect("reads a repository once when several worktrees share it", () =>
   }),
 );
 
+it.effect("keeps a repository's spelling in list entries", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [
+        project({ id: "p1", title: "t3code", workspaceRoot: "/a", repository: "PingDotGG/T3Code" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          listChangeRequests: () =>
+            Effect.succeed({
+              items: [changeRequest(1, "2026-07-02T00:00:00Z")],
+              truncated: false,
+              continues: false,
+            }),
+        }),
+      ],
+    });
+
+    const result = yield* service.list({ state: "open" });
+
+    assert.deepStrictEqual(
+      result.entries.map(({ repository }) => repository),
+      ["PingDotGG/T3Code"],
+    );
+  }),
+);
+
 it.effect("asks the host with one Unicode form of the query", () =>
   Effect.gen(function* () {
     const queries: Array<string | undefined> = [];

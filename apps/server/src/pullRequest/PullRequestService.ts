@@ -416,6 +416,13 @@ function parseListCursor(raw: string): ListCursor | null {
   };
 }
 
+/** Azure's bare repository name repeats across projects; refs and entries carry its full path. */
+function refRepository(project: SupportedProject): string {
+  return project.repositoryKey === null
+    ? project.repository
+    : project.remote.slice(project.remote.indexOf("/") + 1);
+}
+
 function listCursorKey(host: string, repository: string): string {
   return `${host} ${repository.toLowerCase()}`;
 }
@@ -1193,7 +1200,7 @@ export const make = Effect.gen(function* () {
       ...input,
       projectId: project.project.id,
       host: project.host,
-      repository: project.remote.slice(project.remote.indexOf("/") + 1),
+      repository: refRepository(project),
     };
   });
 
@@ -1401,7 +1408,7 @@ export const make = Effect.gen(function* () {
       host: input.project.host,
       projectId: input.project.project.id,
       projectTitle: input.project.project.title,
-      repository: input.project.remote.slice(input.project.remote.indexOf("/") + 1),
+      repository: refRepository(input.project),
       number: input.item.number,
       title: input.item.title,
       url: input.item.url,
