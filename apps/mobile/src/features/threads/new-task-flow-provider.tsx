@@ -527,9 +527,10 @@ export function NewTaskFlowProvider(
     if (!option) {
       return;
     }
-    const selection = withRememberedModelOptions(
-      options ? { ...option.selection, options } : option.selection,
-    );
+    const selection = options
+      ? { ...option.selection, options }
+      : withRememberedModelOptions(option.selection);
+    rememberModelOptions(selection.instanceId, selection.model, selection.options ?? []);
     updateComposerDraftSettings(selectedProjectDraftKey, { modelSelection: selection });
     setStickyComposerModelSelection(selection);
   };
@@ -572,6 +573,7 @@ export function NewTaskFlowProvider(
     }
     return appendComposerDraftAttachments(selectedProjectDraftKey, nextAttachments, {
       appendReference: true,
+      skipImageReferencesWithoutText: true,
       insertion,
     });
   };

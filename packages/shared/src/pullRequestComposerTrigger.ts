@@ -103,10 +103,14 @@ export function debouncedPullRequestCompletionSearch(
 
 /**
  * Case-folds completion text into NFC so decomposed accents match precomposed ones; final sigma
- * "ς" lowercases apart from "σ", so it is merged.
+ * "ς" lowercases apart from "σ", so it is merged, and the dot lowercasing "İ" adds is dropped.
  */
 export function foldPullRequestCompletionSearch(text: string): string {
-  return text.toLowerCase().normalize("NFC").replace(/ς/g, "σ");
+  return text
+    .toLowerCase()
+    .replace(/(?<=i)\u0307/g, "")
+    .normalize("NFC")
+    .replace(/ς/g, "σ");
 }
 
 export function narrowPullRequestMentions<A extends { login: string; name: string | null }>(
