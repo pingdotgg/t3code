@@ -2706,6 +2706,58 @@ export const make = Effect.gen(function* () {
     return { baseBranch: "main", baseRef: "main" };
   });
 
+  // The host refuses a PR whose base it lacks ("base invalid"). A stacked branch records a
+  // local parent that may never have been pushed, or was merged and deleted, so an inferred
+  // base the head's remote lacks gives way to that parent's own base, then the host's default.
+  const publishedPrBase = Effect.fn("GitManager.publishedPrBase")(function* (
+    cwd: string,
+    remoteName: string,
+    resolved: { readonly baseBranch: string; readonly baseRef: string },
+  ) {
+    // An unanswered check keeps the base, as before.
+    const onRemote = (name: string) =>
+      gitCore
+        .execute({
+          operation: "GitManager.publishedPrBase.lsRemote",
+          cwd,
+          args: ["ls-remote", "--heads", "--", remoteName, `refs/heads/${name}`],
+          timeoutMs: 15_000,
+        })
+        .pipe(
+          Effect.map((result) => result.stdout.trim().length > 0),
+          Effect.orElseSucceed(() => true),
+        );
+    let candidate: string | null = resolved.baseBranch;
+    for (let depth = 0; candidate !== null && depth < 5; depth++) {
+      if (yield* onRemote(candidate)) {
+        return candidate === resolved.baseBranch
+          ? resolved
+          : { baseBranch: candidate, baseRef: candidate };
+      }
+      const parent = yield* gitCore
+        .readBranchBase(cwd, candidate)
+        .pipe(Effect.orElseSucceed(() => null));
+      candidate =
+        parent !== null &&
+        parent !== candidate &&
+        (yield* gitCore
+          .resolveBranchName(cwd, `refs/heads/${parent}`)
+          .pipe(Effect.orElseSucceed(() => null))) !== null
+          ? parent
+          : null;
+    }
+    const fallback =
+      (yield* sourceControlProvider(cwd).pipe(
+        Effect.flatMap((provider) => provider.getDefaultBranch({ cwd })),
+        Effect.orElseSucceed(() => null),
+      )) ??
+      (yield* gitCore
+        .resolveDefaultBranchName(cwd, remoteName)
+        .pipe(Effect.orElseSucceed(() => null))) ??
+      resolved.baseBranch;
+    return { baseBranch: fallback, baseRef: fallback };
+  });
+
   const resolveBaseRangeRef = Effect.fn("resolveBaseRangeRef")(function* (
     cwd: string,
     baseBranch: string,
@@ -3007,7 +3059,11 @@ export const make = Effect.gen(function* () {
         detail: `The branch has ${details.aheadCount} unpushed commit${details.aheadCount === 1 ? "" : "s"}. Push before opening the PR.`,
       });
     }
-    const resolved = yield* resolvePrBase(cwd, branch, details.upstreamRef, headContext);
+    const inferred = yield* resolvePrBase(cwd, branch, details.upstreamRef, headContext);
+    const resolved =
+      requestedBase === undefined && !headContext.isCrossRepository && headContext.remoteName
+        ? yield* publishedPrBase(cwd, headContext.remoteName, inferred)
+        : inferred;
     const baseBranch = requestedBase ?? resolved.baseBranch;
     const generated = yield* content({
       provider,

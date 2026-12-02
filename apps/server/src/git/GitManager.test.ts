@@ -6034,6 +6034,51 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
   });
 
   it.effect(
+    "createPullRequest opens against a base the host has, keeping a pushed stack parent",
+    () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(repoDir);
+        const remoteDir = yield* createBareRemote();
+        yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+        const commitOn = (branch: string, from: string, base: string) =>
+          Effect.gen(function* () {
+            yield* runGit(repoDir, ["checkout", "-b", branch, from]);
+            yield* runGit(repoDir, ["config", `branch.${branch}.t3-merge-base`, base]);
+            const file = `${branch.replaceAll("/", "-")}.txt`;
+            NodeFS.writeFileSync(NodePath.join(repoDir, file), `${branch}\n`);
+            yield* runGit(repoDir, ["add", file]);
+            yield* runGit(repoDir, ["commit", "-m", branch]);
+          });
+        const open = Effect.fn("open")(function* () {
+          const { manager, providerCalls } = yield* makeManager({
+            providerScenario: { prListSequence: [[], []] },
+          });
+          yield* manager.createPullRequest({
+            cwd: repoDir,
+            projectId: ProjectId.make("project-1"),
+            title: "Feature",
+            body: "Body",
+          });
+          return created(providerCalls);
+        });
+
+        // A thread's parent branch that was never pushed: the host has no such base.
+        yield* commitOn("feature/parent", "main", "main");
+        yield* commitOn("feature/child", "feature/parent", "feature/parent");
+        expect(yield* open()).toEqual([{ baseRefName: "main", headSelector: "feature/child" }]);
+
+        // Once the parent is on the host, its child stacks on it.
+        yield* runGit(repoDir, ["push", "origin", "feature/parent"]);
+        yield* commitOn("feature/child-2", "feature/parent", "feature/parent");
+        expect(yield* open()).toEqual([
+          { baseRefName: "feature/parent", headSelector: "feature/child-2" },
+        ]);
+      }),
+  );
+
+  it.effect(
     "createPullRequest opens a named head branch from the worktree it is checked out in",
     () =>
       Effect.gen(function* () {
