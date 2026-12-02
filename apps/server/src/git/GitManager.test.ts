@@ -8522,6 +8522,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     publishRef: boolean;
     reportedHead?: "head" | "other" | undefined;
     originIsFork?: boolean;
+    forkOnly?: boolean;
     kind?: string;
   }) =>
     Effect.gen(function* () {
@@ -8550,6 +8551,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         yield* runGit(repoDir, ["remote", "rename", "origin", "upstream"]);
         yield* runGit(repoDir, ["remote", "set-url", "upstream", baseUrl]);
         yield* runGit(repoDir, ["remote", "add", "origin", forkUrl]);
+        if (input.forkOnly) {
+          yield* runGit(repoDir, ["remote", "remove", "upstream"]);
+        }
       }
 
       const { manager } = yield* makeManager({
@@ -8599,18 +8603,21 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("creates a closed fork PR worktree from its branch on a host without head refs", () =>
-    Effect.gen(function* () {
-      const { tip, result } = yield* closedForkPullRequest({
-        publishRef: false,
-        reportedHead: "other",
-        kind: "bitbucket",
-      });
-      const { worktreePath } = Result.getOrThrow(result);
-      expect((yield* runGit(worktreePath as string, ["rev-parse", "HEAD"])).stdout.trim()).toBe(
-        tip,
-      );
-    }),
+  it.effect(
+    "creates a closed fork PR worktree from its branch when no remote has its head ref",
+    () =>
+      Effect.gen(function* () {
+        for (const input of [
+          { publishRef: false, reportedHead: "other", kind: "bitbucket" },
+          { publishRef: true, reportedHead: "other", originIsFork: true, forkOnly: true },
+        ] as const) {
+          const { tip, result } = yield* closedForkPullRequest(input);
+          const { worktreePath } = Result.getOrThrow(result);
+          expect((yield* runGit(worktreePath as string, ["rev-parse", "HEAD"])).stdout.trim()).toBe(
+            tip,
+          );
+        }
+      }),
   );
 
   it.effect("refuses a closed fork PR worktree when its recorded head is unavailable", () =>

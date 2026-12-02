@@ -1378,7 +1378,13 @@ export const make = Effect.gen(function* () {
         return remoteName;
       }
     }
-    return primaryRemoteName;
+    // A recognised primary remote naming another repository, such as a fork clone's own origin,
+    // has none of the base repository's refs.
+    const primaryRemoteUrl = yield* readRemoteUrl(cwd, primaryRemoteName);
+    return primaryRemoteUrl !== null &&
+      sourceControlDefinitions.recognizeRemote(primaryRemoteUrl) !== null
+      ? null
+      : primaryRemoteName;
   });
 
   const materializePullRequestHeadBranchBase = Effect.fn("materializePullRequestHeadBranch")(
@@ -1456,16 +1462,17 @@ export const make = Effect.gen(function* () {
 
   // A closed PR's head branch may have moved past the head recorded at closure. Prefer the
   // host's own ref, fetched straight into the branch because FETCH_HEAD is shared with concurrent
-  // preparations. A host without one falls back to the head branch, which is kept only while it
-  // still names the recorded head.
+  // preparations. Without that ref, or a remote that serves it, the head branch is kept only while
+  // it still names the recorded head.
   const fetchRecordedHeadIntoBranch = Effect.fn("GitManager.fetchRecordedHeadIntoBranch")(
     function* (cwd: string, pullRequest: MaterializedPullRequest, branch: string) {
       const provider = yield* sourceControlProvider(cwd);
       const ref = sourceControlDefinitions
         .get(provider.kind)
         .changeRequestHeadRef?.(pullRequest.number);
-      if (ref !== undefined) {
-        const remoteName = yield* pullRequestBaseRemoteName(cwd, pullRequest.url);
+      const remoteName =
+        ref === undefined ? null : yield* pullRequestBaseRemoteName(cwd, pullRequest.url);
+      if (ref !== undefined && remoteName !== null) {
         yield* gitCore.execute({
           operation: "GitManager.fetchRecordedHeadIntoBranch",
           cwd,
