@@ -1829,7 +1829,8 @@ impl ThreadState {
         }
 
         // Preserve standalone pending turn-item queued entries whose run_id is not tracked in
-        // `self.runs` (for example, projections or streams emitting only `turn-item.updated`).
+        // `self.runs` (for example, projections or streams emitting only `turn-item.updated`),
+        // unless a tracked non-queued run already owns the same `message_id`.
         for (idx, mut entry) in existing_queued.into_iter().enumerate() {
             if consumed[idx] {
                 continue;
@@ -1837,9 +1838,15 @@ impl ThreadState {
             if let TimelineEntry::QueuedUser {
                 ref mut id,
                 ref run_id,
+                ref message_id,
                 ..
             } = entry
                 && (run_id.is_empty() || !self.runs.contains_key(run_id))
+                && (message_id.is_empty()
+                    || !self
+                        .runs
+                        .values()
+                        .any(|r| r.user_message_id == *message_id && r.status != RunStatus::Queued))
             {
                 if !seen_ids.insert(id.clone()) {
                     *id = format!("{id}:standalone:{idx}");
@@ -1859,6 +1866,24 @@ impl ThreadState {
             interleaved || non_queued.len() != non_queued_before || next_queued != old_queued;
         non_queued.extend(next_queued);
         self.entries = non_queued;
+        changed
+    }
+
+    /// Drops a stale queued run locally (for example, when the server rejects a queue action with
+    /// `"is no longer queued"`).
+    pub fn dismiss_queued_run(&mut self, run_id: &str) -> bool {
+        let mut changed = false;
+        if let Some(run) = self.runs.get_mut(run_id)
+            && run.status == RunStatus::Queued
+        {
+            run.status = RunStatus::Cancelled;
+            changed = true;
+        }
+        let before = self.entries.len();
+        self.entries.retain(|entry| {
+            !matches!(entry, TimelineEntry::QueuedUser { run_id: rid, .. } if rid == run_id)
+        });
+        changed |= self.entries.len() != before;
         changed
     }
 

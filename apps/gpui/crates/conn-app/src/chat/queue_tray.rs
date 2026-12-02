@@ -1108,6 +1108,9 @@ impl ChatView {
                 el.cursor_pointer()
                     .hover(move |s| s.bg(button_hover).text_color(fg))
                     .active(move |s| s.bg(button_hover).text_color(fg))
+                    // Stop mouse-down from bubbling to the row's `on_drag`, which otherwise steals
+                    // clicks on any 1px pointer jitter.
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |view, _, _, cx| {
                         view.steer_queued_run(&run_for_steer, cx);
                     }))
@@ -1127,6 +1130,7 @@ impl ChatView {
                 el.cursor_pointer()
                     .hover(move |s| s.bg(button_hover).text_color(fg))
                     .active(move |s| s.bg(button_hover).text_color(fg))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |view, _, window, cx| {
                         view.remove_queued_run(&run_for_remove, window, cx);
                     }))

@@ -518,12 +518,21 @@ impl ConnApp {
             }
         };
         let generation = self.connection_gen;
+        let run_id_owned = run_id.to_owned();
         cx.spawn(async move |this, cx| {
             if let Err(err) = connection.dispatch_command(command).await {
                 let msg = crate::commands::format_client_error(&err);
                 eprintln!("queue: send-now dispatchCommand failed: {msg}");
                 let _ = this.update(cx, |app, cx| {
                     if app.connection_gen != generation {
+                        return;
+                    }
+                    if msg.contains("is no longer queued") {
+                        if let Some(thread) = app.thread_mut(&thread_id)
+                            && thread.dismiss_queued_run(&run_id_owned)
+                        {
+                            app.sync_chat(cx);
+                        }
                         return;
                     }
                     app.chat.update(cx, |chat, cx| {
@@ -551,12 +560,21 @@ impl ConnApp {
             }
         };
         let generation = self.connection_gen;
+        let run_id_owned = run_id.to_owned();
         cx.spawn(async move |this, cx| {
             if let Err(err) = connection.dispatch_command(command).await {
                 let msg = crate::commands::format_client_error(&err);
                 eprintln!("queue: queued-run.cancel failed: {msg}");
                 let _ = this.update(cx, |app, cx| {
                     if app.connection_gen != generation {
+                        return;
+                    }
+                    if msg.contains("is no longer queued") {
+                        if let Some(thread) = app.thread_mut(&thread_id)
+                            && thread.dismiss_queued_run(&run_id_owned)
+                        {
+                            app.sync_chat(cx);
+                        }
                         return;
                     }
                     app.chat.update(cx, |chat, cx| {
