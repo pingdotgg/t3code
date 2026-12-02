@@ -58,6 +58,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
       }
       yield* fileSystem.makeDirectory(`${root}/target/subdir`);
       yield* fileSystem.makeDirectory(`${root}/dironly/tool`, { recursive: true });
+      yield* fileSystem.makeDirectory(`${root}/no-exec`);
+      yield* fileSystem.chmod(`${root}/no-exec`, 0o600);
       yield* fileSystem.symlink(`${root}/target/subdir`, `${root}/link`);
       const PATH = `${root}/stale:${root}/fresh`;
       const directory = ChildProcess.make(`${root}/dironly/tool`, []);
@@ -131,6 +133,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
         "a cwd through a missing directory": ChildProcess.make("true", [], {
           cwd: `${root}/missing/..`,
         }),
+        "a regular file cwd": ChildProcess.make("true", [], { cwd: `${root}/fresh/tool` }),
+        "an unsearchable cwd": ChildProcess.make("true", [], { cwd: `${root}/no-exec` }),
         ...directoryCases,
       };
       for (const [name, command] of Object.entries(commands)) {
