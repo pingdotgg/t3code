@@ -113,6 +113,8 @@ it.each([
   ["shiftKey", pullRequestCommitUrl],
   ["shiftKey", `${pullRequestCommitUrl}#diff-abcR5`],
   ["altKey", `${pullRequestCommitUrl}#diff-abcR5`],
+  ["shiftKey", pullRequestUrl],
+  ["altKey", pullRequestUrl],
 ] as const)("keeps %s clicks on %s native", async (modifier, url) => {
   setup();
   await using screen = await render(
