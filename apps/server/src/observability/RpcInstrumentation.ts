@@ -1,5 +1,6 @@
 import {
   ANYTASK_WS_METHODS,
+  IDLE_WAKE_WS_METHODS,
   ORCHESTRATION_V2_WS_METHODS,
   THREAD_SUB_THREADS_WS_METHODS,
   WS_METHODS,
@@ -287,6 +288,7 @@ const RPC_AGGREGATES = {
   [THREAD_SUB_THREADS_WS_METHODS.markRead]: "orchestration",
   [ANYTASK_WS_METHODS.getBoard]: "anytask",
   [ANYTASK_WS_METHODS.readTask]: "anytask",
+  [IDLE_WAKE_WS_METHODS.schedule]: "orchestration",
   [WS_METHODS.subscribeServerConfig]: "server",
   [WS_METHODS.subscribeServerLifecycle]: "server",
   [WS_METHODS.subscribeAuthAccess]: "auth",

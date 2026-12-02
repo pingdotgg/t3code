@@ -29,6 +29,7 @@ import {
   type OrchestrationV2ThreadLaunchInput,
   AuthTerminalReadScope,
   ANYTASK_WS_METHODS,
+  IDLE_WAKE_WS_METHODS,
   type AuthEnvironmentScope,
   EnvironmentAuthorizationError,
   RpcScopeAuthorization,
@@ -41,6 +42,7 @@ import * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";
 import type * as RpcGroup from "effect/rpc/RpcGroup";
 import { isProviderSignOutPrompt } from "../orchestration-v2/CommandPolicy.ts";
+import { requiredIdleWakeScopes } from "../fork/idleWake/idleWakeScopes.ts";
 
 type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
 
@@ -261,6 +263,7 @@ export const RPC_REQUIRED_SCOPES = {
   [THREAD_SUB_THREADS_WS_METHODS.markRead]: AuthOrchestrationOperateScope,
   [ANYTASK_WS_METHODS.getBoard]: AuthFilesystemReadScope,
   [ANYTASK_WS_METHODS.readTask]: AuthFilesystemReadScope,
+  [IDLE_WAKE_WS_METHODS.schedule]: AuthOrchestrationOperateScope,
   [WS_METHODS.subscribeServerConfig]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeServerLifecycle]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeAuthAccess]: AuthAccessReadScope,
@@ -347,6 +350,7 @@ const requiredScopesForRpcCall = (
         : AuthOrchestrationReadScope,
     ];
   }
+  if (method === IDLE_WAKE_WS_METHODS.schedule) return requiredIdleWakeScopes(payload);
   if (method === WS_METHODS.serverUpdateSettings) return requiredScopesForSettingsUpdate(payload);
   // These send the credential they are given to a URL the caller names, as a saved setting would.
   if (

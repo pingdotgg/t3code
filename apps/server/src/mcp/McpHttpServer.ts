@@ -120,6 +120,7 @@ import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
 import * as SendToUser from "../fork/userMessageTools/SendToUser.ts";
 import * as UserViewTools from "../fork/userView/UserViewTools.ts";
+import * as IdleWakeTools from "../fork/idleWake/IdleWakeTools.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
 import { requestUrl } from "../requestUrl.ts";
 import { routineSpan } from "@t3tools/shared/observability";
@@ -1660,6 +1661,7 @@ export const layerTools = Layer.mergeAll(
   layerHtmlToolkit,
   layerMessageToolkit,
   toolkitRegistration(UserViewTools.UserViewToolkit, UserViewTools.layerHandlers),
+  toolkitRegistration(IdleWakeTools.IdleWakeToolkit, IdleWakeTools.layerHandlers),
 );
 
 const enabledWhenFallbackClient = {

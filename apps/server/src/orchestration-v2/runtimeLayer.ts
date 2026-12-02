@@ -69,6 +69,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as DisplayModeWrap from "../fork/displayModeWrap/DisplayModeWrap.ts";
 import * as FyiDelivery from "../fork/fyi/FyiDelivery.ts";
 import * as FyiWakeWorker from "../fork/fyi/FyiWakeWorker.ts";
+import * as IdleWake from "../fork/idleWake/IdleWake.ts";
 import * as TransientFailureRecoveryWorker from "../fork/transientFailureRecovery/TransientFailureRecoveryWorker.ts";
 import * as UserView from "../fork/userView/UserView.ts";
 import * as SubThreads from "../fork/subThreads/SubThreads.ts";
@@ -476,6 +477,7 @@ export const layerProduction = Layer.mergeAll(
     ),
   ),
   FyiWakeWorker.layer.pipe(Layer.provide(layerThreadManagementProvided)),
+  IdleWake.layerWorker.pipe(Layer.provide(layerThreadManagementProvided)),
   TransientFailureRecoveryWorker.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -496,5 +498,6 @@ export const layerProduction = Layer.mergeAll(
   Layer.provideMerge(DisplayModeWrap.layer),
   Layer.provideMerge(UserView.layer),
   Layer.provideMerge(SubThreads.layer),
+  Layer.provideMerge(IdleWake.layer),
   Layer.provideMerge(layerEventInfrastructure),
 );

@@ -43,6 +43,7 @@ export * from "./fork/rightPanelMenu.ts";
 export * from "./fork/fileLinkPathDepth.ts";
 export * from "./fork/anytaskDashboard.ts";
 export * from "./fork/anychat.ts";
+export * from "./fork/idleWake.ts";
 export * from "./managedPolicy.ts";
 export * from "./agentTools.ts";
 export * from "./git.ts";

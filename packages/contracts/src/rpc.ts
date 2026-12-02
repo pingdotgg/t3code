@@ -102,6 +102,7 @@ import {
   WsThreadSubThreadsMarkReadRpc,
 } from "./fork/threadSubThreads.ts";
 import { WsAnytaskGetBoardRpc, WsAnytaskReadTaskRpc } from "./fork/anytaskDashboard.ts";
+import { WsIdleWakeScheduleRpc } from "./fork/idleWake.ts";
 import {
   AuthAccessStreamError,
   AuthAccessStreamEvent,
@@ -2855,6 +2856,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadSubThreadsMarkReadRpc,
   WsAnytaskGetBoardRpc,
   WsAnytaskReadTaskRpc,
+  WsIdleWakeScheduleRpc,
   WsSubscribeServerConfigRpc,
   WsSubscribeServerLifecycleRpc,
   WsSubscribeAuthAccessRpc,
