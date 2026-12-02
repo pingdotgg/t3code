@@ -233,7 +233,7 @@ const config: ExpoConfig = {
   slug: "mtalk",
   platforms: ["ios", "android"],
   scheme: variant.scheme,
-  version: repoEnv.T3CODE_MOBILE_VERSION ?? "2.4.0",
+  version: repoEnv.MTALK_MOBILE_VERSION ?? repoEnv.T3CODE_MOBILE_VERSION ?? "0.0.1",
   runtimeVersion: {
     policy: runtimeVersionPolicy,
   },
