@@ -1010,15 +1010,19 @@ describe("AntigravityAdapterV2 silent prompts", () => {
           modelSelection: modelLow,
           runtimePolicy,
         });
-        const runTurn = (ordinal: number, modelSelection: typeof modelLow | typeof modelHigh) =>
+        const runTurn = (
+          ordinal: number,
+          modelSelection: typeof modelLow | typeof modelHigh,
+          nativeThreadHasCompletedSameModelTurn: boolean,
+        ) =>
           Effect.gen(function* () {
             const eventsFiber = yield* session.events.pipe(
               Stream.takeUntil((event) => event.type === "turn.terminal"),
               Stream.runCollect,
               Effect.forkScoped,
             );
-            yield* session.startTurn(
-              makeTurnInput({
+            yield* session.startTurn({
+              ...makeTurnInput({
                 threadId,
                 providerThread,
                 instanceId,
@@ -1027,20 +1031,20 @@ describe("AntigravityAdapterV2 silent prompts", () => {
                 now: yield* DateTime.now,
                 ordinal,
               }),
-            );
+              nativeThreadHasCompletedSameModelTurn,
+            });
             return Array.from(yield* Fiber.join(eventsFiber));
           });
 
-        // Turn 1: establishes prior PLANNER_RESPONSE on gemini-test-low.
-        const turn1Events = yield* runTurn(1, modelLow);
+        const turn1Events = yield* runTurn(1, modelLow, false);
         const turn1Terminal = turn1Events.at(-1);
         assert.equal(
           turn1Terminal?.type === "turn.terminal" ? turn1Terminal.status : null,
           "completed",
         );
 
-        // Turn 2: same model hits ESF 404 on its very first call -> auto-resumes with "continue".
-        const turn2Events = yield* runTurn(2, modelLow);
+        // The same model's follow-up hits a 404 before it answers and resumes once.
+        const turn2Events = yield* runTurn(2, modelLow, true);
         const turn2Terminal = turn2Events.at(-1);
         assert.equal(
           turn2Terminal?.type === "turn.terminal" ? turn2Terminal.status : null,
@@ -1058,8 +1062,8 @@ describe("AntigravityAdapterV2 silent prompts", () => {
           ["Provider retry", "Provider recovered"],
         );
 
-        // Turn 3: switching to gemini-test-high hits 404 on first call -> fails fast without retry.
-        const turn3Events = yield* runTurn(3, modelHigh);
+        // A switched model has not answered on this session, so its 404 still fails fast.
+        const turn3Events = yield* runTurn(3, modelHigh, false);
         const turn3Terminal = turn3Events.at(-1);
         if (turn3Terminal?.type !== "turn.terminal" || turn3Terminal.status !== "failed") {
           return assert.fail("expected switched-model first-call 404 to fail fast");

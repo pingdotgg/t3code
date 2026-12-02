@@ -2750,6 +2750,47 @@ export const layer: Layer.Layer<
               }),
         ),
       );
+      const nativeThreadHasCompletedSameModelTurn = (() => {
+        const nativeThreadId = loadedProviderThread.nativeThreadRef?.nativeId;
+        const completedAttemptIds = new Set(
+          projection.providerTurns
+            .filter(
+              (turn) =>
+                turn.providerThreadId === providerThread.id &&
+                turn.status === "completed" &&
+                turn.promptDropped !== true &&
+                (turn.nativeThreadRef === undefined ||
+                  turn.nativeThreadRef.nativeId === nativeThreadId),
+            )
+            .map((turn) => turn.runAttemptId),
+        );
+        const hasRecordedNativeThreadIds = acceptedAttempts.some(
+          (source) => source.nativeThreadId !== undefined,
+        );
+        const completedRunIds = new Set(
+          projection.attempts
+            .filter((source) => {
+              if (
+                source.providerThreadId !== providerThread.id ||
+                !completedAttemptIds.has(source.id)
+              ) {
+                return false;
+              }
+              if (source.nativeThreadId !== undefined) {
+                return nativeThreadId !== undefined && source.nativeThreadId === nativeThreadId;
+              }
+              return sameNativeThread && !hasRecordedNativeThreadIds;
+            })
+            .map((source) => source.runId),
+        );
+        return projection.runs.some(
+          (source) =>
+            source.id !== run.id &&
+            completedRunIds.has(source.id) &&
+            source.providerInstanceId === run.providerInstanceId &&
+            source.modelSelection.model === run.modelSelection.model,
+        );
+      })();
       const deliverySession = carriesPendingContext
         ? makeDeliverySession(session, startWithHandoffs)
         : session;
@@ -2786,47 +2827,7 @@ export const layer: Layer.Layer<
           (legacyInputRunIds.size > 0 &&
             sameNativeThread &&
             !acceptedAttempts.some((source) => source.nativeThreadId !== undefined)),
-        nativeThreadHasCompletedSameModelTurn: (() => {
-          const nativeThreadId = loadedProviderThread.nativeThreadRef?.nativeId;
-          const completedAttemptIds = new Set(
-            projection.providerTurns
-              .filter(
-                (turn) =>
-                  turn.providerThreadId === providerThread.id &&
-                  turn.status === "completed" &&
-                  turn.promptDropped !== true &&
-                  (turn.nativeThreadRef === undefined ||
-                    turn.nativeThreadRef.nativeId === nativeThreadId),
-              )
-              .map((turn) => turn.runAttemptId),
-          );
-          const hasRecordedNativeThreadIds = acceptedAttempts.some(
-            (source) => source.nativeThreadId !== undefined,
-          );
-          const completedRunIds = new Set(
-            projection.attempts
-              .filter((source) => {
-                if (
-                  source.providerThreadId !== providerThread.id ||
-                  !completedAttemptIds.has(source.id)
-                ) {
-                  return false;
-                }
-                if (source.nativeThreadId !== undefined) {
-                  return nativeThreadId !== undefined && source.nativeThreadId === nativeThreadId;
-                }
-                return sameNativeThread && !hasRecordedNativeThreadIds;
-              })
-              .map((source) => source.runId),
-          );
-          return projection.runs.some(
-            (source) =>
-              source.id !== run.id &&
-              completedRunIds.has(source.id) &&
-              source.providerInstanceId === run.providerInstanceId &&
-              source.modelSelection.model === run.modelSelection.model,
-          );
-        })(),
+        nativeThreadHasCompletedSameModelTurn,
         shouldStartProviderTurn: runControls.shouldStartProviderTurn,
         shouldFinalizeRun: runControls.shouldFinalizeRun,
         hasUnpairedRunInterruptRequest: runControls.hasUnpairedRunInterruptRequest,

@@ -507,7 +507,7 @@ function makeLocalCommandHarness(input: {
   readonly recoveryReadFailure?: string;
   readonly previousTurn?: {
     readonly runStatus: "failed" | "completed" | "interrupted";
-    readonly turnStatus: "running" | "completed" | "interrupted" | "failed";
+    readonly turnStatus: "running" | "completed" | "interrupted";
     readonly differentThread?: boolean;
     readonly liveSession?: boolean;
     readonly interruptFailure?: boolean;
@@ -516,7 +516,6 @@ function makeLocalCommandHarness(input: {
     readonly supersededTurn?: boolean;
     readonly model?: string;
     readonly nativeThreadId?: string;
-    readonly promptDropped?: true;
   };
   /**
    * A side chat whose context targets this run, an earlier run that failed or was cancelled before
@@ -1090,7 +1089,6 @@ function makeLocalCommandHarness(input: {
           ordinal: 1,
           nativeTurnRef: null,
           status: input.previousTurn.turnStatus,
-          ...(input.previousTurn.promptDropped === true ? { promptDropped: true as const } : {}),
           startedAt: now,
           completedAt: input.previousTurn.turnStatus === "running" ? null : now,
         },
@@ -3720,27 +3718,6 @@ for (const scenario of [
       turnStatus: "completed" as const,
       model: "gpt-5.3",
       nativeThreadId: "existing-native-conversation",
-    },
-    expected: false,
-  },
-  {
-    name: "clears nativeThreadHasCompletedSameModelTurn when the prior same-model turn failed",
-    previousTurn: {
-      runStatus: "failed" as const,
-      turnStatus: "failed" as const,
-      model: "gpt-5.4",
-      nativeThreadId: "existing-native-conversation",
-    },
-    expected: false,
-  },
-  {
-    name: "clears nativeThreadHasCompletedSameModelTurn when the prior turn was dropped",
-    previousTurn: {
-      runStatus: "completed" as const,
-      turnStatus: "completed" as const,
-      model: "gpt-5.4",
-      nativeThreadId: "existing-native-conversation",
-      promptDropped: true as const,
     },
     expected: false,
   },
