@@ -1,15 +1,17 @@
 # Security
 
-Report vulnerabilities to [security@t3.codes](mailto:security@t3.codes). The
-[security policy](.github/SECURITY.md) covers disclosure and safe harbor.
+Report a vulnerability in Avalon Flow privately, through GitHub's private vulnerability reporting
+on this repository, as [the security policy](.github/SECURITY.md) describes. Don't open a public
+issue for it. A vulnerability in T3 Code itself, which Avalon Flow is built on, goes to T3 Code
+under its own policy.
 
-The rest of this file is for agents and maintainers auditing T3 Code or triaging
-reports. It defines who is trusted with what, which boundaries a real finding
-crosses, and what is intended. The reasoning behind each boundary lives in
+The rest of this file is for agents and maintainers auditing the server Avalon Flow runs in, which
+is T3 Code's, or triaging reports. It defines who is trusted with what, which boundaries a real
+finding crosses, and what is intended. The reasoning behind each boundary lives in
 [environment auth](docs/internals/04_environment-auth.md),
 [T3 Connect](docs/internals/06_t3-connect.md), and
 [remote environments](docs/internals/05_remote.md); read those before reporting
-in their area.
+in their area. [Avalon Flow's sign-in rules](docs/kin/auth.md) say what an Avalon Flow host changes.
 
 ## The model in one paragraph
 
@@ -132,7 +134,7 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
 - Guest links: [`guest/GuestShareService.ts`](apps/server/src/guest/GuestShareService.ts)
 - Files and assets: [`workspace/WorkspaceFileSystem.ts`](apps/server/src/workspace/WorkspaceFileSystem.ts), [`assets/AssetAccess.ts`](apps/server/src/assets/AssetAccess.ts)
 - Managed policy: [`apps/server/src/policy`](apps/server/src/policy)
-  enforces Kin's built-in restrictions when Kin is enabled. An installed policy can add restrictions.
+  enforces Avalon Flow's built-in restrictions when Avalon Flow is enabled. An installed policy can add restrictions.
 - T3 Connect: [`cloud/CloudLink.ts`](apps/server/src/cloud/CloudLink.ts), [`EnvironmentConnector.ts`](infra/relay/src/environments/EnvironmentConnector.ts)
 - Desktop preview isolation: [`preview/WebviewPreferences.ts`](apps/desktop/src/preview/WebviewPreferences.ts)
 
@@ -161,7 +163,7 @@ revocation and ceilings hold, not what a full-scope session can do once issued.
   following a link); and an effect limited to resource use or a stalled
   client. A finding that needs none of these, or that yields a session, a
   credential, or code execution above the actor's grant, keeps its severity.
-- Check the reported commit against `main`. Reports often trail fixes.
+- Check the reported commit against the trunk, `kin` on this fork. Reports often trail fixes.
 - Prove a finding with a failing test at the lowest layer that shows it, as
   [Verifying](AGENTS.md#verifying) describes. Do not run a PoC against
   `~/.t3/userdata` or any live environment; use a dev server on seeded data.

@@ -4,7 +4,7 @@ The environment issues its own sessions and enforces their capabilities. Cloud i
 credentials belong to a separate trust boundary, described in [T3 Connect](./06_t3-connect.md). A relay
 token is never an environment login. See [SECURITY.md](../../SECURITY.md) for the overall threat
 model.
-On a Kin host, [Kin's sign-in rules](../kin/auth.md) add scopes and change revoking.
+On an Avalon Flow host, [Avalon Flow's sign-in rules](../kin/auth.md) add scopes and change revoking.
 
 ## Scoped sessions and delegation
 
