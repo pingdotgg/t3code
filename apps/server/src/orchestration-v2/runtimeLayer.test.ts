@@ -13765,6 +13765,68 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
     }).pipe(Effect.scoped),
   );
 
+  it.effect("keeps a missing project folder while another thread in it is busy", () =>
+    Effect.gen(function* () {
+      const workspace = yield* ThreadWorkspaceService.ThreadWorkspaceService;
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const missing = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-repair-busy-" });
+      const replacement = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-repair-busy-replacement-",
+      });
+      const projectId = ProjectId.make("repair-busy-project");
+      yield* projects.create({
+        commandId: CommandId.make("repair-busy-project-create"),
+        projectId,
+        title: "Repair busy",
+        workspaceRoot: missing,
+      });
+      const createThread = (suffix: string) =>
+        orchestrator
+          .dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`repair-busy-${suffix}-create`),
+            threadId: ThreadId.make(`repair-busy-${suffix}`),
+            projectId,
+            title: `Repair ${suffix}`,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          })
+          .pipe(Effect.as(ThreadId.make(`repair-busy-${suffix}`)));
+      const failed = yield* createThread("failed");
+      const busy = yield* createThread("busy");
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("repair-busy-send"),
+        threadId: busy,
+        messageId: MessageId.make("repair-busy-send"),
+        text: "Keep working.",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* fileSystem.remove(missing, { recursive: true });
+
+      const error = yield* workspace
+        .moveWorkspace({
+          threadId: failed,
+          target: { type: "project-directory", path: replacement },
+        })
+        .pipe(Effect.flip);
+      assert.match(error.message, /"Repair busy" is still working/);
+      const project = yield* projects.getById(projectId);
+      assert.equal(Option.getOrUndefined(project)?.workspaceRoot, missing);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("changes nothing while a thread in the folder is busy", () =>
     Effect.gen(function* () {
       const promotion = yield* ThreadWorkspaceService.ThreadWorkspaceService;

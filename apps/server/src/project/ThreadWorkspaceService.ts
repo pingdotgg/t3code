@@ -252,15 +252,7 @@ const make = Effect.gen(function* () {
             reason: "This thread does not use the project directory.",
           });
         }
-        const repaired = yield* projects
-          .update({
-            commandId: CommandId.make(`repair-project-directory:${yield* randomId}`),
-            projectId,
-            workspaceRoot: directoryTarget.path,
-            expectedMissingWorkspaceRoot: project.workspaceRoot,
-          })
-          .pipe(Effect.mapError(workspaceFailure("Could not change the project folder.")));
-        // Idle sessions of the project's other threads still run in the missing folder.
+        // Every thread in the project folder detaches its sessions after the repair, so none may be busy.
         const rooted = yield* threads.getShellSnapshot({ projectId }).pipe(
           Effect.map((snapshot) =>
             snapshot.threads.filter(
@@ -269,8 +261,27 @@ const make = Effect.gen(function* () {
                 candidate.lineage.relationshipToParent !== "subagent",
             ),
           ),
-          Effect.orElseSucceed(() => []),
+          Effect.mapError(fail("Could not read the project's threads.")),
         );
+        for (const candidate of rooted) {
+          if (candidate.id === threadId) continue;
+          const candidateRecords = yield* threads
+            .getThreadRecords(candidate.id, ["runs", "runtimeRequests"], { turnItemTypes: [] })
+            .pipe(Effect.mapError(fail(`Could not read "${candidate.title}".`)));
+          if (threadHasUnfinishedWork(candidateRecords)) {
+            return yield* new ThreadWorkspaceError({
+              reason: `"${candidate.title}" is still working in this project. Finish or stop it first.`,
+            });
+          }
+        }
+        const repaired = yield* projects
+          .update({
+            commandId: CommandId.make(`repair-project-directory:${yield* randomId}`),
+            projectId,
+            workspaceRoot: directoryTarget.path,
+            expectedMissingWorkspaceRoot: project.workspaceRoot,
+          })
+          .pipe(Effect.mapError(workspaceFailure("Could not change the project folder.")));
         for (const candidate of rooted) {
           yield* threads
             .dispatch({
