@@ -36,20 +36,12 @@ type PullRequestLinkElement = ReactElement<
   ComponentPropsWithoutRef<"a"> | ComponentPropsWithoutRef<"button">
 >;
 
-let pendingLinkLookup: AbortController | null = null;
-
-// Shared by every link so a newer click cancels an older link's pending lookup.
-function startLinkLookup() {
-  pendingLinkLookup?.abort();
-  pendingLinkLookup = new AbortController();
-  return pendingLinkLookup.signal;
-}
-
 export function PullRequestLinkPreview({
   link,
   originalUrl,
   target,
   confirmBeforeOpen,
+  startOpen,
   onOpenPullRequest,
   onOpenFallback,
   fallback,
@@ -58,6 +50,8 @@ export function PullRequestLinkPreview({
   originalUrl: string;
   target: PullRequestLinkPreviewTarget;
   confirmBeforeOpen?: boolean;
+  /** Called on click; the check it returns says whether the click may still open its result. */
+  startOpen?: () => () => boolean;
   onOpenPullRequest?: (url: string) => boolean;
   onOpenFallback?: (url: string) => Promise<void>;
   fallback?: ReactNode;
@@ -106,10 +100,10 @@ export function PullRequestLinkPreview({
             if (resolvingClick) return;
             setOpen(false);
             setResolvingClick(true);
-            const signal = startLinkLookup();
-            void readPreview(target, { signal })
+            const isCurrent = startOpen?.() ?? (() => true);
+            void readPreview(target)
               .then(async (result) => {
-                if (isAtomCommandInterrupted(result) || signal.aborted) return;
+                if (isAtomCommandInterrupted(result) || !isCurrent()) return;
                 if (result._tag === "Success" && onOpenPullRequest?.(result.value.url)) return;
                 await onOpenFallback?.(originalUrl);
               })

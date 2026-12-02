@@ -2,7 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import { type MouseEvent } from "react";
 import { msg } from "gt-react";
 
@@ -257,6 +257,27 @@ export function useOpenChangeRequestLink(
     event.preventDefault();
     event.stopPropagation();
     return true;
+  };
+}
+
+/**
+ * Starts a link open that waits on a lookup. The returned check is false once the user has opened,
+ * closed or navigated somewhere else, so a slow lookup cannot take over a newer destination.
+ */
+export function useDeferredChangeRequestLinkOpen(
+  threadRef?: ScopedThreadRef,
+  panelRef?: ScopedThreadRef,
+): () => () => boolean {
+  const router = useRouter();
+  return () => {
+    const panel = panelRef ?? threadRef;
+    const panelRevision =
+      panel === undefined ? null : useRightPanelStore.getState().getUserActionRevision(panel);
+    const location = router.state.location.href;
+    return () =>
+      router.state.location.href === location &&
+      (panel === undefined ||
+        useRightPanelStore.getState().getUserActionRevision(panel) === panelRevision);
   };
 }
 
