@@ -542,6 +542,7 @@ export default function FileBrowserPanel({
       )}
       data-file-browser-panel={`${environmentId}:${cwd}`}
       data-upload-drop-target={dropTargetDirectory ?? undefined}
+      data-panel-find-responder={answersPanelFind ? "" : undefined}
       // Capture runs before the tree's shadow-internal row handler opens the menu.
       onContextMenuCapture={captureContextMenuPointer}
       // Capture dragstart before the tree selects the row so selection sees the drag flag.

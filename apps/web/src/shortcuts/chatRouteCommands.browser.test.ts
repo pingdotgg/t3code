@@ -3,13 +3,16 @@ import type { AnyRouter } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import * as chatThreadActions from "../lib/chatThreadActions";
+import { subscribePreviewAction, type PreviewAction } from "../components/preview/previewActionBus";
 import { isMacPlatform } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { primaryServerKeybindingsAtom } from "../state/server";
+import * as session from "../state/session";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import { installChatRouteCommands } from "./chatRouteCommands";
 
 vi.mock(import("../lib/chatThreadActions"), { spy: true });
+vi.mock(import("../state/session"), { spy: true });
 
 type Match = {
   readonly routeId: string;
@@ -29,7 +32,7 @@ function routerAt(matches: Match[]) {
   return {
     router: { state } as unknown as AnyRouter,
     navigate: (next: Match[]) => {
-      state.matches = next.map((match) => ({ ...match, params: {} }));
+      state.matches = next.map((match) => ({ params: {}, ...match }));
     },
   };
 }
@@ -151,5 +154,50 @@ describe("chat route commands", () => {
     ]);
     expect(pressMod("j").defaultPrevented).toBe(false);
     expect(startNewThread).toHaveBeenCalledOnce();
+  });
+
+  it("leaves Find unclaimed on Diff but routes it to Files and Browser on a thread", () => {
+    const { router } = routerAt([
+      ...CHAT,
+      {
+        routeId: "/_chat/$environmentId/$threadId",
+        pathname: "/local/thread-1",
+        params: { environmentId: "local", threadId: "thread-1" },
+      },
+    ]);
+    using _scope = vi.spyOn(session, "readEnvironmentScope").mockReturnValue(true);
+    using stack = new DisposableStack();
+    stack.defer(installChatRouteCommands(router));
+    const actions: PreviewAction[] = [];
+    stack.defer(subscribePreviewAction((action) => actions.push(action)));
+    const panel = document.createElement("div");
+    panel.setAttribute("data-preview-panel-mode", "inline");
+    const tab = document.createElement("button");
+    tab.textContent = "Diff";
+    const files = document.createElement("div");
+    files.setAttribute("data-panel-find-responder", "");
+    files.hidden = true;
+    panel.append(tab, files);
+    document.body.append(panel);
+    stack.defer(() => panel.remove());
+    tab.focus();
+
+    expect(pressMod("f").defaultPrevented).toBe(false);
+    expect(actions).toEqual([]);
+
+    tab.textContent = "Files";
+    files.hidden = false;
+    expect(pressMod("f").defaultPrevented).toBe(true);
+    expect(actions.splice(0)).toEqual(["find"]);
+
+    files.hidden = true;
+    const browser = document.createElement("div");
+    browser.setAttribute("data-preview-view", "");
+    browser.tabIndex = 0;
+    panel.append(browser);
+    browser.focus();
+
+    expect(pressMod("f").defaultPrevented).toBe(true);
+    expect(actions).toEqual(["find"]);
   });
 });
