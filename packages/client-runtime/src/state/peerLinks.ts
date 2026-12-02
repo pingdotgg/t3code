@@ -133,7 +133,9 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
             wakeState(wakeKey(target)),
             result?.type === "failed"
               ? { phase: "failed", message: result.message }
-              : { phase: "idle" },
+              : result?.type === "no_wake_command"
+                ? { phase: "offline" }
+                : { phase: "idle" },
           );
           // The stream's own retry waits; the machine answers now.
           if (result?.type === "woken") registry.refresh(threadView(threadViewKey(target)));

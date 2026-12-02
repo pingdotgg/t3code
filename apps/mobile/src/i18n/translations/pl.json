@@ -311,6 +311,7 @@
   "0127d42a4267b052": [["label"], " wymaga aktualizacji"],
   "f1db5aba0c2017ff": [["label"], " nie odpowiada ", ["via"]],
   "4f12c15f461a76f5": ["Nie udało się wybudzić ", ["label"]],
+  "03f60bfa49fac05f": [["environment"], " jest offline"],
   "961568ec31c542e9": [["first"], " i ", ["second"]],
   "ece098da718ddc46": [["first"], " oraz ", ["last"]],
   "4a6cef2560bb9a7d": [["first"], ", ", ["rest"]],

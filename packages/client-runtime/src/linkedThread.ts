@@ -207,6 +207,8 @@ function linkedThreadFailure(
 /** A wake this client asked the linking environment for, when a person opened a thread. */
 export type LinkedEnvironmentWake =
   | { readonly phase: "idle" | "waking" }
+  /** The linking environment found it not answering and has no command to start it with. */
+  | { readonly phase: "offline" }
   /** `message` is the linking environment's account, ending with the command's last line. */
   | { readonly phase: "failed"; readonly message: string };
 
@@ -234,6 +236,15 @@ export function linkedThreadReadState(
           title: resolve(msg`Could not wake ${{ label }}`),
           detail: wake.message,
           retryable: true,
+        },
+      };
+    }
+    if (wake.phase === "offline") {
+      return {
+        waking: false,
+        failure: {
+          ...linkedThreadFailure(error, names, resolve),
+          title: resolve(msg`${{ environment: names.label }} is offline`),
         },
       };
     }

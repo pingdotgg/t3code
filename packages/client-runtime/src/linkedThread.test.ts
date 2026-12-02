@@ -276,6 +276,12 @@ describe("linkedThreadReadState", () => {
     });
   });
 
+  it("says the machine is offline when its link has no command to wake it", () => {
+    expect(
+      linkedThreadReadState({ error: unreachable, wake: { phase: "offline" }, names }).failure,
+    ).toEqual({ title: "Box is offline", detail: "Box did not answer.", retryable: true });
+  });
+
   it("says the machine is not answering when nothing woke it", () => {
     expect(
       linkedThreadReadState({ error: unreachable, wake: { phase: "idle" }, names }).failure,

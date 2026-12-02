@@ -275,6 +275,7 @@
   "0127d42a4267b052": [["label"], " needs an update"],
   "f1db5aba0c2017ff": [["label"], " is not answering ", ["via"]],
   "4f12c15f461a76f5": ["Could not wake ", ["label"]],
+  "03f60bfa49fac05f": [["environment"], " is offline"],
   "961568ec31c542e9": [["first"], " and ", ["second"]],
   "ece098da718ddc46": [["first"], ", and ", ["last"]],
   "4a6cef2560bb9a7d": [["first"], ", ", ["rest"]],

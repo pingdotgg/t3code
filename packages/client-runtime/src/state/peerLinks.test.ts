@@ -307,6 +307,10 @@ describe("wake", () => {
         message: "The wake command for Linked failed (exit 1).",
       });
       expect(reads).toBe(passive + 1);
+
+      outcome = { type: "no_wake_command" };
+      yield* links.wake.run(registry, view);
+      expect(registry.get(links.wakeState(view))).toEqual({ phase: "offline" });
     }).pipe(Effect.scoped),
   );
 });

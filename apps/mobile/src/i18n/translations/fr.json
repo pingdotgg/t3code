@@ -303,6 +303,7 @@
   "0127d42a4267b052": [["label"], " a besoin d’une mise à jour"],
   "f1db5aba0c2017ff": [["label"], " ne répond pas à ", ["via"]],
   "4f12c15f461a76f5": ["Impossible de réveiller ", ["label"]],
+  "03f60bfa49fac05f": [["environment"], " est hors ligne"],
   "961568ec31c542e9": [["first"], " et ", ["second"]],
   "ece098da718ddc46": [["first"], " et ", ["last"]],
   "4a6cef2560bb9a7d": [["first"], ", ", ["rest"]],
