@@ -11156,6 +11156,7 @@
   "5608ecc50b01947d": "Undanlagda datorer kan inte ingå i ett svar",
   "ef4cb923bcc27e45": "Undanlagda filer tillhör en annan miljö",
   "accf62d0df299c53": "Återställ den här prompten i miljön som tog emot dess filer.",
+  "0fd73b26bb7d56d5": "Återställ den här prompten när dess bilder har sparats.",
   "ba7c2c6a906261d5": "Den återställda prompten kan dyka upp bland de undanlagda igen",
   "8cab6f88570418eb": "Webbläsarens lagring avvisade uppdateringen, så posten kan finnas kvar efter en omladdning.",
   "441e8d3f2548ab3f": [
@@ -12223,6 +12224,7 @@
   "c721b2d1d3a71b6e": "Förhandsvisning av databaser är begränsad till 100 tabeller.",
   "1dee3d6aebe912dd": "Textförhandsvisning stöder filer på upp till 256 MB.",
   "b32ba29fde7513d2": "Den här filen innehåller binärdata.",
+  "1739c231b22644c5": "Den här filen är inte UTF-8-text. Öppna den i en annan app för att visa innehållet.",
   "6899ece6b5c96d88": "En rad eller post överskrider förhandsvisningsgränsen på 1 MB.",
   "01747e7d54d77bcd": "Textförhandsvisning stöder upp till 5 miljoner rader.",
   "ff20cd8ef9ef937b": "Nedladdningen av filen blev inte klar. Stäng den och försök igen.",
@@ -15061,7 +15063,16 @@
   "739c6af9b23c2762": "Kunde inte inaktivera automatisk merge",
   "4567f447ab644255": "Värden nekade. Kontrollera att du har skrivåtkomst och att basgrenen inte har divergerat på ett sätt som värden inte kan merga.",
   "5aeab156de5a401f": "Värden nekade. Kontrollera att automatisk merge är aktiverat för det här repot och att du har skrivåtkomst.",
-  "359ab84295216d99": ["Stängde ", ["closed"], " av ", ["total"], " pull requests"],
+  "7d63b633f9abbc41": [
+    [
+      "total",
+      "plural",
+      {
+        "one": ["Stängde ", ["closed"], " av ", ["total"], " pull request"],
+        "other": ["Stängde ", ["closed"], " av ", ["total"], " pull requests"]
+      }
+    ]
+  ],
   "57ea90f3b2eb4784": [
     [
       "closed",
@@ -18274,7 +18285,6 @@
   "baae238d32303934": "Inte angiven",
   "7b421fa00833aeca": "Ange ett namn.",
   "ee817488b5716bc0": "Ange 1Password-kontot.",
-  "10c3f518f0ce2d86": "Namnet måste innehålla minst en bokstav eller siffra.",
   "75302d75e5939d6a": "Det finns redan en hemlighetsleverantör med det här namnet.",
   "96f46fc6fb6f61f4": ["Redigera ", ["label"]],
   "a6163bffd6001d73": "Lägg till en 1Password-leverantör",
@@ -22071,5 +22081,24 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
+  "4cf9f622f256004d": "Arbetsmappen saknas",
+  "fcd156036dc2d6e9": "Det gick inte att byta arbetsyta.",
+  "a4c53bf5d0a7ed47": "Projektmappen uppdaterades",
+  "89b07083f1587c13": "Trådens arbetsyta uppdaterades",
+  "e7bd97e7e42f893c": "Välj en arbetsmapp",
+  "39db243430e8a76e": "Använd mapp",
+  "58dcadb35e8e5fce": "Välj en mapp på trådens dator.",
+  "37217296b2d03faf": "Flytta till projekt…",
+  "16a8dea865f34121": "Målprojekt",
+  "0ee67c40e79362f8": "Arbetsmappen saknas",
+  "32cfc1bf9dd250a7": "Byt projektmapp",
+  "23e7449cfd05fb45": "Välj mapp",
+  "9f7c800f44d9f94c": "Fortsätt utan projekt",
+  "8c9cb890056dbc1b": "Flytta tråden till ett projekt",
+  "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
+  "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
+  "6837963e9a802a65": "Nuvarande mapp",
+  "cf13d3cec58613fb": "Inget projekt",
+  "dbdefddd97dbdbac": "Flytta tråd"
 }

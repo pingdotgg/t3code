@@ -11025,6 +11025,7 @@
   "5608ecc50b01947d": "Stashed machines can't go in an answer",
   "ef4cb923bcc27e45": "Stashed files belong to another environment",
   "accf62d0df299c53": "Restore this prompt in the environment that received its files.",
+  "0fd73b26bb7d56d5": "Restore this prompt once its images are saved.",
   "ba7c2c6a906261d5": "Restored prompt may reappear in the stash",
   "8cab6f88570418eb": "Browser storage rejected the update, so this entry could still be there after a reload.",
   "441e8d3f2548ab3f": [["names"], " exceeded the stash size limit when this prompt was saved."],
@@ -12076,6 +12077,7 @@
   "c721b2d1d3a71b6e": "Database previews are limited to 100 tables.",
   "1dee3d6aebe912dd": "Text previews support files up to 256 MB.",
   "b32ba29fde7513d2": "This file contains binary data.",
+  "1739c231b22644c5": "This file is not UTF-8 text. Open it in another app to view its contents.",
   "6899ece6b5c96d88": "A line or record exceeds the 1 MB preview limit.",
   "01747e7d54d77bcd": "Text previews support up to 5 million rows.",
   "ff20cd8ef9ef937b": "The file download was incomplete. Close it and try again.",
@@ -14936,7 +14938,16 @@
   "739c6af9b23c2762": "Could not disable auto-merge",
   "4567f447ab644255": "The host refused it. Check that you have write access, and that the base branch has not diverged in a way the host cannot merge.",
   "5aeab156de5a401f": "The host refused it. Check that auto-merge is enabled for this repository and that you have write access.",
-  "359ab84295216d99": ["Closed ", ["closed"], " of ", ["total"], " pull requests"],
+  "7d63b633f9abbc41": [
+    [
+      "total",
+      "plural",
+      {
+        "one": ["Closed ", ["closed"], " of ", ["total"], " pull request"],
+        "other": ["Closed ", ["closed"], " of ", ["total"], " pull requests"]
+      }
+    ]
+  ],
   "57ea90f3b2eb4784": [
     [
       "closed",
@@ -18146,7 +18157,6 @@
   "baae238d32303934": "Not set",
   "7b421fa00833aeca": "Enter a name.",
   "ee817488b5716bc0": "Enter the 1Password account.",
-  "10c3f518f0ce2d86": "The name needs at least one letter or digit.",
   "75302d75e5939d6a": "A secret provider with this name exists.",
   "96f46fc6fb6f61f4": ["Edit ", ["label"]],
   "a6163bffd6001d73": "Add a 1Password provider",
@@ -21917,5 +21927,24 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide"
+  "f105ebba00bd4f07": "Could not start a review guide",
+  "4cf9f622f256004d": "Workspace folder missing",
+  "fcd156036dc2d6e9": "Could not change the workspace.",
+  "a4c53bf5d0a7ed47": "Project folder updated",
+  "89b07083f1587c13": "Thread workspace updated",
+  "e7bd97e7e42f893c": "Choose a workspace folder",
+  "39db243430e8a76e": "Use folder",
+  "58dcadb35e8e5fce": "Choose a folder on the thread's machine.",
+  "37217296b2d03faf": "Move to project…",
+  "16a8dea865f34121": "Destination project",
+  "0ee67c40e79362f8": "Workspace folder missing",
+  "32cfc1bf9dd250a7": "Change project folder",
+  "23e7449cfd05fb45": "Choose folder",
+  "9f7c800f44d9f94c": "Continue without project",
+  "8c9cb890056dbc1b": "Move thread to project",
+  "2df76011417604dd": "This thread will continue in an empty folder. Its conversation stays here.",
+  "9ed416604a3e6a5f": "The conversation stays with the thread. Files stay in their current folder.",
+  "6837963e9a802a65": "Current folder",
+  "cf13d3cec58613fb": "No project",
+  "dbdefddd97dbdbac": "Move thread"
 }

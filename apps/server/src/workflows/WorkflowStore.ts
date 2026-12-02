@@ -21,7 +21,6 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
-import { openedRunKeyPrefixes } from "./triggers.ts";
 
 export { WorkflowRun, WorkflowRunStatus, WorkflowStep };
 
@@ -430,9 +429,12 @@ export class WorkflowStore extends Context.Service<
     readonly mailDelete: (signalId: string) => Effect.Effect<void>;
     readonly mailExpire: Effect.Effect<void>;
     readonly run: (runId: string) => Effect.Effect<RunRow | undefined>;
-    readonly openedRunSeen: (workflow: string, key: string) => Effect.Effect<boolean>;
     /** The run a workflow was started as under `key`, of whichever version. */
     readonly runByKey: (workflow: string, key: string) => Effect.Effect<RunRow | undefined>;
+    /** Whether a run was started under `key`, including a skipped one the sweep has deleted. */
+    readonly runSeen: (workflow: string, key: string) => Effect.Effect<boolean>;
+    /** Whether the run started under `key` was a skipped one the sweep has deleted. */
+    readonly runPruned: (workflow: string, key: string) => Effect.Effect<boolean>;
     readonly runs: (
       status: WorkflowRunStatus | undefined,
     ) => Effect.Effect<ReadonlyArray<RunSummaryRow>>;
@@ -1186,17 +1188,10 @@ export const make = Effect.gen(function* () {
           if (ids.length === 0) continue;
           yield* sql.withTransaction(
             Effect.gen(function* () {
-              // An empty or failed poll may leave the cursor behind a run that already started.
-              const prefixes = openedRunKeyPrefixes(workflow);
               yield* sql`
                 INSERT INTO workflow_opened_run_receipts (workflow, idempotency_key)
                 SELECT workflow, idempotency_key FROM workflow_runs
                 WHERE ${sql.in("run_id", ids)}
-                  AND ${sql.or(
-                    prefixes.map(
-                      (prefix) => sql`substr(idempotency_key, 1, length(${prefix})) = ${prefix}`,
-                    ),
-                  )}
                 ON CONFLICT DO NOTHING
               `;
               yield* sql`DELETE FROM workflow_steps WHERE ${sql.in("run_id", ids)}`;
@@ -1511,13 +1506,20 @@ export const make = Effect.gen(function* () {
       );
       return rows[0];
     }),
-    openedRunSeen: Effect.fn("WorkflowStore.openedRunSeen")(function* (workflow, key) {
+    runSeen: Effect.fn("WorkflowStore.runSeen")(function* (workflow, key) {
       const rows = yield* sql`
         SELECT 1 FROM workflow_runs WHERE workflow = ${workflow} AND idempotency_key = ${key}
         UNION ALL
         SELECT 1 FROM workflow_opened_run_receipts
         WHERE workflow = ${workflow} AND idempotency_key = ${key}
         LIMIT 1
+      `.pipe(Effect.orDie);
+      return rows.length > 0;
+    }),
+    runPruned: Effect.fn("WorkflowStore.runPruned")(function* (workflow, key) {
+      const rows = yield* sql`
+        SELECT 1 FROM workflow_opened_run_receipts
+        WHERE workflow = ${workflow} AND idempotency_key = ${key}
       `.pipe(Effect.orDie);
       return rows.length > 0;
     }),
