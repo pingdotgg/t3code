@@ -16,8 +16,6 @@ test(
       [file]: "Notes being edited\n",
       "notes.txt": "A different file\n",
     });
-    await t3.open("/");
-    await screen.getByRole("textbox").waitFor();
     const thread = await t3.thread({
       project,
       title: "Open the changed notes",
