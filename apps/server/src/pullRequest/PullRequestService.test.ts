@@ -3459,6 +3459,41 @@ it.effect("a label change that fails partway notifies readers so they re-read th
   }),
 );
 
+it.effect("a label change refused before reaching the host keeps the listing", () =>
+  Effect.gen(function* () {
+    let listReads = 0;
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          listChangeRequests: () =>
+            Effect.sync(() => {
+              listReads++;
+              return {
+                items: [changeRequest(1, "2026-07-02T00:00:00Z")],
+                truncated: false,
+                continues: false,
+              };
+            }),
+        }),
+      ],
+    });
+
+    yield* service.list({ state: "open" });
+    yield* Effect.flip(
+      service.setLabels({
+        projectId: "p1" as ProjectId,
+        repository: "acme/web",
+        number: 1,
+        labels: ["documentation"],
+        applied: false,
+      }),
+    );
+    yield* service.list({ state: "open" });
+    assert.strictEqual(listReads, 1);
+  }),
+);
+
 it.effect("reads a host's repositories in one search, and files the rows back under each", () =>
   Effect.gen(function* () {
     const asked: Array<ReadonlyArray<string>> = [];

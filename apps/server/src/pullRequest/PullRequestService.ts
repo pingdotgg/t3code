@@ -475,6 +475,17 @@ function providerDetail(
   return unavailableRequirement(requirementOf, error) ?? error.detail;
 }
 
+/**
+ * Whether a write may have changed the change request: a host can apply part of a write it then
+ * rejects, while a refusal before any host call carries no provider error.
+ */
+function mayHaveWritten(exit: Exit.Exit<void, PullRequestError>): boolean {
+  if (Exit.isSuccess(exit) || Cause.hasInterrupts(exit.cause)) return true;
+  return Option.exists(Cause.findErrorOption(exit.cause), (error) =>
+    isPullRequestProviderError(error.cause),
+  );
+}
+
 function toPullRequestErrorWith(
   requirementOf: UnavailableRequirementOf,
 ): (operation: string) => (error: PullRequestProviderError) => PullRequestError {
@@ -3996,18 +4007,20 @@ export const make = Effect.gen(function* () {
     (input) =>
       Effect.gen(function* () {
         const ref = yield* canonicalRef(input);
-        // A failed write may still have changed part of the change request on the host.
         yield* readCache.invalidate(refScope(ref)).pipe(
           Effect.andThen(method(input)),
-          Effect.ensuring(
+          Effect.onExit((exit) =>
             readCache.invalidate(refScope(ref)).pipe(
               Effect.andThen(
-                Effect.sync(() => {
-                  bumpRefEpoch(ref);
-                  return (listingsEpoch = ++epochCounter);
-                }),
+                mayHaveWritten(exit)
+                  ? Effect.sync(() => {
+                      bumpRefEpoch(ref);
+                      return (listingsEpoch = ++epochCounter);
+                    }).pipe(
+                      Effect.flatMap((epoch) => SubscriptionRef.set(pullRequestRefreshes, epoch)),
+                    )
+                  : Effect.void,
               ),
-              Effect.flatMap((epoch) => SubscriptionRef.set(pullRequestRefreshes, epoch)),
             ),
           ),
         );
