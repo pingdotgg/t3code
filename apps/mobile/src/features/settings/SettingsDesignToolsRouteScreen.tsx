@@ -1,4 +1,5 @@
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { useNavigation } from "@react-navigation/native";
 import {
   DESIGN_TOOL_PRESETS,
   DESIGN_TOOL_STATUS,
@@ -12,8 +13,9 @@ import {
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { isManagedSettingPath, type EnvironmentId, type McpServerConfig } from "@t3tools/contracts";
 import * as Equal from "effect/Equal";
+import { Atom } from "effect/reactivity";
 import { useGT, useMessages } from "gt-react-native";
-import { useRef, useState } from "react";
+import { use, useLayoutEffect, useState } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -25,6 +27,7 @@ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
@@ -33,32 +36,18 @@ import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-en
 export function SettingsDesignToolsRouteScreen() {
   const gt = useGT();
   const insets = useSafeAreaInsets();
-  const { selectedTargets, selectedProjectKey } = useSettingsEnvironmentFilter();
-  const firstId = selectedTargets[0]?.environmentId ?? null;
-  const [selectedId, setSelectedId] = useState<EnvironmentId | null>(firstId);
-  if (selectedId === null && firstId !== null) setSelectedId(firstId);
+  const { selectedIds, selectedTargets, selectedProjectKey } = useSettingsEnvironmentFilter();
+  const [lockedId, setLockedId] = useState<EnvironmentId | null>(null);
+  const explicitId = selectedIds?.size === 1 ? selectedIds.values().next().value : null;
+  const selectedId = explicitId ?? lockedId ?? selectedTargets[0]?.environmentId ?? null;
+  if (selectedId !== lockedId) setLockedId(selectedId);
   const environment = selectedTargets.find((entry) => entry.environmentId === selectedId);
+  const environmentMenu = useSettingsEnvironmentMenu({
+    singleEnvironment: environment?.environmentId ?? null,
+  });
 
   return (
-    <SettingsScreen
-      title={gt`Design tools`}
-      menus={
-        selectedTargets.length > 1 || (environment === undefined && selectedTargets.length > 0)
-          ? [
-              {
-                title: gt`Environment`,
-                icon: "desktopcomputer",
-                items: selectedTargets.map((entry) => ({
-                  id: entry.environmentId,
-                  title: entry.label,
-                  selected: entry === environment,
-                  onPress: () => setSelectedId(entry.environmentId),
-                })),
-              },
-            ]
-          : undefined
-      }
-    >
+    <SettingsScreen title={gt`Design tools`} menus={[environmentMenu]}>
       <ScreenScrollView
         className="flex-1"
         contentInsetAdjustmentBehavior="automatic"
@@ -136,23 +125,33 @@ function DesignToolCard({
       : !canWrite
         ? gt`This connection lacks permission to manage design tools.`
         : null;
-  const saveInFlight = useRef(false);
-  const [saving, setSaving] = useState(false);
+  const registry = use(RegistryContext);
+  const navigation = useNavigation();
+  const [pendingSave] = useState(() => Atom.make<AbortController | null>(null));
+  const attempt = useAtomValue(pendingSave);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drops a pending save's UI response when the card leaves the screen
+  useLayoutEffect(() => {
+    const dropResponse = () => registry.get(pendingSave)?.abort();
+    const unsubscribe = navigation.addListener("blur", dropResponse);
+    return () => {
+      unsubscribe();
+      dropResponse();
+    };
+  }, [navigation, pendingSave, registry]);
   const update = useAtomCommand(serverEnvironment.updateDesignTool, { reportFailure: true });
-  const disabled = saving || restriction !== null;
+  const disabled = attempt !== null || restriction !== null;
 
   async function save(next: McpServerConfig | null) {
-    if (disabled || status === "custom" || saveInFlight.current) return;
-    saveInFlight.current = true;
-    setSaving(true);
+    if (disabled || status === "custom" || registry.get(pendingSave) !== null) return;
+    const attempt = new AbortController();
+    registry.set(pendingSave, attempt);
     const result = await update({
       environmentId,
       input: { name, previous: saved ?? null, patch: { mcpServers: { [name]: next } } },
     }).finally(() => {
-      saveInFlight.current = false;
-      setSaving(false);
+      registry.set(pendingSave, null);
     });
-    if (isAtomCommandInterrupted(result)) return;
+    if (attempt.signal.aborted || isAtomCommandInterrupted(result)) return;
     if (result._tag === "Failure" || !Equal.equals(result.value.mcpServers[name] ?? null, next)) {
       Dialog.alert(gt`Could not save this design tool.`);
     }

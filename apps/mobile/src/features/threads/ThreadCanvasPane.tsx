@@ -24,7 +24,7 @@ import { SheetPane } from "../../components/ui/SheetPane";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { uuidv4 } from "../../lib/uuid";
-import { refreshAssetUrl, useAssetUrlState } from "../../state/assets";
+import { refreshAssetUrl, useLatestAssetGrant } from "../../state/assets";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentSession } from "../../state/session";
@@ -35,6 +35,8 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import { canvasBoardDocument, MAX_LIVE_CANVAS_FRAMES } from "./canvas-board-document";
 
 const canvasBoardAtom = createCanvasBoardAtom(connectionAtomRuntime);
+// Workspace grants last an hour. Reserve two minutes for time in transit before receipt.
+const CANVAS_GRANT_MAX_AGE_MS = 58 * 60_000;
 
 export function ThreadCanvasPane(props: {
   readonly threadRef: ScopedThreadRef;
@@ -371,23 +373,31 @@ function CanvasFramePreview(props: {
   readonly environmentId: EnvironmentId;
   readonly resource: Extract<AssetResource, { readonly _tag: "workspace-file" }>;
 }) {
-  const asset = useAssetUrlState(props.environmentId, props.resource, props.revision);
+  const { state: asset, receivedAt } = useLatestAssetGrant(
+    props.environmentId,
+    props.resource,
+    props.revision,
+  );
   const { index, webView } = props;
   const source =
     asset._tag === "Success"
-      ? JSON.stringify({
-          url: asset.url,
-          revision: asset.fileRevision ?? props.revision,
-          expiresAt: asset.expiresAt,
-        })
+      ? { url: asset.url, revision: asset.fileRevision ?? props.revision }
       : asset._tag === "Failure"
-        ? "null"
+        ? null
         : undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends the authorized asset URL to the board WebView
   useEffect(() => {
-    if (source !== undefined) {
-      webView.current?.injectJavaScript(`window.setCanvasPreview?.(${index}, ${source}); true;`);
-    }
-  }, [index, source, webView]);
+    if (source === undefined) return;
+    const grant =
+      source !== null && receivedAt !== null
+        ? {
+            ...source,
+            remainingMs: CANVAS_GRANT_MAX_AGE_MS - Math.max(0, Date.now() - receivedAt),
+          }
+        : null;
+    webView.current?.injectJavaScript(
+      `window.setCanvasPreview?.(${index}, ${JSON.stringify(grant)}); true;`,
+    );
+  }, [index, receivedAt, source, webView]);
   return null;
 }

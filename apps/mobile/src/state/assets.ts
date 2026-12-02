@@ -41,6 +41,11 @@ export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
 });
 
 const revisionedAssetUrl = makeRevisionedAssetUrlFamily(assetEnvironment.createUrl);
+// Canvas keeps the loaded document by revision and needs the timestamp of the latest grant.
+const latestRevisionedAssetUrl = makeRevisionedAssetUrlFamily(
+  assetEnvironment.createUrl,
+  () => Number.POSITIVE_INFINITY,
+);
 
 /**
  * Pass `revision` for a host file whose bytes can change under the same path; each new
@@ -51,6 +56,23 @@ export function useAssetUrlState(
   resource: AssetResource | null,
   revision?: string | null,
 ): AssetUrlState {
+  return useAssetUrlResult(environmentId, resource, revision, revisionedAssetUrl).state;
+}
+
+export function useLatestAssetGrant(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+  revision: string,
+) {
+  return useAssetUrlResult(environmentId, resource, revision, latestRevisionedAssetUrl);
+}
+
+function useAssetUrlResult(
+  environmentId: EnvironmentId | null,
+  resource: AssetResource | null,
+  revision: string | null | undefined,
+  revisionedUrl: typeof revisionedAssetUrl,
+) {
   const fileAccessSession = useEnvironmentQuery(
     environmentId === null ? null : environmentSession.sessionStateAtom(environmentId),
   );
@@ -73,7 +95,7 @@ export function useAssetUrlState(
       ? EMPTY_ASSET_URL_ATOM
       : revision === undefined
         ? assetEnvironment.createUrl({ environmentId, input: { resource } })
-        : revisionedAssetUrl({ environmentId, input: { resource }, revision }),
+        : revisionedUrl({ environmentId, input: { resource }, revision }),
   );
   const shared =
     blocked ??
@@ -81,10 +103,13 @@ export function useAssetUrlState(
       result,
       preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : null,
     );
-  return deriveAssetUrlState({
-    connectionPhase,
-    shared: shared._tag === "Failure" && result.waiting ? { _tag: "Loading" } : shared,
-  });
+  return {
+    state: deriveAssetUrlState({
+      connectionPhase,
+      shared: shared._tag === "Failure" && result.waiting ? { _tag: "Loading" } : shared,
+    }),
+    receivedAt: result._tag === "Success" ? result.timestamp : null,
+  };
 }
 
 export function useAssetUrl(

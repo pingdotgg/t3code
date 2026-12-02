@@ -2,7 +2,6 @@ import { canvasBounds, type CanvasFrame } from "@t3tools/shared/canvas";
 
 export const MAX_LIVE_CANVAS_FRAMES = 8;
 const TOUCH_TARGET_SIZE = 44;
-const RENEW_BEFORE_EXPIRY_MS = 2 * 60_000;
 
 const escapeHtml = (text: string) =>
   text
@@ -69,7 +68,7 @@ export function canvasBoardDocument(input: {
           <button type="button" data-open="${index}" title="${name}">
             <span>${name}</span>${width >= 180 ? `<small>${frame.width} × ${frame.height}</small>` : ""}${width >= 120 ? '<span aria-hidden="true">↗</span>' : ""}
           </button>
-          ${width >= 132 ? `<button type="button" data-add="${index}" aria-label="${escapeHtml(addToChatLabel)}" title="${escapeHtml(addToChatLabel)}" hidden>⊕</button>` : ""}
+          ${width >= 2 * TOUCH_TARGET_SIZE ? `<button type="button" data-add="${index}" aria-label="${escapeHtml(addToChatLabel)}" title="${escapeHtml(addToChatLabel)}" hidden>⊕</button>` : ""}
         </header>
         <div class="preview" data-title="${name}">
           <span hidden>${escapeHtml(previewFailedLabel)}</span>
@@ -92,9 +91,9 @@ export function canvasBoardDocument(input: {
   section { position: absolute; }
   header { display: flex; height: ${TOUCH_TARGET_SIZE}px; align-items: stretch; }
   button { border: 0; color: inherit; background: Canvas; font: inherit; cursor: pointer; }
-  button[data-open] { flex: 1; min-width: ${TOUCH_TARGET_SIZE}px; display: flex; align-items: center; gap: 8px; padding: 0 8px; }
+  button[data-open] { box-sizing: border-box; flex: 1; min-width: ${TOUCH_TARGET_SIZE}px; display: flex; align-items: center; gap: 8px; padding: 0 8px; }
   button[data-open] span:first-child { flex: 1; text-align: start; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  button[data-add] { min-width: ${TOUCH_TARGET_SIZE}px; font-size: 20px; }
+  button[data-add] { flex: 0 0 ${TOUCH_TARGET_SIZE}px; padding: 0; font-size: 20px; }
   small { opacity: 0.65; white-space: nowrap; }
   .preview { display: grid; place-items: center; overflow: hidden; position: relative; border-radius: 6px;
     background: color-mix(in srgb, CanvasText 5%, Canvas);
@@ -120,17 +119,12 @@ export function canvasBoardDocument(input: {
     if (button.dataset.add !== undefined) send("add", Number(button.dataset.add));
   });
   const intersecting = new Set();
-  const sources = new Map();
+  const grants = new Map();
   const loaded = new Map();
-  const renewing = new Map();
   let live = [];
   function clearPreview(index) {
-    const current = loaded.get(index);
-    if (current) {
-      clearTimeout(current.timer);
-      current.frame.remove();
-      loaded.delete(index);
-    }
+    loaded.get(index)?.frame.remove();
+    loaded.delete(index);
     previews[index].firstElementChild.hidden = true;
   }
   const observer = new IntersectionObserver((entries) => {
@@ -142,31 +136,33 @@ export function canvasBoardDocument(input: {
     const next = Array.from(intersecting).slice(0, ${MAX_LIVE_CANVAS_FRAMES});
     if (next.join() === live.join()) return;
     for (const index of live) {
-      if (!next.includes(index)) clearPreview(index);
+      if (!next.includes(index)) {
+        clearTimeout(grants.get(index)?.timer);
+        clearPreview(index);
+      }
     }
     const entered = next.filter((index) => !live.includes(index));
     live = next;
     send("visible", live);
     for (const index of entered) {
-      const source = sources.get(index);
-      if (source) showPreview(index, source);
+      const grant = grants.get(index);
+      if (grant) showPreview(index, grant);
     }
   });
   previews.forEach((preview) => observer.observe(preview));
-  function renew(index, url) {
-    if (renewing.get(index) === url) return;
-    renewing.set(index, url);
+  function renew(index, grant) {
+    if (grant.renewRequested) return;
+    grant.renewRequested = true;
     send("renew", index);
   }
-  function showPreview(index, source) {
-    const now = Date.now();
-    if (source.expiresAt <= now) {
-      renew(index, source.url);
+  function showPreview(index, grant) {
+    const remaining = grant.renewAt - Date.now();
+    if (remaining <= 0) {
+      renew(index, grant);
       return;
     }
-    const current = loaded.get(index)?.source;
-    if (current?.url === source.url ||
-        (current?.revision === source.revision && current.expiresAt - now > ${RENEW_BEFORE_EXPIRY_MS})) return;
+    grant.timer = setTimeout(() => renew(index, grant), remaining);
+    if (loaded.get(index)?.revision === grant.revision) return;
     clearPreview(index);
     const preview = previews[index];
     const frame = document.createElement("iframe");
@@ -174,23 +170,21 @@ export function canvasBoardDocument(input: {
     frame.setAttribute("tabindex", "-1");
     frame.setAttribute("aria-hidden", "true");
     frame.title = preview.dataset.title;
-    frame.src = source.url;
+    frame.src = grant.url;
     preview.append(frame);
-    const timer = setTimeout(() => {
-      const next = sources.get(index);
-      if (next && next.url !== source.url) showPreview(index, next);
-      else renew(index, source.url);
-    }, Math.max(0, source.expiresAt - now - ${RENEW_BEFORE_EXPIRY_MS}));
-    loaded.set(index, { frame, source, timer });
+    loaded.set(index, { frame, revision: grant.revision });
   }
   window.setCanvasPreview = (index, source) => {
     if (!live.includes(index)) return;
+    const previous = grants.get(index);
+    if (source && previous?.url === source.url) return;
+    clearTimeout(previous?.timer);
     if (source) {
-      sources.set(index, source);
-      showPreview(index, source);
+      const grant = { ...source, renewAt: Date.now() + source.remainingMs, renewRequested: false };
+      grants.set(index, grant);
+      showPreview(index, grant);
     } else {
-      sources.delete(index);
-      renewing.delete(index);
+      grants.delete(index);
       clearPreview(index);
       previews[index].firstElementChild.hidden = false;
     }
