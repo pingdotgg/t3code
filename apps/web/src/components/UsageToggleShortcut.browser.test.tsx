@@ -78,9 +78,14 @@ describe("usage toggle shortcut on Usage", () => {
           event.stopPropagation();
         }}
       />,
-      { router: "/usage" },
     );
-    using _commands = { [Symbol.dispose]: registerNavigationHistoryCommands(screen.router!) };
+    const router = screen.router;
+    if (!router) throw new Error("This test requires a router");
+    using _history = { [Symbol.dispose]: trackNavigationHistory(router.history) };
+    using _commands = { [Symbol.dispose]: registerNavigationHistoryCommands(router) };
+    await router.navigate({ to: "/usage" });
+    await router.navigate({ to: "/settings" });
+    await act(() => router.history.back());
     using back = vi.spyOn(window.history, "back").mockImplementation(() => undefined);
     using forward = vi.spyOn(window.history, "forward").mockImplementation(() => undefined);
     await userEvent.click(screen.getByRole("textbox", { name: "Editor" }));
