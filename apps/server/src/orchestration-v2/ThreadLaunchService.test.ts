@@ -3753,6 +3753,13 @@ it.effect("an agent's launch from an Auto thread says the setup script was skipp
     assert.equal(harness.runSetup.mock.calls.length, 0);
     // A bare "skipped" is what a project without a setup script records too.
     assert.match(stage?.detail ?? "", /Full access/);
+    // The setup card goes away after preparation; the thread keeps the reason.
+    const projection = yield* (yield* ThreadManagement.ThreadManagementService).getThreadProjection(
+      launched.threadId,
+    );
+    const notice = projection.turnItems.find((item) => item.type === "system_notice");
+    assert.equal(notice?.type === "system_notice" ? notice.runId : null, projection.runs[0]?.id);
+    assert.match(notice?.type === "system_notice" ? notice.message : "", /Full access/);
   }).pipe(Effect.provide(harness.layer));
 });
 
