@@ -213,6 +213,12 @@ it("shows scroll arrows only when the panel tabs and add button cannot fit", asy
       revealRequestId: 0,
     }),
   );
+  // Layer 6 caps an inline panel by the window, so the window has room for the wider container.
+  const viewportSize = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1400, 900);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewportSize.width, viewportSize.height),
+  };
   const container = document.createElement("div");
   container.style.cssText = "width: 320px; height: 200px; display: flex";
   // Layer 6 shows the arrows only on an inline strip; an embedded panel's notched tabs scroll by wheel.
