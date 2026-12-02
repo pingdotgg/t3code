@@ -7,7 +7,7 @@ version = "0.6.6"
 edition = "2024"
 license = "MIT"
 publish = false
-rust-version = "1.95"
+rust-version = "1.99"
 
 [workspace.dependencies]
 conn-ws = { path = "crates/conn-ws" }
@@ -21,7 +21,7 @@ conn-provider-support = { path = "crates/conn-provider-support" }
 conn-preview = { path = "crates/conn-preview" }
 command-fds = { version = "0.3.3", features = ["tokio"] }
 zip = { version = "9.6", default-features = false, features = ["deflate-flate2"] }
-nix = { version = "0.31", default-features = false, features = ["net"] }
+nix = { version = "0.32", default-features = false, features = ["net"] }
 conn-mcp = { path = "crates/conn-mcp" }
 conn-vcs = { path = "crates/conn-vcs" }
 conn-files = { path = "crates/conn-files" }
@@ -32,7 +32,7 @@ conn-devices = { path = "crates/conn-devices" }
 # Fixed-time scheduled tasks run on the server's local calendar, across daylight saving, as
 # the T3 server's `DateTime.withCurrentZoneLocal`. The system's tz database only: no bundled
 # copy. Cost measured in crates/conn-features/README.md.
-jiff = { version = "0.2.43", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+jiff = { version = "1.0", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 conn-source-control = { path = "crates/conn-source-control" }
 conn-source-control-core = { path = "crates/conn-source-control-core" }
 
@@ -48,10 +48,10 @@ tokio = { version = "1", default-features = false, features = [
   "macros",
 ] }
 # Third-party crates that more than one crate uses: one version for the workspace.
-# HMAC-SHA256 for signed URLs and tokens, diff hashes; shares `digest` with tungstenite's sha1.
-sha2 = { version = "0.10", default-features = false }
-# Tokens, keys and random ids from the OS random source; already in the tree through tungstenite.
-getrandom = "0.3"
+# HMAC-SHA256 for signed URLs and tokens, diff hashes; aligned with laravel-rust on digest 0.11.
+sha2 = { version = "0.11", default-features = false }
+# Tokens, keys and random ids from the OS random source; aligned with zip and laravel-rust on 0.4.
+getrandom = "0.4"
 # Process groups, signals and terminal calls through safe wrappers; no `unsafe` in our code.
 # Each crate adds the features it needs.
 rustix = { version = "1", default-features = false, features = ["std"] }
@@ -68,8 +68,7 @@ thiserror = "2"
 # conn-gpui uses) because it parsed the same messages with about 1/24 of the CPU time.
 pulldown-cmark = { version = "0.13.6", default-features = false }
 # v4 ids: the version and variant bits and the text form, in place of four hand-written copies.
-# Without its `v4` feature, which would bring getrandom 0.4 next to the 0.3 already in the
-# tree; conn-support fills the bytes from getrandom 0.3.
+# conn-support fills the bytes from getrandom 0.4 directly.
 uuid = { version = "1.29", default-features = false, features = ["std"] }
 # Text generator answers that the endpoint compresses: the T3 server's fetch asks for gzip and
 # deflate, so this server asks for them too and must decode them. Pure Rust (miniz_oxide).

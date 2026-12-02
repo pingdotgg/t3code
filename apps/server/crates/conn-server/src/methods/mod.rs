@@ -36,9 +36,10 @@ pub mod vcs;
 /// Services handlers may use. `None` until the owning track wires it in `main.rs`.
 #[derive(Clone, Default)]
 pub struct Deps {
-    /// The feature services, built in `feature_services` (`serve.rs`); the engine host and
-    /// `/mcp` hold the same struct. Without one, its methods are not served.
-    pub features: conn_mcp::Features,
+    /// The feature services, built in `feature_services` (`serve.rs`); the engine host holds
+    /// the same struct, and `/mcp` receives its port adapters. Without one, its methods are not
+    /// served.
+    pub features: crate::feature_ports::ServerFeatures,
     pub engine: Option<Arc<dyn Engine>>,
     /// The provider instances; `instances` changes them as the settings change.
     pub providers: conn_provider::ProviderSet,

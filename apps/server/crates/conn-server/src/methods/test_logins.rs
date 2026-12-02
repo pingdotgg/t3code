@@ -75,7 +75,7 @@ mod tests {
         register(
             &mut table,
             &Deps {
-                features: conn_mcp::Features {
+                features: crate::feature_ports::ServerFeatures {
                     test_logins: Some(conn_features::test_logins::TestLogins::new(&dir)),
                     ..Default::default()
                 },

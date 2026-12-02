@@ -51,7 +51,7 @@ mod tests {
         register(
             &mut table,
             &Deps {
-                features: conn_mcp::Features {
+                features: crate::feature_ports::ServerFeatures {
                     panels: Some(broker.clone()),
                     ..Default::default()
                 },
@@ -130,7 +130,7 @@ mod tests {
         register(
             &mut table,
             &Deps {
-                features: conn_mcp::Features {
+                features: crate::feature_ports::ServerFeatures {
                     panels: Some(conn_features::panels::PanelBroker::default()),
                     ..Default::default()
                 },
@@ -167,7 +167,7 @@ mod tests {
         register(
             &mut table,
             &Deps {
-                features: conn_mcp::Features {
+                features: crate::feature_ports::ServerFeatures {
                     panels: Some(broker.clone()),
                     ..Default::default()
                 },
@@ -203,7 +203,7 @@ mod tests {
         register(
             &mut table,
             &Deps {
-                features: conn_mcp::Features {
+                features: crate::feature_ports::ServerFeatures {
                     panels: Some(broker.clone()),
                     ..Default::default()
                 },

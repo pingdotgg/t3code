@@ -56,7 +56,7 @@ mod tests {
         register(
             &mut table,
             &Deps {
-                features: conn_mcp::Features {
+                features: crate::feature_ports::ServerFeatures {
                     secrets: Some(secrets),
                     ..Default::default()
                 },

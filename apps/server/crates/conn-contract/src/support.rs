@@ -39,7 +39,7 @@ impl Serialize for JsNumber {
 impl<'de> Deserialize<'de> for JsNumber {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         struct V;
-        impl de::Visitor<'_> for V {
+        impl<'de> de::Visitor<'de> for V {
             type Value = JsNumber;
             fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                 f.write_str("a number, \"NaN\", \"Infinity\" or \"-Infinity\"")
@@ -60,6 +60,24 @@ impl<'de> Deserialize<'de> for JsNumber {
                     "-Infinity" => Ok(JsNumber(f64::NEG_INFINITY)),
                     _ => Err(E::invalid_value(Unexpected::Str(v), &self)),
                 }
+            }
+            // Under `serde_json`'s `arbitrary_precision` feature, `#[serde(flatten)]` buffers
+            // numbers through `deserialize_any` as a single-key `"$serde_json::private::Number"`
+            // map holding the raw JSON number text.
+            fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<JsNumber, A::Error> {
+                let Some(key) = map.next_key::<String>()? else {
+                    return Err(de::Error::invalid_type(Unexpected::Map, &self));
+                };
+                if key != "$serde_json::private::Number" {
+                    return Err(de::Error::invalid_type(Unexpected::Map, &self));
+                }
+                let raw: String = map.next_value()?;
+                if map.next_key::<de::IgnoredAny>()?.is_some() {
+                    return Err(de::Error::invalid_type(Unexpected::Map, &self));
+                }
+                raw.parse::<f64>()
+                    .map(JsNumber)
+                    .map_err(|_| de::Error::invalid_value(Unexpected::Str(&raw), &self))
             }
         }
         d.deserialize_any(V)
@@ -307,5 +325,90 @@ pub mod optional_json {
         d: D,
     ) -> Result<Option<serde_json::Value>, D::Error> {
         serde_json::Value::deserialize(d).map(Some)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::JsNumber;
+    use crate::{
+        ClientServerSettingsPatchProjectSettingsOverridesValue,
+        ServerSettingsProjectSettingsOverridesValue,
+    };
+
+    #[test]
+    fn js_number_deserializes_numbers_special_strings_and_private_number_map() {
+        let float: JsNumber = serde_json::from_str("7.5").expect("float decodes");
+        assert_eq!(float, JsNumber(7.5), "float value");
+
+        let int: JsNumber = serde_json::from_str("-42").expect("negative integer decodes");
+        assert_eq!(int, JsNumber(-42.0), "negative integer value");
+
+        let nan: JsNumber = serde_json::from_str("\"NaN\"").expect("NaN string decodes");
+        assert!(nan.0.is_nan(), "NaN string produces NaN");
+
+        let inf: JsNumber = serde_json::from_str("\"Infinity\"").expect("Infinity decodes");
+        assert_eq!(inf, JsNumber(f64::INFINITY), "Infinity value");
+
+        let neg_inf: JsNumber = serde_json::from_str("\"-Infinity\"").expect("-Infinity decodes");
+        assert_eq!(neg_inf, JsNumber(f64::NEG_INFINITY), "-Infinity value");
+
+        for (raw, expected) in [("7.5", 7.5), ("0", 0.0), ("-42", -42.0), ("1.25e2", 125.0)] {
+            let input = format!(r#"{{"$serde_json::private::Number":"{raw}"}}"#);
+            let decoded: JsNumber =
+                serde_json::from_str(&input).expect("private number map decodes");
+            assert_eq!(decoded, JsNumber(expected), "private number map for {raw}");
+        }
+
+        for bad in [
+            r#"{}"#,
+            r#"{"other":"7.5"}"#,
+            r#"{"$serde_json::private::Number":"7.5","extra":"1"}"#,
+            r#"{"$serde_json::private::Number":"not-a-number"}"#,
+            r#"{"$serde_json::private::Number":7.5}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<JsNumber>(bad).is_err(),
+                "invalid map must fail: {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn flattened_project_overrides_decode_float_js_number() {
+        let direct: ServerSettingsProjectSettingsOverridesValue =
+            serde_json::from_str(r#"{"sidebarAutoSettleAfterDays":7.5,"extraKey":true}"#)
+                .expect("overrides with float decode");
+        assert_eq!(
+            direct.sidebar_auto_settle_after_days,
+            Some(Some(JsNumber(7.5))),
+            "direct float field"
+        );
+        assert_eq!(
+            direct.extra.get("extraKey"),
+            Some(&serde_json::Value::Bool(true)),
+            "flattened extra field preserved"
+        );
+
+        let arbitrary_precision_shape: ServerSettingsProjectSettingsOverridesValue =
+            serde_json::from_str(
+                r#"{"sidebarAutoSettleAfterDays":{"$serde_json::private::Number":"7.5"}}"#,
+            )
+            .expect("overrides with arbitrary_precision number map decode");
+        assert_eq!(
+            arbitrary_precision_shape.sidebar_auto_settle_after_days,
+            Some(Some(JsNumber(7.5))),
+            "private number map inside flattened overrides"
+        );
+
+        let patch: ClientServerSettingsPatchProjectSettingsOverridesValue = serde_json::from_str(
+            r#"{"sidebarAutoSettleAfterDays":{"$serde_json::private::Number":"3.25"}}"#,
+        )
+        .expect("patch overrides with arbitrary_precision number map decode");
+        assert_eq!(
+            patch.sidebar_auto_settle_after_days,
+            Some(Some(JsNumber(3.25))),
+            "private number map inside flattened patch overrides"
+        );
     }
 }

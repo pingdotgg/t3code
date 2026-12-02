@@ -36,9 +36,9 @@ conn-devices.workspace = true
 jiff.workspace = true
 conn-source-control.workspace = true
 axum = { workspace = true, features = ["form"] }
-# Already in the tree through tungstenite; fills tokens from the OS random source.
+# Fills tokens from the OS random source (workspace dependency).
 getrandom.workspace = true
-# Hashes credentials at rest; shares `digest` with tungstenite's sha1.
+# Hashes credentials at rest (workspace dependency).
 sha2.workspace = true
 serde.workspace = true
 serde_json.workspace = true

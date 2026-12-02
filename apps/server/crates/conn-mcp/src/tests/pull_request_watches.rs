@@ -71,6 +71,10 @@ fn with_host(base: Fixture, state: &'static str) -> Fixture {
         service,
         dir,
         keep_dir: false,
+        panels: None,
+        secrets: None,
+        annotations: None,
+        scheduled_tasks: None,
     }
 }
 

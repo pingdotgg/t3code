@@ -28,6 +28,7 @@ mod http_limits {
 pub use http_limits::MAX_MCP_BODY_BYTES;
 mod links;
 mod peers;
+pub mod ports;
 mod remote_tasks;
 mod sessions;
 pub mod snapshot;
@@ -41,30 +42,47 @@ pub use credentials::ThreadCredentialRequest;
 pub use peers::{
     LINKS_OFF_HERE, LinkAsk, LinkInfo, PeerCall, PeerFailure, PeerLimits, PeerSender, Peers,
 };
+pub use ports::{
+    AnnotationsPort, PanelPortError, PanelsPort, ScheduledTaskRunOutcome, ScheduledTaskUpsertError,
+    ScheduledTasksPort, SecretPermit, SecretsPort, TestLoginsPort,
+};
 pub use transport::Reply;
 pub use worktrees::WorktreeConfig;
 
-/// The feature services: one struct, built in one function (`feature_services` in the
-/// server's `serve.rs`) and held by the server's method dependencies (`Deps`), its engine
-/// host and [`McpConfig`]. `None`: the feature is off here, and its methods and tools are
-/// not served. It lives in this crate because no lower crate knows every one of them.
-#[derive(Clone, Debug, Default)]
+/// The feature services exposed to `/mcp` tools. `None`: the feature is off here, and its
+/// tools answer that it is not served.
+#[derive(Clone, Default)]
 pub struct Features {
     /// The browser: preview tabs and the HTML preview.
     pub preview: Option<conn_preview::tabs::Preview>,
     /// Device hosts; without them the device tools answer that device access is off.
     pub devices: Option<conn_devices::Devices>,
     /// Scheduled tasks; without it the scheduled task tools answer that they are not served.
-    pub scheduled_tasks: Option<conn_features::scheduled::ScheduledTasks>,
+    pub scheduled_tasks: Option<Arc<dyn ScheduledTasksPort>>,
     /// Annotations; without it the annotation tools answer that they are not served.
-    pub annotations: Option<conn_features::annotations::Annotations>,
+    pub annotations: Option<Arc<dyn AnnotationsPort>>,
     /// Shared by `secrets.answerRequest` and the agent secret tools.
-    pub secrets: Option<conn_features::secrets::SecretRequests>,
-    pub test_logins: Option<conn_features::test_logins::TestLogins>,
+    pub secrets: Option<Arc<dyn SecretsPort>>,
+    pub test_logins: Option<Arc<dyn TestLoginsPort>>,
     /// Shared by `panels.requests`, `panels.respond` and the agent panel tools.
-    pub panels: Option<conn_features::panels::PanelBroker>,
+    pub panels: Option<Arc<dyn PanelsPort>>,
     /// Each thread call's compact result, for ACP agents that drop it (`McpProviderSessions`).
     pub tool_results: Option<conn_provider::McpToolResults>,
+}
+
+impl std::fmt::Debug for Features {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Features")
+            .field("preview", &self.preview.is_some())
+            .field("devices", &self.devices.is_some())
+            .field("scheduled_tasks", &self.scheduled_tasks.is_some())
+            .field("annotations", &self.annotations.is_some())
+            .field("secrets", &self.secrets.is_some())
+            .field("test_logins", &self.test_logins.is_some())
+            .field("panels", &self.panels.is_some())
+            .field("tool_results", &self.tool_results.is_some())
+            .finish()
+    }
 }
 
 /// What the service needs from the server around it.

@@ -3799,7 +3799,7 @@ done
         let (addr, auth) = serve_with_deps(
             None,
             crate::methods::Deps {
-                features: conn_mcp::Features {
+                features: crate::feature_ports::ServerFeatures {
                     preview: Some(preview.clone()),
                     ..Default::default()
                 },
@@ -3881,7 +3881,7 @@ done
         let (addr, auth) = serve_with_deps(
             None,
             crate::methods::Deps {
-                features: conn_mcp::Features {
+                features: crate::feature_ports::ServerFeatures {
                     preview: Some(preview.clone()),
                     ..Default::default()
                 },

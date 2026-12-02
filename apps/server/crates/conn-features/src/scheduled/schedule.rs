@@ -57,14 +57,14 @@ fn next_fixed_time(
     let weekdays: Option<&[i64]> = fixed.weekdays.as_deref().filter(|w| !w.is_empty());
     let start = Timestamp::from_millisecond(from)
         .ok()?
-        .to_zoned(zone.clone());
+        .to_zoned_datetime(zone.clone());
     for offset in 0..=7_i64 {
         let day = start
             .date()
             .checked_add(jiff::Span::new().days(offset))
             .ok()?;
         let local = day.at(hour, minute, 0, 0);
-        let candidate = zone.to_ambiguous_zoned(local).compatible().ok()?;
+        let candidate = zone.to_ambiguous_zoned_datetime(local).compatible().ok()?;
         let at = candidate.timestamp().as_millisecond();
         if at <= from {
             continue;

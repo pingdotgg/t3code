@@ -31,7 +31,8 @@ pub(crate) fn local_offset_ms(zone: &TimeZone, local_ms: i64) -> i64 {
     } else if at < LOW {
         at += ((LOW - at) / CYCLE_MS + 1) * CYCLE_MS;
     }
-    let Ok(local) = Timestamp::from_millisecond(at).map(|ts| ts.to_zoned(TimeZone::UTC).datetime())
+    let Ok(local) =
+        Timestamp::from_millisecond(at).map(|ts| ts.to_zoned_datetime(TimeZone::UTC).datetime())
     else {
         return 0;
     };

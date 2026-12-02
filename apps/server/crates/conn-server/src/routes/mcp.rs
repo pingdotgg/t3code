@@ -51,7 +51,7 @@ pub fn service(deps: &Deps, listen_address: SocketAddr) -> Option<Arc<McpService
             })
         })),
         files: deps.files.clone(),
-        features: deps.features.clone(),
+        features: deps.features.to_mcp(),
         worktrees: Some(conn_mcp::WorktreeConfig {
             directory: Arc::new(move || crate::host::worktrees_dir(&directory)),
             settings: Arc::new(move || serde_json::Value::Object(defaults.settings.raw())),

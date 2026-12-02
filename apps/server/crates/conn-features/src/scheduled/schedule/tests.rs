@@ -34,7 +34,7 @@ fn skips_to_the_next_matching_fixed_time_weekday() {
     .expect("a next run");
     let local = jiff::Timestamp::from_millisecond(next)
         .expect("ts")
-        .to_zoned(la);
+        .to_zoned_datetime(la);
     assert_eq!(local.weekday().to_sunday_zero_offset(), 1, "Monday");
     assert_eq!((local.hour(), local.minute()), (9, 0), "09:00 local");
 }

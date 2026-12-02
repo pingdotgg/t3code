@@ -1,18 +1,18 @@
 //! Test-login metadata for the calling agent; secrets only enter the shared secret store.
 
 use super::{Args, Cx, ToolError, ToolResult, internal, str_arg};
+use crate::ports::TestLoginsPort;
 use conn_contract::{SaveTestLoginInput, TestLoginSummaryCreatedBy, from_json, to_json};
-use conn_features::test_logins::TestLogins;
 use conn_preview::relay::{
     RelayCall, RelayFailure, SECRETS_WITHHELD, SecretAccess, secrets_withheld_message,
 };
 use serde_json::{Value, json};
 
-fn store<'a>(cx: &'a Cx<'_>) -> Result<&'a TestLogins, ToolError> {
+fn store<'a>(cx: &'a Cx<'_>) -> Result<&'a dyn TestLoginsPort, ToolError> {
     cx.config()
         .features
         .test_logins
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| super::fail("capability_denied", "Test logins are not supported."))
 }
 pub(super) async fn save(cx: &Cx<'_>, args: &Args) -> ToolResult {
@@ -24,17 +24,14 @@ pub(super) async fn save(cx: &Cx<'_>, args: &Args) -> ToolResult {
         .save(input, TestLoginSummaryCreatedBy::Agent)
         .await
         .map(|s| to_json(&s))
-        .map_err(|e| ToolError::Message(e.to_string()))
+        .map_err(ToolError::Message)
 }
 pub(super) async fn request(cx: &Cx<'_>, args: &Args) -> ToolResult {
     cx.require_preview()?;
     let Some(host) = host(str_arg(args, "domain").unwrap_or_default()) else {
         return Ok(json!({"items":[]}));
     };
-    let list = store(cx)?
-        .list()
-        .await
-        .map_err(|e| ToolError::Message(e.to_string()))?;
+    let list = store(cx)?.list().await.map_err(ToolError::Message)?;
     let items: Vec<_> = list.items.into_iter()
         .filter(|login| self::host(&login.url).as_deref() == Some(&host))
         .map(|login| {
@@ -172,8 +169,8 @@ pub(super) async fn fill(cx: &Cx<'_>, args: &Args) -> ToolResult {
         ));
     }
     let saved = vec![login.url.clone()];
-    let Some(origin) = conn_features::test_logins::origin::matching_origin(&saved, url) else {
-        let hosts = conn_features::test_logins::origin::parse_saved_url(&login.url)
+    let Some(origin) = origin::matching_origin(&saved, url) else {
+        let hosts = origin::parse_saved_url(&login.url)
             .map(|target| target.host)
             .unwrap_or_else(|| "no website".to_owned());
         return Ok(json!({"status": "origin_mismatch",
@@ -188,16 +185,10 @@ pub(super) async fn fill(cx: &Cx<'_>, args: &Args) -> ToolResult {
             Ok(secrets) if field == "otp" => secrets
                 .otp_secret
                 .as_deref()
-                .and_then(conn_features::test_logins::totp::parse_totp_setup)
-                .map(|setup| {
-                    conn_features::test_logins::totp::totp_code(
-                        &setup,
-                        conn_support::time::now_ms(),
-                    )
-                }),
+                .and_then(|secret| store.totp_code(secret, conn_support::time::now_ms())),
             Ok(secrets) => Some(secrets.password),
             Err(error) => {
-                return Ok(json!({"status": "provider_unavailable", "message": error.to_string()}));
+                return Ok(json!({"status": "provider_unavailable", "message": error}));
             }
         },
     };
@@ -229,6 +220,97 @@ pub(super) async fn fill(cx: &Cx<'_>, args: &Args) -> ToolResult {
     };
     let status = filled["status"].as_str().unwrap_or("insert_failed");
     Ok(fill_result(status))
+}
+
+/// Which saved test-login URLs may fill which browser origins (`credentials/credentialOrigin.ts`).
+mod origin {
+    fn development_host(host: &str) -> bool {
+        let lower = host.to_ascii_lowercase();
+        if lower == "localhost"
+            || lower == "[::1]"
+            || lower.ends_with(".localhost")
+            || lower.ends_with(".test")
+        {
+            return true;
+        }
+        let mut parts = lower.split('.');
+        parts.next() == Some("127")
+            && parts.clone().count() == 3
+            && parts.all(|p| (1..=3).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
+    }
+
+    fn strip_www(host: &str) -> &str {
+        match host.get(..4) {
+            Some(prefix) if prefix.eq_ignore_ascii_case("www.") => host.get(4..).unwrap_or(host),
+            _ => host,
+        }
+    }
+
+    pub(super) struct SavedTarget {
+        pub(super) host: String,
+        pub(super) port: Option<u16>,
+        pub(super) schemes: Vec<&'static str>,
+    }
+
+    fn explicit_scheme(text: &str) -> bool {
+        let Some((scheme, _)) = text.split_once("://") else {
+            return false;
+        };
+        let mut chars = scheme.chars();
+        chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+            && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
+    }
+
+    pub(super) fn parse_saved_url(saved: &str) -> Option<SavedTarget> {
+        let trimmed = conn_support::text::js_trim(saved);
+        if trimmed.is_empty() {
+            return None;
+        }
+        let explicit = explicit_scheme(trimmed);
+        let url = url::Url::parse(&if explicit {
+            trimmed.to_owned()
+        } else {
+            format!("https://{trimmed}")
+        })
+        .ok()?;
+        let scheme: &'static str = match url.scheme() {
+            "https" => "https",
+            "http" => "http",
+            _ => return None,
+        };
+        let hostname = url.host_str().filter(|h| !h.is_empty())?;
+        let mut schemes = vec![scheme];
+        if !explicit && development_host(hostname) && scheme != "http" {
+            schemes.push("http");
+        }
+        Some(SavedTarget {
+            host: strip_www(&hostname.to_lowercase()).to_owned(),
+            port: url.port(),
+            schemes,
+        })
+    }
+
+    fn default_port(scheme: &str) -> u16 {
+        if scheme == "http" { 80 } else { 443 }
+    }
+
+    pub(super) fn matching_origin(saved_urls: &[String], tab_url: &str) -> Option<String> {
+        let tab = url::Url::parse(tab_url).ok()?;
+        let scheme = match tab.scheme() {
+            "https" => "https",
+            "http" => "http",
+            _ => return None,
+        };
+        let host = strip_www(&tab.host_str()?.to_lowercase()).to_owned();
+        let port = tab.port().unwrap_or_else(|| default_port(scheme));
+        saved_urls.iter().find_map(|saved| {
+            let target = parse_saved_url(saved)?;
+            (target.schemes.contains(&scheme)
+                && target.host == host
+                && target.port.unwrap_or_else(|| default_port(scheme)) == port)
+                .then(|| tab.origin().ascii_serialization())
+        })
+    }
 }
 
 #[cfg(test)]

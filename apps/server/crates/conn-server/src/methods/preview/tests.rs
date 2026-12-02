@@ -19,7 +19,7 @@ async fn clients_and_agents_share_tabs_events_errors_and_render_settings() {
     register(
         &mut table,
         &Deps {
-            features: conn_mcp::Features {
+            features: crate::feature_ports::ServerFeatures {
                 preview: Some(browser.clone()),
                 ..Default::default()
             },
@@ -101,7 +101,7 @@ async fn desktop_tabs_are_records_and_their_desktop_hosts_them_for_agents() {
     register(
         &mut table,
         &Deps {
-            features: conn_mcp::Features {
+            features: crate::feature_ports::ServerFeatures {
                 preview: Some(browser.clone()),
                 ..Default::default()
             },
@@ -278,7 +278,7 @@ async fn a_desktop_hosts_test_login_fills_only_with_the_scope_that_reads_them() 
     register(
         &mut table,
         &Deps {
-            features: conn_mcp::Features {
+            features: crate::feature_ports::ServerFeatures {
                 preview: Some(browser.clone()),
                 ..Default::default()
             },

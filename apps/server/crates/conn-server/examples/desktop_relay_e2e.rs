@@ -58,7 +58,7 @@ async fn run(state_dir: &Path, project: &Path) {
         engine: Some(engine.clone()),
         providers: vec![provider].into(),
         environment: Some(environment.clone()),
-        features: conn_mcp::Features {
+        features: conn_server::feature_ports::ServerFeatures {
             preview: Some(conn_preview::tabs::Preview::new(state_dir.join("browser"))),
             panels: Some(conn_features::panels::PanelBroker::default()),
             ..Default::default()

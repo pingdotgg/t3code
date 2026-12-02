@@ -2,16 +2,17 @@
 
 use conn_contract::from_json;
 use conn_engine::Engine;
-use conn_features::secrets::{SecretError, SecretRequests, terminal, turn_item, unsaved_note};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
+
+use crate::ports::{SecretPermit, SecretsPort};
 
 use super::{Args, Cx, ToolResult, encode, fail, str_arg, u64_arg};
 
 struct Card {
     engine: Arc<dyn Engine>,
     cancel: Option<Value>,
-    permit: Option<tokio::sync::OwnedSemaphorePermit>,
+    permit: Option<SecretPermit>,
 }
 impl Card {
     async fn close(&mut self) -> Result<(), String> {
@@ -34,8 +35,49 @@ impl Drop for Card {
         }
     }
 }
-fn error(e: SecretError) -> super::ToolError {
-    fail("orchestration_error", e.message())
+fn error(message: String) -> super::ToolError {
+    fail("orchestration_error", message)
+}
+
+fn turn_item<'a>(projection: &'a Value, id: &str) -> Option<&'a Value> {
+    projection
+        .get("turnItems")?
+        .as_array()?
+        .iter()
+        .find(|item| item.get("id").and_then(Value::as_str) == Some(id))
+}
+
+fn run<'a>(projection: &'a Value, id: &str) -> Option<&'a Value> {
+    projection
+        .get("runs")?
+        .as_array()?
+        .iter()
+        .find(|run| run.get("id").and_then(Value::as_str) == Some(id))
+}
+
+fn terminal(status: Option<&str>) -> bool {
+    !matches!(
+        status,
+        Some("preparing" | "starting" | "running" | "waiting" | "queued")
+    )
+}
+
+fn unsaved_note(status: &str) -> Value {
+    match status {
+        "declined" => Value::String(
+            "The user declined. Don't ask for it in chat or another way; say what's blocked and go on without it."
+                .to_owned(),
+        ),
+        "cancelled" => Value::String(
+            "The card closed with the run. Ask again with a new clientRequestId only if the secret is still needed."
+                .to_owned(),
+        ),
+        "timed_out" => Value::String(
+            "No answer in time. Don't ask in chat; ask again with a new clientRequestId only if it is still needed."
+                .to_owned(),
+        ),
+        _ => Value::Null,
+    }
 }
 
 pub(super) async fn request(cx: &Cx<'_>, args: &Args) -> ToolResult {
@@ -69,7 +111,7 @@ pub(super) async fn request(cx: &Cx<'_>, args: &Args) -> ToolResult {
         .config()
         .features
         .secrets
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| fail("capability_denied", "Secret requests are not supported."))?;
     let permit = secrets.reserve().map_err(error)?;
     let key = Cx::request_key(args);
@@ -147,7 +189,7 @@ pub(super) async fn request(cx: &Cx<'_>, args: &Args) -> ToolResult {
         let running = run
             .get("id")
             .and_then(Value::as_str)
-            .and_then(|id| conn_features::secrets::run(&projection, id));
+            .and_then(|id| self::run(&projection, id));
         if running.is_none_or(|r| terminal(r.get("status").and_then(Value::as_str))) {
             card.close().await.map_err(super::internal)?;
             break "cancelled".into();
@@ -187,7 +229,7 @@ fn card_status<'a>(projection: &'a Value, id: &str) -> Option<&'a str> {
     turn_item(projection, id)?.get("secretStatus")?.as_str()
 }
 async fn deliver(
-    secrets: &SecretRequests,
+    secrets: &dyn SecretsPort,
     thread: &str,
     item: &str,
     delivery: Option<&str>,

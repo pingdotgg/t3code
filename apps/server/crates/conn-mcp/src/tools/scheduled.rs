@@ -6,8 +6,9 @@
 use std::path::Path;
 
 use conn_contract::{ScheduledTask, ScheduledTaskThreadMode, to_json};
-use conn_features::scheduled::{self, Failure as TaskFailure, ScheduledTasks, UpsertInput};
 use serde_json::{Value, json};
+
+use crate::ports::{ScheduledTaskUpsertError, ScheduledTasksPort};
 
 use super::{
     Args, Cx, Limits, ToolError, ToolResult, bool_arg, fail, internal, str_arg,
@@ -17,17 +18,146 @@ use super::{
 /// `fullAccessRequired` in `McpToolAccess.ts`.
 const FULL_ACCESS_REQUIRED: &str = "Changing projects or environment settings needs a live full-access/default calling thread or a full-access client.";
 
-fn service<'a>(cx: &'a Cx<'_>) -> Result<&'a ScheduledTasks, ToolError> {
+/// `MIN_SCHEDULED_TASK_INTERVAL_MS`.
+const MIN_INTERVAL_MS: i64 = 60_000;
+
+fn service<'a>(cx: &'a Cx<'_>) -> Result<&'a dyn ScheduledTasksPort, ToolError> {
     cx.config()
         .features
         .scheduled_tasks
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| {
             fail(
                 "capability_denied",
                 "Scheduled tasks are not available here.",
             )
         })
+}
+
+/// `scheduledTaskThreadMode`: tasks stored before thread modes continue a bound thread.
+fn thread_mode_of(task: &ScheduledTask) -> ScheduledTaskThreadMode {
+    task.thread_mode.unwrap_or(if task.thread_id.is_none() {
+        ScheduledTaskThreadMode::NewThread
+    } else {
+        ScheduledTaskThreadMode::Continue
+    })
+}
+
+/// `resolveScheduledTaskBaseRef`: the primary remote's default branch (or `main`, `master`)
+/// when that remote ref exists, else a local `main` or `master`, else `main`.
+async fn base_ref(project_root: &Path) -> String {
+    use conn_vcs::repo::{primary_remote, ref_exists, remote_default_branch};
+    const CONVENTIONAL: [&str; 2] = ["main", "master"];
+    if let Ok(Some(remote)) = primary_remote(project_root).await {
+        let default = remote_default_branch(project_root, &remote)
+            .await
+            .ok()
+            .flatten();
+        for branch in default.iter().map(String::as_str).chain(CONVENTIONAL) {
+            let full = format!("refs/remotes/{remote}/{branch}");
+            if ref_exists(project_root, &full).await.unwrap_or(false) {
+                return format!("{remote}/{branch}");
+            }
+        }
+    }
+    for branch in CONVENTIONAL {
+        if ref_exists(project_root, &format!("refs/heads/{branch}"))
+            .await
+            .unwrap_or(false)
+        {
+            return branch.to_owned();
+        }
+    }
+    "main".to_owned()
+}
+
+/// `parseTimeOfDay`: `H:MM` or `HH:MM`, after trimming.
+fn parse_time_of_day(value: &str) -> Option<(i8, i8)> {
+    let (hour, minute) = value.trim().split_once(':')?;
+    let all_digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    if !(all_digits(hour) && all_digits(minute)) || hour.len() > 2 || minute.len() != 2 {
+        return None;
+    }
+    let hour: i8 = hour.parse().ok()?;
+    let minute: i8 = minute.parse().ok()?;
+    ((0..24).contains(&hour) && (0..60).contains(&minute)).then_some((hour, minute))
+}
+
+/// `isIsoWithOffset`: `YYYY-MM-DDTHH:MM[:SS[.fff]]` with `Z` or `±HH:MM`, a real day, and a
+/// UTC time in years 0 to 9999.
+fn iso_with_offset_millis(value: &str) -> Option<i64> {
+    let b = value.as_bytes();
+    let digit = |i: usize| b.get(i).is_some_and(u8::is_ascii_digit);
+    let at = |i: usize, c: u8| b.get(i) == Some(&c);
+    let date_ok = (0..4).all(digit) && at(4, b'-') && digit(5) && digit(6) && at(7, b'-');
+    let time_ok = digit(8) && digit(9) && at(10, b'T') && digit(11) && digit(12) && at(13, b':');
+    if !(date_ok && time_ok && digit(14) && digit(15)) {
+        return None;
+    }
+    let hour = value.get(11..13).and_then(|h| h.parse::<u8>().ok());
+    let minute = value.get(14..16).and_then(|m| m.parse::<u8>().ok());
+    if !(hour.is_some_and(|h| h < 24) && minute.is_some_and(|m| m < 60)) {
+        return None;
+    }
+    let mut i = 16;
+    if at(i, b':') {
+        if !(digit(i + 1) && digit(i + 2)) {
+            return None;
+        }
+        if value
+            .get(i + 1..i + 3)
+            .and_then(|s| s.parse::<u8>().ok())
+            .is_none_or(|s| s > 59)
+        {
+            return None;
+        }
+        i += 3;
+        if at(i, b'.') {
+            let start = i + 1;
+            i = start;
+            while digit(i) {
+                i += 1;
+            }
+            if i == start {
+                return None;
+            }
+        }
+    }
+    let offset_ok = match b.get(i..) {
+        Some(b"Z") => true,
+        Some([b'+' | b'-', h1, h2, b':', m1, m2]) => {
+            [h1, h2, m1, m2].iter().all(|c| c.is_ascii_digit())
+        }
+        _ => false,
+    };
+    if !offset_ok {
+        return None;
+    }
+    let normalized = if at(16, b':') {
+        value.to_owned()
+    } else {
+        format!(
+            "{}:00{}",
+            value.get(..16).unwrap_or_default(),
+            value.get(16..).unwrap_or_default()
+        )
+    };
+    let ms = conn_support::time::millis_from_iso(&normalized)?;
+    // 0000-01-01 to before 10000-01-01, UTC.
+    (-62_167_219_200_000..253_402_300_800_000)
+        .contains(&ms)
+        .then_some(ms)
+}
+
+fn check_once_run_at(object: &Value) -> Result<(), String> {
+    let run_at = object
+        .get("runAt")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .ok_or_else(|| "Invalid schedule: runAt must be a string".to_owned())?;
+    iso_with_offset_millis(run_at)
+        .ok_or_else(|| "Expected an ISO date and time with an offset.".to_owned())?;
+    Ok(())
 }
 
 /// `scheduledTaskSummary`. No task here has a webhook, so no URL or signature field.
@@ -39,7 +169,7 @@ fn summary(task: &ScheduledTask) -> Value {
         "enabled": task.enabled,
         "projectId": task.project_id,
         "boundThreadId": task.thread_id,
-        "freshSession": scheduled::thread_mode_of(task) == ScheduledTaskThreadMode::FreshSession,
+        "freshSession": thread_mode_of(task) == ScheduledTaskThreadMode::FreshSession,
         "schedule": to_json(&task.schedule),
         "nextRunAt": task.next_run_at,
         "lastRunStatus": to_json(&task.last_run_status),
@@ -80,7 +210,7 @@ async fn workspace_strategy(cx: &Cx<'_>, bound: bool, project_id: &str) -> ToolR
     let root = project["workspaceRoot"].as_str().unwrap_or_default();
     Ok(json!({
         "type": "worktree",
-        "baseRef": scheduled::base_ref(Path::new(root)).await,
+        "baseRef": base_ref(Path::new(root)).await,
         "startFromOrigin": true,
     }))
 }
@@ -96,21 +226,18 @@ fn bind_refusal(parent: Option<&Value>) -> ToolError {
     )
 }
 
-fn upsert_input(value: Value) -> Result<UpsertInput, ToolError> {
-    serde_json::from_value(value).map_err(|e| internal(format!("bad scheduled task input: {e}")))
-}
-
 async fn save(
-    service: &ScheduledTasks,
-    input: UpsertInput,
+    service: &dyn ScheduledTasksPort,
+    input: Value,
     verb: &str,
 ) -> Result<ScheduledTask, ToolError> {
     service.upsert(input).await.map_err(|error| match error {
-        TaskFailure::Task(error) => fail(
+        ScheduledTaskUpsertError::Task(message) => fail(
             "orchestration_error",
-            format!("Could not {verb} task: {}", error.message),
+            format!("Could not {verb} task: {message}"),
         ),
-        TaskFailure::Invalid(message) => ToolError::InvalidParams(message),
+        ScheduledTaskUpsertError::Invalid(message) => ToolError::InvalidParams(message),
+        ScheduledTaskUpsertError::Internal(message) => internal(message),
     })
 }
 
@@ -145,7 +272,7 @@ fn check_schedule(value: &Value) -> Result<Value, String> {
             Some(every) if every <= 0.0 => {
                 Err(at("[\"everyMs\"]", "Expected a value greater than 0"))
             }
-            Some(every) if every < scheduled::schedule::MIN_INTERVAL_MS as f64 => Err(at(
+            Some(every) if every < MIN_INTERVAL_MS as f64 => Err(at(
                 "[\"everyMs\"]",
                 "Expected a value greater than or equal to 60000",
             )),
@@ -153,7 +280,7 @@ fn check_schedule(value: &Value) -> Result<Value, String> {
         },
         Some("fixed_time") => {
             if let Some(time) = object.get("timeOfDay").and_then(Value::as_str)
-                && scheduled::schedule::parse_time_of_day(time).is_none()
+                && parse_time_of_day(time).is_none()
             {
                 return Err(at(
                     "[\"timeOfDay\"]",
@@ -172,9 +299,9 @@ fn check_schedule(value: &Value) -> Result<Value, String> {
             }
             Ok(object)
         }
-        Some("once") => match scheduled::schedule::decode_upsert_schedule(&object) {
-            Err(error) => Err(at("[\"runAt\"]", &error.0)),
-            Ok(_) => Ok(object),
+        Some("once") => match check_once_run_at(&object) {
+            Err(error) => Err(at("[\"runAt\"]", &error)),
+            Ok(()) => Ok(object),
         },
         // Webhooks and unknown kinds go on to the service, which answers them.
         _ => Ok(object),
@@ -264,7 +391,7 @@ async fn create(cx: &Cx<'_>, args: &Args) -> ToolResult {
     if let Some(key) = str_arg(args, "clientRequestId") {
         input["commandId"] = json!(cx.stable_id("command", "schedule-task", key));
     }
-    let task = save(service, upsert_input(input)?, "schedule").await?;
+    let task = save(service, input, "schedule").await?;
     Ok(summary(&task))
 }
 
@@ -272,7 +399,7 @@ async fn create(cx: &Cx<'_>, args: &Args) -> ToolResult {
 /// so editing its prompt cannot run work above the caller's limits.
 async fn load_task(
     cx: &Cx<'_>,
-    service: &ScheduledTasks,
+    service: &dyn ScheduledTasksPort,
     id: &str,
     limits: &Limits,
 ) -> Result<ScheduledTask, ToolError> {
@@ -340,7 +467,7 @@ async fn update(cx: &Cx<'_>, args: &Args, id: &str) -> ToolResult {
     } else {
         workspace_strategy(cx, thread_id.is_some(), &existing.project_id).await?
     };
-    let stored_mode = scheduled::thread_mode_of(&existing);
+    let stored_mode = thread_mode_of(&existing);
     let thread_mode = if fresh.is_none() && bind.is_none() {
         stored_mode
     } else if fresh
@@ -370,7 +497,7 @@ async fn update(cx: &Cx<'_>, args: &Args, id: &str) -> ToolResult {
         "createdBy": to_json(&existing.created_by),
         "creationSource": to_json(&existing.creation_source),
     });
-    let task = save(service, upsert_input(input)?, "update scheduled").await?;
+    let task = save(service, input, "update scheduled").await?;
     Ok(summary(&task))
 }
 
@@ -401,10 +528,10 @@ pub(super) async fn delete(cx: &Cx<'_>, args: &Args) -> ToolResult {
     let service = service(cx)?;
     let id = str_arg(args, "scheduledTaskId").unwrap_or_default();
     let existing = load_task(cx, service, id, &limits).await?;
-    service.delete(&existing.id).await.map_err(|error| {
+    service.delete(&existing.id).await.map_err(|message| {
         fail(
             "orchestration_error",
-            format!("Could not delete scheduled task: {}", error.message),
+            format!("Could not delete scheduled task: {message}"),
         )
     })?;
     Ok(json!({ "scheduledTaskId": existing.id, "deleted": true }))
@@ -425,7 +552,7 @@ pub(super) async fn run_now(cx: &Cx<'_>, args: &Args) -> ToolResult {
     let outcome = service
         .run_now(id)
         .await
-        .map_err(|error| fail("orchestration_error", error.message))?;
+        .map_err(|message| fail("orchestration_error", message))?;
     let mut result = json!({
         "taskId": outcome.task.id,
         "threadId": outcome.thread_id,

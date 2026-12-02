@@ -44,7 +44,7 @@ pub struct EngineHooks {
     pub mcp: Option<Arc<McpService>>,
     /// A closed thread's device sessions and a deleted thread's scheduled tasks and preview
     /// tabs go through them (`ResourceCleanupService`).
-    pub features: conn_mcp::Features,
+    pub features: crate::feature_ports::ServerFeatures,
     /// Compacts idle Claude threads before their prompt cache expires.
     pub idle_compaction: Option<Arc<crate::idle_compaction::IdleCompaction>>,
     /// A deleted thread or a stopped session may free a worktree.
@@ -93,7 +93,7 @@ impl Host {
         self.hooks()?.mcp.as_ref()
     }
 
-    fn features(&self) -> Option<&conn_mcp::Features> {
+    fn features(&self) -> Option<&crate::feature_ports::ServerFeatures> {
         self.hooks().map(|h| &h.features)
     }
 
@@ -1143,7 +1143,7 @@ mod tests {
         let host = cleanup_host(&dir);
         let previews = conn_preview::tabs::Preview::new(dir.clone());
         host.attach(EngineHooks {
-            features: conn_mcp::Features {
+            features: crate::feature_ports::ServerFeatures {
                 preview: Some(previews.clone()),
                 ..Default::default()
             },

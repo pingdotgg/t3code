@@ -646,7 +646,7 @@ async fn feature_services(
     engine: &Arc<dyn Engine>,
     inert: bool,
     tool_results: conn_provider::McpToolResults,
-) -> conn_mcp::Features {
+) -> crate::feature_ports::ServerFeatures {
     let secrets = conn_features::secrets::SecretRequests::new(
         state_dir,
         engine.clone(),
@@ -663,7 +663,7 @@ async fn feature_services(
         })
         .await;
     // Every field by name: a new service fails to compile until it has its line here.
-    conn_mcp::Features {
+    crate::feature_ports::ServerFeatures {
         preview: Some(conn_preview::tabs::Preview::new(state_dir.to_owned())),
         panels: Some(conn_features::panels::PanelBroker::default()),
         secrets: Some(secrets),

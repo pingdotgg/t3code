@@ -51,7 +51,7 @@ async fn run(state_dir: &Path, project: &Path, config_out: &Path) {
     let mut deps = Deps {
         engine: Some(engine.clone()),
         providers: vec![provider].into(),
-        features: conn_mcp::Features {
+        features: conn_server::feature_ports::ServerFeatures {
             panels: Some(conn_features::panels::PanelBroker::default()),
             ..Default::default()
         },

@@ -6,6 +6,7 @@ pub mod auth;
 pub mod cli;
 pub mod diagnostics;
 pub mod environment;
+pub mod feature_ports;
 pub mod home;
 pub mod host;
 pub mod http;

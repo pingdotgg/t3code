@@ -15,7 +15,7 @@ pub(super) async fn open(cx: &Cx<'_>, args: &Args) -> ToolResult {
         .config()
         .features
         .panels
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| fail("capability_denied", "Panel requests are not supported."))?;
     let panel = str_arg(args, "panel").unwrap_or_default();
     let browser = panel == "browser";
@@ -90,7 +90,7 @@ pub(super) async fn list_tools(cx: &Cx<'_>, args: &Args) -> ToolResult {
         .config()
         .features
         .panels
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| fail("capability_denied", "Panel requests are not supported."))?;
     if !broker.has_desktop() {
         return Err(ToolError::Message(
@@ -159,7 +159,7 @@ pub(super) async fn call_tool(cx: &Cx<'_>, args: &Args) -> ToolResult {
         .config()
         .features
         .panels
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| fail("capability_denied", "Panel requests are not supported."))?;
     if !broker.has_desktop() {
         return Err(ToolError::Message(
@@ -215,7 +215,7 @@ pub(super) async fn set_route(cx: &Cx<'_>, args: &Args) -> ToolResult {
         .config()
         .features
         .panels
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| fail("capability_denied", "Panel requests are not supported."))?;
     if !broker.has_desktop() {
         return Err(ToolError::Message(
@@ -293,7 +293,7 @@ const DESKTOP_TAB_WAIT: Duration = Duration::from_secs(10);
 /// `tabId` drive it. Never falls back to the server's own browser.
 async fn browser_tab(
     cx: &Cx<'_>,
-    broker: &conn_features::panels::PanelBroker,
+    broker: &dyn crate::ports::PanelsPort,
     caller: &crate::ThreadCaller,
     args: &Args,
 ) -> ToolResult {
@@ -383,7 +383,7 @@ pub(super) async fn database_query(cx: &Cx<'_>, args: &Args) -> ToolResult {
         .config()
         .features
         .panels
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| fail("capability_denied", "Panel requests are not supported."))?;
     let request = AgentPanelRequest {
         request_id: "pending".into(),
@@ -454,7 +454,7 @@ pub(super) async fn invoke(cx: &Cx<'_>, name: &str, args: &Args) -> ToolResult {
         .config()
         .features
         .panels
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| fail("capability_denied", "Panel requests are not supported."))?;
     let response = broker
         .show(

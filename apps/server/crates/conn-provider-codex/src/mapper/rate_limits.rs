@@ -17,7 +17,11 @@ pub(super) fn message_reset(message: &str, failed: &str, zone: Option<&str>) -> 
         .and_then(|s| TimeZone::get(s.trim_start_matches(':')).ok())
         .unwrap_or_else(TimeZone::system);
     let (date, clock, period) = match words.as_slice() {
-        [clock, period] => (failed.to_zoned(zone.clone()).date(), *clock, *period),
+        [clock, period] => (
+            failed.to_zoned_datetime(zone.clone()).date(),
+            *clock,
+            *period,
+        ),
         [month, day, year, clock, period] => {
             let month = [
                 "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",

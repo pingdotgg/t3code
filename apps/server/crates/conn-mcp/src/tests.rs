@@ -21,6 +21,10 @@ struct Fixture {
     dir: PathBuf,
     /// Set by [`reopen`]: the next fixture opens the same folder.
     keep_dir: bool,
+    panels: Option<conn_features::panels::PanelBroker>,
+    secrets: Option<conn_features::secrets::SecretRequests>,
+    annotations: Option<conn_features::annotations::Annotations>,
+    scheduled_tasks: Option<conn_features::scheduled::ScheduledTasks>,
 }
 
 impl Drop for Fixture {
@@ -126,6 +130,13 @@ fn build_fixture(
     config.providers = providers;
     config.host = host.or_else(|| Some(Arc::new(threads_handoff::FilesHost(files.clone()))));
     let engine = Arc::new(SqliteEngine::open(config).unwrap());
+    let panels = conn_features::panels::PanelBroker::default();
+    let test_logins = conn_features::test_logins::TestLogins::new(&dir);
+    let secrets = conn_features::secrets::SecretRequests::new(
+        &dir,
+        engine.clone(),
+        Arc::new(conn_features::clock::SystemClock),
+    );
     let service = McpService::new(McpConfig {
         listen_address: "0.0.0.0:4711".parse().unwrap(),
         refresh_provider,
@@ -145,13 +156,9 @@ fn build_fixture(
         clone_repository: None,
         features: crate::Features {
             preview: Some(conn_preview::tabs::Preview::new(dir.clone())),
-            panels: Some(conn_features::panels::PanelBroker::default()),
-            test_logins: Some(conn_features::test_logins::TestLogins::new(&dir)),
-            secrets: Some(conn_features::secrets::SecretRequests::new(
-                &dir,
-                engine.clone(),
-                Arc::new(conn_features::clock::SystemClock),
-            )),
+            panels: Some(feature_ports::panels(panels.clone())),
+            test_logins: Some(feature_ports::test_logins(test_logins)),
+            secrets: Some(feature_ports::secrets(secrets.clone())),
             tool_results: Some(conn_provider::McpToolResults::default()),
             ..crate::Features::default()
         },
@@ -166,6 +173,10 @@ fn build_fixture(
         service,
         dir,
         keep_dir: false,
+        panels: Some(panels),
+        secrets: Some(secrets),
+        annotations: None,
+        scheduled_tasks: None,
     }
 }
 
@@ -2019,10 +2030,18 @@ async fn fixture_with_tasks(name: &str) -> Fixture {
         clock: Arc::new(conn_features::clock::SystemClock),
         zone: jiff::tz::TimeZone::UTC,
         runner: Arc::new(conn_features::scheduled::EngineRunner::new(engine.clone())),
-        secret_requests: base.service.config.features.secrets.clone(),
+        secret_requests: base.secrets.clone(),
         start_timer: false,
     })
     .await;
+    let annotations = conn_features::annotations::Annotations::new(
+        &base.dir,
+        Arc::new(conn_features::clock::SystemClock),
+        Arc::new(conn_features::annotations::EngineProjects(
+            base.service.config.engine.clone(),
+        )),
+    );
+    let panels = conn_features::panels::PanelBroker::default();
     let config = &base.service.config;
     let service = McpService::new(McpConfig {
         listen_address: "0.0.0.0:4711".parse().unwrap(),
@@ -2040,24 +2059,23 @@ async fn fixture_with_tasks(name: &str) -> Fixture {
         providers: config.providers.clone(),
         files: config.files.clone(),
         features: crate::Features {
-            scheduled_tasks: Some(tasks),
-            annotations: Some(conn_features::annotations::Annotations::new(
-                &base.dir,
-                Arc::new(conn_features::clock::SystemClock),
-                Arc::new(conn_features::annotations::EngineProjects(
-                    config.engine.clone(),
-                )),
-            )),
-            panels: Some(conn_features::panels::PanelBroker::default()),
+            scheduled_tasks: Some(feature_ports::scheduled_tasks(tasks.clone())),
+            annotations: Some(feature_ports::annotations(annotations.clone())),
+            panels: Some(feature_ports::panels(panels.clone())),
             ..config.features.clone()
         },
     });
     let dir = base.dir.clone();
+    let secrets = base.secrets.clone();
     std::mem::forget(base);
     Fixture {
         service,
         dir,
         keep_dir: false,
+        panels: Some(panels),
+        secrets,
+        annotations: Some(annotations),
+        scheduled_tasks: Some(tasks),
     }
 }
 
@@ -2389,7 +2407,7 @@ async fn plain_failure(c: &mut Client<'_>, tool: &str, args: Value) -> String {
 #[tokio::test(flavor = "current_thread")]
 async fn annotation_tools_claim_complete_and_release_the_callers_annotations() {
     let f = fixture_with_tasks("annotations-flow").await;
-    let store = f.service.config.features.annotations.clone().unwrap();
+    let store = f.annotations.clone().unwrap();
     let mut first = annotation("first", "Make the button bigger");
     first.screenshot = Some(format!(
         "data:image/jpeg;base64,{}",
@@ -2463,7 +2481,7 @@ async fn annotation_tools_claim_complete_and_release_the_callers_annotations() {
 #[tokio::test(flavor = "current_thread")]
 async fn annotation_tools_report_a_conflict_and_refuse_callers_outside_a_thread() {
     let f = fixture_with_tasks("annotations-refuse").await;
-    let store = f.service.config.features.annotations.clone().unwrap();
+    let store = f.annotations.clone().unwrap();
     store
         .create(&project_id(), annotation("only", "Fix the header"))
         .await
@@ -2525,6 +2543,7 @@ async fn annotation_tools_report_a_conflict_and_refuse_callers_outside_a_thread(
 }
 
 mod delegate_worktree;
+mod feature_ports;
 mod peers;
 mod shared_runtime;
 mod threads_handoff;
@@ -2771,7 +2790,7 @@ async fn secret_answers_are_one_use_project_scoped_persistent_and_absent_from_ev
     assert_eq!(row["pendingRuntimeRequest"]["userOnly"], true);
     assert_eq!(row["pendingRuntimeRequest"]["id"], card["id"]);
     let answer = json!({"threadId":thread,"turnItemId":card["id"],"answer":{"type":"save","secret":"test-answer"}});
-    let secrets = f.service.config.features.secrets.as_ref().unwrap();
+    let secrets = f.secrets.as_ref().unwrap();
     secrets
         .answer(from_json(answer.clone()).unwrap())
         .await
@@ -2849,7 +2868,7 @@ async fn secret_file_delivery_and_pasted_values_retry_without_replacing_the_firs
     let f = fixture("secret-file");
     let mut swamp = Client::open(&f.service, client(true)).await;
     let thread = launch_as_swamp(&mut swamp, "Secrets", "hang", "full-access", "default").await;
-    let secrets = f.service.config.features.secrets.as_ref().unwrap();
+    let secrets = f.secrets.as_ref().unwrap();
     let ask = ask_secret(
         &f,
         &thread,
@@ -2936,7 +2955,7 @@ async fn secret_decline_timeout_stop_and_aborted_call_close_the_card() {
     let f = fixture("secret-closed");
     let mut swamp = Client::open(&f.service, client(true)).await;
     let thread = launch_as_swamp(&mut swamp, "Secrets", "hang", "full-access", "default").await;
-    let secrets = f.service.config.features.secrets.as_ref().unwrap();
+    let secrets = f.secrets.as_ref().unwrap();
     let ask = ask_secret(&f, &thread, json!({"label":"Declined","reason":"Fixture"}));
     let card = await_secret_card(&f, &thread, "Declined").await;
     secrets
@@ -3008,7 +3027,7 @@ async fn panel_open_delivers_each_panel_to_the_callers_desktop_and_stays_hidden(
     let mut swamp = Client::open(&f.service, client(true)).await;
     not_offered(&mut swamp, "panel_open", json!({"panel":"files"})).await;
     let thread = launch_as_swamp(&mut swamp, "Panels", "hang", "full-access", "default").await;
-    let broker = f.service.config.features.panels.as_ref().unwrap();
+    let broker = f.panels.as_ref().unwrap();
     let mut desktop = broker.subscribe().unwrap();
     let mut agent = Client::open(&f.service, agent_of(&f, &thread)).await;
 
@@ -3131,7 +3150,7 @@ async fn panel_addon_proxy_lists_and_calls_tools_and_reports_errors() {
     )
     .await;
     let thread = launch_as_swamp(&mut swamp, "AddonPanels", "hang", "full-access", "default").await;
-    let broker = f.service.config.features.panels.as_ref().unwrap();
+    let broker = f.panels.as_ref().unwrap();
     let mut agent = Client::open(&f.service, agent_of(&f, &thread)).await;
 
     // Without a connected desktop, both tools return a clear actionable error.
@@ -3469,10 +3488,10 @@ async fn saved_secret_refs_sign_webhooks_with_project_scope_one_use_and_safe_rep
         json!({"label":"Signing key","reason":"Test webhook","clientRequestId":"sign-key"}),
     );
     let card = await_secret_card(&f, &thread, "Signing key").await;
-    f.service.config.features.secrets.as_ref().unwrap().answer(from_json(json!({"threadId":thread,"turnItemId":card["id"],"answer":{"type":"save","secret":"test-sign-key"}})).unwrap()).await.unwrap();
+    f.secrets.as_ref().unwrap().answer(from_json(json!({"threadId":thread,"turnItemId":card["id"],"answer":{"type":"save","secret":"test-sign-key"}})).unwrap()).await.unwrap();
     let saved = ask.await.unwrap();
     let signature = json!({"header":"x-signature","encoding":"hex","prefix":"sha256=","secretRef":saved["secretRef"],"secret":"must-not-replace-the-ref"});
-    let tasks = f.service.config.features.scheduled_tasks.as_ref().unwrap();
+    let tasks = f.scheduled_tasks.as_ref().unwrap();
     let wrong = tasks.upsert(from_json(json!({"title":"Wrong project","prompt":"Hello","enabled":true,"projectId":"other-project","schedule":{"type":"webhook","signature":signature},"workspaceStrategy":{"type":"root"},"modelSelection":{"instanceId":"claudeAgent","model":"claude-haiku-5-5"},"runtimeMode":"full-access","interactionMode":"default"})).unwrap()).await.unwrap_err();
     assert!(
         wrong.to_string().contains("already used or does not exist"),
@@ -3924,7 +3943,7 @@ async fn mcp_panel_tools_relay_to_the_mac_and_keep_caller_guards() {
             .await;
         assert_eq!(response["error"]["code"], -32602, "{name}: {response}");
     }
-    let broker = f.service.config.features.panels.as_ref().unwrap();
+    let broker = f.panels.as_ref().unwrap();
     let mut desktop = broker.subscribe().unwrap();
     let mut obsolete = broker.subscribe().unwrap();
     let connect = agent.ok("mcp_connect",json!({"name":"stub","url":"http://127.0.0.1/mcp","headers":{"X-Test":"stub"},"focusWindow":false}));
@@ -3985,7 +4004,7 @@ async fn database_query_forwards_to_the_desktop_and_returns_its_result() {
             .await
             .contains("No Conn desktop app")
     );
-    let broker = f.service.config.features.panels.as_ref().unwrap();
+    let broker = f.panels.as_ref().unwrap();
     let mut desktop = broker.subscribe().unwrap();
     let database = json!({"connection":"Development","columns":["id"],"rowCount":30.0,"rows":[{"id":1}],"truncated":true});
     let (result, ()) = tokio::join!(
@@ -4122,7 +4141,7 @@ async fn mcp_panel_actions_use_the_ninety_second_action_timeout() {
     )
     .await;
     let mut agent = Client::open(&f.service, agent_of(&f, &thread)).await;
-    let broker = f.service.config.features.panels.as_ref().unwrap();
+    let broker = f.panels.as_ref().unwrap();
     let mut desktop = broker.subscribe().unwrap();
     for (name, args, key, result) in [
         (
@@ -6988,7 +7007,7 @@ async fn browser_calls_default_to_the_desktop_and_leave_it_only_for_a_named_serv
     let mut agent = Client::open(&f.service, agent_of(&f, &thread)).await;
     let preview = f.service.config.features.preview.clone().unwrap();
     let environment = f.service.config.environment_id.clone();
-    let broker = f.service.config.features.panels.as_ref().unwrap();
+    let broker = f.panels.as_ref().unwrap();
     let log = Arc::new(std::sync::Mutex::new(Vec::new()));
     let tag = |reply: &Value| {
         reply["result"]["structuredContent"]["error"]["_tag"]
@@ -7178,7 +7197,7 @@ async fn desktop_rig(name: &str) -> DesktopRig {
     drop(client);
     let preview = f.service.config.features.preview.clone().unwrap();
     let environment = f.service.config.environment_id.clone();
-    let broker = f.service.config.features.panels.clone().unwrap();
+    let broker = f.panels.clone().unwrap();
     DesktopRig {
         preview,
         environment,

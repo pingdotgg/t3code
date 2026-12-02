@@ -3,21 +3,32 @@
 //! thread's project. Every failure reaches the agent as its plain message, as Effect's
 //! `McpServer` renders this toolkit's declared errors.
 
-use conn_features::annotations::{AnnotationError, Annotations, is_annotation_id};
 use serde_json::{Value, json};
+
+use crate::ports::AnnotationsPort;
 
 use super::{Args, Cx, ToolError, ToolResult, bool_arg, str_arg};
 
-fn store<'a>(cx: &'a Cx<'_>) -> Result<&'a Annotations, ToolError> {
+/// `AnnotationId`: `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,199}$`.
+fn is_annotation_id(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    bytes.first().is_some_and(u8::is_ascii_alphanumeric)
+        && bytes.len() <= 200
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
+}
+
+fn store<'a>(cx: &'a Cx<'_>) -> Result<&'a dyn AnnotationsPort, ToolError> {
     cx.config()
         .features
         .annotations
-        .as_ref()
+        .as_deref()
         .ok_or_else(|| ToolError::Message("Annotations are not available here.".into()))
 }
 
-fn tagged(error: AnnotationError) -> ToolError {
-    ToolError::Message(error.to_string())
+fn tagged(error: String) -> ToolError {
+    ToolError::Message(error)
 }
 
 /// An access refusal, as plain text.

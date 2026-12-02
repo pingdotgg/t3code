@@ -18,8 +18,6 @@ conn-provider.workspace = true
 conn-files.workspace = true
 conn-vcs.workspace = true
 conn-terminal.workspace = true
-# Scheduled tasks for `schedule_task` and its siblings.
-conn-features.workspace = true
 # The device service behind `device_list`, `device_open`, `device_screenshot` and `device_close`.
 conn-devices.workspace = true
 # The host definition registry: pull request keys, URLs and chains for the link tools.
@@ -37,6 +35,8 @@ url = "2"
 # Already in the binary (conn-server): `write_pull_request_guides` starts four guides at a time.
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 [dev-dependencies]
+# Integration tests wire the concrete feature stores behind the port traits.
+conn-features.workspace = true
 conn-support = { workspace = true, features = ["test-util"] }
 # The scheduled task tests pick UTC (workspace dependency).
 jiff.workspace = true
