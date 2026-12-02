@@ -101,8 +101,23 @@ const INTERPRETERS: Record<string, Interpreter> = {
   fish: {
     language: "fish",
     inline: flagIn("-c", "--command"),
-    // Bundles like -lc and -ic; a c after -C, -d, -o or -p is that option's value.
+    // Bundles like -lc and -ic; a c after a value option such as -C or -d is that option's value.
     shortFlags: /^-(?!-)[hilnNPv]*/u,
+    valueOptions: new Set([
+      "-C",
+      "--init-command",
+      "-d",
+      "--debug",
+      "-D",
+      "--debug-stack-frames",
+      "-o",
+      "--debug-output",
+      "-p",
+      "--profile",
+      "--profile-startup",
+      "-f",
+      "--features",
+    ]),
     stdin: "without-script-file",
   },
   node: {
