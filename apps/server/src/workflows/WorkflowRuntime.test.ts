@@ -24,6 +24,8 @@ import WorkflowRunTagsMigration from "../persistence/Migrations/115_WorkflowRunT
 import WorkflowMailSenderMigration from "../persistence/Migrations/117_WorkflowMailSender.ts";
 import WorkflowPoolsMigration from "../persistence/Migrations/118_WorkflowPools.ts";
 import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowRunSubject.ts";
+import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
+import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
 import { type AgentResult, WorkflowAgentError, WorkflowAgents } from "./WorkflowAgents.ts";
 import * as WorkflowEngine from "./WorkflowEngine.ts";
 import * as WorkflowRuntime from "./WorkflowRuntime.ts";
@@ -47,7 +49,10 @@ workflow("greet", { version: 1, payload: Schema.Struct({}), returns: Schema.Stri
  * stands in for the real one, which needs the clock to run for as long as it is up.
  */
 const setup = Effect.fn("setup")(function* (
-  wrap: (fileSystem: FileSystem.FileSystem) => FileSystem.FileSystem = (fileSystem) => fileSystem,
+  wrap: (
+    fileSystem: FileSystem.FileSystem,
+    folder: { readonly path: string; readonly info: FileSystem.File.Info },
+  ) => FileSystem.FileSystem = (fileSystem) => fileSystem,
   engine?: (definitions: ReadonlyArray<WorkflowDefinition>) => Layer.Layer<Workflows.Workflows>,
   agents?: WorkflowAgents["Service"],
   store?: typeof WorkflowStore.layer,
@@ -66,9 +71,12 @@ const setup = Effect.fn("setup")(function* (
       Effect.andThen(WorkflowMailSenderMigration),
       Effect.andThen(WorkflowPoolsMigration),
       Effect.andThen(WorkflowRunSubjectMigration),
+      Effect.andThen(WorkflowOpenedRunReceiptsMigration),
+      Effect.andThen(WorkflowRunTagIndexMigration),
     ),
     database,
   );
+  const folder = { path: directory, info: yield* fileSystem.stat(directory) };
   const made = WorkflowRuntime.make(
     Effect.succeed(
       (definitions: ReadonlyArray<WorkflowDefinition>) =>
@@ -85,7 +93,7 @@ const setup = Effect.fn("setup")(function* (
     ),
     directory,
     Effect.succeed(true),
-  ).pipe(Effect.provideService(FileSystem.FileSystem, wrap(fileSystem)));
+  ).pipe(Effect.provideService(FileSystem.FileSystem, wrap(fileSystem, folder)));
   return { fileSystem, at, directory, made, runtime: Layer.effectContext(made) };
 });
 
@@ -442,13 +450,73 @@ import * as Effect from "effect/Effect";
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+// Node keeps an imported module by its address, so a helper the file imports must load again too.
+it.live("a file loads again with the current version of the helpers it imports", () =>
+  Effect.gen(function* () {
+    const { at, fileSystem } = yield* setup();
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    yield* fileSystem.writeFileString(at("_helpers.ts"), 'export const x = "old";\n');
+    yield* fileSystem.writeFileString(
+      at("demo.ts"),
+      'import { x } from "./_helpers.ts";\nT3.workflow("demo", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () => Effect.succeed(x));\n',
+    );
+    const twice = `
+      import * as NodeFS from "node:fs";
+      import * as NodePath from "node:path";
+      import * as NodeServices from "@effect/platform-node/NodeServices";
+      import * as Effect from "effect/Effect";
+      import { loadDefinitions } from ${JSON.stringify(new URL("./WorkflowRuntime.ts", import.meta.url).href)};
+      const file = process.argv.at(-1);
+      const helpers = NodePath.join(NodePath.dirname(file), "_helpers.ts");
+      const program = Effect.gen(function* () {
+        const first = yield* loadDefinitions(file, 1);
+        NodeFS.writeFileSync(helpers, 'export const x = "new";\\nexport const y = "added";\\n');
+        NodeFS.writeFileSync(file, NodeFS.readFileSync(file, "utf8").replace("{ x }", "{ x, y }").replace("version: 1", "version: 2"));
+        const second = yield* loadDefinitions(file, 2).pipe(
+          Effect.map((loaded) => loaded.map((definition) => definition.version)),
+          Effect.catchCause((cause) => Effect.succeed(String(cause))),
+        );
+        return [first.map((definition) => definition.version), second];
+      });
+      console.log(JSON.stringify(await Effect.runPromise(Effect.provide(program, NodeServices.layer))));
+    `;
+    const child = yield* spawner.spawn(
+      ChildProcess.make(process.execPath, ["--input-type=module", "--eval", twice, at("demo.ts")], {
+        cwd: import.meta.dirname,
+      }),
+    );
+    const [stdout, stderr] = yield* Effect.all(
+      [
+        child.stdout.pipe(Stream.decodeText(), Stream.mkString),
+        child.stderr.pipe(Stream.decodeText(), Stream.mkString),
+      ],
+      { concurrency: "unbounded" },
+    );
+    assert.equal(stdout.trim(), "[[1],[2]]", stderr);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("loads a workflow edited on disk after the folder watch recovers", () =>
   Effect.gen(function* () {
     const lost = yield* Deferred.make<void>();
     let attempts = 0;
     const { fileSystem, at, runtime } = yield* setup(
-      (real) => ({
+      (real, folder) => ({
         ...real,
+        // The once-a-second probe that reopens the watch must not wait on real I/O: the test
+        // clock moves on without it, and the probe's next tick would never come.
+        stat: (entry) => (entry === folder.path ? Effect.succeed(folder.info) : real.stat(entry)),
+        readLink: (entry) =>
+          entry === folder.path
+            ? Effect.fail(
+                PlatformError.systemError({
+                  _tag: "InvalidData",
+                  module: "FileSystem",
+                  method: "readLink",
+                  pathOrDescriptor: entry,
+                }),
+              )
+            : real.readLink(entry),
         watch: (directory, options) =>
           Stream.unwrap(
             Effect.suspend(() => {
@@ -478,10 +546,12 @@ it.effect("loads a workflow edited on disk after the folder watch recovers", () 
       const before = (yield* definitions.read).revision;
       yield* Deferred.await(lost);
       yield* fileSystem.writeFileString(at("greet.ts"), greet("hello"));
-      yield* TestClock.adjust("2 minutes");
+      // Recovery probes the folder with real I/O between ticks, so one big adjust can end before
+      // the next tick or the reload's debounce is waiting on the clock.
       yield* Workflows.wholeLists(workflows.watch).pipe(
         Stream.filter((snapshot) => (snapshot.definition?.revision ?? 0) > before),
         Stream.runHead,
+        Effect.raceFirst(Effect.forever(TestClock.adjust("1 second"))),
       );
       const loaded = (yield* definitions.read).files.find((file) => file.name === "greet.ts");
       assert.deepStrictEqual(loaded?.workflows, ["greet@1"]);

@@ -40,7 +40,7 @@
   <text x="400" y="142" class="sub">Threads, history, settings</text>
   <rect x="380" y="180" width="300" height="72" rx="10" class="card"/>
   <text x="400" y="210" class="label">Coding agents</text>
-  <text x="400" y="232" class="sub">Claude Code, Codex, Cursor, OpenCode…</text>
+  <text x="400" y="232" class="sub">Claude Code, Codex, Grok Build, OpenCode…</text>
   <rect x="380" y="270" width="300" height="72" rx="10" class="card"/>
   <text x="400" y="300" class="label">Your projects</text>
   <text x="400" y="322" class="sub">Repos, worktrees, terminals</text>

@@ -194,7 +194,6 @@ import {
   updateClientSettings,
 } from "~/hooks/useSettings";
 import { I18nProvider } from "~/i18n/I18nProvider";
-import { initializeI18n } from "~/i18n/initializeI18n";
 import { startI18n, whenLocaleReady } from "~/i18n/runtime";
 import { ensureLocalApi } from "~/localApi";
 import FilePreviewPanel from "./FilePreviewPanel";
@@ -2194,14 +2193,14 @@ it("groups a truncated preview's byte count in the app language, not the browser
       byteLength: 2_345_678,
       truncated: true,
     };
-    await using screen = await render(<I18nProvider>{filePreview("flow.mmd")}</I18nProvider>);
+    await using screen = await render(<I18nProvider>{filePreview("flow.mmd")}</I18nProvider>, {
+      locale: false,
+    });
     const byteCount = () => /einer (\S+) Byte/.exec(screen.container.textContent ?? "")?.[1];
     await vi.waitFor(() => expect(byteCount()).toBe("2.345.678"));
   } finally {
     await setLanguage("en");
     __resetClientSettingsPersistenceForTests();
-    // Restore the GT fallback locale for tests that render without an I18nProvider.
-    initializeI18n(() => {});
   }
 });
 
@@ -2319,4 +2318,30 @@ it("selects only notebook content on Cmd/Ctrl+A", async () => {
   await userEvent.click(screen.getByText("Quarterly analysis notes."));
   await userEvent.keyboard(selectAllKey);
   expectNotebookOnlySelection();
+});
+
+it("does not carry the copied indicator to another file", async () => {
+  using _settings = setup();
+  state.file = {
+    relativePath: "alpha.txt",
+    contents: "alpha\n",
+    byteLength: 6,
+    truncated: false,
+  };
+  await using screen = await render(filePreview("alpha.txt"));
+  using _write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+
+  await screen.getByRole("button", { name: "Copy contents" }).click();
+  await expect.element(screen.getByRole("button", { name: "Copied" })).toBeVisible();
+
+  state.file = {
+    relativePath: "beta.txt",
+    contents: "beta\n",
+    byteLength: 5,
+    truncated: false,
+  };
+  await screen.rerender(filePreview("beta.txt"));
+  // Check immediately: polling assertions can wait out useCopyToClipboard's 2s reset timer.
+  expect(screen.getByRole("button", { name: "Copied" }).query()).toBeNull();
+  await expect.element(screen.getByRole("button", { name: "Copy contents" })).toBeVisible();
 });

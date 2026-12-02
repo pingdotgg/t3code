@@ -847,6 +847,10 @@ it.effect.each([
               exitCode: Effect.succeed(
                 ChildProcessSpawner.ExitCode(config || windows ? 0 : exitCode),
               ),
+              exitStatus: Effect.succeed({
+                _tag: "Exited",
+                code: ChildProcessSpawner.ExitCode(config || windows ? 0 : exitCode),
+              }),
               isRunning: Effect.succeed(false),
               kill: () => Effect.void,
               stdin: Sink.drain,
@@ -1370,7 +1374,13 @@ it.effect.each(["shutdown", "close"] as const)(
         return yield* agentDeviceSession(open.threadId, LOCAL_DEVICE_HOST_ID, deviceId);
       }, Effect.provide(NodeCrypto.layer));
       const session = yield* bind(input);
+      // A thread that only has the device in its panel has no agent-device session to claim it.
+      yield* service.open(other);
+      expect(yield* service.agentClaims(target(threadId))).toEqual([]);
       yield* bind(other);
+      expect((yield* service.agentClaims(target(threadId))).map((claim) => claim.threadId)).toEqual(
+        [other.threadId],
+      );
       expect(capture).toBe(1);
       expect(launchers.size).toBe(2);
       if (operation === "shutdown") yield* service.shutdown(input);
@@ -1514,6 +1524,9 @@ it.effect("leaves a session its host leases to every thread open when one thread
       expect(agent.session).toBe("lease-session");
       yield* service.agentLauncher({ ...target, targetArgs: agent.args });
     }
+    expect(
+      yield* service.agentClaims({ threadId: threads[0]!, hostId: LOCAL_DEVICE_HOST_ID, deviceId }),
+    ).toEqual([]);
     yield* service.close({ threadId: threads[0]! });
     expect(released).toEqual([]);
   }).pipe(
@@ -1931,6 +1944,7 @@ it.effect("reconciles SSH host settings without publishing no-op changes", () =>
               stderr: Stream.empty,
               all: Stream.empty,
               exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+              exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
               isRunning: Effect.succeed(false),
               kill: () => Effect.void,
               stdin: Sink.drain,
@@ -2239,6 +2253,48 @@ describe("agent session release on close", () => {
       expect(
         closedSessions.map((body) => (body as { params: { session: string } }).params.session),
       ).toEqual(names);
+    }),
+  );
+
+  it.effect("keeps an idle claim whose thread resumed while its release waited for the lock", () =>
+    Effect.gen(function* () {
+      const { service, closedSessions } = yield* fixture();
+      yield* service.configure({ enabled: true, agentAccessEnabled: true });
+      const holder = ThreadId.make("holder");
+      const claim = yield* openClaim(service, holder);
+      const running = yield* Ref.make(false);
+      const reads = yield* Ref.make(0);
+      const idle = Ref.update(reads, (count) => count + 1).pipe(
+        Effect.andThen(Ref.get(running)),
+        Effect.map((isRunning) => !isRunning),
+      );
+      const locked = yield* Deferred.make<void>();
+      const unlock = yield* Deferred.make<void>();
+      const blocker = yield* service
+        .withLifecycleLock(
+          Deferred.succeed(locked, undefined).pipe(Effect.andThen(Deferred.await(unlock))),
+        )
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(locked);
+      const releasing = yield* service.releaseIdleClaim(claim, idle).pipe(Effect.forkChild);
+      yield* Effect.yieldNow;
+      // The release is parked on the lock without having judged the holder yet.
+      expect(yield* Ref.get(reads)).toBe(0);
+      yield* Ref.set(running, true);
+      yield* Deferred.succeed(unlock, undefined);
+      yield* Fiber.join(blocker);
+      expect(yield* Fiber.join(releasing)).toBe(false);
+      expect((yield* service.state).sessions).toEqual([claim]);
+      expect(closedSessions).toEqual([]);
+
+      yield* service.close({ threadId: holder });
+      const reopened = yield* openClaim(service, holder, claim.deviceId);
+      yield* Ref.set(running, false);
+      // A claim read before a reopen does not release the reopened session.
+      expect(yield* service.releaseIdleClaim(claim, idle)).toBe(false);
+      expect(yield* service.releaseIdleClaim(reopened, idle)).toBe(true);
+      expect((yield* service.state).sessions).toEqual([]);
+      expect(closedSessions).toHaveLength(2);
     }),
   );
 
