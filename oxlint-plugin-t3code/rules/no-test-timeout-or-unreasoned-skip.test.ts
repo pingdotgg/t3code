@@ -92,6 +92,17 @@ describe(RULE, () => {
   );
 
   rule.invalid(
+    "reports vi.setConfig timeouts through an alias",
+    `
+      import { vi } from "vitest";
+      const testApi = vi;
+
+      testApi.setConfig({ testTimeout: 30_000 });
+    `,
+    assertTimeoutMessage,
+  );
+
+  rule.invalid(
     "reports a skip whose comment has no issue",
     `
       import { it } from "@effect/vitest";
