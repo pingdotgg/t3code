@@ -90,6 +90,7 @@ import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
+import * as InstalledChrome from "./InstalledChrome.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
@@ -767,8 +768,19 @@ const make = Effect.gen(function* () {
   const contexts = new ServerBrowserContexts({
     profilesDir: NodePath.join(config.stateDir, "server-browser", "profiles"),
     idleBrowserMs: 5 * 60_000,
-    executable: () => runPromise(previewBrowser.executable),
-    chrome: { version: PreviewBrowser.VERSION, platform: host.platform },
+    // Read at each launch, since the OS can update an installed Chrome while the server runs.
+    executable: () =>
+      Effect.runPromiseWith(launchServices)(
+        Effect.gen(function* () {
+          const installed = yield* InstalledChrome.find(host.platform, PreviewBrowser.VERSION);
+          if (Option.isSome(installed)) {
+            return { ...installed.value, engine: "installed-chrome" as const };
+          }
+          const path = yield* previewBrowser.executable;
+          return { path, version: PreviewBrowser.VERSION, engine: "shell" as const };
+        }),
+      ),
+    platform: host.platform,
     // An agent scope keeps Chrome out of the server's memory protection and OOM score.
     launcher: async (executable) => {
       const launch = await runPromise(

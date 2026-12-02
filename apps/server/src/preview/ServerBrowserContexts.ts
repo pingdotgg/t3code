@@ -53,7 +53,15 @@ const stubWorkerBadges = (client: Browser | BrowserContext) => {
 
 interface Options {
   readonly profilesDir: string;
-  readonly executable: () => Promise<string>;
+  /**
+   * The browser to launch, its version (which names Chrome in the user agent) and its engine. A
+   * persistent profile that installed Chrome has opened is never opened by the shell.
+   */
+  readonly executable: () => Promise<{
+    readonly path: string;
+    readonly version: string;
+    readonly engine: "installed-chrome" | "shell";
+  }>;
   /**
    * A path that starts `executable`, such as one that moves Chrome out of the server's cgroup.
    * Released after the whole launch call, since Playwright retries the same path after a glibc race.
@@ -63,8 +71,7 @@ interface Options {
   ) => Promise<{ readonly path: string; readonly release: () => Promise<void> } | undefined>;
   readonly diagnose?: (executable: string, cause: unknown) => Promise<unknown>;
   readonly env?: NodeJS.ProcessEnv;
-  /** Names Chrome in the browser's own user agent, which is all a service worker ever sends. */
-  readonly chrome: { readonly version: string; readonly platform: NodeJS.Platform };
+  readonly platform: NodeJS.Platform;
   /** Closes the shared browser once it has held no context for this long. */
   readonly idleBrowserMs?: number;
   readonly onContextClose?: (context: BrowserContext) => void;
@@ -83,9 +90,15 @@ const UA_SYSTEMS: Partial<Record<NodeJS.Platform, string>> = {
   win32: "Windows NT 10.0; Win64; x64",
 };
 
+/** Names the engine that last opened a persistent profile, inside the profile directory. */
+const PROFILE_ENGINE_MARKER = ".t3-browser-engine";
+
 const chromeToken = (major: string) => `Chrome/${major}.0.0.0`;
 
-const chromeUserAgent = (chrome: Options["chrome"]) => {
+const chromeUserAgent = (chrome: {
+  readonly version: string;
+  readonly platform: NodeJS.Platform;
+}) => {
   const major = /^\d+/.exec(chrome.version)?.[0];
   const system = UA_SYSTEMS[chrome.platform];
   return major && system
@@ -147,12 +160,13 @@ export class ServerBrowserContexts {
   }
 
   private async launchOptions() {
-    const executable = await this.options.executable();
+    const { path: executable, version, engine } = await this.options.executable();
     const env = this.options.env ?? process.env;
     // A page's override never reaches its workers, so the browser itself must name Chrome.
-    const userAgent = chromeUserAgent(this.options.chrome);
+    const userAgent = chromeUserAgent({ version, platform: this.options.platform });
     return {
       executable,
+      engine,
       env,
       args: [
         "--disable-gpu",
@@ -182,17 +196,19 @@ export class ServerBrowserContexts {
 
   private sharedBrowser() {
     if (!this.browser) {
-      const launched = this.launchOptions().then(async ({ executable, ...options }) => {
-        const { chromium } = loadPlaywright();
-        const browser = await this.launch(executable, (executablePath) =>
-          chromium.launch({ ...options, executablePath }),
-        );
-        stubWorkerBadges(browser);
-        browser.on("disconnected", () => {
-          if (this.browser === launched) this.browser = undefined;
-        });
-        return browser;
-      });
+      const launched = this.launchOptions().then(
+        async ({ executable, engine: _engine, ...options }) => {
+          const { chromium } = loadPlaywright();
+          const browser = await this.launch(executable, (executablePath) =>
+            chromium.launch({ ...options, executablePath }),
+          );
+          stubWorkerBadges(browser);
+          browser.on("disconnected", () => {
+            if (this.browser === launched) this.browser = undefined;
+          });
+          return browser;
+        },
+      );
       this.browser = launched;
       void launched.catch(() => {
         if (this.browser === launched) this.browser = undefined;
@@ -266,7 +282,8 @@ export class ServerBrowserContexts {
     }
     const directory = this.profileDirectory(profileId);
     await NodeFSP.mkdir(directory, { recursive: true });
-    const { executable, ...options } = await this.launchOptions();
+    const { executable, engine, ...options } = await this.launchOptions();
+    await this.claimProfileEngine(directory, profileId, engine);
     const { chromium } = loadPlaywright();
     const context = await this.launch(executable, (executablePath) =>
       chromium.launchPersistentContext(directory, {
@@ -277,6 +294,34 @@ export class ServerBrowserContexts {
     );
     stubWorkerBadges(context);
     return context;
+  }
+
+  /**
+   * Chromium on Linux does not refuse a profile a newer build wrote and may discard stores it cannot
+   * read, so a profile installed Chrome has opened is never handed to the older shell.
+   */
+  private async claimProfileEngine(
+    directory: string,
+    profileId: string,
+    engine: "installed-chrome" | "shell",
+  ) {
+    const marker = NodePath.join(directory, PROFILE_ENGINE_MARKER);
+    const recorded = await NodeFSP.readFile(marker, "utf8").then(
+      (text) => text.trim(),
+      (cause: unknown) => {
+        if ((cause as NodeJS.ErrnoException | undefined)?.code === "ENOENT") return undefined;
+        throw cause;
+      },
+    );
+    if (engine === "installed-chrome") {
+      if (recorded !== "installed-chrome") await NodeFSP.writeFile(marker, "installed-chrome\n");
+      return;
+    }
+    if (recorded === "installed-chrome") {
+      throw new Error(
+        `Browser profile "${profileId}" was used with installed Google Chrome, and installed Chrome is not usable now, so chrome-headless-shell will not open it: an older browser could discard data a newer one wrote, such as sign-in cookies. Restore Google Chrome (at least the pinned version) and retry, or clear the profile.`,
+      );
+    }
   }
 
   private profileDirectory(profileId: string) {
