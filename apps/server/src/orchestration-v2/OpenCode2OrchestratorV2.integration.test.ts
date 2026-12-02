@@ -75,7 +75,11 @@ const mcpRules = (name: string) => [
   },
   { action: "t3u-*", resource: "*", effect: "deny" },
 ];
-const FULL_ACCESS = [{ action: "*", resource: "*", effect: "allow" }];
+const FULL_ACCESS = [
+  { action: "*", resource: "*", effect: "allow" },
+  // Task children copy only external_directory and deny rules before their first tool call.
+  { action: "external_directory", resource: "*", effect: "allow" },
+];
 
 const t3Rules = (name: string) => [...FULL_ACCESS, ...mcpRules(name)];
 
@@ -128,7 +132,7 @@ const autoEditRules = (name: string) => [
 ];
 
 const planRules = (name: string) => [
-  { action: "*", resource: "*", effect: "allow" },
+  ...FULL_ACCESS,
   { action: "edit", resource: "*", effect: "deny" },
   ...PLAN_PATHS,
   ...mcpRules(name),

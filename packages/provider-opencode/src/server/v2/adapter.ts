@@ -508,7 +508,11 @@ const sessionRules = (
   userTools: UserToolRules,
 ): ReadonlyArray<Rule> => [
   ...(policy.runtimeMode === "full-access"
-    ? [rule("*", "allow")]
+    ? [
+        rule("*", "allow"),
+        // Task children copy only external_directory and deny rules before their first tool call.
+        rule("external_directory", "allow"),
+      ]
     : [
         rule("shell", "ask"),
         rule("edit", policy.runtimeMode === "auto-accept-edits" ? "allow" : "ask"),
