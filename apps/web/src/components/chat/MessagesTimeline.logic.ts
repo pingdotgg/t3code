@@ -2388,7 +2388,11 @@ export function deriveMessagesTimelineRows(
   const setupOwnsWorkingSlot =
     !setupHandedOff &&
     (input.worktreeSetup?.phase === "running" || input.worktreeSetup?.phase === "done");
-  if (input.worktreeSetup && (!setupHandedOff || input.worktreeSetup.phase !== "running")) {
+  // While a turn works, its working row carries running background setup as a chip.
+  if (
+    input.worktreeSetup &&
+    (!setupHandedOff || input.worktreeSetup.phase !== "running" || !input.isWorking)
+  ) {
     const setupRow = {
       kind: "worktree-setup",
       id: WORKTREE_SETUP_ROW_ID,
