@@ -78,7 +78,7 @@ const BRANCHES = [
 
 /** The card the editor arranges: it has something for every item, so each one can be grabbed. */
 const STAGE: PreviewSpec = {
-  title: 0,
+  title: 1,
   status: "input",
   project: 0,
   branch: BRANCHES[0],

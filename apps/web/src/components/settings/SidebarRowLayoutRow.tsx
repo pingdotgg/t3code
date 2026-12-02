@@ -153,6 +153,8 @@ export function SidebarRowLayoutRow() {
               never moves. */}
           <DialogPopup
             placement="content-top"
+            // Not the card's first item: its name label and ring would greet every open.
+            initialFocus={doneRef}
             className="max-w-[min(48rem,calc(100vw-2rem))] sm:w-fit"
           >
             <DialogHeader>
@@ -281,6 +283,8 @@ function SidebarRowLayoutEditor({
   useLayoutEffect(() => {
     if (drag === null || geometryRef.current !== null || !cardRef.current) return;
     geometryRef.current = measureGeometry(cardRef.current, layout);
+    // Draw the lines as drop targets now, not when the pointer first reaches one.
+    if (dragRef.current) updateDrag({ ...dragRef.current });
   });
 
   const handleDragStart = ({ active }: DragStartEvent) => {
@@ -924,7 +928,7 @@ function ItemHandle(props: {
           />
         }
       >
-        {spacer ? <SpacerMark /> : null}
+        {spacer ? <SpacerMark width={box.width} shown={props.dragging} /> : null}
         {props.dragging ? null : (
           // Off the card: above the top line, below the others.
           <span
@@ -951,12 +955,17 @@ function ItemHandle(props: {
   );
 }
 
-/** Empty room that stretches: a line between two stops, shown while the spacer is pointed at. */
-function SpacerMark() {
+/** Empty room that stretches: a line between two stops, as wide as the room itself so it never
+ *  runs over its neighbours. Shown while the spacer is pointed at, and during a drag. */
+function SpacerMark(props: { width: number; shown: boolean }) {
   return (
     <span
       aria-hidden
-      className="pointer-events-none flex h-2 w-full items-center border-x border-foreground/35 px-0.5 opacity-0 group-hover/handle:opacity-100 group-focus-visible/handle:opacity-100 group-data-popup-open/handle:opacity-100"
+      className={cn(
+        "pointer-events-none flex h-2 shrink-0 items-center overflow-hidden border-x border-foreground/35 px-0.5 group-hover/handle:opacity-100 group-focus-visible/handle:opacity-100 group-data-popup-open/handle:opacity-100",
+        props.shown ? "opacity-100" : "opacity-0",
+      )}
+      style={{ width: Math.max(props.width, 4) }}
     >
       <span className="h-px flex-1 border-t border-dashed border-foreground/35" />
     </span>
@@ -1089,30 +1098,22 @@ function ShelfChip(props: {
   const { attributes, listeners, setNodeRef } = useDraggable({ id: props.id });
   return (
     // Dimmed in the shelf while it is being carried.
+    // No tooltip: focus lands on a chip after every hide, and a tooltip would open there each time.
     <span className={cn("flex", props.dragging && "opacity-40")}>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <ContentButton
-              ref={setNodeRef}
-              variant="drag-chip"
-              type="button"
-              {...attributes}
-              {...listeners}
-              data-layout-key={props.id}
-              aria-label={gt("Add {item}", { item: label(props.item) })}
-              className="touch-none"
-              onKeyDown={(event) => props.onKeyMove(props.id, event)}
-              onClick={() => props.onAdd(props.id)}
-            />
-          }
-        >
-          <ItemFace id={props.item} />
-        </TooltipTrigger>
-        <TooltipPopup side="top">
-          <T>Drag onto the card, or click to add it to the bottom line</T>
-        </TooltipPopup>
-      </Tooltip>
+      <ContentButton
+        ref={setNodeRef}
+        variant="drag-chip"
+        type="button"
+        {...attributes}
+        {...listeners}
+        data-layout-key={props.id}
+        aria-label={gt("Add {item}", { item: label(props.item) })}
+        className="touch-none"
+        onKeyDown={(event) => props.onKeyMove(props.id, event)}
+        onClick={() => props.onAdd(props.id)}
+      >
+        <ItemFace id={props.item} />
+      </ContentButton>
     </span>
   );
 }
