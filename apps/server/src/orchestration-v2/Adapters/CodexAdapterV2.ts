@@ -3859,6 +3859,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             readonly reasoningEffort?: string | null | undefined;
             readonly ordinal: number;
             readonly emitInitialPrompt: boolean;
+            readonly createOnly?: boolean;
           }) {
             const registeredSubagents = yield* Ref.get(subagentThreads);
             if (input.model && !subagentSelections.has(input.nativeThreadId)) {
@@ -3991,6 +3992,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               type: "app_thread.created",
               driver: CODEX_PROVIDER,
               appThread: childThread,
+              ...(input.createOnly === true ? { createOnly: true } : {}),
             });
             yield* emitProviderEvent({
               type: "node.updated",
@@ -4165,10 +4167,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             readonly context?: ActiveCodexTurnContext;
             readonly item: CodexSubAgentActivityItem;
           }) {
-            if (input.item.kind === "started") {
+            const registeredSubagents = yield* Ref.get(subagentThreads);
+            // After a server restart a resumed child is first seen as "interacted"; register it
+            // so its turns, and the approvals they ask for, have a context.
+            if (
+              input.item.kind === "started" ||
+              (input.item.kind === "interacted" &&
+                !registeredSubagents.has(input.item.agentThreadId))
+            ) {
               const context = input.context;
               if (context === undefined) return;
-              const registeredSubagents = yield* Ref.get(subagentThreads);
               const ordinal =
                 Array.from(registeredSubagents.values()).filter(
                   (subagent) => subagent.parentContext.rootNodeId === context.rootNodeId,
@@ -4183,11 +4191,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 model: null,
                 ordinal,
                 emitInitialPrompt: false,
+                createOnly: input.item.kind === "interacted",
               });
               return;
             }
 
-            const subagent = (yield* Ref.get(subagentThreads)).get(input.item.agentThreadId);
+            const subagent = registeredSubagents.get(input.item.agentThreadId);
             if (subagent === undefined) {
               return;
             }
@@ -6215,7 +6224,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               return;
             // Child lifecycle notifications outlive the parent's turn context.
             if (payload.item.type === "subAgentActivity" && payload.item.kind !== "started") {
-              yield* registerSubagentActivity({ item: payload.item });
+              const resolved =
+                payload.item.kind === "interacted"
+                  ? yield* resolveItemEventContext(payload.turnId)
+                  : undefined;
+              yield* registerSubagentActivity({
+                ...(resolved === undefined ? {} : { context: resolved.context }),
+                item: payload.item,
+              });
               return;
             }
             if (payload.item.type === "collabAgentToolCall" && payload.item.tool !== "spawnAgent") {
