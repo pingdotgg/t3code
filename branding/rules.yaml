@@ -1,4 +1,4 @@
-# Kin's build-time branding. scripts/kin-brand.ts reads this; see KIN.md "Branding at build time".
+# Avalon Flow's build-time branding. scripts/kin-brand.ts reads this; see KIN.md "Branding at build time".
 #
 # text: rewrites string literals, template text, regex literals, JSX text, HTML text and attributes,
 #   and JSON string values in the listed files. Code that only looks like text is never touched:
@@ -76,7 +76,7 @@ text:
     to: connect to servers
   - files: [apps/mobile/app.config.ts]
     from: T3 Code
-    to: Kin
+    to: Avalon Flow
   # Release Android icon colours: the adaptive background behind Kin's foreground, and the
   # notification tint. Must match the night and ember in branding/source/kin-icon.svg.
   - files: [apps/mobile/app.config.ts]
@@ -150,7 +150,7 @@ text:
   # Crash reports go to the relay the build was made with (T3CODE_RELAY_URL), not to T3.
   - files: [apps/mobile/src/features/diagnostics/SettingsDiagnosticsRouteScreen.tsx]
     from: to the T3 Code team.
-    to: to the relay server this build of Kin uses.
+    to: to the relay server this build of Avalon Flow uses.
 
   # Shared: pairing, sign-in and prompt links on the app's own schemes.
   - files: [packages/shared/src/remote.ts]
@@ -261,14 +261,14 @@ text:
     from: "https://ingest.t3.codes"
     to: ""
     exact: true
-  # Commits Kin makes (stack rebases, checkpoints) carry Kin's name, not T3 Code's.
+  # Commits Avalon Flow makes (stack rebases, checkpoints) carry its name, not T3 Code's.
   - files:
       [
         packages/source-control-github/src/server/githubStackRebase.ts,
         apps/server/src/vcs/GitVcsDriver.ts,
       ]
     from: T3 Code
-    to: Kin
+    to: Avalon Flow
     exact: true
   - files: [packages/source-control-github/src/server/githubStackRebase.ts]
     from: noreply@t3.codes
@@ -295,7 +295,7 @@ text:
   # The README it writes into new project folders.
   - files: [apps/server/src/project/ManagedProjectFolders.ts]
     from: "Created in [T3 Code](https://t3.codes)."
-    to: Created in Kin.
+    to: Created in Avalon Flow.
     exact: true
   # The device hub it installs on SSH device hosts.
   - files: [apps/server/src/device/SshDeviceHost.ts]
@@ -306,11 +306,11 @@ text:
     to: "'.kin', 'device'"
 
   # Desktop: product name, app id, URL schemes, data folders.
-  # Named Kin, never "Kin (Beta)": the bundle name comes from productName (see the guard on
+  # Named Avalon Flow, never "Avalon Flow (Beta)": the bundle name comes from productName (see the guard on
   # DesktopEnvironment.ts in scripts/lib/kinBrandGuards.ts for the window and menu name).
   - files: [apps/desktop/package.json]
     from: T3 Code (Beta)
-    to: Kin
+    to: Avalon Flow
     exact: true
   # Kin's desktop app is a window on the team's own Kin host, joined with a link: no bundled
   # server, projects or provider set-up. See apps/desktop/src/kin/KinDesktopOnly.ts.
@@ -320,7 +320,7 @@ text:
     exact: true
   - files: [apps/desktop/src/app/DesktopEnvironment.ts]
     from: T3 Code
-    to: Kin
+    to: Avalon Flow
     exact: true
   - files: [apps/desktop/src/app/DesktopEnvironment.ts, scripts/build-desktop-artifact.ts]
     from: com.t3tools.t3code
@@ -330,7 +330,7 @@ text:
     from: com.t3tools.t3code.dev
     to: com.gldroger.kin.dev
     exact: true
-  # Legacy folder names become ones that never existed, so Kin never adopts T3 Code's data.
+  # Legacy folder names become ones that never existed, so Avalon Flow never adopts T3 Code's data.
   - files: [apps/desktop/src/app/DesktopUserData.ts]
     from: t3code-v2
     to: kin
@@ -345,10 +345,10 @@ text:
     exact: true
   - files: [apps/desktop/src/app/DesktopUserData.ts]
     from: T3 Code
-    to: Kin
+    to: Avalon Flow
   - files: [apps/desktop/src/app/DesktopLegacyLocalStorage.ts]
     from: T3 Code (Alpha)
-    to: Kin (Alpha)
+    to: Avalon Flow (Alpha)
     exact: true
   - files: [apps/desktop/src/app/DesktopLegacyLocalStorage.ts]
     from: t3code
@@ -361,7 +361,7 @@ text:
   # PATH as its own and removes or replaces it.
   - files: [apps/desktop/src/app/DesktopCliShim.ts]
     from: T3 Code
-    to: Kin
+    to: Avalon Flow
   - files: [apps/desktop/src/app/DesktopCliShim.ts]
     from: t3.cmd
     to: kin.cmd
@@ -391,7 +391,7 @@ text:
     to: the kin command
   - files: [apps/web/src/components/settings/CliCommandSettingsRow.tsx]
     from: T3 Code's
-    to: Kin's
+    to: Avalon Flow's
   - files: [apps/web/src/components/settings/CliCommandSettingsRow.tsx]
     from: "`t3"
     to: "`kin"
@@ -420,30 +420,30 @@ text:
     exact: true
   - files: [apps/desktop/src/snapShot/KdeSnapShot.ts]
     from: T3 Code SnapShots
-    to: Kin SnapShots
+    to: Avalon Flow SnapShots
   - files: [apps/desktop/src/snapShot/KdeSnapShot.ts, apps/desktop/src/snapShot/HyprlandSnapShot.ts]
     from: t3code
     to: kin
     exact: true
   - files: [scripts/build-desktop-artifact.ts]
-    from: T3 Code
-    to: Kin
-  # The .deb maintainer. electron-builder takes a bare name; Kin has no contact address to give.
-  - files: [scripts/build-desktop-artifact.ts]
-    from: "T3 Tools <hello@t3.codes>"
-    to: Kin
-    exact: true
-  - files: [scripts/build-desktop-artifact.ts]
     from: >-
-      Kin is an open-source desktop app for coding agents. Work with your existing agent subscriptions,
+      T3 Code is an open-source desktop app for coding agents. Work with your existing agent subscriptions,
       review code changes, and run commands in your projects. Connect from desktop, web, or mobile to
       continue working remotely.
-    to: "Kin: AI team leads in chat."
-  # Windows' file properties (CompanyName, copyright) and the uninstall entry's publisher; Kin's
+    to: "Avalon Flow: where people and AI work together."
+  - files: [scripts/build-desktop-artifact.ts]
+    from: T3 Code
+    to: Avalon Flow
+  # The .deb maintainer. electron-builder takes a bare name; Avalon Flow has no contact address to give.
+  - files: [scripts/build-desktop-artifact.ts]
+    from: "T3 Tools <hello@t3.codes>"
+    to: Avalon Flow
+    exact: true
+  # Windows' file properties (CompanyName, copyright) and the uninstall entry's publisher; Avalon Flow's
   # name, as the .deb maintainer above.
   - files: [scripts/build-desktop-artifact.ts]
     from: T3 Tools
-    to: Kin
+    to: Avalon Flow
     exact: true
   # The launcher's StartupWMClass, read from the running Linux app's window (WM_CLASS
   # "com.gldroger.kin", "com.gldroger.Kin"), so docks match the window to Kin's launcher.
@@ -458,7 +458,7 @@ text:
     exact: true
   - files: [scripts/build-desktop-artifact.ts]
     from: T3-Code-
-    to: Kin-
+    to: Avalon-Flow-
   - files: [scripts/build-desktop-artifact.ts]
     from: /usr/share/metainfo/com.t3tools.t3code.metainfo.xml
     to: /usr/share/metainfo/com.gldroger.kin.metainfo.xml
@@ -479,12 +479,12 @@ text:
     to: com.gldroger.kin
   - files: [apps/desktop/scripts/electron-launcher.mjs]
     from: T3 Code
-    to: Kin
+    to: Avalon Flow
 
   # Web: app name, page title, install manifest, brand marks.
   - files: [apps/web/src/branding.ts, apps/web/vite.config.ts]
     from: T3 Code
-    to: Kin
+    to: Avalon Flow
     exact: true
   # Kin's web app has no coding threads: T3 Code's coding addresses open Kin's home. See
   # KIN_WEB_ONLY in apps/web/src/kin/kinWebOnly.ts.
@@ -492,7 +492,7 @@ text:
     from: "kin-web:off"
     to: "kin-web:on"
     exact: true
-  # Kin's web build has no release stage, so it is named Kin, never "Kin (Beta)".
+  # The web build has no release stage, so it is named Avalon Flow, never "Avalon Flow (Beta)".
   - files: [apps/web/src/branding.logic.ts]
     from: Beta
     to: Latest
@@ -503,16 +503,16 @@ text:
       - apps/web/src/components/ui/standalone-page.tsx
       - apps/web/src/components/sidebar/SidebarChrome.tsx
     from: T3 Code
-    to: Kin
+    to: Avalon Flow
   # Kin's own Settings pages that name the app: Environments' "Use in another app" dialog, and
   # Maintenance's database notice.
   - files:
       - apps/web/src/components/mcp/UseInAnotherAppDialog.tsx
       - apps/web/src/components/settings/DatabaseStorageNotice.tsx
     from: T3 Code
-    to: Kin
+    to: Avalon Flow
   # The app's Settings pages Kin keeps (General, Maintenance, About, Environments, Sharing &
-  # access, Secrets, Labs) name the app as Kin, and their kept rows speak of agents' work, not
+  # access, Secrets, Labs) name the app as Avalon Flow, and their kept rows speak of agents' work, not
   # threads; rows that only serve coding threads are hidden (KIN_CODING_SETTING_ROWS).
   - files:
       - apps/web/src/components/settings/SettingsPanels.tsx
@@ -520,7 +520,7 @@ text:
       - apps/web/src/components/settings/SecretsSettings.tsx
       - apps/web/src/components/settings/LinkedEnvironmentsSettings.tsx
     from: T3 Code
-    to: Kin
+    to: Avalon Flow
   - files:
       - apps/web/src/components/settings/SettingsPanels.tsx
       - apps/web/src/components/settings/settingsSearch.ts
@@ -561,7 +561,7 @@ text:
     to: ""
     exact: true
 
-  # Startup recovery: Kin publishes no releases, so its recovery links open Kin's source, not
+  # Startup recovery: Avalon Flow publishes no releases, so its recovery links open its source, not
   # T3 Code's releases (the reinstall link's tag path is dropped in kinBrandGuards.ts).
   - files: [apps/desktop/src/app/DesktopStartupRecovery.ts]
     from: https://github.com/pingdotgg/t3code/releases
@@ -569,15 +569,15 @@ text:
     exact: true
   - files: [apps/desktop/src/app/DesktopStartupRecovery.ts]
     from: Get a different version from the releases page.
-    to: Kin doesn't publish releases yet. Build a different version from Kin's source.
+    to: Avalon Flow doesn't publish releases yet. Build a different version from Avalon Flow's source.
     exact: true
   - files: [apps/desktop/src/app/DesktopStartupRecovery.ts]
     from: Open releases
-    to: Open Kin's source
+    to: Open Avalon Flow's source
     exact: true
   - files: [apps/desktop/src/app/DesktopStartupRecovery.ts]
     from: Download it and install it to go back.
-    to: Build it from Kin's source to go back.
+    to: Build it from Avalon Flow's source to go back.
   - files: [apps/desktop/src/app/DesktopStartupRecovery.ts]
     from: "Download "
     to: "Build "

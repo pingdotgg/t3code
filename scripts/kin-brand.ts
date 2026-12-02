@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Brands a copy of this checkout as Kin from branding/rules.yaml; source keeps upstream's names.
+// Brands a copy of this checkout as Avalon Flow from branding/rules.yaml; source keeps upstream's names.
 // See KIN.md "Branding at build time" and `node scripts/kin-brand.ts --help`.
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -333,7 +333,9 @@ const manifestValue = (key: "name" | "short_name") => (source: string) => {
   return typeof value === "string" ? value : undefined;
 };
 
-/** The name a Kin web build shows before any script runs: tab title, installed app, its stage. */
+const WEB_NAME = "Avalon Flow";
+
+/** The name an Avalon Flow web build shows before any script runs: tab title, installed app, its stage. */
 const NAME_CHECKS: ReadonlyArray<{
   readonly file: string;
   readonly what: string;
@@ -345,19 +347,19 @@ const NAME_CHECKS: ReadonlyArray<{
     what: "<title>",
     read: (source) =>
       /<title[^>]*>([^<]*)<\/title>/i.exec(source.replace(/<!--[\s\S]*?-->/g, ""))?.[1]?.trim(),
-    want: "Kin",
+    want: WEB_NAME,
   },
   {
     file: "apps/web/vite.config.ts",
     what: "the title the build stamps",
     read: scriptValue(/formatAppDisplayName\(\s*\{[^}]*?\bbaseName:\s*(["'`])([^"'`]*)\1/),
-    want: "Kin",
+    want: WEB_NAME,
   },
   {
     file: "apps/web/src/branding.ts",
     what: "APP_BASE_NAME",
     read: scriptValue(/\bAPP_BASE_NAME\s*=[^;]*?\?\?\s*(["'`])([^"'`]*)\1/),
-    want: "Kin",
+    want: WEB_NAME,
   },
   {
     file: "apps/web/src/branding.logic.ts",
@@ -369,13 +371,13 @@ const NAME_CHECKS: ReadonlyArray<{
     file: "apps/web/public/manifest.webmanifest",
     what: "name",
     read: manifestValue("name"),
-    want: "Kin",
+    want: WEB_NAME,
   },
   {
     file: "apps/web/public/manifest.webmanifest",
     what: "short_name",
     read: manifestValue("short_name"),
-    want: "Kin",
+    want: WEB_NAME,
   },
 ];
 
@@ -592,7 +594,9 @@ export const kinBrand = Effect.fn("kinBrand")(function* (options: {
       for (const literal of brandSource({ ...rules, text: [] }, file, source).uncovered) {
         const text = literal.text.replace(/\s+/g, " ");
         if (text.includes("T3 Code") && !ONBOARDING_T3_NAMES.has(text))
-          problems.push(`${file}:${literal.line} says ${excerpt(text)}; the web app is Kin`);
+          problems.push(
+            `${file}:${literal.line} says ${excerpt(text)}; the web app is ${WEB_NAME}`,
+          );
       }
     }
   }
@@ -730,7 +734,7 @@ export const kinBrandCommand = Command.make(
     ),
   },
   kinBrand,
-).pipe(Command.withDescription("Copy this checkout and apply Kin's branding to the copy."));
+).pipe(Command.withDescription("Copy this checkout and apply Avalon Flow's branding to the copy."));
 
 if (import.meta.main) {
   Command.run(kinBrandCommand, { version: "0.0.0" }).pipe(

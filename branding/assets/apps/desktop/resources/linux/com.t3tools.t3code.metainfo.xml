@@ -3,10 +3,10 @@
   <id>com.gldroger.kin</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
-  <name>Kin</name>
-  <summary>AI team leads in chat</summary>
+  <name>Avalon Flow</name>
+  <summary>Where people and AI work together.</summary>
   <description>
-    <p>Kin: AI team leads in chat, built on T3 Code.</p>
+    <p>Avalon Flow: where people and AI work together, built on T3 Code.</p>
   </description>
   <launchable type="desktop-id">kin.desktop</launchable>
   <icon type="stock">kin</icon>

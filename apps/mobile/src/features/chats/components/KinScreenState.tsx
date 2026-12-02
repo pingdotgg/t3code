@@ -113,7 +113,7 @@ export function KinScreenState(props: {
               }
             : {
                 title: "No server with Kin yet",
-                detail: "Connect this phone to a T3 Code server that has Kin turned on.",
+                detail: "Connect this phone to an Avalon Flow server.",
                 actionLabel: "Open environments",
                 onAction: () => navigation.navigate("SettingsEnvironments"),
               })}

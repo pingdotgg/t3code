@@ -363,7 +363,7 @@ describe("applyGuards", () => {
       output,
       update.replace(
         /\}\);$/,
-        `}, (effect) => Effect.andThen(Effect.fail(new CliUpdateError({ reason: "Kin doesn't publish releases yet; run Kin from source." })), effect));`,
+        `}, (effect) => Effect.andThen(Effect.fail(new CliUpdateError({ reason: "Avalon Flow doesn't publish releases yet; run Avalon Flow from source." })), effect));`,
       ),
     );
   });
