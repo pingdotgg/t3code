@@ -89,9 +89,18 @@ async function gunzip(bytes: ArrayBuffer) {
 function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
   const entries: ArchiveEntry[] = [];
   // EF BB BF at the start of a TAR field is part of the name, not a stream BOM.
-  const utf8 = new TextDecoder("utf-8", { ignoreBOM: true });
+  const utf8 = new TextDecoder("utf-8", { ignoreBOM: true, fatal: true });
+  // Older tars store names in a local 8-bit set (usually Latin-1); replacing their bytes with
+  // U+FFFD would make distinct names collide, so bytes that are not UTF-8 read as Latin-1.
+  const decode = (raw: Uint8Array) => {
+    try {
+      return utf8.decode(raw);
+    } catch {
+      return Array.from(raw, (byte) => String.fromCharCode(byte)).join("");
+    }
+  };
   const text = (offset: number, length: number) =>
-    utf8.decode(bytes.subarray(offset, offset + length)).split("\0", 1)[0] ?? "";
+    decode(bytes.subarray(offset, offset + length)).split("\0", 1)[0] ?? "";
   const number = (offset: number, length: number) => {
     const value = text(offset, length).trim();
     if (!/^[0-7]*$/.test(value)) throw new PreviewError({ code: "tar-numeric-format" });
@@ -153,8 +162,8 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
     )
       throw new PreviewError({ code: "archive-entry-damaged" });
     const content = bytes.subarray(offset + 512, offset + 512 + size);
-    if (type === "L") longPath = utf8.decode(content).replace(/\0.*$/s, "");
-    else if (type === "K") longLink = utf8.decode(content).replace(/\0.*$/s, "");
+    if (type === "L") longPath = decode(content).replace(/\0.*$/s, "");
+    else if (type === "K") longLink = decode(content).replace(/\0.*$/s, "");
     else if (type === "x" || type === "g") {
       if (size > 65536) throw new PreviewError({ code: "archive-metadata-too-large" });
       for (let cursor = 0; cursor < content.length;) {
