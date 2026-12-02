@@ -22304,5 +22304,10 @@
   "9ed416604a3e6a5f": "Der Gesprächsverlauf bleibt im Thread. Die Dateien bleiben in ihrem aktuellen Ordner.",
   "6837963e9a802a65": "Aktueller Ordner",
   "cf13d3cec58613fb": "Kein Projekt",
-  "dbdefddd97dbdbac": "Thread verschieben"
+  "dbdefddd97dbdbac": "Thread verschieben",
+  "6e5560819b4a9437": ["Verschiebe ", ["thread"], " nach ", ["machine"]],
+  "95bacd8fae6a5510": [["machine"], " ist überlastet."],
+  "e9408c74888048fb": "Threads von überlasteten Rechnern verschieben",
+  "61a5ca054e5942a0": "Wenn einem Rechner Arbeitsspeicher oder CPU ausgeht, wird sein größter untätiger Thread auf den verknüpften Rechner mit dem meisten Platz verschoben. Ist es aus, bietet die Warnung stattdessen Verschieben an.",
+  "9382b2a6f46e4a90": [["thread"], " konnte nicht nach ", ["machine"], " verschoben werden"]
 }

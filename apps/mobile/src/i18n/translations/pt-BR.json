@@ -12810,5 +12810,5 @@
   "2df76011417604dd": "Esta conversa continuará em uma pasta vazia. O histórico permanece aqui.",
   "9ed416604a3e6a5f": "O histórico da conversa é mantido. Os arquivos ficam na pasta atual.",
   "6837963e9a802a65": "Pasta atual",
-  "60e21cfb743a0b75": "Mover {name} para outra máquina"
+  "b7a6a8d6c37949f6": ["Mover ", ["name"], " para outra máquina"]
 }

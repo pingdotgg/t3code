@@ -12610,5 +12610,5 @@
   "2df76011417604dd": "This thread will continue in an empty folder. Its conversation stays here.",
   "9ed416604a3e6a5f": "The conversation stays with the thread. Files stay in their current folder.",
   "6837963e9a802a65": "Current folder",
-  "60e21cfb743a0b75": "Move {name} to another machine"
+  "b7a6a8d6c37949f6": ["Move ", ["name"], " to another machine"]
 }

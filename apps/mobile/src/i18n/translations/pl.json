@@ -13854,5 +13854,5 @@
   "2df76011417604dd": "Ten wątek będzie kontynuowany w pustym folderze. Historia rozmowy zostanie tutaj.",
   "9ed416604a3e6a5f": "Historia rozmowy zostanie w wątku. Pliki pozostaną w bieżącym folderze.",
   "6837963e9a802a65": "Bieżący folder",
-  "60e21cfb743a0b75": "Przenieś {name} na inną maszynę"
+  "b7a6a8d6c37949f6": ["Przenieś ", ["name"], " na inną maszynę"]
 }

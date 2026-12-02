@@ -1,4 +1,6 @@
-import type { HostResourcesSnapshot } from "@t3tools/contracts";
+import type { HostPressure, HostResourcesSnapshot, ThreadId } from "@t3tools/contracts";
+
+import { type EnvironmentThreadShell, threadRuntimeCanArchive } from "./state/models.ts";
 
 /** Callers supply only connected machines hosting the project and selected provider. */
 export function chooseLoadBalancedEnvironment(
@@ -37,4 +39,20 @@ export function chooseLoadBalancedEnvironment(
     }
   }
   return selected;
+}
+
+/** The heaviest thread that can move now, while memory or CPU is severe. */
+export function autoMoveCandidate(
+  pressure: HostPressure | undefined,
+  shellOf: (threadId: ThreadId) => Pick<EnvironmentThreadShell, "handoff" | "runtime"> | null,
+): ThreadId | null {
+  if (pressure?.memory !== "severe" && pressure?.cpu !== "severe") return null;
+  for (const { threadId } of pressure.heaviestAgents) {
+    const shell = threadId === null ? null : shellOf(threadId);
+    // A failed move waits for the user, so a reload does not retry it.
+    if (shell && shell.handoff == null && threadRuntimeCanArchive(shell.runtime)) {
+      return threadId;
+    }
+  }
+  return null;
 }

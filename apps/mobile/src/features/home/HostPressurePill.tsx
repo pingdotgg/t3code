@@ -388,7 +388,7 @@ function HostPressureAgentRow(props: {
       {threadId !== null && canMove ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Move {name} to another machine", { name })}
+          accessibilityLabel={gt`Move ${{ name }} to another machine`}
           hitSlop={8}
           onPress={() =>
             navigation.navigate("ThreadHandoff", { environmentId: props.environmentId, threadId })
@@ -396,7 +396,7 @@ function HostPressureAgentRow(props: {
           className="active:opacity-70"
         >
           <AppText textRole="footnote" className="font-t3-medium text-foreground">
-            {gt("Move")}
+            {gt`Move`}
           </AppText>
         </Pressable>
       ) : null}

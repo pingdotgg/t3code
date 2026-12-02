@@ -22250,5 +22250,10 @@
   "9ed416604a3e6a5f": "O histórico da conversa é mantido. Os arquivos ficam na pasta atual.",
   "6837963e9a802a65": "Pasta atual",
   "cf13d3cec58613fb": "Nenhum projeto",
-  "dbdefddd97dbdbac": "Mover thread"
+  "dbdefddd97dbdbac": "Mover thread",
+  "6e5560819b4a9437": ["Movendo ", ["thread"], " para ", ["machine"]],
+  "95bacd8fae6a5510": [["machine"], " está sobrecarregada."],
+  "e9408c74888048fb": "Mover threads de máquinas sobrecarregadas",
+  "61a5ca054e5942a0": "Quando uma máquina fica sem memória ou CPU, a thread ociosa mais pesada vai para a máquina vinculada com mais espaço. Desligado, o aviso oferece Mover.",
+  "9382b2a6f46e4a90": ["Não foi possível mover ", ["thread"], " para ", ["machine"]]
 }

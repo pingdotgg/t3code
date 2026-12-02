@@ -1,8 +1,14 @@
-import { EnvironmentId, ProjectId, SourceControlProviderKind } from "@t3tools/contracts";
+import {
+  CALM_HOST_PRESSURE,
+  EnvironmentId,
+  ProjectId,
+  SourceControlProviderKind,
+  ThreadId,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "./models.ts";
-import { chooseLoadBalancedEnvironment } from "../load-balancing.ts";
+import { autoMoveCandidate, chooseLoadBalancedEnvironment } from "../load-balancing.ts";
 import {
   buildProjectGroups,
   deriveLogicalProjectKeyFromSettings,
@@ -78,6 +84,28 @@ describe("load balancing shared project machines", () => {
     };
     expect(chooseLoadBalancedEnvironment([candidate], now)).toBe("different-clock");
     expect(chooseLoadBalancedEnvironment([candidate], now + 15_001)).toBeNull();
+  });
+
+  it("auto moves the heaviest idle thread only while memory or CPU is severe", () => {
+    const agent = (id: string) => ({
+      threadId: ThreadId.make(id),
+      agent: "codex",
+      memoryBytes: 1,
+      cpuCores: null,
+    });
+    const pressure = {
+      ...CALM_HOST_PRESSURE,
+      memory: "severe" as const,
+      heaviestAgents: [agent("running"), agent("idle")],
+    };
+    const shellOf = (threadId: string) => ({
+      handoff: null,
+      runtime: threadId === "running" ? ({ status: "running" } as never) : null,
+    });
+    expect(autoMoveCandidate(pressure, shellOf)).toBe("idle");
+    expect(autoMoveCandidate({ ...pressure, memory: "elevated" }, shellOf)).toBeNull();
+    const failed = { state: "failed" } as never;
+    expect(autoMoveCandidate(pressure, () => ({ handoff: failed, runtime: null }))).toBeNull();
   });
 });
 const repositoryIdentity = {

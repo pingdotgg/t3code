@@ -22100,5 +22100,10 @@
   "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
   "6837963e9a802a65": "Nuvarande mapp",
   "cf13d3cec58613fb": "Inget projekt",
-  "dbdefddd97dbdbac": "Flytta tråd"
+  "dbdefddd97dbdbac": "Flytta tråd",
+  "6e5560819b4a9437": ["Flyttar ", ["thread"], " till ", ["machine"]],
+  "95bacd8fae6a5510": [["machine"], " är överbelastad."],
+  "e9408c74888048fb": "Flytta trådar från överbelastade datorer",
+  "61a5ca054e5942a0": "När en dator får ont om minne eller CPU flyttas dess tyngsta inaktiva tråd till den länkade datorn med mest utrymme. Avstängt erbjuder varningen Flytta i stället.",
+  "9382b2a6f46e4a90": ["Kunde inte flytta ", ["thread"], " till ", ["machine"]]
 }

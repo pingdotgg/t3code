@@ -21946,5 +21946,10 @@
   "9ed416604a3e6a5f": "The conversation stays with the thread. Files stay in their current folder.",
   "6837963e9a802a65": "Current folder",
   "cf13d3cec58613fb": "No project",
-  "dbdefddd97dbdbac": "Move thread"
+  "dbdefddd97dbdbac": "Move thread",
+  "6e5560819b4a9437": ["Moving ", ["thread"], " to ", ["machine"]],
+  "95bacd8fae6a5510": [["machine"], " is overloaded."],
+  "e9408c74888048fb": "Move threads off overloaded machines",
+  "61a5ca054e5942a0": "When a machine runs short on memory or CPU, its heaviest idle thread moves to the linked machine with the most room. Off, the warning offers Move instead.",
+  "9382b2a6f46e4a90": ["Could not move ", ["thread"], " to ", ["machine"]]
 }
