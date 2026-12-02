@@ -14,14 +14,12 @@ const bitbucket = "https://bitbucket.org/workspace/repo/pull-requests/7";
 const azure = "https://dev.azure.com/org/project/_git/repo/pullrequest/7";
 
 const url = "https://github.com/owner/repo/pull/7";
-it("routes note-like headings to the GitHub summary and GitLab notes to the timeline", () => {
-  expect(
-    parsePullRequestAnchor("https://gitlab.com/acme/widget/-/merge_requests/1#note_123"),
-  ).toEqual({
+it("treats note_<id> as a timeline anchor only on GitLab merge requests", () => {
+  expect(parsePullRequestAnchor(`${gitlab}#note_123`)).toEqual({
     kind: "timeline",
     anchor: "note_123",
   });
-  expect(parsePullRequestAnchor("https://github.com/acme/widget/pull/1#note_123")).toEqual({
+  expect(parsePullRequestAnchor(`${url}#note_123`)).toEqual({
     kind: "summary",
     anchor: "note_123",
   });
