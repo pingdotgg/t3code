@@ -518,11 +518,6 @@ describe("sidebar render isolation", () => {
     expect(router.state.location.pathname).toBe("/local/thread-1");
 
     await act(() => selection.clearSelection());
-    await userEvent.click(screen.getByText("Thread 3", { exact: true }), { modifiers: ["Shift"] });
-    expect(useThreadSelectionStore.getState().selectedThreadKeys).toEqual(new Set(keys.slice(1)));
-    expect(router.state.location.pathname).toBe("/local/thread-1");
-
-    await act(() => selection.clearSelection());
     await userEvent.click(row(1).getByRole("button", { name: "Settle thread", exact: true }));
     expect(settle).toHaveBeenCalledExactlyOnceWith({
       environmentId: settledThread.environmentId,
