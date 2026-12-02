@@ -78,6 +78,7 @@ function SubscriptionUsage(
     // oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text
     { name: "Claude", detail: "Open T3 to connect", windows: [], expiresAt: 0 },
   ];
+  let denseHidden = 0;
   const columns = providers.map((provider) => {
     const stale = provider.windows.length > 0 && now >= provider.expiresAt;
     const period =
@@ -117,6 +118,9 @@ function SubscriptionUsage(
         : provider.detail;
     const hiddenCount =
       (period === "auto" ? (provider.totalWindows ?? windows.length) : windows.length) - limit;
+    // Medium widgets only have room for the windows, so the "more" hint moves to the footer.
+    const inlineDetail = dense && !compact && shown.length > 0;
+    if (inlineDetail && !stale && hiddenCount > 0) denseHidden = Math.max(denseHidden, hiddenCount);
     const barModifiers = [
       progressViewStyle("linear"),
       frame({ height: 4 }),
@@ -187,16 +191,41 @@ function SubscriptionUsage(
           fixedSize({ horizontal: false, vertical: true }),
         ]}
       >
-        <Text
-          modifiers={[
-            font({ textStyle: compact ? "caption" : "headline", weight: "bold" }),
-            lineLimit(1),
-            foregroundStyle(primary),
-          ]}
-        >
-          {provider.name}
-        </Text>
-        {!compact || shown.length === 0 ? (
+        {inlineDetail ? (
+          // Medium widgets are too short for a separate detail row; share the heading row instead.
+          <HStack alignment="firstTextBaseline" spacing={6}>
+            <Text
+              modifiers={[
+                font({ textStyle: "subheadline", weight: "bold" }),
+                lineLimit(1),
+                layoutPriority(1),
+                foregroundStyle(primary),
+              ]}
+            >
+              {provider.name}
+            </Text>
+            <Text
+              modifiers={[
+                font({ textStyle: "caption2" }),
+                foregroundStyle(secondary),
+                lineLimit(1),
+              ]}
+            >
+              {detail === text.subscriptionRemaining ? " " : detail}
+            </Text>
+          </HStack>
+        ) : (
+          <Text
+            modifiers={[
+              font({ textStyle: compact ? "caption" : "headline", weight: "bold" }),
+              lineLimit(1),
+              foregroundStyle(primary),
+            ]}
+          >
+            {provider.name}
+          </Text>
+        )}
+        {!inlineDetail && (!compact || shown.length === 0) ? (
           <Text
             modifiers={[font({ textStyle: "caption2" }), foregroundStyle(secondary), lineLimit(1)]}
           >
@@ -258,7 +287,7 @@ function SubscriptionUsage(
             ) : null}
           </VStack>
         ))}
-        {!compact && !stale && hiddenCount > 0 ? (
+        {!compact && !dense && !stale && hiddenCount > 0 ? (
           <Text
             modifiers={[font({ textStyle: "caption2" }), foregroundStyle(secondary), lineLimit(1)]}
           >
@@ -310,7 +339,11 @@ function SubscriptionUsage(
                   month: "short",
                   day: "numeric",
                 }),
-              )
+              ) +
+              (denseHidden > 0
+                ? // oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text
+                  ` · ${text.moreInApp[String(denseHidden)] ?? `${denseHidden} more in T3`}`
+                : "")
             : text.tapToConnect}
         </Text>
       ) : null}
