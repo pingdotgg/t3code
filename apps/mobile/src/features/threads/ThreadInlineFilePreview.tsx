@@ -35,7 +35,7 @@ function FileCardHeader(props: PreviewProps) {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={gt("Open {name}", { name: props.source.name })}
+      accessibilityLabel={gt`Open ${{ name: props.source.name }}`}
       onPress={props.onOpen}
       onLongPress={props.onLongPress}
       className="h-[72px] flex-row items-center gap-3 p-3 active:bg-subtle"
@@ -49,8 +49,8 @@ function FileCardHeader(props: PreviewProps) {
         </Text>
         <Text className="text-xs text-foreground-muted" numberOfLines={1}>
           {props.sizeBytes !== undefined
-            ? gt("Audio · {size}", { size: formatAttachmentSize(props.sizeBytes, messages) })
-            : gt("Audio")}
+            ? gt`Audio · ${{ size: formatAttachmentSize(props.sizeBytes, messages) }}`
+            : gt`Audio`}
         </Text>
       </View>
       <SymbolView name="chevron.right" size={12} tintColorClassName="accent-foreground-muted" />
@@ -210,11 +210,7 @@ function InlineAudio(
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={
-            playing
-              ? gt("Pause audio")
-              : error || status.error
-                ? gt("Retry audio")
-                : gt("Play audio")
+            playing ? gt`Pause audio` : error || status.error ? gt`Retry audio` : gt`Play audio`
           }
           accessibilityState={{ busy }}
           onPress={toggle}
@@ -236,9 +232,9 @@ function InlineAudio(
           </View>
           <Text className="text-xs text-foreground-muted" numberOfLines={1}>
             {error || status.error
-              ? gt("Unavailable · tap play to retry")
+              ? gt`Unavailable · tap play to retry`
               : busy
-                ? gt("Loading…")
+                ? gt`Loading…`
                 : `${timestamp(status.currentTime)} / ${status.isLoaded ? timestamp(status.duration) : "--:--"}`}
           </Text>
         </View>

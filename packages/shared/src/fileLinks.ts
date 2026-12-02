@@ -39,9 +39,21 @@ export function parseFileUrlHref(
       ? `\\\\${uncHostname}${parsed.pathname.replaceAll("/", "\\")}`
       : parsed.pathname;
     if (path.length === 0) return null;
-    return { path: stripSlashPrefixedWindowsDrive(path), hash: parsed.hash };
+    return { path: stripSlashPrefixedWindowsDrive(quoteStrayPercents(path)), hash: parsed.hash };
   } catch {
     return null;
+  }
+}
+
+// URL parsing keeps a literal `%` (`100%/`), which would stop the escapes beside it decoding.
+// A path that still cannot decode (`%FF`) keeps its original spelling for callers' fallback.
+function quoteStrayPercents(path: string): string {
+  const quoted = path.replace(/%(?![0-9A-Fa-f]{2})/g, "%25");
+  try {
+    decodeURIComponent(quoted);
+    return quoted;
+  } catch {
+    return path;
   }
 }
 
@@ -74,15 +86,12 @@ export function formatFilePathPosition(position: FilePathPosition): string {
   return `${position.path}:${position.line}${position.column ? `:${position.column}` : ""}`;
 }
 
-function isWindowsPathStyle(value: string): boolean {
-  return isWindowsAbsolutePath(value) || /[A-Za-z]:\\/.test(value);
-}
-
 export function joinPath(base: string, next: string, separator: "/" | "\\"): string {
-  const cleanBase = base.replace(/[\\/]+$/, "");
   if (separator === "\\") {
+    const cleanBase = base.replace(/[\\/]+$/, "");
     return `${cleanBase}\\${next.replaceAll("/", "\\")}`;
   }
+  const cleanBase = base.replace(/\/+$/, "");
   return `${cleanBase}/${next.replace(/^\/+/, "")}`;
 }
 
@@ -110,14 +119,14 @@ export function resolvePathLinkTarget(rawPath: string, cwd: string): string {
   const { path } = position;
 
   let resolvedPath = path;
-  if (path.startsWith("~/") || (isWindowsPathStyle(cwd) && path.startsWith("~\\"))) {
+  if (path.startsWith("~/") || (isWindowsAbsolutePath(cwd) && path.startsWith("~\\"))) {
     const home = inferHomeFromCwd(cwd);
     if (home) {
-      const separator: "/" | "\\" = isWindowsPathStyle(home) ? "\\" : "/";
+      const separator: "/" | "\\" = isWindowsAbsolutePath(home) ? "\\" : "/";
       resolvedPath = joinPath(home, path.slice(2), separator);
     }
   } else if (!isAbsolutePath(path)) {
-    const separator: "/" | "\\" = isWindowsPathStyle(cwd) ? "\\" : "/";
+    const separator: "/" | "\\" = isWindowsAbsolutePath(cwd) ? "\\" : "/";
     resolvedPath = joinPath(cwd, path.replace(/^(?:\.\/)+/, ""), separator);
   }
 

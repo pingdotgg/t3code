@@ -17,9 +17,10 @@ export type PullRequestComposerTrigger = {
   | { readonly kind: "reference"; readonly sigil: PullRequestReferenceSigil }
 );
 
-// Logins are ASCII, but the query also matches display names, which can be in any script.
-// Combining marks (\p{M}) attach to the letter before them, so they cannot start a name.
-const TOKEN = /^(?:@([\p{L}\p{N}_][\p{L}\p{M}\p{N}_.-]*)?|([#!])([\p{L}\p{N}_-]*))$/u;
+// Logins are ASCII, but queries also match display names and reference titles in any script.
+// Combining marks (\p{M}) attach to the letter before them, so they cannot start a query.
+const TOKEN =
+  /^(?:@([\p{L}\p{N}_][\p{L}\p{M}\p{N}_.-]*)?|([#!])([\p{L}\p{N}_-][\p{L}\p{M}\p{N}_-]*)?)$/u;
 
 /** What a pull request's host can complete; absent fields complete nothing. */
 export type PullRequestCompletionSupport = Pick<
@@ -68,11 +69,23 @@ export function insertPullRequestCompletion(
   return { ...inserted, cursor: inserted.cursor + 1 };
 }
 
+const MAX_COMPLETION_SEARCH_UNITS = 100;
+
 /** The key a debounce delays: the trigger's sigil and its host search, or `null` with no trigger. */
 export function pullRequestCompletionKey(
   trigger: Pick<PullRequestComposerTrigger, "sigil" | "query"> | null,
 ): string | null {
-  return trigger === null ? null : `${trigger.sigil}${trigger.query.slice(0, 100)}`;
+  if (trigger === null) return null;
+  // Only an oversized query is composed: some hosts route on a short query's UTF-16 length.
+  const query =
+    trigger.query.length > MAX_COMPLETION_SEARCH_UNITS
+      ? trigger.query.normalize("NFC")
+      : trigger.query;
+  let end = MAX_COMPLETION_SEARCH_UNITS;
+  const before = query.charCodeAt(end - 1);
+  const after = query.charCodeAt(end);
+  if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) end -= 1;
+  return `${trigger.sigil}${query.slice(0, end)}`;
 }
 
 /**
@@ -88,17 +101,25 @@ export function debouncedPullRequestCompletionSearch(
     : undefined;
 }
 
+/**
+ * Case-folds completion text into NFC so decomposed accents match precomposed ones; final sigma
+ * "ς" lowercases apart from "σ", so it is merged.
+ */
+export function foldPullRequestCompletionSearch(text: string): string {
+  return text.toLowerCase().normalize("NFC").replace(/ς/g, "σ");
+}
+
 export function narrowPullRequestMentions<A extends { login: string; name: string | null }>(
   users: ReadonlyArray<A>,
   typed: string,
   limit: number,
 ): A[] {
-  const needle = typed.toLowerCase();
+  const needle = foldPullRequestCompletionSearch(typed);
   return users
     .filter(
       (user) =>
-        user.login.toLowerCase().includes(needle) ||
-        (user.name?.toLowerCase().includes(needle) ?? false),
+        foldPullRequestCompletionSearch(user.login).includes(needle) ||
+        (user.name !== null && foldPullRequestCompletionSearch(user.name).includes(needle)),
     )
     .slice(0, limit);
 }
@@ -111,13 +132,13 @@ export function narrowPullRequestReferences<
   trigger: Pick<PullRequestComposerTrigger, "sigil" | "query">,
   limit: number,
 ): A[] {
-  const needle = trigger.query.toLowerCase();
+  const needle = foldPullRequestCompletionSearch(trigger.query);
   return candidates
     .filter(
       (candidate) =>
         candidate.reference.startsWith(trigger.sigil) &&
         (String(candidate.number).startsWith(needle) ||
-          candidate.title.toLowerCase().includes(needle)),
+          foldPullRequestCompletionSearch(candidate.title).includes(needle)),
     )
     .slice(0, limit);
 }

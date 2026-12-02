@@ -453,6 +453,37 @@ describe("ScheduledTasksSettings", () => {
     await expect.element(name).toHaveValue("My draft");
   });
 
+  it.each([
+    { locale: "en", one: "minute", other: "minutes" },
+    { locale: "de", one: "Minute", other: "Minuten" },
+  ])(
+    "labels intervals of 1, 15 and 1.5 as $one or $other in $locale",
+    async ({ locale, one, other }) => {
+      setup();
+      await using _screen = await render(<ScheduledTasksSettings taskId={task.id} />, { locale });
+      const interval = page.elementLocator(document.getElementById("scheduled-task-interval")!);
+      const unit = () =>
+        document.getElementById("scheduled-task-interval")?.parentElement?.nextElementSibling;
+
+      await expect.element(interval).toHaveValue(1);
+      expect(unit()?.textContent).toBe(one);
+      await userEvent.fill(interval, "15");
+      await expect.poll(() => unit()?.textContent).toBe(other);
+      await userEvent.fill(interval, "1.5");
+      await expect.poll(() => unit()?.textContent).toBe(other);
+    },
+  );
+
+  it("names the Delete action in the UI language", async () => {
+    setup();
+    await using screen = await render(<ScheduledTasksSettings />, { locale: "de" });
+    await userEvent.click(screen.getByRole("button", { name: "Aktionen für Review issues" }));
+
+    await expect
+      .element(page.getByRole("menuitem", { name: "Löschen", exact: true }))
+      .toBeVisible();
+  });
+
   it("keeps a new task's draft when the user clicks outside the editor", async () => {
     setup();
     await using _screen = await render(<ScheduledTasksSettings />);
