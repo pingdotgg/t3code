@@ -209,7 +209,8 @@ export default function LargeTextViewer(props: {
       scheduleWorker();
     } else if (props.text !== undefined) {
       paintFirstScreen(
-        props.text.slice(0, FIRST_SCREEN_BYTES),
+        // Like the worker's UTF-8 decoder, consume the BOM on this in-memory path.
+        props.text.slice(0, FIRST_SCREEN_BYTES).replace(/^\uFEFF/, ""),
         !props.truncated && props.text.length <= FIRST_SCREEN_BYTES,
       );
       scheduleWorker();
