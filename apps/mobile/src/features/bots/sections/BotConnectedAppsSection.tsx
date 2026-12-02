@@ -92,7 +92,7 @@ export function BotConnectedAppsSection(props: {
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
       setErrorMessage(
-        failure instanceof Error ? failure.message : gt("Failed to update connected apps."),
+        failure instanceof Error ? failure.message : gt`Failed to update connected apps.`,
       );
     }
   };
@@ -116,9 +116,7 @@ export function BotConnectedAppsSection(props: {
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const failure = squashAtomCommandFailure(result);
-        setErrorMessage(
-          failure instanceof Error ? failure.message : gt("Failed to configure app."),
-        );
+        setErrorMessage(failure instanceof Error ? failure.message : gt`Failed to configure app.`);
       }
       return;
     }
@@ -141,9 +139,7 @@ export function BotConnectedAppsSection(props: {
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const failure = squashAtomCommandFailure(result);
-        setErrorMessage(
-          failure instanceof Error ? failure.message : gt("Failed to disconnect app."),
-        );
+        setErrorMessage(failure instanceof Error ? failure.message : gt`Failed to disconnect app.`);
       }
       return;
     }
@@ -156,7 +152,7 @@ export function BotConnectedAppsSection(props: {
       {errorMessage ? <ErrorBanner message={errorMessage} /> : null}
       {catalogQuery.error ? <ErrorBanner message={catalogQuery.error} /> : null}
 
-      <ListSection title={gt("Connected apps catalog")}>
+      <ListSection title={gt`Connected apps catalog`}>
         {catalogQuery.isPending && apps.length === 0 ? (
           <View className="items-center py-6">
             <AppActivityIndicator />
@@ -164,7 +160,7 @@ export function BotConnectedAppsSection(props: {
         ) : apps.length === 0 ? (
           <View className="p-4">
             <Text textRole="footnote" className="text-foreground-muted">
-              {gt("No connected apps available on this server.")}
+              {gt`No connected apps available on this server.`}
             </Text>
           </View>
         ) : (
@@ -190,19 +186,17 @@ export function BotConnectedAppsSection(props: {
                   </Text>
                   <Text textRole="caption" className="text-foreground-muted" numberOfLines={1}>
                     {app.status === "connected"
-                      ? gt("Connected")
+                      ? gt`Connected`
                       : app.status === "needs_config"
-                        ? gt("Needs configuration")
-                        : gt("Available")}
-                    {app.hasSecret ? ` · ${gt("Secret saved")}` : ""}
+                        ? gt`Needs configuration`
+                        : gt`Available`}
+                    {app.hasSecret ? ` · ${gt`Secret saved`}` : ""}
                   </Text>
                 </Pressable>
                 <Pressable
                   accessibilityRole="checkbox"
                   accessibilityLabel={
-                    assigned
-                      ? gt("Unassign {name}", { name: app.name })
-                      : gt("Assign {name}", { name: app.name })
+                    assigned ? gt`Unassign ${{ name: app.name }}` : gt`Assign ${{ name: app.name }}`
                   }
                   accessibilityState={{ checked: assigned }}
                   disabled={!canUpdateBot || saving}
@@ -231,7 +225,7 @@ export function BotConnectedAppsSection(props: {
             {recipeQuery.data?.recipe ? (
               <View className="gap-1.5 rounded-xl bg-screen p-3">
                 <Text textRole="footnote" className="font-t3-semibold text-foreground">
-                  {gt("Setup recipe")}
+                  {gt`Setup recipe`}
                 </Text>
                 <Text textRole="caption" className="text-foreground-muted">
                   {recipeQuery.data.recipe.summary}
@@ -250,7 +244,7 @@ export function BotConnectedAppsSection(props: {
 
             <View className="gap-1.5">
               <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-                {gt("MCP URL (optional)")}
+                {gt`MCP URL (optional)`}
               </Text>
               <TextInput
                 value={mcpUrl}
@@ -268,13 +262,13 @@ export function BotConnectedAppsSection(props: {
             <View className="gap-1.5">
               <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
                 {selectedApp.hasSecret
-                  ? gt("Replace secret (saved secret is never shown)")
-                  : gt("API key / secret")}
+                  ? gt`Replace secret (saved secret is never shown)`
+                  : gt`API key / secret`}
               </Text>
               <SecretTextInput
-                accessibilityLabel={gt("Connected app secret")}
+                accessibilityLabel={gt`Connected app secret`}
                 placeholder={
-                  selectedApp.hasSecret ? gt("Enter new secret to replace") : gt("Paste secret")
+                  selectedApp.hasSecret ? gt`Enter new secret to replace` : gt`Paste secret`
                 }
                 value={secretInput}
                 onChangeText={setSecretInput}
@@ -285,12 +279,12 @@ export function BotConnectedAppsSection(props: {
 
             <View className="gap-1.5">
               <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-                {gt("Access scope")}
+                {gt`Access scope`}
               </Text>
               <SegmentedControl
                 options={[
-                  { value: "read", label: gt("Read only") },
-                  { value: "write", label: gt("Read & write") },
+                  { value: "read", label: gt`Read only` },
+                  { value: "write", label: gt`Read & write` },
                 ]}
                 selected={scope}
                 onSelect={setScope}
@@ -300,7 +294,7 @@ export function BotConnectedAppsSection(props: {
 
             <View className="flex-row flex-wrap gap-2">
               <Button
-                label={gt("Save config")}
+                label={gt`Save config`}
                 tone="primary"
                 size="compact"
                 loading={saving}
@@ -309,7 +303,7 @@ export function BotConnectedAppsSection(props: {
               />
               {selectedApp.hasSecret || selectedApp.mcpUrl ? (
                 <Button
-                  label={gt("Disconnect")}
+                  label={gt`Disconnect`}
                   tone="danger"
                   size="compact"
                   disabled={!canConfigure || saving}
@@ -317,7 +311,7 @@ export function BotConnectedAppsSection(props: {
                 />
               ) : null}
               <Button
-                label={gt("Close")}
+                label={gt`Close`}
                 tone="secondary"
                 size="compact"
                 onPress={() => setSelectedAppId(null)}

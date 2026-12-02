@@ -19,6 +19,8 @@ import {
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
 import { migrationManifest, runMigrations } from "./Migrations.ts";
+import InferenceRequests from "./Migrations/Mncode007_InferenceRequests.ts";
+import Training from "./Migrations/Mncode008_Training.ts";
 import { mncodeMigrationManifest, runMncodeMigrations } from "./MncodeMigrations.ts";
 
 const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
@@ -259,6 +261,7 @@ describe("runMigrations", () => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations();
+      yield* runMncodeMigrations();
 
       const tables = yield* sql<{ readonly name: string }>`
         SELECT name FROM sqlite_master WHERE type = 'table'
@@ -388,7 +391,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations();
+      yield* runMigrations({ toMigrationInclusive: 121 });
       yield* runMncodeMigrations();
       yield* sql`
         INSERT INTO effect_sql_migrations (migration_id, name)
@@ -409,10 +412,13 @@ it.effect(
         Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
       );
 
-      assert.deepStrictEqual(applied, []);
+      assert.deepStrictEqual(
+        applied,
+        migrationManifest.filter(([id]) => id > 121),
+      );
       assert.isTrue(
         infos.some((msg) => msg.includes(DATABASE_MIGRATIONS_FINISHED_MESSAGE)),
-        "reconciliation-only run must pair start and finish logs",
+        "upgrade must pair start and finish logs",
       );
       assert.deepStrictEqual(yield* history, migrationManifest);
       const forkRows = yield* sql<{ readonly migration_id: number; readonly name: string }>`
@@ -435,7 +441,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations();
+      yield* runMigrations({ toMigrationInclusive: 121 });
       yield* sql`
         INSERT INTO effect_sql_migrations (migration_id, name)
         VALUES (122, 'AgentControlPlane')
@@ -457,17 +463,93 @@ it.effect(
 it.effect("does not delete non-fork migration id 122 from effect_sql_migrations", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    yield* runMigrations();
+    yield* runMigrations({ toMigrationInclusive: 121 });
     yield* sql`
       INSERT INTO effect_sql_migrations (migration_id, name)
       VALUES (122, 'FutureUpstreamMigration')
     `;
 
-    yield* runMigrations();
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(runMigrations())));
 
     assert.deepStrictEqual(yield* history, [
-      ...migrationManifest,
+      ...migrationManifest.filter(([id]) => id < 122),
       [122, "FutureUpstreamMigration"] as const,
     ]);
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect("upgrades deployed inference and training receipts without rebuilding their tables", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* runMigrations({ toMigrationInclusive: 119 });
+    yield* InferenceRequests;
+    yield* Training;
+    yield* sql`
+      INSERT INTO effect_sql_migrations (migration_id, name, created_at)
+      VALUES (120, 'InferenceRequests', '2026-12-01 01:00:00'),
+             (121, 'Training', '2026-12-01 02:00:00')
+    `;
+    yield* sql`
+      INSERT INTO inference_requests (request_id, server_id, model, purpose, status, received_at)
+      VALUES ('request', 'server', 'model', 'test', 'ok', 42)
+    `;
+    yield* sql`
+      INSERT INTO training_datasets (
+        dataset_id, name, objective, filter_json, redaction_options_json, redaction_audit_json,
+        storage_path, provenance_hash, source_thread_ids_json, train_count, valid_count,
+        test_count, estimated_tokens, size_bytes, created_at
+      ) VALUES ('dataset', 'test', 'sft', '{}', '{}', '{}', '', 'hash', '[]', 1, 0, 0, 2, 3, 'now')
+    `;
+
+    assert.deepStrictEqual(yield* runMigrations({ toMigrationInclusive: 120 }), [
+      [120, "PeerLinkReachabilityErrors"],
+    ]);
+    assert.deepStrictEqual(
+      yield* runMigrations(),
+      migrationManifest.filter(([id]) => id > 120),
+    );
+    yield* runMncodeMigrations();
+    assert.deepStrictEqual(yield* history, migrationManifest);
+    assert.deepStrictEqual(
+      Array.from(
+        yield* sql`SELECT applied_at FROM mncode_migrations WHERE migration_id IN (7, 8) ORDER BY migration_id`,
+        (row) => row.applied_at,
+      ),
+      ["2026-12-01 01:00:00", "2026-12-01 02:00:00"],
+    );
+    assert.lengthOf(yield* sql`SELECT 1 FROM inference_requests WHERE request_id = 'request'`, 1);
+    assert.lengthOf(yield* sql`SELECT 1 FROM training_datasets WHERE dataset_id = 'dataset'`, 1);
+    assert.deepStrictEqual(yield* runMigrations(), []);
+    assert.deepStrictEqual(yield* runMncodeMigrations(), []);
+  }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect("rolls back receipt transfer when a fork migration ID is occupied", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* runMigrations({ toMigrationInclusive: 119 });
+    yield* InferenceRequests;
+    yield* Training;
+    yield* sql`
+      INSERT INTO effect_sql_migrations (migration_id, name)
+      VALUES (120, 'InferenceRequests'), (121, 'Training')
+    `;
+    yield* sql`
+      CREATE TABLE mncode_migrations (
+        migration_id INTEGER PRIMARY KEY NOT NULL,
+        name TEXT NOT NULL,
+        applied_at TEXT NOT NULL
+      )
+    `;
+    yield* sql`
+      INSERT INTO mncode_migrations (migration_id, name, applied_at)
+      VALUES (8, 'UnexpectedMigration', '2026-12-01 02:00:00')
+    `;
+    const before = yield* history;
+    const exit = yield* Effect.exit(runMigrations());
+    assert.isTrue(Exit.isFailure(exit));
+    assert.include(String(exit), "UnexpectedMigration");
+    assert.deepStrictEqual(yield* history, before);
+    assert.lengthOf(yield* sql`SELECT 1 FROM mncode_migrations WHERE migration_id = 7`, 0);
   }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
 );

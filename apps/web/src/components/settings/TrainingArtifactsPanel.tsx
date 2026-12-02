@@ -135,14 +135,14 @@ export function TrainingArtifactsPanel({
     if (result._tag === "Success") {
       toastManager.add({
         type: "success",
-        title: exportGguf ? gt("Fused model and exported GGUF") : gt("Model fused"),
+        title: exportGguf ? gt`Fused model and exported GGUF` : gt`Model fused`,
         description: result.value.fusedModelPath ?? artifact.adapterPath,
       });
       onRefresh();
     } else if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Could not fuse model"),
+        title: gt`Could not fuse model`,
         description: failureDescription(result),
       });
     }
@@ -158,12 +158,12 @@ export function TrainingArtifactsPanel({
       });
       setBusyKey(null);
       if (result._tag === "Success") {
-        toastManager.add({ type: "info", title: gt("Stopped serving artifact") });
+        toastManager.add({ type: "info", title: gt`Stopped serving artifact` });
         onRefresh();
       } else if (!isAtomCommandInterrupted(result)) {
         toastManager.add({
           type: "error",
-          title: gt("Could not stop served artifact"),
+          title: gt`Could not stop served artifact`,
           description: failureDescription(result),
         });
       }
@@ -182,14 +182,14 @@ export function TrainingArtifactsPanel({
     if (result._tag === "Success") {
       toastManager.add({
         type: "success",
-        title: gt("Artifact server started"),
+        title: gt`Artifact server started`,
         description: result.value.baseUrl,
       });
       onRefresh();
     } else if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Could not serve artifact"),
+        title: gt`Could not serve artifact`,
         description: failureDescription(result),
       });
     }
@@ -205,14 +205,14 @@ export function TrainingArtifactsPanel({
     if (result._tag === "Success") {
       toastManager.add({
         type: "success",
-        title: gt("Registered in Inference settings"),
+        title: gt`Registered in Inference settings`,
         description: result.value.baseUrl,
       });
       onRefresh();
     } else if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Could not register in Inference"),
+        title: gt`Could not register in Inference`,
         description: failureDescription(result),
       });
     }
@@ -230,14 +230,14 @@ export function TrainingArtifactsPanel({
         type: result.value.status === "failed" ? "error" : "info",
         title:
           suite === "heldout_perplexity"
-            ? gt("Held-out perplexity evaluation running")
-            : gt("Local coding evaluation running"),
-        description: gt("Results will update automatically when complete."),
+            ? gt`Held-out perplexity evaluation running`
+            : gt`Local coding evaluation running`,
+        description: gt`Results will update automatically when complete.`,
       });
     } else if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Could not start evaluation"),
+        title: gt`Could not start evaluation`,
         description: failureDescription(result),
       });
     }
@@ -245,7 +245,7 @@ export function TrainingArtifactsPanel({
 
   return (
     <div className="space-y-6">
-      <SettingsSection title={gt("Trained Artifacts")}>
+      <SettingsSection title={gt`Trained Artifacts`}>
         {artifacts.length === 0 ? (
           <Empty size="compact">
             <EmptyHeader>
@@ -476,7 +476,7 @@ export function TrainingArtifactsPanel({
         )}
       </SettingsSection>
 
-      <SettingsSection title={gt("Base vs. Fine-Tuned Evaluations")}>
+      <SettingsSection title={gt`Base vs. Fine-Tuned Evaluations`}>
         {evalRuns.length === 0 ? (
           <div className="px-4 py-6 text-center text-xs text-muted-foreground">
             <T>

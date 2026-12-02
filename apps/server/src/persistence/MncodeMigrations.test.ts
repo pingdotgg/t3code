@@ -10,12 +10,12 @@ import { mncodeMigrationManifest, runMncodeMigrations } from "./MncodeMigrations
 
 describe("MncodeMigrations", () => {
   it.effect(
-    "isolates fork tables in mncode_migrations so upstream 122+ migrations never collide or get skipped",
+    "isolates fork tables in mncode_migrations without occupying upstream migration IDs",
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
 
-        // 1. Apply all upstream migrations (1..121).
+        // 1. Apply the upstream schema.
         yield* runMigrations();
         const upstreamBefore = yield* sql<{ readonly migration_id: number; readonly name: string }>`
           SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id ASC
@@ -40,20 +40,20 @@ describe("MncodeMigrations", () => {
         `;
         assert.deepEqual(upstreamAfter, upstreamBefore);
 
-        // 5. Simulate a future upstream migration (122) landing after mncode migrations ran.
+        // 5. Simulate a future upstream migration landing after mncode migrations ran.
         const syntheticId = maxUpstreamId + 1;
         yield* sql`
           INSERT INTO effect_sql_migrations (migration_id, name, created_at)
-          VALUES (${syntheticId}, 'SyntheticUpstream122', '2026-12-01T00:00:00.000Z')
+          VALUES (${syntheticId}, 'SyntheticUpstream', '2026-12-01T00:00:00.000Z')
         `;
-        const recordedWith122 = yield* sql<{
+        const recordedWithFutureMigration = yield* sql<{
           readonly migration_id: number;
           readonly name: string;
         }>`
           SELECT migration_id, name FROM effect_sql_migrations
         `;
         const skipped = skippedV2Migrations(
-          recordedWith122.map((row) => ({ id: row.migration_id, name: row.name })),
+          recordedWithFutureMigration.map((row) => ({ id: row.migration_id, name: row.name })),
         );
         assert.deepEqual(skipped, []);
 
@@ -128,6 +128,8 @@ describe("MncodeMigrations", () => {
           [4, "BotPerfIndexes"],
           [5, "StretchRunUsage"],
           [6, "StretchRunUsageRunKey"],
+          [7, "InferenceRequests"],
+          [8, "Training"],
         ],
       );
       const ledger = yield* sql<{ readonly migration_id: number; readonly name: string }>`
@@ -142,6 +144,8 @@ describe("MncodeMigrations", () => {
           [4, "BotPerfIndexes"],
           [5, "StretchRunUsage"],
           [6, "StretchRunUsageRunKey"],
+          [7, "InferenceRequests"],
+          [8, "Training"],
         ],
       );
       const botsTable =

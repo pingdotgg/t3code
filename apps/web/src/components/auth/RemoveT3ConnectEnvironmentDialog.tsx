@@ -51,7 +51,7 @@ export function RemoveT3ConnectEnvironmentDialog({
       <T>OpenConnect settings</T>
     </InlineButton>
   ) : (
-    gt("OpenConnect settings")
+    gt`OpenConnect settings`
   );
 
   return (
@@ -79,7 +79,7 @@ export function RemoveT3ConnectEnvironmentDialog({
                   <Var>{accountPageLink}</Var> to free it.
                 </T>
               ) : shown.registration === "unregistered" ? (
-                gt("It's no longer on your OpenConnect account.")
+                gt`It's no longer on your OpenConnect account.`
               ) : (
                 <T>
                   This doesn't change your OpenConnect account. To deregister it there, use{" "}

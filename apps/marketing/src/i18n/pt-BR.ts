@@ -5,7 +5,7 @@ export const ptBR: Messages = {
     defaultTitle: "mncode",
     defaultDescription: "mncode. O painel de controle open source para agentes de programação.",
     socialImageAlt:
-      "mncode: o painel de controle open source para agentes de programação, com Claude Code, Codex, Cursor, OpenCode, Grok e Antigravity.",
+      "mncode: o painel de controle open source para agentes de programação, com Claude Code, Codex, Cursor, OpenCode, Grok Build e Antigravity.",
     homeLabel: "Página inicial do mncode",
     download: "Baixar",
     starsLabel: "Dê uma estrela ao mncode no GitHub, {stars} estrelas",
@@ -23,7 +23,7 @@ export const ptBR: Messages = {
     description: "mncode. O painel de controle open source para agentes de programação.",
     heroTitle: ["O painel de controle", "open source para", "agentes de código."],
     heroSub:
-      "Orquestre Claude Code, Codex, Antigravity, OpenCode, Cursor e Grok em um só lugar. Use a sua própria assinatura. Faça um fork do projeto inteiro.",
+      "Orquestre Claude Code, Codex, Antigravity, OpenCode, Cursor e Grok Build em um só lugar. Use a sua própria assinatura. Faça um fork do projeto inteiro.",
     downloadForMac: "Baixar para macOS",
     downloadForWindows: "Baixar para Windows",
     downloadForLinux: "Baixar para Linux",
@@ -39,7 +39,7 @@ export const ptBR: Messages = {
     readPost: "Ler o post de {handle} no X",
     harnessTitle: "Traga sua própria assinatura",
     harnessBody:
-      "O mncode não revende tokens. Conecte Claude Code, Codex, Antigravity, OpenCode, Cursor ou Grok com as credenciais que você já tem. Nós orquestramos, você mantém seu plano.",
+      "O mncode não revende tokens. Conecte Claude Code, Codex, Antigravity, OpenCode, Cursor ou Grok Build com as credenciais que você já tem. Nós orquestramos, você mantém seu plano.",
     googleSignIn: "Login com Google",
     harnessPoints: [
       "Sem revenda de chaves. Sem limite de cota.",

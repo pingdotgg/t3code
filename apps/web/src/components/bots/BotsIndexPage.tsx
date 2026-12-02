@@ -242,11 +242,11 @@ export function BotsIndexPage() {
                   </Link>
 
                   <div className="flex items-center justify-between gap-2 border-t pt-2.5 text-xs text-muted-foreground">
-                    <span>{gt("{count} projects", { count: bot.assignedProjectIds.length })}</span>
+                    <span>{gt`${{ count: bot.assignedProjectIds.length }} projects`}</span>
                     <div className="flex items-center gap-1.5">
                       {attention > 0 ? (
                         <Badge size="sm" variant="warning">
-                          {gt("{count} pending", { count: attention })}
+                          {gt`${{ count: attention }} pending`}
                         </Badge>
                       ) : null}
                       {bot.archivedAt !== null ? (
@@ -262,7 +262,7 @@ export function BotsIndexPage() {
                             if (result._tag === "Success") {
                               toastManager.add({
                                 type: "success",
-                                title: gt("Restored @{handle}", { handle: bot.handle }),
+                                title: gt`Restored @${{ handle: bot.handle }}`,
                               });
                             }
                           }}

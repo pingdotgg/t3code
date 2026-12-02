@@ -46,12 +46,12 @@ export function BotEditorRouteScreen(props: {
   if (parsed === null || parsed.hasInvalidBotId) {
     return (
       <View className="flex-1 bg-screen">
-        <AppBar title={gt("Bot")} onClose={() => navigation.goBack()} />
+        <AppBar title={gt`Bot`} onClose={() => navigation.goBack()} />
         <ScreenContent surface="screen">
           <View className="flex-1 justify-center px-4">
             <EmptyState
-              title={gt("Invalid bot link")}
-              detail={gt("This bot editor link is missing a valid environment or bot identifier.")}
+              title={gt`Invalid bot link`}
+              detail={gt`This bot editor link is missing a valid environment or bot identifier.`}
             />
           </View>
         </ScreenContent>
@@ -170,7 +170,7 @@ function BotEditorScreenContent(props: {
       if (result._tag === "Failure") {
         if (!isAtomCommandInterrupted(result)) {
           const failure = squashAtomCommandFailure(result);
-          setErrorMessage(failure instanceof Error ? failure.message : gt("Failed to update bot."));
+          setErrorMessage(failure instanceof Error ? failure.message : gt`Failed to update bot.`);
         }
         return;
       }
@@ -194,7 +194,7 @@ function BotEditorScreenContent(props: {
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const failure = squashAtomCommandFailure(result);
-        setErrorMessage(failure instanceof Error ? failure.message : gt("Failed to create bot."));
+        setErrorMessage(failure instanceof Error ? failure.message : gt`Failed to create bot.`);
       }
       return;
     }
@@ -220,8 +220,8 @@ function BotEditorScreenContent(props: {
         failure instanceof Error
           ? failure.message
           : isArchived
-            ? gt("Failed to restore bot.")
-            : gt("Failed to archive bot."),
+            ? gt`Failed to restore bot.`
+            : gt`Failed to archive bot.`,
       );
       return;
     }
@@ -247,12 +247,12 @@ function BotEditorScreenContent(props: {
   const handleConfirmDelete = () => {
     if (!existingBot || !canDelete || submitting) return;
     Dialog.alert(
-      gt("Delete {name}?", { name: existingBot.name }),
-      gt("This removes the bot, its memory files, playbooks, and routines permanently."),
+      gt`Delete ${{ name: existingBot.name }}?`,
+      gt`This removes the bot, its memory files, playbooks, and routines permanently.`,
       [
-        { text: gt("Cancel"), style: "cancel" },
+        { text: gt`Cancel`, style: "cancel" },
         {
-          text: gt("Delete"),
+          text: gt`Delete`,
           style: "destructive",
           onPress: async () => {
             setSubmitting(true);
@@ -262,7 +262,7 @@ function BotEditorScreenContent(props: {
             if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
               const failure = squashAtomCommandFailure(result);
               setErrorMessage(
-                failure instanceof Error ? failure.message : gt("Failed to delete bot."),
+                failure instanceof Error ? failure.message : gt`Failed to delete bot.`,
               );
               return;
             }
@@ -276,7 +276,7 @@ function BotEditorScreenContent(props: {
   return (
     <View className="flex-1 bg-screen">
       <AppBar
-        title={isEditing ? gt("Edit bot") : gt("New bot")}
+        title={isEditing ? gt`Edit bot` : gt`New bot`}
         onClose={() => navigation.goBack()}
         optionsVersion={[isEditing, existingBot?.name]}
       />
@@ -294,8 +294,8 @@ function BotEditorScreenContent(props: {
             <>
               {existingQuery.error ? <ErrorBanner message={existingQuery.error} /> : null}
               <EmptyState
-                title={gt("Bot unavailable")}
-                detail={gt("This bot could not be loaded from the environment.")}
+                title={gt`Bot unavailable`}
+                detail={gt`This bot could not be loaded from the environment.`}
               />
             </>
           ) : (
@@ -303,11 +303,11 @@ function BotEditorScreenContent(props: {
               {errorMessage ? <ErrorBanner message={errorMessage} /> : null}
               {existingQuery.error ? <ErrorBanner message={existingQuery.error} /> : null}
 
-              <ListSection title={gt("Identity")}>
+              <ListSection title={gt`Identity`}>
                 <View className="gap-3 p-4">
                   <View className="gap-1.5">
                     <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-                      {gt("Name")}
+                      {gt`Name`}
                     </Text>
                     <TextInput
                       value={name}
@@ -317,7 +317,7 @@ function BotEditorScreenContent(props: {
                           setHandle(suggestBotHandle(next));
                         }
                       }}
-                      placeholder={gt("Release shepherd")}
+                      placeholder={gt`Release shepherd`}
                       className="rounded-xl border border-border bg-screen px-3.5 py-2.5 text-base text-foreground"
                       placeholderTextColor="#888888"
                       autoCapitalize="words"
@@ -326,7 +326,7 @@ function BotEditorScreenContent(props: {
 
                   <View className="gap-1.5">
                     <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-                      {gt("Handle")}
+                      {gt`Handle`}
                     </Text>
                     <View className="flex-row items-center rounded-xl border border-border bg-screen px-3.5">
                       <Text className="text-base text-foreground-muted">@</Text>
@@ -336,7 +336,7 @@ function BotEditorScreenContent(props: {
                           setHandleTouched(true);
                           setHandle(next.replace(/^@+/, ""));
                         }}
-                        placeholder={gt("release-shepherd")}
+                        placeholder={gt`release-shepherd`}
                         className="flex-1 py-2.5 pl-1 text-base text-foreground"
                         placeholderTextColor="#888888"
                         autoCapitalize="none"
@@ -345,19 +345,19 @@ function BotEditorScreenContent(props: {
                     </View>
                     {!handleValid ? (
                       <Text textRole="caption" className="text-danger">
-                        {gt("Use lowercase letters, numbers, hyphens, or underscores.")}
+                        {gt`Use lowercase letters, numbers, hyphens, or underscores.`}
                       </Text>
                     ) : null}
                   </View>
 
                   <View className="gap-1.5">
                     <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-                      {gt("Title (optional)")}
+                      {gt`Title (optional)`}
                     </Text>
                     <TextInput
                       value={title}
                       onChangeText={setTitle}
-                      placeholder={gt("CI & release automation specialist")}
+                      placeholder={gt`CI & release automation specialist`}
                       className="rounded-xl border border-border bg-screen px-3.5 py-2.5 text-base text-foreground"
                       placeholderTextColor="#888888"
                     />
@@ -365,14 +365,12 @@ function BotEditorScreenContent(props: {
 
                   <View className="gap-1.5">
                     <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-                      {gt("Description (optional)")}
+                      {gt`Description (optional)`}
                     </Text>
                     <TextInput
                       value={description}
                       onChangeText={setDescription}
-                      placeholder={gt(
-                        "Monitors builds, triages failures, and drafts release notes.",
-                      )}
+                      placeholder={gt`Monitors builds, triages failures, and drafts release notes.`}
                       multiline
                       numberOfLines={2}
                       className="min-h-[64px] rounded-xl border border-border bg-screen px-3.5 py-2.5 text-base text-foreground"
@@ -383,18 +381,16 @@ function BotEditorScreenContent(props: {
                 </View>
               </ListSection>
 
-              <ListSection title={gt("Role & runtime")}>
+              <ListSection title={gt`Role & runtime`}>
                 <View className="gap-3 p-4">
                   <View className="gap-1.5">
                     <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-                      {gt("Role prompt")}
+                      {gt`Role prompt`}
                     </Text>
                     <TextInput
                       value={rolePrompt}
                       onChangeText={setRolePrompt}
-                      placeholder={gt(
-                        "Describe this bot's responsibilities, tone, and guardrails.",
-                      )}
+                      placeholder={gt`Describe this bot's responsibilities, tone, and guardrails.`}
                       multiline
                       numberOfLines={5}
                       className="min-h-[120px] rounded-xl border border-border bg-screen px-3.5 py-2.5 text-base text-foreground"
@@ -405,7 +401,7 @@ function BotEditorScreenContent(props: {
 
                   <View className="gap-1.5">
                     <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-                      {gt("Default runtime mode")}
+                      {gt`Default runtime mode`}
                     </Text>
                     <SegmentedControl
                       options={BOT_RUNTIME_MODE_OPTIONS.map((option) => ({
@@ -421,13 +417,13 @@ function BotEditorScreenContent(props: {
               </ListSection>
 
               <ListSection
-                title={gt("Assigned projects")}
-                footer={gt("Bots can launch and manage threads across any assigned project.")}
+                title={gt`Assigned projects`}
+                footer={gt`Bots can launch and manage threads across any assigned project.`}
               >
                 {environmentProjects.length === 0 ? (
                   <View className="p-4">
                     <Text textRole="footnote" className="text-foreground-muted">
-                      {gt("No projects found in this environment.")}
+                      {gt`No projects found in this environment.`}
                     </Text>
                   </View>
                 ) : (
@@ -471,7 +467,7 @@ function BotEditorScreenContent(props: {
               </ListSection>
 
               <Button
-                label={isEditing ? gt("Save changes") : gt("Create bot")}
+                label={isEditing ? gt`Save changes` : gt`Create bot`}
                 tone="primary"
                 fullWidth
                 loading={submitting}
@@ -482,7 +478,7 @@ function BotEditorScreenContent(props: {
               {isEditing && existingBot ? (
                 <View className="gap-2.5 pt-2">
                   <Button
-                    label={existingBot.archivedAt !== null ? gt("Restore bot") : gt("Archive bot")}
+                    label={existingBot.archivedAt !== null ? gt`Restore bot` : gt`Archive bot`}
                     tone="secondary"
                     fullWidth
                     disabled={
@@ -491,7 +487,7 @@ function BotEditorScreenContent(props: {
                     onPress={() => void handleToggleArchive()}
                   />
                   <Button
-                    label={gt("Delete bot")}
+                    label={gt`Delete bot`}
                     tone="danger"
                     fullWidth
                     disabled={submitting || !canDelete}

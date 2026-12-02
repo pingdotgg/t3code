@@ -102,12 +102,10 @@ export function ControlPlaneSettingsPanel() {
           environment={environment}
         />
       ) : (
-        <SettingsSection title={gt("Agent Control Plane")}>
+        <SettingsSection title={gt`Agent Control Plane`}>
           <SettingsRow
-            title={gt("No environment connected.")}
-            description={gt(
-              "Connect an environment to inspect agent attention, MCP approvals, profiles, usage observatory, and provenance memory.",
-            )}
+            title={gt`No environment connected.`}
+            description={gt`Connect an environment to inspect agent attention, MCP approvals, profiles, usage observatory, and provenance memory.`}
           />
         </SettingsSection>
       )}
@@ -266,20 +264,20 @@ function EnvironmentControlPlaneSettings({
       if (result.value.continued) {
         toastManager.add({
           type: "success",
-          title: gt("Stretch continued"),
+          title: gt`Stretch continued`,
           description: result.value.newStretchId ?? payload.stretchId,
         });
       } else {
         toastManager.add({
           type: "warning",
-          title: gt("Stretch already continued"),
+          title: gt`Stretch already continued`,
           description: payload.stretchId,
         });
       }
     } else if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Could not continue stretch"),
+        title: gt`Could not continue stretch`,
         description: failureDescription(result),
       });
     }
@@ -309,18 +307,18 @@ function EnvironmentControlPlaneSettings({
         type: status === "refused_at_execution" ? "warning" : "success",
         title:
           status === "executed"
-            ? gt("Approval executed")
+            ? gt`Approval executed`
             : status === "refused_at_execution"
-              ? gt("Refused at execution by live policy")
+              ? gt`Refused at execution by live policy`
               : decision === "approve"
-                ? gt("Approval recorded")
-                : gt("Approval denied"),
+                ? gt`Approval recorded`
+                : gt`Approval denied`,
         description: `${approval.toolName} (${status})`,
       });
     } else if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Could not submit approval decision"),
+        title: gt`Could not submit approval decision`,
         description: failureDescription(result),
       });
     }
@@ -331,7 +329,7 @@ function EnvironmentControlPlaneSettings({
     if (trimmed.length === 0) {
       toastManager.add({
         type: "error",
-        title: gt("Enter a root thread ID"),
+        title: gt`Enter a root thread ID`,
       });
       return;
     }
@@ -346,7 +344,7 @@ function EnvironmentControlPlaneSettings({
     } else if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Could not load thread tree usage"),
+        title: gt`Could not load thread tree usage`,
         description: failureDescription(result),
       });
     }
@@ -358,7 +356,7 @@ function EnvironmentControlPlaneSettings({
     if (title.length === 0 || body.length === 0) {
       toastManager.add({
         type: "error",
-        title: gt("Title and body are required"),
+        title: gt`Title and body are required`,
       });
       return;
     }
@@ -380,13 +378,13 @@ function EnvironmentControlPlaneSettings({
       refreshMemory();
       toastManager.add({
         type: "success",
-        title: gt("Memory note saved"),
+        title: gt`Memory note saved`,
         description: result.value.title,
       });
     } else if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Could not save memory note"),
+        title: gt`Could not save memory note`,
         description: failureDescription(result),
       });
     }
@@ -403,13 +401,13 @@ function EnvironmentControlPlaneSettings({
       refreshMemory();
       toastManager.add({
         type: "info",
-        title: gt("Memory retracted"),
+        title: gt`Memory retracted`,
         description: entry.title,
       });
     } else if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Could not retract memory"),
+        title: gt`Could not retract memory`,
         description: failureDescription(result),
       });
     }
@@ -426,13 +424,13 @@ function EnvironmentControlPlaneSettings({
       refreshMemory();
       toastManager.add({
         type: "success",
-        title: gt("Memory restored"),
+        title: gt`Memory restored`,
         description: entry.title,
       });
     } else if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Could not restore memory"),
+        title: gt`Could not restore memory`,
         description: failureDescription(result),
       });
     }
@@ -441,7 +439,7 @@ function EnvironmentControlPlaneSettings({
   return (
     <div className="min-w-0 space-y-6">
       <SettingsSection
-        title={gt("Agent Control Plane")}
+        title={gt`Agent Control Plane`}
         icon={<ShieldCheckIcon className="size-4 text-muted-foreground" />}
         headerAction={
           <Button size="sm" variant="outline" onClick={refreshAll}>
@@ -609,7 +607,7 @@ function EnvironmentControlPlaneSettings({
       {activeTab === "approvals" ? (
         <div className="space-y-6">
           <SettingsSection
-            title={gt("Pending MCP Approvals")}
+            title={gt`Pending MCP Approvals`}
             icon={<ShieldAlertIcon className="size-4 text-muted-foreground" />}
           >
             {pendingApprovals.length === 0 ? (
@@ -690,8 +688,8 @@ function EnvironmentControlPlaneSettings({
                                 [approval.approvalId]: nextValue,
                               }));
                             }}
-                            placeholder={gt("Optional review note")}
-                            aria-label={gt("Optional review note")}
+                            placeholder={gt`Optional review note`}
+                            aria-label={gt`Optional review note`}
                           />
                         </div>
                         <div className="flex shrink-0 items-center gap-2">
@@ -723,7 +721,7 @@ function EnvironmentControlPlaneSettings({
           </SettingsSection>
 
           <SettingsSection
-            title={gt("MCP Audit Trail")}
+            title={gt`MCP Audit Trail`}
             icon={<ActivityIcon className="size-4 text-muted-foreground" />}
           >
             <div className="space-y-4 p-4">
@@ -744,8 +742,8 @@ function EnvironmentControlPlaneSettings({
                       setAuditToolInput(next);
                       if (next.trim().length === 0) setAppliedAuditTool("");
                     }}
-                    placeholder={gt("Filter by tool name (e.g. t3_worktree_delete)")}
-                    aria-label={gt("Filter audit by tool name")}
+                    placeholder={gt`Filter by tool name (e.g. t3_worktree_delete)`}
+                    aria-label={gt`Filter audit by tool name`}
                   />
                   <Input
                     size="sm"
@@ -755,8 +753,8 @@ function EnvironmentControlPlaneSettings({
                       setAuditThreadInput(next);
                       if (next.trim().length === 0) setAppliedAuditThread("");
                     }}
-                    placeholder={gt("Filter by thread ID")}
-                    aria-label={gt("Filter audit by thread ID")}
+                    placeholder={gt`Filter by thread ID`}
+                    aria-label={gt`Filter audit by thread ID`}
                   />
                 </div>
                 <Button size="sm" variant="outline" type="submit">
@@ -817,7 +815,7 @@ function EnvironmentControlPlaneSettings({
       {activeTab === "observatory" ? (
         <div className="space-y-6">
           <SettingsSection
-            title={gt("Thread Tree Usage Observatory")}
+            title={gt`Thread Tree Usage Observatory`}
             icon={<ActivityIcon className="size-4 text-muted-foreground" />}
           >
             <div className="space-y-4 p-4">
@@ -828,8 +826,8 @@ function EnvironmentControlPlaneSettings({
                     font="mono"
                     value={treeThreadInput}
                     onChange={(event) => setTreeThreadInput(event.target.value)}
-                    placeholder={gt("Root thread ID")}
-                    aria-label={gt("Root thread ID")}
+                    placeholder={gt`Root thread ID`}
+                    aria-label={gt`Root thread ID`}
                   />
                 </div>
                 <Button
@@ -901,7 +899,7 @@ function EnvironmentControlPlaneSettings({
           </SettingsSection>
 
           <SettingsSection
-            title={gt("Agent Profiles")}
+            title={gt`Agent Profiles`}
             icon={<BotIcon className="size-4 text-muted-foreground" />}
           >
             <div className="divide-y divide-border/50">
@@ -947,7 +945,7 @@ function EnvironmentControlPlaneSettings({
           </SettingsSection>
 
           <SettingsSection
-            title={gt("Provider Governance Capabilities")}
+            title={gt`Provider Governance Capabilities`}
             icon={<ShieldCheckIcon className="size-4 text-muted-foreground" />}
           >
             <div className="divide-y divide-border/50">
@@ -986,7 +984,7 @@ function EnvironmentControlPlaneSettings({
       {activeTab === "memory" ? (
         <div className="space-y-6">
           <SettingsSection
-            title={gt("Add Owner Memory Note")}
+            title={gt`Add Owner Memory Note`}
             icon={<PlusIcon className="size-4 text-muted-foreground" />}
           >
             <div className="space-y-3 p-4">
@@ -995,8 +993,8 @@ function EnvironmentControlPlaneSettings({
                   size="sm"
                   value={noteTitle}
                   onChange={(event) => setNoteTitle(event.target.value)}
-                  placeholder={gt("Short title (e.g. Deploy target rules)")}
-                  aria-label={gt("Memory note title")}
+                  placeholder={gt`Short title (e.g. Deploy target rules)`}
+                  aria-label={gt`Memory note title`}
                 />
                 <div className="max-w-full overflow-x-auto">
                   <ToggleGroup
@@ -1033,10 +1031,8 @@ function EnvironmentControlPlaneSettings({
                 rows={3}
                 value={noteBody}
                 onChange={(event) => setNoteBody(event.target.value)}
-                placeholder={gt(
-                  "Write durable project context. Secrets and tokens are rejected automatically.",
-                )}
-                aria-label={gt("Memory note body")}
+                placeholder={gt`Write durable project context. Secrets and tokens are rejected automatically.`}
+                aria-label={gt`Memory note body`}
               />
 
               <div className="flex flex-wrap items-center justify-end gap-3">
@@ -1054,7 +1050,7 @@ function EnvironmentControlPlaneSettings({
           </SettingsSection>
 
           <SettingsSection
-            title={gt("Provenance Memory Store")}
+            title={gt`Provenance Memory Store`}
             icon={<BookMarkedIcon className="size-4 text-muted-foreground" />}
           >
             <div className="space-y-4 p-4">
@@ -1075,8 +1071,8 @@ function EnvironmentControlPlaneSettings({
                         setMemoryQueryInput(next);
                         if (next.trim().length === 0) setAppliedMemoryQuery("");
                       }}
-                      placeholder={gt("Search memory notes")}
-                      aria-label={gt("Search memory notes")}
+                      placeholder={gt`Search memory notes`}
+                      aria-label={gt`Search memory notes`}
                     />
                   </div>
                   <Button size="sm" variant="outline" type="submit">

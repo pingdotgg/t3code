@@ -148,13 +148,13 @@ export function TrainingJobCard({
     if (result._tag === "Success") {
       toastManager.add({
         type: "info",
-        title: gt("Training job cancelled"),
+        title: gt`Training job cancelled`,
         description: job.config.name,
       });
     } else if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Could not cancel training job"),
+        title: gt`Could not cancel training job`,
         description: commandFailureText(result),
       });
     }
@@ -171,14 +171,14 @@ export function TrainingJobCard({
     if (result._tag === "Success") {
       toastManager.add({
         type: "success",
-        title: gt("Model fused"),
+        title: gt`Model fused`,
         description: result.value.fusedModelPath ?? artifact.adapterPath,
       });
       onArtifactUpdated?.();
     } else if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Fuse failed"),
+        title: gt`Fuse failed`,
         description: commandFailureText(result),
       });
     }
@@ -200,14 +200,14 @@ export function TrainingJobCard({
     if (result._tag === "Success") {
       toastManager.add({
         type: "success",
-        title: gt("Adapter serving and registered in Inference"),
+        title: gt`Adapter serving and registered in Inference`,
         description: result.value.baseUrl,
       });
       onArtifactUpdated?.();
     } else if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Could not serve fine-tuned model"),
+        title: gt`Could not serve fine-tuned model`,
         description: commandFailureText(result),
       });
     }
@@ -224,13 +224,13 @@ export function TrainingJobCard({
     if (result._tag === "Success") {
       toastManager.add({
         type: "info",
-        title: gt("Stopped serving fine-tuned model"),
+        title: gt`Stopped serving fine-tuned model`,
       });
       onArtifactUpdated?.();
     } else if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Could not stop served model"),
+        title: gt`Could not stop served model`,
         description: commandFailureText(result),
       });
     }
@@ -247,13 +247,13 @@ export function TrainingJobCard({
     if (result._tag === "Success") {
       toastManager.add({
         type: result.value.status === "failed" ? "error" : "info",
-        title: gt("Held-out perplexity evaluation running"),
-        description: gt("Results will update automatically when complete."),
+        title: gt`Held-out perplexity evaluation running`,
+        description: gt`Results will update automatically when complete.`,
       });
     } else if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Could not start evaluation"),
+        title: gt`Could not start evaluation`,
         description: commandFailureText(result),
       });
     }
@@ -307,7 +307,7 @@ export function TrainingJobCard({
           </div>
           <div
             role="progressbar"
-            aria-label={gt("{name} training progress", { name: job.config.name })}
+            aria-label={gt`${{ name: job.config.name }} training progress`}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={progress}
@@ -322,12 +322,12 @@ export function TrainingJobCard({
       ) : null}
 
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-        <StatCell label={gt("Iter")} value={`${metric?.iter ?? 0} / ${job.config.iters}`} />
-        <StatCell label={gt("Train Loss")} value={formatTrainingLoss(metric?.trainLoss)} />
-        <StatCell label={gt("Val Loss")} value={formatTrainingLoss(metric?.valLoss)} />
-        <StatCell label={gt("Throughput")} value={formatTrainingThroughput(metric?.tokSec)} />
-        <StatCell label={gt("Peak Mem")} value={formatTrainingMemoryGb(metric?.peakMemGb)} />
-        <StatCell label={gt("ETA")} value={active ? formatTrainingEta(metric?.etaSec) : "--"} />
+        <StatCell label={gt`Iter`} value={`${metric?.iter ?? 0} / ${job.config.iters}`} />
+        <StatCell label={gt`Train Loss`} value={formatTrainingLoss(metric?.trainLoss)} />
+        <StatCell label={gt`Val Loss`} value={formatTrainingLoss(metric?.valLoss)} />
+        <StatCell label={gt`Throughput`} value={formatTrainingThroughput(metric?.tokSec)} />
+        <StatCell label={gt`Peak Mem`} value={formatTrainingMemoryGb(metric?.peakMemGb)} />
+        <StatCell label={gt`ETA`} value={active ? formatTrainingEta(metric?.etaSec) : "--"} />
       </div>
 
       {job.status === "failed" && job.statusMessage ? (
@@ -516,7 +516,7 @@ export function TrainingJobCard({
                   <pre className="p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words text-foreground select-text">
                     {logsResult && logsResult.content.length > 0
                       ? logsResult.content
-                      : gt("No log output recorded yet.")}
+                      : gt`No log output recorded yet.`}
                   </pre>
                 </ScrollArea>
               </div>

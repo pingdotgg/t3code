@@ -67,17 +67,22 @@ export interface RpcSession {
   readonly probe: Effect.Effect<void, ConnectionAttemptError>;
   /** Frames received so far: proof the socket is alive that needs no reply. */
   readonly inboundFrames: Effect.Effect<number>;
+  /** Whether a request went out after the last frame came in. */
+  readonly awaitingReply: Effect.Effect<boolean>;
   readonly closed: Effect.Effect<never, ConnectionAttemptError>;
 }
 
 export interface RpcSessionOptions {
+  readonly omitKeybindings?: boolean;
   readonly environmentThemes?: boolean;
   readonly usageLimitSources?: boolean;
+  readonly hostPressure?: boolean;
   readonly usageLimitsCommand?: boolean;
   readonly providerCatalogsOnDemand?: boolean;
   readonly providerCatalogDigests?: boolean;
   readonly providerStatusDeltas?: boolean;
   readonly pingInterval?: Duration.Input;
+  readonly onInitialConfig?: () => void;
 }
 
 export class RpcSessionFactory extends Context.Service<
@@ -111,12 +116,17 @@ type UsageLimitSourcesUpdatedEvent = Extract<
   ServerConfigStreamEvent,
   { readonly type: "usageLimitSourcesUpdated" }
 >;
+type HostPressureUpdatedEvent = Extract<
+  ServerConfigStreamEvent,
+  { readonly type: "hostPressureUpdated" }
+>;
 
 interface ServerConfigReplayState {
   readonly projection: ServerConfigProjection;
   readonly revision: number;
   readonly themesEvent: EnvironmentThemesUpdatedEvent | undefined;
   readonly sourcesEvent: UsageLimitSourcesUpdatedEvent | undefined;
+  readonly pressureEvent: HostPressureUpdatedEvent | undefined;
 }
 
 interface BufferedServerConfigEvent {
@@ -137,6 +147,7 @@ function serverConfigReplayEvents(
     snapshot,
     ...(state.themesEvent === undefined ? [] : [state.themesEvent]),
     ...(state.sourcesEvent === undefined ? [] : [state.sourcesEvent]),
+    ...(state.pressureEvent === undefined ? [] : [state.pressureEvent]),
   ];
 }
 
@@ -189,8 +200,10 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
 ) {
   const webSocketConstructor = yield* Socket.WebSocketConstructor;
   const serverConfigInput: ServerConfigSubscriptionInput = {
+    ...(options.omitKeybindings === true ? { omitKeybindings: true } : {}),
     ...(options.environmentThemes === true ? { environmentThemes: true } : {}),
     ...(options.usageLimitSources === true ? { usageLimitSources: true } : {}),
+    ...(options.hostPressure === true ? { hostPressure: true } : {}),
     ...(options.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),
     ...(options.providerCatalogsOnDemand === true ? { providerCatalogsOnDemand: true } : {}),
     ...(options.providerCatalogDigests === true ? { providerCatalogDigests: true } : {}),
@@ -219,20 +232,15 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         // often overloaded or asleep than blocked.
         ...(!Deferred.isDoneUnsafe(connected)
           ? translatableDetail(
-              msg("{host} could not establish a WebSocket connection.", {
-                host: connection.label,
-              }),
+              msg`${{ host: connection.label }} could not establish a WebSocket connection.`,
               ...(via === "relay" ? [NETWORK_BLOCKING_HINT] : []),
             )
           : pingTimedOut
             ? translatableDetail(
-                msg("{host} stopped responding for {seconds}s.", {
-                  host: connection.label,
-                  seconds: String(PING_TIMEOUT_SECONDS),
-                }),
+                msg`${{ host: connection.label }} stopped responding for ${{ seconds: String(PING_TIMEOUT_SECONDS) }}s.`,
                 UNRESPONSIVE_HOST_HINT,
               )
-            : translatableDetail(msg("{host} disconnected.", { host: connection.label }))),
+            : translatableDetail(msg`${{ host: connection.label }} disconnected.`)),
         ...socketFailureLocation(via),
       });
     const mapRpcError = (error: Parameters<typeof mapSessionRpcError>[0]) =>
@@ -246,10 +254,12 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     // The protocol never reopens its socket, so every frame counted here came
     // from this session's one socket.
     let inboundFrames = 0;
+    let awaitingReply = false;
     const countingWebSocketConstructor: typeof webSocketConstructor = (url, options) => {
       const socket = webSocketConstructor(url, options);
       socket.addEventListener("message", () => {
         inboundFrames += 1;
+        awaitingReply = false;
       });
       return socket;
     };
@@ -272,6 +282,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       Layer.provide(
         Socket.layerWebSocket(socketUrl.toString(), {
           openTimeout: SOCKET_OPEN_TIMEOUT,
+          ...(connection.socketHeaders ? { headers: connection.socketHeaders } : {}),
         }),
       ),
       Layer.provide(Layer.succeed(Socket.WebSocketConstructor, sessionWebSocketConstructor)),
@@ -294,9 +305,13 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         Effect.map((protocol) => ({
           ...protocol,
           send: (clientId, request, transferables) =>
-            request._tag !== "Request" && Deferred.isDoneUnsafe(disconnected)
-              ? Effect.void
-              : protocol.send(clientId, request, transferables),
+            request._tag === "Request"
+              ? Effect.sync(() => {
+                  awaitingReply = true;
+                }).pipe(Effect.andThen(protocol.send(clientId, request, transferables)))
+              : Deferred.isDoneUnsafe(disconnected)
+                ? Effect.void
+                : protocol.send(clientId, request, transferables),
         })),
       ),
     ).pipe(
@@ -340,6 +355,9 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     ).pipe(
       Stream.runForEach((event) =>
         Effect.gen(function* () {
+          const isInitialConfig =
+            event.type === "snapshot" && !Deferred.isDoneUnsafe(initialConfigDeferred);
+          if (isInitialConfig) options.onInitialConfig?.();
           const buffered = yield* Ref.modify(serverConfigState, (current) => {
             const projection = applyServerConfigProjection(
               Option.map(current, (state) => state.projection),
@@ -362,19 +380,24 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
                 event.type === "usageLimitSourcesUpdated"
                   ? event
                   : Option.getOrUndefined(current)?.sourcesEvent,
+              pressureEvent:
+                event.type === "hostPressureUpdated"
+                  ? event
+                  : Option.getOrUndefined(current)?.pressureEvent,
             } satisfies ServerConfigReplayState;
             return [
               Option.some({ event, replay: next, revision: next.revision }),
               Option.some(next),
             ] as const;
           });
-          if (Option.isSome(buffered)) {
+          // Config subscribers wait for readiness and replay the first snapshot from the ref.
+          if (!isInitialConfig && Option.isSome(buffered)) {
             yield* PubSub.publish(serverConfigUpdates, buffered.value);
           }
           if (event.type === "snapshot") {
             // Later snapshots may repeat the first one's serverTime. Record
             // before readiness so the first timers already use its clock.
-            if (!(yield* Deferred.isDone(initialConfigDeferred))) {
+            if (isInitialConfig) {
               const { serverTime } = event.config;
               recordServerClock(connection.environmentId, {
                 serverTimeMs: serverTime === undefined ? undefined : Date.parse(serverTime),
@@ -400,10 +423,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
                     ? new ConnectionTransientErrorClass({
                         reason: "remote-unavailable",
                         ...translatableDetail(
-                          msg(
-                            "{host} sent a server configuration update this client could not read.",
-                            { host: connection.label },
-                          ),
+                          msg`${{ host: connection.label }} sent a server configuration update this client could not read.`,
                         ),
                         hop: "server",
                         via,
@@ -411,9 +431,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
                     : new ConnectionBlockedError({
                         reason: "unsupported",
                         ...translatableDetail(
-                          msg("{host} sent an incompatible server configuration.", {
-                            host: connection.label,
-                          }),
+                          msg`${{ host: connection.label }} sent an incompatible server configuration.`,
                           msg("Update the client and server to compatible versions."),
                         ),
                         hop: "server",
@@ -555,6 +573,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       ready: initialConfig.pipe(Effect.asVoid),
       probe,
       inboundFrames: Effect.sync(() => inboundFrames),
+      awaitingReply: Effect.sync(() => awaitingReply),
       // The config stream also fails on disconnect, and only it can report a decode failure.
       closed: Deferred.await(configSubscriptionClosed),
     } satisfies RpcSession;

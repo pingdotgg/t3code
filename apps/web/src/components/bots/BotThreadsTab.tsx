@@ -77,7 +77,7 @@ export function BotThreadsTab({
     if (prompt.trim().length === 0 && selectedPlaybookSlug === NO_PLAYBOOK_VALUE) {
       toastManager.add({
         type: "error",
-        title: gt("Enter a prompt or select a playbook"),
+        title: gt`Enter a prompt or select a playbook`,
       });
       return;
     }
@@ -102,8 +102,8 @@ export function BotThreadsTab({
       const failure = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Failed to launch thread"),
-        description: failure instanceof Error ? failure.message : gt("Request failed."),
+        title: gt`Failed to launch thread`,
+        description: failure instanceof Error ? failure.message : gt`Request failed.`,
       });
       return;
     }
@@ -184,14 +184,14 @@ export function BotThreadsTab({
             size="sm"
             value={title}
             onChange={(event) => setTitle(event.target.value)}
-            placeholder={gt("Optional thread title")}
+            placeholder={gt`Optional thread title`}
           />
 
           <Textarea
             rows={3}
             value={prompt}
             onChange={(event) => setPrompt(event.target.value)}
-            placeholder={gt("Give this bot a task to run in a dedicated thread...")}
+            placeholder={gt`Give this bot a task to run in a dedicated thread...`}
           />
 
           <Button
@@ -242,7 +242,7 @@ export function BotThreadsTab({
           <ul className="space-y-1">
             {grouped.flatNestedThreads.map((entry) => {
               const isSelected = activeThreadId === entry.threadId;
-              const threadTitle = entry.thread?.title || gt("Untitled thread");
+              const threadTitle = entry.thread?.title || gt`Untitled thread`;
               return (
                 <li
                   key={entry.threadId}

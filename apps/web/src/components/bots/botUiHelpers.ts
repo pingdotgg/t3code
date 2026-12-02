@@ -212,15 +212,15 @@ export function botThreadOriginLabel(
 ): string {
   switch (origin) {
     case "main":
-      return resolve(msg("Main", { $context: "bot thread origin badge" }));
+      return resolve(msg({ context: "bot thread origin badge" })`Main`);
     case "managed":
-      return resolve(msg("Managed", { $context: "bot thread origin badge" }));
+      return resolve(msg({ context: "bot thread origin badge" })`Managed`);
     case "routine":
-      return resolve(msg("Routine", { $context: "bot thread origin badge" }));
+      return resolve(msg({ context: "bot thread origin badge" })`Routine`);
     case "handoff":
-      return resolve(msg("Handoff", { $context: "bot thread origin badge" }));
+      return resolve(msg({ context: "bot thread origin badge" })`Handoff`);
     case "descendant":
-      return resolve(msg("Nested", { $context: "bot thread origin badge" }));
+      return resolve(msg({ context: "bot thread origin badge" })`Nested`);
   }
 }
 
@@ -234,28 +234,27 @@ export function formatRoutineScheduleSummary(
       const minutes = Math.max(1, Math.round(schedule.everyMs / 60_000));
       if (minutes % 60 === 0) {
         const hours = minutes / 60;
-        return hours === 1 ? resolve(msg("Every hour")) : resolve(msg("Every {hours}h"), { hours });
+        return hours === 1 ? resolve(msg("Every hour")) : resolve(msg`Every ${{ hours }}h`);
       }
-      return minutes === 1
-        ? resolve(msg("Every minute"))
-        : resolve(msg("Every {minutes}m"), { minutes });
+      return minutes === 1 ? resolve(msg("Every minute")) : resolve(msg`Every ${{ minutes }}m`);
     }
     case "fixed_time": {
       if (schedule.weekdays && schedule.weekdays.length > 0 && schedule.weekdays.length < 7) {
-        return resolve(msg("At {time} ({days})"), {
-          time: schedule.timeOfDay,
-          days: schedule.weekdays
-            .map((day) => (day >= 0 && day <= 6 ? weekdayShortLabel(day, locale) : String(day)))
-            .join(", "),
-        });
+        return resolve(
+          msg`At ${{ time: schedule.timeOfDay }} (${{
+            days: schedule.weekdays
+              .map((day) => (day >= 0 && day <= 6 ? weekdayShortLabel(day, locale) : String(day)))
+              .join(", "),
+          }})`,
+        );
       }
-      return resolve(msg("At {time} daily"), { time: schedule.timeOfDay });
+      return resolve(msg`At ${{ time: schedule.timeOfDay }} daily`);
     }
     case "once":
-      return resolve(msg("Once at {runAt}"), { runAt: schedule.runAt });
+      return resolve(msg`Once at ${{ runAt: schedule.runAt }}`);
     case "webhook":
       return schedule.signature
-        ? resolve(msg("Webhook ({header})"), { header: schedule.signature.header })
+        ? resolve(msg`Webhook (${{ header: schedule.signature.header }})`)
         : resolve(msg("Webhook trigger"));
   }
 }

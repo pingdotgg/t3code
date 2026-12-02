@@ -162,7 +162,7 @@ export function BotRoutinesSection(props: {
   const handleSave = async () => {
     const schedule = buildSchedule();
     if (isArchived || !canUpsert || saving || !activeProjectId || !schedule) {
-      if (!schedule) setErrorMessage(gt("Enter a valid schedule value."));
+      if (!schedule) setErrorMessage(gt`Enter a valid schedule value.`);
       return;
     }
     if (title.trim().length === 0 || prompt.trim().length === 0) return;
@@ -185,7 +185,7 @@ export function BotRoutinesSection(props: {
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const failure = squashAtomCommandFailure(result);
-        setErrorMessage(failure instanceof Error ? failure.message : gt("Failed to save routine."));
+        setErrorMessage(failure instanceof Error ? failure.message : gt`Failed to save routine.`);
       }
       return;
     }
@@ -223,7 +223,7 @@ export function BotRoutinesSection(props: {
     });
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
-      setErrorMessage(failure instanceof Error ? failure.message : gt("Failed to update routine."));
+      setErrorMessage(failure instanceof Error ? failure.message : gt`Failed to update routine.`);
     }
   };
 
@@ -240,7 +240,7 @@ export function BotRoutinesSection(props: {
       if (!isAtomCommandInterrupted(result)) {
         const failure = squashAtomCommandFailure(result);
         setErrorMessage(
-          failure instanceof Error ? failure.message : gt("Failed to trigger routine test."),
+          failure instanceof Error ? failure.message : gt`Failed to trigger routine test.`,
         );
       }
       return;
@@ -253,12 +253,12 @@ export function BotRoutinesSection(props: {
   const handleDelete = (routine: BotRoutineSummary) => {
     if (!canDelete || saving) return;
     Dialog.alert(
-      gt("Delete routine {title}?", { title: routine.task.title }),
-      gt("This scheduled routine will stop running."),
+      gt`Delete routine ${{ title: routine.task.title }}?`,
+      gt`This scheduled routine will stop running.`,
       [
-        { text: gt("Cancel"), style: "cancel" },
+        { text: gt`Cancel`, style: "cancel" },
         {
-          text: gt("Delete"),
+          text: gt`Delete`,
           style: "destructive",
           onPress: async () => {
             setSaving(true);
@@ -271,7 +271,7 @@ export function BotRoutinesSection(props: {
             if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
               const failure = squashAtomCommandFailure(result);
               setErrorMessage(
-                failure instanceof Error ? failure.message : gt("Failed to delete routine."),
+                failure instanceof Error ? failure.message : gt`Failed to delete routine.`,
               );
               return;
             }
@@ -287,7 +287,7 @@ export function BotRoutinesSection(props: {
       {errorMessage ? <ErrorBanner message={errorMessage} /> : null}
       {routinesQuery.error ? <ErrorBanner message={routinesQuery.error} /> : null}
 
-      <ListSection title={gt("Routines")}>
+      <ListSection title={gt`Routines`}>
         {routinesQuery.isPending && routines.length === 0 ? (
           <View className="items-center py-6">
             <AppActivityIndicator />
@@ -295,7 +295,7 @@ export function BotRoutinesSection(props: {
         ) : routines.length === 0 ? (
           <View className="p-4">
             <Text textRole="footnote" className="text-foreground-muted">
-              {gt("No routines scheduled yet.")}
+              {gt`No routines scheduled yet.`}
             </Text>
           </View>
         ) : (
@@ -325,7 +325,7 @@ export function BotRoutinesSection(props: {
               </View>
               <View className="flex-row items-center gap-2">
                 <Button
-                  label={gt("Run test")}
+                  label={gt`Run test`}
                   icon="play"
                   tone="secondary"
                   size="compact"
@@ -334,7 +334,7 @@ export function BotRoutinesSection(props: {
                   onPress={() => void handleRunTest(routine)}
                 />
                 <Button
-                  label={gt("Edit")}
+                  label={gt`Edit`}
                   tone="secondary"
                   size="compact"
                   onPress={() => beginEdit(routine)}
@@ -342,7 +342,7 @@ export function BotRoutinesSection(props: {
                 {canDelete ? (
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={gt("Delete {title}", { title: routine.task.title })}
+                    accessibilityLabel={gt`Delete ${{ title: routine.task.title }}`}
                     hitSlop={8}
                     className="ml-auto p-1.5"
                     onPress={() => handleDelete(routine)}
@@ -356,19 +356,19 @@ export function BotRoutinesSection(props: {
         )}
       </ListSection>
 
-      <ListSection title={editingTaskId ? gt("Edit routine") : gt("New routine")}>
+      <ListSection title={editingTaskId ? gt`Edit routine` : gt`New routine`}>
         <View className="gap-3 p-4">
           <TextInput
             value={title}
             onChangeText={setTitle}
-            placeholder={gt("Routine title")}
+            placeholder={gt`Routine title`}
             className="rounded-xl border border-border bg-screen px-3.5 py-2.5 text-base text-foreground"
             placeholderTextColor="#888888"
           />
           <TextInput
             value={prompt}
             onChangeText={setPrompt}
-            placeholder={gt("What should this routine do on each run?")}
+            placeholder={gt`What should this routine do on each run?`}
             multiline
             numberOfLines={3}
             className="min-h-[76px] rounded-xl border border-border bg-screen px-3.5 py-2.5 text-base text-foreground"
@@ -378,10 +378,10 @@ export function BotRoutinesSection(props: {
 
           <SegmentedControl
             options={[
-              { value: "interval", label: gt("Interval") },
-              { value: "fixed_time", label: gt("Daily") },
-              { value: "once", label: gt("Once") },
-              { value: "webhook", label: gt("Webhook") },
+              { value: "interval", label: gt`Interval` },
+              { value: "fixed_time", label: gt`Daily` },
+              { value: "once", label: gt`Once` },
+              { value: "webhook", label: gt`Webhook` },
             ]}
             selected={scheduleKind}
             onSelect={setScheduleKind}
@@ -393,7 +393,7 @@ export function BotRoutinesSection(props: {
               value={intervalMinutes}
               onChangeText={setIntervalMinutes}
               keyboardType="number-pad"
-              placeholder={gt("Interval in minutes (e.g. 60)")}
+              placeholder={gt`Interval in minutes (e.g. 60)`}
               className="rounded-xl border border-border bg-screen px-3.5 py-2.5 text-base text-foreground"
               placeholderTextColor="#888888"
             />
@@ -409,7 +409,7 @@ export function BotRoutinesSection(props: {
             <TextInput
               value={onceIso}
               onChangeText={setOnceIso}
-              placeholder={gt("ISO timestamp (defaults to +1h)")}
+              placeholder={gt`ISO timestamp (defaults to +1h)`}
               autoCapitalize="none"
               autoCorrect={false}
               className="rounded-xl border border-border bg-screen px-3.5 py-2.5 text-base text-foreground"
@@ -420,7 +420,7 @@ export function BotRoutinesSection(props: {
           {availableProjects.length > 0 ? (
             <View className="gap-1.5">
               <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-                {gt("Project")}
+                {gt`Project`}
               </Text>
               <View className="flex-row flex-wrap gap-2">
                 {availableProjects.map((project) => (
@@ -439,12 +439,12 @@ export function BotRoutinesSection(props: {
           {playbooks.length > 0 ? (
             <View className="gap-1.5">
               <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-                {gt("Playbook (optional)")}
+                {gt`Playbook (optional)`}
               </Text>
               <View className="flex-row flex-wrap gap-2">
                 <Chip
                   size="small"
-                  label={gt("None")}
+                  label={gt`None`}
                   selected={playbookSlug === null}
                   onPress={() => setPlaybookSlug(null)}
                 />
@@ -463,14 +463,14 @@ export function BotRoutinesSection(props: {
 
           <View className="flex-row items-center justify-between">
             <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-              {gt("Enabled")}
+              {gt`Enabled`}
             </Text>
             <ThemedSwitch value={enabled} onValueChange={setEnabled} />
           </View>
 
           <View className="flex-row gap-2">
             <Button
-              label={editingTaskId ? gt("Save routine") : gt("Create routine")}
+              label={editingTaskId ? gt`Save routine` : gt`Create routine`}
               tone="primary"
               size="compact"
               loading={saving}
@@ -485,7 +485,7 @@ export function BotRoutinesSection(props: {
               onPress={() => void handleSave()}
             />
             {editingTaskId ? (
-              <Button label={gt("Cancel")} tone="secondary" size="compact" onPress={resetForm} />
+              <Button label={gt`Cancel`} tone="secondary" size="compact" onPress={resetForm} />
             ) : null}
           </View>
         </View>

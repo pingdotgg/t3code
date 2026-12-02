@@ -39,20 +39,13 @@ export function preserveReadingPosition(
     for (let inset = Math.min(24, box.height / 2); inset < Math.min(64, box.height); inset += 8) {
       const y = box.top + inset;
       const position = document.caretPositionFromPoint?.(x, y);
+      const fallback = position ? null : document.caretRangeFromPoint?.(x, y);
+      // Inside an <input> or <textarea> the caret node is the element and the offset indexes its value.
+      const node = position?.offsetNode ?? fallback?.startContainer;
+      if (!node || node.nodeType !== Node.TEXT_NODE || !scroller.contains(node)) continue;
       const range = document.createRange();
-      if (position) {
-        range.setStart(position.offsetNode, position.offset);
-      } else {
-        const fallback = document.caretRangeFromPoint?.(x, y);
-        if (!fallback) continue;
-        range.setStart(fallback.startContainer, fallback.startOffset);
-      }
+      range.setStart(node, position?.offset ?? fallback?.startOffset ?? 0);
       range.collapse(true);
-      if (
-        !scroller.contains(range.startContainer) ||
-        range.startContainer.nodeType !== Node.TEXT_NODE
-      )
-        continue;
       const top = range.getBoundingClientRect().top - box.top;
       if (top >= 0 && top < scroller.clientHeight) {
         anchor = { range, top };

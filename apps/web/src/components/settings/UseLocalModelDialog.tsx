@@ -191,7 +191,7 @@ export function UseLocalModelDialog({
   ) => {
     setProgress({
       step: "connecting",
-      message: gt("Loading the models {agentLabel} lists…", { agentLabel }),
+      message: gt`Loading the models ${{ agentLabel }} lists…`,
     });
     const refreshed = await refreshProviders({
       environmentId,
@@ -204,11 +204,8 @@ export function UseLocalModelDialog({
     if (listed?.installed === false) {
       setProgress({
         step: "incomplete",
-        title: gt("{agentLabel} is not installed on {machineLabel}", { agentLabel, machineLabel }),
-        message: gt(
-          "{serverName} is saved and linked. Install {agentLabel}, or pick another agent and try again.",
-          { serverName, agentLabel },
-        ),
+        title: gt`${{ agentLabel }} is not installed on ${{ machineLabel }}`,
+        message: gt`${{ serverName }} is saved and linked. Install ${{ agentLabel }}, or pick another agent and try again.`,
         canRetry: true,
       });
       return;
@@ -217,11 +214,8 @@ export function UseLocalModelDialog({
     if (slug === undefined) {
       setProgress({
         step: "incomplete",
-        title: gt("{agentLabel} does not list {modelId} yet", { agentLabel, modelId }),
-        message: gt(
-          "{agentLabel} is linked to {serverName}, but its model list has not caught up. Try again in a moment.",
-          { agentLabel, serverName },
-        ),
+        title: gt`${{ agentLabel }} does not list ${{ modelId }} yet`,
+        message: gt`${{ agentLabel }} is linked to ${{ serverName }}, but its model list has not caught up. Try again in a moment.`,
         canRetry: true,
       });
       return;
@@ -233,7 +227,7 @@ export function UseLocalModelDialog({
     if (saved._tag === "Failure") {
       setProgress({
         step: "incomplete",
-        title: gt("The default model was not saved"),
+        title: gt`The default model was not saved`,
         message: failureMessage(saved),
         canRetry: true,
       });
@@ -243,19 +237,17 @@ export function UseLocalModelDialog({
     setProgress({
       step: "done",
       lines: [
-        gt("Model server: {serverName}", { serverName }),
-        gt("Agent: {agentLabel}", { agentLabel }),
-        gt("New threads on {machineLabel} use {modelId}", { machineLabel, modelId }),
+        gt`Model server: ${{ serverName }}`,
+        gt`Agent: ${{ agentLabel }}`,
+        gt`New threads on ${{ machineLabel }} use ${{ modelId }}`,
       ],
-      note: gt("Background writing (titles, commit messages, pull request text) uses {writing}.", {
-        writing: describeBackgroundWriting(settings),
-      }),
+      note: gt`Background writing (titles, commit messages, pull request text) uses ${{ writing: describeBackgroundWriting(settings) }}.`,
     });
   };
 
   const connect = async () => {
     if (plan === null || chosenAgent === undefined || selection === null) return;
-    setProgress({ step: "connecting", message: gt("Saving…") });
+    setProgress({ step: "connecting", message: gt`Saving…` });
     const patch =
       plan.serverConfig === null
         ? {}
@@ -273,7 +265,7 @@ export function UseLocalModelDialog({
       if (saved._tag === "Failure") {
         setProgress({
           step: "incomplete",
-          title: gt("Nothing was saved"),
+          title: gt`Nothing was saved`,
           message: failureMessage(saved),
           canRetry: false,
         });
@@ -282,7 +274,7 @@ export function UseLocalModelDialog({
     }
     setProgress({
       step: "connecting",
-      message: gt("Checking {serverName}…", { serverName: plan.serverName }),
+      message: gt`Checking ${{ serverName: plan.serverName }}…`,
     });
     const checked = await refreshServers({ environmentId, input: { id: plan.serverId } });
     const snapshot =
@@ -292,8 +284,8 @@ export function UseLocalModelDialog({
     if (snapshot?.status !== "ready") {
       setProgress({
         step: "incomplete",
-        title: gt("{serverName} is saved but not ready", { serverName: plan.serverName }),
-        message: snapshot?.message ?? gt("It did not answer the check. Start it and try again."),
+        title: gt`${{ serverName: plan.serverName }} is saved but not ready`,
+        message: snapshot?.message ?? gt`It did not answer the check. Start it and try again.`,
         canRetry: true,
       });
       return;
@@ -516,25 +508,17 @@ export function UseLocalModelDialog({
               ) : null}
               {plan !== null && selection !== null && chosenAgent !== undefined ? (
                 <p className="text-xs text-muted-foreground">
-                  {gt(
-                    "On {machineLabel}: {serverStep}, {agentStep}, and make {modelId} the default for new threads.",
-                    {
-                      machineLabel,
-                      serverStep:
-                        plan.serverConfig === null
-                          ? gt("use the model server {serverName}", { serverName: plan.serverName })
-                          : gt("add the model server {serverName}", {
-                              serverName: plan.serverName,
-                            }),
-                      agentStep:
-                        plan.instanceMutation === null
-                          ? gt("use {agentLabel}, already linked to it", {
-                              agentLabel: chosenAgent.label,
-                            })
-                          : gt("link {agentLabel} to it", { agentLabel: chosenAgent.label }),
-                      modelId: selection.modelId,
-                    },
-                  )}
+                  {gt`On ${{ machineLabel }}: ${{
+                    serverStep:
+                      plan.serverConfig === null
+                        ? gt`use the model server ${{ serverName: plan.serverName }}`
+                        : gt`add the model server ${{ serverName: plan.serverName }}`,
+                  }}, ${{
+                    agentStep:
+                      plan.instanceMutation === null
+                        ? gt`use ${{ agentLabel: chosenAgent.label }}, already linked to it`
+                        : gt`link ${{ agentLabel: chosenAgent.label }} to it`,
+                  }}, and make ${{ modelId: selection.modelId }} the default for new threads.`}
                 </p>
               ) : null}
             </div>
@@ -556,8 +540,8 @@ export function UseLocalModelDialog({
               >
                 {busy ? <Spinner className="size-3.5" /> : <CpuIcon className="size-3.5" />}
                 {progress.step === "incomplete" && progress.canRetry
-                  ? gt("Try again")
-                  : gt("Use this model")}
+                  ? gt`Try again`
+                  : gt`Use this model`}
               </Button>
             </>
           )}

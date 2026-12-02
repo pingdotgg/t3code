@@ -70,13 +70,13 @@ export function AccountRotationSettings({
   };
 
   return (
-    <SettingsSection title={gt("Account rotation")}>
+    <SettingsSection title={gt`Account rotation`}>
       <SettingsRow
         {...searchableSetting("rotate-provider-accounts")}
-        description={gt("Start each new thread on the marked account with the most usage left.")}
+        description={gt`Start each new thread on the marked account with the most usage left.`}
         control={
           <Switch
-            aria-label={gt("Rotate accounts for new threads")}
+            aria-label={gt`Rotate accounts for new threads`}
             checked={settings.accountRotationEnabled}
             disabled={!settingsHydrated}
             onCheckedChange={(accountRotationEnabled) =>
@@ -89,7 +89,7 @@ export function AccountRotationSettings({
         ? accounts.map((account) => {
             const identity = account.enabled ? identities.get(account.instanceId) : undefined;
             const description = !account.enabled
-              ? gt("Disabled")
+              ? gt`Disabled`
               : identity && (identityCounts.get(identity) ?? 0) >= 2
                 ? account.email
                 : undefined;
@@ -100,9 +100,7 @@ export function AccountRotationSettings({
                 description={description}
                 control={
                   <Switch
-                    aria-label={gt("Include {name} in account rotation", {
-                      name: account.displayName,
-                    })}
+                    aria-label={gt`Include ${{ name: account.displayName }} in account rotation`}
                     checked={markedSet.has(account.instanceId)}
                     disabled={!settingsHydrated}
                     onCheckedChange={(checked) => setMarked(account.instanceId, checked)}

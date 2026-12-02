@@ -6,7 +6,7 @@ export const es: Messages = {
     defaultDescription:
       "mncode. El panel de control de código abierto para agentes de programación.",
     socialImageAlt:
-      "mncode: el panel de control de código abierto para agentes de programación, con Claude Code, Codex, Cursor, OpenCode, Grok y Antigravity.",
+      "mncode: el panel de control de código abierto para agentes de programación, con Claude Code, Codex, Cursor, OpenCode, Grok Build y Antigravity.",
     homeLabel: "Inicio de mncode",
     download: "Descargar",
     starsLabel: "Dale una estrella a mncode en GitHub, {stars} estrellas",
@@ -24,7 +24,7 @@ export const es: Messages = {
     description: "mncode. El panel de control de código abierto para agentes de programación.",
     heroTitle: ["El panel de control", "de código abierto", "para agentes de código."],
     heroSub:
-      "Orquesta Claude Code, Codex, Antigravity, OpenCode, Cursor y Grok desde un solo lugar. Usa tu propia suscripción. Haz un fork del proyecto entero.",
+      "Orquesta Claude Code, Codex, Antigravity, OpenCode, Cursor y Grok Build desde un solo lugar. Usa tu propia suscripción. Haz un fork del proyecto entero.",
     downloadForMac: "Descargar para macOS",
     downloadForWindows: "Descargar para Windows",
     downloadForLinux: "Descargar para Linux",
@@ -39,7 +39,7 @@ export const es: Messages = {
     readPost: "Leer la publicación de {handle} en X",
     harnessTitle: "Trae tu propia suscripción",
     harnessBody:
-      "mncode no revende tokens. Conecta Claude Code, Codex, Antigravity, OpenCode, Cursor o Grok con las credenciales que ya tienes. Nosotros los orquestamos, tú conservas tu plan.",
+      "mncode no revende tokens. Conecta Claude Code, Codex, Antigravity, OpenCode, Cursor o Grok Build con las credenciales que ya tienes. Nosotros los orquestamos, tú conservas tu plan.",
     googleSignIn: "Inicio de sesión con Google",
     harnessPoints: [
       "Sin venta de claves. Sin límites de cuota.",

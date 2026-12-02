@@ -29,6 +29,7 @@ import * as ServerConfig from "../config.ts";
 import * as InferenceAdmission from "../inference/InferenceAdmission.ts";
 import * as InferenceServerRegistry from "../inference/InferenceServerRegistry.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
+import { runMncodeMigrations } from "../persistence/MncodeMigrations.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DatasetExtractor from "./DatasetExtractor.ts";
 import * as LocalGpuCoordinator from "./LocalGpuCoordinator.ts";
@@ -201,6 +202,7 @@ describe("TrainingService", () => {
         yield* Effect.scoped(
           Effect.gen(function* () {
             yield* runMigrations();
+            yield* runMncodeMigrations();
             const sql = yield* SqlClient.SqlClient;
             const service = yield* TrainingService.TrainingService;
 
@@ -429,6 +431,7 @@ describe("TrainingService", () => {
       yield* Effect.scoped(
         Effect.gen(function* () {
           yield* runMigrations();
+          yield* runMncodeMigrations();
           const store = yield* TrainingStore.TrainingStore;
           const service = yield* TrainingService.TrainingService;
           const cfg = yield* ServerConfig.ServerConfig;

@@ -1,0 +1,103 @@
+// Polish. Same shape as `en` (see `Messages`). `{name}` placeholders survive translation.
+import type { Messages } from "./en";
+
+export const pl: Messages = {
+  layout: {
+    defaultTitle: "mncode",
+    defaultDescription: "mncode. Open source'owa płaszczyzna sterowania dla agentów kodujących.",
+    socialImageAlt:
+      "mncode: open source'owa płaszczyzna sterowania dla agentów kodujących, z Claude Code, Codex, Cursor, OpenCode, Grok Build i Antigravity.",
+    homeLabel: "Strona główna mncode",
+    download: "Pobierz",
+    starsLabel: "Oznacz mncode gwiazdką na GitHubie, {stars} gwiazdek",
+    githubStars: "{stars} gwiazdek na GitHubie",
+    language: "Język",
+    mitLicensed: "Licencja MIT",
+    iosApp: "Aplikacja na iOS",
+    androidApp: "Aplikacja na Androida",
+    terms: "Warunki",
+    privacy: "Prywatność",
+    security: "Bezpieczeństwo",
+  },
+  home: {
+    title: "mncode | Open source'owa płaszczyzna sterowania dla agentów kodujących",
+    description: "mncode. Open source'owa płaszczyzna sterowania dla agentów kodujących.",
+    heroTitle: ["Open source'owa", "płaszczyzna sterowania", "dla agentów kodujących."],
+    heroSub:
+      "Orkiestruj Claude Code, Codex, Antigravity, Cursor, OpenCode, Grok Build z jednego miejsca. Używaj własnej subskrypcji. Sforkuj całość.",
+    downloadForMac: "Pobierz na macOS",
+    downloadForWindows: "Pobierz na Windows",
+    downloadForLinux: "Pobierz na Linuksa",
+    downloadForIos: "Pobierz na iOS",
+    downloadForAndroid: "Pobierz na Androida",
+    sourceLink: "Ukradnij nasz kod (legalnie)",
+    alsoOnPhone: "Dostępne też na telefonie:",
+    screenshotAlt: "mncode uruchamiający subagenty Claude, Codex, Muse i Gemini w jednym wątku",
+    endorsementsTitle: "Tolerowany przez ponad {users} programistów",
+    endorsementsSub: "Niektórzy nawet tweetowali o tym.",
+    endorsementsLabel: "Opinie programistów",
+    readPost: "Przeczytaj post {handle} na X",
+    harnessTitle: "Przynieś własną subskrypcję",
+    harnessBody:
+      "mncode nie odsprzedaje tokenów. Podłącz Claude Code, Codex, Antigravity, Cursor, OpenCode lub Grok Build z danymi uwierzytelniającymi, które już masz. My nimi orkiestrujemy, a Ty zachowujesz swój plan.",
+    googleSignIn: "Logowanie Google",
+    harnessPoints: [
+      "Bez odsprzedaży kluczy. Bez limitów.",
+      "Zmieniaj modele w trakcie wątku.",
+      "Kolejne harnessy wypuszczamy co tydzień.",
+    ],
+    gitVisualLabel:
+      "Ilustracja przepływu Git w mncode: przegląd diffa, commit i push zmian oraz otwarcie pull requesta.",
+    prReady: "Gotowy",
+    prCommits: "3 commity",
+    viewDiff: "Zobacz diff",
+    openPullRequest: "Otwórz pull request",
+    commitPush: "Commit i push",
+    gitTitle: "Jeden przycisk: commit, push i PR.",
+    gitBody:
+      "Każdy wątek agenta pisze na własnej gałęzi. Gdy wszystko wygląda dobrze, jeden przycisk otwiera PR na GitHubie z wygenerowanym tytułem, opisem i listą zmian. Bez tańczenia w terminalu.",
+    gitPoints: [
+      "Automatycznie generowane tytuły i opisy PR",
+      "Przegląd diffa przed pushem",
+      "Draft PR, stack PR, amend PR",
+      "Działa z Twoim istniejącym logowaniem do GitHuba",
+    ],
+    openTitle: "Nie podoba Ci się coś? Sforkuj to.",
+    openPoints: [
+      { lead: "Zmień interfejs.", rest: "Przystosuj każdy ekran do własnego gustu." },
+      { lead: "Dodaj agenta.", rest: "Podłącz własne narzędzia, modele i przepływy." },
+      {
+        lead: "Wydaj własną wersję.",
+        rest: "Hostuj samodzielnie albo dystrybuuj jako swój produkt.",
+      },
+    ],
+    stars: "{stars} gwiazdek",
+    forkOnGithub: "Forkuj na GitHubie",
+    browseSource: "Przeglądaj kod źródłowy",
+    ctaTitle: "Twoi agenci zasługują na coś lepszego niż terminal.",
+    ctaSub:
+      "mncode jest darmowy, open source i szybki. Zainstaluj go, podłącz harness, za który już płacisz, i pozwól agentom zabrać się do pracy.",
+    otherPlatforms: "Inne platformy",
+  },
+  download: {
+    title: "Pobierz mncode na macOS, Windows i Linux | mncode",
+    description:
+      "Pobierz oficjalną aplikację desktopową mncode na macOS, Windows lub Linux albo pobierz aplikacje na iOS i Androida. t3.codes to jedyna oficjalna strona pobierania.",
+    breadcrumb: "Pobierz",
+    heading: "Pobierz mncode",
+    channelLabel: "Kanał wydań",
+    stable: "Stabilna",
+    nightly: "Nightly",
+    intelNote: "Masz Maca z Intelem? {link}.",
+    intelLink: "Pobierz wersję x64",
+    armNote: "Masz ARM? Pobierz arm64: {deb} lub {appimage}.",
+    mobile: "Mobile",
+    iphoneIpad: "iPhone i iPad",
+    terminal: "Terminal",
+    tryOnce: "Albo wypróbuj bez instalacji:",
+    allBuilds: "Wszystkie wersje znajdziesz na: {link}",
+    releasesPage: "stronie wydań na GitHubie",
+    builtAgo: "Zbudowano {age}",
+    releasesFallback: "Wydania",
+  },
+};

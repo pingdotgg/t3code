@@ -183,7 +183,7 @@ export function BotRoutinesTab({
     ) {
       toastManager.add({
         type: "error",
-        title: gt("Fill in title, project, and prompt"),
+        title: gt`Fill in title, project, and prompt`,
       });
       return;
     }
@@ -191,7 +191,7 @@ export function BotRoutinesTab({
     if (schedule === null) {
       toastManager.add({
         type: "error",
-        title: gt("Invalid schedule configuration"),
+        title: gt`Invalid schedule configuration`,
       });
       return;
     }
@@ -215,14 +215,14 @@ export function BotRoutinesTab({
       const failure = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Failed to save routine"),
-        description: failure instanceof Error ? failure.message : gt("Save failed."),
+        title: gt`Failed to save routine`,
+        description: failure instanceof Error ? failure.message : gt`Save failed.`,
       });
       return;
     }
     setWebhookSecret("");
     setFormOpen(false);
-    toastManager.add({ type: "success", title: gt("Routine saved") });
+    toastManager.add({ type: "success", title: gt`Routine saved` });
   };
 
   const handleToggleEnabled = async (routine: BotRoutineSummary, enabled: boolean) => {
@@ -263,8 +263,8 @@ export function BotRoutinesTab({
       const failure = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Failed to update routine"),
-        description: failure instanceof Error ? failure.message : gt("Update failed."),
+        title: gt`Failed to update routine`,
+        description: failure instanceof Error ? failure.message : gt`Update failed.`,
       });
     }
   };
@@ -278,12 +278,12 @@ export function BotRoutinesTab({
       const failure = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Failed to delete routine"),
-        description: failure instanceof Error ? failure.message : gt("Delete failed."),
+        title: gt`Failed to delete routine`,
+        description: failure instanceof Error ? failure.message : gt`Delete failed.`,
       });
       return;
     }
-    toastManager.add({ type: "success", title: gt("Routine deleted") });
+    toastManager.add({ type: "success", title: gt`Routine deleted` });
   };
 
   const handleRunTest = async (routine: BotRoutineSummary) => {
@@ -298,14 +298,14 @@ export function BotRoutinesTab({
       const failure = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Routine test failed"),
-        description: failure instanceof Error ? failure.message : gt("Dispatch failed."),
+        title: gt`Routine test failed`,
+        description: failure instanceof Error ? failure.message : gt`Dispatch failed.`,
       });
       return;
     }
     toastManager.add({
       type: "success",
-      title: gt("Routine test dispatched"),
+      title: gt`Routine test dispatched`,
     });
     if (result.value.threadId !== null) {
       onSelectThread(result.value.threadId);
@@ -335,7 +335,7 @@ export function BotRoutinesTab({
             size="sm"
             value={title}
             onChange={(event) => setTitle(event.target.value)}
-            placeholder={gt("Routine title (e.g. Morning PR triage)")}
+            placeholder={gt`Routine title (e.g. Morning PR triage)`}
           />
 
           <div className="grid gap-2 sm:grid-cols-2">
@@ -449,7 +449,7 @@ export function BotRoutinesTab({
                 size="sm"
                 value={webhookHeader}
                 onChange={(event) => setWebhookHeader(event.target.value)}
-                placeholder={gt("Signature header (optional)")}
+                placeholder={gt`Signature header (optional)`}
               />
               <Input
                 size="sm"
@@ -457,7 +457,7 @@ export function BotRoutinesTab({
                 autoComplete="off"
                 value={webhookSecret}
                 onChange={(event) => setWebhookSecret(event.target.value)}
-                placeholder={gt("HMAC secret (optional)")}
+                placeholder={gt`HMAC secret (optional)`}
               />
             </div>
           )}
@@ -498,7 +498,7 @@ export function BotRoutinesTab({
             rows={3}
             value={prompt}
             onChange={(event) => setPrompt(event.target.value)}
-            placeholder={gt("Prompt to run when this routine triggers...")}
+            placeholder={gt`Prompt to run when this routine triggers...`}
           />
 
           <div className="flex justify-end gap-2">
@@ -555,7 +555,7 @@ export function BotRoutinesTab({
                   size="sm"
                   checked={routine.task.enabled}
                   disabled={!canUpsertRoutine}
-                  aria-label={gt("Toggle routine enabled")}
+                  aria-label={gt`Toggle routine enabled`}
                   onCheckedChange={(checked) => void handleToggleEnabled(routine, checked)}
                 />
               </div>
@@ -574,7 +574,7 @@ export function BotRoutinesTab({
                   variant="ghost-destructive"
                   size="icon-xs"
                   disabled={!canDeleteRoutine}
-                  aria-label={gt("Delete routine")}
+                  aria-label={gt`Delete routine`}
                   onClick={() => void handleDelete(routine.scheduledTaskId)}
                 >
                   <Trash2Icon />

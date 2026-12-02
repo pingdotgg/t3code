@@ -13,7 +13,12 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { getLatestThreadForProject } from "@t3tools/client-runtime/state/thread-sort";
-import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import {
+  AuthOrchestrationOperateScope,
+  type EnvironmentId,
+  type Project,
+} from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, useGT } from "gt-react";
 
@@ -38,6 +43,10 @@ export interface AddProjectAtPathInput {
   readonly currentProjectCwd: string | null;
 }
 
+type AddedProject =
+  | { readonly kind: "existing"; readonly project: EnvironmentProject }
+  | { readonly kind: "created"; readonly project: Project };
+
 export type AddProjectPathResolution =
   | { readonly kind: "path"; readonly cwd: string }
   | { readonly kind: "empty" }
@@ -56,7 +65,7 @@ export function resolveAddProjectPath(
   if (isExplicitRelativeProjectPath(trimmed) && !input.currentProjectCwd) {
     return { kind: "invalid", message: m(msg("Relative paths require an active project.")) };
   }
-  const cwd = resolveProjectPathForDispatch(input.rawCwd, input.currentProjectCwd);
+  const cwd = resolveProjectPathForDispatch(input.rawCwd, input.currentProjectCwd, input.platform);
   return cwd.length === 0 ? { kind: "empty" } : { kind: "path", cwd };
 }
 
@@ -85,23 +94,26 @@ export function useAddProjectAtPath() {
     label: "project unarchive",
   });
 
-  return async (input: AddProjectAtPathInput): Promise<boolean> => {
+  return async (
+    input: AddProjectAtPathInput,
+    openProject?: (result: AddedProject) => Promise<void>,
+  ): Promise<boolean> => {
     const environment = environments.find(
       (candidate) => candidate.environmentId === input.environmentId,
     );
     if (!canCreateProjectInEnvironment(environment?.connection.phase)) {
       toastError(
-        gt("Environment unavailable"),
+        gt`Environment unavailable`,
         environment
-          ? gt("{environment} is not connected.", { environment: environment.label })
-          : gt("The selected environment is not connected."),
+          ? gt`${{ environment: environment.label }} is not connected.`
+          : gt`The selected environment is not connected.`,
       );
       return false;
     }
 
     const resolution = resolveAddProjectPath(input);
     if (resolution.kind === "invalid") {
-      toastError(gt("Failed to add project"), resolution.message);
+      toastError(gt`Failed to add project`, resolution.message);
       return false;
     }
     if (resolution.kind === "empty") return false;
@@ -117,7 +129,20 @@ export function useAddProjectAtPath() {
         void updateProject({
           environmentId: existing.environmentId,
           input: { projectId: existing.id, archived: false },
-        }).then((result) => reportProjectFailure(gt("Failed to unarchive project"), result));
+        }).then((result) => reportProjectFailure(gt`Failed to unarchive project`, result));
+      }
+      if (openProject) {
+        const navigationResult = await settlePromise(() =>
+          openProject({ kind: "existing", project: existing }),
+        );
+        if (navigationResult._tag === "Failure") {
+          toastError(
+            gt`Failed to open project`,
+            errorDescription(squashAtomCommandFailure(navigationResult)),
+          );
+          return false;
+        }
+        return true;
       }
       const latestThread = getLatestThreadForProject(
         threads.filter((thread) => thread.environmentId === existing.environmentId),
@@ -138,7 +163,7 @@ export function useAddProjectAtPath() {
       );
       if (navigationResult._tag === "Failure") {
         toastError(
-          gt("Failed to open project"),
+          gt`Failed to open project`,
           errorDescription(squashAtomCommandFailure(navigationResult)),
         );
         return false;
@@ -147,7 +172,7 @@ export function useAddProjectAtPath() {
     }
 
     if (!readEnvironmentScope(input.environmentId, AuthOrchestrationOperateScope)) {
-      toastError(gt("Cannot add project"), gt("This connection cannot add projects."));
+      toastError(gt`Cannot add project`, gt`This connection cannot add projects.`);
       return false;
     }
     const projectId = newProjectId();
@@ -164,19 +189,23 @@ export function useAddProjectAtPath() {
     if (createResult._tag === "Failure") {
       if (!isAtomCommandInterrupted(createResult)) {
         toastError(
-          gt("Failed to add project"),
+          gt`Failed to add project`,
           errorDescription(squashAtomCommandFailure(createResult)),
         );
       }
       return false;
     }
 
-    const navigationResult = await settlePromise(() =>
-      handleNewThread(scopeProjectRef(input.environmentId, projectId)),
-    );
+    const navigationResult = await settlePromise(async () => {
+      if (openProject) {
+        await openProject({ kind: "created", project: createResult.value });
+      } else {
+        await handleNewThread(scopeProjectRef(input.environmentId, projectId));
+      }
+    });
     if (navigationResult._tag === "Failure") {
       toastError(
-        gt("Failed to add project"),
+        gt`Failed to add project`,
         errorDescription(squashAtomCommandFailure(navigationResult)),
       );
       return false;

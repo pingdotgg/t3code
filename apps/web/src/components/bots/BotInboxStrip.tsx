@@ -59,8 +59,8 @@ export function BotInboxStrip({
       const failure = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Failed to respond to inbox item"),
-        description: failure instanceof Error ? failure.message : gt("Request failed."),
+        title: gt`Failed to respond to inbox item`,
+        description: failure instanceof Error ? failure.message : gt`Request failed.`,
       });
     }
   };
@@ -82,8 +82,8 @@ export function BotInboxStrip({
       const failure = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Failed to submit answer"),
-        description: failure instanceof Error ? failure.message : gt("Request failed."),
+        title: gt`Failed to submit answer`,
+        description: failure instanceof Error ? failure.message : gt`Request failed.`,
       });
       return;
     }
@@ -105,8 +105,8 @@ export function BotInboxStrip({
       const failure = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Failed to dismiss inbox item"),
-        description: failure instanceof Error ? failure.message : gt("Request failed."),
+        title: gt`Failed to dismiss inbox item`,
+        description: failure instanceof Error ? failure.message : gt`Request failed.`,
       });
     }
   };
@@ -120,7 +120,7 @@ export function BotInboxStrip({
   };
 
   return (
-    <section aria-label={gt("Bot inbox")} className="shrink-0 border-b bg-muted/35 px-4 py-2.5">
+    <section aria-label={gt`Bot inbox`} className="shrink-0 border-b bg-muted/35 px-4 py-2.5">
       <div className="mb-1.5 flex items-center gap-2 text-xs font-medium text-foreground">
         <ShieldAlertIcon className="size-3.5 text-warning-foreground" aria-hidden="true" />
         <T>Pending Inbox</T>
@@ -186,7 +186,7 @@ export function BotInboxStrip({
                         size="sm"
                         value={answerValue}
                         disabled={isBusy || !canRespond}
-                        placeholder={gt("Type an answer...")}
+                        placeholder={gt`Type an answer...`}
                         onChange={(event) =>
                           setAnswersByItemId((current) => ({
                             ...current,
@@ -210,7 +210,7 @@ export function BotInboxStrip({
                 <Button
                   variant="ghost-muted"
                   size="icon-xs"
-                  aria-label={gt("Open thread")}
+                  aria-label={gt`Open thread`}
                   onClick={() => onOpenThread(item.threadId)}
                 >
                   <ExternalLinkIcon />
@@ -219,7 +219,7 @@ export function BotInboxStrip({
                   variant="ghost-muted"
                   size="icon-xs"
                   disabled={isBusy || !canDismiss}
-                  aria-label={gt("Dismiss")}
+                  aria-label={gt`Dismiss`}
                   onClick={() => void handleDismiss(item)}
                 >
                   <XIcon />

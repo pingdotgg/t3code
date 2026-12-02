@@ -99,10 +99,10 @@ export function BotPlaybooksSection(props: {
         const failure = squashAtomCommandFailure(result);
         setErrorMessage(
           isBotConflictError(failure)
-            ? gt("Playbook changed on the server. Refresh and try again.")
+            ? gt`Playbook changed on the server. Refresh and try again.`
             : failure instanceof Error
               ? failure.message
-              : gt("Failed to save playbook."),
+              : gt`Failed to save playbook.`,
         );
       }
       return;
@@ -120,7 +120,7 @@ export function BotPlaybooksSection(props: {
         botId: props.bot.id,
         title: playbook.title,
         playbookSlug: playbook.slug,
-        prompt: gt("Run playbook {title}.", { title: playbook.title }),
+        prompt: gt`Run playbook ${{ title: playbook.title }}.`,
         ...(props.bot.assignedProjectIds[0] ? { projectId: props.bot.assignedProjectIds[0] } : {}),
         ...(props.bot.mainThreadId ? { parentThreadId: props.bot.mainThreadId } : {}),
       },
@@ -129,7 +129,7 @@ export function BotPlaybooksSection(props: {
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const failure = squashAtomCommandFailure(result);
-        setErrorMessage(failure instanceof Error ? failure.message : gt("Failed to run playbook."));
+        setErrorMessage(failure instanceof Error ? failure.message : gt`Failed to run playbook.`);
       }
       return;
     }
@@ -139,12 +139,12 @@ export function BotPlaybooksSection(props: {
   const handleDelete = (playbook: BotPlaybook) => {
     if (!canDelete || saving) return;
     Dialog.alert(
-      gt("Delete playbook {title}?", { title: playbook.title }),
-      gt("Routines referencing this playbook will no longer find it."),
+      gt`Delete playbook ${{ title: playbook.title }}?`,
+      gt`Routines referencing this playbook will no longer find it.`,
       [
-        { text: gt("Cancel"), style: "cancel" },
+        { text: gt`Cancel`, style: "cancel" },
         {
-          text: gt("Delete"),
+          text: gt`Delete`,
           style: "destructive",
           onPress: async () => {
             setSaving(true);
@@ -157,7 +157,7 @@ export function BotPlaybooksSection(props: {
             if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
               const failure = squashAtomCommandFailure(result);
               setErrorMessage(
-                failure instanceof Error ? failure.message : gt("Failed to delete playbook."),
+                failure instanceof Error ? failure.message : gt`Failed to delete playbook.`,
               );
               return;
             }
@@ -173,7 +173,7 @@ export function BotPlaybooksSection(props: {
       {errorMessage ? <ErrorBanner message={errorMessage} /> : null}
       {playbooksQuery.error ? <ErrorBanner message={playbooksQuery.error} /> : null}
 
-      <ListSection title={gt("Playbooks")}>
+      <ListSection title={gt`Playbooks`}>
         {playbooksQuery.isPending && playbooks.length === 0 ? (
           <View className="items-center py-6">
             <AppActivityIndicator />
@@ -181,7 +181,7 @@ export function BotPlaybooksSection(props: {
         ) : playbooks.length === 0 ? (
           <View className="p-4">
             <Text textRole="footnote" className="text-foreground-muted">
-              {gt("No playbooks yet. Create a reusable runbook below.")}
+              {gt`No playbooks yet. Create a reusable runbook below.`}
             </Text>
           </View>
         ) : (
@@ -199,7 +199,7 @@ export function BotPlaybooksSection(props: {
               </Pressable>
               <View className="flex-row items-center gap-2">
                 <Button
-                  label={gt("Run now")}
+                  label={gt`Run now`}
                   icon="play"
                   tone="primary"
                   size="compact"
@@ -208,7 +208,7 @@ export function BotPlaybooksSection(props: {
                   onPress={() => void handleRunNow(playbook)}
                 />
                 <Button
-                  label={gt("Edit")}
+                  label={gt`Edit`}
                   tone="secondary"
                   size="compact"
                   onPress={() => beginEdit(playbook)}
@@ -216,7 +216,7 @@ export function BotPlaybooksSection(props: {
                 {canDelete ? (
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={gt("Delete {title}", { title: playbook.title })}
+                    accessibilityLabel={gt`Delete ${{ title: playbook.title }}`}
                     hitSlop={8}
                     className="ml-auto p-1.5"
                     onPress={() => handleDelete(playbook)}
@@ -230,7 +230,7 @@ export function BotPlaybooksSection(props: {
         )}
       </ListSection>
 
-      <ListSection title={editingSlug ? gt("Edit playbook") : gt("New playbook")}>
+      <ListSection title={editingSlug ? gt`Edit playbook` : gt`New playbook`}>
         <View className="gap-3 p-4">
           <TextInput
             value={titleInput}
@@ -240,7 +240,7 @@ export function BotPlaybooksSection(props: {
                 setSlugInput(normalizePlaybookSlug(next));
               }
             }}
-            placeholder={gt("Playbook title")}
+            placeholder={gt`Playbook title`}
             className="rounded-xl border border-border bg-screen px-3.5 py-2.5 text-base text-foreground"
             placeholderTextColor="#888888"
           />
@@ -248,7 +248,7 @@ export function BotPlaybooksSection(props: {
             value={slugInput}
             onChangeText={setSlugInput}
             editable={editingSlug === null}
-            placeholder={gt("playbook-slug")}
+            placeholder={gt`playbook-slug`}
             autoCapitalize="none"
             autoCorrect={false}
             className="rounded-xl border border-border bg-screen px-3.5 py-2.5 text-base text-foreground"
@@ -257,14 +257,16 @@ export function BotPlaybooksSection(props: {
           <TextInput
             value={descriptionInput}
             onChangeText={setDescriptionInput}
-            placeholder={gt("Short description (optional)")}
+            placeholder={gt`Short description (optional)`}
             className="rounded-xl border border-border bg-screen px-3.5 py-2.5 text-base text-foreground"
             placeholderTextColor="#888888"
           />
           <TextInput
             value={contentInput}
             onChangeText={setContentInput}
-            placeholder={gt("# Steps\n1. Check status\n2. Report findings")}
+            placeholder={gt`# Steps
+1. Check status
+2. Report findings`}
             multiline
             numberOfLines={6}
             className="min-h-[140px] rounded-xl border border-border bg-screen p-3 font-mono text-sm text-foreground"
@@ -273,7 +275,7 @@ export function BotPlaybooksSection(props: {
           />
           <View className="flex-row gap-2">
             <Button
-              label={editingSlug ? gt("Save playbook") : gt("Create playbook")}
+              label={editingSlug ? gt`Save playbook` : gt`Create playbook`}
               tone="primary"
               size="compact"
               loading={saving}
@@ -286,7 +288,7 @@ export function BotPlaybooksSection(props: {
               onPress={() => void handleSave()}
             />
             {editingSlug ? (
-              <Button label={gt("Cancel")} tone="secondary" size="compact" onPress={resetForm} />
+              <Button label={gt`Cancel`} tone="secondary" size="compact" onPress={resetForm} />
             ) : null}
           </View>
         </View>

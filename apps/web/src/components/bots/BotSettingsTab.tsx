@@ -74,8 +74,8 @@ export function BotSettingsTab({
       const failure = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Failed to update assigned projects"),
-        description: failure instanceof Error ? failure.message : gt("Update failed."),
+        title: gt`Failed to update assigned projects`,
+        description: failure instanceof Error ? failure.message : gt`Update failed.`,
       });
     }
   };
@@ -85,7 +85,7 @@ export function BotSettingsTab({
     if (!Number.isInteger(parsed) || parsed < 1 || parsed > 500 || savingGlobal) {
       toastManager.add({
         type: "error",
-        title: gt("Autonomous runs per hour must be between 1 and 500"),
+        title: gt`Autonomous runs per hour must be between 1 and 500`,
       });
       return;
     }
@@ -102,14 +102,14 @@ export function BotSettingsTab({
       const failure = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Failed to save global bot settings"),
-        description: failure instanceof Error ? failure.message : gt("Save failed."),
+        title: gt`Failed to save global bot settings`,
+        description: failure instanceof Error ? failure.message : gt`Save failed.`,
       });
       return;
     }
     setMaxRunsDraft(null);
     setSilentDraft(null);
-    toastManager.add({ type: "success", title: gt("Global bot settings saved") });
+    toastManager.add({ type: "success", title: gt`Global bot settings saved` });
   };
 
   const handleArchiveToggle = async () => {
@@ -121,14 +121,14 @@ export function BotSettingsTab({
       const failure = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Failed to update archive state"),
-        description: failure instanceof Error ? failure.message : gt("Update failed."),
+        title: gt`Failed to update archive state`,
+        description: failure instanceof Error ? failure.message : gt`Update failed.`,
       });
       return;
     }
     toastManager.add({
       type: "success",
-      title: bot.archivedAt === null ? gt("Bot archived") : gt("Bot restored"),
+      title: bot.archivedAt === null ? gt`Bot archived` : gt`Bot restored`,
     });
   };
 
@@ -142,12 +142,12 @@ export function BotSettingsTab({
       const failure = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Failed to delete bot"),
-        description: failure instanceof Error ? failure.message : gt("Delete failed."),
+        title: gt`Failed to delete bot`,
+        description: failure instanceof Error ? failure.message : gt`Delete failed.`,
       });
       return;
     }
-    toastManager.add({ type: "success", title: gt("Bot deleted") });
+    toastManager.add({ type: "success", title: gt`Bot deleted` });
     void navigate({ to: "/bots", search: { env: environmentId } });
   };
 
@@ -181,7 +181,7 @@ export function BotSettingsTab({
             <T>Assigned Projects</T>
           </span>
           <span className="text-muted-foreground">
-            {gt("{count} selected", { count: bot.assignedProjectIds.length })}
+            {gt`${{ count: bot.assignedProjectIds.length }} selected`}
           </span>
         </div>
         {envProjects.length === 0 ? (

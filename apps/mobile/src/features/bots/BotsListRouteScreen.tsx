@@ -70,7 +70,7 @@ function BotRowNestedThreads(props: {
     return (
       <View className="pb-2.5 pl-12 pr-3">
         <Text textRole="caption" className="text-foreground-muted">
-          {gt("No nested threads yet.")}
+          {gt`No nested threads yet.`}
         </Text>
       </View>
     );
@@ -80,8 +80,7 @@ function BotRowNestedThreads(props: {
     <View className="gap-1 pb-2.5 pl-12 pr-3">
       {grouped.flatNestedThreads.map((entry) => {
         const title =
-          entry.thread?.title?.trim() ||
-          gt("Thread {id}", { id: String(entry.threadId).slice(0, 8) });
+          entry.thread?.title?.trim() || gt`Thread ${{ id: String(entry.threadId).slice(0, 8) }}`;
         const indent = Math.max(0, Math.min(entry.depth - 1, 3)) * 10;
         return (
           <Pressable
@@ -174,9 +173,7 @@ export function BotsListRouteScreen(props: {
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const failure = squashAtomCommandFailure(result);
-        setErrorMessage(
-          failure instanceof Error ? failure.message : gt("Failed to open bot chat."),
-        );
+        setErrorMessage(failure instanceof Error ? failure.message : gt`Failed to open bot chat.`);
       }
       return;
     }
@@ -203,7 +200,7 @@ export function BotsListRouteScreen(props: {
     setBusyBotId(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
-      setErrorMessage(failure instanceof Error ? failure.message : gt("Failed to restore bot."));
+      setErrorMessage(failure instanceof Error ? failure.message : gt`Failed to restore bot.`);
     }
   };
 
@@ -227,8 +224,8 @@ export function BotsListRouteScreen(props: {
 
       {activeEnvironmentId === null ? (
         <EmptyState
-          title={gt("Bots unavailable")}
-          detail={gt("Connect to an environment with Bots enabled to create and manage bots.")}
+          title={gt`Bots unavailable`}
+          detail={gt`Connect to an environment with Bots enabled to create and manage bots.`}
         />
       ) : (
         <>
@@ -249,7 +246,7 @@ export function BotsListRouteScreen(props: {
           <View className="flex-row gap-2">
             <View className="flex-1">
               <Button
-                label={gt("Hatch a bot")}
+                label={gt`Hatch a bot`}
                 icon="robot"
                 tone="primary"
                 size="compact"
@@ -263,7 +260,7 @@ export function BotsListRouteScreen(props: {
               />
             </View>
             <Button
-              label={gt("New bot")}
+              label={gt`New bot`}
               icon="plus"
               tone="secondary"
               size="compact"
@@ -274,8 +271,8 @@ export function BotsListRouteScreen(props: {
 
           <SegmentedControl
             options={[
-              { value: "active", label: gt("Active") },
-              { value: "archived", label: gt("Archived") },
+              { value: "active", label: gt`Active` },
+              { value: "archived", label: gt`Archived` },
             ]}
             selected={filter}
             onSelect={setFilter}
@@ -286,15 +283,15 @@ export function BotsListRouteScreen(props: {
             <EmptyState
               title={
                 searchQuery.trim().length > 0
-                  ? gt("No matching bots")
+                  ? gt`No matching bots`
                   : filter === "archived"
-                    ? gt("No archived bots")
-                    : gt("No bots yet")
+                    ? gt`No archived bots`
+                    : gt`No bots yet`
               }
               detail={
                 filter === "archived"
-                  ? gt("Archived bots appear here and can be restored anytime.")
-                  : gt("Hatch a bot or create one manually to get started.")
+                  ? gt`Archived bots appear here and can be restored anytime.`
+                  : gt`Hatch a bot or create one manually to get started.`
               }
             />
           ) : (
@@ -369,7 +366,7 @@ export function BotsListRouteScreen(props: {
                       <View className="flex-row items-center gap-1.5">
                         {bot.archivedAt !== null ? (
                           <Button
-                            label={gt("Restore")}
+                            label={gt`Restore`}
                             tone="secondary"
                             size="compact"
                             loading={busyBotId === bot.id}
@@ -379,7 +376,7 @@ export function BotsListRouteScreen(props: {
                         ) : (
                           <Pressable
                             accessibilityRole="button"
-                            accessibilityLabel={gt("Chat with {name}", { name: bot.name })}
+                            accessibilityLabel={gt`Chat with ${{ name: bot.name }}`}
                             disabled={busyBotId !== null || (!bot.mainThreadId && !canEnsureMain)}
                             onPress={() => void handleOpenBotChat(activeEnvironmentId, bot)}
                             className="h-9 w-9 items-center justify-center rounded-full bg-subtle active:opacity-70"
@@ -399,8 +396,8 @@ export function BotsListRouteScreen(props: {
                           accessibilityRole="button"
                           accessibilityLabel={
                             expanded
-                              ? gt("Hide nested threads for {name}", { name: bot.name })
-                              : gt("Show nested threads for {name}", { name: bot.name })
+                              ? gt`Hide nested threads for ${{ name: bot.name }}`
+                              : gt`Show nested threads for ${{ name: bot.name }}`
                           }
                           onPress={() => toggleExpanded(bot.id)}
                           className="h-9 w-9 items-center justify-center rounded-full active:opacity-70"

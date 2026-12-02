@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import { runMigrations } from "../persistence/Migrations.ts";
+import { runMncodeMigrations } from "../persistence/MncodeMigrations.ts";
 import {
   canTransitionTrainingJobStatus,
   canUpdateTrainingJob,
@@ -226,6 +227,7 @@ describe("TrainingStateMachine formal verification", () => {
   it.effect("TrainingStore.updateJob enforces CAS and refuses terminal overwrites", () =>
     Effect.gen(function* () {
       yield* runMigrations();
+      yield* runMncodeMigrations();
       const store = yield* TrainingStore.TrainingStore;
       const dataset = sampleDataset("ds-formal-1");
       yield* store.insertDataset(dataset);

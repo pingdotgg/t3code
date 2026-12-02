@@ -329,7 +329,7 @@ export function describeInferenceServerProbeFreshness(
   const staleAtMs = probeIntervalMs > 0 ? checkedMs + 2 * probeIntervalMs : Infinity;
   const stale = nowMs >= staleAtMs;
   return {
-    label: mFallback(msg("Checked {ago}", { ago: relativeAgoLabel(elapsedMs) })),
+    label: mFallback(msg`Checked ${{ ago: relativeAgoLabel(elapsedMs) }}`),
     stale,
     msUntilChange: stale ? labelChangeMs : Math.min(labelChangeMs, staleAtMs - nowMs),
   };
@@ -396,9 +396,7 @@ export function formatCachedShare(share: number | null): string {
 
 /** "Last request: 12.3K prompt tokens (80% cached) · TTFT 1.2 s · 35 tok/s · waited 0.4 s" */
 export function formatLastInferenceRequest(last: InferenceThreadLastRequest): string {
-  return mFallback(
-    msg("Last request: {measures}", { measures: formatLastInferenceRequestMeasures(last) }),
-  );
+  return mFallback(msg`Last request: ${{ measures: formatLastInferenceRequestMeasures(last) }}`);
 }
 
 /** "12.3K prompt tokens (80% cached) · TTFT 1.2 s · 35 tok/s · waited 0.4 s" */

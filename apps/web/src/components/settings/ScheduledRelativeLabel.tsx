@@ -14,10 +14,10 @@ function relativeLabel(value: string | null, nowMs: number, resolve: MessageReso
   }
   const minutes = Math.ceil(diffMs / 60_000);
   if (minutes < 2) return resolve(msg("in under a minute"));
-  if (minutes < 60) return resolve(msg("in {minutes}m", { minutes }));
+  if (minutes < 60) return resolve(msg`in ${{ minutes }}m`);
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return resolve(msg("in {hours}h", { hours }));
-  return resolve(msg("in {days}d", { days: Math.round(hours / 24) }));
+  if (hours < 24) return resolve(msg`in ${{ hours }}h`);
+  return resolve(msg`in ${{ days: Math.round(hours / 24) }}d`);
 }
 
 // Use the label's minute tick because the compiler caches render-time Date.now() on the timestamp.

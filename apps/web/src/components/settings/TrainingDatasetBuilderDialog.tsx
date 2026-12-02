@@ -17,7 +17,7 @@ import {
   type TrainingDatasetSummary,
   type TrainingObjective,
 } from "@t3tools/contracts";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { AlertTriangleIcon, ArrowLeftIcon, ShieldCheckIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -246,7 +246,7 @@ export function TrainingDatasetBuilderDialog({
     if (result._tag === "Success") {
       toastManager.add({
         type: "success",
-        title: gt("Training dataset created"),
+        title: gt`Training dataset created`,
         description: result.value.name,
       });
       onCreated?.(result.value);
@@ -254,7 +254,7 @@ export function TrainingDatasetBuilderDialog({
     } else if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Could not create dataset"),
+        title: gt`Could not create dataset`,
         description: failureDescription(result),
       });
     }
@@ -306,7 +306,7 @@ export function TrainingDatasetBuilderDialog({
                   <Input
                     id="training-dataset-name"
                     value={name}
-                    placeholder={gt("e.g. TypeScript coding sessions")}
+                    placeholder={gt`e.g. TypeScript coding sessions`}
                     onChange={(event) => setName(event.target.value)}
                   />
                 </div>
@@ -369,7 +369,7 @@ export function TrainingDatasetBuilderDialog({
                     }}
                   >
                     <SelectTrigger>
-                      <SelectValue placeholder={gt("All projects")} />
+                      <SelectValue placeholder={gt`All projects`} />
                     </SelectTrigger>
                     <SelectPopup>
                       <SelectItem value={ALL_VALUE}>
@@ -396,7 +396,7 @@ export function TrainingDatasetBuilderDialog({
                     }}
                   >
                     <SelectTrigger>
-                      <SelectValue placeholder={gt("All providers")} />
+                      <SelectValue placeholder={gt`All providers`} />
                     </SelectTrigger>
                     <SelectPopup>
                       <SelectItem value={ALL_VALUE}>
@@ -418,7 +418,7 @@ export function TrainingDatasetBuilderDialog({
                   <Input
                     id="training-dataset-models"
                     value={modelIdsText}
-                    placeholder={gt("claude-opus, qwen3 (optional)")}
+                    placeholder={gt`claude-opus, qwen3 (optional)`}
                     onChange={(event) => {
                       setModelIdsText(event.target.value);
                       setPreview(null);
@@ -433,7 +433,7 @@ export function TrainingDatasetBuilderDialog({
                   <Input
                     id="training-dataset-tags"
                     value={tagsText}
-                    placeholder={gt("Comma-separated tags (optional)")}
+                    placeholder={gt`Comma-separated tags (optional)`}
                     onChange={(event) => {
                       setTagsText(event.target.value);
                       setPreview(null);
@@ -444,32 +444,32 @@ export function TrainingDatasetBuilderDialog({
 
               <div className="grid gap-2 sm:grid-cols-3">
                 <ToggleRow
-                  label={gt("Settled threads only")}
+                  label={gt`Settled threads only`}
                   checked={settledOnly}
                   onCheckedChange={setSettledOnly}
                 />
                 <ToggleRow
-                  label={gt("Include archived")}
+                  label={gt`Include archived`}
                   checked={includeArchived}
                   onCheckedChange={setIncludeArchived}
                 />
                 <ToggleRow
-                  label={gt("Include subagents")}
+                  label={gt`Include subagents`}
                   checked={includeSubagents}
                   onCheckedChange={setIncludeSubagents}
                 />
                 <ToggleRow
-                  label={gt("Include tool calls")}
+                  label={gt`Include tool calls`}
                   checked={includeToolCalls}
                   onCheckedChange={setIncludeToolCalls}
                 />
                 <ToggleRow
-                  label={gt("Include reasoning")}
+                  label={gt`Include reasoning`}
                   checked={includeReasoning}
                   onCheckedChange={setIncludeReasoning}
                 />
                 <ToggleRow
-                  label={gt("Checkpoint diffs")}
+                  label={gt`Checkpoint diffs`}
                   checked={includeCheckpointDiffs}
                   onCheckedChange={setIncludeCheckpointDiffs}
                 />
@@ -482,17 +482,17 @@ export function TrainingDatasetBuilderDialog({
                   </div>
                   <div className="flex flex-wrap gap-4">
                     <CheckboxRow
-                      label={gt("Thread forks")}
+                      label={gt`Thread forks`}
                       checked={fromForks}
                       onCheckedChange={setFromForks}
                     />
                     <CheckboxRow
-                      label={gt("Checkpoint rollbacks")}
+                      label={gt`Checkpoint rollbacks`}
                       checked={fromRollbacks}
                       onCheckedChange={setFromRollbacks}
                     />
                     <CheckboxRow
-                      label={gt("Superseded retry attempts")}
+                      label={gt`Superseded retry attempts`}
                       checked={fromRetryAttempts}
                       onCheckedChange={setFromRetryAttempts}
                     />
@@ -600,22 +600,22 @@ export function TrainingDatasetBuilderDialog({
                 </p>
                 <div className="grid gap-2 sm:grid-cols-2">
                   <CheckboxRow
-                    label={gt("Redact env secret assignments")}
+                    label={gt`Redact env secret assignments`}
                     checked={redactEnvAssignments}
                     onCheckedChange={setRedactEnvAssignments}
                   />
                   <CheckboxRow
-                    label={gt("Redact home paths & usernames")}
+                    label={gt`Redact home paths & usernames`}
                     checked={redactHomePaths}
                     onCheckedChange={setRedactHomePaths}
                   />
                   <CheckboxRow
-                    label={gt("Redact email addresses")}
+                    label={gt`Redact email addresses`}
                     checked={redactEmails}
                     onCheckedChange={setRedactEmails}
                   />
                   <CheckboxRow
-                    label={gt("Redact high-entropy tokens")}
+                    label={gt`Redact high-entropy tokens`}
                     checked={redactHighEntropy}
                     onCheckedChange={setRedactHighEntropy}
                   />
@@ -628,7 +628,7 @@ export function TrainingDatasetBuilderDialog({
                     id="training-custom-redaction-terms"
                     rows={2}
                     value={customTermsText}
-                    placeholder={gt("Internal company or client names, separated by commas")}
+                    placeholder={gt`Internal company or client names, separated by commas`}
                     onChange={(event) => setCustomTermsText(event.target.value)}
                   />
                 </div>
@@ -699,19 +699,19 @@ export function TrainingDatasetBuilderDialog({
             <div className="space-y-4">
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 <PreviewStat
-                  label={gt("Matched threads")}
+                  label={gt`Matched threads`}
                   value={`${preview.matchedThreadCount} (${preview.skippedThreadCount} skipped)`}
                 />
                 <PreviewStat
-                  label={gt("Examples (T / V / Test)")}
+                  label={gt`Examples (T / V / Test)`}
                   value={`${preview.trainExamples} / ${preview.validExamples} / ${preview.testExamples}`}
                 />
                 <PreviewStat
-                  label={gt("Est. tokens")}
+                  label={gt`Est. tokens`}
                   value={formatTrainingTokenCount(preview.estimatedTokens)}
                 />
                 <PreviewStat
-                  label={gt("Redactions")}
+                  label={gt`Redactions`}
                   value={`${preview.redactionAudit.totalRedactions} (${preview.redactionAudit.affectedThreadCount} threads)`}
                 />
               </div>
@@ -835,10 +835,13 @@ export function TrainingDatasetBuilderDialog({
                                     <p className="line-clamp-3 font-mono text-2xs whitespace-pre-wrap break-words text-foreground">
                                       {msgItem.content ??
                                         (msgItem.tool_calls
-                                          ? gt(
-                                              "{count, plural, one {[{count} tool call]} other {[{count} tool calls]}}",
+                                          ? gt`${plural(
                                               { count: msgItem.tool_calls.length },
-                                            )
+                                              {
+                                                one: part`[${{ count: msgItem.tool_calls.length }} tool call]`,
+                                                other: part`[${{ count: msgItem.tool_calls.length }} tool calls]`,
+                                              },
+                                            )}`
                                           : "")}
                                     </p>
                                   </div>

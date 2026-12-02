@@ -148,7 +148,7 @@ export function TrainingLossChart({
         viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
         className="h-36 w-full overflow-visible"
         role="img"
-        aria-label={gt("Training and validation loss chart")}
+        aria-label={gt`Training and validation loss chart`}
       >
         {yTicks.map((tick) => (
           <g key={tick.y}>

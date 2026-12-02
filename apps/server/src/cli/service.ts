@@ -311,7 +311,9 @@ const serviceRestartCommand = Command.make("restart", projectLocationFlags).pipe
               ? `Queued a restart of the mncode service${onVersion}. This session runs inside the service and disconnects when it goes down.\nLogs: ${status.logPath}`
               : status.otherBaseDir !== undefined
                 ? `The mncode service serves ${status.otherBaseDir}, so it was not restarted. Pass \`${BootService.formatBootServiceBaseDirOption(status.otherBaseDir)}\` to restart it.`
-                : "mncode service is not installed.",
+                : status.installed
+                  ? `A mncode service definition was found, but its mncode home could not be determined, so it was not restarted. Check ${status.unitPath}.`
+                  : "mncode service is not installed.",
         );
       }),
     ),

@@ -42,7 +42,7 @@ function OpenConnectAccountOverviewPage() {
       const list = await listPasskeys();
       setPasskeys(list);
     } catch (error) {
-      setPasskeysError(error instanceof Error ? error.message : gt("Could not load passkeys."));
+      setPasskeysError(error instanceof Error ? error.message : gt`Could not load passkeys.`);
     } finally {
       setPasskeysRefreshing(false);
     }
@@ -57,7 +57,7 @@ function OpenConnectAccountOverviewPage() {
       })
       .catch((error: unknown) => {
         if (!cancelled) {
-          setPasskeysError(error instanceof Error ? error.message : gt("Could not load passkeys."));
+          setPasskeysError(error instanceof Error ? error.message : gt`Could not load passkeys.`);
           setPasskeys([]);
         }
       });
@@ -74,11 +74,11 @@ function OpenConnectAccountOverviewPage() {
       setPasskeys((current) =>
         current ? current.filter((item) => item.credentialId !== credentialId) : current,
       );
-      toastManager.add({ type: "success", title: gt("Passkey removed") });
+      toastManager.add({ type: "success", title: gt`Passkey removed` });
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: gt("Could not remove passkey"),
+        title: gt`Could not remove passkey`,
         description: error instanceof Error ? error.message : undefined,
       });
     } finally {
@@ -91,11 +91,11 @@ function OpenConnectAccountOverviewPage() {
     setDeletingAccount(true);
     try {
       await deleteAccount();
-      toastManager.add({ type: "success", title: gt("Account deleted") });
+      toastManager.add({ type: "success", title: gt`Account deleted` });
     } catch (error) {
       toastManager.add({
         type: "error",
-        title: gt("Could not delete account"),
+        title: gt`Could not delete account`,
         description: error instanceof Error ? error.message : undefined,
       });
     } finally {
@@ -107,8 +107,8 @@ function OpenConnectAccountOverviewPage() {
 
   return (
     <OpenConnectProfilePage
-      title={gt("Account")}
-      description={gt("Manage your OpenConnect identity, passkeys, and session.")}
+      title={gt`Account`}
+      description={gt`Manage your OpenConnect identity, passkeys, and session.`}
       action={
         <div className="flex items-center gap-2">
           <OpenConnectProfileRefreshButton
@@ -182,9 +182,9 @@ function OpenConnectAccountOverviewPage() {
                           {passkey.label}
                         </p>
                         <p className="text-2xs text-muted-foreground">
-                          {created ? gt("Added {date}", { date: created }) : ""}
+                          {created ? gt`Added ${{ date: created }}` : ""}
                           {created && lastUsed ? " · " : ""}
-                          {lastUsed ? gt("Last used {date}", { date: lastUsed }) : ""}
+                          {lastUsed ? gt`Last used ${{ date: lastUsed }}` : ""}
                         </p>
                       </div>
                       <Button
@@ -276,7 +276,7 @@ export function OpenConnectAccountDialog() {
   }> = [
     {
       url: "account",
-      label: gt("Account"),
+      label: gt`Account`,
       icon: <UserIcon className="size-4" />,
       content: <OpenConnectAccountOverviewPage />,
     },
@@ -298,7 +298,7 @@ export function OpenConnectAccountDialog() {
         </DialogTitle>
         <div className="flex min-h-[26rem] max-h-[80dvh] flex-col overflow-hidden rounded-[inherit] sm:flex-row">
           <aside className="shrink-0 border-b bg-muted/24 p-3 sm:w-52 sm:border-r sm:border-b-0">
-            <nav aria-label={gt("Account sections")} className="flex flex-row gap-1 sm:flex-col">
+            <nav aria-label={gt`Account sections`} className="flex flex-row gap-1 sm:flex-col">
               {pages.map((page) => {
                 const isActive = page.url === activePage.url;
                 return (

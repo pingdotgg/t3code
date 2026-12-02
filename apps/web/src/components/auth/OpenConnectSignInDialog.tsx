@@ -118,7 +118,7 @@ export function OpenConnectSignInDialog() {
     const result = await signInWithPasskey();
     setPending(false);
     if (!result.ok && !result.cancelled) {
-      setError(result.message ?? gt("Passkey sign-in failed."));
+      setError(result.message ?? gt`Passkey sign-in failed.`);
     }
   };
 
@@ -136,7 +136,7 @@ export function OpenConnectSignInDialog() {
     setPending(false);
     if (!result.ok) {
       if (!result.cancelled) {
-        setError(result.message ?? gt("Could not create passkey account."));
+        setError(result.message ?? gt`Could not create passkey account.`);
       }
       return;
     }
@@ -159,7 +159,7 @@ export function OpenConnectSignInDialog() {
     });
     setPending(false);
     if (!result.ok) {
-      setError(result.message ?? gt("Invalid recovery code."));
+      setError(result.message ?? gt`Invalid recovery code.`);
     }
   };
 
@@ -213,7 +213,7 @@ export function OpenConnectSignInDialog() {
                       <Input
                         id="openconnect-username-input"
                         autoComplete="username webauthn"
-                        placeholder={gt("you@example.com")}
+                        placeholder={gt`you@example.com`}
                         value={usernameHint}
                         onChange={(e) => setUsernameHint(e.target.value)}
                       />
@@ -288,7 +288,7 @@ export function OpenConnectSignInDialog() {
                   <Input
                     id="openconnect-signup-name"
                     autoComplete="name"
-                    placeholder={gt("Your name")}
+                    placeholder={gt`Your name`}
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
                   />
@@ -301,7 +301,7 @@ export function OpenConnectSignInDialog() {
                     id="openconnect-signup-email"
                     autoComplete="email"
                     type="email"
-                    placeholder={gt("you@example.com")}
+                    placeholder={gt`you@example.com`}
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                   />
@@ -317,7 +317,7 @@ export function OpenConnectSignInDialog() {
                       font="mono"
                       required
                       type="password"
-                      placeholder={gt("Owner bootstrap token")}
+                      placeholder={gt`Owner bootstrap token`}
                       value={bootstrapToken}
                       onChange={(e) => setBootstrapToken(e.target.value)}
                     />
@@ -332,7 +332,7 @@ export function OpenConnectSignInDialog() {
                       autoComplete="off"
                       font="mono"
                       required
-                      placeholder={gt("Invite code")}
+                      placeholder={gt`Invite code`}
                       value={inviteCode}
                       onChange={(e) => setInviteCode(e.target.value)}
                     />
@@ -367,7 +367,7 @@ export function OpenConnectSignInDialog() {
                     autoComplete="email"
                     required
                     type="email"
-                    placeholder={gt("you@example.com")}
+                    placeholder={gt`you@example.com`}
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                   />
@@ -381,7 +381,7 @@ export function OpenConnectSignInDialog() {
                     autoComplete="one-time-code"
                     font="mono"
                     required
-                    placeholder={gt("XXXX-XXXX")}
+                    placeholder={gt`XXXX-XXXX`}
                     value={recoveryCode}
                     onChange={(e) => setRecoveryCode(e.target.value)}
                   />

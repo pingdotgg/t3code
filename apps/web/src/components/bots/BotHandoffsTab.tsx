@@ -67,7 +67,7 @@ export function BotHandoffsTab({
     if (sourceThreadId === null) {
       toastManager.add({
         type: "error",
-        title: gt("Start the bot's main thread before creating a handoff"),
+        title: gt`Start the bot's main thread before creating a handoff`,
       });
       return;
     }
@@ -86,13 +86,13 @@ export function BotHandoffsTab({
       const failure = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Failed to create handoff"),
-        description: failure instanceof Error ? failure.message : gt("Handoff failed."),
+        title: gt`Failed to create handoff`,
+        description: failure instanceof Error ? failure.message : gt`Handoff failed.`,
       });
       return;
     }
     setPrompt("");
-    toastManager.add({ type: "success", title: gt("Handoff dispatched") });
+    toastManager.add({ type: "success", title: gt`Handoff dispatched` });
   };
 
   const handleCancel = async (handoff: BotHandoff) => {
@@ -107,12 +107,12 @@ export function BotHandoffsTab({
       const failure = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Failed to cancel handoff"),
-        description: failure instanceof Error ? failure.message : gt("Cancel failed."),
+        title: gt`Failed to cancel handoff`,
+        description: failure instanceof Error ? failure.message : gt`Cancel failed.`,
       });
       return;
     }
-    toastManager.add({ type: "success", title: gt("Handoff cancelled") });
+    toastManager.add({ type: "success", title: gt`Handoff cancelled` });
   };
 
   return (
@@ -160,7 +160,7 @@ export function BotHandoffsTab({
               rows={3}
               value={prompt}
               onChange={(event) => setPrompt(event.target.value)}
-              placeholder={gt("Describe the task to delegate to this bot...")}
+              placeholder={gt`Describe the task to delegate to this bot...`}
             />
 
             <Button
@@ -237,7 +237,7 @@ export function BotHandoffsTab({
 
                   <div className="flex items-center justify-between gap-2 pt-1">
                     <span className="text-2xs text-muted-foreground">
-                      {gt("Depth {depth}", { depth: handoff.depth })}
+                      {gt`Depth ${{ depth: handoff.depth }}`}
                     </span>
                     <div className="flex items-center gap-1.5">
                       {handoff.targetThreadId !== null ? (

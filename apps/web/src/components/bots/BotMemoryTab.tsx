@@ -100,14 +100,14 @@ export function BotMemoryTab({
       if (conflict.isConflict) {
         setConflictMessage(
           conflict.message ||
-            gt("This file changed on disk since you opened it. Reload or overwrite."),
+            gt`This file changed on disk since you opened it. Reload or overwrite.`,
         );
         return;
       }
       toastManager.add({
         type: "error",
-        title: gt("Failed to save memory file"),
-        description: failure instanceof Error ? failure.message : gt("Write failed."),
+        title: gt`Failed to save memory file`,
+        description: failure instanceof Error ? failure.message : gt`Write failed.`,
       });
       return;
     }
@@ -121,7 +121,7 @@ export function BotMemoryTab({
     });
     toastManager.add({
       type: "success",
-      title: gt("Saved {path}", { path: saved.relativePath }),
+      title: gt`Saved ${{ path: saved.relativePath }}`,
     });
   };
 
@@ -158,8 +158,8 @@ export function BotMemoryTab({
       const failure = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Failed to create topic"),
-        description: failure instanceof Error ? failure.message : gt("Create failed."),
+        title: gt`Failed to create topic`,
+        description: failure instanceof Error ? failure.message : gt`Create failed.`,
       });
       return;
     }
@@ -183,15 +183,15 @@ export function BotMemoryTab({
       const failure = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Failed to delete topic"),
-        description: failure instanceof Error ? failure.message : gt("Delete failed."),
+        title: gt`Failed to delete topic`,
+        description: failure instanceof Error ? failure.message : gt`Delete failed.`,
       });
       return;
     }
     setSelectedPath("IDENTITY.md");
     toastManager.add({
       type: "success",
-      title: gt("Deleted {path}", { path: activeFile.relativePath }),
+      title: gt`Deleted ${{ path: activeFile.relativePath }}`,
     });
   };
 
@@ -220,7 +220,7 @@ export function BotMemoryTab({
         <Button
           variant="ghost-muted"
           size="icon-xs"
-          aria-label={gt("Refresh memory files")}
+          aria-label={gt`Refresh memory files`}
           onClick={() => listQuery.refresh()}
         >
           <RefreshCwIcon />
@@ -235,7 +235,7 @@ export function BotMemoryTab({
             disabled={!canWriteMemory}
             onChange={(event) => setNewTopicName(event.target.value)}
             onKeyDown={handleNewTopicKeyDown}
-            placeholder={gt("New topic name (e.g. deployment-notes)")}
+            placeholder={gt`New topic name (e.g. deployment-notes)`}
           />
         </div>
         <Button
@@ -320,7 +320,7 @@ export function BotMemoryTab({
             value={activeDraft}
             disabled={!canWriteMemory}
             onChange={(event) => handleEditDraft(event.target.value)}
-            placeholder={gt("Write Markdown notes for this bot...")}
+            placeholder={gt`Write Markdown notes for this bot...`}
           />
 
           <div className="flex items-center justify-between gap-2">

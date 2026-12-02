@@ -1145,7 +1145,8 @@ export const make = Effect.gen(function* () {
 
           const checkedAt = yield* currentIsoTimestamp;
           const { releaseNotes, omittedReleaseCount } = normalizeDesktopUpdateReleaseNotes(
-            releaseNotesOfOfferedVersion(info),
+            // A mirror's notes come from the offered version's own manifest, not a GitHub feed entry.
+            policy.feedUrl !== undefined ? info.releaseNotes : releaseNotesOfOfferedVersion(info),
             info.version,
             state.channel,
             info.releaseDate,

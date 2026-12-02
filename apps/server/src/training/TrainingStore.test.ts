@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import { runMigrations } from "../persistence/Migrations.ts";
+import { runMncodeMigrations } from "../persistence/MncodeMigrations.ts";
 import * as TrainingStore from "./TrainingStore.ts";
 import { sampleDataset, sampleJob } from "./TrainingStore.testFixtures.ts";
 
@@ -20,6 +21,7 @@ describe("TrainingStore", () => {
   it.effect("persists curated threads, datasets, jobs, artifacts, and eval runs", () =>
     Effect.gen(function* () {
       yield* runMigrations();
+      yield* runMncodeMigrations();
       const store = yield* TrainingStore.TrainingStore;
 
       const t1 = ThreadId.make("thread-1");
@@ -95,6 +97,7 @@ describe("TrainingStore", () => {
   it.effect("reconciles stale active jobs, serving ports, and running evals on startup", () =>
     Effect.gen(function* () {
       yield* runMigrations();
+      yield* runMncodeMigrations();
       const store = yield* TrainingStore.TrainingStore;
 
       const ds = sampleDataset("ds-recover");

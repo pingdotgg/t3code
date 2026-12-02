@@ -496,6 +496,12 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const endsShareFor = (shareId: GuestShareId) => (event: OrchestrationV2DomainEvent) => {
+    if (event.type === "thread.archived" || event.type === "thread.deleted") return true;
+    const updated = threadOf(event);
+    return updated !== null && updated.guestShare?.id !== shareId;
+  };
+
   /** Completes once the session no longer opens its share, so open reads end with it. */
   const untilRevoked = (session: string) =>
     authorize(session, "session").pipe(
@@ -718,7 +724,7 @@ const make = Effect.gen(function* () {
     // Recheck after capturing the cursor so a share close before it cannot be missed.
     const current = yield* authorize(session, "session");
     if (current.share.id !== share.id) return yield* inactive;
-    const shareEnded = endsShare(share.id);
+    const shareEnded = endsShareFor(share.id);
     const untilShareEnds = orchestrator
       .streamStoredEventsFrom({ threadId: thread.id, afterSequence })
       .pipe(

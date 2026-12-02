@@ -19,7 +19,7 @@ import {
   type TrainingMetricTick,
   type TrainingOptimizer,
 } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
 
 export const TRAINING_RECENT_METRICS_CAP = 500;
@@ -256,19 +256,19 @@ export const REDACTION_CATEGORY_LABELS: Readonly<Record<RedactionRuleCategory, s
   high_entropy_secret: msg("High-entropy secrets"),
 };
 
-export const TRAINING_JOB_STATUS_LABELS: Readonly<Record<TrainingJobStatus, string>> = {
-  queued: msg("Queued", { $context: "training job status" }),
+export const TRAINING_JOB_STATUS_LABELS: Readonly<Record<TrainingJobStatus, string | Msg>> = {
+  queued: msg({ context: "training job status" })`Queued`,
   draining_inference: msg("Draining inference"),
   preparing_dataset: msg("Preparing dataset"),
-  training: msg("Training", { $context: "training job status" }),
+  training: msg({ context: "training job status" })`Training`,
   fusing: msg("Fusing"),
   completed: msg("Completed"),
   failed: msg("Failed"),
   cancelled: msg("Cancelled"),
 };
 
-export const TRAINING_EVAL_STATUS_LABELS: Readonly<Record<TrainingEvalStatus, string>> = {
-  running: msg("Running", { $context: "training eval status" }),
+export const TRAINING_EVAL_STATUS_LABELS: Readonly<Record<TrainingEvalStatus, string | Msg>> = {
+  running: msg({ context: "training eval status" })`Running`,
   completed: msg("Completed"),
   failed: msg("Failed"),
   cancelled: msg("Cancelled"),
@@ -558,20 +558,14 @@ function validateDatasetForLaunch(
   if (dataset.trainCount < draft.batchSize) {
     errors.push(
       resolve(
-        msg(
-          "Dataset has {trainCount} training examples, which is fewer than batch size {batchSize}.",
-          { trainCount: dataset.trainCount, batchSize: draft.batchSize },
-        ),
+        msg`Dataset has ${{ trainCount: dataset.trainCount }} training examples, which is fewer than batch size ${{ batchSize: draft.batchSize }}.`,
       ),
     );
   }
   if (dataset.validCount > 0 && dataset.validCount < draft.batchSize) {
     warnings.push(
       resolve(
-        msg(
-          "Validation split has {validCount} examples (below batch size {batchSize}); validation will be skipped automatically.",
-          { validCount: dataset.validCount, batchSize: draft.batchSize },
-        ),
+        msg`Validation split has ${{ validCount: dataset.validCount }} examples (below batch size ${{ batchSize: draft.batchSize }}); validation will be skipped automatically.`,
       ),
     );
   }
@@ -642,10 +636,7 @@ function checkStorageHeadroom(
   if (availableStorageFreeBytes < requiredGiB * 1_073_741_824) {
     warnings.push(
       resolve(
-        msg("Target storage has {free} free; at least {required} GB is recommended for this run.", {
-          free: formatTrainingBytesGb(availableStorageFreeBytes),
-          required: requiredGiB,
-        }),
+        msg`Target storage has ${{ free: formatTrainingBytesGb(availableStorageFreeBytes) }} free; at least ${{ required: requiredGiB }} GB is recommended for this run.`,
       ),
     );
   }

@@ -216,10 +216,10 @@ export default function ConnectOnboardingDialog() {
     if (!ok) return;
     toastManager.add({
       type: "success",
-      title: gt("OpenConnect enabled"),
+      title: gt`OpenConnect enabled`,
       description: exposeEnvironment
-        ? gt("This environment is available to your other devices through OpenConnect.")
-        : gt("This environment publishes agent activity to your mobile clients."),
+        ? gt`This environment is available to your other devices through OpenConnect.`
+        : gt`This environment publishes agent activity to your mobile clients.`,
     });
     setStep("devices");
   };
@@ -241,7 +241,7 @@ export default function ConnectOnboardingDialog() {
     >
       <WizardPopup>
         <WizardHeader
-          title={gt("Set up OpenConnect")}
+          title={gt`Set up OpenConnect`}
           description={
             <T>
               Mesh your devices together. Publish this environment and connect the rest, all in one
@@ -307,7 +307,7 @@ export default function ConnectOnboardingDialog() {
                 disabled={isApplying || !canManageRelay || linkStateData === null}
                 onClick={() => void applyPublishSelection()}
               >
-                {isApplying ? gt("Enabling…") : gt("Continue")}
+                {isApplying ? gt`Enabling…` : gt`Continue`}
               </Button>
             </>
           ) : (
@@ -359,29 +359,23 @@ function PublishStep({
     <div className="space-y-3">
       <div className="rounded-lg border">
         <OnboardingToggleRow
-          title={gt("Publish this environment")}
-          description={gt(
-            "Make this environment available to your other devices through OpenConnect.",
-          )}
+          title={gt`Publish this environment`}
+          description={gt`Make this environment available to your other devices through OpenConnect.`}
           checked={exposeEnvironment}
           disabled={disabled}
           onCheckedChange={onExposeEnvironmentChange}
         />
         <OnboardingToggleRow
-          title={gt("Publish agent activity")}
-          description={gt(
-            "Send activity from this environment to your mobile clients for push notifications and Live Activities.",
-          )}
+          title={gt`Publish agent activity`}
+          description={gt`Send activity from this environment to your mobile clients for push notifications and Live Activities.`}
           checked={publishAgentActivity}
           disabled={disabled}
           onCheckedChange={onPublishAgentActivityChange}
         />
         {requireDeviceApproval !== null ? (
           <OnboardingToggleRow
-            title={gt("Require approval for new devices")}
-            description={gt(
-              "Devices that sign in to your OpenConnect account wait until someone already connected here approves them.",
-            )}
+            title={gt`Require approval for new devices`}
+            description={gt`Devices that sign in to your OpenConnect account wait until someone already connected here approves them.`}
             checked={requireDeviceApproval}
             disabled={disabled || requireDeviceApprovalLocked}
             onCheckedChange={onRequireDeviceApprovalChange}

@@ -176,7 +176,7 @@ function BotEditorDialogForm({
 
   const previewAvatar = buildBotAvatar({
     emoji: avatarEmoji,
-    name: name.trim() || gt("Bot"),
+    name: name.trim() || gt`Bot`,
     handle: effectiveHandle || "bot",
     color: avatarColor,
   });
@@ -191,7 +191,7 @@ function BotEditorDialogForm({
 
   const handleSave = async () => {
     if (!canSubmit) {
-      setFormError(gt("Enter a name and a valid handle (letters, numbers, hyphens, underscores)."));
+      setFormError(gt`Enter a name and a valid handle (letters, numbers, hyphens, underscores).`);
       return;
     }
     setSaving(true);
@@ -222,7 +222,7 @@ function BotEditorDialogForm({
       if (created._tag === "Failure") {
         setSaving(false);
         const failure = squashAtomCommandFailure(created);
-        setFormError(failure instanceof Error ? failure.message : gt("Failed to create bot."));
+        setFormError(failure instanceof Error ? failure.message : gt`Failed to create bot.`);
         return;
       }
       const createdBotId = created.value.bot.id;
@@ -260,12 +260,12 @@ function BotEditorDialogForm({
     setSaving(false);
     if (updated._tag === "Failure") {
       const failure = squashAtomCommandFailure(updated);
-      setFormError(failure instanceof Error ? failure.message : gt("Failed to save bot."));
+      setFormError(failure instanceof Error ? failure.message : gt`Failed to save bot.`);
       return;
     }
     toastManager.add({
       type: "success",
-      title: gt("Bot updated"),
+      title: gt`Bot updated`,
     });
     onOpenChange(false);
   };
@@ -281,13 +281,13 @@ function BotEditorDialogForm({
     if (result._tag === "Failure") {
       const failure = squashAtomCommandFailure(result);
       setFormError(
-        failure instanceof Error ? failure.message : gt("Failed to update archive state."),
+        failure instanceof Error ? failure.message : gt`Failed to update archive state.`,
       );
       return;
     }
     toastManager.add({
       type: "success",
-      title: existingBot.archivedAt === null ? gt("Bot archived") : gt("Bot restored"),
+      title: existingBot.archivedAt === null ? gt`Bot archived` : gt`Bot restored`,
     });
     onOpenChange(false);
   };
@@ -303,12 +303,12 @@ function BotEditorDialogForm({
     setSaving(false);
     if (result._tag === "Failure") {
       const failure = squashAtomCommandFailure(result);
-      setFormError(failure instanceof Error ? failure.message : gt("Failed to delete bot."));
+      setFormError(failure instanceof Error ? failure.message : gt`Failed to delete bot.`);
       return;
     }
     toastManager.add({
       type: "success",
-      title: gt("Bot deleted"),
+      title: gt`Bot deleted`,
     });
     onOpenChange(false);
     void navigate({ to: "/bots", search: { env: environmentId } });
@@ -329,7 +329,7 @@ function BotEditorDialogForm({
           <div className="flex items-center gap-3">
             <BotAvatar
               avatar={previewAvatar}
-              name={name.trim() || gt("Bot")}
+              name={name.trim() || gt`Bot`}
               handle={effectiveHandle || "bot"}
               size="lg"
             />
@@ -357,7 +357,7 @@ function BotEditorDialogForm({
                 value={name}
                 onChange={(event) => setName(event.target.value)}
                 onKeyDown={handleInputKeyDown}
-                placeholder={gt("Release Captain")}
+                placeholder={gt`Release Captain`}
                 autoFocus
               />
             </div>
@@ -374,7 +374,7 @@ function BotEditorDialogForm({
                   setHandle(sanitizeBotHandleInput(event.target.value));
                 }}
                 onKeyDown={handleInputKeyDown}
-                placeholder={gt("release-captain")}
+                placeholder={gt`release-captain`}
               />
             </div>
           </div>
@@ -389,7 +389,7 @@ function BotEditorDialogForm({
                 value={avatarEmoji}
                 onChange={(event) => setAvatarEmoji(event.target.value)}
                 onKeyDown={handleInputKeyDown}
-                placeholder={gt("Leave blank for monogram")}
+                placeholder={gt`Leave blank for monogram`}
               />
             </div>
 
@@ -427,7 +427,7 @@ function BotEditorDialogForm({
               value={description}
               onChange={(event) => setDescription(event.target.value)}
               onKeyDown={handleInputKeyDown}
-              placeholder={gt("Reviews PRs, monitors CI, and prepares release notes")}
+              placeholder={gt`Reviews PRs, monitors CI, and prepares release notes`}
             />
           </div>
 
@@ -440,7 +440,7 @@ function BotEditorDialogForm({
               value={rolePrompt}
               onChange={(event) => setRolePrompt(event.target.value)}
               rows={4}
-              placeholder={gt("Describe this bot's responsibilities, style, and boundaries...")}
+              placeholder={gt`Describe this bot's responsibilities, style, and boundaries...`}
             />
           </div>
 
@@ -485,7 +485,7 @@ function BotEditorDialogForm({
                 <T>Assigned projects</T>
               </Label>
               <span className="text-xs text-muted-foreground">
-                {gt("{count} selected", { count: assignedProjectIds.length })}
+                {gt`${{ count: assignedProjectIds.length }} selected`}
               </span>
             </div>
             {envProjects.length === 0 ? (

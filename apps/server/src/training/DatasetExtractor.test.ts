@@ -13,6 +13,7 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { runMigrations } from "../persistence/Migrations.ts";
+import { runMncodeMigrations } from "../persistence/MncodeMigrations.ts";
 import * as DatasetExtractor from "./DatasetExtractor.ts";
 import * as SecretRedactor from "./SecretRedactor.ts";
 
@@ -83,6 +84,7 @@ describe("DatasetExtractor", () => {
     () =>
       Effect.gen(function* () {
         yield* runMigrations();
+        yield* runMncodeMigrations();
         const sql = yield* SqlClient.SqlClient;
         const extractor = yield* DatasetExtractor.DatasetExtractor;
         const fs = yield* FileSystem.FileSystem;
@@ -207,6 +209,7 @@ describe("DatasetExtractor", () => {
     () =>
       Effect.gen(function* () {
         yield* runMigrations();
+        yield* runMncodeMigrations();
         const sql = yield* SqlClient.SqlClient;
         const extractor = yield* DatasetExtractor.DatasetExtractor;
         const fs = yield* FileSystem.FileSystem;
@@ -369,6 +372,7 @@ describe("DatasetExtractor", () => {
     () =>
       Effect.gen(function* () {
         yield* runMigrations();
+        yield* runMncodeMigrations();
         const sql = yield* SqlClient.SqlClient;
         const extractor = yield* DatasetExtractor.DatasetExtractor;
         const fs = yield* FileSystem.FileSystem;
@@ -461,6 +465,7 @@ describe("DatasetExtractor", () => {
     () =>
       Effect.gen(function* () {
         yield* runMigrations();
+        yield* runMncodeMigrations();
         const sql = yield* SqlClient.SqlClient;
         const extractor = yield* DatasetExtractor.DatasetExtractor;
 
@@ -569,6 +574,7 @@ describe("DatasetExtractor", () => {
     () =>
       Effect.gen(function* () {
         yield* runMigrations();
+        yield* runMncodeMigrations();
         const sql = yield* SqlClient.SqlClient;
         const extractor = yield* DatasetExtractor.DatasetExtractor;
 
@@ -658,6 +664,7 @@ describe("DatasetExtractor", () => {
   it.effect("redacts secrets and custom literals inside dynamic tool object keys", () =>
     Effect.gen(function* () {
       yield* runMigrations();
+      yield* runMncodeMigrations();
       const sql = yield* SqlClient.SqlClient;
       const extractor = yield* DatasetExtractor.DatasetExtractor;
 

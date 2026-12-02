@@ -300,7 +300,7 @@ function MachineStep({
                     />
                     <span className="truncate">
                       {isPrimaryEnvironment(environment) && connected
-                        ? gt("This computer")
+                        ? gt`This computer`
                         : connectionStatusText(environment.connection)}
                     </span>
                   </span>
@@ -314,9 +314,7 @@ function MachineStep({
               onClick={() => onPickSshHost(host)}
               icon={<TerminalIcon className="size-4 shrink-0" />}
               title={host.alias}
-              detail={gt("SSH · {target} · not connected yet", {
-                target: formatDesktopSshTarget(host),
-              })}
+              detail={gt`SSH · ${{ target: formatDesktopSshTarget(host) }} · not connected yet`}
             />
           ))}
           {hasDesktopBridge && sshHosts.isPending && sshHosts.data === null ? (
@@ -398,7 +396,7 @@ function FolderStep({
   const gt = useGT();
   const id = useId();
   const environmentId = environment?.environmentId ?? null;
-  const label = environment ? environmentLabel(environment) : gt("the new machine");
+  const label = environment ? environmentLabel(environment) : gt`the new machine`;
   const connected = canCreateProjectInEnvironment(environment?.connection.phase);
   const [pathOverride, setPathOverride] = useState<string | null>(null);
   const path =
@@ -474,13 +472,13 @@ function FolderStep({
   const body = !connected ? (
     <div className="flex items-center gap-2 text-muted-foreground text-sm">
       <Spinner size="md" />
-      {environment ? connectionStatusText(environment.connection) : gt("Connecting…")}
+      {environment ? connectionStatusText(environment.connection) : gt`Connecting…`}
     </div>
   ) : (
     <>
       <Input
         id={`${id}-path`}
-        aria-label={gt("Folder on {label}", { label })}
+        aria-label={gt`Folder on ${{ label }}`}
         value={path}
         onChange={(event) => {
           setPathOverride(resolvePastedPath(path, event.target.value));
@@ -512,7 +510,7 @@ function FolderStep({
           error={
             access.isPending || access.canReadFiles
               ? browse.error
-              : (access.error ?? gt("This connection cannot browse folders."))
+              : (access.error ?? gt`This connection cannot browse folders.`)
           }
           missingPath={
             (access.isPending || access.canReadFiles) &&
@@ -549,7 +547,7 @@ function FolderStep({
           <T>Back</T>
         </Button>
         <Button type="submit" disabled={!connected || submitting || path.trim().length === 0}>
-          {submitting ? gt("Adding…") : gt("Add project")}
+          {submitting ? gt`Adding…` : gt`Add project`}
         </Button>
       </DialogFooter>
     </form>
@@ -572,12 +570,12 @@ function FolderListStatus({
   const gt = useGT();
   const isDestructiveError = error !== null && !missingPath;
   const message = missingPath
-    ? gt("Folder does not exist yet. It will be created when you add the project.")
+    ? gt`Folder does not exist yet. It will be created when you add the project.`
     : (error ??
       (empty
         ? browsedExactDirectory
-          ? gt("No folders inside.")
-          : gt("No matching folders. This folder will be created when added.")
+          ? gt`No folders inside.`
+          : gt`No matching folders. This folder will be created when added.`
         : null));
   if (!pending && message === null) return null;
   return (
@@ -588,7 +586,7 @@ function FolderListStatus({
       )}
     >
       {pending ? <Spinner size="xs" /> : null}
-      {pending ? gt("Loading…") : message}
+      {pending ? gt`Loading…` : message}
     </div>
   );
 }

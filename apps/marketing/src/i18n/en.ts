@@ -5,7 +5,7 @@ export const en = {
     defaultTitle: "mncode",
     defaultDescription: "mncode. The open-source control plane for coding agents.",
     socialImageAlt:
-      "mncode: the open-source control plane for coding agents, with Claude Code, Codex, Cursor, OpenCode, Grok and Antigravity.",
+      "mncode: the open-source control plane for coding agents, with Claude Code, Codex, Cursor, OpenCode, Grok Build and Antigravity.",
     homeLabel: "mncode home",
     download: "Download",
     starsLabel: "Star mncode on GitHub, {stars} stars",
@@ -23,7 +23,7 @@ export const en = {
     description: "mncode. The open-source control plane for coding agents.",
     heroTitle: ["The open-source", "control plane", "for coding agents."],
     heroSub:
-      "Orchestrate Claude Code, Codex, Antigravity, OpenCode, Cursor, and Grok from one surface. Bring your own subscription. Fork the whole thing.",
+      "Orchestrate Claude Code, Codex, Antigravity, OpenCode, Cursor, and Grok Build from one surface. Bring your own subscription. Fork the whole thing.",
     downloadForMac: "Download for macOS",
     downloadForWindows: "Download for Windows",
     downloadForLinux: "Download for Linux",
@@ -38,7 +38,7 @@ export const en = {
     readPost: "Read {handle}'s post on X",
     harnessTitle: "Bring your own sub",
     harnessBody:
-      "mncode doesn't resell tokens. Plug in Claude Code, Codex, Antigravity, OpenCode, Cursor, or Grok with the credentials you already have. We orchestrate them, you keep your plan.",
+      "mncode doesn't resell tokens. Plug in Claude Code, Codex, Antigravity, OpenCode, Cursor, or Grok Build with the credentials you already have. We orchestrate them, you keep your plan.",
     googleSignIn: "Google sign-in",
     harnessPoints: [
       "No keys resold. No quota caps.",

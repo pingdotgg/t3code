@@ -81,10 +81,36 @@ const sections = [
               headline.
             </li>
             <li>
-              <strong>Product usage data.</strong> By default, mncode sends us anonymous usage
-              data, such as which provider and model a turn used, whether it succeeded, and your app
-              version and operating system. We use it to improve the product. You can turn this off
-              at any time; see “Product Usage Data” under Your Choices below.
+              <strong>Product usage data.</strong> By default, mncode sends us pseudonymous product
+              usage data, such as which provider and model a turn used, whether it succeeded, and
+              your app version and operating system. Events are linked to a hashed random install
+              ID, hashed random IDs of the devices that connect to it, and, when you are signed in to
+              OpenConnect, a hashed account ID. We use this data to improve the product. You can turn
+              this off at any time; see “Product Usage Data” under Your Choices below.
+            </li>
+            <li>
+              <strong>Agent feedback reports.</strong> If you turn on Agent feedback in Settings,
+              coding agents can send us reports about problems with mncode. A report you approve
+              contains what the agent expected, what happened, any workaround, an outline of the
+              turn without its text, and, only if you choose to include it, up to 16 KB of the
+              conversation. In Automatic mode, reports sent without your review contain only the
+              kind of problem and the tool or command name. File paths, usernames, hostnames, git
+              remotes, and secret-like strings are removed before a report is saved.
+            </li>
+            <li>
+              <strong>Held webhooks.</strong> If you turn on holding webhooks while your environment
+              is offline, OpenConnect stores incoming webhook requests to your scheduled tasks,
+              including their headers and body, for up to 24 hours so they can be delivered when
+              the environment reconnects.
+            </li>
+            <li>
+              <strong>Mobile crash reports and diagnostics.</strong> By default, the mobile app
+              sends crash and error reports, which contain the error message, stack trace, app
+              version, and device model and operating-system version, along with startup timings,
+              under a random ID for the install. It also sends connection traces when it connects
+              through OpenConnect, which contain step timings, error types, an app-session ID, and
+              the app version. These never include your threads, prompts, or code. You can turn
+              each off; see “Product Usage Data” under Your Choices below.
             </li>
             <li>
               <strong>Information you provide to us.</strong> We collect information that you choose
@@ -134,6 +160,11 @@ const sections = [
             <li>
               <strong>Photos and files.</strong> Items you select are accessed only to preview them or
               attach them to a request you initiate.
+            </li>
+            <li>
+              <strong>Microphone.</strong> Used only when you choose to dictate with voice input.
+              Audio is transcribed on your device, on an environment you connect, or by a
+              transcription provider you configure.
             </li>
             <li>
               <strong>Notifications.</strong> Used only if you enable agent-status notifications or
@@ -337,15 +368,27 @@ const sections = [
           <p>
             You may use local or direct connections without signing in to a mncode account. You can
             disconnect environments, sign out, disable optional notifications and Live Activities,
-            and clear local caches from Settings. You can grant or revoke camera, photo, local-network,
-            and notification permissions in your device settings.
+            and clear local caches from Settings. You can grant or revoke camera, microphone, photo,
+            local-network, and notification permissions in your device settings.
           </p>
 
           <h3>Product Usage Data</h3>
           <p>
-            To stop sending product usage data, set the environment variable{" "}
-            <code>T3CODE_TELEMETRY_ENABLED=false</code>{" "}where mncode runs, for example in your
-            shell profile, and restart mncode.
+            To stop sending product usage data and OpenConnect diagnostic traces from the desktop app
+            or server, set the environment variable{" "}<code>T3CODE_TELEMETRY_ENABLED=false</code
+            >{" "}or{" "}<code>DO_NOT_TRACK=1</code>{" "}where mncode runs, for example in your
+            shell profile, and restart mncode. Administrators can also turn this off with a
+            managed policy.
+          </p>
+          <p>
+            In the mobile app, turn off <strong>Send crash reports</strong> and
+            {" "}<strong>Send connection traces</strong>{" "}under
+            {" "}<strong>Settings → About mncode → Diagnostics</strong>.
+          </p>
+          <p>
+            Agent feedback is off unless you turn it on, and you can turn it off again under
+            {" "}<strong>Settings → Labs → Agent feedback</strong>. Holding webhooks while offline is
+            off unless you turn it on under <strong>Settings → Sharing &amp; access</strong>.
           </p>
 
           <h3>Cookies and Local Data</h3>
@@ -431,7 +474,9 @@ const sections = [
           <p class="section-number">09</p>
           <h2>Do Not Track</h2>
           <p>
-            We currently do not respond to browser “Do Not Track” signals. mncode does not use
+            We currently do not respond to browser “Do Not Track” signals. The mncode desktop app
+            and server honor the <code>DO_NOT_TRACK=1</code> environment variable, which turns off
+            product usage data and OpenConnect diagnostic traces. mncode does not use
             personal information for cross-context behavioral or targeted advertising.
           </p>
         </section>

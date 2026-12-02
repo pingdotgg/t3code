@@ -179,15 +179,11 @@ export function CloudEnvironmentConnectRows({
       toastManager.add({
         type: "success",
         title: savedWithoutRelay.has(environment.environmentId)
-          ? gt("OpenConnect route added")
-          : gt("Environment added"),
+          ? gt`OpenConnect route added`
+          : gt`Environment added`,
         description: savedWithoutRelay.has(environment.environmentId)
-          ? gt("{environment} falls back to OpenConnect when its other routes are unreachable.", {
-              environment: environment.label,
-            })
-          : gt("Connecting to {environment} through OpenConnect.", {
-              environment: environment.label,
-            }),
+          ? gt`${{ environment: environment.label }} falls back to OpenConnect when its other routes are unreachable.`
+          : gt`Connecting to ${{ environment: environment.label }} through OpenConnect.`,
       });
       return true;
     }
@@ -196,17 +192,17 @@ export function CloudEnvironmentConnectRows({
     }
     const cause = squashAtomCommandFailure(result);
     const message =
-      thrownErrorMessage(cause, m) ?? gt("Could not connect the OpenConnect environment.");
+      thrownErrorMessage(cause, m) ?? gt`Could not connect the OpenConnect environment.`;
     const traceId = findErrorTraceId(cause);
     console.error("[openconnect] Could not connect environment", { message, traceId, cause });
     toastManager.add({
       type: "error",
-      title: gt("Could not connect environment"),
+      title: gt`Could not connect environment`,
       description: message,
       data: traceId
         ? {
             secondaryActionProps: {
-              children: gt("Copy trace ID"),
+              children: gt`Copy trace ID`,
               onClick: () => void navigator.clipboard?.writeText(traceId),
             },
           }
@@ -314,7 +310,7 @@ export function CloudEnvironmentConnectRows({
 
   if (standalone && visibleEnvironments.length === 0) {
     const discoveryProblem = environmentsState.offline
-      ? gt("You appear to be offline.")
+      ? gt`You appear to be offline.`
       : thrownErrorMessage(Option.getOrNull(environmentsState.error), m);
     if (discoveryProblem !== null && !environmentsState.refreshing) {
       return (
@@ -383,23 +379,23 @@ export function CloudEnvironmentConnectRows({
             ? "bg-warning"
             : "bg-muted-foreground/35";
     const notAdded = savedWithoutRelay.has(environment.environmentId)
-      ? gt("Saved without OpenConnect")
-      : gt("Not added");
+      ? gt`Saved without OpenConnect`
+      : gt`Not added`;
     const statusText =
       unsupported && !savedEnvironment
-        ? `OpenConnect · ${notAdded} · ${gt("Client not supported")}`
+        ? `OpenConnect · ${notAdded} · ${gt`Client not supported`}`
         : offlineReason !== null
           ? offlineReason
           : savedConnection
             ? savedConnection.statusText
             : availability === "online"
-              ? `OpenConnect · ${notAdded} · ${gt("Relay online")}`
+              ? `OpenConnect · ${notAdded} · ${gt`Relay online`}`
               : availability === "offline"
-                ? `OpenConnect · ${notAdded} · ${gt("Relay offline")}`
+                ? `OpenConnect · ${notAdded} · ${gt`Relay offline`}`
                 : availability === "checking"
-                  ? `OpenConnect · ${notAdded} · ${gt("Checking relay status…")}`
+                  ? `OpenConnect · ${notAdded} · ${gt`Checking relay status…`}`
                   : (errorDisplayMessage(Option.getOrNull(error), m) ??
-                    `OpenConnect · ${notAdded} · ${gt("Relay status unavailable")}`);
+                    `OpenConnect · ${notAdded} · ${gt`Relay status unavailable`}`);
     if (selection) {
       return (
         <label
@@ -440,15 +436,15 @@ export function CloudEnvironmentConnectRows({
               )}
             >
               {connectingEnvironmentIds.has(environment.environmentId)
-                ? gt("Connecting…")
+                ? gt`Connecting…`
                 : (savedConnection?.buttonLabel ??
                   (availability === "online"
-                    ? gt("Available")
+                    ? gt`Available`
                     : availability === "offline"
-                      ? gt("Offline")
+                      ? gt`Offline`
                       : availability === "error"
-                        ? gt("Unavailable")
-                        : gt("Checking…")))}
+                        ? gt`Unavailable`
+                        : gt`Checking…`))}
             </TooltipTrigger>
             <TooltipPopup>{unsupportedDetail ?? statusText}</TooltipPopup>
           </Tooltip>
@@ -476,13 +472,13 @@ export function CloudEnvironmentConnectRows({
                       : savedConnection
                         ? savedConnection.statusText
                         : availability === "online"
-                          ? gt("Relay online")
+                          ? gt`Relay online`
                           : availability === "offline"
-                            ? gt("Relay offline")
+                            ? gt`Relay offline`
                             : availability === "checking"
-                              ? gt("Checking relay status")
+                              ? gt`Checking relay status`
                               : (errorDisplayMessage(Option.getOrNull(error), m) ??
-                                gt("Relay status unavailable"))
+                                gt`Relay status unavailable`)
                 }
               />
               <EnvironmentMachineIcon
@@ -510,7 +506,7 @@ export function CloudEnvironmentConnectRows({
           {unsupported && !savedEnvironment ? (
             <SharedTooltipTrigger
               render={<span className="inline-flex" tabIndex={0} />}
-              label={unsupportedDetail ?? gt("Client not supported")}
+              label={unsupportedDetail ?? gt`Client not supported`}
             >
               <Button size="sm" disabled>
                 <T context="verb, adds an environment">Add</T>
@@ -527,10 +523,10 @@ export function CloudEnvironmentConnectRows({
               onClick={() => void connectEnvironment(environment)}
             >
               {connectingEnvironmentIds.has(environment.environmentId)
-                ? gt("Adding…")
+                ? gt`Adding…`
                 : savedWithoutRelay.has(environment.environmentId)
-                  ? gt("Add route")
-                  : gt("Add", { $context: "verb, adds an environment" })}
+                  ? gt`Add route`
+                  : gt({ context: "verb, adds an environment" })`Add`}
             </Button>
           )}
         </div>

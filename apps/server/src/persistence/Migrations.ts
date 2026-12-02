@@ -1,5 +1,4 @@
 import * as Migrator from "effect/sql/Migrator";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Option from "effect/Option";
@@ -131,9 +130,19 @@ import Migration0116 from "./Migrations/116_ForkHistoryMembership.ts";
 import Migration0117 from "./Migrations/117_WorkflowMailSender.ts";
 import Migration0118 from "./Migrations/118_WorkflowPools.ts";
 import Migration0119 from "./Migrations/119_WorkflowRunSubject.ts";
-import Migration0120 from "./Migrations/120_InferenceRequests.ts";
-import Migration0121 from "./Migrations/121_Training.ts";
+import Migration0120 from "./Migrations/120_PeerLinkReachabilityErrors.ts";
+import Migration0121 from "./Migrations/121_AgentFeedbackErrorCode.ts";
+import Migration0122 from "./Migrations/122_WorkflowOpenedRunReceipts.ts";
+import Migration0123 from "./Migrations/123_WorkflowRunTagIndex.ts";
+import Migration0124 from "./Migrations/124_PullRequestThreadIndex.ts";
+import Migration0125 from "./Migrations/125_WorkflowRunReferenceLookup.ts";
 import ForkMigration0001 from "./Migrations/Mncode001_AgentControlPlane.ts";
+
+const legacyForkMigrationEntries = [
+  [120, "InferenceRequests", 7],
+  [121, "Training", 8],
+  [122, "AgentControlPlane", 1],
+] as const;
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -256,16 +265,26 @@ const migrationEntries = [
   [117, "WorkflowMailSender", Migration0117],
   [118, "WorkflowPools", Migration0118],
   [119, "WorkflowRunSubject", Migration0119],
-  [120, "InferenceRequests", Migration0120],
-  [121, "Training", Migration0121],
-] as const;
-
-// Reconciles pre-ledger feat/agent-control-plane databases that recorded id 122 in upstream's table.
-const legacyForkMigrationEntries = [
-  [122, "AgentControlPlane", 1, "AgentControlPlane", ForkMigration0001],
+  [120, "PeerLinkReachabilityErrors", Migration0120],
+  [121, "AgentFeedbackErrorCode", Migration0121],
+  [122, "WorkflowOpenedRunReceipts", Migration0122],
+  [123, "WorkflowRunTagIndex", Migration0123],
+  [124, "PullRequestThreadIndex", Migration0124],
+  [125, "WorkflowRunReferenceLookup", Migration0125],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
+
+export function reconciledLegacyForkHistory(
+  recorded: ReadonlyArray<{ readonly id: number; readonly name: string }>,
+) {
+  return recorded.filter(
+    ({ id, name }) =>
+      !legacyForkMigrationEntries.some(
+        ([legacyId, legacyName]) => id === legacyId && name === legacyName,
+      ),
+  );
+}
 
 const makeMigrationLoader = (throughId?: number) =>
   Migrator.fromRecord(
@@ -323,33 +342,25 @@ const assertV2MigrationsCanRun = Effect.fn("assertV2MigrationsCanRun")(function*
 
 const latestMigrationId = Math.max(...migrationEntries.map(([id]) => id));
 
-const readAppliedForkMigrationIds = Effect.fn("readAppliedForkMigrationIds")(function* () {
-  const sql = yield* SqlClient.SqlClient;
-  const tables = yield* sql`
-    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'mncode_migrations'
-  `;
-  if (tables.length === 0) return new Set<number>();
-  const rows = yield* sql<{ readonly migration_id: number }>`
-    SELECT migration_id FROM mncode_migrations
-  `;
-  return new Set(rows.map((row) => row.migration_id));
-});
-
 const reconcileLegacyForkMigrations = Effect.fn("reconcileLegacyForkMigrations")(function* () {
   const sql = yield* SqlClient.SqlClient;
   const tables = yield* sql`
     SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
   `;
   if (tables.length === 0) return [] as ReadonlyArray<readonly [id: number, name: string]>;
-  const legacyRows = yield* sql<{ readonly migration_id: number; readonly name: string }>`
-    SELECT migration_id, name FROM effect_sql_migrations
-    WHERE migration_id = 122 AND name = 'AgentControlPlane'
+  const legacyRows = yield* sql<{
+    readonly migration_id: number;
+    readonly name: string;
+    readonly created_at: string;
+  }>`
+    SELECT migration_id, name, created_at FROM effect_sql_migrations
+    WHERE (migration_id = 120 AND name = 'InferenceRequests')
+       OR (migration_id = 121 AND name = 'Training')
+       OR (migration_id = 122 AND name = 'AgentControlPlane')
   `;
   if (legacyRows.length === 0) return [] as ReadonlyArray<readonly [id: number, name: string]>;
 
-  const applied = yield* readAppliedForkMigrationIds();
   const reconciled: Array<readonly [id: number, name: string]> = [];
-  const nowIso = DateTime.formatIso(yield* DateTime.now);
   yield* sql.withTransaction(
     Effect.gen(function* () {
       yield* sql`
@@ -359,28 +370,32 @@ const reconcileLegacyForkMigrations = Effect.fn("reconcileLegacyForkMigrations")
           applied_at TEXT NOT NULL
         )
       `;
-      for (const [
-        legacyId,
-        legacyName,
-        forkId,
-        forkName,
-        migration,
-      ] of legacyForkMigrationEntries) {
-        if (!legacyRows.some((row) => row.migration_id === legacyId && row.name === legacyName)) {
-          continue;
+      for (const [legacyId, legacyName, forkId] of legacyForkMigrationEntries) {
+        const legacy = legacyRows.find(
+          (row) => row.migration_id === legacyId && row.name === legacyName,
+        );
+        if (!legacy) continue;
+        const [applied] = yield* sql<{ readonly name: string }>`
+          SELECT name FROM mncode_migrations WHERE migration_id = ${forkId}
+        `;
+        if (applied && applied.name !== legacyName) {
+          return yield* new Migrator.MigrationError({
+            kind: "BadState",
+            message: `Fork migration ${forkId} is recorded as "${applied.name}" but legacy receipt ${legacyId} expects "${legacyName}".`,
+          });
         }
-        if (!applied.has(forkId)) {
-          yield* migration;
+        if (!applied) {
+          if (legacyName === "AgentControlPlane") yield* ForkMigration0001;
           yield* sql`
-            INSERT OR IGNORE INTO mncode_migrations (migration_id, name, applied_at)
-            VALUES (${forkId}, ${forkName}, ${nowIso})
+            INSERT INTO mncode_migrations (migration_id, name, applied_at)
+            VALUES (${forkId}, ${legacyName}, ${legacy.created_at})
           `;
         }
         yield* sql`
           DELETE FROM effect_sql_migrations
           WHERE migration_id = ${legacyId} AND name = ${legacyName}
         `;
-        reconciled.push([forkId, forkName]);
+        reconciled.push([forkId, legacyName]);
       }
     }),
   );
@@ -402,7 +417,11 @@ export const hasPendingMigrations = Effect.fn("hasPendingMigrations")(function* 
     SELECT
       MAX(migration_id) AS latestId,
       SUM(name = 'OrchestrationV2' AND migration_id IN (53, 54)) AS previewRows,
-      SUM(migration_id = 122 AND name = 'AgentControlPlane') AS legacyForkRows
+      SUM(
+        (migration_id = 120 AND name = 'InferenceRequests')
+        OR (migration_id = 121 AND name = 'Training')
+        OR (migration_id = 122 AND name = 'AgentControlPlane')
+      ) AS legacyForkRows
     FROM effect_sql_migrations
   `;
   const row = rows[0];
@@ -431,7 +450,9 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
   // The reconcile takes the write lock; CLI startup must not contend with the server for a no-op.
   const previewMigrations = includesV2 && hasPending ? yield* reconcileV2PreviewMigration() : [];
   const legacyForkExecuted =
-    toMigrationInclusive === undefined && hasPending ? yield* reconcileLegacyForkMigrations() : [];
+    hasPending && (toMigrationInclusive === undefined || toMigrationInclusive >= 120)
+      ? yield* reconcileLegacyForkMigrations()
+      : [];
   if (includesV2) {
     yield* assertV2MigrationsCanRun(toMigrationInclusive);
   }

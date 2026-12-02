@@ -55,7 +55,7 @@ export function OpenConnectAuthView(props: { readonly onHostBack: () => void }) 
     } catch (error) {
       setPendingAction(null);
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      setErrorMessage(error instanceof Error ? error.message : gt("Could not sign in."));
+      setErrorMessage(error instanceof Error ? error.message : gt`Could not sign in.`);
     }
   };
 
@@ -84,7 +84,7 @@ export function OpenConnectAuthView(props: { readonly onHostBack: () => void }) 
       >
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={gt("Back")}
+          accessibilityLabel={gt`Back`}
           hitSlop={10}
           onPress={props.onHostBack}
           className="size-10 items-center justify-center active:opacity-60"
@@ -92,7 +92,7 @@ export function OpenConnectAuthView(props: { readonly onHostBack: () => void }) 
           <IconChevronLeft size={22} color={colors.foreground} />
         </Pressable>
         <Text className="text-base font-t3-semibold" style={{ color: colors.foreground }}>
-          {gt("Sign in")}
+          {gt`Sign in`}
         </Text>
         <View className="size-10" />
       </View>
@@ -147,7 +147,7 @@ export function OpenConnectAuthView(props: { readonly onHostBack: () => void }) 
               className="text-base font-t3-semibold"
               style={{ color: colors.primaryForeground }}
             >
-              {passkeysEnabled ? gt("Continue with Passkey") : gt("Continue in browser")}
+              {passkeysEnabled ? gt`Continue with Passkey` : gt`Continue in browser`}
             </Text>
           </Pressable>
 
@@ -177,7 +177,7 @@ export function OpenConnectAuthView(props: { readonly onHostBack: () => void }) 
               className="items-center py-2 active:opacity-60"
             >
               <Text className="text-sm font-t3-medium" style={{ color: colors.mutedForeground }}>
-                {gt("Reload sign-in options")}
+                {gt`Reload sign-in options`}
               </Text>
             </Pressable>
           ) : null}
@@ -204,12 +204,12 @@ function ProviderSignInButton(props: {
   const gt = useGT();
   const label =
     props.provider === "apple"
-      ? gt("Continue with Apple")
+      ? gt`Continue with Apple`
       : props.provider === "github"
-        ? gt("Continue with GitHub")
+        ? gt`Continue with GitHub`
         : props.provider === "google"
-          ? gt("Continue with Google")
-          : gt("Continue with SSO");
+          ? gt`Continue with Google`
+          : gt`Continue with SSO`;
 
   return (
     <Pressable

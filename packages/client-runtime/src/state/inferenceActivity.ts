@@ -53,18 +53,11 @@ export function sameThreadInferenceWait(
 /** "Waiting for rtx · 2 ahead"; "next" once nothing is ahead, or training pause notice. */
 export function formatThreadInferenceWait(wait: ThreadInferenceWait): string {
   if (wait.pausedForTraining) {
-    return mFallback(
-      msg("Paused while fine-tuning is running ({serverName})", {
-        serverName: wait.serverName,
-      }),
-    );
+    return mFallback(msg`Paused while fine-tuning is running (${{ serverName: wait.serverName }})`);
   }
   return wait.ahead === 0
-    ? mFallback(msg("Waiting for {serverName} · next", { serverName: wait.serverName }))
+    ? mFallback(msg`Waiting for ${{ serverName: wait.serverName }} · next`)
     : mFallback(
-        msg("Waiting for {serverName} · {ahead} ahead", {
-          serverName: wait.serverName,
-          ahead: wait.ahead,
-        }),
+        msg`Waiting for ${{ serverName: wait.serverName }} · ${{ ahead: wait.ahead }} ahead`,
       );
 }

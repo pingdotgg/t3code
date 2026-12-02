@@ -24,6 +24,7 @@ describe("AcpMcpOverAcpBridge", () => {
       const bridge = yield* makeAcpMcpOverAcpBridge({
         endpoint: "http://127.0.0.1:1/mcp",
         authorization: "Bearer bridge-test",
+        toolExposure: "deferred-proxy",
         allocateConnectionId: Effect.succeed("connection-1"),
         fetchImplementation: async (_url, init) => {
           const method = init?.method ?? "GET";
@@ -99,8 +100,63 @@ describe("AcpMcpOverAcpBridge", () => {
       expect(requests[0]?.headers.get("authorization")).toBe("Bearer bridge-test");
       expect(requests[1]?.headers.get("mcp-session-id")).toBe("session-42");
       expect(requests[1]?.headers.get("mcp-protocol-version")).toBe("2025-06-18");
+      expect(requests[1]?.headers.get("t3-tool-exposure")).toBe("deferred-proxy");
       expect(requests.at(-1)?.method).toBe("DELETE");
       expect(requests.at(-1)?.headers.get("mcp-session-id")).toBe("session-42");
+    }),
+  );
+
+  it.effect("closes the session issued to an initialize that was in flight at disconnect", () =>
+    Effect.gen(function* () {
+      const initializeStarted = Promise.withResolvers<void>();
+      const initializeResponse = Promise.withResolvers<void>();
+      const deletedSessions: Array<string | null> = [];
+      const bridge = yield* makeAcpMcpOverAcpBridge({
+        endpoint: "http://127.0.0.1:1/mcp",
+        authorization: "Bearer bridge-test",
+        allocateConnectionId: Effect.succeed("connection-1"),
+        fetchImplementation: async (_url, init) => {
+          if (init?.method === "DELETE") {
+            deletedSessions.push(new Headers(init.headers).get("mcp-session-id"));
+            return new Response(null, { status: 204 });
+          }
+          const request = JSON.parse(String(init?.body)) as { readonly id: number };
+          initializeStarted.resolve();
+          await initializeResponse.promise;
+          return new Response(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: request.id,
+              result: { protocolVersion: "2025-06-18" },
+            }),
+            {
+              headers: { "content-type": "application/json", "mcp-session-id": "test-session" },
+            },
+          );
+        },
+      });
+      const { connectionId } = yield* bridge.connect({ serverId: "t3-code" });
+      const initialize = yield* bridge
+        .message({
+          connectionId,
+          method: "initialize",
+          params: {
+            protocolVersion: "2025-06-18",
+            capabilities: {},
+            clientInfo: { name: "acp-agent", version: "1.0.0" },
+          },
+        })
+        .pipe(Effect.forkChild);
+      yield* Effect.promise(() => initializeStarted.promise);
+      const disconnect = yield* bridge
+        .disconnect({ connectionId })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      initializeResponse.resolve();
+      yield* Fiber.join(initialize);
+      expect(yield* Fiber.join(disconnect)).toEqual({});
+      expect(deletedSessions).toEqual(["test-session"]);
+      yield* bridge.dispose;
+      expect(deletedSessions).toEqual(["test-session"]);
     }),
   );
 

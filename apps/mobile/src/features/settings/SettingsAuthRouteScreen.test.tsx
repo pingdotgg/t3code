@@ -223,7 +223,7 @@ describe("SettingsAuthRouteScreen", () => {
     act(() => root.unmount());
   });
 
-  it("renders signed-in OpenConnectProfileView with Account and T3 Connect tabs and pops on sign-out", async () => {
+  it("renders signed-in OpenConnectProfileView with Account and OpenConnect tabs and pops on sign-out", async () => {
     mocks.setAuthState({
       isSignedIn: true,
       userId: "usr_123",
@@ -249,8 +249,8 @@ describe("SettingsAuthRouteScreen", () => {
     expect(container.textContent).toContain("Sign out");
     expect(container.textContent).toContain("Delete account");
 
-    const connectTab = Array.from(container.querySelectorAll("button")).find((btn) =>
-      btn.textContent?.includes("T3 Connect"),
+    const connectTab = Array.from(container.querySelectorAll("button")).find(
+      (btn) => btn.getAttribute("data-role") === "tab" && btn.textContent?.includes("OpenConnect"),
     );
     await act(async () => {
       connectTab!.click();

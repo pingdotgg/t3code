@@ -72,8 +72,8 @@ export function BotConnectedAppsTab({
       const failure = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Failed to update bot apps"),
-        description: failure instanceof Error ? failure.message : gt("Update failed."),
+        title: gt`Failed to update bot apps`,
+        description: failure instanceof Error ? failure.message : gt`Update failed.`,
       });
     }
   };
@@ -107,8 +107,8 @@ export function BotConnectedAppsTab({
       const failure = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Failed to configure {name}", { name: app.name }),
-        description: failure instanceof Error ? failure.message : gt("Configuration failed."),
+        title: gt`Failed to configure ${{ name: app.name }}`,
+        description: failure instanceof Error ? failure.message : gt`Configuration failed.`,
       });
       return;
     }
@@ -122,8 +122,8 @@ export function BotConnectedAppsTab({
     toastManager.add({
       type: "success",
       title: clearSecret
-        ? gt("Cleared secret for {name}", { name: app.name })
-        : gt("Saved configuration for {name}", { name: app.name }),
+        ? gt`Cleared secret for ${{ name: app.name }}`
+        : gt`Saved configuration for ${{ name: app.name }}`,
     });
   };
 
@@ -134,7 +134,7 @@ export function BotConnectedAppsTab({
           <T>Connected Apps</T>
         </span>
         <Badge size="sm" variant="secondary">
-          {gt("{count} enabled", { count: bot.connectedAppIds.length })}
+          {gt`${{ count: bot.connectedAppIds.length }} enabled`}
         </Badge>
       </div>
 
@@ -191,7 +191,7 @@ export function BotConnectedAppsTab({
                     size="sm"
                     checked={isEnabledForBot}
                     disabled={!canUpdateBot}
-                    aria-label={gt("Enable {name} for this bot", { name: app.name })}
+                    aria-label={gt`Enable ${{ name: app.name }} for this bot`}
                     onCheckedChange={(checked) => void handleToggleBotApp(app.id, checked)}
                   />
                 </div>
@@ -292,7 +292,7 @@ export function BotConnectedAppsTab({
                               [app.id]: event.target.value,
                             }))
                           }
-                          placeholder={gt("https://mcp.example.com/sse")}
+                          placeholder={gt`https://mcp.example.com/sse`}
                         />
                       </div>
                     ) : null}
@@ -314,8 +314,8 @@ export function BotConnectedAppsTab({
                         }
                         placeholder={
                           app.hasSecret
-                            ? gt("Enter a new secret to replace saved value")
-                            : gt("Paste token or API key")
+                            ? gt`Enter a new secret to replace saved value`
+                            : gt`Paste token or API key`
                         }
                       />
                     </div>

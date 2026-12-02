@@ -95,7 +95,7 @@ export function BotPlaybooksTab({
     if (cleanSlug.length === 0 || titleInput.trim().length === 0 || saving) {
       toastManager.add({
         type: "error",
-        title: gt("Enter a playbook title and valid slug"),
+        title: gt`Enter a playbook title and valid slug`,
       });
       return;
     }
@@ -117,15 +117,15 @@ export function BotPlaybooksTab({
       const failure = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Failed to save playbook"),
-        description: failure instanceof Error ? failure.message : gt("Save failed."),
+        title: gt`Failed to save playbook`,
+        description: failure instanceof Error ? failure.message : gt`Save failed.`,
       });
       return;
     }
     setEditingSlug(null);
     toastManager.add({
       type: "success",
-      title: gt("Saved playbook {title}", { title: result.value.playbook.title }),
+      title: gt`Saved playbook ${{ title: result.value.playbook.title }}`,
     });
   };
 
@@ -141,15 +141,15 @@ export function BotPlaybooksTab({
       const failure = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Failed to delete playbook"),
-        description: failure instanceof Error ? failure.message : gt("Delete failed."),
+        title: gt`Failed to delete playbook`,
+        description: failure instanceof Error ? failure.message : gt`Delete failed.`,
       });
       return;
     }
     if (editingSlug === slug) {
       setEditingSlug(null);
     }
-    toastManager.add({ type: "success", title: gt("Playbook deleted") });
+    toastManager.add({ type: "success", title: gt`Playbook deleted` });
   };
 
   const handleRunNow = async (playbook: BotPlaybook) => {
@@ -172,8 +172,8 @@ export function BotPlaybooksTab({
       const failure = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Failed to run playbook"),
-        description: failure instanceof Error ? failure.message : gt("Launch failed."),
+        title: gt`Failed to run playbook`,
+        description: failure instanceof Error ? failure.message : gt`Launch failed.`,
       });
       return;
     }
@@ -240,27 +240,27 @@ export function BotPlaybooksTab({
                   setSlugInput(sanitizeBotSlugInput(event.target.value));
                 }
               }}
-              placeholder={gt("Playbook title")}
+              placeholder={gt`Playbook title`}
             />
             <Input
               size="sm"
               value={slugInput}
               disabled={editingSlug !== "__new__"}
               onChange={(event) => setSlugInput(sanitizeBotSlugInput(event.target.value))}
-              placeholder={gt("slug-name")}
+              placeholder={gt`slug-name`}
             />
           </div>
           <Input
             size="sm"
             value={descriptionInput}
             onChange={(event) => setDescriptionInput(event.target.value)}
-            placeholder={gt("Short description (optional)")}
+            placeholder={gt`Short description (optional)`}
           />
           <Textarea
             rows={7}
             value={contentInput}
             onChange={(event) => setContentInput(event.target.value)}
-            placeholder={gt("Markdown instructions...")}
+            placeholder={gt`Markdown instructions...`}
           />
           <div className="flex items-center justify-end gap-2">
             <Button variant="outline" size="xs" onClick={() => setEditingSlug(null)}>
@@ -327,7 +327,7 @@ export function BotPlaybooksTab({
                       variant="ghost-destructive"
                       size="icon-xs"
                       disabled={!canDeletePlaybook}
-                      aria-label={gt("Delete playbook")}
+                      aria-label={gt`Delete playbook`}
                       onClick={() => void handleDelete(playbook.slug)}
                     >
                       <Trash2Icon />

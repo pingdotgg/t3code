@@ -35,20 +35,11 @@ function stopDescription(
 ): string {
   switch (reason) {
     case "loop":
-      return gt(
-        "{model} on {serverId} kept repeating the same text, so mncode stopped it and freed the server.",
-        { model, serverId },
-      );
+      return gt`${{ model }} on ${{ serverId }} kept repeating the same text, so mncode stopped it and freed the server.`;
     case "reasoning-limit":
-      return gt(
-        "{model} on {serverId} reasoned at length without answering, so mncode stopped it and freed the server.",
-        { model, serverId },
-      );
+      return gt`${{ model }} on ${{ serverId }} reasoned at length without answering, so mncode stopped it and freed the server.`;
     case "idle":
-      return gt(
-        "{model} on {serverId} stopped sending anything, so mncode stopped it and freed the server.",
-        { model, serverId },
-      );
+      return gt`${{ model }} on ${{ serverId }} stopped sending anything, so mncode stopped it and freed the server.`;
   }
 }
 

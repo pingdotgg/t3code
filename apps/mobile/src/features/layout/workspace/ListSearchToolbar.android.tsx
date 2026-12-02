@@ -9,7 +9,7 @@ import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardComma
 import { WorkspaceConnectionTitle } from "../../home/WorkspaceConnectionTitle";
 import type { SharedSlotTab } from "./navigation-tab-order";
 import { SharedSlotTitle } from "./SharedSlotTitle";
-import { useWorkspaceTabs } from "./WorkspaceTabsContext";
+import { useWorkspaceTabControls, useWorkspaceTabsSelector } from "./WorkspaceTabsContext";
 import type { PullRequestFilterMenu } from "../../pull-requests/PullRequestListFilters";
 import { openSettings } from "../../settings/settings-navigation";
 
@@ -22,10 +22,10 @@ export function ListSearchToolbar(props: {
   const gt = useGT();
   const navigation = useNavigation();
   const { filters, tab: section } = props;
-  const workspace = useWorkspaceTabs()!;
+  const workspace = useWorkspaceTabControls()!;
   const { dispatch, getScrollOffset, recordScrollOffset, isTabActive } = workspace;
   const { onRequestVisibility } = props;
-  const tab = workspace.state.tabs[section];
+  const tab = useWorkspaceTabsSelector((state) => state.tabs[section])!;
   const searching = tab.searchMode !== "resting";
   const openSearch = () => {
     onRequestVisibility?.();
@@ -67,7 +67,7 @@ export function ListSearchToolbar(props: {
           onPress={() => openSettings(navigation, "SettingsEnvironments")}
           brand={
             section === "bots" ? (
-              <Text className="text-xl font-t3-bold text-foreground">{gt("Bots")}</Text>
+              <Text className="text-xl font-t3-bold text-foreground">{gt`Bots`}</Text>
             ) : (
               <SharedSlotTitle tab={section} />
             )
@@ -79,10 +79,10 @@ export function ListSearchToolbar(props: {
         onChangeText: (query) => dispatch({ type: "query", tab: section, query }),
         placeholder:
           section === "bots"
-            ? gt("Search bots")
+            ? gt`Search bots`
             : section === "issues"
-              ? gt("Search issues")
-              : gt("Search pull requests"),
+              ? gt`Search issues`
+              : gt`Search pull requests`,
         active: searching,
         onOpen: openSearch,
         onClose: closeSearch,
@@ -91,7 +91,7 @@ export function ListSearchToolbar(props: {
         filters
           ? [
               {
-                title: section === "issues" ? gt("Filter issues") : gt("Filter pull requests"),
+                title: section === "issues" ? gt`Filter issues` : gt`Filter pull requests`,
                 icon: filters.customized
                   ? "line.3.horizontal.decrease.circle.fill"
                   : "line.3.horizontal.decrease.circle",

@@ -93,12 +93,10 @@ export function TrainingSettingsPanel() {
       {environment?.connection.phase === "connected" ? (
         <EnvironmentTrainingSettings key={environment.environmentId} environment={environment} />
       ) : (
-        <SettingsSection title={gt("Training")}>
+        <SettingsSection title={gt`Training`}>
           <SettingsRow
-            title={gt("No environment connected.")}
-            description={gt(
-              "Connect an environment to build datasets and run local MLX fine-tuning jobs.",
-            )}
+            title={gt`No environment connected.`}
+            description={gt`Connect an environment to build datasets and run local MLX fine-tuning jobs.`}
           />
         </SettingsSection>
       )}
@@ -183,7 +181,7 @@ function EnvironmentTrainingSettings({
       setLaunchDatasetId(result.value.id);
       toastManager.add({
         type: "success",
-        title: gt("SFT dataset created from chosen completions"),
+        title: gt`SFT dataset created from chosen completions`,
         description: result.value.name,
       });
       return result.value;
@@ -191,7 +189,7 @@ function EnvironmentTrainingSettings({
     if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Could not convert DPO dataset to SFT"),
+        title: gt`Could not convert DPO dataset to SFT`,
         description: failureDescription(result),
       });
     }
@@ -210,13 +208,13 @@ function EnvironmentTrainingSettings({
     if (result._tag === "Success") {
       toastManager.add({
         type: "info",
-        title: gt("Dataset deleted"),
+        title: gt`Dataset deleted`,
         description: deletingDataset.name,
       });
     } else if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Could not delete dataset"),
+        title: gt`Could not delete dataset`,
         description: failureDescription(result),
       });
     }
@@ -225,7 +223,7 @@ function EnvironmentTrainingSettings({
   return (
     <div className="space-y-6">
       <SettingsSection
-        title={gt("Local Fine-Tuning (MLX)")}
+        title={gt`Local Fine-Tuning (MLX)`}
         icon={<CpuIcon className="size-4 text-muted-foreground" />}
         headerAction={
           <div className="flex flex-wrap items-center gap-1.5">
@@ -491,7 +489,7 @@ function EnvironmentTrainingSettings({
                       <Button
                         size="icon-sm"
                         variant="ghost-destructive"
-                        aria-label={gt("Delete dataset {name}", { name: dataset.name })}
+                        aria-label={gt`Delete dataset ${{ name: dataset.name }}`}
                         onClick={() => setDeletingDataset(dataset)}
                       >
                         <Trash2Icon />

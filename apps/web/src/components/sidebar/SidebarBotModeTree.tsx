@@ -97,7 +97,7 @@ export function SidebarBotModeTree() {
     if (result._tag === "Success") {
       toastManager.add({
         type: "success",
-        title: gt("Restored @{handle}", { handle: bot.handle }),
+        title: gt`Restored @${{ handle: bot.handle }}`,
       });
     }
   };
@@ -114,7 +114,7 @@ export function SidebarBotModeTree() {
             <Button
               variant={showArchived ? "secondary" : "ghost-muted"}
               size="icon-xs"
-              aria-label={showArchived ? gt("Show active bots") : gt("Show archived bots")}
+              aria-label={showArchived ? gt`Show active bots` : gt`Show archived bots`}
               aria-pressed={showArchived}
               onClick={() => setShowArchived((value) => !value)}
             >
@@ -125,7 +125,7 @@ export function SidebarBotModeTree() {
                 variant="ghost-muted"
                 size="icon-xs"
                 disabled={!canCreateBot}
-                aria-label={gt("New Bot")}
+                aria-label={gt`New Bot`}
                 onClick={() => openCreateDialog(environmentId)}
               >
                 <PlusIcon />
@@ -192,9 +192,7 @@ export function SidebarBotModeTree() {
                   >
                     <button
                       type="button"
-                      aria-label={
-                        isExpanded ? gt("Collapse bot threads") : gt("Expand bot threads")
-                      }
+                      aria-label={isExpanded ? gt`Collapse bot threads` : gt`Expand bot threads`}
                       aria-expanded={isExpanded}
                       onClick={() => toggleExpanded(bot.id)}
                       className="grid size-5 shrink-0 cursor-pointer place-items-center rounded text-muted-foreground hover:text-foreground"
@@ -234,7 +232,7 @@ export function SidebarBotModeTree() {
                         variant="ghost-muted"
                         size="icon-micro"
                         disabled={!canRestoreBot}
-                        aria-label={gt("Restore bot")}
+                        aria-label={gt`Restore bot`}
                         onClick={() => void handleRestore(bot)}
                       >
                         <RotateCcwIcon />
@@ -311,7 +309,7 @@ function SidebarBotNestedThreads({
   return (
     <ul className="mt-0.5 space-y-0.5 pl-6">
       {grouped.flatNestedThreads.map((entry) => {
-        const title = entry.thread?.title || gt("Untitled thread");
+        const title = entry.thread?.title || gt`Untitled thread`;
         return (
           <li
             key={entry.threadId}

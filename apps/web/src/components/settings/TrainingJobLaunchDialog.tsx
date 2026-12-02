@@ -175,7 +175,7 @@ export function TrainingJobLaunchDialog({
     if (result._tag === "Success") {
       toastManager.add({
         type: "success",
-        title: gt("Training job queued"),
+        title: gt`Training job queued`,
         description: result.value.config.name,
       });
       onStarted?.(result.value);
@@ -183,7 +183,7 @@ export function TrainingJobLaunchDialog({
     } else if (!isAtomCommandInterrupted(result)) {
       toastManager.add({
         type: "error",
-        title: gt("Could not start training job"),
+        title: gt`Could not start training job`,
         description: failureDescription(result),
       });
     }
@@ -219,7 +219,7 @@ export function TrainingJobLaunchDialog({
                 <Input
                   id="training-job-name"
                   value={draft.name}
-                  placeholder={gt("e.g. Qwen3-Coder LoRA v1")}
+                  placeholder={gt`e.g. Qwen3-Coder LoRA v1`}
                   onChange={(event) => update({ name: event.target.value })}
                 />
               </div>
@@ -235,7 +235,7 @@ export function TrainingJobLaunchDialog({
                   }}
                 >
                   <SelectTrigger>
-                    <SelectValue placeholder={gt("Select a dataset")} />
+                    <SelectValue placeholder={gt`Select a dataset`} />
                   </SelectTrigger>
                   <SelectPopup>
                     {availableDatasets.map((dataset) => (
@@ -296,7 +296,7 @@ export function TrainingJobLaunchDialog({
                   }}
                 >
                   <SelectTrigger>
-                    <SelectValue placeholder={gt("Choose a cached HF / MLX model")} />
+                    <SelectValue placeholder={gt`Choose a cached HF / MLX model`} />
                   </SelectTrigger>
                   <SelectPopup>
                     {capabilities.cachedModels.map((model) => (
@@ -312,10 +312,10 @@ export function TrainingJobLaunchDialog({
                 </Select>
               ) : null}
               <Input
-                aria-label={gt("Base model slug or local directory")}
+                aria-label={gt`Base model slug or local directory`}
                 font="mono"
                 value={draft.baseModel}
-                placeholder={gt("mlx-community/Qwen2.5-Coder-7B-Instruct-4bit")}
+                placeholder={gt`mlx-community/Qwen2.5-Coder-7B-Instruct-4bit`}
                 onChange={(event) => update({ baseModel: event.target.value })}
               />
             </div>
@@ -396,7 +396,7 @@ export function TrainingJobLaunchDialog({
                 <div className="mt-3 space-y-4 rounded-lg border border-border/60 p-3">
                   <div className="grid gap-3 sm:grid-cols-3">
                     <NumberInputCell
-                      label={gt("Iterations")}
+                      label={gt`Iterations`}
                       value={draft.iters}
                       min={1}
                       max={100_000}
@@ -404,14 +404,14 @@ export function TrainingJobLaunchDialog({
                       onChange={(iters) => update({ iters })}
                     />
                     <NumberInputCell
-                      label={gt("Batch size")}
+                      label={gt`Batch size`}
                       value={draft.batchSize}
                       min={1}
                       max={64}
                       onChange={(batchSize) => update({ batchSize })}
                     />
                     <NumberInputCell
-                      label={gt("Grad accumulation")}
+                      label={gt`Grad accumulation`}
                       value={draft.gradAccumulationSteps}
                       min={1}
                       max={64}
@@ -457,7 +457,7 @@ export function TrainingJobLaunchDialog({
                       </Select>
                     </div>
                     <NumberInputCell
-                      label={gt("Max seq length")}
+                      label={gt`Max seq length`}
                       value={draft.maxSeqLength}
                       min={128}
                       max={32_768}
@@ -469,21 +469,21 @@ export function TrainingJobLaunchDialog({
                   {draft.fineTuneType !== "full" ? (
                     <div className="grid gap-3 border-t border-border/50 pt-3 sm:grid-cols-4">
                       <NumberInputCell
-                        label={gt("LoRA rank")}
+                        label={gt`LoRA rank`}
                         value={draft.loraRank}
                         min={1}
                         max={256}
                         onChange={(loraRank) => update({ loraRank })}
                       />
                       <NumberInputCell
-                        label={gt("LoRA scale")}
+                        label={gt`LoRA scale`}
                         value={draft.loraScale}
                         min={1}
                         max={128}
                         onChange={(loraScale) => update({ loraScale })}
                       />
                       <NumberInputCell
-                        label={gt("LoRA dropout")}
+                        label={gt`LoRA dropout`}
                         value={draft.loraDropout}
                         min={0}
                         max={0.5}
@@ -491,7 +491,7 @@ export function TrainingJobLaunchDialog({
                         onChange={(loraDropout) => update({ loraDropout })}
                       />
                       <NumberInputCell
-                        label={gt("Layers (-1 = all)")}
+                        label={gt`Layers (-1 = all)`}
                         value={draft.loraNumLayers}
                         min={-1}
                         max={128}
@@ -538,32 +538,32 @@ export function TrainingJobLaunchDialog({
 
                   <div className="grid gap-2 border-t border-border/50 pt-3 sm:grid-cols-2">
                     <SwitchField
-                      label={gt("Mask prompt tokens")}
+                      label={gt`Mask prompt tokens`}
                       checked={draft.maskPrompt}
                       onCheckedChange={(maskPrompt) => update({ maskPrompt })}
                     />
                     <SwitchField
-                      label={gt("Gradient checkpointing")}
+                      label={gt`Gradient checkpointing`}
                       checked={draft.gradCheckpoint}
                       onCheckedChange={(gradCheckpoint) => update({ gradCheckpoint })}
                     />
                     <SwitchField
-                      label={gt("Pause local inference during run")}
+                      label={gt`Pause local inference during run`}
                       checked={draft.pauseLocalInference}
                       onCheckedChange={(pauseLocalInference) => update({ pauseLocalInference })}
                     />
                     <SwitchField
-                      label={gt("Auto-fuse adapter on completion")}
+                      label={gt`Auto-fuse adapter on completion`}
                       checked={draft.autoFuse}
                       onCheckedChange={(autoFuse) => update({ autoFuse })}
                     />
                     <SwitchField
-                      label={gt("Run held-out test eval")}
+                      label={gt`Run held-out test eval`}
                       checked={draft.runTestEval}
                       onCheckedChange={(runTestEval) => update({ runTestEval })}
                     />
                     <SwitchField
-                      label={gt("Trust remote code")}
+                      label={gt`Trust remote code`}
                       checked={draft.trustRemoteCode}
                       onCheckedChange={(trustRemoteCode) => update({ trustRemoteCode })}
                     />

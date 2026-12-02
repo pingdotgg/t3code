@@ -98,6 +98,24 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
           .status,
       ).toBe("ready");
 
+      const legacy = path.join(path.dirname(databasePath), "legacy-fork.sqlite");
+      const legacyDb = new NodeSqlite.DatabaseSync(legacy);
+      legacyDb.exec(
+        "CREATE TABLE effect_sql_migrations (migration_id INTEGER PRIMARY KEY, name TEXT)",
+      );
+      const insertLegacy = legacyDb.prepare("INSERT INTO effect_sql_migrations VALUES (?, ?)");
+      for (const [id, name] of migrationManifest.filter(([id]) => id <= 119)) {
+        insertLegacy.run(id, name);
+      }
+      insertLegacy.run(120, "InferenceRequests");
+      insertLegacy.run(121, "Training");
+      insertLegacy.run(122, "AgentControlPlane");
+      legacyDb.close();
+      expect(
+        runServicePreflight({ databasePath: legacy, launcherProtocol: SERVICE_LAUNCHER_PROTOCOL })
+          .status,
+      ).toBe("ready");
+
       const newerId = Math.max(...migrationManifest.map(([id]) => id)) + 1;
       insert.run(newerId, "FromNightly");
       db.close();

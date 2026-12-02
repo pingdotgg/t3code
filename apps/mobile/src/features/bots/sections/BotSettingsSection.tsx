@@ -84,7 +84,7 @@ export function BotSettingsSection(props: {
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
       setErrorMessage(
-        failure instanceof Error ? failure.message : gt("Failed to update assigned projects."),
+        failure instanceof Error ? failure.message : gt`Failed to update assigned projects.`,
       );
     }
   };
@@ -93,7 +93,7 @@ export function BotSettingsSection(props: {
     if (!canUpdateSettings || saving) return;
     const parsed = Number.parseInt(maxRunsInput.trim(), 10);
     if (!Number.isFinite(parsed) || parsed < 1 || parsed > 500) {
-      setErrorMessage(gt("Enter a value between 1 and 500 runs per hour."));
+      setErrorMessage(gt`Enter a value between 1 and 500 runs per hour.`);
       return;
     }
     setSaving(true);
@@ -109,7 +109,7 @@ export function BotSettingsSection(props: {
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
       setErrorMessage(
-        failure instanceof Error ? failure.message : gt("Failed to update bot settings."),
+        failure instanceof Error ? failure.message : gt`Failed to update bot settings.`,
       );
     }
   };
@@ -130,8 +130,8 @@ export function BotSettingsSection(props: {
         failure instanceof Error
           ? failure.message
           : isArchived
-            ? gt("Failed to restore bot.")
-            : gt("Failed to archive bot."),
+            ? gt`Failed to restore bot.`
+            : gt`Failed to archive bot.`,
       );
     }
   };
@@ -139,12 +139,12 @@ export function BotSettingsSection(props: {
   const handleDelete = () => {
     if (!canDelete || saving) return;
     Dialog.alert(
-      gt("Delete {name}?", { name: props.bot.name }),
-      gt("This removes the bot, its memory files, playbooks, and routines permanently."),
+      gt`Delete ${{ name: props.bot.name }}?`,
+      gt`This removes the bot, its memory files, playbooks, and routines permanently.`,
       [
-        { text: gt("Cancel"), style: "cancel" },
+        { text: gt`Cancel`, style: "cancel" },
         {
-          text: gt("Delete"),
+          text: gt`Delete`,
           style: "destructive",
           onPress: async () => {
             setSaving(true);
@@ -157,7 +157,7 @@ export function BotSettingsSection(props: {
             if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
               const failure = squashAtomCommandFailure(result);
               setErrorMessage(
-                failure instanceof Error ? failure.message : gt("Failed to delete bot."),
+                failure instanceof Error ? failure.message : gt`Failed to delete bot.`,
               );
               return;
             }
@@ -173,11 +173,11 @@ export function BotSettingsSection(props: {
       {errorMessage ? <ErrorBanner message={errorMessage} /> : null}
       {globalSettingsQuery.error ? <ErrorBanner message={globalSettingsQuery.error} /> : null}
 
-      <ListSection title={gt("Assigned projects")}>
+      <ListSection title={gt`Assigned projects`}>
         {environmentProjects.length === 0 ? (
           <View className="p-4">
             <Text textRole="footnote" className="text-foreground-muted">
-              {gt("No projects in this environment.")}
+              {gt`No projects in this environment.`}
             </Text>
           </View>
         ) : (
@@ -215,13 +215,13 @@ export function BotSettingsSection(props: {
       </ListSection>
 
       <ListSection
-        title={gt("Environment bot limits")}
-        footer={gt("Applies to autonomous bot runs across this environment.")}
+        title={gt`Environment bot limits`}
+        footer={gt`Applies to autonomous bot runs across this environment.`}
       >
         <View className="gap-3 p-4">
           <View className="gap-1.5">
             <Text textRole="footnote" className="font-t3-medium text-foreground-muted">
-              {gt("Max autonomous runs per hour (1–500)")}
+              {gt`Max autonomous runs per hour (1–500)`}
             </Text>
             <TextInput
               value={maxRunsInput}
@@ -234,10 +234,10 @@ export function BotSettingsSection(props: {
           <View className="flex-row items-center justify-between gap-3">
             <View className="min-w-0 flex-1">
               <Text className="text-base font-t3-medium text-foreground">
-                {gt("Silent no-update runs")}
+                {gt`Silent no-update runs`}
               </Text>
               <Text textRole="caption" className="text-foreground-muted">
-                {gt("Suppress notifications when a routine finds nothing to report.")}
+                {gt`Suppress notifications when a routine finds nothing to report.`}
               </Text>
             </View>
             <ThemedSwitch
@@ -247,7 +247,7 @@ export function BotSettingsSection(props: {
             />
           </View>
           <Button
-            label={gt("Save limits")}
+            label={gt`Save limits`}
             tone="primary"
             size="compact"
             loading={saving}
@@ -257,17 +257,17 @@ export function BotSettingsSection(props: {
         </View>
       </ListSection>
 
-      <ListSection title={gt("Lifecycle")}>
+      <ListSection title={gt`Lifecycle`}>
         <View className="gap-2.5 p-4">
           <Button
-            label={props.bot.archivedAt !== null ? gt("Restore bot") : gt("Archive bot")}
+            label={props.bot.archivedAt !== null ? gt`Restore bot` : gt`Archive bot`}
             tone="secondary"
             fullWidth
             disabled={saving || (props.bot.archivedAt !== null ? !canRestore : !canArchive)}
             onPress={() => void handleToggleArchive()}
           />
           <Button
-            label={gt("Delete bot")}
+            label={gt`Delete bot`}
             tone="danger"
             fullWidth
             disabled={saving || !canDelete}

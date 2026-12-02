@@ -138,8 +138,8 @@ export function BotWorkspaceView() {
       const failure = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Failed to start conversation"),
-        description: failure instanceof Error ? failure.message : gt("Request failed."),
+        title: gt`Failed to start conversation`,
+        description: failure instanceof Error ? failure.message : gt`Request failed.`,
       });
       return;
     }
@@ -156,14 +156,14 @@ export function BotWorkspaceView() {
       const failure = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: gt("Failed to update archive state"),
-        description: failure instanceof Error ? failure.message : gt("Update failed."),
+        title: gt`Failed to update archive state`,
+        description: failure instanceof Error ? failure.message : gt`Update failed.`,
       });
       return;
     }
     toastManager.add({
       type: "success",
-      title: bot.archivedAt === null ? gt("Bot archived") : gt("Bot restored"),
+      title: bot.archivedAt === null ? gt`Bot archived` : gt`Bot restored`,
     });
   };
 
@@ -232,7 +232,7 @@ export function BotWorkspaceView() {
             render={<Link to="/bots" search={{ env: environmentId }} />}
             variant="ghost-muted"
             size="icon-xs"
-            aria-label={gt("All bots")}
+            aria-label={gt`All bots`}
           >
             <ArrowLeftIcon />
           </Button>
@@ -295,7 +295,7 @@ export function BotWorkspaceView() {
             variant="ghost-muted"
             size="icon-xs"
             disabled={!canToggleArchive}
-            aria-label={bot.archivedAt === null ? gt("Archive bot") : gt("Restore bot")}
+            aria-label={bot.archivedAt === null ? gt`Archive bot` : gt`Restore bot`}
             onClick={() => void handleToggleArchive()}
           >
             {bot.archivedAt === null ? <ArchiveIcon /> : <RotateCcwIcon />}
@@ -303,7 +303,7 @@ export function BotWorkspaceView() {
           <Button
             variant="ghost-muted"
             size="icon-xs"
-            aria-label={rightPanelOpen ? gt("Hide bot panel") : gt("Show bot panel")}
+            aria-label={rightPanelOpen ? gt`Hide bot panel` : gt`Show bot panel`}
             onClick={() => setRightPanelOpen((open) => !open)}
           >
             {rightPanelOpen ? <PanelRightCloseIcon /> : <PanelRightOpenIcon />}

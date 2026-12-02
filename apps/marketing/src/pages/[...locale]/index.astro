@@ -54,8 +54,8 @@ const mobileEndorsementRows = [
         { key: "antigravity", icon: "/harnesses/antigravity.svg", cls: "hf-antigravity" },
         { key: "claude", icon: "/harnesses/claude-ai-icon.svg", cls: "hf-claude" },
         { key: "codex", icon: "/harnesses/openai_dark.svg", cls: "hf-codex" },
-        { key: "grok", icon: "/harnesses/grok-dark.svg", cls: "hf-grok" },
-        { key: "cursor", icon: "/harnesses/cursor_light.svg", cls: "hf-cursor" },
+        { key: "grok", icon: "/harnesses/grok-build-light.svg", cls: "hf-grok" },
+        { key: "cursor", icon: "/harnesses/cursor-mncode.svg", cls: "hf-cursor" },
       ].map((m) => (
         <span class:list={["hero-float-mark", m.cls]}>
           <span class="hero-float-card"><img src={m.icon} alt="" /></span>
@@ -247,16 +247,16 @@ const mobileEndorsementRows = [
           </div>
         </div>
         <div class="harness">
-          <div class="harness-mark"><img src="/harnesses/cursor_light.svg" alt="" /></div>
+          <div class="harness-mark"><img src="/harnesses/cursor-mncode.svg" alt="" /></div>
           <div class="harness-meta">
             <div class="harness-name">Cursor</div>
             <div class="harness-tag">@cursor/sdk</div>
           </div>
         </div>
         <div class="harness">
-          <div class="harness-mark"><img src="/harnesses/grok-dark.svg" alt="" /></div>
+          <div class="harness-mark"><img src="/harnesses/grok-build-light.svg" alt="" /></div>
           <div class="harness-meta">
-            <div class="harness-name">Grok CLI</div>
+            <div class="harness-name">Grok Build</div>
             <div class="harness-tag">grok login</div>
           </div>
         </div>
@@ -1226,6 +1226,8 @@ const mobileEndorsementRows = [
     .harness { border-right: 0; border-bottom: 1px solid var(--border); }
     .harness:nth-child(odd) { border-right: 1px solid var(--border); }
     .harness:nth-child(even) { border-right: 0; }
+    .harness:last-child:nth-child(odd) { grid-column: 1 / -1; border-right: 0; }
+    .harness:last-child, .harness:nth-last-child(2):nth-child(odd) { border-bottom: 0; }
     .git-inner { grid-template-columns: 1fr; gap: 40px; }
     .open-grid { grid-template-columns: 1fr; }
   }

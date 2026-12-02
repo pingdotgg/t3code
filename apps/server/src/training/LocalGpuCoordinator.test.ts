@@ -19,6 +19,7 @@ import * as Stream from "effect/Stream";
 import * as InferenceAdmission from "../inference/InferenceAdmission.ts";
 import * as InferenceServerRegistry from "../inference/InferenceServerRegistry.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
+import { runMncodeMigrations } from "../persistence/MncodeMigrations.ts";
 import * as LocalGpuCoordinator from "./LocalGpuCoordinator.ts";
 import * as TrainingAdapterServer from "./TrainingAdapterServer.ts";
 import * as TrainingStore from "./TrainingStore.ts";
@@ -123,6 +124,7 @@ describe("LocalGpuCoordinator", () => {
 
         yield* Effect.gen(function* () {
           yield* runMigrations();
+          yield* runMncodeMigrations();
           const store = yield* TrainingStore.TrainingStore;
           const dataset = sampleDataset("ds-1");
           const servedJob = sampleJob("job-served", "ds-1", "completed");

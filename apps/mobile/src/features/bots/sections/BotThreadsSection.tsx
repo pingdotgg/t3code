@@ -90,9 +90,7 @@ export function BotThreadsSection(props: {
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const failure = squashAtomCommandFailure(result);
-        setErrorMessage(
-          failure instanceof Error ? failure.message : gt("Failed to launch thread."),
-        );
+        setErrorMessage(failure instanceof Error ? failure.message : gt`Failed to launch thread.`);
       }
       return;
     }
@@ -106,7 +104,7 @@ export function BotThreadsSection(props: {
       {errorMessage ? <ErrorBanner message={errorMessage} /> : null}
       {threadsQuery.error ? <ErrorBanner message={threadsQuery.error} /> : null}
 
-      <ListSection title={gt("Launch thread")}>
+      <ListSection title={gt`Launch thread`}>
         <View className="gap-3 p-4">
           {availableProjects.length > 0 ? (
             <View className="flex-row flex-wrap gap-2">
@@ -124,14 +122,14 @@ export function BotThreadsSection(props: {
           <TextInput
             value={title}
             onChangeText={setTitle}
-            placeholder={gt("Thread title (optional)")}
+            placeholder={gt`Thread title (optional)`}
             className="rounded-xl border border-border bg-screen px-3.5 py-2.5 text-base text-foreground"
             placeholderTextColor="#888888"
           />
           <TextInput
             value={prompt}
             onChangeText={setPrompt}
-            placeholder={gt("Give this bot a focused task…")}
+            placeholder={gt`Give this bot a focused task…`}
             multiline
             numberOfLines={3}
             className="min-h-[76px] rounded-xl border border-border bg-screen px-3.5 py-2.5 text-base text-foreground"
@@ -139,7 +137,7 @@ export function BotThreadsSection(props: {
             textAlignVertical="top"
           />
           <Button
-            label={gt("Launch thread")}
+            label={gt`Launch thread`}
             icon="plus"
             tone="primary"
             size="compact"
@@ -150,7 +148,7 @@ export function BotThreadsSection(props: {
         </View>
       </ListSection>
 
-      <ListSection title={gt("Nested threads")}>
+      <ListSection title={gt`Nested threads`}>
         {threadsQuery.isPending && grouped.flatNestedThreads.length === 0 ? (
           <View className="items-center py-6">
             <AppActivityIndicator />
@@ -158,14 +156,14 @@ export function BotThreadsSection(props: {
         ) : grouped.flatNestedThreads.length === 0 ? (
           <View className="p-4">
             <Text textRole="footnote" className="text-foreground-muted">
-              {gt("No nested threads yet. Launch one above or run a playbook.")}
+              {gt`No nested threads yet. Launch one above or run a playbook.`}
             </Text>
           </View>
         ) : (
           grouped.flatNestedThreads.map((entry, index) => {
             const label =
               entry.thread?.title?.trim() ||
-              gt("Thread {id}", { id: String(entry.threadId).slice(0, 8) });
+              gt`Thread ${{ id: String(entry.threadId).slice(0, 8) }}`;
             const indent = Math.max(0, Math.min(entry.depth - 1, 3)) * 14;
             return (
               <Pressable

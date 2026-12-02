@@ -76,7 +76,7 @@ export function BotHandoffsSection(props: {
     if (!sourceThreadId) {
       if (!canEnsureMain) {
         setSubmitting(false);
-        setErrorMessage(gt("Cannot start a handoff without a main thread."));
+        setErrorMessage(gt`Cannot start a handoff without a main thread.`);
         return;
       }
       const ensured = await ensureMainThread({
@@ -88,7 +88,7 @@ export function BotHandoffsSection(props: {
         if (!isAtomCommandInterrupted(ensured)) {
           const failure = squashAtomCommandFailure(ensured);
           setErrorMessage(
-            failure instanceof Error ? failure.message : gt("Failed to open source thread."),
+            failure instanceof Error ? failure.message : gt`Failed to open source thread.`,
           );
         }
         return;
@@ -109,9 +109,7 @@ export function BotHandoffsSection(props: {
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const failure = squashAtomCommandFailure(result);
-        setErrorMessage(
-          failure instanceof Error ? failure.message : gt("Failed to create handoff."),
-        );
+        setErrorMessage(failure instanceof Error ? failure.message : gt`Failed to create handoff.`);
       }
       return;
     }
@@ -129,7 +127,7 @@ export function BotHandoffsSection(props: {
     setCancellingId(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
-      setErrorMessage(failure instanceof Error ? failure.message : gt("Failed to cancel handoff."));
+      setErrorMessage(failure instanceof Error ? failure.message : gt`Failed to cancel handoff.`);
     }
   };
 
@@ -138,11 +136,11 @@ export function BotHandoffsSection(props: {
       {errorMessage ? <ErrorBanner message={errorMessage} /> : null}
       {handoffsQuery.error ? <ErrorBanner message={handoffsQuery.error} /> : null}
 
-      <ListSection title={gt("Delegate to another bot")}>
+      <ListSection title={gt`Delegate to another bot`}>
         <View className="gap-3 p-4">
           {peerBots.length === 0 ? (
             <Text textRole="footnote" className="text-foreground-muted">
-              {gt("Create another active bot in this environment to delegate work.")}
+              {gt`Create another active bot in this environment to delegate work.`}
             </Text>
           ) : (
             <>
@@ -160,7 +158,7 @@ export function BotHandoffsSection(props: {
               <TextInput
                 value={prompt}
                 onChangeText={setPrompt}
-                placeholder={gt("Describe the task to hand off…")}
+                placeholder={gt`Describe the task to hand off…`}
                 multiline
                 numberOfLines={3}
                 className="min-h-[76px] rounded-xl border border-border bg-screen px-3.5 py-2.5 text-base text-foreground"
@@ -168,7 +166,7 @@ export function BotHandoffsSection(props: {
                 textAlignVertical="top"
               />
               <Button
-                label={gt("Create handoff")}
+                label={gt`Create handoff`}
                 tone="primary"
                 size="compact"
                 loading={submitting}
@@ -186,7 +184,7 @@ export function BotHandoffsSection(props: {
         </View>
       </ListSection>
 
-      <ListSection title={gt("Handoff history")}>
+      <ListSection title={gt`Handoff history`}>
         {handoffsQuery.isPending && handoffs.length === 0 ? (
           <View className="items-center py-6">
             <AppActivityIndicator />
@@ -194,7 +192,7 @@ export function BotHandoffsSection(props: {
         ) : handoffs.length === 0 ? (
           <View className="p-4">
             <Text textRole="footnote" className="text-foreground-muted">
-              {gt("No handoffs yet.")}
+              {gt`No handoffs yet.`}
             </Text>
           </View>
         ) : (
@@ -231,13 +229,13 @@ export function BotHandoffsSection(props: {
                       className="rounded-full bg-subtle px-3 py-1.5 active:opacity-70"
                     >
                       <Text textRole="caption" className="font-t3-medium text-foreground">
-                        {gt("Open thread")}
+                        {gt`Open thread`}
                       </Text>
                     </Pressable>
                   ) : null}
                   {active ? (
                     <Button
-                      label={gt("Cancel handoff")}
+                      label={gt`Cancel handoff`}
                       tone="danger"
                       size="compact"
                       loading={cancellingId === handoff.id}

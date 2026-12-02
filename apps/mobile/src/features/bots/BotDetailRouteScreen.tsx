@@ -58,12 +58,12 @@ export function BotDetailRouteScreen(props: {
   if (parsed === null) {
     return (
       <View className="flex-1 bg-screen">
-        <AppBar title={gt("Bot")} onBackToList={() => navigation.goBack()} />
+        <AppBar title={gt`Bot`} onBackToList={() => navigation.goBack()} />
         <ScreenContent surface="screen">
           <View className="flex-1 justify-center px-4">
             <EmptyState
-              title={gt("Invalid bot link")}
-              detail={gt("This bot link is missing an environment or bot identifier.")}
+              title={gt`Invalid bot link`}
+              detail={gt`This bot link is missing an environment or bot identifier.`}
             />
           </View>
         </ScreenContent>
@@ -140,7 +140,7 @@ function BotDetailScreenContent(props: {
       if (!isAtomCommandInterrupted(result)) {
         const failure = squashAtomCommandFailure(result);
         setActionError(
-          failure instanceof Error ? failure.message : gt("Failed to open main thread."),
+          failure instanceof Error ? failure.message : gt`Failed to open main thread.`,
         );
       }
       return;
@@ -160,7 +160,7 @@ function BotDetailScreenContent(props: {
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
       setActionError(
-        failure instanceof Error ? failure.message : gt("Failed to respond to inbox item."),
+        failure instanceof Error ? failure.message : gt`Failed to respond to inbox item.`,
       );
     }
   };
@@ -177,7 +177,7 @@ function BotDetailScreenContent(props: {
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
       setActionError(
-        failure instanceof Error ? failure.message : gt("Failed to dismiss inbox item."),
+        failure instanceof Error ? failure.message : gt`Failed to dismiss inbox item.`,
       );
     }
   };
@@ -187,7 +187,7 @@ function BotDetailScreenContent(props: {
   return (
     <View className="flex-1 bg-screen">
       <AppBar
-        title={bot?.name ?? gt("Bot")}
+        title={bot?.name ?? gt`Bot`}
         subtitle={bot ? `@${bot.handle}` : undefined}
         onBackToList={() => navigation.goBack()}
         optionsVersion={[bot?.name, bot?.handle]}
@@ -207,8 +207,8 @@ function BotDetailScreenContent(props: {
             </View>
           ) : !bot ? (
             <EmptyState
-              title={gt("Bot unavailable")}
-              detail={gt("This bot could not be loaded from the environment.")}
+              title={gt`Bot unavailable`}
+              detail={gt`This bot could not be loaded from the environment.`}
             />
           ) : (
             <>
@@ -232,7 +232,7 @@ function BotDetailScreenContent(props: {
                 ) : null}
                 <View className="flex-row flex-wrap gap-2">
                   <Button
-                    label={gt("Main thread")}
+                    label={gt`Main thread`}
                     icon="text.bubble"
                     tone="primary"
                     size="compact"
@@ -244,7 +244,7 @@ function BotDetailScreenContent(props: {
                     onPress={() => void handleOpenMainThread()}
                   />
                   <Button
-                    label={gt("Edit bot")}
+                    label={gt`Edit bot`}
                     icon="pencil"
                     tone="secondary"
                     size="compact"
@@ -262,9 +262,7 @@ function BotDetailScreenContent(props: {
               </View>
 
               {pendingInbox.length > 0 ? (
-                <ListSection
-                  title={gt("Pending inbox ({count})", { count: String(pendingInbox.length) })}
-                >
+                <ListSection title={gt`Pending inbox (${{ count: String(pendingInbox.length) }})`}>
                   {pendingInbox.map((item, index) => {
                     const busy = busyInboxId === item.id;
                     return (
@@ -284,7 +282,7 @@ function BotDetailScreenContent(props: {
                           {item.kind === "permission_approval" ? (
                             <>
                               <Button
-                                label={gt("Approve")}
+                                label={gt`Approve`}
                                 tone="primary"
                                 size="compact"
                                 loading={busy}
@@ -292,7 +290,7 @@ function BotDetailScreenContent(props: {
                                 onPress={() => void handleInboxDecision(item, "accept")}
                               />
                               <Button
-                                label={gt("Decline")}
+                                label={gt`Decline`}
                                 tone="danger"
                                 size="compact"
                                 disabled={!canInboxRespond || busyInboxId !== null}
@@ -301,13 +299,13 @@ function BotDetailScreenContent(props: {
                             </>
                           ) : null}
                           <Button
-                            label={gt("Open thread")}
+                            label={gt`Open thread`}
                             tone="secondary"
                             size="compact"
                             onPress={() => openThread(item.threadId)}
                           />
                           <Button
-                            label={gt("Dismiss")}
+                            label={gt`Dismiss`}
                             tone="text"
                             size="compact"
                             disabled={!canInboxDismiss || busyInboxId !== null}

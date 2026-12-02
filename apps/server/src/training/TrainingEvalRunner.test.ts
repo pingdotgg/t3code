@@ -19,6 +19,7 @@ import * as Layer from "effect/Layer";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import { runMigrations } from "../persistence/Migrations.ts";
+import { runMncodeMigrations } from "../persistence/MncodeMigrations.ts";
 import * as LocalGpuCoordinator from "./LocalGpuCoordinator.ts";
 import { REDACTOR_VERSION } from "./SecretRedactor.ts";
 import * as TrainerAdapter from "./TrainerAdapter.ts";
@@ -189,6 +190,7 @@ describe("TrainingEvalRunner", () => {
 
           yield* Effect.gen(function* () {
             yield* runMigrations();
+            yield* runMncodeMigrations();
             const store = yield* TrainingStore.TrainingStore;
             const runner = yield* TrainingEvalRunner.TrainingEvalRunner;
 

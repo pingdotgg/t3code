@@ -104,7 +104,7 @@ export function BotMemorySection(props: {
           setConflictDetected(true);
         } else {
           setErrorMessage(
-            failure instanceof Error ? failure.message : gt("Failed to save memory file."),
+            failure instanceof Error ? failure.message : gt`Failed to save memory file.`,
           );
         }
       }
@@ -139,7 +139,7 @@ export function BotMemorySection(props: {
       if (!isAtomCommandInterrupted(result)) {
         const failure = squashAtomCommandFailure(result);
         setErrorMessage(
-          failure instanceof Error ? failure.message : gt("Failed to create topic file."),
+          failure instanceof Error ? failure.message : gt`Failed to create topic file.`,
         );
       }
       return;
@@ -151,12 +151,12 @@ export function BotMemorySection(props: {
   const handleDeleteFile = (file: BotMemoryFile) => {
     if (!canDelete || isProtectedBotMemoryFile(file.relativePath) || saving) return;
     Dialog.alert(
-      gt("Delete {path}?", { path: file.relativePath }),
-      gt("This topic memory file will be removed permanently."),
+      gt`Delete ${{ path: file.relativePath }}?`,
+      gt`This topic memory file will be removed permanently.`,
       [
-        { text: gt("Cancel"), style: "cancel" },
+        { text: gt`Cancel`, style: "cancel" },
         {
-          text: gt("Delete"),
+          text: gt`Delete`,
           style: "destructive",
           onPress: async () => {
             setSaving(true);
@@ -169,7 +169,7 @@ export function BotMemorySection(props: {
             if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
               const failure = squashAtomCommandFailure(result);
               setErrorMessage(
-                failure instanceof Error ? failure.message : gt("Failed to delete memory file."),
+                failure instanceof Error ? failure.message : gt`Failed to delete memory file.`,
               );
               return;
             }
@@ -189,9 +189,7 @@ export function BotMemorySection(props: {
       {props.bot.identityDrift ? (
         <Notice
           tone="default"
-          message={gt(
-            "IDENTITY.md has changed since the bot's last verified identity hash. Review it below.",
-          )}
+          message={gt`IDENTITY.md has changed since the bot's last verified identity hash. Review it below.`}
         />
       ) : null}
       {errorMessage ? <ErrorBanner message={errorMessage} /> : null}
@@ -199,10 +197,10 @@ export function BotMemorySection(props: {
       {conflictDetected ? (
         <View className="gap-2 rounded-2xl border border-warning bg-grouped-card p-3.5">
           <Text textRole="footnote" className="font-t3-medium text-foreground">
-            {gt("This file was updated on the server while you were editing.")}
+            {gt`This file was updated on the server while you were editing.`}
           </Text>
           <Button
-            label={gt("Reload latest")}
+            label={gt`Reload latest`}
             tone="secondary"
             size="compact"
             loading={reloadingConflict !== null}
@@ -212,7 +210,7 @@ export function BotMemorySection(props: {
         </View>
       ) : null}
 
-      <ListSection title={gt("Memory files")}>
+      <ListSection title={gt`Memory files`}>
         {memoryQuery.isPending && files.length === 0 ? (
           <View className="items-center py-6">
             <AppActivityIndicator />
@@ -220,7 +218,7 @@ export function BotMemorySection(props: {
         ) : files.length === 0 ? (
           <View className="p-4">
             <Text textRole="footnote" className="text-foreground-muted">
-              {gt("No memory files found.")}
+              {gt`No memory files found.`}
             </Text>
           </View>
         ) : (
@@ -243,13 +241,13 @@ export function BotMemorySection(props: {
                     {file.relativePath}
                   </Text>
                   <Text textRole="caption" className="text-foreground-muted">
-                    {gt("{bytes} bytes", { bytes: String(file.byteLength) })}
+                    {gt`${{ bytes: String(file.byteLength) }} bytes`}
                   </Text>
                 </View>
                 {deletable ? (
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={gt("Delete {path}", { path: file.relativePath })}
+                    accessibilityLabel={gt`Delete ${{ path: file.relativePath }}`}
                     hitSlop={8}
                     onPress={() => handleDeleteFile(file)}
                   >
@@ -276,7 +274,7 @@ export function BotMemorySection(props: {
             />
             <View className="flex-row gap-2">
               <Button
-                label={gt("Save file")}
+                label={gt`Save file`}
                 tone="primary"
                 size="compact"
                 loading={saving}
@@ -284,7 +282,7 @@ export function BotMemorySection(props: {
                 onPress={() => void handleSave()}
               />
               <Button
-                label={gt("Close")}
+                label={gt`Close`}
                 tone="secondary"
                 size="compact"
                 onPress={() => setSelectedPath(null)}
@@ -294,19 +292,19 @@ export function BotMemorySection(props: {
         </ListSection>
       ) : null}
 
-      <ListSection title={gt("New topic file")}>
+      <ListSection title={gt`New topic file`}>
         <View className="gap-3 p-4">
           <TextInput
             value={newTopicName}
             onChangeText={setNewTopicName}
-            placeholder={gt("deploy-checklist")}
+            placeholder={gt`deploy-checklist`}
             autoCapitalize="none"
             autoCorrect={false}
             className="rounded-xl border border-border bg-screen px-3.5 py-2.5 text-base text-foreground"
             placeholderTextColor="#888888"
           />
           <Button
-            label={gt("Create topic")}
+            label={gt`Create topic`}
             icon="plus"
             tone="secondary"
             size="compact"

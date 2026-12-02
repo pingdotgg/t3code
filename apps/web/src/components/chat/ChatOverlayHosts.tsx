@@ -128,7 +128,7 @@ export function DeviceSetupDialogHost(props: {
     >
       <WizardPopup>
         {threadRef ? (
-          <Suspense fallback={<WizardHeader title={gt("Set up devices")} />}>
+          <Suspense fallback={<WizardHeader title={gt`Set up devices`} />}>
             <DeviceSetup
               environmentId={threadRef.environmentId}
               state={props.state}

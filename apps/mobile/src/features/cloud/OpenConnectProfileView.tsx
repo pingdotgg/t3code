@@ -41,19 +41,17 @@ export function OpenConnectProfileView(props: { readonly onHostBack: () => void 
     } catch (error) {
       setPendingAction(null);
       Dialog.alert(
-        gt("Could not delete account"),
-        error instanceof Error ? error.message : gt("Could not delete account."),
+        gt`Could not delete account`,
+        error instanceof Error ? error.message : gt`Could not delete account.`,
       );
     }
   };
 
   const confirmDeleteAccount = () => {
     Dialog.confirm({
-      title: gt("Delete account?"),
-      message: gt(
-        "Your OpenConnect account and its linked relay environments will be permanently deleted.",
-      ),
-      confirmText: gt("Delete account"),
+      title: gt`Delete account?`,
+      message: gt`Your OpenConnect account and its linked relay environments will be permanently deleted.`,
+      confirmText: gt`Delete account`,
       destructive: true,
       onConfirm: () => {
         void handleDeleteAccount();
@@ -61,7 +59,7 @@ export function OpenConnectProfileView(props: { readonly onHostBack: () => void 
     });
   };
 
-  const displayName = user?.displayName ?? user?.email ?? gt("mncode Account");
+  const displayName = user?.displayName ?? user?.email ?? gt`mncode Account`;
   const secondaryLabel = user?.email ?? user?.accountId ?? "";
 
   return (
@@ -77,7 +75,7 @@ export function OpenConnectProfileView(props: { readonly onHostBack: () => void 
         <View className="flex-row items-center justify-between">
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt("Back")}
+            accessibilityLabel={gt`Back`}
             hitSlop={10}
             onPress={props.onHostBack}
             className="size-10 items-center justify-center active:opacity-60"
@@ -85,7 +83,7 @@ export function OpenConnectProfileView(props: { readonly onHostBack: () => void 
             <IconChevronLeft size={22} color={colors.foreground} />
           </Pressable>
           <Text className="text-base font-t3-semibold" style={{ color: colors.foreground }}>
-            {activeTab === "account" ? gt("Account") : "OpenConnect"}
+            {activeTab === "account" ? gt`Account` : "OpenConnect"}
           </Text>
           <View className="size-10" />
         </View>
@@ -100,7 +98,7 @@ export function OpenConnectProfileView(props: { readonly onHostBack: () => void 
           }}
         >
           <TabSegmentButton
-            label={gt("Account")}
+            label={gt`Account`}
             selected={activeTab === "account"}
             colors={colors}
             borderRadius={Math.max(borderRadius - 4, 12)}
@@ -191,7 +189,7 @@ export function OpenConnectProfileView(props: { readonly onHostBack: () => void 
                 <IconLogout size={18} color={colors.foreground} />
               )}
               <Text className="text-base font-t3-medium" style={{ color: colors.foreground }}>
-                {gt("Sign out")}
+                {gt`Sign out`}
               </Text>
             </Pressable>
 
@@ -217,7 +215,7 @@ export function OpenConnectProfileView(props: { readonly onHostBack: () => void 
                 <IconTrash size={18} color={colors.danger} />
               )}
               <Text className="text-base font-t3-medium" style={{ color: colors.danger }}>
-                {gt("Delete account")}
+                {gt`Delete account`}
               </Text>
             </Pressable>
           </View>

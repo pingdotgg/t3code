@@ -69,7 +69,7 @@ export function FindInferenceServerDialog({
   const [search, setSearch] = useState<Search>({ status: "searching" });
   const [moving, setMoving] = useState<string | null>(null);
   const host = hostOf(config.baseUrl);
-  const hostLabel = host ?? gt("its host");
+  const hostLabel = host ?? gt`its host`;
 
   const registry = useContext(RegistryContext);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- searches the server's host once when the dialog opens
@@ -86,7 +86,7 @@ export function FindInferenceServerDialog({
         const error = squashAtomCommandFailure(result);
         setSearch({
           status: "failed",
-          message: error instanceof Error ? error.message : gt("The search failed."),
+          message: error instanceof Error ? error.message : gt`The search failed.`,
         });
         return;
       }
@@ -113,8 +113,8 @@ export function FindInferenceServerDialog({
       const error = squashAtomCommandFailure(saved);
       toastManager.add({
         type: "error",
-        title: gt("{name} was not moved", { name }),
-        description: error instanceof Error ? error.message : gt("The settings update failed."),
+        title: gt`${{ name }} was not moved`,
+        description: error instanceof Error ? error.message : gt`The settings update failed.`,
       });
       return;
     }
@@ -127,12 +127,12 @@ export function FindInferenceServerDialog({
       type: snapshot?.status === "ready" ? "success" : "warning",
       title:
         snapshot?.status === "ready"
-          ? gt("{name} now uses {baseUrl}", { name, baseUrl })
-          : gt("{name} moved to {baseUrl}, but is not ready", { name, baseUrl }),
+          ? gt`${{ name }} now uses ${{ baseUrl }}`
+          : gt`${{ name }} moved to ${{ baseUrl }}, but is not ready`,
       description:
         snapshot?.status === "ready"
-          ? gt("Threads already running keep the old address until their agent session restarts.")
-          : (snapshot?.message ?? gt("Check its address in Settings, Inference.")),
+          ? gt`Threads already running keep the old address until their agent session restarts.`
+          : (snapshot?.message ?? gt`Check its address in Settings, Inference.`),
     });
     onClose();
   };
@@ -201,7 +201,7 @@ export function FindInferenceServerDialog({
                     <span className="truncate text-xs text-muted-foreground">
                       {[server.engine, ...server.models.map((model) => model.id)]
                         .filter(Boolean)
-                        .join(" · ") || gt("Lists its models only with a key")}
+                        .join(" · ") || gt`Lists its models only with a key`}
                     </span>
                   </div>
                   <Button

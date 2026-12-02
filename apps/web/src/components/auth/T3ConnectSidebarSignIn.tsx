@@ -36,7 +36,7 @@ function ConfiguredT3ConnectSidebarAvatar() {
 
   if (!isLoaded || !isSignedIn || !account) return null;
 
-  const label = account.displayName ?? account.email ?? gt("Account");
+  const label = account.displayName ?? account.email ?? gt`Account`;
   const initials = accountInitials(account.displayName, account.email);
 
   return (

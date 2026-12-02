@@ -27,13 +27,13 @@ import { SettingsSection } from "../settings/components/SettingsSection";
 const WINDOW_OPTIONS = [
   {
     value: "24h" as const,
-    label: msg("24h", { $context: "short label for the past 24 hours" }),
-    accessibilityLabel: msg("Past 24 hours"),
+    label: msg({ context: "short label for the past 24 hours" })`24h`,
+    accessibilityLabel: msg`Past 24 hours`,
   },
   {
     value: "7d" as const,
-    label: msg("7d", { $context: "short label for the past 7 days" }),
-    accessibilityLabel: msg("Past 7 days"),
+    label: msg({ context: "short label for the past 7 days" })`7d`,
+    accessibilityLabel: msg`Past 7 days`,
   },
 ] as const;
 
@@ -129,12 +129,10 @@ function LocalComputeGroups(props: {
     return (
       <Text className="p-4 text-center text-sm text-foreground-muted">
         {summary !== null
-          ? gt("No requests through T3 in the last {window}.", {
-              window: LOCAL_COMPUTE_WINDOW_LABELS[props.window],
-            })
+          ? gt`No requests through T3 in the last ${{ window: LOCAL_COMPUTE_WINDOW_LABELS[props.window] }}.`
           : result._tag === "Failure"
-            ? gt("This environment could not report local compute usage.")
-            : gt("Loading…")}
+            ? gt`This environment could not report local compute usage.`
+            : gt`Loading…`}
       </Text>
     );
   }
@@ -194,18 +192,9 @@ function Measured(props: { readonly row: InferenceUsageRow; readonly purpose: bo
   const gt = useGT();
   const { row } = props;
   const parts = [
-    gt("TTFT p50/p95 {value} (n={count})", {
-      value: formatLocalComputeDistribution(row.ttftMs, "seconds"),
-      count: formatCount(row.ttftMs.n),
-    }),
-    gt("decode p50 {value} (n={count})", {
-      value: formatLocalComputeDistribution(row.decodeTokensPerSecond, "rate"),
-      count: formatCount(row.decodeTokensPerSecond.n),
-    }),
-    gt("queue wait p50/p95 {value} (n={count})", {
-      value: formatLocalComputeDistribution(row.queueWaitMs, "seconds"),
-      count: formatCount(row.queueWaitMs.n),
-    }),
+    gt`TTFT p50/p95 ${{ value: formatLocalComputeDistribution(row.ttftMs, "seconds") }} (n=${{ count: formatCount(row.ttftMs.n) }})`,
+    gt`decode p50 ${{ value: formatLocalComputeDistribution(row.decodeTokensPerSecond, "rate") }} (n=${{ count: formatCount(row.decodeTokensPerSecond.n) }})`,
+    gt`queue wait p50/p95 ${{ value: formatLocalComputeDistribution(row.queueWaitMs, "seconds") }} (n=${{ count: formatCount(row.queueWaitMs.n) }})`,
   ].join(" · ");
   return (
     <View className={cn(props.purpose && "mt-1 gap-0.5")}>

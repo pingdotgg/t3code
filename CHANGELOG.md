@@ -4,6 +4,7 @@ All notable changes to **mncode** are documented in this file.
 
 ## [0.1.13-pr.16076.45] - 2026-12-02
 
+- Integrates upstream through `37f7e4dae9`. Startup reconciles the fork’s historical migration receipts before applying upstream SQLite migrations. See the [upgrade and rollback instructions](docs/operations/02_connect-setup.md).
 - OpenConnect checks profile scopes and session revocation, scopes sign-out to a session family, and serializes owner bootstrap at the database. OAuth exchanges validate PKCE before consuming codes and require the Apple nonce.
 - Unlinking an endpoint closes its active streams. Edge routing checks the current allocation, limits concurrent requests, and cancels stalled uploads. Public identity routes require Cloudflare rate-limiting bindings.
 - Encrypted RPC v2 authenticates the mux header and handshake transcript. Mixed v1/v2 peers reject the handshake. See the [relay upgrade instructions](infra/openconnect/README.md#encrypted-rpc-rollout) before updating environments or clients.

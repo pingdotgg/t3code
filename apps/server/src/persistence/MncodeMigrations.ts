@@ -9,6 +9,9 @@ import Mncode004BotPerfIndexes from "./Migrations/Mncode004_BotPerfIndexes.ts";
 import Mncode005StretchRunUsage from "./Migrations/Mncode005_StretchRunUsage.ts";
 import Mncode006StretchRunUsageRunKey from "./Migrations/Mncode006_StretchRunUsageRunKey.ts";
 
+import Mncode007InferenceRequests from "./Migrations/Mncode007_InferenceRequests.ts";
+import Mncode008Training from "./Migrations/Mncode008_Training.ts";
+
 // One id sequence and one table schema for every fork branch.
 const mncodeMigrationEntries = [
   [1, "AgentControlPlane", Mncode001AgentControlPlane],
@@ -17,6 +20,8 @@ const mncodeMigrationEntries = [
   [4, "BotPerfIndexes", Mncode004BotPerfIndexes],
   [5, "StretchRunUsage", Mncode005StretchRunUsage],
   [6, "StretchRunUsageRunKey", Mncode006StretchRunUsageRunKey],
+  [7, "InferenceRequests", Mncode007InferenceRequests],
+  [8, "Training", Mncode008Training],
 ] as const;
 
 export const mncodeMigrationManifest = mncodeMigrationEntries.map(
@@ -38,7 +43,7 @@ export const hasPendingMncodeMigrations = Effect.fn("hasPendingMncodeMigrations"
 
 /**
  * Applies fork-only SQLite migrations recorded in `mncode_migrations`.
- * Never touches `effect_sql_migrations`, so upstream ids (122+) never collide
+ * Never touches `effect_sql_migrations`, so upstream ids never collide
  * or get skipped by Effect Migrator's MAX(id) rule.
  */
 export const runMncodeMigrations = Effect.fn("runMncodeMigrations")(function* () {

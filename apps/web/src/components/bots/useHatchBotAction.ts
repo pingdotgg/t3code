@@ -52,8 +52,8 @@ export function useHatchBotAction() {
         const failure = squashAtomCommandFailure(restored);
         toastManager.add({
           type: "error",
-          title: gt("Failed to restore Hatch"),
-          description: failure instanceof Error ? failure.message : gt("Could not restore Hatch."),
+          title: gt`Failed to restore Hatch`,
+          description: failure instanceof Error ? failure.message : gt`Could not restore Hatch.`,
         });
         return;
       }
@@ -92,8 +92,8 @@ export function useHatchBotAction() {
           const failure = squashAtomCommandFailure(created);
           toastManager.add({
             type: "error",
-            title: gt("Failed to open Hatch"),
-            description: failure instanceof Error ? failure.message : gt("Could not create Hatch."),
+            title: gt`Failed to open Hatch`,
+            description: failure instanceof Error ? failure.message : gt`Could not create Hatch.`,
           });
           return;
         }
@@ -116,9 +116,8 @@ export function useHatchBotAction() {
       const failure = squashAtomCommandFailure(ensured);
       toastManager.add({
         type: "error",
-        title: gt("Failed to start Hatch thread"),
-        description:
-          failure instanceof Error ? failure.message : gt("Could not ensure main thread."),
+        title: gt`Failed to start Hatch thread`,
+        description: failure instanceof Error ? failure.message : gt`Could not ensure main thread.`,
       });
     }
 

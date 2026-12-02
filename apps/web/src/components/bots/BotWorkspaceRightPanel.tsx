@@ -43,23 +43,23 @@ export function BotWorkspaceRightPanel({
     readonly icon: typeof MessageSquareIcon;
     readonly alertDot?: boolean;
   }> = [
-    { id: "threads", label: gt("Threads"), icon: MessageSquareIcon },
-    { id: "memory", label: gt("Memory"), icon: BrainIcon, alertDot: bot.identityDrift },
-    { id: "playbooks", label: gt("Playbooks"), icon: BookOpenIcon },
-    { id: "routines", label: gt("Routines"), icon: ClockIcon },
-    { id: "apps", label: gt("Apps"), icon: PlugIcon },
-    { id: "handoffs", label: gt("Handoffs"), icon: ArrowRightLeftIcon },
-    { id: "settings", label: gt("Settings"), icon: SettingsIcon },
+    { id: "threads", label: gt`Threads`, icon: MessageSquareIcon },
+    { id: "memory", label: gt`Memory`, icon: BrainIcon, alertDot: bot.identityDrift },
+    { id: "playbooks", label: gt`Playbooks`, icon: BookOpenIcon },
+    { id: "routines", label: gt`Routines`, icon: ClockIcon },
+    { id: "apps", label: gt`Apps`, icon: PlugIcon },
+    { id: "handoffs", label: gt`Handoffs`, icon: ArrowRightLeftIcon },
+    { id: "settings", label: gt`Settings`, icon: SettingsIcon },
   ];
 
   return (
     <aside
-      aria-label={gt("Bot workspace panel")}
+      aria-label={gt`Bot workspace panel`}
       className="flex h-full w-full flex-col border-l bg-background md:w-96 md:shrink-0"
     >
       <div
         role="tablist"
-        aria-label={gt("Bot sections")}
+        aria-label={gt`Bot sections`}
         className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b px-2 py-1.5"
       >
         {tabs.map((tab) => {

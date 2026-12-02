@@ -1039,6 +1039,9 @@ export function assertBaseProjection(input: {
     assert.deepEqual(
       projection.runs.map((run) => run.status),
       input.runStatuses,
+      projection.turnItems
+        .flatMap((item) => (item.type === "error" ? [item.failure.message] : []))
+        .join("\n"),
     );
   }
 }
