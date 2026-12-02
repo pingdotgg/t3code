@@ -76,7 +76,9 @@ export function exhaustedUsageWindow(
         // Exhausted Token Pass falls back to AI Gateway team credits on fx login and standard keys.
         if (window.id === "gateway_token_pass") return false;
         if (window.id.startsWith("gateway_")) return model.startsWith("gateway:");
-        if (window.id.startsWith("codex_")) return model.startsWith("codex:");
+        // Only the main Codex limit blocks Codex chat models; feature-specific limits (e.g. Code Review) do not.
+        if (window.id.startsWith("codex_codex_")) return model.startsWith("codex:");
+        if (window.id.startsWith("codex_")) return false;
         if (window.id.startsWith("grok_")) return model.startsWith("grok:");
         return true;
       });

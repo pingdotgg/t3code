@@ -2,7 +2,6 @@ import {
   type ServerProviderAuth,
   type ServerProviderModel,
   type ServerProviderSubProvider,
-  type ServerProviderUsageLimits,
 } from "@t3tools/contracts";
 import type { FxSettings } from "../settings.ts";
 import { createModelCapabilities } from "@t3tools/shared/model";
@@ -25,13 +24,6 @@ import {
   fxModelSlug,
 } from "./acpSupport.ts";
 import { readFxCli, runFxCli } from "./cli.ts";
-import {
-  combineFxUsageResults,
-  type FxBackendUsageResult,
-  type FxUsageBackendId,
-  isFxUsageBackend,
-  probeFxBackendUsage,
-} from "./usageLimits.ts";
 import {
   buildServerProvider,
   isCommandMissingCause,
@@ -62,7 +54,7 @@ const FX_BUILT_IN_BACKENDS = [
   { id: "grok", name: "Grok subscription", login: "fx login grok" },
 ] as const;
 
-/** What `fx status`, `fx models`, and `fx usage` report for one backend. */
+/** What `fx status` and `fx models` report for one backend. */
 interface FxBackendProbe {
   readonly id: string;
   readonly name: string;
@@ -71,7 +63,6 @@ interface FxBackendProbe {
   readonly signInHint: string;
   readonly models: ReadonlyArray<string> | undefined;
   readonly team: string | undefined;
-  readonly usageResults: ReadonlyArray<FxBackendUsageResult>;
 }
 
 /**
@@ -127,7 +118,6 @@ const snapshot = (
     readonly defaultModel?: string | undefined;
     readonly backends?: ReadonlyArray<FxBackendProbe> | undefined;
     readonly fullAccess?: boolean | undefined;
-    readonly usageLimits?: ServerProviderUsageLimits | undefined;
   },
 ): ServerProviderDraft => {
   const backends = details?.backends ?? [];
@@ -141,7 +131,6 @@ const snapshot = (
       probe,
     }),
     ...(backends.length > 0 ? { subProviders: fxSubProviders(backends) } : {}),
-    ...(details?.usageLimits === undefined ? {} : { usageLimits: details.usageLimits }),
     // Every `fx acp` session is saved under `~/.fx` and ACP has no session
     // delete, so a throwaway text-generation session would stay on disk.
     supportsTextGeneration: false,
@@ -244,23 +233,12 @@ const probeFxBackend = Effect.fn("probeFxBackend")(function* (
   );
   const auth = fxAuth(status?.auth).status;
   const signedIn = auth === "unknown" ? undefined : auth === "authenticated";
-  const [models, usageResults] = yield* Effect.all(
-    [
-      signedIn === false
-        ? Effect.undefined
-        : readFxCli(settings, ["models", "--json"], env).pipe(
-            Effect.map((output) =>
-              Option.getOrUndefined(Option.flatMap(output, decodeFxModels))?.ids.flatMap(
-                (id) => nonEmptyTrimmed(id) ?? [],
-              ),
-            ),
-          ),
-      signedIn === true && isFxUsageBackend(backend.id)
-        ? probeFxBackendUsage(settings, environment, backend.id)
-        : Effect.succeed<ReadonlyArray<FxBackendUsageResult>>([]),
-    ],
-    { concurrency: "unbounded" },
-  );
+  const models =
+    signedIn === false
+      ? undefined
+      : Option.getOrUndefined(
+          Option.flatMap(yield* readFxCli(settings, ["models", "--json"], env), decodeFxModels),
+        )?.ids.flatMap((id) => nonEmptyTrimmed(id) ?? []);
   return {
     id: backend.id,
     name: backend.name,
@@ -271,7 +249,6 @@ const probeFxBackend = Effect.fn("probeFxBackend")(function* (
         : `Signed out. Run \`${backend.login}\` on this machine.`,
     models,
     team: backend.id === "gateway" ? nonEmptyTrimmed(status?.team ?? undefined) : undefined,
-    usageResults,
   } satisfies FxBackendProbe;
 });
 
@@ -361,20 +338,6 @@ export const checkFxProviderStatus = Effect.fn("checkFxProviderStatus")(function
     gatewayTeam === undefined || baseAuth.status === "unauthenticated"
       ? baseAuth
       : { ...baseAuth, workspaceId: gatewayTeam };
-  const signedInUsageBackends: Array<FxUsageBackendId> = [];
-  const unknownUsageBackends: Array<FxUsageBackendId> = [];
-  for (const backend of backends) {
-    if (!isFxUsageBackend(backend.id)) continue;
-    if (backend.signedIn === true) signedInUsageBackends.push(backend.id);
-    else if (backend.signedIn === undefined) unknownUsageBackends.push(backend.id);
-  }
-  const usageLimits = combineFxUsageResults({
-    checkedAt,
-    signedInBackends: signedInUsageBackends,
-    unknownStatusBackends: unknownUsageBackends,
-    results: backends.flatMap((backend) => backend.usageResults),
-    gatewayTeam,
-  });
   const probe =
     auth.status === "unauthenticated"
       ? { status: "error" as const, message: "Run `fx login` to sign in." }
@@ -403,7 +366,6 @@ export const checkFxProviderStatus = Effect.fn("checkFxProviderStatus")(function
       defaultModel,
       backends,
       fullAccess: status?.modes?.some((mode) => mode.id === FX_FULL_ACCESS_MODE_ID) ?? false,
-      usageLimits,
     },
   );
 });

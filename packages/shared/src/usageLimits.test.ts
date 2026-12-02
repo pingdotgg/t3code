@@ -148,6 +148,7 @@ describe("new thread model fallback", () => {
     ["fx", ["gateway_budget"], "gateway:anthropic/claude-opus-5-5", true, undefined, undefined],
     ["fx", ["gateway_budget"], "codex:gpt-5.5", false, undefined, undefined],
     ["fx", ["codex_codex_primary"], "codex:gpt-5.5", true, undefined, undefined],
+    ["fx", ["codex_code_review_primary"], "codex:gpt-5.5", false, undefined, undefined],
     [
       "fx",
       ["codex_codex_primary"],

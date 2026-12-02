@@ -1,6 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
@@ -18,19 +20,24 @@ import {
 
 const encoder = new TextEncoder();
 const settings = Schema.decodeSync(FxSettings)({ enabled: true });
-const NOW_MS = Date.parse("2026-11-30T15:00:00.000Z");
+const FETCHED_AT_MS = Date.parse("2026-11-30T15:00:00.000Z");
 const CHECKED_AT = "2026-11-30T15:00:00.000Z";
 
-function processHandle(stdout: string, code = 0, stderr = "") {
+function processHandle(stdout: string, code = 0, answered: Effect.Effect<void> = Effect.void) {
   return ChildProcessSpawner.makeHandle({
     pid: ChildProcessSpawner.ProcessId(900_000_201),
-    exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(code)),
+    exitCode: Effect.as(answered, ChildProcessSpawner.ExitCode(code)),
     isRunning: Effect.succeed(false),
     kill: () => Effect.void,
     unref: Effect.succeed(Effect.void),
     stdin: Sink.drain,
-    stdout: stdout.length === 0 ? Stream.empty : Stream.succeed(encoder.encode(stdout)),
-    stderr: stderr.length === 0 ? Stream.empty : Stream.succeed(encoder.encode(stderr)),
+    stdout: Stream.unwrap(
+      Effect.as(
+        answered,
+        stdout.length === 0 ? Stream.empty : Stream.succeed(encoder.encode(stdout)),
+      ),
+    ),
+    stderr: Stream.empty,
     all: Stream.empty,
     getInputFd: () => Sink.drain,
     getOutputFd: () => Stream.empty,
@@ -38,7 +45,7 @@ function processHandle(stdout: string, code = 0, stderr = "") {
 }
 
 describe("parseFxUsageOutput", () => {
-  it("maps AI Gateway daily, weekly, monthly, none, and $0 budgets", () => {
+  it("maps AI Gateway daily, weekly, monthly, none, and $0 budgets using fetched_at_ms", () => {
     const monthly = parseFxUsageOutput({
       backend: "gateway",
       code: 0,
@@ -47,10 +54,9 @@ describe("parseFxUsageOutput", () => {
         schema_version: 2,
         source: "ai_gateway",
         status: "ready",
+        fetched_at_ms: FETCHED_AT_MS,
         budget: { limit: 200, spent: 50, period: "monthly" },
       }),
-      stderr: "",
-      nowMs: NOW_MS,
     });
     assert.deepEqual(monthly.windows, [
       {
@@ -68,10 +74,9 @@ describe("parseFxUsageOutput", () => {
       stdout: JSON.stringify({
         kind: "usage",
         status: "ready",
+        fetched_at_ms: FETCHED_AT_MS,
         budget: { limit: 10, spent: 12, period: "daily" },
       }),
-      stderr: "",
-      nowMs: NOW_MS,
     });
     assert.deepEqual(daily.windows, [
       {
@@ -90,10 +95,9 @@ describe("parseFxUsageOutput", () => {
       stdout: JSON.stringify({
         kind: "usage",
         status: "ready",
+        fetched_at_ms: FETCHED_AT_MS,
         budget: { limit: 100, spent: 40, period: "weekly" },
       }),
-      stderr: "",
-      nowMs: NOW_MS,
     });
     assert.deepEqual(weekly.windows, [
       {
@@ -105,19 +109,43 @@ describe("parseFxUsageOutput", () => {
       },
     ]);
 
+    const nonePeriod = parseFxUsageOutput({
+      backend: "gateway",
+      code: 0,
+      stdout: JSON.stringify({
+        kind: "usage",
+        status: "ready",
+        fetched_at_ms: FETCHED_AT_MS,
+        budget: { limit: 500, spent: 125, period: "none" },
+      }),
+    });
+    assert.deepEqual(nonePeriod.windows, [
+      {
+        id: "gateway_budget",
+        kind: "other",
+        label: "AI Gateway · Budget",
+        usedPercent: 25,
+      },
+    ]);
+
     const zeroCap = parseFxUsageOutput({
       backend: "gateway",
       code: 0,
       stdout: JSON.stringify({
         kind: "usage",
         status: "ready",
+        fetched_at_ms: null,
         budget: { limit: 0, spent: 0, period: "monthly" },
       }),
-      stderr: "",
-      nowMs: NOW_MS,
     });
-    assert.deepEqual(zeroCap.windows, []);
-    assert.isTrue(zeroCap.zeroSpendCap);
+    assert.deepEqual(zeroCap.windows, [
+      {
+        id: "gateway_budget",
+        kind: "monthly",
+        label: "AI Gateway · Monthly budget",
+        usedPercent: 100,
+      },
+    ]);
   });
 
   it("maps Codex primary and secondary limit windows", () => {
@@ -157,8 +185,6 @@ describe("parseFxUsageOutput", () => {
           ],
         },
       }),
-      stderr: "",
-      nowMs: NOW_MS,
     });
     assert.deepEqual(result.windows, [
       {
@@ -205,8 +231,6 @@ describe("parseFxUsageOutput", () => {
           },
         },
       }),
-      stderr: "",
-      nowMs: NOW_MS,
     });
     assert.deepEqual(result.windows, [
       {
@@ -223,14 +247,12 @@ describe("parseFxUsageOutput", () => {
     });
   });
 
-  it("treats unknown command and unavailable cleanly, and failed/invalid JSON as probeFailed", () => {
+  it("treats CLI usage exit code 2 and unavailable cleanly, and failed/invalid JSON as probeFailed", () => {
     assert.isUndefined(
       parseFxUsageOutput({
         backend: "gateway",
         code: 2,
         stdout: "",
-        stderr: "unknown command: usage",
-        nowMs: NOW_MS,
       }).probeFailed,
     );
     assert.isUndefined(
@@ -238,8 +260,6 @@ describe("parseFxUsageOutput", () => {
         backend: "gateway",
         code: 1,
         stdout: JSON.stringify({ kind: "usage", status: "unavailable", reason: "no_team" }),
-        stderr: "",
-        nowMs: NOW_MS,
       }).probeFailed,
     );
     assert.isTrue(
@@ -247,8 +267,6 @@ describe("parseFxUsageOutput", () => {
         backend: "gateway",
         code: 1,
         stdout: JSON.stringify({ kind: "usage", status: "failed", reason: "network" }),
-        stderr: "",
-        nowMs: NOW_MS,
       }).probeFailed,
     );
     assert.isTrue(
@@ -256,8 +274,6 @@ describe("parseFxUsageOutput", () => {
         backend: "gateway",
         code: 0,
         stdout: "not json",
-        stderr: "",
-        nowMs: NOW_MS,
       }).probeFailed,
     );
   });
@@ -322,8 +338,29 @@ describe("parseFxCreditsOutput", () => {
 });
 
 describe("combineFxUsageResults", () => {
-  it("pools gateway-only limits by team fingerprint and omits team fingerprint when mixed with Codex", () => {
-    const gatewayOnly = combineFxUsageResults({
+  it("sets team fingerprint only when Token Pass is the sole limit, never for per-member Gateway budgets", () => {
+    const tokenPassOnly = combineFxUsageResults({
+      checkedAt: CHECKED_AT,
+      signedInBackends: ["gateway"],
+      unknownStatusBackends: [],
+      gatewayTeam: "acme-team",
+      results: [
+        {
+          backend: "gateway",
+          windows: [
+            {
+              id: "gateway_token_pass",
+              kind: "monthly",
+              label: "Token Pass",
+              usedPercent: 30,
+            },
+          ],
+        },
+      ],
+    });
+    assert.equal(tokenPassOnly.credentialFingerprint, "vercel-team:acme-team");
+
+    const memberBudget = combineFxUsageResults({
       checkedAt: CHECKED_AT,
       signedInBackends: ["gateway"],
       unknownStatusBackends: [],
@@ -342,14 +379,14 @@ describe("combineFxUsageResults", () => {
         },
       ],
     });
-    assert.equal(gatewayOnly?.credentialFingerprint, "vercel-team:acme-team");
-    assert.equal(gatewayOnly?.windows.length, 1);
+    assert.isUndefined(memberBudget.credentialFingerprint);
+  });
 
-    const mixed = combineFxUsageResults({
+  it("preserves probeFailed on partial failures and returns unsupported when signed out", () => {
+    const partialFailure = combineFxUsageResults({
       checkedAt: CHECKED_AT,
       signedInBackends: ["gateway", "codex"],
       unknownStatusBackends: [],
-      gatewayTeam: "acme-team",
       results: [
         {
           backend: "gateway",
@@ -358,54 +395,24 @@ describe("combineFxUsageResults", () => {
               id: "gateway_budget",
               kind: "monthly",
               label: "AI Gateway · Monthly budget",
-              usedPercent: 30,
+              usedPercent: 20,
             },
           ],
         },
-        {
-          backend: "codex",
-          windows: [
-            {
-              id: "codex_codex_primary",
-              kind: "session",
-              label: "Codex · Session",
-              usedPercent: 10,
-            },
-          ],
-        },
+        { backend: "codex", windows: [], probeFailed: true },
       ],
     });
-    assert.isUndefined(mixed?.credentialFingerprint);
-    assert.equal(mixed?.windows.length, 2);
-  });
+    assert.equal(partialFailure.unavailable?.reason, "probeFailed");
+    assert.equal(partialFailure.windows.length, 1);
 
-  it("returns undefined when signed out, probeFailed when a probe fails with no windows, and unsupported otherwise", () => {
-    assert.isUndefined(
-      combineFxUsageResults({
-        checkedAt: CHECKED_AT,
-        signedInBackends: [],
-        unknownStatusBackends: [],
-        results: [],
-      }),
-    );
-    assert.equal(
-      combineFxUsageResults({
-        checkedAt: CHECKED_AT,
-        signedInBackends: ["gateway"],
-        unknownStatusBackends: [],
-        results: [{ backend: "gateway", windows: [], probeFailed: true }],
-      })?.unavailable?.reason,
-      "probeFailed",
-    );
-    assert.equal(
-      combineFxUsageResults({
-        checkedAt: CHECKED_AT,
-        signedInBackends: ["gateway"],
-        unknownStatusBackends: [],
-        results: [{ backend: "gateway", windows: [] }],
-      })?.unavailable?.reason,
-      "unsupported",
-    );
+    const signedOut = combineFxUsageResults({
+      checkedAt: CHECKED_AT,
+      signedInBackends: [],
+      unknownStatusBackends: [],
+      results: [],
+    });
+    assert.deepEqual(signedOut.windows, []);
+    assert.equal(signedOut.unavailable?.reason, "unsupported");
   });
 });
 
@@ -413,6 +420,10 @@ describe("readFxUsageLimits", () => {
   it.effect("probes signed-in backends concurrently and returns gateway workspaceId", () =>
     Effect.gen(function* () {
       const seen: Array<string> = [];
+      const gatewayStarted = yield* Deferred.make<void>();
+      const codexStarted = yield* Deferred.make<void>();
+      const releaseBoth = yield* Deferred.make<void>();
+
       const spawner = ChildProcessSpawner.make((command) => {
         const standard = ChildProcess.isStandardCommand(command) ? command : undefined;
         const args = (standard?.args ?? []).join(" ");
@@ -432,32 +443,66 @@ describe("readFxUsageLimits", () => {
           "gateway usage --period today --json": JSON.stringify({
             kind: "usage",
             status: "ready",
+            fetched_at_ms: FETCHED_AT_MS,
             budget: { limit: 100, spent: 20, period: "monthly" },
           }),
           "gateway credits --json": JSON.stringify({
             kind: "credits",
             token_pass: { remaining: "120", resets_at: "2026-12-03T08:00:00Z" },
           }),
-          "codex status --json": JSON.stringify({ kind: "status", auth: "missing" }),
+          "codex status --json": JSON.stringify({
+            kind: "status",
+            auth: "chatgpt subscription",
+          }),
+          "codex usage --period today --json": JSON.stringify({
+            kind: "usage",
+            status: "ready",
+            codex: {
+              plan: "Pro",
+              limits: [
+                {
+                  name: "Codex",
+                  primary: { used_percent: 15, window_seconds: 18_000, resets_at_ms: null },
+                },
+              ],
+            },
+          }),
           "grok status --json": JSON.stringify({ kind: "status", auth: "missing" }),
         };
         const stdout = outputs[key];
-        return Effect.succeed(processHandle(stdout ?? "", stdout === undefined ? 1 : 0));
+        return Effect.gen(function* () {
+          if (key === "gateway usage --period today --json") {
+            yield* Deferred.succeed(gatewayStarted, undefined);
+            return processHandle(stdout ?? "", 0, Deferred.await(releaseBoth));
+          }
+          if (key === "codex usage --period today --json") {
+            yield* Deferred.succeed(codexStarted, undefined);
+            return processHandle(stdout ?? "", 0, Deferred.await(releaseBoth));
+          }
+          return processHandle(stdout ?? "", stdout === undefined ? 1 : 0);
+        });
       });
 
-      const result = yield* readFxUsageLimits(settings, {}).pipe(
+      const fiber = yield* readFxUsageLimits(settings, {}).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.forkChild,
       );
+      // Both backends must start before either finishes.
+      yield* Deferred.await(gatewayStarted);
+      yield* Deferred.await(codexStarted);
+      yield* Deferred.succeed(releaseBoth, undefined);
+
+      const result = yield* Fiber.join(fiber);
       assert.deepEqual(result.auth, { workspaceId: "acme-team" });
-      assert.equal(result.usageLimits?.credentialFingerprint, "vercel-team:acme-team");
+      assert.isUndefined(result.usageLimits?.credentialFingerprint);
       assert.deepEqual(
         result.usageLimits?.windows.map((window) => [window.id, window.usedPercent]),
         [
+          ["codex_codex_primary", 15],
           ["gateway_budget", 20],
           ["gateway_token_pass", 20],
         ],
       );
-      assert.isFalse(seen.some((entry) => entry.startsWith("codex usage")));
       assert.isFalse(seen.some((entry) => entry.startsWith("grok usage")));
     }).pipe(Effect.provide(NodeServices.layer)),
   );

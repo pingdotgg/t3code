@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -172,6 +173,31 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
             cause,
           }),
       ),
+    );
+
+    // Populate usage limits asynchronously after startup or team switch so slow
+    // `fx usage` fetches never delay initial provider readiness or model listing.
+    const triggerUsageRefreshIfMissing = snapshot.getSnapshot.pipe(
+      Effect.flatMap((current) =>
+        current.enabled &&
+        current.installed &&
+        current.auth.status !== "unauthenticated" &&
+        current.usageLimits === undefined
+          ? (snapshot.refreshUsage ?? Effect.void)
+          : Effect.void,
+      ),
+    );
+    yield* Stream.concat(Stream.fromEffect(snapshot.getSnapshot), snapshot.streamChanges).pipe(
+      Stream.runForEach((next) =>
+        next.enabled &&
+        next.installed &&
+        next.auth.status !== "unauthenticated" &&
+        next.usageLimits === undefined
+          ? triggerUsageRefreshIfMissing
+          : Effect.void,
+      ),
+      Effect.ignoreCause({ log: true }),
+      Effect.forkScoped,
     );
 
     const orchestrationAdapter = yield* makeFxAdapterV2Driver((cwd) =>

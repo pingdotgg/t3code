@@ -130,8 +130,6 @@ describe("checkFxProviderStatus", () => {
         "status --json",
         "status --json",
         "models --json",
-        "usage --period today --json",
-        "credits --json",
       ],
     },
     {
@@ -192,11 +190,8 @@ describe("checkFxProviderStatus", () => {
         " status --json",
         "codex models --json",
         "codex status --json",
-        "codex usage --period today --json",
-        "gateway credits --json",
         "gateway models --json",
         "gateway status --json",
-        "gateway usage --period today --json",
         "grok status --json",
         "local status --json",
       ]);
@@ -361,37 +356,20 @@ describe("checkFxProviderStatus", () => {
     }),
   );
 
-  it.effect(
-    "reads gateway budget, Token Pass, and team workspaceId during provider status check",
-    () =>
-      Effect.gen(function* () {
-        const result = yield* check({
-          " status --json": status("fx login", { model: "anthropic/claude-opus-5.5" }),
-          "gateway status --json": status("fx login", { team: "acme-team" }),
-          "gateway models --json": GATEWAY_MODELS,
-          "gateway usage --period today --json": JSON.stringify({
-            kind: "usage",
-            status: "ready",
-            budget: { limit: 100, spent: 40, period: "monthly" },
-          }),
-          "gateway credits --json": JSON.stringify({
-            kind: "credits",
-            token_pass: { remaining: "90", resets_at: "2026-12-03T08:00:00Z" },
-          }),
-          "codex status --json": status("missing"),
-          "grok status --json": status("missing"),
-        });
-        assert.equal(result.draft.status, "ready");
-        assert.equal(result.draft.auth.workspaceId, "acme-team");
-        assert.equal(result.draft.usageLimits?.credentialFingerprint, "vercel-team:acme-team");
-        assert.deepEqual(
-          result.draft.usageLimits?.windows.map((window) => [window.id, window.usedPercent]),
-          [
-            ["gateway_budget", 40],
-            ["gateway_token_pass", 40],
-          ],
-        );
-      }),
+  it.effect("records gateway team workspaceId without blocking status on usage probes", () =>
+    Effect.gen(function* () {
+      const result = yield* check({
+        " status --json": status("fx login", { model: "anthropic/claude-opus-5.5" }),
+        "gateway status --json": status("fx login", { team: "acme-team" }),
+        "gateway models --json": GATEWAY_MODELS,
+        "codex status --json": status("missing"),
+        "grok status --json": status("missing"),
+      });
+      assert.equal(result.draft.status, "ready");
+      assert.equal(result.draft.auth.workspaceId, "acme-team");
+      assert.isFalse(result.invoked.some((call) => call.args.startsWith("usage")));
+      assert.isFalse(result.invoked.some((call) => call.args.startsWith("credits")));
+    }),
   );
 });
 
