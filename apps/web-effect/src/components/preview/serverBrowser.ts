@@ -9,9 +9,12 @@ import {
   type PreviewStreamViewport,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { PreviewViewportSetting, ThreadId } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as PreviewApi from "../../services/PreviewApi.ts";
@@ -78,7 +81,23 @@ const toStreamInput = (action: BrowserAction): PreviewStreamInput => {
   }
 };
 
-const MAX_UNAUTHORIZED_REFUSALS = 3;
+/** The stream refused this viewer's ticket before showing anything. */
+export class StreamRefused extends Schema.TaggedError<StreamRefused>()("StreamRefused", {}) {}
+
+/** A refused ticket is retried after 1 s, then 2 s; the third refusal in a row is final. */
+const refusalBackoff = Schedule.exponential("1 second").pipe(Schedule.upTo({ times: 2 }));
+
+/**
+ * Keeps one connection open at a time. A connection that ends with `StreamRefused` is retried
+ * with backoff; one refused after it showed frames (an expired ticket) starts over with a fresh
+ * budget. Each connection's scope closes before the next opens, and interrupting the hold
+ * cancels a pending retry.
+ */
+export const holdStream = <R>(connect: Effect.Effect<void, StreamRefused, R | Scope.Scope>) =>
+  Effect.scoped(connect).pipe(
+    Effect.retry(refusalBackoff),
+    Effect.repeat(Schedule.spaced("1 second")),
+  );
 const WHEEL_LINE_PX = 16;
 const MULTI_CLICK_MS = 500;
 
@@ -126,7 +145,6 @@ export const StreamServerBrowser = Mount.makeStream(
             let viewport: PreviewStreamViewport | null = null;
             let controller = "unclaimed";
             let hasFrame = false;
-            let refusals = 0;
             let buttons = 0;
             let lastClick: { button: string; time: number; count: number } | null = null;
             const send = (message: PreviewStreamInput) => client?.send(message) ?? false;
@@ -159,77 +177,85 @@ export const StreamServerBrowser = Mount.makeStream(
               height: Math.max(1, Math.round(window.screen.height * ratio)),
             };
 
-            const connect = () => {
-              const painter = createPreviewFramePainter(canvas, () => {
-                if (hasFrame) return;
-                hasFrame = true;
-                report(ServerBrowserEvent.PaintedFirstFrame());
-              });
-              const next = createPreviewStreamClient(
-                {
-                  access,
-                  threadId: initial.threadId,
-                  tabId: initial.tabId,
-                  maxWidth: cap.width,
-                  maxHeight: cap.height,
-                },
-                {
-                  onFrame: (jpeg) => {
-                    refusals = 0;
-                    painter.paint(jpeg);
-                  },
-                  onViewport: (value) => {
-                    viewport = value;
-                    report(ServerBrowserEvent.ChangedViewport(value));
-                  },
-                  onControl: (value) => {
-                    const wasYou = controller === "you";
-                    controller = value.controller;
-                    if (controller === "you" && !wasYou) next.send({ type: "resize", ...size() });
-                    if (controller !== "you") input.blur();
-                    report(
-                      ServerBrowserEvent.ChangedControl({
-                        canOperate: value.canOperate,
-                        controller: value.controller,
-                        dialog: value.dialog,
-                      }),
-                    );
-                  },
-                  onClipboard: (text) => report(ServerBrowserEvent.CopiedPageText({ text })),
-                  onDownload: (download) =>
-                    report(
-                      ServerBrowserEvent.Downloaded({
-                        fileName: download.fileName,
-                        url: download.url,
-                      }),
-                    ),
-                  onPopup: (tabId) => report(ServerBrowserEvent.OpenedPopup({ tabId })),
-                  onConnectedChange: (connected) => {
-                    if (!connected) {
-                      controller = "unclaimed";
-                      report(ServerBrowserEvent.LostControl());
-                    }
-                    report(ServerBrowserEvent.ChangedConnection({ connected }));
-                  },
-                  onHostSetup: (setup) => report(ServerBrowserEvent.NeededHostSetup(setup)),
-                  onUnauthorized: () => {
-                    refusals += 1;
-                    next.stop();
-                    painter.stop();
-                    if (refusals >= MAX_UNAUTHORIZED_REFUSALS) {
-                      report(ServerBrowserEvent.RefusedAccess());
-                      return;
-                    }
-                    window.setTimeout(connect, 1_000 * 2 ** (refusals - 1));
-                  },
-                },
+            // One connection: its painter and client are released when its scope closes, so a
+            // reconnect never leaves the previous client running.
+            const connect = Effect.gen(function* () {
+              const refused = yield* Deferred.make<boolean>();
+              let painted = false;
+              const painter = yield* Effect.acquireRelease(
+                Effect.sync(() =>
+                  createPreviewFramePainter(canvas, () => {
+                    if (hasFrame) return;
+                    hasFrame = true;
+                    report(ServerBrowserEvent.PaintedFirstFrame());
+                  }),
+                ),
+                (painter) => Effect.sync(() => painter.stop()),
+              );
+              const next: PreviewStreamClient = yield* Effect.acquireRelease(
+                Effect.sync(() =>
+                  createPreviewStreamClient(
+                    {
+                      access,
+                      threadId: initial.threadId,
+                      tabId: initial.tabId,
+                      maxWidth: cap.width,
+                      maxHeight: cap.height,
+                    },
+                    {
+                      onFrame: (jpeg) => {
+                        painted = true;
+                        painter.paint(jpeg);
+                      },
+                      onViewport: (value) => {
+                        viewport = value;
+                        report(ServerBrowserEvent.ChangedViewport(value));
+                      },
+                      onControl: (value) => {
+                        const wasYou = controller === "you";
+                        controller = value.controller;
+                        if (controller === "you" && !wasYou)
+                          next.send({ type: "resize", ...size() });
+                        if (controller !== "you") input.blur();
+                        report(
+                          ServerBrowserEvent.ChangedControl({
+                            canOperate: value.canOperate,
+                            controller: value.controller,
+                            dialog: value.dialog,
+                          }),
+                        );
+                      },
+                      onClipboard: (text) => report(ServerBrowserEvent.CopiedPageText({ text })),
+                      onDownload: (download) =>
+                        report(
+                          ServerBrowserEvent.Downloaded({
+                            fileName: download.fileName,
+                            url: download.url,
+                          }),
+                        ),
+                      onPopup: (tabId) => report(ServerBrowserEvent.OpenedPopup({ tabId })),
+                      onConnectedChange: (connected) => {
+                        if (!connected) {
+                          controller = "unclaimed";
+                          report(ServerBrowserEvent.LostControl());
+                        }
+                        report(ServerBrowserEvent.ChangedConnection({ connected }));
+                      },
+                      onHostSetup: (setup) => report(ServerBrowserEvent.NeededHostSetup(setup)),
+                      onUnauthorized: () => Deferred.doneUnsafe(refused, Effect.succeed(painted)),
+                    },
+                  ),
+                ),
+                (stale) =>
+                  Effect.sync(() => {
+                    stale.stop();
+                    if (client === stale) client = null;
+                  }),
               );
               client = next;
-              return () => {
-                painter.stop();
-                next.stop();
-              };
-            };
+              const paintedBeforeRefusal = yield* Deferred.await(refused);
+              if (!paintedBeforeRefusal) return yield* new StreamRefused();
+            });
 
             const onPointer = (event: PointerEvent) => {
               const point = pagePoint(event.clientX, event.clientY);
@@ -317,9 +343,12 @@ export const StreamServerBrowser = Mount.makeStream(
             };
             const preventMenu = (event: Event) => event.preventDefault();
 
+            yield* holdStream(connect).pipe(
+              Effect.catch(() => Effect.sync(() => report(ServerBrowserEvent.RefusedAccess()))),
+              Effect.forkScoped,
+            );
             yield* Effect.acquireRelease(
               Effect.sync(() => {
-                const stop = connect();
                 for (const type of ["pointerdown", "pointermove", "pointerup"] as const) {
                   canvas.addEventListener(type, onPointer);
                 }
@@ -337,12 +366,9 @@ export const StreamServerBrowser = Mount.makeStream(
                   send({ type: "resize", ...next });
                 });
                 observer.observe(node);
-                return () => {
-                  observer.disconnect();
-                  stop();
-                };
+                return observer;
               }),
-              (dispose) => Effect.sync(dispose),
+              (observer) => Effect.sync(() => observer.disconnect()),
             );
 
             let commandId = initial.command.id;

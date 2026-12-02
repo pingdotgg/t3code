@@ -199,14 +199,25 @@ const TOOLTIP_GAP = 12;
  * tooltip follows the pointer, flipping to stay inside the plot. Placement is written to CSS
  * variables on the plot so moving within one period re-renders nothing.
  */
-const TrackPlotPointer = Mount.makeStream(
-  "TrackPlotPointer",
-  { args: { count: Schema.Number } },
-  (node: HTMLElement, { count }) =>
-    Stream.callback<number | null>((queue) =>
-      Effect.acquireRelease(
+export const trackPlotPointer = (
+  node: HTMLElement,
+  initial: { readonly count: number },
+  changes: Stream.Stream<{ readonly count: number }>,
+) =>
+  Stream.callback<number | null>((queue) =>
+    Effect.gen(function* () {
+      let count = initial.count;
+      let index: number | null = null;
+      // A new period changes the column count under a resting pointer; the next move reports
+      // its index again against the new count.
+      yield* Stream.runForEach(changes, (next) =>
         Effect.sync(() => {
-          let index: number | null = null;
+          count = next.count;
+          index = null;
+        }),
+      ).pipe(Effect.forkScoped);
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
           let pointer: { x: number; y: number } | null = null;
           let frame = 0;
           let waits = 0;
@@ -273,8 +284,14 @@ const TrackPlotPointer = Mount.makeStream(
           };
         }),
         (cleanup) => Effect.sync(cleanup),
-      ),
-    ),
+      );
+    }),
+  );
+
+const TrackPlotPointer = Mount.makeStream(
+  "TrackPlotPointer",
+  { args: { count: Schema.Number } },
+  trackPlotPointer,
 );
 
 export const UsageProviderChart = Html.component({

@@ -35,6 +35,7 @@ import {
   T3_CODE_LIGHT_THEME_COLORS,
 } from "@t3tools/shared/themePalettes";
 import * as Effect from "effect/Effect";
+import * as FiberSet from "effect/FiberSet";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -198,6 +199,31 @@ function saveBlob(blob: Blob, name: string) {
 }
 
 /**
+ * The promise callbacks client-runtime's MCP Apps host takes, run in the mount's scope: when the
+ * row goes, a tool call or confirm still in flight is interrupted and its promise rejects.
+ */
+export const makeHostCallbacks = Effect.gen(function* () {
+  const runPromise = yield* FiberSet.makeRuntimePromise();
+  const run = <A, E extends { readonly _tag: string; readonly message: string }>(
+    effect: Effect.Effect<A, E>,
+  ) =>
+    runPromise(
+      effect.pipe(
+        Effect.mapError(
+          (error) => new McpAppHostRefusal({ message: ThreadApi.threadApiErrorText(error) }),
+        ),
+      ),
+    );
+  // apps/web asks through its in-app confirm dialog: the question is the title, the rest
+  // (a tool's arguments) the description, with the default variant.
+  const confirm = async (title: string, description?: string) => {
+    const approved = await runPromise(Confirm.ask({ title, description }));
+    if (!approved) throw new McpAppHostRefusal({ message: "Declined by the user." });
+  };
+  return { run, confirm };
+});
+
+/**
  * An MCP app the tool call returned, hosted inline over the MCP Apps bridge from
  * client-runtime. Tool calls that write, messages and downloads ask first; full screen is not
  * offered here, so the app stays inline.
@@ -218,7 +244,6 @@ export const MountMcpApp = Mount.make(
   (node: HTMLElement, initial, changes) =>
     Effect.gen(function* () {
       const api = yield* ThreadApi.ThreadApi;
-      const context = yield* Effect.context<ThreadApi.ThreadApi>();
       const m = messagesFor(initial.locale);
       const app = readMcpAppReference(
         yield* decodeJson(initial.appJson).pipe(Effect.orElseSucceed(() => undefined)),
@@ -231,23 +256,7 @@ export const MountMcpApp = Mount.make(
       let theme = renderTheme(initial.theme);
       node.style.height = `${MCP_APP_DEFAULT_HEIGHT}px`;
 
-      // The host from client-runtime takes promise callbacks; each runs one ThreadApi effect.
-      const run = <A, E extends { readonly _tag: string; readonly message: string }>(
-        effect: Effect.Effect<A, E>,
-      ) =>
-        Effect.runPromiseWith(context)(
-          effect.pipe(
-            Effect.mapError(
-              (error) => new McpAppHostRefusal({ message: ThreadApi.threadApiErrorText(error) }),
-            ),
-          ),
-        );
-      // apps/web asks through its in-app confirm dialog: the question is the title, the rest
-      // (a tool's arguments) the description, with the default variant.
-      const confirm = async (title: string, description?: string) => {
-        const approved = await Effect.runPromiseWith(context)(Confirm.ask({ title, description }));
-        if (!approved) throw new McpAppHostRefusal({ message: "Declined by the user." });
-      };
+      const { run, confirm } = yield* makeHostCallbacks;
 
       const url = yield* api
         .assetUrl({
