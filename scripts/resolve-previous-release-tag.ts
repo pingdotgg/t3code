@@ -115,7 +115,9 @@ const comparePrereleaseIdentifiers = (left: string, right: string): number => {
   if (rightNumeric !== undefined) {
     return 1;
   }
-  return left.localeCompare(right);
+  if (left < right) return -1;
+  if (left > right) return 1;
+  return 0;
 };
 
 const compareStableVersions = (left: StableVersion, right: StableVersion): number => {
