@@ -50,8 +50,8 @@ describe("reading qualifiers out of a typed query", () => {
   });
 
   it("leaves an unknown value and a stray colon as text, and reads an unknown key as a label", () => {
-    const parsed = parsePullRequestQuery("milestone:v2 draft:maybe status: parser");
-    expect(parsed.filters).toEqual({ labels: [["milestone:v2"]] });
+    const parsed = parsePullRequestQuery("scope:v2 draft:maybe status: parser");
+    expect(parsed.filters).toEqual({ labels: [["scope:v2"]] });
     expect(parsed.text).toBe("draft:maybe status: parser");
     expect(parsePullRequestQuery("review:constructor checks:__proto__ Status:toString")).toEqual({
       text: "review:constructor checks:__proto__ Status:toString",
@@ -98,6 +98,23 @@ describe("reading qualifiers out of a typed query", () => {
         "is:pr state:open archived:false repo:org/repo org:org user:alice sort:updated-desc -repo:org/fork -state:closed fix",
       ),
     ).toEqual({ text: "fix", filters: {} });
+    expect(
+      parsePullRequestQuery(
+        'assignee:@me review-requested:@me base:main head:feature milestone:"v1.0" -assignee:me -base:main ASSIGNEE:@me fix',
+      ),
+    ).toEqual({ text: "fix", filters: {} });
+    expect(
+      parsePullRequestQuery(
+        "assignee:@me -base:main author:octocat area:web -area:mobile label:milestone:v1 fix",
+      ),
+    ).toEqual({
+      text: "fix",
+      filters: {
+        author: "octocat",
+        labels: [["area:web"], ["milestone:v1"]],
+        excludedLabels: ["area:mobile"],
+      },
+    });
     expect(parsePullRequestQuery("type:pr is:open bug")).toEqual(
       parsePullRequestQuery("is:pr is:open bug"),
     );
@@ -195,6 +212,14 @@ describe("colon-namespaced labels typed as a search", () => {
 });
 
 describe("changing a menu filter after typing its qualifier", () => {
+  it("replaces or clears a typed author so the menu and request agree", () => {
+    const update = applyPullRequestFilterChange("author:alice fix", {}, { author: "bob" });
+    expect(update.query).toBe("fix");
+    expect({ ...update.filters, ...parsePullRequestQuery(update.query).filters }).toEqual({
+      author: "bob",
+    });
+  });
+
   it("replaces or clears a typed draft qualifier and keeps the rest of the query", () => {
     expect(
       applyPullRequestFilterChange('draft:false fix label:"needs design"', {}, { draft: "only" }),
@@ -253,9 +278,15 @@ describe("changing a menu filter after typing its qualifier", () => {
   it("shows typed qualifiers in place of the stored menu values", () => {
     expect(
       pullRequestMenuFilters(
-        parsePullRequestQuery("status:success review:none label:bug fix").filters,
-        { checks: "failing", draft: "hide", labels: [["wip"]] },
+        parsePullRequestQuery("author:alice status:success review:none label:bug fix").filters,
+        { author: "bob", checks: "failing", draft: "hide", labels: [["wip"]] },
       ),
-    ).toEqual({ checks: "passing", review: "none", draft: "hide", labels: [["wip"]] });
+    ).toEqual({
+      author: "alice",
+      checks: "passing",
+      review: "none",
+      draft: "hide",
+      labels: [["wip"]],
+    });
   });
 });

@@ -38,6 +38,7 @@ import { ANDROID_READING_MAX_WIDTH, CHAT_CONTENT_MAX_WIDTH } from "../../lib/lay
 import { relativeTime } from "../../lib/time";
 import { deriveBottomControlInsets, type NativeLayoutMetrics } from "../../lib/reserved-regions";
 import { NativeLayoutObserver } from "../../native/NativeLayoutObserver";
+import { useOpenThread } from "../threads/thread-inspector-navigation";
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { useDeviceType, useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
@@ -309,7 +310,7 @@ function LinkedPullRequests(props: {
 /** The threads this issue is linked to, most recently active first; hidden while there are none. */
 function LinkedThreads(props: { readonly params: IssueParams; readonly host: string }) {
   const gt = useGT();
-  const navigation = useNavigation();
+  const openThread = useOpenThread();
   const { environmentId, input } = issueTarget(props.params);
   const listsThreads =
     useEnvironmentServerConfig(environmentId)?.environment.capabilities.issueLinkedThreads === true;
@@ -347,12 +348,7 @@ function LinkedThreads(props: { readonly params: IssueParams; readonly host: str
             accessibilityRole="button"
             accessibilityLabel={gt("Open thread {title}", { title })}
             onPress={() =>
-              navigation.dispatch(
-                StackActions.push("Thread", {
-                  environmentId: props.params.environmentId,
-                  threadId: thread.id,
-                }),
-              )
+              openThread({ environmentId: props.params.environmentId, threadId: thread.id })
             }
             className="flex-row items-center gap-2 rounded-2xl bg-grouped-card p-3 active:opacity-70"
           >
@@ -791,7 +787,11 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                           onPress={() => void loadOlder()}
                         />
                       ) : null}
-                      {timeline.length === 0 ? (
+                      {detail.commentsUnavailable ? (
+                        <Text className="text-sm text-foreground-muted">
+                          <T>Comments could not be loaded.</T>
+                        </Text>
+                      ) : timeline.length === 0 ? (
                         <Text className="text-sm text-foreground-muted">
                           <T>Nothing has happened here yet.</T>
                         </Text>
@@ -824,10 +824,11 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
               >
                 <IssueCommentComposer
                   ownerKey={`issue-comment:${issueParamsKey(params)}`}
+                  environmentId={target.environmentId}
+                  issueUrl={detail.url}
                   label={issue?.displayKey ?? params.issueKey}
                   blocked={commentBlocked}
-                  posting={busy === "comment"}
-                  audiences={detail?.commentAudiences === true}
+                  audiences={detail.commentAudiences === true}
                   bottomInset={composerBottomInset}
                   contentMaxWidth={contentMaxWidth}
                   onSubmit={submitComment}

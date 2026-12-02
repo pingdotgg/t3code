@@ -209,6 +209,7 @@ describe("serializeComposerFileLink", () => {
     ["notes/[TODO].md", "[TODO].md"],
     ["notes/~~draft~~.md", "~~draft~~.md"],
     ["notes/&#91;TODO&#93;.md", "&#91;TODO&#93;.md"],
+    ["src/a` b `.txt", "a` b `.txt"],
   ])("renders the mention of %j with its file name as the label", (path, basename) => {
     expect(parsedLinkLabel(serializeComposerFileLink(path))).toBe(basename);
   });
