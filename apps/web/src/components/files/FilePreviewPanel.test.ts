@@ -267,6 +267,32 @@ describe("document preview contents", () => {
     expect(html(word)).toBe(
       "<p data-rtf-whitespace>The shipment left.<sup>1</sup> Finance booked revenue.<br></p><hr><p data-rtf-whitespace><sup>1</sup> Inspect the seals.</p>",
     );
+    const withParPageBreak = openRtf(
+      bytes(String.raw`{\rtf1\ansi Body{\footnote First\par\page Second}}`),
+    );
+    if (withParPageBreak.type !== "document") throw new Error("Expected document");
+    expect(withParPageBreak.pages.map((page) => page.html)).toEqual([
+      "<p data-rtf-whitespace>Body</p><hr><p data-rtf-whitespace>First<br>Second</p>",
+    ]);
+  });
+
+  it("keeps the body table state out of RTF footnotes", () => {
+    const source = String.raw`{\rtf1\ansi\trowd\cellx2000\intbl Body{\footnote First\par\page Second}\line Continued\cell\row}`;
+    const result = openRtf(bytes(source));
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages.map((page) => page.html)).toEqual([
+      "<p data-rtf-whitespace>Body Continued\t<br></p><hr><p data-rtf-whitespace>First<br>Second</p>",
+    ]);
+  });
+
+  it("keeps an RTF footnote on the last page without body text", () => {
+    const source = String.raw`{\rtf1\ansi Body\page{\footnote First\page Second}}`;
+    const result = openRtf(bytes(source));
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages.map((page) => page.html)).toEqual([
+      "<p data-rtf-whitespace>Body</p>",
+      "<p data-rtf-whitespace></p><hr><p data-rtf-whitespace>First<br>Second</p>",
+    ]);
   });
 
   it("shows LibreOffice superscript and subscript runs raised or lowered with \\up and \\dn", () => {
