@@ -242,9 +242,15 @@ describe("status subscriptions", () => {
         ),
       );
       const { refsRevision: _, ...local } = status();
-      const remote = (refsRevision: number, behindCount = 0) => ({
+      const remote = (refsRevision: number | undefined, behindCount = 0) => ({
         _tag: "remoteUpdated",
-        remote: { hasUpstream: true, aheadCount: 0, behindCount, pr: null, refsRevision },
+        remote: {
+          hasUpstream: true,
+          aheadCount: 0,
+          behindCount,
+          pr: null,
+          ...(refsRevision === undefined ? {} : { refsRevision }),
+        },
       });
       const revisionAfter = Effect.fn(function* (event: unknown) {
         yield* Queue.offer(events, event);
@@ -252,9 +258,12 @@ describe("status subscriptions", () => {
         return registry.get(vcsRefsCacheStateAtom(TARGET)).revision;
       });
 
-      expect(yield* revisionAfter({ _tag: "snapshot", local, remote: remote(1).remote })).toBe(0);
-      expect(yield* revisionAfter(remote(1, 1))).toBe(0);
-      expect(yield* revisionAfter(remote(2, 1))).toBe(1);
+      expect(
+        yield* revisionAfter({ _tag: "snapshot", local, remote: remote(undefined).remote }),
+      ).toBe(0);
+      expect(yield* revisionAfter(remote(1, 1))).toBe(1);
+      expect(yield* revisionAfter(remote(1, 2))).toBe(1);
+      expect(yield* revisionAfter(remote(2, 2))).toBe(2);
     }),
   );
 });

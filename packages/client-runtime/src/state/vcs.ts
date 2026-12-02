@@ -271,14 +271,16 @@ const reloadRefsWhenRevisionMoves =
       Effect.gen(function* () {
         const registry = yield* AtomRegistry.AtomRegistry;
         const { environmentId } = (yield* EnvironmentSupervisor.EnvironmentSupervisor).target;
+        let started = false;
         let seen: number | undefined;
         return statuses.pipe(
           Stream.tap((status) => {
             const previous = seen;
             seen = status.refsRevision ?? previous;
-            return previous === undefined || seen === previous
-              ? Effect.void
-              : invalidateCachedVcsRefs(registry, { environmentId, cwd });
+            // A status cached before any poll has no revision, so the first one can follow a fetch.
+            const moved = started && seen !== previous;
+            started = true;
+            return moved ? invalidateCachedVcsRefs(registry, { environmentId, cwd }) : Effect.void;
           }),
         );
       }),
