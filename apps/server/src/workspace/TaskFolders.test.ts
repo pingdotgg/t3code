@@ -1389,6 +1389,30 @@ it.live("restores a recorded repository the project stopped tracking as its work
   ),
 );
 
+it.live("reports a checkout it rebuilt where only its folder was left", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, repository } = yield* fixture;
+      const shop = path.join(tmp, "shop");
+      yield* repository("shop/api");
+      state.workspaceRoot = shop;
+      const { taskFolder } = yield* create("feature");
+      yield* fileSystem.remove(path.join(taskFolder.root, "api", ".git"));
+      const recreated: Array<string> = [];
+
+      const rebuilt = yield* (yield* TaskFolders.TaskFolders).restore({
+        taskFolder,
+        branch: "feature",
+        projectCommands: "permitted",
+        recreate: ({ worktreePath }) => Effect.sync(() => recreated.push(worktreePath)),
+      });
+
+      assert.deepEqual(recreated, [path.join(taskFolder.root, "api")]);
+      assert.isTrue(rebuilt);
+    }),
+  ),
+);
+
 it.live("resumes once an excluded dependency's worktree is replaced by a clone", () =>
   withState((state) =>
     Effect.gen(function* () {

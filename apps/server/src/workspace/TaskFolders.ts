@@ -225,7 +225,7 @@ export class TaskFolders extends Context.Service<
     /**
      * Puts back whatever is missing; `recreate` checks a branch out again at a path. When the
      * project's layout command may not run, every missing checkout comes back plain. Succeeds with
-     * whether anything was missing, so the caller knows to prepare the folder again.
+     * whether anything was rebuilt, so the caller knows to prepare the folder again.
      */
     readonly restore: <E>(input: {
       readonly taskFolder: TaskFolder;
@@ -1753,6 +1753,7 @@ const make = Effect.gen(function* () {
         repositories.map((repository) => repository.repositoryPath),
       ).pipe(Effect.ignoreCause({ log: true }));
     }
+    let rebuilt = present.includes(false);
     const recreateMissing = Effect.fnUntraced(function* (checkout: TaskFolderCheckout) {
       if (yield* isRepository(checkout.worktreePath)) {
         // Another checkout in its place is not the thread's: resuming there would work on it.
@@ -1768,6 +1769,7 @@ const make = Effect.gen(function* () {
         .makeDirectory(path.dirname(checkout.worktreePath), { recursive: true })
         .pipe(Effect.mapError(restoreFailed));
       yield* recreate(checkout);
+      rebuilt = true;
     });
     if (taskFolder.projectIsWorktree) {
       yield* recreateMissing({
@@ -1791,7 +1793,7 @@ const make = Effect.gen(function* () {
     )) {
       yield* recreateMissing(repository);
     }
-    return present.includes(false);
+    return rebuilt;
   });
 
   const layoutCommands: TaskFolders["Service"]["layoutCommands"] = Effect.fn(
