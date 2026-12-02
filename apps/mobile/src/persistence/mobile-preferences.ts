@@ -170,6 +170,9 @@ export interface Preferences {
   readonly toolCallVisibility?: ToolCallVisibility;
   readonly workingShelfEnabled?: boolean;
   readonly decisionCardsEnabled?: boolean;
+  readonly botMemoryMarkdownEditorEnabled?: boolean;
+  readonly scheduledTaskQuickAddEnabled?: boolean;
+  readonly inFlightPanelEnabled?: boolean;
   readonly useLastProjectForNewThreads?: boolean;
   readonly lastThreadProject?: typeof ThreadProject.Type;
   readonly modelFavorites?: ReadonlyArray<{
@@ -261,6 +264,9 @@ export function sanitizePreferences(parsed: Preferences): Preferences {
     toolCallVisibility?: ToolCallVisibility;
     workingShelfEnabled?: boolean;
     decisionCardsEnabled?: boolean;
+    botMemoryMarkdownEditorEnabled?: boolean;
+    scheduledTaskQuickAddEnabled?: boolean;
+    inFlightPanelEnabled?: boolean;
     useLastProjectForNewThreads?: boolean;
     lastThreadProject?: typeof ThreadProject.Type;
     modelFavorites?: Preferences["modelFavorites"];
@@ -398,6 +404,15 @@ export function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.decisionCardsEnabled === "boolean") {
     preferences.decisionCardsEnabled = parsed.decisionCardsEnabled;
+  }
+  if (typeof parsed.botMemoryMarkdownEditorEnabled === "boolean") {
+    preferences.botMemoryMarkdownEditorEnabled = parsed.botMemoryMarkdownEditorEnabled;
+  }
+  if (typeof parsed.scheduledTaskQuickAddEnabled === "boolean") {
+    preferences.scheduledTaskQuickAddEnabled = parsed.scheduledTaskQuickAddEnabled;
+  }
+  if (typeof parsed.inFlightPanelEnabled === "boolean") {
+    preferences.inFlightPanelEnabled = parsed.inFlightPanelEnabled;
   }
   if (typeof parsed.useLastProjectForNewThreads === "boolean") {
     preferences.useLastProjectForNewThreads = parsed.useLastProjectForNewThreads;

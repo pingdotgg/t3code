@@ -39,6 +39,12 @@ export function SettingsLabsRouteScreen() {
   const preferences = useAtomValue(mobilePreferencesAtom);
   const decisionCardsEnabled =
     AsyncResult.isSuccess(preferences) && preferences.value.decisionCardsEnabled === true;
+  const memoryEditorEnabled =
+    AsyncResult.isSuccess(preferences) && preferences.value.botMemoryMarkdownEditorEnabled === true;
+  const quickAddEnabled =
+    AsyncResult.isSuccess(preferences) && preferences.value.scheduledTaskQuickAddEnabled === true;
+  const inFlightPanelEnabled =
+    AsyncResult.isSuccess(preferences) && preferences.value.inFlightPanelEnabled === true;
 
   return (
     <SettingsScreen title={gt("Labs")}>
@@ -70,6 +76,45 @@ export function SettingsLabsRouteScreen() {
               void savePreferences({ decisionCardsEnabled: value });
             }}
           />
+          <SettingsSwitchRow
+            icon="doc.text"
+            label={gt("Markdown memory editor")}
+            subtitle={gt(
+              "Edit bot MEMORY.md as structured Markdown with a preview. Off uses the plain text field.",
+            )}
+            value={memoryEditorEnabled}
+            onValueChange={(value) => {
+              void savePreferences({ botMemoryMarkdownEditorEnabled: value });
+            }}
+          />
+          <SettingsSwitchRow
+            icon="calendar.badge.clock"
+            label={gt("Scheduled task quick add")}
+            value={quickAddEnabled}
+            onValueChange={(value) => {
+              void savePreferences({ scheduledTaskQuickAddEnabled: value });
+            }}
+          />
+          <Text className="px-4 pb-4 text-sm text-foreground-muted">
+            <T>
+              Show a quick-add field in the scheduled task editor that fills the draft from plain
+              English or Romanian. It never saves by itself.
+            </T>
+          </Text>
+          <SettingsSwitchRow
+            icon="arrow.clockwise"
+            label={gt("In-flight panel")}
+            value={inFlightPanelEnabled}
+            onValueChange={(value) => {
+              void savePreferences({ inFlightPanelEnabled: value });
+            }}
+          />
+          <Text className="px-4 pb-4 text-sm text-foreground-muted">
+            <T>
+              Show a read-only panel of running, waiting, and needs-you bot runs and threads already
+              loaded on this device, without extra requests.
+            </T>
+          </Text>
         </SettingsSection>
         <MachineBetaSection
           title={gt("Fast worktree checkout")}

@@ -27,6 +27,8 @@ import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { cn } from "../../lib/cn";
 import { useEnvironments } from "../../state/environments";
+import { mobilePreferencesAtom } from "../../state/preferences";
+import { InFlightSection } from "./InFlightSection";
 import { formatEnvironmentQueryError } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 
@@ -179,6 +181,9 @@ export function WorkflowsScreen() {
       JSON.stringify(environments.map((environment) => environment.environmentId)),
     ),
   );
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const inFlightPanelEnabled =
+    AsyncResult.isSuccess(preferences) && preferences.value.inFlightPanelEnabled === true;
   if (isReady && environments.length === 0) {
     return (
       <EmptyState
@@ -216,6 +221,17 @@ export function WorkflowsScreen() {
       contentInsetAdjustmentBehavior="automatic"
       contentContainerStyle={{ paddingBottom: insets.bottom + 96 }}
     >
+      {inFlightPanelEnabled ? (
+        <InFlightSection
+          sections={sections.map(({ environment, snapshot }) => ({
+            environment: {
+              environmentId: environment.environmentId,
+              label: environment.label,
+            },
+            snapshot,
+          }))}
+        />
+      ) : null}
       {sections.flatMap(({ environment, snapshot, error }) =>
         snapshot === null && error !== null
           ? [

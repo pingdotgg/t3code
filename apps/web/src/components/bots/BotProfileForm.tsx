@@ -28,7 +28,7 @@ import { type ReactNode, useRef, useState } from "react";
 import { cn } from "../../lib/utils";
 
 import { requestConfirmDialog } from "../../confirmDialog";
-import { useEnvironmentSettings } from "../../hooks/useSettings";
+import { useClientSettings, useEnvironmentSettings } from "../../hooks/useSettings";
 import { m } from "../../i18n/messages";
 import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
@@ -67,6 +67,7 @@ import {
   type BotDraft,
 } from "./botPage.logic";
 import { BotAvatar } from "./BotAvatar";
+import { BotMemoryMarkdownEditor } from "./BotMemoryMarkdownEditor";
 
 function Field({
   label,
@@ -96,6 +97,9 @@ export function BotProfileForm(props: {
   readonly onSaved?: (bot: Bot) => void;
 }) {
   const { environmentId, bot, variant, onCancel, onSaved } = props;
+  const markdownEditorEnabled = useClientSettings(
+    (settings) => settings.botMemoryMarkdownEditorEnabled,
+  );
   const gt = useGT();
   const messages = useMessages();
   const editing = bot !== null;
@@ -581,13 +585,30 @@ export function BotProfileForm(props: {
       </Field>
 
       <Field label={gt("Memory (MEMORY.md)")} htmlFor="bot-memory">
-        <Textarea
-          id="bot-memory"
-          className="max-h-48 overflow-y-auto"
-          placeholder={gt("Facts and lessons this bot keeps between runs.")}
-          value={draft.memory}
-          onChange={(event) => setDraft((current) => ({ ...current, memory: event.target.value }))}
-        />
+        {markdownEditorEnabled ? (
+          <BotMemoryMarkdownEditor
+            value={draft.memory}
+            onChange={(memory) => setDraft((current) => ({ ...current, memory }))}
+            baselineMemory={baseline.memory}
+            latestServerMemory={detail.data?.memory}
+            onReloadLatest={(latest) => {
+              setDraft((current) => ({ ...current, memory: latest }));
+              setBaseline((current) => ({ ...current, memory: latest }));
+            }}
+            disabled={saving}
+            maxBytes={BOT_MEMORY_MAX_BYTES}
+          />
+        ) : (
+          <Textarea
+            id="bot-memory"
+            className="max-h-48 overflow-y-auto"
+            placeholder={gt("Facts and lessons this bot keeps between runs.")}
+            value={draft.memory}
+            onChange={(event) =>
+              setDraft((current) => ({ ...current, memory: event.target.value }))
+            }
+          />
+        )}
         <div className="mt-1 flex items-center justify-between gap-2">
           <p
             className={cn(

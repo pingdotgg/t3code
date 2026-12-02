@@ -77,8 +77,15 @@ import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilt
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
+import { mobilePreferencesAtom } from "../../state/preferences";
+import { AsyncResult } from "effect/reactivity";
+import {
+  parseScheduledTaskQuickAdd,
+  type QuickAddParseResult,
+} from "@t3tools/client-runtime/scheduled-task-quick-add";
 import {
   applyBotToDraft,
+  applyQuickAddToMobileDraft,
   changeDraftProject,
   editDraft,
   parseIntervalMinutes,
@@ -703,6 +710,79 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
   );
 }
 
+/**
+ * Natural-language quick-add (English + Romanian). Purely a draft filler: parsing runs locally,
+ * applying only edits the draft, and the existing Save button still confirms the task.
+ */
+function ScheduledTaskQuickAddSection({
+  serverTimeZone,
+  allowOnce,
+  onApply,
+}: {
+  readonly serverTimeZone: string | undefined;
+  readonly allowOnce: boolean;
+  readonly onApply: (parsed: Extract<QuickAddParseResult, { readonly ok: true }>) => void;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const [value, setValue] = useState("");
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const clientTimeZone = new Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const trimmed = value.trim();
+  const parsed =
+    trimmed.length === 0
+      ? null
+      : parseScheduledTaskQuickAdd(trimmed, {
+          nowMs,
+          clientTimeZone,
+          serverTimeZone,
+          allowOnce,
+          resolve: m,
+        });
+  return (
+    <View className="gap-2 px-4 py-3">
+      <RNTextInput
+        accessibilityLabel={gt("Quick add")}
+        value={value}
+        onChangeText={(next) => {
+          setNowMs(Date.now());
+          setValue(next);
+        }}
+        placeholder={gt("every Monday at 9 / în fiecare luni la 9")}
+        placeholderTextColorClassName="accent-foreground-muted"
+        className="min-h-8 font-sans text-base text-foreground"
+      />
+      {parsed !== null ? (
+        <View className="gap-0.5">
+          {parsed.ok ? (
+            <>
+              <Text className="text-sm text-foreground">{parsed.summary}</Text>
+              {parsed.notes.map((note) => (
+                <Text key={note} className="text-sm text-foreground-muted">
+                  {note}
+                </Text>
+              ))}
+            </>
+          ) : (
+            <Text className="text-sm text-destructive">{parsed.message}</Text>
+          )}
+        </View>
+      ) : null}
+      <Button
+        tone="secondary"
+        fullWidth
+        disabled={parsed === null || !parsed.ok}
+        onPress={() => {
+          if (parsed !== null && parsed.ok) {
+            onApply(parsed);
+          }
+        }}
+        label={gt("Apply to draft")}
+      />
+    </View>
+  );
+}
+
 function TaskForm({
   environmentId,
   environmentLabel,
@@ -733,6 +813,9 @@ function TaskForm({
   const gt = useGT();
   const m = useMessages();
   const locale = useLocale();
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const quickAddEnabled =
+    AsyncResult.isSuccess(preferences) && preferences.value.scheduledTaskQuickAddEnabled === true;
   const { readEditor } = useScheduledTaskEditor();
   const navigation = useNavigation<NativeStackNavigationProp<ScheduledTaskRoutes>>();
   const tasks = useEnvironmentQuery(
@@ -1189,6 +1272,17 @@ function TaskForm({
           ) : null}
         </SettingsSection>
 
+        {quickAddEnabled ? (
+          <SettingsSection title={gt("Quick add")}>
+            <ScheduledTaskQuickAddSection
+              serverTimeZone={tasks.data?.timeZone}
+              allowOnce={offersOnce}
+              onApply={(parsed) =>
+                setDraft((current) => applyQuickAddToMobileDraft(current, parsed))
+              }
+            />
+          </SettingsSection>
+        ) : null}
         <SettingsSection title={gt("Schedule", { $context: "noun, section heading" })}>
           <View className="px-4 py-3">
             <SegmentedControl
