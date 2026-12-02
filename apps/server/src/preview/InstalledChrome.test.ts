@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
@@ -10,8 +11,11 @@ import * as InstalledChrome from "./InstalledChrome.ts";
 
 const PINNED = "158.0.8127.88";
 
-/** A host whose Chrome prints `stdout` for `--version`, or has no Chrome when it is null. */
-const hostWithChrome = (stdout: string | null) => {
+/**
+ * A host whose Chrome prints `stdout` for `--version`, or has no Chrome when it is null. A list
+ * answers one `--version` call per item, repeating its last.
+ */
+const hostWithChrome = (answers: string | null | ReadonlyArray<string | null>) => {
   const commands: Array<string> = [];
   const spawner = ChildProcessSpawner.make((command) => {
     const { command: name, args } = command as unknown as {
@@ -19,6 +23,8 @@ const hostWithChrome = (stdout: string | null) => {
       readonly args: ReadonlyArray<string>;
     };
     commands.push([name, ...args].join(" "));
+    const list = Array.isArray(answers) ? answers : [answers];
+    const stdout = list[Math.min(commands.length - 1, list.length - 1)] ?? null;
     if (stdout === null)
       return Effect.fail(
         PlatformError.systemError({
@@ -47,7 +53,7 @@ const hostWithChrome = (stdout: string | null) => {
   return { spawner, commands };
 };
 
-const find = (platform: NodeJS.Platform, stdout: string | null) => {
+const find = (platform: NodeJS.Platform, stdout: string | null | ReadonlyArray<string | null>) => {
   const { spawner, commands } = hostWithChrome(stdout);
   return InstalledChrome.find(platform, PINNED).pipe(
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
@@ -84,6 +90,51 @@ describe("InstalledChrome.find", () => {
     Effect.gen(function* () {
       const { found } = yield* find("linux", null);
       expect(found).toEqual(Option.none());
+    }),
+  );
+
+  it.effect("retries a failed version probe once before choosing", () =>
+    Effect.gen(function* () {
+      const { found, commands } = yield* find("linux", [null, "Google Chrome 159.0.8200.12 \n"]);
+      expect(Option.map(found, (chrome) => chrome.version)).toEqual(Option.some("159.0.8200.12"));
+      expect(commands).toHaveLength(2);
+    }),
+  );
+
+  it.effect("retries an unreadable version once, then falls back", () =>
+    Effect.gen(function* () {
+      const { found, commands } = yield* find("linux", "segfault\n");
+
+      expect(found).toEqual(Option.none());
+      expect(commands).toHaveLength(2);
+    }),
+  );
+
+  it.effect("logs each failed probe and the fallback", () =>
+    Effect.gen(function* () {
+      const messages: Array<string> = [];
+      const logger = Logger.make(({ message }) => {
+        messages.push(Array.isArray(message) ? String(message[0]) : String(message));
+      });
+      yield* find("linux", null).pipe(Effect.provide(Logger.layer([logger])));
+      expect(messages).toEqual([
+        "installed Chrome version probe failed",
+        "installed Chrome version probe failed",
+        "falling back to chrome-headless-shell: installed Chrome unusable",
+      ]);
+    }),
+  );
+
+  it.effect("logs a fallback because Chrome is older than the pin", () =>
+    Effect.gen(function* () {
+      const messages: Array<string> = [];
+      const logger = Logger.make(({ message }) => {
+        messages.push(Array.isArray(message) ? String(message[0]) : String(message));
+      });
+      yield* find("linux", "Google Chrome 158.0.8127.36 \n").pipe(
+        Effect.provide(Logger.layer([logger])),
+      );
+      expect(messages).toEqual(["falling back to chrome-headless-shell: installed Chrome too old"]);
     }),
   );
 

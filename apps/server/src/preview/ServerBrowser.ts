@@ -743,17 +743,14 @@ const make = Effect.gen(function* () {
     // Read at each launch, since the OS can update an installed Chrome while the server runs.
     executable: () =>
       Effect.runPromiseWith(launchServices)(
-        InstalledChrome.find(host.platform, PreviewBrowser.VERSION).pipe(
-          Effect.flatMap(
-            Option.match({
-              onSome: Effect.succeed,
-              onNone: () =>
-                previewBrowser.executable.pipe(
-                  Effect.map((path) => ({ path, version: PreviewBrowser.VERSION })),
-                ),
-            }),
-          ),
-        ),
+        Effect.gen(function* () {
+          const installed = yield* InstalledChrome.find(host.platform, PreviewBrowser.VERSION);
+          if (Option.isSome(installed)) {
+            return { ...installed.value, engine: "installed-chrome" as const };
+          }
+          const path = yield* previewBrowser.executable;
+          return { path, version: PreviewBrowser.VERSION, engine: "shell" as const };
+        }),
       ),
     platform: host.platform,
     // An agent scope keeps Chrome out of the server's memory protection and OOM score.
