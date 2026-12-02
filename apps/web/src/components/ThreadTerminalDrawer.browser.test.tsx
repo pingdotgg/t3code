@@ -379,9 +379,11 @@ it("activates a split pane whose running app stops pointer events for mouse repo
       onActiveTerminalChange={onActiveTerminalChange}
     />,
   );
-  const mount = fixture.surfaceMounts[0]!;
-  mount.addEventListener("pointerdown", (event) => event.stopPropagation());
-  mount.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+  expect(fixture.surfaceMounts).toHaveLength(2);
+  for (const mount of fixture.surfaceMounts) {
+    mount.addEventListener("pointerdown", (event) => event.stopPropagation());
+    mount.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, button: 0 }));
+  }
   expect(onActiveTerminalChange.mock.calls).toEqual([["term-1"]]);
 });
 
