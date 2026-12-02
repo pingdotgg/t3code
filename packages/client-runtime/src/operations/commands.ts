@@ -275,6 +275,11 @@ export interface ResumeThreadQueueInput extends ThreadCommandInput {
   readonly runId?: RunId;
 }
 
+export interface ResumeStoppedThreadInput extends ThreadCommandInput {
+  /** The model this thread's own cut-short turn continues on; its saved one when absent. */
+  readonly modelSelection?: ModelSelection;
+}
+
 export interface PromoteQueuedRunInput extends ThreadCommandInput {
   readonly queuedRunId: RunId;
   readonly targetRunId: RunId;
@@ -1218,6 +1223,20 @@ export const resumeThreadQueue = Effect.fn("EnvironmentCommands.resumeThreadQueu
         : { type: "queued-run.start" as const, runId: input.runId }),
       commandId: yield* allocateCommandId(input),
       threadId: input.threadId,
+    }),
+  );
+});
+
+/** Undoes a Stop: the server resumes the delegated tasks it ended, then this thread's own work. */
+export const resumeStoppedThread = Effect.fn("EnvironmentCommands.resumeStoppedThread")(function* (
+  input: ResumeStoppedThreadInput,
+) {
+  return yield* resendAfterSocketLoss(
+    dispatch({
+      type: "thread.resume",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
     }),
   );
 });

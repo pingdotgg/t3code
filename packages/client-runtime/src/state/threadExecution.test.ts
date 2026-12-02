@@ -2,6 +2,7 @@ import {
   TurnItemId,
   NodeId,
   MessageId,
+  CommandId,
   ProviderInstanceId,
   ProviderThreadId,
   ProviderSessionId,
@@ -616,6 +617,25 @@ describe("thread execution presentation", () => {
         held,
       ),
     ).toBe(expected);
+  });
+
+  it("offers Resume on an idle thread whose Stop ended its delegated tasks", () => {
+    const stoppedTask = {
+      origin: "app_owned" as const,
+      status: "interrupted" as const,
+      stoppedBy: CommandId.make("command:stop"),
+    };
+    expect(
+      canResumeThread(
+        { runtimeRequests: [request("approval", "pending")], subagents: [stoppedTask] },
+        null,
+        false,
+      ),
+    ).toBe(true);
+    const { stoppedBy: _stoppedBy, ...resumedTask } = stoppedTask;
+    expect(canResumeThread({ runtimeRequests: [], subagents: [resumedTask] }, null, false)).toBe(
+      false,
+    );
   });
 
   it("does not expose a queued-only run as interruptible", () => {

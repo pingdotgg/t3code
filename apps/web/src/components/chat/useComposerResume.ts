@@ -31,6 +31,8 @@ interface ComposerResumeInput {
   readonly activeThread: EnvironmentThreadShell | undefined;
   readonly resumableRunId: RunId | null;
   readonly hasHeldQueuedRuns: boolean;
+  /** A Stop ended delegated tasks under this thread, which Resume reopens on the server. */
+  readonly hasStoppedTasks: boolean;
   readonly canResume: boolean;
   readonly isSendBusy: boolean;
   readonly isRevertingCheckpoint: boolean;
@@ -52,8 +54,9 @@ interface ComposerResumeInput {
 }
 
 /**
- * Resumes an interrupted run and/or releases the turns held
- * in its queue. Shares the per-route send lock with the composer's send paths.
+ * Resumes an interrupted run and/or releases the turns held in its queue. After a Stop that ended
+ * delegated tasks, the server resumes those tasks first, then this thread's own work. Shares the
+ * per-route send lock with the composer's send paths.
  */
 export function useComposerResume(input: ComposerResumeInput) {
   const {
@@ -63,6 +66,7 @@ export function useComposerResume(input: ComposerResumeInput) {
     activeThread,
     resumableRunId,
     hasHeldQueuedRuns,
+    hasStoppedTasks,
     canResume,
     isSendBusy,
     isRevertingCheckpoint,
@@ -80,6 +84,9 @@ export function useComposerResume(input: ComposerResumeInput) {
     reportFailure: false,
   });
   const resumeThreadQueue = useOrchestrationCommand(threadEnvironment.resumeThreadQueue, {
+    reportFailure: false,
+  });
+  const resumeStoppedThread = useOrchestrationCommand(threadEnvironment.resumeStoppedThread, {
     reportFailure: false,
   });
   const [resumingThreadKeys, setResumingThreadKeys] = useState<ReadonlySet<string>>(
@@ -108,7 +115,9 @@ export function useComposerResume(input: ComposerResumeInput) {
     // Commands settle into a result, so this always runs.
     const resume = async () => {
       if (resumableRunId === null) {
-        return resumeThreadQueue({ environmentId, input: { threadId } });
+        return hasStoppedTasks
+          ? resumeStoppedThread({ environmentId, input: { threadId } })
+          : resumeThreadQueue({ environmentId, input: { threadId } });
       }
       // Read before the first await: the composer follows the route, so after the user switches
       // threads it holds the other thread's model.
@@ -124,6 +133,13 @@ export function useComposerResume(input: ComposerResumeInput) {
         interactionMode: DEFAULT_INTERACTION_MODE,
       });
       if (settingsResult._tag === "Failure") return settingsResult;
+      // The server continues this turn once the tasks under it are owed again.
+      if (hasStoppedTasks) {
+        return resumeStoppedThread({
+          environmentId,
+          input: { threadId, ...(modelSelection ? { modelSelection } : {}) },
+        });
+      }
       const turnResult = await startThreadTurn({
         environmentId,
         input: {

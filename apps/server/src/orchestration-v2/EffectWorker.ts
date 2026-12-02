@@ -783,6 +783,23 @@ export const layerExecutor: Layer.Layer<
                     }),
                 ),
               );
+          case "thread.resume":
+            return threads
+              .resumeStoppedThread({
+                threadId: effect.threadId,
+                commandId: effect.commandId,
+                modelSelection: effect.request.modelSelection,
+              })
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new OrchestrationEffectExecutionError({
+                      effectId: effect.id,
+                      effectType: effect.request.type,
+                      cause,
+                    }),
+                ),
+              );
         }
       }),
     });
@@ -796,7 +813,7 @@ const DELEGATED_TASKS_STOP_TIMEOUT = Duration.seconds(30);
 const boundExecution =
   (effect: EffectOutbox.OrchestrationEffectV2) =>
   (execution: Effect.Effect<void, OrchestrationEffectExecutionError>) =>
-    effect.request.type === "delegated-tasks.stop"
+    effect.request.type === "delegated-tasks.stop" || effect.request.type === "thread.resume"
       ? execution.pipe(
           Effect.timeoutOrElse({
             duration: DELEGATED_TASKS_STOP_TIMEOUT,

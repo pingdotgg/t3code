@@ -1,4 +1,5 @@
 import type {
+  ResumeStoppedThreadInput,
   ResumeThreadQueueInput,
   SetThreadInteractionModeInput,
   SetThreadRuntimeModeInput,
@@ -30,6 +31,8 @@ export async function resumeThread<E>(input: {
   };
   readonly resumableRunId: RunId | null;
   readonly queueHeld: boolean;
+  /** A Stop ended delegated tasks under this thread, which the server resumes first. */
+  readonly stoppedTasks: boolean;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly modelSelection: ModelSelection | null;
@@ -39,6 +42,7 @@ export async function resumeThread<E>(input: {
   readonly setInteractionMode: Command<SetThreadInteractionModeInput, E>;
   readonly startTurn: Command<StartThreadTurnInput, E>;
   readonly resumeQueue: Command<ResumeThreadQueueInput, E>;
+  readonly resumeStopped: Command<ResumeStoppedThreadInput, E>;
 }): Promise<AtomCommandResult<unknown, E>> {
   const { thread, runtimeMode, interactionMode, createdAt } = input;
   const environmentId = thread.environmentId;
@@ -58,6 +62,16 @@ export async function resumeThread<E>(input: {
         input: { threadId: thread.id, interactionMode, createdAt },
       });
       if (saved._tag === "Failure") return saved;
+    }
+    // The server continues this turn once the tasks under it are owed again.
+    if (input.stoppedTasks) {
+      return input.resumeStopped({
+        environmentId,
+        input: {
+          threadId: thread.id,
+          ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
+        },
+      });
     }
     const continued = await input.startTurn({
       environmentId,
@@ -79,5 +93,7 @@ export async function resumeThread<E>(input: {
     });
     if (continued._tag === "Failure" || !input.queueHeld) return continued;
   }
-  return input.resumeQueue({ environmentId, input: { threadId: thread.id } });
+  return input.stoppedTasks
+    ? input.resumeStopped({ environmentId, input: { threadId: thread.id } })
+    : input.resumeQueue({ environmentId, input: { threadId: thread.id } });
 }

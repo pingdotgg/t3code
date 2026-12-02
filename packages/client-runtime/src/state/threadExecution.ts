@@ -41,6 +41,7 @@ import {
   withLegacyUltracodeEffort,
 } from "@t3tools/shared/model";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
+import { hasStoppedDelegatedTasks } from "@t3tools/shared/orchestrationV2DelegatedTaskLifecycle";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
 
@@ -482,14 +483,18 @@ function runProviderSession(
 }
 
 /**
- * Whether Resume can start: the run's continuation, else the held queue. The server refuses that
- * continuation while any request is pending, so the queue must not be released in its place.
+ * Whether Resume can start: the delegated tasks a Stop ended, else the run's continuation, else
+ * the held queue. The server refuses that continuation while any request is pending, so the queue
+ * must not be released in its place.
  */
 export function canResumeThread(
-  projection: Pick<ThreadStructure, "runtimeRequests">,
+  projection: Pick<ThreadStructure, "runtimeRequests"> & {
+    readonly subagents?: Parameters<typeof hasStoppedDelegatedTasks>[0]["subagents"];
+  },
   resumableRunId: RunId | null,
   queueHeld: boolean,
 ): boolean {
+  if (hasStoppedDelegatedTasks({ subagents: projection.subagents ?? [] })) return true;
   if (resumableRunId === null) return queueHeld;
   return !projection.runtimeRequests.some((request) => request.status === "pending");
 }

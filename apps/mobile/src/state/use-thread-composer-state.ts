@@ -1,3 +1,4 @@
+import { hasStoppedDelegatedTasks } from "@t3tools/shared/orchestrationV2DelegatedTaskLifecycle";
 import { useComposerAttachmentActions } from "./use-composer-attachment-actions";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Effect from "effect/Effect";
@@ -441,6 +442,10 @@ export function useThreadComposerState(input: {
   const canResume = selectedThreadProjection
     ? canResumeThread(selectedThreadProjection.projection, resumableRunId, queueHeld)
     : queueHeld;
+  const stoppedTasks =
+    selectedThreadProjection !== null &&
+    selectedThreadProjection !== undefined &&
+    hasStoppedDelegatedTasks(selectedThreadProjection.projection);
 
   const runlessWorkStartedAt = selectedThreadProjection
     ? deriveRunlessWorkStartedAt(selectedThreadProjection.projection)
@@ -1067,6 +1072,7 @@ export function useThreadComposerState(input: {
     canSteerActiveTurn,
     queueHeld,
     resumableRunId,
+    stoppedTasks,
     canResume,
     queuedRunEdit,
     isSavingQueuedEdit,

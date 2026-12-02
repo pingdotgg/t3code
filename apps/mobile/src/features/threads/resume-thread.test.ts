@@ -32,6 +32,8 @@ function setup(options: { readonly startTurnFails?: boolean } = {}) {
     setInteractionMode: record("setInteractionMode"),
     startTurn: record("startTurn", options.startTurnFails),
     resumeQueue: record("resumeQueue"),
+    resumeStopped: record("resumeStopped"),
+    stoppedTasks: false,
   } as const;
   return { calls, base };
 }
@@ -86,5 +88,25 @@ describe("resumeThread", () => {
     await resumeThread({ ...base, resumableRunId: null, queueHeld: true });
 
     expect(calls.map((call) => call.command)).toEqual(["resumeQueue"]);
+  });
+
+  it("hands an idle thread whose Stop ended its delegated tasks to the server's Resume", async () => {
+    const { calls, base } = setup();
+    await resumeThread({ ...base, stoppedTasks: true, resumableRunId: null, queueHeld: true });
+
+    expect(calls).toEqual([{ command: "resumeStopped", input: { threadId: base.thread.id } }]);
+  });
+
+  it("lets the server continue a stopped run after the tasks under it", async () => {
+    const { calls, base } = setup();
+    await resumeThread({
+      ...base,
+      runtimeMode: "approval-required",
+      stoppedTasks: true,
+      resumableRunId: runId,
+      queueHeld: true,
+    });
+
+    expect(calls.map((call) => call.command)).toEqual(["setRuntimeMode", "resumeStopped"]);
   });
 });
