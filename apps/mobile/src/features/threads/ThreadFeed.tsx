@@ -3958,13 +3958,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const { jumpToMessageId } = props;
   const jumpReady = !!jumpToMessageId && loadedListKey === feedThreadKey;
   if (jumpReady && revealedMessageId !== jumpToMessageId) {
+    const jumpGroupId = originalResponseGroupId(jumpToMessageId);
     setInteractionState((current) => ({
       ...current,
       revealedMessageId: jumpToMessageId,
-      expandedWorkGroups: {
-        ...current.expandedWorkGroups,
-        [originalResponseGroupId(jumpToMessageId)]: true,
-      },
+      expandedWorkGroups: { ...current.expandedWorkGroups, [jumpGroupId]: true },
     }));
   }
   const [appendPendingTurn] = useState(createPendingTurnAppender);
