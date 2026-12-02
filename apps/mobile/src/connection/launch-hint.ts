@@ -215,7 +215,12 @@ function writeHintForValidated(validated: ValidatedHeaderSocket): void {
 export function recordValidatedHeaderSocket(input: ValidatedHeaderSocket): void {
   const probeHint = launchHintJson(input.prepared, input.socketUrl);
   if (probeHint === null) {
-    validatedSockets.delete(input.prepared.environmentId);
+    const existingTlsHint = validatedSockets.get(input.prepared.environmentId);
+    if (existingTlsHint !== undefined) {
+      // A temporary plain-HTTP fallback must not write an insecure hint or wipe a validated TLS hint.
+      writeHintForValidated(existingTlsHint);
+      return;
+    }
     NativeWebSocket.forgetLaunchHint(input.prepared.environmentId);
     if (activeHintEnvironmentId === input.prepared.environmentId) {
       activeHintEnvironmentId = null;

@@ -214,11 +214,20 @@ describe("launch-hint", () => {
     const secondHint = JSON.parse(setLaunchHintMock.mock.calls[1]![0] as string);
     expect(secondHint.bootstrapFrames).toHaveLength(2);
 
-    // Plain non-loopback HTTP MUST NOT persist a launch hint and forgets any prior hint.
+    // A temporary plain-HTTP fallback never writes an insecure hint and preserves a validated TLS hint.
     const lanPrepared = makePrepared(
       "http://192.168.1.40:3773",
       "ws://192.168.1.40:3773/ws?t3_frame_parts=1",
     );
+    recordValidatedHeaderSocket({
+      prepared: lanPrepared,
+      socketUrl: "ws://192.168.1.40:3773/ws?t3_frame_parts=1",
+    });
+    expect(setLaunchHintMock).toHaveBeenCalledTimes(2);
+    expect(forgetLaunchHintMock).not.toHaveBeenCalled();
+
+    // Without a previously validated TLS hint, plain non-loopback HTTP still clears any stored hint.
+    resetLaunchHintStateForTests();
     recordValidatedHeaderSocket({
       prepared: lanPrepared,
       socketUrl: "ws://192.168.1.40:3773/ws?t3_frame_parts=1",

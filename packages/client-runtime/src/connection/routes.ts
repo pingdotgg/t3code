@@ -438,21 +438,25 @@ export function usableRoutes(entry: ConnectionCatalogEntry): ReadonlyArray<Conne
 }
 
 /**
- * The route that connected last time when it may dial beside route checks: index 0 is tried first
- * anyway, while later routes must prove their host (relay, TLS, or loopback).
+ * Route to dial beside route checks when reconnecting with a remembered route: index 0 is tried
+ * first anyway, while later routes must prove their host (relay, TLS, or loopback).
  */
 export function earlyDialRoute(
   entry: ConnectionCatalogEntry,
   lastRouteId: string | undefined,
 ): ConnectionRoute | undefined {
+  if (lastRouteId === undefined) return undefined;
   const routes = usableRoutes(entry);
+  if (routes.length === 0) return undefined;
   const index = routes.findIndex((route) => connectionRouteId(route.target) === lastRouteId);
-  const route = routes[index];
-  if (index < 0 || route === undefined) return undefined;
-  if (index === 0) return route;
-  return route.target._tag === "RelayConnectionTarget" || routeKeepsItsHost(route)
-    ? route
-    : undefined;
+  const route = index >= 0 ? routes[index] : undefined;
+  if (
+    route !== undefined &&
+    (index === 0 || route.target._tag === "RelayConnectionTarget" || routeKeepsItsHost(route))
+  ) {
+    return route;
+  }
+  return routes[0];
 }
 
 export interface ReportedEndpoint {
