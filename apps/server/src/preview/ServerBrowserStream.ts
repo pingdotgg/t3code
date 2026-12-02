@@ -5,6 +5,7 @@ import {
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
   PreviewStreamHostSetup,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -31,6 +32,9 @@ const PREVIEW_STREAM_ROUTE_PREFIX = "/api/preview-stream";
 const TAB_GONE_CODE = 4404;
 
 const DEFAULT_QUALITY = 70;
+const MAX_IN_FLIGHT_FRAMES = 6;
+const PIPELINE_SOCKET_BUFFER_BYTES = 256 * 1024;
+const QUEUING_DELAY_MS = 50;
 const MAX_SOCKET_BUFFER_BYTES = 8 * 1024 * 1024;
 const textDecoder = new TextDecoder();
 
@@ -75,6 +79,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
   const params = url.value.searchParams;
   const canOperate =
     session.scopes.includes(AuthPreviewOperateScope) && params.get("interactive") !== "false";
+  const maxWindow = intParam(params, "window", 1, MAX_IN_FLIGHT_FRAMES);
   const threadId = params.get("threadId") ?? "";
   const tabId = params.get("tabId") ?? "";
   if (threadId.length === 0 || tabId.length === 0) {
@@ -127,12 +132,22 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
         return HttpServerResponse.empty();
       }
       const viewer = attached.viewer;
-      // `write` returns once the frame is queued, so Chromium's ack for each
-      // frame waits for the viewer's `ack` message instead. Only one frame
-      // is on the wire and only the newest waits behind it, so replies never
-      // queue behind stale images on a slow link.
-      let inFlight: Effect.Effect<void> | null = null;
+      // `write` returns once the frame is queued, so flow control follows the
+      // viewer's `ack` messages. A pipelined viewer (`window > 1`) keeps a
+      // bounded sliding window in flight while congestion stays low, and falls
+      // back to one frame on slow links so replies never queue behind stale images.
+      interface InFlightFrame {
+        ack: Effect.Effect<void> | null;
+        readonly sentAt: number;
+        readonly queued: boolean;
+      }
+      const inFlight: Array<InFlightFrame> = [];
       let pending: Frame | null = null;
+      let targetWindow = maxWindow > 1 ? Math.min(2, maxWindow) : 1;
+      let baselineRttMs = Number.POSITIVE_INFINITY;
+      let cleanAcks = 0;
+      const effectiveWindow = () =>
+        transport.writableLength > PIPELINE_SOCKET_BUFFER_BYTES ? 1 : targetWindow;
       const disconnectSlowViewer = Effect.sync(() => transport.destroy()).pipe(
         Effect.andThen(Effect.interrupt),
       );
@@ -144,15 +159,20 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
           }
           return writer.write(data);
         });
-      const sendFrame = (frame: Frame) => {
-        inFlight = frame.ack;
-        return write(frame.data);
-      };
+      // Untraced: runs per frame inside the stream's request span.
+      const sendFrame = Effect.fnUntraced(function* (frame: Frame) {
+        const sentAt = yield* Clock.currentTimeMillis;
+        const queued = inFlight.length > 0;
+        const ackOnWrite = inFlight.length + 1 < effectiveWindow();
+        inFlight.push({ ack: ackOnWrite ? null : frame.ack, sentAt, queued });
+        yield* write(frame.data);
+        if (ackOnWrite) yield* Effect.forkScoped(frame.ack);
+      });
       const sendOutput = Queue.take(viewer.output).pipe(
         Effect.flatMap((output) => {
           switch (output._tag) {
             case "frame": {
-              if (inFlight === null) return sendFrame(output);
+              if (inFlight.length < effectiveWindow()) return sendFrame(output);
               const superseded = pending;
               pending = output;
               // Never sent, but Chromium still waits for its ack.
@@ -190,15 +210,40 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
           return yield* canOperate
             ? viewer.input(message).pipe(Effect.forkScoped, Effect.asVoid)
             : Effect.void;
-        const ack = inFlight;
-        const next = pending;
-        inFlight = null;
-        pending = null;
+        const finished = inFlight.shift();
+        if (finished && maxWindow > 1) {
+          const rttMs = Math.max(0, (yield* Clock.currentTimeMillis) - finished.sentAt);
+          // Frames sent onto an empty wire refresh the unqueued RTT baseline without resetting into a standing queue.
+          if (!finished.queued || rttMs < baselineRttMs) baselineRttMs = rttMs;
+          const congested =
+            transport.writableLength > PIPELINE_SOCKET_BUFFER_BYTES ||
+            rttMs - baselineRttMs > QUEUING_DELAY_MS;
+          if (congested) {
+            targetWindow = Math.max(1, targetWindow - 1);
+            cleanAcks = 0;
+          } else if (pending !== null || inFlight.length >= targetWindow - 1) {
+            cleanAcks += 1;
+            if (cleanAcks >= targetWindow) {
+              targetWindow = Math.min(maxWindow, targetWindow + 1);
+              cleanAcks = 0;
+            }
+          }
+        }
+        const window = effectiveWindow();
+        const acks: Array<Effect.Effect<void>> = [];
+        if (finished?.ack) acks.push(finished.ack);
+        if (inFlight.length < window) {
+          for (const entry of inFlight) {
+            if (entry.ack === null) continue;
+            acks.push(entry.ack);
+            entry.ack = null;
+          }
+        }
+        const next = inFlight.length < window ? pending : null;
+        if (next !== null) pending = null;
         // Forked: Chromium acks are paced and must not hold up input.
-        return yield* Effect.andThen(
-          ack ? Effect.forkScoped(ack) : Effect.void,
-          next ? sendFrame(next) : Effect.void,
-        );
+        yield* Effect.forEach(acks, (ack) => Effect.forkScoped(ack), { discard: true });
+        if (next !== null) yield* sendFrame(next);
       });
       const receiveInput = reader.pull.pipe(
         Effect.flatMap((chunks) => Effect.forEach(chunks, receive, { discard: true })),

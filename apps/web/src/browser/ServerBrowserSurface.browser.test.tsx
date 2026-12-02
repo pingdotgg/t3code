@@ -41,7 +41,10 @@ function setup() {
   }));
 }
 
-async function renderSurface(controller: PreviewStreamControl["controller"]) {
+async function renderSurface(
+  controller: PreviewStreamControl["controller"],
+  options: { readonly followSize?: boolean } = {},
+) {
   const container = document.createElement("div");
   container.style.cssText = "width: 400px; height: 300px; display: flex;";
   await using stack = new AsyncDisposableStack();
@@ -52,7 +55,7 @@ async function renderSurface(controller: PreviewStreamControl["controller"]) {
         threadId="thread-copy"
         tabId="tab-copy"
         visible
-        followSize={false}
+        followSize={options.followSize ?? false}
         className="flex-1"
       />,
       { container },
@@ -277,5 +280,74 @@ describe("ServerBrowserSurface frames", () => {
 
     await act(() => mocks.painted?.());
     expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+});
+
+describe("ServerBrowserSurface wheel scrolling", () => {
+  it("pipelines only full-size panels, sends the leading wheel immediately, and coalesces within a frame", async () => {
+    setup();
+    const mini = await renderSurface("you", { followSize: false });
+    expect(mocks.createClient.mock.calls.at(-1)![0]).not.toHaveProperty("window");
+    await mini.screen.unmount();
+    mocks.createClient.mockClear();
+
+    const { screen, canvas } = await renderSurface("you", { followSize: true });
+    await using _screen = screen;
+    expect(mocks.createClient.mock.calls.at(-1)![0]).toMatchObject({ window: 6 });
+
+    canvas.width = 400;
+    canvas.height = 300;
+    const handlers = mocks.createClient.mock.calls.at(-1)![1];
+    await act(() => {
+      mocks.painted?.();
+      handlers.onViewport({ width: 400, height: 300 });
+    });
+
+    using _timers = fakeTimers();
+    const rect = canvas.getBoundingClientRect();
+    const centerX = rect.left + rect.width / 2;
+    const centerY = rect.top + rect.height / 2;
+    const wheel = (dx: number, dy: number, clientX = centerX, clientY = centerY) => {
+      const event = new WheelEvent("wheel", {
+        deltaX: dx,
+        deltaY: dy,
+        deltaMode: WheelEvent.DOM_DELTA_PIXEL,
+        clientX,
+        clientY,
+        bubbles: true,
+        cancelable: true,
+      });
+      canvas.dispatchEvent(event);
+      return event;
+    };
+
+    // Leading wheel fires immediately (no rAF delay) with rounded integer CSS coordinates.
+    expect(wheel(0, 24).defaultPrevented).toBe(true);
+    expect(mocks.sent).toHaveLength(1);
+    const first = mocks.sent[0]!;
+    expect(first).toMatchObject({ type: "wheel", deltaX: 0, deltaY: 24, modifiers: 0 });
+    expect(Number.isInteger((first as { x: number }).x)).toBe(true);
+    expect(Number.isInteger((first as { y: number }).y)).toBe(true);
+    const { x, y } = first as { x: number; y: number };
+
+    // Subsequent same-direction wheels in the same frame coalesce until the next frame.
+    wheel(0, 16);
+    wheel(2, 20);
+    expect(mocks.sent).toHaveLength(1);
+
+    await act(() => vi.advanceTimersByTime(16));
+    expect(mocks.sent).toEqual([
+      { type: "wheel", x, y, deltaX: 0, deltaY: 24, modifiers: 0 },
+      { type: "wheel", x, y, deltaX: 2, deltaY: 36, modifiers: 0 },
+    ]);
+
+    // Direction reversal inside a frame flushes the earlier direction first.
+    wheel(0, 10);
+    wheel(0, -15);
+    await act(() => vi.advanceTimersByTime(16));
+    expect(mocks.sent.slice(2)).toEqual([
+      { type: "wheel", x, y, deltaX: 0, deltaY: 10, modifiers: 0 },
+      { type: "wheel", x, y, deltaX: 0, deltaY: -15, modifiers: 0 },
+    ]);
   });
 });

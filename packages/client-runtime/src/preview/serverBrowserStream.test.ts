@@ -248,3 +248,24 @@ describe("preview stream host setup", () => {
     expect(onHostSetup).toHaveBeenCalledExactlyOnceWith({ need: "libraries", command });
   });
 });
+
+describe("preview stream pipelining window", () => {
+  beforeEach(() => vi.stubGlobal("WebSocket", FakeSocket));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("includes window only when requested above 1", () => {
+    const callbacks = {
+      onFrame: vi.fn(),
+      onViewport: vi.fn(),
+      onConnectedChange: vi.fn(),
+      onUnauthorized: vi.fn(),
+    };
+    const single = createPreviewStreamClient(target, callbacks);
+    expect(new URL(FakeSocket.current.url).searchParams.get("window")).toBeNull();
+    single.stop();
+
+    const pipelined = createPreviewStreamClient({ ...target, window: 6 }, callbacks);
+    expect(new URL(FakeSocket.current.url).searchParams.get("window")).toBe("6");
+    pipelined.stop();
+  });
+});

@@ -107,12 +107,14 @@ const SavedProfilesJson = Schema.fromJsonString(
 const decodeSavedProfiles = Schema.decodeUnknownEffect(SavedProfilesJson);
 const encodeSavedProfiles = Schema.encodeSync(SavedProfilesJson);
 const RENDER_SCALE = 2;
-// Chromium allows three unacked frames, so 100 ms pacing caps viewers near 30 fps.
-const SCREENCAST_ACK_PACE_MS = 100;
-const SCREENCAST_SETTLE_MS = 200;
-const SCREENCAST_MOTION_FRAMES = 4;
-const SCREENCAST_MOTION_WINDOW_MS = 300;
-const SCREENCAST_MOTION_QUALITY = 50;
+// Active interaction paces up to 60 fps; idle pages pace evenly near 30 fps without burst stalls.
+const SCREENCAST_ACTIVE_INTERVAL_MS = 16;
+const SCREENCAST_IDLE_INTERVAL_MS = 33;
+const SCREENCAST_ACTIVE_WINDOW_MS = 500;
+const SCREENCAST_SETTLE_MS = 250;
+const SCREENCAST_MOTION_EVENTS = 2;
+const SCREENCAST_MOTION_WINDOW_MS = 200;
+const SCREENCAST_MOTION_QUALITY = 58;
 const HOST_RECONNECT_DELAY = "1 second";
 const DESKTOP_ATTACH_TIMEOUT = "10 seconds";
 // A viewer still is best-effort; a capture Chromium never answers must not hold the capture lock.
@@ -431,6 +433,7 @@ interface ViewerState {
   readonly pause: () => Promise<void>;
   readonly resume: () => Promise<void>;
   scrolledAt: number;
+  interactedAt: number;
 
   requestedSize: { width: number; height: number; order: number } | null;
 }
@@ -3487,8 +3490,10 @@ const make = Effect.gen(function* () {
         }
         return;
       }
-      case "wheel":
-        viewer.scrolledAt = Date.now();
+      case "wheel": {
+        const now = Date.now();
+        viewer.scrolledAt = now;
+        viewer.interactedAt = now;
         await session.send("Input.dispatchMouseEvent", {
           type: "mouseWheel",
           x: num(message.x),
@@ -3498,6 +3503,7 @@ const make = Effect.gen(function* () {
           modifiers,
         });
         return;
+      }
       case "key": {
         const key = typeof message.key === "string" ? message.key : "";
         const code = typeof message.code === "string" ? message.code : "";
@@ -3672,7 +3678,8 @@ const make = Effect.gen(function* () {
     let framesInFlight = 0;
     let mayHaveDropped = false;
     let motion = false;
-    const recentFrames: Array<number> = [];
+    let scrollBurstCount = 0;
+    let nextAckAt = 0;
     let screencastParams = Promise.resolve();
     let screencastScale = 1;
     const startScreencast = (scale: number) => {
@@ -3690,6 +3697,15 @@ const make = Effect.gen(function* () {
           .catch(constVoid);
       });
       return screencastParams;
+    };
+    const motionScale = () => {
+      const viewport = tab.desktop
+        ? (tab.desktopViewport ?? viewer.requestedSize)
+        : tab.page.viewportSize();
+      if (!viewport || viewport.width < 1 || viewport.height < 1) return 1;
+      // Only downscale HiDPI streams back toward 1x CSS pixels; 1x displays skip restarts.
+      const ratio = Math.max(viewport.width / input.maxWidth, viewport.height / input.maxHeight);
+      return ratio < 0.9 ? Math.max(0.5, ratio) : 1;
     };
     const viewer: ViewerState = {
       id: NodeCrypto.randomUUID(),
@@ -3739,6 +3755,7 @@ const make = Effect.gen(function* () {
       },
       resume: () => startScreencast(screencastScale),
       scrolledAt: 0,
+      interactedAt: 0,
       requestedSize: null,
     };
     yield* Effect.acquireRelease(
@@ -3762,7 +3779,8 @@ const make = Effect.gen(function* () {
     }
     broadcastControl(tab);
     pushFileChooser(tab);
-    const pushStill = async () => {
+    const pushStill = async (skipIfMotion = false) => {
+      if (skipIfMotion && motion) return;
       const data = await withCaptureLock(tab, async () => {
         let timer: ReturnType<typeof setTimeout> | undefined;
         try {
@@ -3776,7 +3794,9 @@ const make = Effect.gen(function* () {
           clearTimeout(timer);
         }
       }).catch(() => null);
-      if (data) viewer.push({ _tag: "frame", data: Buffer.from(data, "base64"), ack: Effect.void });
+      if (data && !(skipIfMotion && motion)) {
+        viewer.push({ _tag: "frame", data: Buffer.from(data, "base64"), ack: Effect.void });
+      }
     };
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
     yield* Effect.addFinalizer(() =>
@@ -3784,56 +3804,74 @@ const make = Effect.gen(function* () {
         if (settleTimer !== null) clearTimeout(settleTimer);
       }),
     );
-    let screencastStarted = false;
-    session.on("Page.screencastFrame", (frame) => {
-      screencastStarted = true;
-      if (framesInFlight > 0) mayHaveDropped = true;
-      framesInFlight += 1;
-      const arrivedAt = Date.now();
-      recentFrames.push(arrivedAt);
-      while (recentFrames[0]! < arrivedAt - SCREENCAST_MOTION_WINDOW_MS) recentFrames.shift();
-      if (
-        !motion &&
-        recentFrames.length >= SCREENCAST_MOTION_FRAMES &&
-        arrivedAt - viewer.scrolledAt < SCREENCAST_MOTION_WINDOW_MS
-      ) {
-        motion = true;
-        void startScreencast(0.5);
-      } else if (motion && arrivedAt - viewer.scrolledAt > SCREENCAST_SETTLE_MS) {
-        motion = false;
-        recentFrames.length = 0;
-        void startScreencast(1);
-      }
+    const scheduleSettle = () => {
       if (settleTimer !== null) clearTimeout(settleTimer);
       settleTimer = setTimeout(() => {
         settleTimer = null;
+        if (motion && Date.now() - viewer.scrolledAt < SCREENCAST_SETTLE_MS) {
+          scheduleSettle();
+          return;
+        }
         if (!motion && !mayHaveDropped) return;
         mayHaveDropped = false;
         if (motion) {
           motion = false;
-          recentFrames.length = 0;
+          scrollBurstCount = 0;
           void startScreencast(1);
         }
-        void pushStill();
+        void pushStill(true);
       }, SCREENCAST_SETTLE_MS);
+    };
+    const noteScroll = () => {
+      const now = Date.now();
+      const continuing = now - viewer.scrolledAt < SCREENCAST_MOTION_WINDOW_MS;
+      viewer.scrolledAt = now;
+      viewer.interactedAt = now;
+      nextAckAt = Math.min(nextAckAt, now);
+      scrollBurstCount = continuing ? scrollBurstCount + 1 : 1;
+      if (!motion && scrollBurstCount >= SCREENCAST_MOTION_EVENTS) {
+        const scale = motionScale();
+        if (scale < 1) {
+          motion = true;
+          void startScreencast(scale);
+        }
+      }
+      if (motion) scheduleSettle();
+    };
+    const noteInteraction = () => {
+      const now = Date.now();
+      viewer.interactedAt = now;
+      nextAckAt = Math.min(nextAckAt, now);
+    };
+    const ackScreencastFrame = (sessionId: number) => {
+      const now = Date.now();
+      const active = now - viewer.interactedAt < SCREENCAST_ACTIVE_WINDOW_MS;
+      const intervalMs = active ? SCREENCAST_ACTIVE_INTERVAL_MS : SCREENCAST_IDLE_INTERVAL_MS;
+      const ackAt = Math.max(now, nextAckAt);
+      nextAckAt = ackAt + intervalMs;
+      const release = () => {
+        framesInFlight -= 1;
+        return session.send("Page.screencastFrameAck", { sessionId }).catch(constVoid);
+      };
+      return ackAt <= now ? release() : sleepUntil(ackAt).then(release);
+    };
+    let screencastStarted = false;
+    session.on("Page.screencastFrame", (frame) => {
+      screencastStarted = true;
+      if (framesInFlight >= 2) mayHaveDropped = true;
+      framesInFlight += 1;
+      if (motion || mayHaveDropped) scheduleSettle();
       viewer.push({
         _tag: "frame",
         data: Buffer.from(frame.data, "base64"),
-        ack: Effect.promise(() =>
-          sleepUntil(arrivedAt + SCREENCAST_ACK_PACE_MS).then(() => {
-            framesInFlight -= 1;
-            return session
-              .send("Page.screencastFrameAck", { sessionId: frame.sessionId })
-              .catch(constVoid);
-          }),
-        ),
+        ack: Effect.promise(() => ackScreencastFrame(frame.sessionId)),
       });
     });
     void broadcastViewport(tab).catch(constVoid);
     yield* Effect.promise(() => startScreencast(1));
     // An idle page does not repaint for a new screencast, so the viewer
     // starts from a still unless a live frame beat it.
-    if (!screencastStarted) yield* Effect.forkScoped(Effect.promise(pushStill));
+    if (!screencastStarted) yield* Effect.forkScoped(Effect.promise(() => pushStill()));
     return {
       output,
       input: (raw: unknown) =>
@@ -3888,10 +3926,11 @@ const make = Effect.gen(function* () {
                   dispatch,
                 );
               } else if (message.type === "wheel") {
+                if (tab.control.controller === viewer.id) noteScroll();
                 // A reversal stays separate so scrolling clamped at an edge behaves as if unmerged.
                 await tab.control.humanLatest(
                   viewer.id,
-                  `wheel:${num(message.x)}:${num(message.y)}:${modifiersOf(message)}:${Math.sign(num(message.deltaX))}:${Math.sign(num(message.deltaY))}`,
+                  `wheel:${Math.round(num(message.x))}:${Math.round(num(message.y))}:${modifiersOf(message)}`,
                   message,
                   dispatch,
                   (waiting, next) => ({
@@ -3899,8 +3938,20 @@ const make = Effect.gen(function* () {
                     deltaX: num(waiting.deltaX) + num(next.deltaX),
                     deltaY: num(waiting.deltaY) + num(next.deltaY),
                   }),
+                  (waiting, next) =>
+                    num(waiting.deltaX) * num(next.deltaX) >= 0 &&
+                    num(waiting.deltaY) * num(next.deltaY) >= 0,
                 );
               } else {
+                if (
+                  tab.control.controller === viewer.id &&
+                  (message.type === "key" ||
+                    message.type === "text" ||
+                    (message.type === "mouse" &&
+                      (message.action !== "move" || num(message.buttons) !== 0)))
+                ) {
+                  noteInteraction();
+                }
                 const copyRead = await tab.control.human(viewer.id, () =>
                   dispatchViewerInput(tab, session, viewer, message),
                 );

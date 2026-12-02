@@ -160,10 +160,15 @@ export class SessionControl {
     input: A,
     run: (input: A) => Promise<void>,
     merge: (waiting: A, next: A) => A = (_waiting, next) => next,
+    canMerge: (waiting: A, next: A) => boolean = () => true,
   ): Promise<void> {
     if (this.closed || this.owner !== viewerId) return this.human(viewerId, () => run(input));
     const latest = this.latestHuman;
-    if (latest?.entry.viewerId === viewerId && latest.entry.key === key) {
+    if (
+      latest?.entry.viewerId === viewerId &&
+      latest.entry.key === key &&
+      canMerge(latest.entry.input as A, input)
+    ) {
       latest.entry.input = merge(latest.entry.input as A, input);
       latest.entry.run = run;
       return latest.result;

@@ -73,6 +73,8 @@ const TAP_SLOP_PX = 8;
 const MULTI_CLICK_MS = 500;
 const MULTI_CLICK_SLOP_PX = 4;
 const WHEEL_LINE_PX = 16;
+const PREVIEW_STREAM_WINDOW = 6;
+const MAX_PIXEL_RATIO = 2;
 // The server answers a new viewer with a still within seconds, so silence means Chromium is not painting.
 const NO_FRAME_TIMEOUT_MS = 10_000;
 
@@ -216,6 +218,7 @@ export function ServerBrowserSurface(props: {
   const pendingMoveRef = useRef<MouseInput | null>(null);
   const pendingWheelRef = useRef<WheelInput | null>(null);
   const inputFrameRef = useRef<number | null>(null);
+  const wheelSentThisFrameRef = useRef(false);
   const mouseButtonsRef = useRef(0);
   const mouseClicksRef = useRef({ left: 1, middle: 1, right: 1, none: 1 });
   const lastClickRef = useRef<{
@@ -247,6 +250,7 @@ export function ServerBrowserSurface(props: {
     if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);
     inputFrameRef.current = null;
     pendingMoveRef.current = pendingWheelRef.current = null;
+    wheelSentThisFrameRef.current = false;
     mouseButtonsRef.current = 0;
     mouseClicksRef.current = { left: 1, middle: 1, right: 1, none: 1 };
     lastClickRef.current = null;
@@ -256,31 +260,64 @@ export function ServerBrowserSurface(props: {
     inputRef.current?.blur();
   };
 
-  const flushInput = () => {
-    if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);
-    inputFrameRef.current = null;
+  const drainInput = () => {
     const move = pendingMoveRef.current;
     const wheel = pendingWheelRef.current;
     pendingMoveRef.current = null;
     pendingWheelRef.current = null;
     if (move) send(move);
     if (wheel) send(wheel);
+    return wheel !== null;
+  };
+
+  const flushFrame = () => {
+    inputFrameRef.current = null;
+    const sentWheel = drainInput();
+    wheelSentThisFrameRef.current = sentWheel;
+    if (sentWheel) inputFrameRef.current = requestAnimationFrame(flushFrame);
+  };
+
+  const flushInput = () => {
+    if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);
+    inputFrameRef.current = null;
+    wheelSentThisFrameRef.current = false;
+    drainInput();
   };
 
   const scheduleFlush = () => {
-    if (inputFrameRef.current === null) inputFrameRef.current = requestAnimationFrame(flushInput);
+    if (inputFrameRef.current === null) inputFrameRef.current = requestAnimationFrame(flushFrame);
   };
 
   const queueWheel = (point: PagePoint, deltaX: number, deltaY: number, modifiers: number) => {
+    const x = Math.round(point.x);
+    const y = Math.round(point.y);
+    const next: WheelInput = { type: "wheel", x, y, deltaX, deltaY, modifiers };
+    // Send the leading wheel immediately, then coalesce subsequent events until the next frame.
+    if (!wheelSentThisFrameRef.current && pendingWheelRef.current === null) {
+      drainInput();
+      send(next);
+      wheelSentThisFrameRef.current = true;
+      scheduleFlush();
+      return;
+    }
     const pending = pendingWheelRef.current;
-    pendingWheelRef.current = {
-      type: "wheel",
-      x: point.x,
-      y: point.y,
-      deltaX: (pending?.deltaX ?? 0) + deltaX,
-      deltaY: (pending?.deltaY ?? 0) + deltaY,
-      modifiers,
-    };
+    if (
+      pending &&
+      pending.x === x &&
+      pending.y === y &&
+      pending.modifiers === modifiers &&
+      pending.deltaX * deltaX >= 0 &&
+      pending.deltaY * deltaY >= 0
+    ) {
+      pendingWheelRef.current = {
+        ...pending,
+        deltaX: pending.deltaX + deltaX,
+        deltaY: pending.deltaY + deltaY,
+      };
+    } else {
+      if (pending) send(pending);
+      pendingWheelRef.current = next;
+    }
     scheduleFlush();
   };
 
@@ -350,7 +387,7 @@ export function ServerBrowserSurface(props: {
       capTimer = null;
       const size = sizeRef.current;
       if (!size) return;
-      const ratio = window.devicePixelRatio || 1;
+      const ratio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
       const width = Math.round(size.width * ratio);
       const height = Math.round(size.height * ratio);
       setCap((current) =>
@@ -404,7 +441,14 @@ export function ServerBrowserSurface(props: {
       firstFrame();
     });
     const client = createPreviewStreamClient(
-      { access, threadId, tabId, maxWidth: cap.width, maxHeight: cap.height },
+      {
+        access,
+        threadId,
+        tabId,
+        maxWidth: cap.width,
+        maxHeight: cap.height,
+        ...(followSize ? { window: PREVIEW_STREAM_WINDOW } : {}),
+      },
       {
         onFrame: (jpeg) => {
           unauthorizedRef.current = 0;

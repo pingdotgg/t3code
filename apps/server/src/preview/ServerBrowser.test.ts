@@ -2648,6 +2648,20 @@ it.effect.each([
     ],
   },
   {
+    name: "trackpad sub-pixel drift and perpendicular zero-delta transitions",
+    inputs: [
+      { type: "wheel", x: 100.1, y: 200.2, deltaX: 0, deltaY: 12 },
+      { type: "wheel", x: 100.4, y: 199.8, deltaX: 1, deltaY: 14 },
+      { type: "wheel", x: 100.2, y: 200.1, deltaX: 0, deltaY: 10 },
+      { type: "wheel", x: 100.3, y: 200.0, deltaX: -1, deltaY: 8 },
+    ],
+    expected: [
+      { type: "mouseMoved", x: -1 },
+      { type: "mouseWheel", deltaX: 1, deltaY: 36, modifiers: 0 },
+      { type: "mouseWheel", deltaX: -1, deltaY: 8, modifiers: 0 },
+    ],
+  },
+  {
     name: "text, navigation and resize boundaries",
     inputs: [
       { type: "mouse", action: "move", x: 1, buttons: 0, button: "none" },
@@ -2710,6 +2724,59 @@ it.effect.each([
       expect(dispatched).toMatchObject(testCase.expected);
     }),
   ).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "downscales only HiDPI screencasts during a scroll burst and leaves 1x streams steady",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { browser, tabId } = yield* ready;
+        const hiDpi = yield* browser.attachViewer({
+          ...viewerInput(tabId, true),
+          maxWidth: 2560,
+          maxHeight: 1600,
+        });
+        yield* hiDpi.input({ type: "takeControl" });
+        const hiDpiSession = contexts[0]!.sessions.at(-1)!;
+        hiDpiSession.send.mockClear();
+
+        // A single wheel notch stays crisp at full HiDPI resolution.
+        yield* hiDpi.input({ type: "wheel", x: 100, y: 100, deltaY: 40 });
+        expect(
+          hiDpiSession.send.mock.calls.filter(([method]) => method === "Page.startScreencast"),
+        ).toEqual([]);
+
+        // A continuous scroll burst immediately drops HiDPI down to 1x CSS pixels.
+        yield* hiDpi.input({ type: "wheel", x: 100, y: 100, deltaY: 40 });
+        yield* Effect.promise(() =>
+          vi.waitFor(() =>
+            expect(
+              hiDpiSession.send.mock.calls.filter(([method]) => method === "Page.startScreencast"),
+            ).toEqual([
+              ["Page.startScreencast", expect.objectContaining({ maxWidth: 1280, maxHeight: 800 })],
+            ]),
+          ),
+        );
+        yield* hiDpi.input({ type: "releaseControl" });
+
+        // A 1x viewer never restarts its screencast during scrolling.
+        const standard = yield* browser.attachViewer({
+          ...viewerInput(tabId, true),
+          maxWidth: 1280,
+          maxHeight: 800,
+        });
+        yield* standard.input({ type: "takeControl" });
+        const standardSession = contexts[0]!.sessions.at(-1)!;
+        standardSession.send.mockClear();
+        yield* standard.input({ type: "wheel", x: 100, y: 100, deltaY: 40 });
+        yield* standard.input({ type: "wheel", x: 100, y: 100, deltaY: 40 });
+        yield* standard.input({ type: "wheel", x: 100, y: 100, deltaY: 40 });
+        expect(
+          standardSession.send.mock.calls.filter(([method]) => method === "Page.startScreencast"),
+        ).toEqual([]);
+      }),
+    ).pipe(Effect.provide(layer)),
 );
 
 it.effect("only the controlling viewer's copy and cut keys reach its clipboard", () =>

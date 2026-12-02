@@ -217,6 +217,8 @@ export interface PreviewStreamTarget {
   readonly maxHeight: number;
   /** Passive viewers reduce their own access, including automatic control grants. */
   readonly interactive?: boolean;
+  /** Maximum unacknowledged frames allowed on the wire; defaults to 1. */
+  readonly window?: number;
 }
 
 export interface PreviewStreamEvents {
@@ -255,6 +257,9 @@ export function createPreviewStreamClient(
     maxHeight: String(Math.max(1, Math.round(target.maxHeight))),
   });
   if (target.interactive === false) query.set("interactive", "false");
+  if (target.window !== undefined && target.window > 1) {
+    query.set("window", String(Math.round(target.window)));
+  }
   const url = withDeviceHubQuery(`${target.access.wsBase}/ws?${query.toString()}`, target.access);
   let stopped = false;
   let socket: WebSocket | null = null;
@@ -479,6 +484,7 @@ export function createPreviewFramePainter(
   const context = canvas.getContext("2d");
   let stopped = false;
   let decoding = false;
+  let sized = false;
   let waiting: ArrayBuffer | null = null;
   const draw = (jpeg: ArrayBuffer) => {
     decoding = true;
@@ -488,11 +494,19 @@ export function createPreviewFramePainter(
           bitmap.close();
           return;
         }
-        if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
+        // Keep the existing backing store across motion-scale dips so Chromium does not reallocate it.
+        const sameAspect =
+          sized &&
+          canvas.width > 0 &&
+          canvas.height > 0 &&
+          Math.abs(bitmap.width * canvas.height - bitmap.height * canvas.width) <=
+            Math.max(bitmap.width, canvas.width);
+        if (!sameAspect || bitmap.width > canvas.width || bitmap.height > canvas.height) {
           canvas.width = bitmap.width;
           canvas.height = bitmap.height;
+          sized = true;
         }
-        context.drawImage(bitmap, 0, 0);
+        context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
         bitmap.close();
         onPainted?.();
       })

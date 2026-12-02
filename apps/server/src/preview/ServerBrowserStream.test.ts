@@ -19,6 +19,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
 import { HttpRouter, HttpServer } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
@@ -245,6 +246,123 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
     );
     yield* Deferred.succeed(invalidated, undefined);
     yield* Effect.promise(() => closed);
+  }),
+);
+
+it.effect("pipelines frames within the requested window and backs off under queuing delay", () =>
+  Effect.gen(function* () {
+    const output = yield* Queue.make<ServerBrowser.ServerBrowserViewerOutput>();
+    const released: number[] = [];
+    const ackedById = new Map<number, PromiseWithResolvers<void>>();
+    const frame = (id: number): ServerBrowser.ServerBrowserViewerOutput => {
+      const waiter = Promise.withResolvers<void>();
+      ackedById.set(id, waiter);
+      return {
+        _tag: "frame",
+        data: new Uint8Array([id]),
+        ack: Effect.sync(() => {
+          released.push(id);
+          waiter.resolve();
+        }),
+      };
+    };
+    const browser = ServerBrowser.ServerBrowser.of({
+      clearProfile: () => Effect.void,
+      profileReporter: Effect.succeed(() => Effect.void),
+      openDownload: () => Effect.succeedNone,
+      answerFileChooser: () => Effect.succeed(false),
+      attachViewer: () => Effect.succeed({ output, input: () => Effect.void }),
+    });
+    const services = yield* Layer.build(
+      HttpRouter.serve(
+        routeLayer.pipe(
+          Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
+          Layer.provide(platformLayer),
+        ),
+        { disableListenLog: true },
+      ).pipe(
+        Layer.provideMerge(NodeHttpServer.layerTest),
+        Layer.provide(makeAuth([AuthOrchestrationReadScope]).layer),
+      ),
+    );
+    const server = Context.get(services, HttpServer.HttpServer);
+    const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
+    const received: Array<number | string> = [];
+    const waiters: Array<{ readonly count: number; readonly resolve: () => void }> = [];
+    const awaitCount = (count: number) => {
+      if (received.length >= count) return Effect.void;
+      const waiter = Promise.withResolvers<void>();
+      waiters.push({ count, resolve: waiter.resolve });
+      return Effect.promise(() => waiter.promise);
+    };
+    const socket = yield* Effect.acquireRelease(
+      Effect.sync(
+        () =>
+          new WebSocket(
+            `${origin}/api/preview-stream/ws?threadId=thread&tabId=tab&window=4&wsTicket=one-use-ticket`,
+          ),
+      ),
+      (socket) => Effect.sync(() => socket.close()),
+    );
+    socket.binaryType = "arraybuffer";
+    socket.addEventListener("message", (event) => {
+      received.push(
+        typeof event.data === "string"
+          ? JSON.parse(event.data).type
+          : new Uint8Array(event.data as ArrayBuffer)[0]!,
+      );
+      for (let index = waiters.length - 1; index >= 0; index -= 1) {
+        if (received.length >= waiters[index]!.count) {
+          waiters.splice(index, 1)[0]!.resolve();
+        }
+      }
+    });
+
+    // Initial targetWindow is 2: frames 1 and 2 send before any ack, frame 1 acks on write,
+    // frames 3 and 4 coalesce in pending, and probe still jumps ahead.
+    yield* Queue.offerAll(output, [
+      frame(1),
+      frame(2),
+      frame(3),
+      frame(4),
+      { _tag: "probe", x: 0, y: 0, editable: false },
+    ]);
+    yield* awaitCount(3);
+    expect(received).toEqual([1, 2, "probe"]);
+    expect(released).toEqual([1, 3]);
+
+    // First ack drains frame 1 (baseline RTT = 0) and sends pending frame 4; window stays at 2
+    // until a full window of clean saturated acks completes.
+    socket.send(JSON.stringify({ type: "ack" }));
+    yield* awaitCount(4);
+    expect(received).toEqual([1, 2, "probe", 4]);
+    expect(released).toEqual([1, 3, 2]);
+
+    // Second clean saturated ack grows targetWindow from 2 to 3, releasing frame 4's ack.
+    socket.send(JSON.stringify({ type: "ack" }));
+    yield* Effect.promise(() => ackedById.get(4)!.promise);
+    yield* Queue.offerAll(output, [
+      frame(5),
+      frame(6),
+      frame(7),
+      { _tag: "probe", x: 1, y: 1, editable: true },
+    ]);
+    yield* awaitCount(7);
+    expect(received).toEqual([1, 2, "probe", 4, 5, 6, "probe"]);
+    expect(released).toEqual([1, 3, 2, 4, 5]);
+
+    // Sustained queuing delay shrinks the window back down without resetting baselineRttMs
+    // into the standing queue, so frame 7 waits behind a probe until the pipe drains to window 1.
+    yield* TestClock.adjust("15 seconds");
+    socket.send(JSON.stringify({ type: "ack" })); // frame 4 -> window 3 -> 2 (inFlight: [5, 6])
+    socket.send(JSON.stringify({ type: "ack" })); // frame 5 -> window 2 -> 1 (inFlight: [6])
+    yield* Queue.offer(output, { _tag: "probe", x: 2, y: 2, editable: false });
+    yield* awaitCount(8);
+    expect(received).toEqual([1, 2, "probe", 4, 5, 6, "probe", "probe"]);
+
+    socket.send(JSON.stringify({ type: "ack" })); // frame 6 -> inFlight drains, frame 7 sends
+    yield* awaitCount(9);
+    expect(received).toEqual([1, 2, "probe", 4, 5, 6, "probe", "probe", 7]);
   }),
 );
 
