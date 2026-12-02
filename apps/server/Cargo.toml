@@ -92,7 +92,7 @@ regex-syntax = { version = "0.8", default-features = false, features = ["std", "
 # Orbit NATS (Slice 2b): the managed target's `TARGET_NOTICES` over NATS on a WebSocket.
 # Pinned to the Orbit commit whose Gateway serves `nats_url`; `ws` turns on async-nats's
 # WebSocket transport. Orbit has no crates.io release of it.
-orbit-nats = { git = "https://github.com/hardimpactdev/orbit", rev = "f9f06d2cb1917ed750371897a5805e0af5b797fe", default-features = false, features = ["ws"] }
+orbit-nats = { git = "https://github.com/hardimpactdev/orbit", rev = "47c0ccc0be4969cc8be485233dc0933660fa0cec", default-features = false, features = ["ws"] }
 # The same git pin and features as orbit-nats, plus `websockets`, so one copy resolves:
 # conn-server builds the `ConnectOptions` itself (lab CA TLS, target credentials, the
 # disconnect callback). Pinned past 0.53.0 for upstream b8f5af176f: `native-certs` is optional

@@ -1,22 +1,21 @@
-//! Live Tasks updates: Orbit NATS (NATS `EVENTS` over WSS) or Orbit's Reverb (Pusher protocol
-//! 7), plus a 30 s poll.
+//! Live Tasks and profile updates: Orbit NATS (`EVENTS` + `PROFILE_NOTICES` over WSS) or Orbit's
+//! Reverb (Pusher protocol 7), plus a 30 s poll.
 //!
 //! Port of `packages/client-runtime/src/orbitGateway/tasksRealtime.ts` and
 //! `realtimeSubscription.ts`. The flow:
 //!
-//! 1. `GET /api/v1/realtime` (root call) gives `{ url, key, nats_url? }`.
+//! 1. `GET /api/v1/realtime` (root call, falling back to `GET /api/v1/conn/realtime` for
+//!    Collection-only peers) gives `{ url, key, nats_url? }`.
 //! 2. With a `nats_url` (`wss://` only), record events come from this connection's `EVENTS`
-//!    consumer (`orbit_nats::client::NatsClient::events`) over NATS on a WebSocket, with the
-//!    platform TLS verifier. The Gateway knows the caller by its WireGuard peer, so no
-//!    credential is sent. The Reverb socket still opens, for the private profile channel only.
-//! 3. Without one, the socket opens at `{url}/app/{key}?protocol=7&client=conn&version=1`. On
-//!    `pusher:connection_established`, `POST /api/v1/broadcasting/auth` signs
-//!    `{ socket_id, channel_name: "private-orbit" }`; the socket then sends `pusher:subscribe`.
+//!    consumer (`orbit_nats::client::NatsClient::events`) and profile notices come from
+//!    `PROFILE_NOTICES` (`orbit_nats::client::NatsClient::profile_notices`) over NATS on a
+//!    WebSocket, with the platform TLS verifier. No Reverb WebSocket is opened in NATS mode.
+//! 3. Without one, the Reverb socket opens at `{url}/app/{key}?protocol=7&client=conn&version=1`.
+//!    On `pusher:connection_established`, `POST /api/v1/broadcasting/auth` signs
+//!    `{ socket_id, channel_name: "private-orbit" }`; the socket then sends `pusher:subscribe`,
+//!    and `private-conn-profile.<key>` (from `GET /api/v1/conn/me`) is also subscribed on Reverb.
 //! 4. Once the NATS consumer opens or `pusher_internal:subscription_succeeded` arrives the
 //!    follower is `Live`, and task notices become [`TasksInvalidation`]s, coalesced over 250 ms.
-//!
-//! `private-conn-profile.<key>` (from `GET /api/v1/conn/me`) stays on Reverb in both modes, as
-//! Orbit's NATS slice keeps it there.
 //!
 //! Notices only invalidate: the read that follows is authoritative. A full list refresh also runs
 //! every 30 s, live or not, because metric-only changes emit no event. While not live, every
@@ -27,8 +26,9 @@ use std::time::Duration;
 
 use futures::future::BoxFuture;
 use futures::{SinkExt, StreamExt};
-use orbit_nats::client::{EventSubscription, NatsClient};
-use orbit_nats::events::{EventEnvelope, RecordEventType, RecordId};
+use orbit_nats::client::{EventSubscription, NatsClient, ProfileNoticeSubscription};
+use orbit_nats::events::{EventEnvelope, ProfileUpdatedNotice, RecordEventType, RecordId};
+use orbit_nats::ids::ProfileEventKey;
 use serde_json::{Map, Value, json};
 use tokio::net::TcpStream;
 use tokio::sync::{broadcast, mpsc, watch};
@@ -208,6 +208,14 @@ fn explicit_wss_authority(raw: &str) -> bool {
 #[error("nats_url is not a wss:// URL")]
 pub struct NatsUrlError;
 
+/// Extracts the 32-lowercase-hex [`ProfileEventKey`] from a `private-conn-profile.<key>` channel
+/// name. Returns `None` for any other format.
+#[must_use]
+pub fn parse_profile_event_key(channel: &str) -> Option<ProfileEventKey> {
+    let raw = channel.strip_prefix("private-conn-profile.")?;
+    raw.parse().ok()
+}
+
 /// The record events of one NATS subscription.
 pub trait NatsEvents: Send {
     /// The next event; `Ok(None)` or `Err` end the subscription.
@@ -217,6 +225,20 @@ pub trait NatsEvents: Send {
 /// Opens a NATS subscription at a `wss://` URL. Tests swap in a scripted one.
 pub type NatsOpener =
     Arc<dyn Fn(Url) -> BoxFuture<'static, Result<Box<dyn NatsEvents>, String>> + Send + Sync>;
+
+/// The profile update notices of one NATS subscription.
+pub trait NatsProfileNotices: Send {
+    /// The next notice; `Ok(None)` or `Err` end the subscription.
+    fn next_notice(&mut self) -> BoxFuture<'_, Result<Option<ProfileUpdatedNotice>, String>>;
+}
+
+/// Opens a NATS profile notice subscription at a `wss://` URL for one [`ProfileEventKey`].
+/// Tests swap in a scripted one.
+pub type ProfileNatsOpener = Arc<
+    dyn Fn(Url, ProfileEventKey) -> BoxFuture<'static, Result<Box<dyn NatsProfileNotices>, String>>
+        + Send
+        + Sync,
+>;
 
 /// The live NATS link: the `EVENTS` consumer and the flag async-nats raises when the socket drops.
 struct LiveNatsEvents {
@@ -263,7 +285,14 @@ fn nats_connect_options(
 /// Everything but TLS: only the URL the Gateway named (a server the broker advertises could be
 /// `ws://`), the reconnect bound, and `lost` raised when the socket drops or the client closes.
 fn nats_policy(lost: watch::Sender<bool>) -> async_nats::ConnectOptions {
-    async_nats::ConnectOptions::new()
+    apply_nats_policy(async_nats::ConnectOptions::new(), lost)
+}
+
+fn apply_nats_policy(
+    options: async_nats::ConnectOptions,
+    lost: watch::Sender<bool>,
+) -> async_nats::ConnectOptions {
+    options
         .ignore_discovered_servers()
         .connection_timeout(HANDSHAKE)
         .max_reconnects(NATS_MAX_RECONNECTS)
@@ -295,6 +324,109 @@ fn open_nats(url: Url) -> BoxFuture<'static, Result<Box<dyn NatsEvents>, String>
             .map_err(|e| e.to_string())?;
         Ok(Box::new(LiveNatsEvents { subscription, lost }) as Box<dyn NatsEvents>)
     })
+}
+
+/// The live NATS profile link: the `PROFILE_NOTICES` consumer and the disconnect flag.
+struct LiveNatsProfileNotices {
+    subscription: ProfileNoticeSubscription,
+    lost: watch::Receiver<bool>,
+}
+
+impl NatsProfileNotices for LiveNatsProfileNotices {
+    fn next_notice(&mut self) -> BoxFuture<'_, Result<Option<ProfileUpdatedNotice>, String>> {
+        Box::pin(async move {
+            loop {
+                tokio::select! {
+                    _ = self.lost.wait_for(|lost| *lost) => return Err("NATS disconnected".into()),
+                    next = self.subscription.next() => match next {
+                        Ok(Some((notice, _))) => return Ok(Some(notice)),
+                        Ok(None) => return Ok(None),
+                        Err(error) if error.is::<serde_json::Error>() => {}
+                        Err(error) => return Err(error.to_string()),
+                    },
+                }
+            }
+        })
+    }
+}
+
+/// Connect options for a `PROFILE_NOTICES` connection: sets `user = "conn-profile:<key>"` via
+/// `with_auth_callback` with `password: None` so the NATS `CONNECT` message carries only `user`
+/// and no `pass` credential (required by Orbit Gateway's `NodeBusAccess::realtimeIdentity`).
+fn profile_nats_connect_options(
+    tls: rustls::ClientConfig,
+    lost: watch::Sender<bool>,
+    key: &ProfileEventKey,
+) -> async_nats::ConnectOptions {
+    let user = format!("conn-profile:{key}");
+    let options = async_nats::ConnectOptions::with_auth_callback(move |_| {
+        let mut auth = async_nats::Auth::new();
+        auth.username = Some(user.clone());
+        std::future::ready(Ok::<_, async_nats::AuthError>(auth))
+    });
+    apply_nats_policy(options, lost).tls_client_config(tls)
+}
+
+/// Connects to Orbit NATS with the platform TLS verifier and `user = "conn-profile:<key>"`
+/// (without `pass`) and opens the `PROFILE_NOTICES` consumer for `key`.
+fn open_profile_nats(
+    url: Url,
+    key: ProfileEventKey,
+) -> BoxFuture<'static, Result<Box<dyn NatsProfileNotices>, String>> {
+    Box::pin(async move {
+        let tls = platform_tls_config().map_err(|e| e.to_string())?;
+        let (lost_tx, lost) = watch::channel(false);
+        let client = profile_nats_connect_options(tls, lost_tx, &key)
+            .connect(url.as_str())
+            .await
+            .map_err(|e| e.to_string())?;
+        let subscription = NatsClient::new(client)
+            .profile_notices(&key)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(Box::new(LiveNatsProfileNotices { subscription, lost }) as Box<dyn NatsProfileNotices>)
+    })
+}
+
+/// What the NATS profile task tells the follower.
+#[derive(Debug)]
+enum ProfileNatsItem {
+    Open,
+    Notice(ProfileUpdatedNotice),
+}
+
+/// A running NATS `PROFILE_NOTICES` subscription. Dropping it aborts its pull task and closes
+/// the client cleanly.
+struct ProfileNatsFeed {
+    items: mpsc::Receiver<ProfileNatsItem>,
+    task: JoinHandle<()>,
+}
+
+impl Drop for ProfileNatsFeed {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl ProfileNatsFeed {
+    fn spawn(opener: &ProfileNatsOpener, url: Url, key: ProfileEventKey) -> Self {
+        let (sender, items) = mpsc::channel(NATS_BUFFER);
+        let open = opener(url, key);
+        let task = tokio::spawn(async move {
+            let Ok(Ok(mut notices)) = timeout(HANDSHAKE, open).await else {
+                return;
+            };
+            if sender.send(ProfileNatsItem::Open).await.is_err() {
+                return;
+            }
+            while let Ok(Some(notice)) = notices.next_notice().await {
+                if sender.send(ProfileNatsItem::Notice(notice)).await.is_err() {
+                    return;
+                }
+            }
+        });
+        Self { items, task }
+    }
 }
 
 /// What the NATS task tells the follower.
@@ -383,14 +515,38 @@ pub fn follow_orbit_tasks(
     runtime: &tokio::runtime::Handle,
     client: OrbitTasksClient,
 ) -> TasksFollower {
-    follow_with_nats(runtime, client, Arc::new(open_nats), Timing::LIVE)
+    follow_with_openers(
+        runtime,
+        client,
+        Arc::new(open_nats),
+        Arc::new(open_profile_nats),
+        Timing::LIVE,
+    )
 }
 
 /// [`follow_orbit_tasks`] with the NATS connection and the clock supplied, for tests.
+#[cfg(test)]
 fn follow_with_nats(
     runtime: &tokio::runtime::Handle,
     client: OrbitTasksClient,
     nats_opener: NatsOpener,
+    timing: Timing,
+) -> TasksFollower {
+    follow_with_openers(
+        runtime,
+        client,
+        nats_opener,
+        Arc::new(open_profile_nats),
+        timing,
+    )
+}
+
+/// [`follow_orbit_tasks`] with both NATS openers and the clock supplied, for tests.
+fn follow_with_openers(
+    runtime: &tokio::runtime::Handle,
+    client: OrbitTasksClient,
+    nats_opener: NatsOpener,
+    profile_nats_opener: ProfileNatsOpener,
     timing: Timing,
 ) -> TasksFollower {
     let (sender, status) = watch::channel(TasksLiveStatus::Connecting);
@@ -402,6 +558,7 @@ fn follow_with_nats(
         events.clone(),
         profile_channel_rx,
         nats_opener,
+        profile_nats_opener,
         timing,
     ));
     TasksFollower {
@@ -525,6 +682,13 @@ async fn next_nats(nats: &mut Option<NatsFeed>) -> Option<NatsItem> {
     }
 }
 
+async fn next_profile_nats(nats: &mut Option<ProfileNatsFeed>) -> Option<ProfileNatsItem> {
+    match nats {
+        Some(nats) => nats.items.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
 async fn next_message(socket: &mut Option<Socket>) -> Option<Result<Message, ()>> {
     match socket {
         Some(socket) => socket.next().await.map(|item| item.map_err(|_| ())),
@@ -545,11 +709,16 @@ struct Follow {
     status: watch::Sender<TasksLiveStatus>,
     events: broadcast::Sender<OrbitRealtimeEvent>,
     nats_opener: NatsOpener,
+    profile_nats_opener: ProfileNatsOpener,
     timing: Timing,
-    /// Whether the Gateway named a `nats_url` at the last `GET /realtime`: record events then come
-    /// from `nats`, and the Reverb socket carries the profile channel only.
+    /// Whether the Gateway named a `nats_url` at the last realtime discovery: record events come
+    /// from `nats`, profile notices come from `profile_nats`, and no Reverb socket is opened.
     nats_mode: bool,
+    nats_url: Option<Url>,
     nats: Option<NatsFeed>,
+    profile_nats: Option<ProfileNatsFeed>,
+    profile_nats_key: Option<ProfileEventKey>,
+    profile_nats_open: bool,
     socket: Option<Socket>,
     socket_id: Option<String>,
     desired_profile_channel: Option<String>,
@@ -652,16 +821,32 @@ impl Follow {
         self.profile_backoff = (self.profile_backoff * 2).min(self.timing.profile_retry_max);
     }
 
+    /// Closes the NATS profile notice feed and clears its active key state.
+    fn drop_profile_nats(&mut self) {
+        self.profile_nats = None;
+        self.profile_nats_key = None;
+        self.profile_nats_open = false;
+    }
+
+    /// Parses the desired `private-conn-profile.<32-hex>` channel into a [`ProfileEventKey`].
+    fn desired_profile_event_key(&self) -> Option<ProfileEventKey> {
+        self.desired_profile_channel
+            .as_deref()
+            .and_then(parse_profile_event_key)
+    }
+
     /// No realtime at all: poll until the next attempt.
     fn fallback(&mut self) {
         self.drop_socket();
         self.nats = None;
+        self.nats_url = None;
+        self.drop_profile_nats();
         self.live = false;
         self.publish(TasksLiveStatus::Polling);
     }
 
-    /// The Reverb socket failed. In NATS mode only the profile channel goes with it; the
-    /// NATS link keeps the record events live.
+    /// The Reverb socket failed. In NATS mode no Reverb socket is used; in Reverb mode fall back
+    /// to polling.
     fn socket_failed(&mut self) {
         if self.nats_mode {
             self.drop_socket();
@@ -670,9 +855,8 @@ impl Follow {
         }
     }
 
-    /// The NATS link failed or refused: record events wait for the next attempt. The Reverb
-    /// socket stays for the profile channel; it never takes over `private-orbit` while the
-    /// Gateway names a `nats_url`.
+    /// The NATS `EVENTS` link failed or refused: record events wait for the next attempt.
+    /// `profile_nats` is independent and stays open.
     fn nats_failed(&mut self) {
         self.nats = None;
         if self.nats_mode {
@@ -681,7 +865,54 @@ impl Follow {
         }
     }
 
+    /// The NATS `PROFILE_NOTICES` link ended or failed to open: back off and emit
+    /// [`OrbitRealtimeEvent::ProfileChanged`] so the owning client refreshes `GET /api/v1/conn/me`
+    /// (renewing an expired key) and pulls missed profile settings.
+    fn profile_nats_failed(&mut self) {
+        self.drop_profile_nats();
+        if self.nats_mode && self.desired_profile_event_key().is_some() {
+            self.retry_profile_later();
+            self.enqueue_orbit_event(OrbitRealtimeEvent::ProfileChanged);
+        }
+    }
+
+    /// The NATS `PROFILE_NOTICES` consumer opened, or delivered a profile update notice.
+    fn handle_profile_nats(&mut self, item: ProfileNatsItem) {
+        match item {
+            ProfileNatsItem::Open => {
+                self.profile_nats_open = true;
+                self.profile_backoff = self.timing.profile_retry_min;
+                self.profile_retry_at = None;
+            }
+            ProfileNatsItem::Notice(_notice) => {
+                self.enqueue_orbit_event(OrbitRealtimeEvent::ProfileChanged);
+            }
+        }
+    }
+
     async fn sync_profile_subscription(&mut self) {
+        if self.nats_mode {
+            let desired = self.desired_profile_event_key();
+            if self.profile_nats_key == desired
+                && (desired.is_none() || self.profile_nats.is_some())
+            {
+                if self.profile_nats_open || desired.is_none() {
+                    self.profile_retry_at = None;
+                }
+                return;
+            }
+            self.drop_profile_nats();
+            let Some(key) = desired else {
+                self.profile_retry_at = None;
+                return;
+            };
+            let Some(url) = self.nats_url.clone() else {
+                return;
+            };
+            self.profile_nats_key = Some(key.clone());
+            self.profile_nats = Some(ProfileNatsFeed::spawn(&self.profile_nats_opener, url, key));
+            return;
+        }
         if !self.reverb_ready {
             return;
         }
@@ -739,59 +970,86 @@ impl Follow {
         }
     }
 
-    /// Whether [`Follow::connect`] has anything to open: the Reverb socket, or in NATS mode a
-    /// NATS link that is neither live nor opening. A Reverb socket that is still subscribing is
-    /// left to its handshake deadline.
+    /// Whether [`Follow::connect`] has anything to open: in NATS mode, an `EVENTS` link that is
+    /// neither live nor opening (or a missing `nats_url` when a profile key is set); in Reverb
+    /// mode, a missing Reverb socket.
     fn needs_connect(&self) -> bool {
-        self.socket.is_none() || (self.nats_mode && !self.live && self.nats.is_none())
+        if self.nats_mode {
+            (!self.live && self.nats.is_none())
+                || (self.nats_url.is_none() && self.desired_profile_event_key().is_some())
+        } else {
+            self.socket.is_none()
+        }
     }
 
-    /// Reads `GET /realtime` and opens what is missing: the NATS link (when it names one) or
-    /// `private-orbit` on Reverb, and the Reverb socket.
+    /// Reads `GET /api/v1/realtime` (falling back to `GET /api/v1/conn/realtime` for
+    /// Collection-only peers) and opens what is missing: in NATS mode, the `EVENTS` and
+    /// `PROFILE_NOTICES` feeds (with zero Reverb socket); in legacy mode, the Reverb socket.
     async fn connect(&mut self) {
         if !self.needs_connect() {
             return;
         }
-        let Some(config) = request(&*self.transport, "/realtime", None).await else {
-            // Discovery failed. A Reverb socket that still works stays: in NATS mode it is the
-            // profile channel's only path. Record events wait for the next attempt.
-            if !self.live {
-                self.nats = None;
-                self.publish(TasksLiveStatus::Polling);
-            }
-            return;
-        };
+        let (config, root_realtime) =
+            if let Some(config) = request(&*self.transport, "/realtime", None).await {
+                (config, true)
+            } else if let Some(config) = conn_request(&*self.transport, "/realtime", None).await {
+                (config, false)
+            } else {
+                if !self.live {
+                    self.nats = None;
+                    self.publish(TasksLiveStatus::Polling);
+                }
+                return;
+            };
         let nats = nats_endpoint(&config);
         let nats_mode = nats != Ok(None);
         if nats_mode != self.nats_mode {
-            // The transport for record events changed: start over on it. A Reverb socket
-            // opened for the other mode subscribed other channels.
+            // The transport changed: start over on the new one.
             self.nats_mode = nats_mode;
             self.nats = None;
+            self.nats_url = None;
+            self.drop_profile_nats();
             self.live = false;
             self.drop_socket();
         }
         match nats {
             Ok(Some(url)) => {
-                if !self.live && self.nats.is_none() {
+                // Never keep a Reverb socket open in NATS mode.
+                self.drop_socket();
+                if self.nats_url.as_ref() != Some(&url) {
+                    self.nats_url = Some(url.clone());
+                    self.drop_profile_nats();
+                }
+                if root_realtime && !self.live && self.nats.is_none() {
                     self.nats = Some(NatsFeed::spawn(&self.nats_opener, url));
+                } else if !root_realtime && !self.live {
+                    self.publish(TasksLiveStatus::Polling);
+                }
+                if self.profile_retry_at.is_none() {
+                    self.sync_profile_subscription().await;
                 }
             }
-            Err(NatsUrlError) => self.nats_failed(),
-            Ok(None) => {}
-        }
-        if self.socket.is_none() {
-            match open_reverb(&config).await {
-                Some(socket) => {
-                    self.socket = Some(socket);
-                    self.socket_id = None;
-                    self.subscribed_profile_channel = None;
-                    self.pending_profile_channel = None;
-                    self.profile_ack_deadline = None;
-                    self.reverb_ready = false;
-                    self.handshake = Some(Instant::now() + HANDSHAKE);
+            Err(NatsUrlError) => {
+                self.nats_url = None;
+                self.drop_profile_nats();
+                self.drop_socket();
+                self.nats_failed();
+            }
+            Ok(None) => {
+                if self.socket.is_none() {
+                    match open_reverb(&config).await {
+                        Some(socket) => {
+                            self.socket = Some(socket);
+                            self.socket_id = None;
+                            self.subscribed_profile_channel = None;
+                            self.pending_profile_channel = None;
+                            self.profile_ack_deadline = None;
+                            self.reverb_ready = false;
+                            self.handshake = Some(Instant::now() + HANDSHAKE);
+                        }
+                        None => self.socket_failed(),
+                    }
                 }
-                None => self.socket_failed(),
             }
         }
     }
@@ -937,6 +1195,7 @@ async fn run(
     events: broadcast::Sender<OrbitRealtimeEvent>,
     mut profile_channel_rx: watch::Receiver<Option<String>>,
     nats_opener: NatsOpener,
+    profile_nats_opener: ProfileNatsOpener,
     timing: Timing,
 ) {
     let transport = client.transport();
@@ -947,9 +1206,14 @@ async fn run(
         status,
         events,
         nats_opener,
+        profile_nats_opener,
         timing,
         nats_mode: false,
+        nats_url: None,
         nats: None,
+        profile_nats: None,
+        profile_nats_key: None,
+        profile_nats_open: false,
         socket: None,
         socket_id: None,
         desired_profile_channel: initial_profile_channel,
@@ -980,6 +1244,10 @@ async fn run(
             item = next_nats(&mut follow.nats) => match item {
                 Some(item) => follow.handle_nats(item),
                 None => follow.nats_failed(),
+            },
+            item = next_profile_nats(&mut follow.profile_nats) => match item {
+                Some(item) => follow.handle_profile_nats(item),
+                None => follow.profile_nats_failed(),
             },
             changed = profile_channel_rx.changed() => {
                 if changed.is_ok() {
@@ -1099,6 +1367,8 @@ mod tests {
         nats_url: Option<Value>,
         /// `GET /realtime` answers 503 while set.
         fail_realtime: AtomicBool,
+        /// Root `GET /api/v1/realtime` answers 403 while set (Collection-only peer).
+        fail_root_realtime: AtomicBool,
         realtime_calls: AtomicUsize,
         /// How many profile channel authorizations still answer 503.
         profile_auth_failures: AtomicUsize,
@@ -1111,6 +1381,7 @@ mod tests {
                 seen: Mutex::new(Vec::new()),
                 nats_url,
                 fail_realtime: AtomicBool::new(false),
+                fail_root_realtime: AtomicBool::new(false),
                 realtime_calls: AtomicUsize::new(0),
                 profile_auth_failures: AtomicUsize::new(0),
             }
@@ -1136,6 +1407,7 @@ mod tests {
             let refused = if request.path == "/realtime" {
                 self.realtime_calls.fetch_add(1, Ordering::SeqCst);
                 self.fail_realtime.load(Ordering::SeqCst)
+                    || (request.root && self.fail_root_realtime.load(Ordering::SeqCst))
             } else if request.path == "/broadcasting/auth" && !request.root {
                 self.profile_auth_failures
                     .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
@@ -1618,7 +1890,7 @@ mod tests {
     /// What a test can do to the Reverb stand-in: push `(event, channel)` frames to every
     /// open socket, and count the sockets it accepted.
     struct ReverbControl {
-        push: broadcast::Sender<(String, String)>,
+        _push: broadcast::Sender<(String, String)>,
         accepts: Arc<AtomicUsize>,
     }
 
@@ -1652,7 +1924,7 @@ mod tests {
         let (push, _) = broadcast::channel::<(String, String)>(16);
         let accepts = Arc::new(AtomicUsize::new(0));
         let control = ReverbControl {
-            push: push.clone(),
+            _push: push.clone(),
             accepts: accepts.clone(),
         };
         tokio::spawn(async move {
@@ -1738,28 +2010,140 @@ mod tests {
         assert!(reached.is_ok_and(|r| r.is_ok()), "never {wanted:?}");
     }
 
-    /// With a `nats_url`, record events come from the NATS link, `private-orbit` is never
-    /// subscribed on Reverb, and the profile channel still is.
+    struct ScriptedProfileNotices {
+        items: mpsc::UnboundedReceiver<Result<Option<ProfileUpdatedNotice>, String>>,
+    }
+
+    impl NatsProfileNotices for ScriptedProfileNotices {
+        fn next_notice(&mut self) -> BoxFuture<'_, Result<Option<ProfileUpdatedNotice>, String>> {
+            Box::pin(async move {
+                self.items
+                    .recv()
+                    .await
+                    .unwrap_or_else(|| Err("scripted profile stream closed".into()))
+            })
+        }
+    }
+
+    #[derive(Default)]
+    struct ScriptedProfileNats {
+        opened: Arc<Mutex<Vec<(String, ProfileEventKey)>>>,
+        feeds: Arc<
+            Mutex<
+                std::collections::VecDeque<
+                    Result<
+                        mpsc::UnboundedReceiver<Result<Option<ProfileUpdatedNotice>, String>>,
+                        String,
+                    >,
+                >,
+            >,
+        >,
+    }
+
+    impl ScriptedProfileNats {
+        fn feed(&self) -> mpsc::UnboundedSender<Result<Option<ProfileUpdatedNotice>, String>> {
+            let (tx, rx) = mpsc::unbounded_channel();
+            if let Ok(mut feeds) = self.feeds.lock() {
+                feeds.push_back(Ok(rx));
+            }
+            tx
+        }
+
+        fn refuse_next(&self) {
+            if let Ok(mut feeds) = self.feeds.lock() {
+                feeds.push_back(Err("profile NATS refused".to_owned()));
+            }
+        }
+
+        fn opened(&self) -> Vec<(String, ProfileEventKey)> {
+            self.opened
+                .lock()
+                .map(|opened| opened.clone())
+                .unwrap_or_default()
+        }
+
+        fn opener(&self) -> ProfileNatsOpener {
+            let opened = self.opened.clone();
+            let feeds = self.feeds.clone();
+            Arc::new(move |url, key| {
+                let opened = opened.clone();
+                let feeds = feeds.clone();
+                Box::pin(async move {
+                    if let Ok(mut opened) = opened.lock() {
+                        opened.push((url.to_string(), key));
+                    }
+                    let next = feeds.lock().ok().and_then(|mut feeds| feeds.pop_front());
+                    match next {
+                        Some(Ok(items)) => Ok(Box::new(ScriptedProfileNotices { items })
+                            as Box<dyn NatsProfileNotices>),
+                        Some(Err(err)) => Err(err),
+                        None => Err("no scripted profile NATS feed".to_owned()),
+                    }
+                })
+            })
+        }
+    }
+
+    const KEY_A: &str = "0123456789abcdef0123456789abcdef";
+    const KEY_B: &str = "fedcba9876543210fedcba9876543210";
+
+    #[test]
+    fn parses_valid_profile_event_key_and_rejects_invalid() {
+        assert_eq!(
+            parse_profile_event_key(&format!("private-conn-profile.{KEY_A}"))
+                .map(|k| k.to_string()),
+            Some(KEY_A.to_owned())
+        );
+        for invalid in [
+            KEY_A,
+            "private-conn-profile.",
+            "private-conn-profile.abcdef",
+            "private-conn-profile.0123456789ABCDEF0123456789ABCDEF",
+            "private-orbit",
+        ] {
+            assert_eq!(
+                parse_profile_event_key(invalid),
+                None,
+                "expected invalid: {invalid}"
+            );
+        }
+    }
+
+    /// With a `nats_url`, both `EVENTS` and `PROFILE_NOTICES` run over NATS and **no Reverb
+    /// WebSocket is ever opened** (even when `url`/`key` are also returned by Gateway).
     #[tokio::test]
-    async fn follows_events_over_the_nats_and_keeps_the_profile_channel_on_reverb() {
-        let (address, mut frames, _) = reverb_server().await;
+    async fn follows_events_and_profile_over_nats_without_opening_reverb() {
+        let (address, _frames, control) = reverb_server().await;
         let transport = nats_transport(address, json!("wss://10.44.0.1:4223"));
         let nats = ScriptedNats::default();
         let events_tx = nats.feed();
+        let profile_nats = ScriptedProfileNats::default();
+        let profile_tx = profile_nats.feed();
         let client = OrbitTasksClient::new(transport.clone());
         let mut invalidations = client.subscribe();
-        let follower = follow_with_nats(
+        let follower = follow_with_openers(
             &tokio::runtime::Handle::current(),
             client,
             nats.opener(),
+            profile_nats.opener(),
             Timing::LIVE,
         );
         let mut events = follower.subscribe_events();
-        let profile_channel = "private-conn-profile.abcdef0123456789";
-        follower.set_profile_channel(Some(profile_channel.to_owned()));
+        let profile_channel = format!("private-conn-profile.{KEY_A}");
+        follower.set_profile_channel(Some(profile_channel));
 
         wait_status(&follower, TasksLiveStatus::Live).await;
         assert_eq!(nats.opened(), vec!["wss://10.44.0.1:4223/".to_owned()]);
+        wait_until("profile NATS opened", || profile_nats.opened().len() == 1).await;
+        assert_eq!(profile_nats.opened()[0].0, "wss://10.44.0.1:4223/");
+        assert_eq!(profile_nats.opened()[0].1.to_string(), KEY_A);
+        // Zero Reverb sockets opened in NATS mode.
+        assert_eq!(
+            control.accepts.load(Ordering::SeqCst),
+            0,
+            "Reverb socket must not open in NATS mode"
+        );
+
         // The NATS link's own list refresh.
         let first = timeout(Duration::from_secs(2), invalidations.recv()).await;
         assert_eq!(
@@ -1767,15 +2151,12 @@ mod tests {
             Some(TasksInvalidation::List)
         );
 
-        let subscribe = timeout(Duration::from_secs(5), frames.recv()).await;
-        let subscribe = subscribe.ok().flatten().unwrap_or_default();
-        assert_eq!(subscribe["event"], "pusher:subscribe");
-        assert_eq!(subscribe["data"]["channel"], profile_channel);
-        let profile = timeout(Duration::from_secs(5), events.recv()).await;
-        assert_eq!(
-            profile.ok().and_then(Result::ok),
-            Some(OrbitRealtimeEvent::ProfileChanged)
-        );
+        // Incoming ProfileUpdatedNotice emits OrbitRealtimeEvent::ProfileChanged.
+        let _ = profile_tx.send(Ok(Some(ProfileUpdatedNotice {
+            profile_id: 1,
+            version: 2,
+        })));
+        profile_changed(&mut events).await;
 
         for event in [
             envelope("task_group.updated", json!(7), json!({ "id": 7 })),
@@ -1795,20 +2176,18 @@ mod tests {
             Some(OrbitRealtimeEvent::FleetChanged)
         );
 
-        // Reverb was asked for the profile channel only: no `private-orbit` auth or subscribe.
-        let seen = transport.seen.lock().map(|s| s.clone()).unwrap_or_default();
-        assert!(seen.iter().all(|r| {
-            !r.body
-                .as_deref()
-                .is_some_and(|b| b.contains(CHANNEL) && !b.contains(profile_channel))
-        }));
-        while let Ok(frame) = frames.try_recv() {
-            assert_ne!(frame["data"]["channel"], CHANNEL, "{frame}");
-        }
+        // Still zero Reverb sockets or broadcasting/auth calls.
+        assert_eq!(control.accepts.load(Ordering::SeqCst), 0);
+        assert_eq!(transport.profile_auths(), 0);
 
-        // The NATS link ends: record events wait for the next attempt; the profile channel stays.
+        // The NATS `EVENTS` link ends: record events wait for the next attempt; profile NATS stays.
         let _ = events_tx.send(Err("NATS pull refused".to_owned()));
         wait_status(&follower, TasksLiveStatus::Polling).await;
+        let _ = profile_tx.send(Ok(Some(ProfileUpdatedNotice {
+            profile_id: 1,
+            version: 3,
+        })));
+        profile_changed(&mut events).await;
         drop(follower);
     }
 
@@ -1911,26 +2290,29 @@ mod tests {
         assert!(found.is_ok_and(|found| found), "no ProfileChanged");
     }
 
-    /// The NATS link fails and the next `/realtime` discovery fails too: the Reverb socket that
-    /// carries the profile channel stays open and keeps delivering profile changes.
+    /// The NATS `EVENTS` link fails and the next `/realtime` discovery fails too: the
+    /// `PROFILE_NOTICES` NATS feed stays open and keeps delivering profile changes with zero
+    /// Reverb sockets.
     #[tokio::test]
-    async fn keeps_the_profile_socket_across_a_failed_rediscovery() {
+    async fn keeps_profile_nats_across_a_failed_rediscovery() {
         let (address, _frames, control) = reverb_server().await;
         let transport = nats_transport(address, json!("wss://10.44.0.1:4223"));
         let nats = ScriptedNats::default();
         let events_tx = nats.feed();
+        let profile_nats = ScriptedProfileNats::default();
+        let profile_tx = profile_nats.feed();
         let client = OrbitTasksClient::new(transport.clone());
-        let follower = follow_with_nats(
+        let follower = follow_with_openers(
             &tokio::runtime::Handle::current(),
             client,
             nats.opener(),
+            profile_nats.opener(),
             FAST,
         );
         let mut events = follower.subscribe_events();
-        let profile_channel = "private-conn-profile.abcdef0123456789";
-        follower.set_profile_channel(Some(profile_channel.to_owned()));
+        follower.set_profile_channel(Some(format!("private-conn-profile.{KEY_A}")));
         wait_status(&follower, TasksLiveStatus::Live).await;
-        profile_changed(&mut events).await;
+        wait_until("profile NATS opened", || profile_nats.opened().len() == 1).await;
 
         transport.fail_realtime.store(true, Ordering::SeqCst);
         let discoveries = transport.realtime_calls.load(Ordering::SeqCst);
@@ -1940,32 +2322,167 @@ mod tests {
             transport.realtime_calls.load(Ordering::SeqCst) > discoveries
         })
         .await;
-        // Let the failed discovery settle before pushing.
         tokio::time::sleep(Duration::from_millis(50)).await;
 
-        let _ = control.push.send((
-            "conn.profile.updated".to_owned(),
-            profile_channel.to_owned(),
-        ));
+        let _ = profile_tx.send(Ok(Some(ProfileUpdatedNotice {
+            profile_id: 1,
+            version: 4,
+        })));
         profile_changed(&mut events).await;
         assert_eq!(
             control.accepts.load(Ordering::SeqCst),
-            1,
-            "one Reverb socket"
+            0,
+            "no Reverb socket"
         );
         assert_eq!(*follower.status().borrow(), TasksLiveStatus::Polling);
         drop(follower);
     }
 
-    /// The profile channel's authorization fails twice: it is tried again with backoff, while
-    /// the NATS link and the socket stay up, and then profile changes arrive.
+    /// Key rotation via `set_profile_channel` drops the old `ProfileNatsFeed` and opens a fresh
+    /// one for the new `ProfileEventKey` without emitting a spurious `ProfileChanged` loop.
+    #[tokio::test]
+    async fn rotates_profile_nats_key_cleanly_without_self_trigger_loop() {
+        let (address, _frames, control) = reverb_server().await;
+        let transport = nats_transport(address, json!("wss://10.44.0.1:4223"));
+        let nats = ScriptedNats::default();
+        let _events_tx = nats.feed();
+        let profile_nats = ScriptedProfileNats::default();
+        let old_tx = profile_nats.feed();
+        let new_tx = profile_nats.feed();
+        let client = OrbitTasksClient::new(transport);
+        let follower = follow_with_openers(
+            &tokio::runtime::Handle::current(),
+            client,
+            nats.opener(),
+            profile_nats.opener(),
+            FAST,
+        );
+        let mut events = follower.subscribe_events();
+        follower.set_profile_channel(Some(format!("private-conn-profile.{KEY_A}")));
+        wait_status(&follower, TasksLiveStatus::Live).await;
+        wait_until("first profile NATS opened", || {
+            profile_nats.opened().len() == 1
+        })
+        .await;
+
+        // Rotate to KEY_B: old feed must be dropped and new feed opened for KEY_B.
+        follower.set_profile_channel(Some(format!("private-conn-profile.{KEY_B}")));
+        wait_until("rotated profile NATS opened", || {
+            profile_nats.opened().len() == 2
+        })
+        .await;
+        assert_eq!(profile_nats.opened()[1].1.to_string(), KEY_B);
+        wait_until("old profile NATS dropped", || old_tx.is_closed()).await;
+
+        // Rotating the key must NOT emit a spurious ProfileChanged event.
+        tokio::time::sleep(Duration::from_millis(350)).await;
+        assert!(
+            matches!(
+                events.try_recv(),
+                Err(broadcast::error::TryRecvError::Empty)
+            ),
+            "key rotation must not trigger a ProfileChanged self-loop"
+        );
+
+        // Notices on the new key arrive normally.
+        let _ = new_tx.send(Ok(Some(ProfileUpdatedNotice {
+            profile_id: 1,
+            version: 5,
+        })));
+        profile_changed(&mut events).await;
+        assert_eq!(control.accepts.load(Ordering::SeqCst), 0);
+        drop(follower);
+    }
+
+    /// When the `PROFILE_NOTICES` NATS feed fails, the follower backs off, emits
+    /// `ProfileChanged` so the client refreshes `/me` + settings, and reconnects after backoff.
+    #[tokio::test]
+    async fn profile_nats_error_backs_off_and_emits_profile_changed_recovery() {
+        let (address, _frames, control) = reverb_server().await;
+        let transport = nats_transport(address, json!("wss://10.44.0.1:4223"));
+        let nats = ScriptedNats::default();
+        let _events_tx = nats.feed();
+        let profile_nats = ScriptedProfileNats::default();
+        profile_nats.refuse_next();
+        let recovered_tx = profile_nats.feed();
+        let client = OrbitTasksClient::new(transport);
+        let follower = follow_with_openers(
+            &tokio::runtime::Handle::current(),
+            client,
+            nats.opener(),
+            profile_nats.opener(),
+            FAST,
+        );
+        let mut events = follower.subscribe_events();
+        follower.set_profile_channel(Some(format!("private-conn-profile.{KEY_A}")));
+        wait_status(&follower, TasksLiveStatus::Live).await;
+
+        // First open failed -> emits ProfileChanged recovery and retries after backoff.
+        profile_changed(&mut events).await;
+        wait_until("profile NATS retried", || profile_nats.opened().len() == 2).await;
+
+        // Recovered feed delivers live notices.
+        let _ = recovered_tx.send(Ok(Some(ProfileUpdatedNotice {
+            profile_id: 1,
+            version: 6,
+        })));
+        profile_changed(&mut events).await;
+        assert_eq!(control.accepts.load(Ordering::SeqCst), 0);
+        drop(follower);
+    }
+
+    /// A Collection-only peer (403 on `/api/v1/realtime`, 200 with `nats_url` on
+    /// `/api/v1/conn/realtime`) discovers `nats_url` via `/api/v1/conn/realtime` and receives
+    /// live profile updates over NATS with zero Reverb sockets.
+    #[tokio::test]
+    async fn collection_only_peer_discovers_nats_via_conn_realtime_with_zero_reverb() {
+        let (address, _frames, control) = reverb_server().await;
+        let transport = nats_transport(address, json!("wss://10.44.0.1:4223"));
+        transport.fail_root_realtime.store(true, Ordering::SeqCst);
+        let nats = ScriptedNats::default();
+        let profile_nats = ScriptedProfileNats::default();
+        let profile_tx = profile_nats.feed();
+        let client = OrbitTasksClient::new(transport);
+        let follower = follow_with_openers(
+            &tokio::runtime::Handle::current(),
+            client,
+            nats.opener(),
+            profile_nats.opener(),
+            FAST,
+        );
+        let mut events = follower.subscribe_events();
+        follower.set_profile_channel(Some(format!("private-conn-profile.{KEY_A}")));
+
+        wait_until("profile NATS opened via /conn/realtime", || {
+            profile_nats.opened().len() == 1
+        })
+        .await;
+        assert!(
+            nats.opened().is_empty(),
+            "Collection-only peer does not open root EVENTS"
+        );
+        assert_eq!(
+            control.accepts.load(Ordering::SeqCst),
+            0,
+            "no Reverb socket"
+        );
+
+        let _ = profile_tx.send(Ok(Some(ProfileUpdatedNotice {
+            profile_id: 2,
+            version: 1,
+        })));
+        profile_changed(&mut events).await;
+        drop(follower);
+    }
+
+    /// Legacy Gateway (no `nats_url`): the profile channel's Reverb authorization fails twice,
+    /// retries with backoff, and then profile changes arrive.
     #[tokio::test]
     async fn retries_the_profile_channel_after_a_transient_authorization_failure() {
         let (address, mut frames, _control) = reverb_server().await;
-        let transport = nats_transport(address, json!("wss://10.44.0.1:4223"));
+        let transport = Arc::new(Reverb::new(format!("ws://{address}"), None));
         transport.profile_auth_failures.store(2, Ordering::SeqCst);
         let nats = ScriptedNats::default();
-        let _events_tx = nats.feed();
         let client = OrbitTasksClient::new(transport.clone());
         let follower = follow_with_nats(
             &tokio::runtime::Handle::current(),
@@ -1974,14 +2491,18 @@ mod tests {
             FAST,
         );
         let mut events = follower.subscribe_events();
-        let profile_channel = "private-conn-profile.abcdef0123456789";
-        follower.set_profile_channel(Some(profile_channel.to_owned()));
+        let profile_channel = format!("private-conn-profile.{KEY_A}");
+        follower.set_profile_channel(Some(profile_channel.clone()));
         wait_status(&follower, TasksLiveStatus::Live).await;
 
-        let subscribe = timeout(Duration::from_secs(5), frames.recv()).await;
-        let subscribe = subscribe.ok().flatten().unwrap_or_default();
-        assert_eq!(subscribe["event"], "pusher:subscribe");
-        assert_eq!(subscribe["data"]["channel"], profile_channel);
+        let mut profile_subscribe = None;
+        while let Ok(Some(frame)) = timeout(Duration::from_secs(5), frames.recv()).await {
+            if frame["event"] == "pusher:subscribe" && frame["data"]["channel"] == profile_channel {
+                profile_subscribe = Some(frame);
+                break;
+            }
+        }
+        assert!(profile_subscribe.is_some(), "never subscribed to profile");
         profile_changed(&mut events).await;
         assert_eq!(
             transport.profile_auths(),
@@ -2112,15 +2633,14 @@ mod tests {
         assert!(runaway > 3, "the default keeps reconnecting: {runaway}");
     }
 
-    /// Reverb never acknowledges the first profile subscribe, and the socket and the NATS
-    /// stay up: the acknowledgement deadline ends that attempt, the subscribe goes out again,
-    /// and once acknowledged the profile change arrives.
+    /// Legacy Gateway (no `nats_url`): Reverb never acknowledges the first profile subscribe;
+    /// the acknowledgement deadline ends that attempt, the subscribe goes out again, and once
+    /// acknowledged the profile change arrives.
     #[tokio::test]
     async fn retries_a_profile_subscription_that_is_never_acknowledged() {
         let (address, mut frames, control) = reverb_server_with(1).await;
-        let transport = nats_transport(address, json!("wss://10.44.0.1:4223"));
+        let transport = Arc::new(Reverb::new(format!("ws://{address}"), None));
         let nats = ScriptedNats::default();
-        let _events_tx = nats.feed();
         let client = OrbitTasksClient::new(transport.clone());
         let follower = follow_with_nats(
             &tokio::runtime::Handle::current(),
@@ -2129,8 +2649,8 @@ mod tests {
             FAST,
         );
         let mut events = follower.subscribe_events();
-        let profile_channel = "private-conn-profile.abcdef0123456789";
-        follower.set_profile_channel(Some(profile_channel.to_owned()));
+        let profile_channel = format!("private-conn-profile.{KEY_A}");
+        follower.set_profile_channel(Some(profile_channel.clone()));
         wait_status(&follower, TasksLiveStatus::Live).await;
         profile_changed(&mut events).await;
 
@@ -2153,5 +2673,86 @@ mod tests {
         );
         assert_eq!(*follower.status().borrow(), TasksLiveStatus::Live);
         drop(follower);
+    }
+
+    /// Verifies that `with_auth_callback` (used by `profile_nats_connect_options`) emits
+    /// `user = "conn-profile:<key>"` with `pass = null` (never `pass = ""`) in the NATS
+    /// `CONNECT` JSON.
+    #[tokio::test]
+    async fn profile_nats_connect_sends_user_without_pass() {
+        let Ok(listener) = TcpListener::bind("127.0.0.1:0").await else {
+            panic!("bind");
+        };
+        let Ok(address) = listener.local_addr() else {
+            panic!("address");
+        };
+        let port = address.port();
+        let (connect_tx, connect_rx) = tokio::sync::oneshot::channel::<String>();
+        tokio::spawn(async move {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            let info = json!({
+                "server_id": "FAKE", "server_name": "fake", "version": "2.15.2",
+                "go": "go", "host": "127.0.0.1", "port": port, "headers": true,
+                "max_payload": 1_048_576, "proto": 1, "client_id": 1,
+            });
+            let _ = stream
+                .write_all(format!("INFO {info}\r\n").as_bytes())
+                .await;
+            let mut seen = Vec::new();
+            let mut buffer = [0u8; 2048];
+            while !seen.windows(6).any(|w| w == b"PING\r\n") {
+                match stream.read(&mut buffer).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => seen.extend_from_slice(buffer.get(..n).unwrap_or_default()),
+                }
+            }
+            let _ = stream.write_all(b"PONG\r\n").await;
+            let text = String::from_utf8_lossy(&seen).into_owned();
+            let _ = connect_tx.send(text);
+        });
+
+        let key: ProfileEventKey = match KEY_A.parse() {
+            Ok(key) => key,
+            Err(err) => panic!("key: {err}"),
+        };
+        let user = format!("conn-profile:{key}");
+        let (lost_tx, _lost) = watch::channel(false);
+        let options = apply_nats_policy(
+            async_nats::ConnectOptions::with_auth_callback(move |_| {
+                let mut auth = async_nats::Auth::new();
+                auth.username = Some(user.clone());
+                std::future::ready(Ok::<_, async_nats::AuthError>(auth))
+            }),
+            lost_tx,
+        );
+        let client = timeout(
+            Duration::from_secs(5),
+            options.connect(format!("nats://127.0.0.1:{port}")),
+        )
+        .await;
+        assert!(client.is_ok_and(|r| r.is_ok()), "connect failed");
+        let raw = timeout(Duration::from_secs(5), connect_rx)
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default();
+        let connect_line = raw
+            .lines()
+            .find(|line| line.starts_with("CONNECT "))
+            .unwrap_or_default();
+        let payload: Value =
+            serde_json::from_str(connect_line.strip_prefix("CONNECT ").unwrap_or_default())
+                .unwrap_or_default();
+        assert_eq!(payload["user"], format!("conn-profile:{KEY_A}"));
+        assert!(
+            payload["pass"].is_null(),
+            "expected pass to be null: {payload}"
+        );
+        assert!(
+            payload["auth_token"].is_null(),
+            "expected auth_token to be null: {payload}"
+        );
     }
 }

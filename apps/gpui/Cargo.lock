@@ -7325,7 +7325,7 @@ version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "536bfad37a309d62069485248eeaba1e8d9853aaf951caaeaed0585a95346f08"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -8322,7 +8322,7 @@ checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 [[package]]
 name = "orbit-nats"
 version = "0.1.0"
-source = "git+https://github.com/hardimpactdev/orbit?rev=f9f06d2cb1917ed750371897a5805e0af5b797fe#f9f06d2cb1917ed750371897a5805e0af5b797fe"
+source = "git+https://github.com/hardimpactdev/orbit?rev=47c0ccc0be4969cc8be485233dc0933660fa0cec#47c0ccc0be4969cc8be485233dc0933660fa0cec"
 dependencies = [
  "async-nats",
  "futures-util",
@@ -10889,7 +10889,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -11153,7 +11153,7 @@ dependencies = [
  "cfg-if",
  "libc",
  "psm",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
