@@ -54,7 +54,10 @@ export function createCodeViewScrollRestore() {
       flush();
     },
     onScroll(scrollTop: number, source: object) {
-      if (source !== viewer || pending !== null || scopeKey === null) return;
+      if (source !== viewer || scopeKey === null) return;
+      // A remounted viewer starts at the top, so leaving it before the restore means the user scrolled.
+      if (pending !== null && scrollTop === 0) return;
+      pending = null;
       scrollTopByScopeKey.set(scopeKey, scrollTop);
     },
     /** Something else positions the viewer, such as a file reveal or collapsing every file. */
