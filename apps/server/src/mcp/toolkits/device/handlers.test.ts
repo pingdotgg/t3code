@@ -77,7 +77,6 @@ describe("device tool helpers", () => {
     const text = agentDeviceQuickStart(device, [], command);
     const examples = text.split("\n").filter((line) => line.trimStart().startsWith(command));
     expect(examples).toContain(`  ${command} snapshot -i  # accessibility tree with @eN refs`);
-    // PowerShell reads a bare @e3 as a splat and passes no argument.
     expect(examples).toContain(`  ${command} press "@e3" --settle`);
     expect(examples).toContain(`  ${command} fill "@e5" "text" --settle`);
     expect(examples.find((line) => line.includes(" screenshot "))).toContain("--pixel-density <n>");
