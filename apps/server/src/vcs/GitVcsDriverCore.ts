@@ -6753,41 +6753,89 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ? `t3-create-${yield* random.uuidV4()}`
         : undefined;
 
-    // Both reads leave the repository alone, so they share one round trip before the checkout.
-    const [configuredCheckoutWorkers, base] = yield* Effect.all(
+    // The cache clones a full checkout, so a sparse worktree uses Git's own checkout.
+    const fastCheckout =
+      checkoutCache !== undefined && options?.fastCheckout === true && sparsePatterns === null;
+    // Read after the branch exists: its hooks may still change the checkout settings.
+    const readCheckoutSettings = Effect.all(
       [
         readConfigValue(input.cwd, "checkout.workers"),
         input.newRefName && input.baseRefName
           ? resolveBranchBase(input.cwd, input.baseRefName)
           : Effect.succeed(null),
+        fastCheckout ? checkoutCache.currentGeneration : Effect.succeed(0),
       ],
       { concurrency: "unbounded" },
     );
-    const checkoutWorkers = configuredCheckoutWorkers ?? "0";
-    // The cache clones a full checkout, so a sparse worktree uses Git's own checkout.
-    const fastCheckout =
-      checkoutCache !== undefined && options?.fastCheckout === true && sparsePatterns === null;
-    const cacheGeneration = fastCheckout ? yield* checkoutCache.currentGeneration : 0;
-
-    if (newRefName) {
-      // Kept apart from the checkout so the shared-config lock only covers the tracking write.
-      yield* createBranchAt(
-        "GitVcsDriver.createWorktree.createBranch",
-        { cwd: input.cwd, branch: newRefName, startPoint: input.refName },
-        "git branch failed",
-      ).pipe(
-        // A cancel can land after Git wrote the ref, while its hooks still run. The hooks that
-        // hold up a cancel could hold up the delete too, so it runs without them.
-        Effect.onInterrupt(() =>
-          deleteLocalBranch({ cwd: input.cwd, refName: newRefName, force: true }).pipe(
+    const [configuredCheckoutWorkers, base, cacheGeneration] = yield* newRefName
+      ? Effect.gen(function* () {
+          // A cancel can land before Git reports whether it wrote the ref, so ownership is
+          // settled first: a branch that already existed, or that no longer points where this
+          // call put it, belongs to someone else.
+          const [existed, startCommit] = yield* Effect.all(
+            [
+              branchExists(input.cwd, newRefName),
+              executeGit(
+                "GitVcsDriver.createWorktree.resolveStartPoint",
+                input.cwd,
+                [
+                  "rev-parse",
+                  "--verify",
+                  "--quiet",
+                  // `git branch` reads a lone - as the previous checkout too.
+                  `${input.refName === "-" ? "@{-1}" : input.refName}^{commit}`,
+                ],
+                { allowNonZeroExit: true },
+              ).pipe(
+                Effect.map((result) =>
+                  result.exitCode === 0 ? trimAsciiWhitespace(result.stdout) : null,
+                ),
+              ),
+            ],
+            { concurrency: "unbounded" },
+          );
+          const ownedRef = `refs/heads/${newRefName}`;
+          // Hooks that hold up a cancel could hold up the rollback too, so it runs without them.
+          const releaseBranch = Effect.gen(function* () {
+            if (existed || startCommit === null) return;
+            // A non-empty worktree path keeps Git's refusal to delete a checked-out branch.
+            const current = yield* runGitStdout(
+              "GitVcsDriver.createWorktree.inspectCancelledBranch",
+              input.cwd,
+              ["for-each-ref", "--format=%(objectname) %(worktreepath)", ownedRef],
+            );
+            if (trimAsciiWhitespace(current) !== startCommit) return;
+            // The old value makes the delete fail if another writer moved the ref meanwhile.
+            yield* runGit("GitVcsDriver.createWorktree.releaseCancelledBranch", input.cwd, [
+              "update-ref",
+              "-d",
+              ownedRef,
+              startCommit,
+            ]);
+            yield* executeGit(
+              "GitVcsDriver.createWorktree.releaseCancelledBranchConfig",
+              input.cwd,
+              ["config", "--remove-section", `branch.${newRefName}`],
+              { allowNonZeroExit: true, writesSharedConfig: true },
+            );
+          }).pipe(
             Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "none" }),
             Effect.catch((cause) =>
               Effect.logWarning("could not clean up a cancelled worktree branch", { cause }),
             ),
-          ),
-        ),
-      );
-    }
+          );
+          // Kept apart from the checkout so the shared-config lock only covers the tracking write.
+          return yield* createBranchAt(
+            "GitVcsDriver.createWorktree.createBranch",
+            { cwd: input.cwd, branch: newRefName, startPoint: input.refName },
+            "git branch failed",
+          ).pipe(
+            Effect.andThen(readCheckoutSettings),
+            Effect.onInterrupt(() => releaseBranch),
+          );
+        })
+      : readCheckoutSettings;
+    const checkoutWorkers = configuredCheckoutWorkers ?? "0";
     const checkoutRef = newRefName ?? input.refName;
     const progress = options?.progress;
     const onCheckoutProgress = progress?.onCheckoutProgress;
