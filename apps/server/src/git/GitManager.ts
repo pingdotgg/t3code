@@ -4162,10 +4162,26 @@ export const make = Effect.gen(function* () {
                   detail: "The settled pull request has no recorded head for this checkout.",
                 });
               }
-              const details = yield* gitCore.statusDetails(worktreePath);
+              const expectedBranchRef = `refs/heads/${localPullRequestBranch}`;
+              const upstreamLine = (yield* gitCore.execute({
+                operation: "GitManager.preparePullRequestThread.upstreamRef",
+                cwd: worktreePath,
+                args: [
+                  "for-each-ref",
+                  "--format=%(refname)%00%(upstream)%00%(upstream:remotename)%00%(upstream:remoteref)",
+                  expectedBranchRef,
+                ],
+                timeoutMs: 5_000,
+              })).stdout
+                .split("\n")
+                .find((line) => line.split("\u0000", 1)[0] === expectedBranchRef);
+              const [, upstream = "", upstreamRemoteName = "", upstreamRemoteRef = ""] =
+                upstreamLine?.split("\u0000") ?? [];
               if (
-                details.upstreamRef === null ||
-                !details.upstreamRef.endsWith(`/${pullRequest.headBranch}`)
+                upstream.length === 0 ||
+                publishedRemoteName(upstreamRemoteName.length > 0 ? upstreamRemoteName : null) ===
+                  null ||
+                upstreamRemoteRef !== `refs/heads/${pullRequest.headBranch}`
               ) {
                 return yield* new GitManagerError({
                   operation: "preparePullRequestThread",
@@ -4175,7 +4191,7 @@ export const make = Effect.gen(function* () {
               }
               return yield* gitCore.resolveCommit({
                 cwd: worktreePath,
-                revision: details.upstreamRef,
+                revision: upstream,
               });
             }),
           ),

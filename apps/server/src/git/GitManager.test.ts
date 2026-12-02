@@ -8332,6 +8332,98 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
+  it.effect.each([
+    {
+      label: "an unrelated nested upstream",
+      mergeEntries: ["refs/heads/release/fix"],
+      expectedHead: "local",
+      onTarget: false,
+    },
+    {
+      label: "an unrelated nested upstream listed before the head branch",
+      mergeEntries: ["refs/heads/release/fix", "refs/heads/fix"],
+      expectedHead: "local",
+      onTarget: false,
+    },
+    {
+      label: "the head branch listed before an unrelated nested upstream",
+      mergeEntries: ["refs/heads/fix", "refs/heads/release/fix"],
+      expectedHead: "head",
+      onTarget: true,
+    },
+  ] as const)(
+    "validates a reused open PR worktree fallback against Git's effective upstream for $label",
+    ({ mergeEntries, expectedHead, onTarget }) =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(repoDir);
+        const remoteDir = yield* createBareRemote();
+        yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+        yield* runGit(repoDir, ["checkout", "-b", "fix"]);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "local.txt"), "local\n");
+        yield* runGit(repoDir, ["add", "local.txt"]);
+        yield* runGit(repoDir, ["commit", "-m", "Local PR worktree commit"]);
+        const localHead = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
+        yield* runGit(repoDir, ["checkout", "-b", "pr-head-commit", "fix"]);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "head.txt"), "head\n");
+        yield* runGit(repoDir, ["add", "head.txt"]);
+        yield* runGit(repoDir, ["commit", "-m", "Cached PR head commit"]);
+        yield* runGit(repoDir, ["push", "origin", "pr-head-commit:fix"]);
+        const prHead = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
+        yield* runGit(repoDir, ["checkout", "-b", "release-fix-commit", "fix"]);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "release-fix.txt"), "release-fix\n");
+        yield* runGit(repoDir, ["add", "release-fix.txt"]);
+        yield* runGit(repoDir, ["commit", "-m", "Unrelated nested branch commit"]);
+        yield* runGit(repoDir, ["push", "origin", "release-fix-commit:release/fix"]);
+        yield* runGit(repoDir, ["fetch", "origin"]);
+        // Delete refs/heads/fix on the remote so best-effort upstream fetch fails while cached refs remain.
+        yield* runGit(repoDir, ["push", "origin", ":fix"]);
+        yield* runGit(repoDir, ["update-ref", "refs/remotes/origin/fix", prHead]);
+        yield* runGit(repoDir, ["checkout", "main"]);
+        const worktreePath = NodePath.join(
+          repoDir,
+          "..",
+          `pr-reused-nested-upstream-${NodePath.basename(repoDir)}`,
+        );
+        yield* runGit(repoDir, ["worktree", "add", worktreePath, "fix"]);
+        yield* runGit(worktreePath, ["config", "branch.fix.remote", "origin"]);
+        yield* runGit(worktreePath, ["config", "--unset-all", "branch.fix.merge"], true);
+        for (const mergeEntry of mergeEntries) {
+          yield* runGit(worktreePath, ["config", "--add", "branch.fix.merge", mergeEntry]);
+        }
+        const { manager } = yield* makeManager({
+          providerScenario: {
+            pullRequest: {
+              number: 85,
+              title: "Nested upstream PR",
+              url: "https://github.com/pingdotgg/codething-mvp/pull/85",
+              baseRefName: "main",
+              headRefName: "fix",
+              state: "open",
+            },
+          },
+        });
+        const result = yield* preparePullRequestThread(manager, {
+          cwd: repoDir,
+          reference: "85",
+          mode: "worktree",
+        });
+        const heads = { local: localHead, head: prHead };
+        expect(result.worktreePath && NodeFS.realpathSync.native(result.worktreePath)).toBe(
+          NodeFS.realpathSync.native(worktreePath),
+        );
+        expect(result.branch).toBe("fix");
+        expect({
+          isOnPullRequestHead: result.isOnPullRequestHead,
+          head: (yield* runGit(worktreePath, ["rev-parse", "HEAD"])).stdout.trim(),
+        }).toEqual({
+          isOnPullRequestHead: onTarget,
+          head: heads[expectedHead],
+        });
+      }),
+  );
+
   it.effect("resets a clean reused PR worktree onto a force-pushed pull request head", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
