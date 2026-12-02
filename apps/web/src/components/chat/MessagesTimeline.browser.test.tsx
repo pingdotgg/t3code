@@ -674,6 +674,62 @@ describe("MessagesTimeline work rows", () => {
     },
   );
 
+  it("shows the executed model on a narrow completed Pi subagent card", async () => {
+    setup();
+    const now = DateTime.makeUnsafe(CREATED_AT);
+    const title = "Review the implementation";
+    const result =
+      "Requested model router/auto; the provider reported running claude-code/claude-sonnet-5-5.\n\n" +
+      "The reviewed changes are ready to merge.";
+    const task: OrchestrationV2Subagent = {
+      id: NodeId.make("pi-delegate"),
+      threadId: ThreadId.make("thread-1"),
+      runId: null,
+      parentNodeId: NodeId.make("parent-root"),
+      origin: "app_owned",
+      createdBy: "agent",
+      driver: ProviderDriverKind.make("pi"),
+      providerInstanceId: ProviderInstanceId.make("pi"),
+      providerThreadId: null,
+      childThreadId: ThreadId.make("pi-child"),
+      nativeTaskRef: null,
+      prompt: title,
+      title,
+      model: "router/auto",
+      executedModel: "claude-code/claude-sonnet-5-5",
+      status: "completed",
+      result,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    };
+    using _threadAtom = vi.spyOn(environmentThreadDetails, "threadAtom").mockReturnValue(
+      Atom.make({ projection: { subagents: [task] } }) as never,
+    );
+
+    await using screen = await render(
+      <div style={{ width: 350 }}>
+        <V2LifecycleRow
+          environmentId={ENVIRONMENT_ID}
+          item={v2Item("subagent", {
+            title,
+            result,
+            subagentId: task.id,
+            childThreadId: task.childThreadId,
+            providerInstanceId: task.providerInstanceId,
+            origin: task.origin,
+            driver: task.driver,
+            startedAt: now,
+            completedAt: now,
+          }).item}
+          runs={[]}
+          onOpenThread={() => {}}
+        />
+      </div>,
+    );
+    await expect.element(screen.getByText("Claude Sonnet 5.5", { exact: true })).toBeVisible();
+  });
+
   it("resolves a remote subagent tooltip against its child environment and drops the remote driver label when disconnected", async () => {
     const now = DateTime.makeUnsafe(CREATED_AT);
     const parentThreadId = ThreadId.make("thread-1");
