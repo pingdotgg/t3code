@@ -76,6 +76,7 @@ const backgroundRuntime = vi.hoisted(() => ({
   pending: [] as Array<{
     readonly operation: unknown;
     readonly resolve: (exit: Exit.Exit<unknown, unknown>) => void;
+    readonly signal: AbortSignal | undefined;
   }>,
 }));
 const appStateMock = vi.hoisted(() => ({
@@ -191,9 +192,9 @@ vi.mock("react-native", () => ({
 
 vi.mock("../../lib/runtime", () => ({
   runtime: {
-    runPromiseExit: (operation: unknown) =>
+    runPromiseExit: (operation: unknown, options?: { readonly signal?: AbortSignal }) =>
       new Promise((resolve) => {
-        backgroundRuntime.pending.push({ operation, resolve });
+        backgroundRuntime.pending.push({ operation, resolve, signal: options?.signal });
       }),
   },
 }));
@@ -277,22 +278,23 @@ const layerRelayTest = ManagedRelayLayer.layer("https://relay.example.test").pip
 );
 
 // A relay that issues a DPoP token and accepts every registration.
-const stubRelayFetch = () => {
-  const fetchMock = vi.fn((request: RequestInfo | URL) => {
+const stubRelayFetch = (
+  respond: (request: RequestInfo | URL, init?: RequestInit) => Promise<Response> = () =>
+    Promise.resolve(Response.json({ ok: true })),
+) => {
+  const fetchMock = vi.fn((request: RequestInfo | URL, init?: RequestInit) => {
     const url = request instanceof Request ? request.url : String(request);
-    return Promise.resolve(
-      Response.json(
-        url.endsWith("/v1/client/dpop-token")
-          ? {
-              access_token: "relay-dpop-token",
-              issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
-              token_type: "DPoP",
-              expires_in: 300,
-              scope: "mobile:registration",
-            }
-          : { ok: true },
-      ),
-    );
+    return url.endsWith("/v1/client/dpop-token")
+      ? Promise.resolve(
+          Response.json({
+            access_token: "relay-dpop-token",
+            issued_token_type: "urn:ietf:params:oauth:token-type:access_token",
+            token_type: "DPoP",
+            expires_in: 300,
+            scope: "mobile:registration",
+          }),
+        )
+      : respond(request, init);
   });
   vi.stubGlobal("fetch", fetchMock);
   return fetchMock;
@@ -636,6 +638,45 @@ describe("makeRelayDeviceRegistrationRequest", () => {
         }),
       ).toMatchObject({ ok: true });
       expect(getAgentAwarenessRegistrationStatus()).toBe("registered");
+    }).pipe(Effect.provide(layerRelayTest));
+  });
+
+  it.effect("cancels an in-flight device registration on cloud sign-out", () => {
+    let markRequested = () => {};
+    const requested = new Promise<void>((resolve) => {
+      markRequested = resolve;
+    });
+    let requestSignal: AbortSignal | null | undefined;
+    stubRelayFetch((request, init) => {
+      requestSignal = request instanceof Request ? request.signal : init?.signal;
+      markRequested();
+      return new Promise(() => {});
+    });
+    Constants.expoConfig!.extra = {
+      relay: {
+        url: "https://relay.example.test/",
+      },
+    };
+    setAgentAwarenessRelayTokenProvider(() => Promise.resolve("clerk-token-user-a"), "user-a");
+
+    return Effect.gen(function* () {
+      const registration = backgroundRuntime.pending.find((pending) => pending.signal)!;
+      const fiber = yield* Effect.forkChild(
+        registration.operation as Effect.Effect<
+          unknown,
+          AgentAwarenessRegistrationError,
+          AgentAwarenessRegistrationServices
+        >,
+      );
+      yield* Effect.promise(() => requested);
+
+      setAgentAwarenessRelayTokenProvider(null);
+      expect(registration.signal?.aborted).toBe(true);
+      // Stands in for the app runtime, which interrupts the run when its signal aborts.
+      yield* Fiber.interrupt(fiber);
+
+      expect(requestSignal?.aborted).toBe(true);
+      expect(getAgentAwarenessRegistrationStatus()).toBe("unknown");
     }).pipe(Effect.provide(layerRelayTest));
   });
 

@@ -444,9 +444,6 @@ const registerDeviceWithRelay = Effect.fn("remoteRegistration.registerDeviceWith
   }
 
   const client = yield* ManagedRelay.ManagedRelayClient;
-  if (expectedGeneration !== deviceRegistrationGeneration) {
-    return;
-  }
   yield* client.registerDevice({
     clerkToken: token,
     payload,
