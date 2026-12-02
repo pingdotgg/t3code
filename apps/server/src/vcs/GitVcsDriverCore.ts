@@ -2595,7 +2595,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   // Deleting a branch also drops its `pushRemote`, so every remote is checked under the name a
   // push publishes to, and the full local name for a `branch.<name>.remote = .` publish.
-  // The newest tip wins; diverged tips keep the push remote, then the primary.
+  // The newest tip wins; diverged tips keep the push remote, then the primary, and the full name
+  // before the stripped one, which for `origin/main` is the default branch.
   const resolvePublishedBranchRef = Effect.fn("resolvePublishedBranchRef")(function* (
     cwd: string,
     branch: string,
@@ -2611,8 +2612,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const refNames = new Set<string>();
     for (const remoteName of [pushRemoteName, primaryRemoteName, ...remoteNames]) {
       if (remoteName === null || !remoteNames.includes(remoteName)) continue;
-      refNames.add(`refs/remotes/${remoteName}/${resolvePublishBranchName(branch, remoteName)}`);
       refNames.add(`refs/remotes/${remoteName}/${branch}`);
+      refNames.add(`refs/remotes/${remoteName}/${resolvePublishBranchName(branch, remoteName)}`);
     }
     for (const refName of refNames) {
       const exists = yield* executeGit(
