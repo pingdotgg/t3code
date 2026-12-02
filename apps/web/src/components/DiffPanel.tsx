@@ -476,7 +476,7 @@ export default function DiffPanel({
   const canRefreshGitDiff = isGitRepo && isGitSelection && activeThread != null && gitCwd != null;
   // The repository the preview reads; the same query as the thread folder's when they match.
   const gitCwdStatusQuery = useEnvironmentQuery(
-    selectedCommitSha === null && activeThread && gitCwd
+    branchDiffPreviewInput && selectedCommitSha === null && activeThread && gitCwd
       ? vcsEnvironment.status({
           environmentId: activeThread.environmentId,
           input: { cwd: gitCwd },
