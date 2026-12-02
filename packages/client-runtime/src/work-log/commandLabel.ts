@@ -1827,7 +1827,7 @@ export function withVisibleControlCharacters(text: string): string {
 function withoutShellWrapper(command: string): string {
   const trimmed = command.trim();
   const split = splitFirstShellCommand(trimmed);
-  if (split.remainingCommand !== null) return trimmed;
+  if (split.remainingCommand !== null || split.separator !== null) return trimmed;
   const joined = trimmed.includes("\\\n") ? withoutShellLineContinuations(trimmed, false) : trimmed;
   let tokens = tokenizeShellCommand(joined);
   const executable = tokens?.[0]?.split(/[\\/]/u).at(-1)?.toLowerCase();
