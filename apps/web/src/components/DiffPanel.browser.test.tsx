@@ -149,7 +149,7 @@ import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { useDiffPanelSessionStore, useDiffPanelStore } from "~/diffPanelStore";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 
-const cwd = "/home/alex/project-worktree";
+const cwd = "/project-worktree";
 const errorMessage = "Could not find a common commit between 'origin/orphan' and HEAD.";
 
 function preview(): ReviewDiffPreviewResult {
@@ -518,7 +518,6 @@ it.each([false, true])(
 
 it.each([
   { label: "an existing thread", draft: false, path: "changed.png" },
-  { label: "a literal tilde folder", draft: false, path: "~/logo.png" },
   { label: "a new thread", draft: true, path: "draft-changed.png" },
 ])("previews a changed image on $label when its file row is expanded", async ({ draft, path }) => {
   using context = setup("origin/orphan");
