@@ -2046,10 +2046,8 @@ effectIt.effect(
           yield* git(workspaceRoot, ["fetch", "publish"]);
         }
         if (scenario === "pushed") {
+          yield* git(workspaceRoot, ["config", "--unset", "remote.pushDefault"]);
           yield* git(workspaceRoot, ["remote", "remove", "publish"]);
-          yield* git(workspaceRoot, ["config", "--unset-all", "remote.pushDefault"]).pipe(
-            Effect.ignore,
-          );
           yield* git(workspaceRoot, ["push", "origin", `${threadTip}:refs/heads/feature/restore`]);
           yield* git(workspaceRoot, ["fetch", "origin"]);
         }
