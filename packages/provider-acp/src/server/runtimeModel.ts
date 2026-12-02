@@ -1474,8 +1474,11 @@ export function parsePermissionRequest(
   const sentTitle = params.toolCall.title ?? undefined;
   const mcpIdentity = toolCall === undefined ? undefined : extractMcpToolCallIdentity(toolCall);
   // The proxy's own title names only `tool_call`; approve the T3 tool and arguments that will run.
+  // A shell command keeps its full line: other commands may run beside the proxy call.
   const proxyTarget =
-    mcpIdentity !== undefined && t3ToolCallProxyTargets.has(mcpIdentity)
+    toolCall?.command === undefined &&
+    mcpIdentity !== undefined &&
+    t3ToolCallProxyTargets.has(mcpIdentity)
       ? `${mcpIdentity.tool} ${JSON.stringify(mcpIdentity.input ?? {})}`
       : undefined;
   const detail =
