@@ -15,6 +15,7 @@ import { ThreadCommandOutput, useCommandOutputStreaming } from "./thread-command
 import {
   getQuestionAnswerPreview,
   hasQuestionAnswer,
+  userInputRequestQuestions,
 } from "@t3tools/client-runtime/work-log/user-input";
 import * as Haptics from "expo-haptics";
 import { T, useGT, useMessages } from "gt-react-native";
@@ -51,6 +52,7 @@ import {
   type RunId,
   type ScopedThreadRef,
   type ThreadId,
+  MessageId,
   type ToolActivityIcon,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
@@ -495,7 +497,7 @@ interface ThreadWorkLogProps {
   /** `groupId` is the group a lone call stands in for; it opens and closes with the row. */
   readonly onToggleRow: (rowId: string, anchorKey: string, groupId?: string) => void;
   readonly renderImage: MarkdownImageRenderer;
-  readonly renderReasoning: (text: string) => ReactNode;
+  readonly renderReasoning: (text: string, sourceId?: MessageId) => ReactNode;
   readonly onPressPreview: (source: FilePreviewSource) => void;
 }
 
@@ -529,7 +531,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
         environmentId={props.environmentId}
         workspaceRoot={props.workspaceRoot}
         markdown={plan.markdown}
-        renderMarkdown={props.renderReasoning}
+        renderMarkdown={(text) => props.renderReasoning(text, MessageId.make(plan.id))}
       />
     );
   }
@@ -1179,7 +1181,10 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const previewText =
     readTitle ?? row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, false, messages);
   const answerPreview = row.workEntry.questionAnswer
-    ? getQuestionAnswerPreview(row.workEntry.questionAnswer)
+    ? getQuestionAnswerPreview(
+        row.workEntry.questionAnswer,
+        userInputRequestQuestions(row.projectedItem.item),
+      )
     : null;
   const accessiblePreview = [previewText, answerPreview].filter(Boolean).join(": ");
   const displayText =
@@ -1392,6 +1397,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             <QuestionAnswerHistory
               environmentId={props.environmentId}
               answer={row.workEntry.questionAnswer}
+              questions={userInputRequestQuestions(row.projectedItem.item)}
             />
           ) : null}
           {viewedImagePath ? (

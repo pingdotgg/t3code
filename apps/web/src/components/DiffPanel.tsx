@@ -36,7 +36,10 @@ import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { openDiffFilePrimaryAction, resolveDiffPathForWorkspace } from "../diffFileActions";
 import { toolCallDiff } from "../lib/toolCallDiff";
 import { useCheckpointDiff, useTurnItemDetail } from "~/state/queries";
-import { revisionedQuery } from "~/state/revisionedQuery";
+import {
+  revisionedQuery,
+  workingTreeStatusRevision,
+} from "@t3tools/client-runtime/state/revisionedQuery";
 import { cn } from "~/lib/utils";
 import {
   type DiffPanelSelection,
@@ -60,7 +63,7 @@ import {
   getDiffCollapseIconClassName,
   getRenderablePatch,
   getRenderablePatchSections,
-  resolveDiffThemeName,
+  useDiffThemeName,
   resolveFileDiffPath,
 } from "../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../lib/syntaxHighlighting";
@@ -254,6 +257,7 @@ export default function DiffPanel({
   const gt = useGT();
   const messages = useMessages();
   const resolvedTheme = useRenderedAppearance();
+  const diffThemeName = useDiffThemeName(resolvedTheme);
   const now = useNowMinute();
   const settings = useClientSettings((settings) => ({
     diffFilesCollapsed: settings.diffFilesCollapsed,
@@ -500,6 +504,16 @@ export default function DiffPanel({
         }
       : undefined;
   const canRefreshGitDiff = isGitRepo && isGitSelection && activeThread != null && gitCwd != null;
+  // The repository the preview reads; the same query as the thread folder's when they match.
+  const gitCwdStatusQuery = useEnvironmentQuery(
+    selectedGitScope === "unstaged" && activeThread && gitCwd
+      ? vcsEnvironment.status({
+          environmentId: activeThread.environmentId,
+          input: { cwd: gitCwd },
+        })
+      : null,
+  );
+  const statusRevision = workingTreeStatusRevision(gitCwdStatusQuery.data);
   // Read under the workspace mutation id, so each mutation refetches the diff; the panel stays
   // mounted while hidden, so a mutation made then is already reflected when it shows.
   const branchDiffPreviewAtom =
@@ -510,6 +524,7 @@ export default function DiffPanel({
             input: branchDiffPreviewInput,
           }),
           canRefreshGitDiff ? workspaceMutationId : undefined,
+          statusRevision === undefined ? {} : { detail: statusRevision },
         )
       : null;
   const branchDiffPreview = useEnvironmentQuery(branchDiffPreviewAtom, messages);
@@ -765,9 +780,12 @@ export default function DiffPanel({
     branchDiffPreview.data !== null && !branchDiffPreview.isPending
       ? () => {
           // A read that began after this render, as a thread switch's, is that revalidation.
-          if (branchDiffPreviewIsPending()) return;
-          if (Date.now() - branchDiffPreview.dataUpdatedAt < LIVE_REFRESH_MIN_INTERVAL_MS) return;
+          if (branchDiffPreviewIsPending()) return false;
+          if (Date.now() - branchDiffPreview.dataUpdatedAt < LIVE_REFRESH_MIN_INTERVAL_MS) {
+            return false;
+          }
           refreshBranchDiffPreview();
+          return true;
         }
       : null,
     {
@@ -1771,7 +1789,7 @@ export default function DiffPanel({
                       diffStyle: diffLayout === "split" ? "split" : "unified",
                       lineDiffType: "none",
                       overflow: wordWrap ? "wrap" : "scroll",
-                      theme: resolveDiffThemeName(resolvedTheme),
+                      theme: diffThemeName,
                       preferredHighlighter: PREFERRED_HIGHLIGHTER,
                       themeType: resolvedTheme as DiffThemeType,
                       stickyHeaders: true,

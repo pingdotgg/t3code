@@ -155,6 +155,12 @@ export const checkTriggers = (
   }
 };
 
+// The first tuple element identifies opened triggers in existing run keys.
+export const openedRunKeyPrefixes = (workflow: string) =>
+  (["issues", "pullRequests"] as const).map(
+    (kind) => `trigger:${workflow}/[${JSON.stringify(kind)},`,
+  );
+
 const openedId = (
   kind: OpenedTrigger["kind"],
   options: Pick<OpenedTrigger, "project" | "labels" | "query">,
