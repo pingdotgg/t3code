@@ -56,8 +56,7 @@ export class CodexRevertHistoryChangedError extends Schema.TaggedError<CodexReve
   }
 }
 
-/** The caller holds Codex's writer lock. Inspect the whole suffix before the first revert RPC. */
-export const revertCodexThreadAtCheckpoint = Effect.fn("revertCodexThreadAtCheckpoint")(function* (
+const findCodexRevertBoundary = Effect.fn("findCodexRevertBoundary")(function* (
   client: CodexRevertClient,
   threadId: string,
   keptTurnId: string | null,
@@ -71,11 +70,6 @@ export const revertCodexThreadAtCheckpoint = Effect.fn("revertCodexThreadAtCheck
   const visited = new Set<string | null>();
 
   const changed = (detail: string) => new CodexRevertHistoryChangedError({ detail });
-  const finish = () =>
-    oldestRevertedTurnId === undefined
-      ? client.request("thread/read", { threadId, includeTurns: false })
-      : client.request("thread/revert", { threadId, beforeTurnId: oldestRevertedTurnId });
-
   while (true) {
     if (visited.has(cursor)) return yield* repeatedCursorError();
     visited.add(cursor);
@@ -94,7 +88,7 @@ export const revertCodexThreadAtCheckpoint = Effect.fn("revertCodexThreadAtCheck
           "A Codex turn is still running. Wait for it to finish before retrying.",
         );
       }
-      if (turn.id === keptTurnId) return yield* finish();
+      if (turn.id === keptTurnId) return oldestRevertedTurnId;
       const encodedId = encodeURIComponent(turn.id);
       if (!permittedEncodedTurnIds.has(encodedId)) {
         if (keptTurnId !== null) {
@@ -109,7 +103,7 @@ export const revertCodexThreadAtCheckpoint = Effect.fn("revertCodexThreadAtCheck
       }
       oldestRevertedTurnId = turn.id;
       if (keptTurnId === null && missing.delete(encodedId) && missing.size === 0) {
-        return yield* finish();
+        return oldestRevertedTurnId;
       }
     }
     cursor = page.nextCursor ?? null;
@@ -121,6 +115,32 @@ export const revertCodexThreadAtCheckpoint = Effect.fn("revertCodexThreadAtCheck
   }
   // An empty conversation proves a completed initial rewind. A remaining prefix
   // without any verified boundary could instead consist of new, unconfirmed turns.
-  if (seen.size === 0) return yield* finish();
+  if (seen.size === 0) return oldestRevertedTurnId;
   return yield* changed("The initial rewind boundary could not be verified in Codex.");
+});
+
+/** The caller holds Codex's writer lock. Inspect the whole suffix before the first revert RPC. */
+export const revertCodexThreadAtCheckpoint = Effect.fn("revertCodexThreadAtCheckpoint")(function* <
+  E = never,
+  R = never,
+>(
+  client: CodexRevertClient,
+  threadId: string,
+  keptTurnId: string | null,
+  permittedEncodedTurnIds: ReadonlySet<string>,
+  stopSubagents?: Effect.Effect<boolean, E, R>,
+) {
+  const findBoundary = findCodexRevertBoundary(
+    client,
+    threadId,
+    keptTurnId,
+    permittedEncodedTurnIds,
+  );
+  const boundary = yield* findBoundary;
+  // Only stop child work after verifying the rewind. Recheck if interruption could change history.
+  const stoppedSubagents = stopSubagents === undefined ? false : yield* stopSubagents;
+  const beforeTurnId = stoppedSubagents ? yield* findBoundary : boundary;
+  return beforeTurnId === undefined
+    ? yield* client.request("thread/read", { threadId, includeTurns: false })
+    : yield* client.request("thread/revert", { threadId, beforeTurnId });
 });

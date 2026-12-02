@@ -184,7 +184,7 @@ export const layer: Layer.Layer<
         );
       });
       const context = yield* projections.getCheckpointRollbackContext(input.threadId, input);
-      if (context.thread.deletedAt !== null) return;
+      if (context.thread.deletedAt !== null) return Effect.void;
       const { providerThread, checkpoint, scope, targetAttempt, runsToRollback, staleCheckpoints } =
         context;
       if (context.codexHistoryShownByFork || context.codexHasUnsettledRun) {
@@ -488,16 +488,6 @@ export const layer: Layer.Layer<
       if (restoreFiles) {
         yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...repositories] });
       }
-      const staleScopeCheckpoints = staleCheckpoints.filter((stale) => stale.scopeId === scope.id);
-      if (staleScopeCheckpoints.length > 0) {
-        yield* checkpoints.deleteStaleRefs({ scope, checkpoints: staleScopeCheckpoints });
-      }
-      yield* checkpoints.discardRepositorySnapshots({
-        rootScope: scope,
-        thread: context.thread,
-        ordinals: runsToRollback.map((run) => run.ordinal),
-      });
-
       const now = yield* DateTime.now;
       const makeEvent = <Event extends OrchestrationV2DomainEvent>(event: Omit<Event, "id">) =>
         Effect.map(
@@ -603,6 +593,29 @@ export const layer: Layer.Layer<
         }
       }
       yield* eventSink.write({ events });
+
+      // Ref cleanup can wait for a turn-end capture. Publish the rewind and release the thread
+      // lock before cleanup, but finish cleanup before the next turn captures its baseline.
+      return Effect.gen(function* () {
+        const staleScopeCheckpoints = staleCheckpoints.filter(
+          (stale) => stale.scopeId === scope.id,
+        );
+        if (staleScopeCheckpoints.length > 0) {
+          yield* checkpoints.deleteStaleRefs({ scope, checkpoints: staleScopeCheckpoints }).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Edit from here kept stale checkpoint refs", {
+                threadId: input.threadId,
+                cause,
+              }),
+            ),
+          );
+        }
+        yield* checkpoints.discardRepositorySnapshots({
+          rootScope: scope,
+          thread: context.thread,
+          ordinals: runsToRollback.map((run) => run.ordinal),
+        });
+      });
     }, Effect.scoped);
 
     return CheckpointRollbackServiceV2.of({
@@ -612,7 +625,9 @@ export const layer: Layer.Layer<
           // Storage cleanup removes worktrees under the same lease.
           const thread = yield* projections.getThread(input.threadId);
           // Serialize the native inventory and the projection commit with local turns and forks.
-          const serialized = threadCommands.withLock(input.threadId, execute(input));
+          const serialized = threadCommands
+            .withLock(input.threadId, execute(input))
+            .pipe(Effect.flatMap((cleanup) => cleanup));
           if (thread.worktreePath === null) return yield* serialized;
           const worktreePath = path.resolve(thread.worktreePath);
           const rollback = withWorkspaceLease(worktreePath, serialized);

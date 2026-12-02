@@ -214,13 +214,19 @@ it.effect.each([
 ])("does not truncate a $label suffix", ({ kept, newer, active }) =>
   Effect.gen(function* () {
     const client = yield* CodexClient.CodexAppServerClient;
+    let stopped = false;
     const cause = yield* revertCodexThreadAtCheckpoint(
       client,
       "thread",
       kept,
       new Set(["approved"]),
+      Effect.sync(() => {
+        stopped = true;
+        return true;
+      }),
     ).pipe(Effect.flip);
     assert.instanceOf(cause, CodexRevertHistoryChangedError);
+    assert.isFalse(stopped);
   }).pipe(
     Effect.provide(
       CodexReplay.layerReplay({
@@ -237,6 +243,33 @@ it.effect.each([
           "notLoaded",
           active,
         ),
+      }),
+    ),
+  ),
+);
+
+it.effect("rechecks for new Codex turns after stopping subagents", () =>
+  Effect.gen(function* () {
+    const client = yield* CodexClient.CodexAppServerClient;
+    const result = yield* revertCodexThreadAtCheckpoint(
+      client,
+      "thread",
+      "kept",
+      new Set(["approved"]),
+      Effect.succeed(true),
+    ).pipe(Effect.flip);
+    assert.instanceOf(result, CodexRevertHistoryChangedError);
+  }).pipe(
+    Effect.provide(
+      CodexReplay.layerReplay({
+        provider: "codex",
+        protocol: "codex.app-server",
+        version: "test",
+        scenario: "revert-history-changed-after-stopping-subagents",
+        entries: [
+          ...page(1, null, 100, ["approved", "kept"], null, "notLoaded"),
+          ...page(2, null, 100, ["unconfirmed", "approved", "kept"], null, "notLoaded"),
+        ],
       }),
     ),
   ),

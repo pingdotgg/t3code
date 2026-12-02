@@ -33,7 +33,7 @@ export function removeAgentCredits(message: string): string {
   const lines = message.split(/(?<=\n)/).filter((rawLine) => {
     const line = rawLine.replace(/\r?\n$/, "");
     if (/^(?: {4}|\t)/.test(line)) return true;
-    const delimiter = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    const delimiter = /^ {0,3}(`{3,}|~{3,})([^\r\n]*)$/.exec(line);
     const marker = delimiter?.[1];
     const remainder = delimiter?.[2] ?? "";
     if (marker !== undefined) {

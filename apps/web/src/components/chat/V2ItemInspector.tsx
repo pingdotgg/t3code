@@ -157,7 +157,7 @@ function useFetchedTurnItem(
         item !== wireItem
           ? null
           : detail.data?.item === null
-            ? gt("Output is no longer available.")
+            ? gt`Output is no longer available.`
             : detail.error,
       empty: fetches && item !== wireItem,
     },
@@ -181,7 +181,7 @@ function ToolOutputImages(props: ToolOutputState) {
       key={resource.index}
       environmentId={props.environmentId}
       resource={resource}
-      alt={gt("Tool output image")}
+      alt={gt`Tool output image`}
       maxHeightRem={16}
       onImageExpand={props.onImageExpand}
     />
@@ -448,7 +448,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
                   </WebSearchResultLink>
                 ) : (
                   <p className="font-medium text-foreground">
-                    {result.title ?? result.url ?? gt("Search result")}
+                    {result.title ?? result.url ?? gt`Search result`}
                   </p>
                 )}
                 {result.snippet ? <p className="text-muted-foreground">{result.snippet}</p> : null}

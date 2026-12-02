@@ -107,8 +107,8 @@ export function IssueCommentComposer({
                 // Two full lines above the audience row; the padding counts against min-height.
                 audiences ? "min-h-[calc(2lh+1rem)]" : "min-h-[2lh]",
               )}
-              aria-label={gt("Add a comment")}
-              placeholder={blocked ?? gt("Leave a comment")}
+              aria-label={gt`Add a comment`}
+              placeholder={blocked ?? gt`Leave a comment`}
               value={body}
               // Lock while posting because success clears the draft.
               disabled={locked}
@@ -136,7 +136,7 @@ export function IssueCommentComposer({
                       />
                     }
                   >
-                    {audience === "internal" ? gt("Internal note") : gt("Reply to customer")}
+                    {audience === "internal" ? gt`Internal note` : gt`Reply to customer`}
                     <ChevronDownIcon aria-hidden className="size-3" />
                   </MenuTrigger>
                   <MenuPopup align="start">
@@ -147,10 +147,10 @@ export function IssueCommentComposer({
                       }
                     >
                       <MenuRadioItem value="internal" closeOnClick>
-                        {gt("Internal note")}
+                        {gt`Internal note`}
                       </MenuRadioItem>
                       <MenuRadioItem value="public" closeOnClick>
-                        {gt("Reply to customer")}
+                        {gt`Reply to customer`}
                       </MenuRadioItem>
                     </MenuRadioGroup>
                   </MenuPopup>
@@ -163,8 +163,8 @@ export function IssueCommentComposer({
                 disabled={submitDisabled}
                 aria-label={
                   submitting
-                    ? gt("Posting comment")
-                    : gt("Comment", { $context: "verb, posts the comment" })
+                    ? gt`Posting comment`
+                    : gt({ context: "verb, posts the comment" })`Comment`
                 }
               >
                 {submitting ? (
