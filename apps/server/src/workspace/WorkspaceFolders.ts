@@ -25,6 +25,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
 
@@ -104,18 +105,23 @@ const decodeCodeWorkspace = Schema.decodeUnknownEffect(
 
 const GIT_CONFIG_ESCAPES: Record<string, string> = { n: "\n", t: "\t", b: "\b" };
 const GIT_CONFIG_SECTION = /^\s*\[((?:"(?:\\.|[^"\\])*"|[^\]"])*)\]/s;
+const GIT_SUBMODULE_SECTION = /^submodule(?:\.([a-z0-9.-]*))?(?:\s+"((?:\\.|[^"\\])*)")?$/is;
 
 /** Submodule paths a `.gitmodules` file declares, relative to its folder with `/` separators. */
 export const parseGitmodulesPaths = (text: string): ReadonlyArray<string> => {
   const lines = text.split(/\r?\n/);
-  const paths: Array<string> = [];
-  let inSubmodule = false;
+  const paths = new Map<string, string>();
+  let submoduleName: string | undefined;
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
     // Git allows a key, or another section, on the same line after a section header.
     let rest = lines[lineIndex] ?? "";
     let header = GIT_CONFIG_SECTION.exec(rest);
     while (header !== null) {
-      inSubmodule = /^submodule(?:\s+"|\.)/i.test(header[1] ?? "");
+      const [, dottedName, quotedName] = GIT_SUBMODULE_SECTION.exec(header[1] ?? "") ?? [];
+      const dotted = dottedName?.toLowerCase();
+      const quoted = quotedName?.replace(/\\(.)/gs, "$1");
+      submoduleName =
+        dotted !== undefined && quoted !== undefined ? `${dotted}.${quoted}` : (dotted ?? quoted);
       rest = rest.slice(header[0].length);
       header = GIT_CONFIG_SECTION.exec(rest);
     }
@@ -145,12 +151,11 @@ export const parseGitmodulesPaths = (text: string): ReadonlyArray<string> => {
         value += GIT_CONFIG_ESCAPES[next] ?? next;
       }
     }
-    const normalized = value.replace(/\/+$/, "");
-    if (inSubmodule && entry[1]?.toLowerCase() === "path" && normalized !== "") {
-      paths.push(normalized);
+    if (submoduleName !== undefined && entry[1]?.toLowerCase() === "path") {
+      paths.set(submoduleName, value.replace(/\/+$/, ""));
     }
   }
-  return paths;
+  return [...paths.values()].filter((path) => path !== "");
 };
 
 // Built once per operation: the probes share the caller's file system and path services.
@@ -206,9 +211,10 @@ const readCodeWorkspaceFolders = Effect.fn("WorkspaceFolders.readCodeWorkspaceFo
     .pipe(Effect.flatMap(decodeCodeWorkspace), Effect.option);
   if (Option.isNone(document)) return null;
   return (document.value.folders ?? []).flatMap((folder) => {
-    const folderPath = folder.path?.trim();
+    const folderPath = folder.path;
     if (folderPath === undefined || folderPath === "") return [];
     const resolved = path.resolve(root, folderPath);
+    if (resolved !== resolved.trim()) return [];
     return [
       {
         path: resolved,
@@ -408,6 +414,7 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const taskFolders = yield* TaskFolderStore.TaskFolderStore;
+  const git = yield* GitVcsDriver.GitVcsDriver;
 
   const { exists, realPath, classify } = yield* folderProbes;
 
@@ -609,7 +616,31 @@ const make = Effect.gen(function* () {
   const list: WorkspaceFolders["Service"]["list"] = Effect.fn("WorkspaceFolders.list")(
     function* (input) {
       const project = yield* readProject(input.projectId);
-      return { folders: yield* classifyAll(yield* foldersOf(project)) };
+      const folders = yield* classifyAll(yield* foldersOf(project));
+      return {
+        folders: yield* Effect.forEach(
+          folders,
+          (folder) =>
+            folder.state !== "git"
+              ? Effect.succeed(folder)
+              : git
+                  .execute({
+                    operation: "WorkspaceFolders.list.hasCommits",
+                    cwd: folder.path,
+                    args: ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+                    allowNonZeroExit: true,
+                  })
+                  .pipe(
+                    // With `--quiet`, an unresolved HEAD exits 1; a broken repository exits 128.
+                    Effect.map((result) =>
+                      result.exitCode === 1 ? { ...folder, hasCommits: false } : folder,
+                    ),
+                    // Unknown: leave it to the worktree plan, which checks again.
+                    Effect.orElseSucceed(() => folder),
+                  ),
+          { concurrency: DETECTION_CONCURRENCY },
+        ),
+      };
     },
   );
 

@@ -172,6 +172,11 @@ export interface CreateWorktreeOptions {
   readonly worktreesDirectory?: string;
   /** Clone the checkout from the macOS worktree checkout cache. */
   readonly fastCheckout?: boolean;
+  /**
+   * The caller writes the index right away, so finish the index refresh before returning instead
+   * of swapping it in later under index.lock.
+   */
+  readonly refreshIndexBeforeReturning?: boolean;
 }
 
 export interface GitCommitProgress {
@@ -190,6 +195,8 @@ export interface GitCommitProgress {
 export interface GitCommitOptions {
   readonly timeoutMs?: number;
   readonly progress?: GitCommitProgress;
+  /** Fails, committing and staging nothing, when the checkout is on another branch. */
+  readonly expectedBranch?: string;
   readonly stage?: {
     readonly filePaths?: readonly string[];
     /** The caller has not run `prepareCommitContext`, so an empty result must keep the index. */
@@ -254,6 +261,8 @@ export interface GitResolveCommitResult {
 export interface GitRefreshCheckedOutBranchInput {
   cwd: string;
   targetCommit: string;
+  /** Branch the caller expects checked out; another branch switched in meanwhile is left alone. */
+  branch?: string | undefined;
   /** Pre-fetch upstream commit; resetting away is safe only if HEAD stayed here. */
   resetWhenHeadCommit?: string | null | undefined;
 }
@@ -411,6 +420,7 @@ export class GitVcsDriver extends Context.Service<
   {
     readonly execute: (input: ExecuteGitInput) => Effect.Effect<ExecuteGitResult, GitCommandError>;
     readonly status: (input: VcsStatusInput) => Effect.Effect<VcsStatusResult, GitCommandError>;
+    readonly readCurrentBranch: (cwd: string) => Effect.Effect<string | null, GitCommandError>;
     readonly statusDetails: (cwd: string) => Effect.Effect<GitStatusDetails, GitCommandError>;
     readonly statusDetailsLocal: (
       cwd: string,
@@ -430,6 +440,8 @@ export class GitVcsDriver extends Context.Service<
       readonly inputStamp: string;
       readonly inputStampAfterLookup: Effect.Effect<string | null>;
       readonly details: GitRemoteStatusDetails;
+      /** Changes whenever the repository's refs may have moved, including by a background fetch. */
+      readonly refsGeneration: number;
     } | null>;
     /** Branch-picker digest input, including worktree paths. */
     readonly readRefSnapshot: (cwd: string, refs?: string) => Effect.Effect<string | null>;
@@ -443,11 +455,22 @@ export class GitVcsDriver extends Context.Service<
       subject: string,
       body: string,
       options?: GitCommitOptions,
-    ) => Effect.Effect<{ commitSha: string }, GitCommandError | GitNothingToCommitError>;
+    ) => Effect.Effect<
+      {
+        commitSha: string;
+        /** Git recorded the commit, but the real index still holds the pre-commit selection. */
+        indexSyncFailed?: boolean;
+      },
+      GitCommandError | GitNothingToCommitError
+    >;
     readonly pushCurrentBranch: (
       cwd: string,
       fallbackBranch: string | null,
-      options?: { readonly remoteName?: string | null },
+      options?: {
+        readonly remoteName?: string | null;
+        /** Fails, pushing nothing, when the checkout is on another branch. */
+        readonly expectedBranch?: string | undefined;
+      },
     ) => Effect.Effect<GitPushResult, GitCommandError>;
     /** The hooks a push from `cwd` would run now; null when it would run none. */
     readonly pushHooks: (cwd: string) => Effect.Effect<PushHooks | null, GitCommandError>;
@@ -648,7 +671,7 @@ function parseGitRemoteVerboseOutput(
   for (const line of output.split(/\r?\n/)) {
     // Git uses a tab before the URL and one space before the direction; both can occur in URLs.
     // Partial clones append the promisor filter, e.g. `(fetch) [blob:none]`.
-    const match = /^(\S+)\t(.+) \((fetch|push)\)(?:\s+\[[^\]]+\])?$/.exec(line);
+    const match = /^([^\t]+)\t(.+) \((fetch|push)\)(?:\s+\[[^\]]+\])?$/.exec(line);
     if (!match) {
       continue;
     }
@@ -2243,6 +2266,24 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         Effect.map((commit) => commit !== null),
       ),
 
+    copyCheckpointRef: Effect.fn("GitVcsDriver.checkpoints.copyCheckpointRef")(function* (input) {
+      const commit = yield* resolveCheckpointCommit(input.cwd, input.fromCheckpointRef);
+      if (commit === null || (yield* listSubmodules(input.cwd)).length > 0) return false;
+      return yield* execute({
+        operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
+        cwd: input.cwd,
+        // An empty old value creates the ref only if it is absent.
+        args: [...durableWrite, "update-ref", input.toCheckpointRef, commit, ""],
+      }).pipe(
+        Effect.as(true),
+        Effect.catch((error) =>
+          Effect.flatMap(resolveCheckpointCommit(input.cwd, input.toCheckpointRef), (existing) =>
+            existing === null ? Effect.fail(error) : Effect.succeed(true),
+          ),
+        ),
+      );
+    }),
+
     restoreCheckpoint: Effect.fn("GitVcsDriver.checkpoints.restoreCheckpoint")(function* (input) {
       const operation = "GitVcsDriver.checkpoints.restoreCheckpoint";
 
@@ -2826,6 +2867,19 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             }),
           { discard: true },
         );
+        // A populated submodule may still be indexed when .gitmodules is absent from the worktree.
+        const hasGitlinks = yield* execute({
+          operation: "GitVcsDriver.checkpoints.hasGitlinks",
+          cwd: input.cwd,
+          args: ["ls-files", "--format=%(objectmode)", "-z"],
+          outputMode: "truncate",
+        }).pipe(
+          Effect.match({
+            onFailure: () => true,
+            onSuccess: (result) => result.stdoutTruncated || result.stdout.includes("160000\0"),
+          }),
+        );
+        if (!hasGitlinks) return;
         const submodules = yield* listSubmodules(input.cwd).pipe(Effect.orElseSucceed(() => []));
         for (const cwd of submodules) {
           yield* checkpoints.deleteCheckpointRefs({ cwd, checkpointRefs: input.checkpointRefs });

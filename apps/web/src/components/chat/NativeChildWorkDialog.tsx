@@ -96,7 +96,7 @@ function NativeChildWorkContent(props: {
 function NativeChild(props: { readonly child: OrchestrationV2NativeChildWork }) {
   const { child } = props;
   const gt = useGT();
-  const role = child.role || gt("Subagent");
+  const role = child.role || gt`Subagent`;
   return (
     <section aria-label={role} className="flex min-w-0 flex-col gap-2">
       <h3 className="text-sm font-medium text-foreground">{role}</h3>
