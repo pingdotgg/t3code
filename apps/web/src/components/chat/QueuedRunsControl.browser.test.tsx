@@ -221,3 +221,25 @@ it("shows a queued code fragment with its first line's indentation", async () =>
   await expect.element(bubble).toBeVisible();
   expect(bubble.element().textContent).toBe(fragment);
 });
+
+it("labels the promote button Skip compaction & send while a compaction is active", async () => {
+  setup();
+  state.workflow = {
+    activeRun: { id: "run:compact" },
+    canPromoteToSteer: true,
+    promoteSkipsCompaction: true,
+    queuedRuns: [
+      {
+        run: { id: "run:queued", userMessageId: "message:queued" },
+        text: "Follow up",
+        attachments: [],
+      },
+    ],
+  };
+  await using screen = await renderQueue();
+
+  const button = screen.getByRole("button", { name: "Skip compaction & send", exact: true });
+  await expect.element(button).toBeVisible();
+  await button.click();
+  expect(state.commandCalls).toBe(1);
+});

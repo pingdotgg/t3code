@@ -13981,5 +13981,8 @@
   "8b02d3cdb4d6ac64": "Starta T3 Code där och återanslut sedan för att länka utan parkopplingskod.",
   "c582e63ceef6b938": "Kontrollskript (valfritt)",
   "88ce790ab2ad728f": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0.",
-  "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0."
+  "b751a2090c6d9411": "Körs före varje schemalagd körning. Agenten startar bara om skriptet avslutas med 0.",
+  "5a880d5a7ba95979": "Hoppa över komprimering och skicka",
+  "d2df20a7faeba496": ["Hoppa över komprimering och skicka, köat meddelande ", ["number"]],
+  "7f5ef0f6ded1ffa7": "Hoppa över & skicka"
 }
