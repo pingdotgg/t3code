@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   applyPullRequestFilterChange,
+  combinePullRequestFilters,
   parsePullRequestQuery,
   pullRequestMenuFilters,
 } from "./pullRequestQuery.ts";
@@ -288,5 +289,27 @@ describe("changing a menu filter after typing its qualifier", () => {
       draft: "hide",
       labels: [["wip"]],
     });
+  });
+});
+
+describe("combining the menu filters with a typed query", () => {
+  it("applies typed and picked labels together while typed qualifiers win", () => {
+    expect(
+      combinePullRequestFilters(
+        { labels: [["docs"]], excludedLabels: ["wip"], author: "bob" },
+        parsePullRequestQuery("label:bug -label:stale author:alice").filters,
+      ),
+    ).toEqual({
+      labels: [["docs"], ["bug"]],
+      excludedLabels: ["wip", "stale"],
+      author: "alice",
+    });
+    expect(combinePullRequestFilters({ draft: "hide" }, {})).toEqual({ draft: "hide" });
+  });
+
+  it("keeps the combined label groups within what the contract carries", () => {
+    const names = Array.from({ length: 8 }, (_, index) => [`l${index}`]);
+    const combined = combinePullRequestFilters({ labels: names }, { labels: names });
+    expect(combined.labels).toHaveLength(10);
   });
 });
