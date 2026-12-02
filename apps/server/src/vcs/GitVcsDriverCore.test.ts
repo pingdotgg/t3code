@@ -7800,6 +7800,67 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect("removes its branch when cancelled while the branch hooks run", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const connected = Promise.withResolvers<void>();
+        const sockets = new Set<NodeNet.Socket>();
+        const server = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            NodeNet.createServer((socket) => {
+              sockets.add(socket);
+              connected.resolve();
+            }),
+          ),
+          (server) =>
+            Effect.sync(() => {
+              for (const socket of sockets) socket.destroy();
+              server.close();
+            }),
+        );
+        yield* Effect.promise(
+          () =>
+            new Promise<void>((resolve, reject) => {
+              server.once("error", reject);
+              server.listen(0, "127.0.0.1", resolve);
+            }),
+        );
+        const address = server.address();
+        if (address === null || typeof address === "string") return assert.fail("no port");
+        const gate = path.join(cwd, ".git/branch-gate.cjs");
+        yield* fs.writeFileString(
+          gate,
+          `require('node:net').connect(${address.port}, '127.0.0.1').resume();`,
+        );
+        const hookPath = path.join(cwd, ".git/hooks/reference-transaction");
+        yield* fs.writeFileString(
+          hookPath,
+          // Deleting from packed-refs also reports a zero old value, so this would gate the cleanup too.
+          `#!/bin/sh\n[ "$1" = committed ] || exit 0\ngrep -q "^0* [0-9a-f]* refs/heads/t3/early$" || exit 0\nexec "${process.execPath.replaceAll("\\", "/")}" "${gate.replaceAll("\\", "/")}"\n`,
+        );
+        yield* fs.chmod(hookPath, 0o755);
+        const worktreePath = path.join(yield* makeTmpDir("git-worktrees-"), "early");
+
+        const cancelled = yield* driver
+          .createWorktree({
+            cwd,
+            path: worktreePath,
+            refName: initialBranch,
+            newRefName: "t3/early",
+          })
+          .pipe(Effect.forkChild);
+        yield* Effect.promise(() => connected.promise);
+        yield* Fiber.interrupt(cancelled);
+
+        assert.equal(yield* git(cwd, ["branch", "--list", "t3/early"]), "");
+        assert.isFalse(yield* fs.exists(worktreePath));
+      }),
+    );
+
     it.effect("uses parallel checkout without skipping filters or hooks", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
