@@ -6,7 +6,7 @@ import {
   markdownReferenceDefinitions,
   withReferenceDefinitions,
 } from "./markdownDocument";
-import { parseMarkdown } from "react-native-enriched-markdown/src/web/parseMarkdown";
+import { parseEnrichedMarkdown as parseMarkdown } from "./parseEnrichedMarkdown.test-support";
 
 type NativeNode = Awaited<ReturnType<typeof parseMarkdown>>;
 
