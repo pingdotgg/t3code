@@ -145,6 +145,10 @@ your `PATH`. Open a new terminal afterwards. If the folder is not on your
 line to your shell's startup file. **Remove** takes it off, and the app does not
 add it again. If you already have another `t3`, it stays as it is.
 
+The `t3` command installed by a Linux AppImage requires GNU coreutils `env`
+with `--default-signal=INT` support. If the command reports missing support,
+install or update coreutils and ensure its `env` is on your `PATH`.
+
 ### Windows Subsystem for Linux
 
 Choose a WSL distro in **Settings → Sharing & access** to run agents and projects

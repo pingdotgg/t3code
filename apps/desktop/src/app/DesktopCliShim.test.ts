@@ -3,6 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
@@ -66,14 +67,64 @@ const fakeAppImage = (canMount = true, app = REPORTER) => {
   return { root, image, appImage, shim };
 };
 
+const fakeNodeAppImage = (script = 'console.log("launched"); process.exit(3);') => {
+  const fixture = fakeAppImage();
+  const { image } = fixture;
+  const executable = NodePath.join(image, "t3code");
+  NodeFS.unlinkSync(executable);
+  NodeFS.symlinkSync(process.execPath, executable);
+  const entry = NodePath.join(image, "resources/app.asar/apps/server/dist/bin.mjs");
+  NodeFS.mkdirSync(NodePath.dirname(entry), { recursive: true });
+  NodeFS.writeFileSync(entry, script);
+  return fixture;
+};
+
 // Stays up after a signal until the test lets it finish, like a server shutting down.
 const SLOW_SERVER = [
   "#!/bin/sh",
-  "trap 'echo stopping >&3; read go; echo \"stopped $go\" >&3; exit 7' TERM HUP",
+  "trap 'echo stopping >&3; read go; echo \"stopped $go\" >&3; exit 7' TERM HUP INT",
   "echo ready",
   "while :; do sleep 0.05; done",
   "",
 ].join("\n");
+
+// Blocks the launcher at `targetLine` until the test writes to the FIFO, ignoring INT/TERM/HUP.
+const insertGate = (
+  shim: string,
+  gateFifo: string,
+  matchLine: (line: string) => boolean,
+  childBoundary?: "before-reset" | "before-ready" | "after-ready" | "after-token" | "forward",
+  label = "gate",
+) => {
+  NodeChildProcess.execFileSync("mkfifo", [gateFifo]);
+  const script = NodeFS.readFileSync(shim, "utf8").split("\n");
+  const index = script.flatMap((line, i) => (matchLine(line) ? [i] : []));
+  expect(index).toHaveLength(1);
+  const gate = `sh -c 'trap "" INT TERM HUP; if ( : </dev/tty ) 2>/dev/null; then echo tty >&3; else echo no-tty >&3; fi; echo ${label} >&3; read _ <"$1"' _ ${JSON.stringify(gateFifo)}`;
+  if (childBoundary === "forward") {
+    script[index[0]!] = script[index[0]!]!.replace(
+      'kill -"$1" "$cli"',
+      `{ ${gate}; kill -"$1" "$cli"; }`,
+    );
+  } else if (childBoundary === "before-reset") {
+    const line = script[index[0]!]!;
+    const suffix = " <&9 9<&- &";
+    script[index[0]!] = `(${gate}; exec ${line.slice(0, -suffix.length)})${suffix}`;
+  } else if (childBoundary !== undefined) {
+    const target =
+      childBoundary === "before-ready"
+        ? 'kill -USR1 "$1"'
+        : childBoundary === "after-ready"
+          ? "shift 2"
+          : 'exec "$@"';
+    const quotedGate = gate.replaceAll("'", `'"'"'`);
+    script[index[0]!] = script[index[0]!]!.replace(target, `${quotedGate}; ${target}`);
+  } else {
+    const seen = `test_${label.replaceAll("-", "_")}`;
+    script.splice(index[0]! + 1, 0, `if [ -z "$${seen}" ]; then ${seen}=1; ${gate}; fi`);
+  }
+  NodeFS.writeFileSync(shim, script.join("\n"));
+};
 
 // The launcher mounts only under setsid, which stock macOS and Windows lack; there it extracts instead.
 const hasSetsid = NodeChildProcess.spawnSync("setsid", ["true"]).status === 0;
@@ -103,13 +154,17 @@ const lines = (stream: NodeJS.ReadableStream) => {
 describe("renderCliShim", () => {
   // Ctrl-C, an SSH hangup, or a supervisor signals the process group. systemd's default KillMode
   // also signals the mounter, and KillMode=mixed signals only the launcher.
+  // A signal can also land while the server is starting, before the launcher knows its PID.
   it.skipIf(!hasSetsid).each([
     ["SIGTERM", "the process group"],
     ["SIGHUP", "the process group"],
+    ["SIGINT", "the process group"],
     ["SIGTERM", "every process"],
     ["SIGTERM", "the launcher"],
+    ["SIGHUP", "the launcher"],
+    ["SIGINT", "the launcher"],
   ] as const)(
-    "keeps the AppImage mounted until the server exits after %s to %s",
+    "keeps the AppImage mounted until the server exits after %s to %s while it is running",
     async (signal, target) => {
       const { root, shim } = fakeAppImage(true, SLOW_SERVER);
       const child = NodeChildProcess.spawn(shim, [], {
@@ -127,13 +182,14 @@ describe("renderCliShim", () => {
 
         process.kill(target === "the launcher" ? child.pid! : -child.pid!, signal);
         if (target === "every process") process.kill(mounter, signal);
+        const first = await events.until((line) => line === "stopping" || line === "unmounted");
+        expect(first).toBe("stopping");
         // The shell runs pending traps in ascending signal number, and WINCH outnumbers TERM and
         // HUP, so a mounter that also got the group signal unmounts before it answers this probe.
         process.kill(mounter, "SIGWINCH");
         const mount = await events.until((line) => line === "mounted" || line === "unmounted");
         expect(mount).toBe("mounted");
 
-        await events.until((line) => line === "stopping");
         child.stdin!.end("go\n");
         expect(await exited).toBe(7);
         expect(events.seen.slice(-2)).toEqual(["stopped go", "unmounted"]);
@@ -147,6 +203,339 @@ describe("renderCliShim", () => {
       }
     },
   );
+
+  it.skipIf(!hasSetsid).each(["SIGINT", "SIGTERM"] as const)(
+    "keeps the AppImage mounted through real service shutdown after duplicated %s",
+    async (signal) => {
+      const { root, image, shim } = fakeNodeAppImage();
+      const outDir = NodePath.join(root, "bundle");
+      const input = NodeURL.fileURLToPath(
+        new URL("../../../server/src/cli/serviceLauncher.ts", import.meta.url),
+      );
+      const { build } = await import("vite-plus");
+      await build({
+        configFile: false,
+        logLevel: "silent",
+        root: NodePath.dirname(input),
+        ssr: { noExternal: true },
+        build: {
+          ssr: true,
+          outDir,
+          rollupOptions: {
+            input,
+            output: { format: "es", entryFileNames: "service-launcher.mjs" },
+          },
+        },
+      });
+      const home = NodePath.join(root, "home");
+      const version = NodePath.join(home, "runtime/versions/1.0.0");
+      const servicePid = NodePath.join(root, "service.pid");
+      const completed = NodePath.join(root, "completed");
+      writeExecutable(
+        NodePath.join(version, "t3"),
+        `#!${process.execPath}
+const fs = require("node:fs");
+fs.writeFileSync(${JSON.stringify(servicePid)}, String(process.pid));
+let stopping = false;
+const stop = () => {
+  if (stopping) return;
+  stopping = true;
+  console.log("stopping");
+  process.stdin.once("data", () => {
+    fs.writeFileSync(${JSON.stringify(completed)}, "complete");
+    console.log("service-complete");
+    process.exit(0);
+  });
+  process.stdin.resume();
+};
+process.on("SIGINT", stop);
+process.on("SIGTERM", stop);
+process.stdin.resume();
+console.log("ready");
+`,
+      );
+      NodeFS.writeFileSync(NodePath.join(version, ".install-complete"), "1.0.0\n");
+      NodeFS.writeFileSync(
+        NodePath.join(home, "runtime/service-state.json"),
+        JSON.stringify({ protocol: 4, activeVersion: "1.0.0" }),
+      );
+      const moduleUrl = NodeURL.pathToFileURL(NodePath.join(outDir, "service-launcher.mjs")).href;
+      // A signal listener used for observation would hide the once-handler regression.
+      NodeFS.writeFileSync(
+        NodePath.join(image, "resources/app.asar/apps/server/dist/bin.mjs"),
+        `import { runServiceLauncherCli } from ${JSON.stringify(moduleUrl)};
+const emit = process.emit;
+let signals = 0;
+process.emit = function (event, ...args) {
+  const result = Reflect.apply(emit, this, [event, ...args]);
+  if (event === ${JSON.stringify(signal)}) console.log("launcher-signal-" + ++signals);
+  return result;
+};
+await runServiceLauncherCli();
+`,
+      );
+      const forward = NodePath.join(root, "forward");
+      insertGate(shim, forward, (line) => line.startsWith("on_signal()"), "forward");
+      const child = NodeChildProcess.spawn(shim, [], {
+        detached: true,
+        env: { PATH: process.env.PATH },
+        stdio: ["pipe", "pipe", "ignore", "pipe"],
+      });
+      let mounter: number | undefined;
+      let service: number | undefined;
+      try {
+        const stdout = lines(child.stdout!);
+        const events = lines(child.stdio[3] as NodeJS.ReadableStream);
+        const exited = new Promise<number | null>((resolve) => child.on("close", resolve));
+        await stdout.until((line) => line === "ready");
+        service = Number(NodeFS.readFileSync(servicePid, "utf8"));
+        mounter = Number(NodeFS.readFileSync(NodePath.join(root, "mounter.pid"), "utf8"));
+        const secondSignal = Promise.race([
+          stdout.until((line) => line === "launcher-signal-2"),
+          events.until((line) => line === "unmounted"),
+        ]);
+        process.kill(-child.pid!, signal);
+        await stdout.until((line) => line === "stopping");
+        await events.until((line) => line === "gate");
+        NodeFS.writeFileSync(forward, "go\n");
+        const outcome = await secondSignal;
+        let mount: string | undefined;
+        if (outcome === "launcher-signal-2") {
+          process.kill(mounter, "SIGWINCH");
+          mount = await events.until((line) => line === "mounted" || line === "unmounted");
+        }
+        const finishedBeforeRelease = NodeFS.existsSync(completed);
+        child.stdin!.end("go\n");
+        const status = await exited;
+        expect(outcome).toBe("launcher-signal-2");
+        expect(mount).toBe("mounted");
+        expect(finishedBeforeRelease).toBe(false);
+        expect(status).toBe(0);
+        expect(stdout.seen.at(-1)).toBe("service-complete");
+        expect(events.seen.at(-1)).toBe("unmounted");
+      } finally {
+        for (const pid of [-child.pid!, mounter, service]) {
+          if (pid === undefined) continue;
+          try {
+            process.kill(pid, "SIGKILL");
+          } catch {}
+        }
+      }
+    },
+  );
+
+  it.skipIf(!hasSetsid).each([
+    ["SIGTERM", "before-check", "the launcher"],
+    ["SIGHUP", "before-check", "the launcher"],
+    ["SIGINT", "before-check", "the process group"],
+    ["SIGINT", "after-check", "the process group"],
+    ["SIGTERM", "after-check", "the launcher"],
+    ["SIGHUP", "after-check", "the launcher"],
+    ["SIGINT", "before-pid", "the process group"],
+    ["SIGTERM", "before-pid", "the process group"],
+    ["SIGHUP", "before-pid", "the process group"],
+    ["SIGINT", "after-token", "the process group"],
+    ["SIGINT", "after-token", "the launcher"],
+    ["SIGTERM", "after-token", "the launcher"],
+    ["SIGHUP", "after-token", "the launcher"],
+    ["SIGINT", "before-reset", "the process group"],
+    ["SIGINT", "before-ready", "the process group"],
+    ["SIGINT", "after-ready", "the process group"],
+  ] as const)(
+    "exits 130 and unmounts without launching the server if %s lands %s on %s",
+    async (signal, phase, target) => {
+      const { root, shim } = fakeNodeAppImage();
+      const gateFifo = NodePath.join(root, "gate");
+      insertGate(
+        shim,
+        gateFifo,
+        (line) =>
+          phase === "before-check"
+            ? line === "trap 'on_signal INT' INT"
+            : phase === "after-check"
+              ? line === '[ -z "$pending" ] || exit 130'
+              : phase === "before-pid"
+                ? line.startsWith("supervise ")
+                : line.trimStart().startsWith("env --default-signal=INT,TERM,HUP sh -c"),
+        phase === "after-token" ||
+          phase === "before-reset" ||
+          phase === "before-ready" ||
+          phase === "after-ready"
+          ? phase
+          : undefined,
+      );
+      const child = NodeChildProcess.spawn(shim, [], {
+        detached: true,
+        env: { PATH: process.env.PATH },
+        stdio: ["pipe", "pipe", "ignore", "pipe"],
+      });
+      let mounter: number | undefined;
+      try {
+        const stdout = lines(child.stdout!);
+        const events = lines(child.stdio[3] as NodeJS.ReadableStream);
+        const exited = new Promise<number | null>((resolve) => child.on("close", resolve));
+        await events.until((line) => line === "gate");
+        mounter = Number(NodeFS.readFileSync(NodePath.join(root, "mounter.pid"), "utf8"));
+
+        process.kill(target === "the launcher" ? child.pid! : -child.pid!, signal);
+        NodeFS.writeFileSync(gateFifo, "go\n");
+        expect(await exited).toBe(130);
+        expect(stdout.seen).toEqual([]);
+        expect(events.seen).toEqual(["no-tty", "gate", "unmounted"]);
+      } finally {
+        for (const pid of [-child.pid!, mounter]) {
+          if (pid === undefined) continue;
+          try {
+            process.kill(pid, "SIGKILL");
+          } catch {}
+        }
+      }
+    },
+  );
+
+  it
+    .skipIf(!hasSetsid)
+    .each([
+      [200, "control"],
+      [200, "waiting-int"],
+      [200, "waiting-group-int"],
+      [200, "waiting-group-term"],
+      [200, "waiting-group-hup"],
+      ...[0, 42, 127, 130, 137, 143, 200].flatMap((status) =>
+        ["collected-term", "collected-hup", "waiting-term", "waiting-hup"].map(
+          (phase) => [status, phase] as const,
+        ),
+      ),
+    ] as const)("preserves exit %s during %s", async (status, phase) => {
+    const waiting = phase.startsWith("waiting");
+    const { root, shim } = fakeNodeAppImage(
+      waiting
+        ? `process.on("SIGTERM", () => console.log("stopping")); process.on("SIGHUP", () => console.log("stopping")); process.on("SIGINT", () => console.log("stopping")); console.log("ready"); process.stdin.once("data", () => process.exit(${status})); process.stdin.resume();`
+        : `process.exit(${status});`,
+    );
+    const beforeWait = NodePath.join(root, "before-wait");
+    const collected = NodePath.join(root, "collected");
+    if (phase.startsWith("collected")) {
+      NodeFS.writeFileSync(
+        shim,
+        NodeFS.readFileSync(shim, "utf8").replace(
+          'kill -USR1 "$1"',
+          'kill -USR1 "$1"; echo reset-ready >&3',
+        ),
+      );
+      insertGate(shim, beforeWait, (line) => line === "release", undefined, "before-wait");
+      insertGate(
+        shim,
+        collected,
+        (line) => line.trim().startsWith('wait "$cli"') || line.trim().startsWith('wait "$worker"'),
+        undefined,
+        "collected",
+      );
+    }
+    const child = NodeChildProcess.spawn(shim, [], {
+      detached: true,
+      env: { PATH: process.env.PATH },
+      stdio: ["pipe", "pipe", "ignore", "pipe"],
+    });
+    let mounter: number | undefined;
+    try {
+      const stdout = lines(child.stdout!);
+      const events = lines(child.stdio[3] as NodeJS.ReadableStream);
+      const exited = new Promise<number | null>((resolve) => child.on("close", resolve));
+      if (phase.startsWith("collected")) {
+        await events.until((line) => line === "reset-ready");
+        await events.until((line) => line === "before-wait");
+        NodeFS.writeFileSync(beforeWait, "go\n");
+        await events.until((line) => line === "collected");
+      } else if (waiting) {
+        await stdout.until((line) => line === "ready");
+      }
+      if (phase !== "control") {
+        mounter = Number(NodeFS.readFileSync(NodePath.join(root, "mounter.pid"), "utf8"));
+        process.kill(
+          phase.includes("-group-") ? -child.pid! : child.pid!,
+          phase.endsWith("hup") ? "SIGHUP" : phase.endsWith("int") ? "SIGINT" : "SIGTERM",
+        );
+        if (waiting) await stdout.until((line) => line === "stopping");
+        process.kill(mounter, "SIGWINCH");
+        expect(await events.until((line) => line === "mounted" || line === "unmounted")).toBe(
+          "mounted",
+        );
+        if (waiting) child.stdin!.end("go\n");
+        else NodeFS.writeFileSync(collected, "go\n");
+      }
+      expect(await exited).toBe(status);
+      mounter = Number(NodeFS.readFileSync(NodePath.join(root, "mounter.pid"), "utf8"));
+      expect(events.seen.at(-1)).toBe("unmounted");
+    } finally {
+      for (const pid of [-child.pid!, mounter]) {
+        if (pid === undefined) continue;
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {}
+      }
+    }
+  });
+
+  it
+    .skipIf(!hasSetsid)
+    .each([
+      "before-ready",
+      "after-ready",
+      "token-eof",
+      "missing-status",
+      "invalid-status",
+    ] as const)(
+    "cleans up when child startup or exit-status collection fails %s",
+    async (phase) => {
+      const { root, shim } = fakeNodeAppImage("process.exit(0);");
+      const script = NodeFS.readFileSync(shim, "utf8");
+      NodeFS.writeFileSync(
+        shim,
+        phase === "before-ready"
+          ? script.replace('kill -USR1 "$1"', 'exit 42; kill -USR1 "$1"')
+          : phase === "after-ready"
+            ? script.replace('kill -USR1 "$1"', 'kill -USR1 "$1"; exit 42')
+            : phase === "token-eof"
+              ? script.replace(/^release\(\).*$/m, 'release() { [ -z "$ready" ] || exec 8>&-; }')
+              : phase === "missing-status"
+                ? script.replace('>"$work/status"', '>"$work/discarded-status"')
+                : script.replace('"$result" >"$work/status"', '"invalid" >"$work/status"'),
+      );
+      const child = NodeChildProcess.spawn(shim, [], {
+        detached: true,
+        env: { PATH: process.env.PATH },
+        stdio: ["pipe", "pipe", "ignore", "pipe"],
+      });
+      let mounter: number | undefined;
+      try {
+        const stdout = lines(child.stdout!);
+        const events = lines(child.stdio[3] as NodeJS.ReadableStream);
+        const exited = new Promise<number | null>((resolve) => child.on("close", resolve));
+        expect(await exited).toBe(phase === "token-eof" ? 130 : phase.endsWith("status") ? 1 : 42);
+        mounter = Number(NodeFS.readFileSync(NodePath.join(root, "mounter.pid"), "utf8"));
+        expect(stdout.seen).toEqual([]);
+        expect(events.seen).toEqual(["unmounted"]);
+      } finally {
+        for (const pid of [-child.pid!, mounter]) {
+          if (pid === undefined) continue;
+          try {
+            process.kill(pid, "SIGKILL");
+          } catch {}
+        }
+      }
+    },
+  );
+
+  it.skipIf(!hasSetsid)("rejects GNU env without SIGINT reset support before mounting", () => {
+    const { root, shim } = fakeAppImage();
+    const tools = NodePath.join(root, "tools");
+    writeExecutable(NodePath.join(tools, "env"), "#!/bin/sh\nexit 1\n");
+    const result = run(shim, [], { PATH: `${tools}:${process.env.PATH}` });
+    expect(result.status).toBe(127);
+    expect(result.stderr).toContain("requires GNU env with --default-signal=INT support");
+    expect(NodeFS.existsSync(NodePath.join(root, "mounter.pid"))).toBe(false);
+  });
 
   it("extracts the AppImage where it cannot be mounted", () => {
     const { shim } = fakeAppImage(false);
