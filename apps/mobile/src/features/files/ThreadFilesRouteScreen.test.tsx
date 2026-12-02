@@ -4,7 +4,11 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
 const { harness, stub } = vi.hoisted(() => ({
-  harness: { appBars: [] as Array<{ menus?: Array<{ items: Array<{ id: string }> }> }> },
+  harness: {
+    appBars: [] as Array<{ menus?: Array<{ items: Array<{ id: string }> }> }>,
+    contents: null as string | null,
+    rows: [] as string[][],
+  },
   stub: () => null,
 }));
 
@@ -35,7 +39,9 @@ vi.mock("../../state/query", () => ({
   useEnvironmentQuery: (atom: unknown) =>
     atom === "metadata"
       ? { data: { kind: "file" }, error: null, isSuccess: true, failure: null }
-      : { data: null, error: null, isSuccess: false, failure: null, refresh: async () => {} },
+      : harness.contents !== null
+        ? { data: { contents: harness.contents, truncated: false }, error: null, isSuccess: true }
+        : { data: null, error: null, isSuccess: false, failure: null, refresh: async () => {} },
 }));
 vi.mock("../../state/presentation", () => ({
   useEnvironmentPresentation: () => ({ isReady: true, presentation: null }),
@@ -101,7 +107,12 @@ vi.mock("../../lib/attachmentDocument", () => ({
   noAttachmentText: null,
 }));
 vi.mock("../../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: () => {} }));
-vi.mock("./DelimitedFilePreview", () => ({ DelimitedFilePreview: stub }));
+vi.mock("./DelimitedFilePreview", () => ({
+  DelimitedFilePreview: (props: { table: { rows: string[][] } }) => {
+    harness.rows = props.table.rows;
+    return null;
+  },
+}));
 vi.mock("./AudioFilePreview", () => ({ AudioFilePreview: stub }));
 vi.mock("./EpubFilePreview", () => ({ EpubFilePreview: stub }));
 vi.mock("./FilePreviewFeedback", () => ({ FilePreviewLoading: stub, FilePreviewNotice: stub }));
@@ -134,4 +145,17 @@ function fileMenuIds(path: readonly string[]) {
 
 it("offers Open PDF for a workspace PDF with # in its name", () => {
   expect(fileMenuIds(["docs", "Invoice #42.pdf"])).toContain("open-pdf");
+});
+
+it("keeps a literal leading U+FEFF in the first cell of a decoded workspace CSV", () => {
+  harness.contents = "\uFEFFid,name\r\n1,A";
+  try {
+    fileMenuIds(["data.csv"]);
+    expect(harness.rows).toEqual([
+      ["\uFEFFid", "name"],
+      ["1", "A"],
+    ]);
+  } finally {
+    harness.contents = null;
+  }
 });
