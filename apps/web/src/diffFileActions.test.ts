@@ -83,6 +83,30 @@ describe("openDiffFilePrimaryAction", () => {
       repositoryRoot: "/repo",
       expected: null,
     },
+    {
+      filePath: "notes\\..\\draft.md",
+      workspaceRoot: "/repo",
+      repositoryRoot: "/repo",
+      expected: "notes\\..\\draft.md",
+    },
+    {
+      filePath: "notes\\..\\draft.md",
+      workspaceRoot: "C:\\repo",
+      repositoryRoot: "C:\\repo",
+      expected: null,
+    },
+    {
+      filePath: "frontend/..\\secret.ts",
+      workspaceRoot: "C:\\repo\\frontend",
+      repositoryRoot: "C:\\repo",
+      expected: null,
+    },
+    {
+      filePath: "notes\\..\\draft.md",
+      workspaceRoot: undefined,
+      repositoryRoot: undefined,
+      expected: null,
+    },
   ])(
     "resolves $filePath in $workspaceRoot",
     ({ filePath, workspaceRoot, repositoryRoot, expected }) => {
@@ -126,7 +150,6 @@ describe("openDiffFilePrimaryAction", () => {
     "backend/server.ts",
     "frontend2/app.ts",
     "frontend/../secret.ts",
-    "frontend/..\\secret.ts",
     "C:secret.ts",
     "/repo/backend/server.ts",
     "/repo/frontend/../backend/server.ts",
