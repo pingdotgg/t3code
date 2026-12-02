@@ -261,3 +261,51 @@ fn missing_state_dir_value_before_separator_exits_2_without_initializing_later_d
         "directory after `--` must NEVER have laravel-app.key initialized"
     );
 }
+
+#[test]
+fn empty_dir_flag_values_and_serve_separator_exit_2_without_initializing_state() {
+    let work_dir = TempDir::new("empty-dir-cwd");
+    let post_sep_dir = TempDir::new("serve-post-sep");
+    let post_sep_str = post_sep_dir.0.to_str().expect("utf8 path");
+
+    let cases: &[Vec<&str>] = &[
+        vec!["auth", "session", "list", "--base-dir="],
+        vec!["auth", "session", "list", "--state-dir="],
+        vec!["auth", "session", "list", "--home-dir="],
+        vec!["auth", "session", "list", "--base-dir", ""],
+        vec!["serve", "--state-dir", "--"],
+        vec!["serve", "--state-dir", "--", "--state-dir", post_sep_str],
+        vec!["serve", "--base-dir="],
+        vec!["serve", "--state-dir="],
+        vec!["serve", "--home-dir="],
+    ];
+
+    for args in cases {
+        let out = Command::new(bin())
+            .current_dir(&work_dir.0)
+            .args(args)
+            .output()
+            .expect("run conn-server");
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "args {args:?} must exit 2, got {:?}: stderr={}",
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    assert!(
+        fs::read_dir(&work_dir.0)
+            .expect("read work_dir")
+            .next()
+            .is_none(),
+        "invalid directory flags must NEVER initialize any files or userdata/ in cwd"
+    );
+    assert!(
+        !post_sep_dir.0.join("app.sqlite").exists()
+            && !post_sep_dir.0.join("laravel-app.key").exists()
+            && !post_sep_dir.0.join("server-owner.sqlite").exists(),
+        "serve --state-dir -- must NEVER initialize any state past `--`"
+    );
+}

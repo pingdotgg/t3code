@@ -218,11 +218,35 @@ fn write_versioned_screenshot(
     extension: &str,
     bytes: &[u8],
 ) -> io::Result<(String, PathBuf)> {
+    write_versioned_screenshot_with_sync(dir, id, extension, bytes, |path| {
+        #[cfg(unix)]
+        {
+            std::fs::File::open(path)?.sync_all()?;
+        }
+        #[cfg(not(unix))]
+        let _ = path;
+        Ok(())
+    })
+}
+
+fn write_versioned_screenshot_with_sync(
+    dir: &Path,
+    id: &str,
+    extension: &str,
+    bytes: &[u8],
+    mut sync_dir: impl FnMut(&Path) -> io::Result<()>,
+) -> io::Result<(String, PathBuf)> {
     use std::io::Write as _;
 
     let nonce = conn_support::uuid_v4();
     let rel = format!("{SCREENSHOTS_SUBDIR}/{nonce}/{id}.{extension}");
+    let annotations_root = dir.parent();
+    let state_dir = annotations_root.and_then(Path::parent);
     let screenshots_root = dir.join(SCREENSHOTS_SUBDIR);
+    let created_annotations_root = match annotations_root {
+        Some(path) => !path.try_exists()?,
+        None => false,
+    };
     let created_project_dir = !dir.try_exists()?;
     let created_screenshots_root = !screenshots_root.try_exists()?;
     let version_dir = screenshots_root.join(&nonce);
@@ -241,16 +265,16 @@ fn write_versioned_screenshot(
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
-        #[cfg(unix)]
-        {
-            std::fs::File::open(&version_dir)?.sync_all()?;
-            std::fs::File::open(&screenshots_root)?.sync_all()?;
-            if created_screenshots_root {
-                std::fs::File::open(dir)?.sync_all()?;
-            }
-            if created_project_dir && let Some(annotations_root) = dir.parent() {
-                std::fs::File::open(annotations_root)?.sync_all()?;
-            }
+        sync_dir(&version_dir)?;
+        sync_dir(&screenshots_root)?;
+        if created_screenshots_root {
+            sync_dir(dir)?;
+        }
+        if created_project_dir && let Some(annotations_root) = annotations_root {
+            sync_dir(annotations_root)?;
+        }
+        if created_annotations_root && let Some(state_dir) = state_dir {
+            sync_dir(state_dir)?;
         }
         Ok(())
     })();
@@ -518,6 +542,30 @@ fn load_legacy_project(dir: &Path) -> io::Result<Option<LegacyProjectData>> {
     }))
 }
 
+fn legacy_project_marker(project_id: &str) -> String {
+    format!("annotations:{project_id}")
+}
+
+/// Per-record legacy import marker outside the `annotations:` namespace, length-prefixed by
+/// `project_id.len()` so neither `annotations:<project_id>` nor any `(project_id, annotation_id)`
+/// pair containing colons can ever collide.
+fn legacy_item_marker(project_id: &str, annotation_id: &str) -> String {
+    format!(
+        "annotation_item:{}:{project_id}:{annotation_id}",
+        project_id.len()
+    )
+}
+
+#[cfg(test)]
+struct SweepBlockingHook(Box<dyn FnOnce() + Send>);
+
+#[cfg(test)]
+impl std::fmt::Debug for SweepBlockingHook {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SweepBlockingHook")
+    }
+}
+
 /// The annotation store. Clones share it.
 #[derive(Clone, Debug)]
 pub struct Annotations {
@@ -534,8 +582,10 @@ struct Inner {
     /// Per-project mutex serializing writes and one-shot legacy imports.
     locks: StdMutex<HashMap<String, Arc<Mutex<()>>>>,
     /// Process-wide mutex serializing versioned screenshot publication against orphan sweeps
-    /// (complemented by cross-process advisory flock on `screenshot_lock_path`).
-    screenshot_lock: Mutex<()>,
+    /// and legacy screenshot retirements (complemented by cross-process advisory flock on
+    /// `screenshot_lock_path`). Wrapped in `Arc` so owned guards can move into `spawn_blocking`
+    /// workers and remain held even if an async caller is cancelled.
+    screenshot_lock: Arc<Mutex<()>>,
     /// Projects whose one-shot legacy import check already ran in this process.
     imported: StdMutex<HashSet<String>>,
     /// Sanitized project directories whose startup orphan screenshot sweep already ran in this
@@ -546,6 +596,9 @@ struct Inner {
     /// Test-only: simulate an error occurring right after `create` commits in SQLite.
     #[cfg(test)]
     fail_after_create_commit: std::sync::atomic::AtomicBool,
+    /// Test-only: hook executed inside the blocking orphan-sweep worker while holding locks.
+    #[cfg(test)]
+    sweep_blocking_hook: StdMutex<Option<SweepBlockingHook>>,
 }
 
 impl Annotations {
@@ -564,12 +617,14 @@ impl Annotations {
                 clock,
                 projects,
                 locks: StdMutex::new(HashMap::new()),
-                screenshot_lock: Mutex::new(()),
+                screenshot_lock: Arc::new(Mutex::new(())),
                 imported: StdMutex::new(HashSet::new()),
                 swept_dirs: StdMutex::new(HashSet::new()),
                 changes,
                 #[cfg(test)]
                 fail_after_create_commit: std::sync::atomic::AtomicBool::new(false),
+                #[cfg(test)]
+                sweep_blocking_hook: StdMutex::new(None),
             }),
         }
     }
@@ -660,11 +715,15 @@ impl Annotations {
     /// both `screenshot_lock` and cross-process advisory `flock`, and querying ALL live
     /// `screenshot_file` references across ALL projects so colliding sanitized directories
     /// (e.g. `proj:one` and `proj_one`) can never delete each other's live screenshots.
+    ///
+    /// Both the owned `screenshot_lock` guard and the `flock` guard are moved into the blocking
+    /// sweep worker so cancelling the async caller cannot drop either lock while unlinks are
+    /// still in progress.
     async fn ensure_screenshots_swept(&self, dir: &Path) {
         if self.is_dir_swept(dir) {
             return;
         }
-        let _shot_guard = self.inner.screenshot_lock.lock().await;
+        let shot_guard = Arc::clone(&self.inner.screenshot_lock).lock_owned().await;
         if self.is_dir_swept(dir) {
             return;
         }
@@ -680,7 +739,7 @@ impl Annotations {
         }
 
         let lock_path = self.inner.screenshot_lock_path.clone();
-        let Ok(Ok(_file_lock)) =
+        let Ok(Ok(file_lock)) =
             tokio::task::spawn_blocking(move || acquire_screenshot_file_lock(&lock_path)).await
         else {
             return;
@@ -717,13 +776,144 @@ impl Annotations {
             Err(_) => return,
         };
 
+        let inner = Arc::clone(&self.inner);
         let dir_for_cleanup = dir.to_path_buf();
         let _ = tokio::task::spawn_blocking(move || {
+            let _shot_guard = shot_guard;
+            let _file_lock = file_lock;
+            #[cfg(test)]
+            if let Some(hook) = inner
+                .sweep_blocking_hook
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
+            {
+                (hook.0)();
+            }
             cleanup_orphaned_screenshots(&dir_for_cleanup, &live_files);
+            match inner.swept_dirs.lock() {
+                Ok(mut swept) => {
+                    swept.insert(dir_for_cleanup);
+                }
+                Err(poisoned) => {
+                    poisoned.into_inner().insert(dir_for_cleanup);
+                }
+            }
+            drop(_file_lock);
+            drop(_shot_guard);
         })
         .await;
+    }
 
-        self.mark_dir_swept(dir);
+    /// Retires superseded or removed screenshots AFTER a durable WAL checkpoint, holding both
+    /// `screenshot_lock` and cross-process `flock` across the SQLite cross-project legacy check
+    /// and the blocking unlink worker (moving both guards into `spawn_blocking` so cancellation
+    /// never releases locks while files are being removed).
+    ///
+    /// Legacy `<dir>/<id>.<ext>` files are unlinked ONLY when zero live annotations across ALL
+    /// projects with the same sanitized directory still reference that legacy path.
+    async fn retire_screenshots_after_checkpoint(
+        &self,
+        dir_name: &str,
+        dir: &Path,
+        versioned_files: Vec<String>,
+        legacy_ids: Vec<String>,
+    ) {
+        if versioned_files.is_empty() && legacy_ids.is_empty() {
+            return;
+        }
+        let shot_guard = Arc::clone(&self.inner.screenshot_lock).lock_owned().await;
+        let lock_path = self.inner.screenshot_lock_path.clone();
+        let Ok(Ok(file_lock)) =
+            tokio::task::spawn_blocking(move || acquire_screenshot_file_lock(&lock_path)).await
+        else {
+            return;
+        };
+
+        let safe_legacy_ids = if legacy_ids.is_empty() {
+            Vec::new()
+        } else {
+            let target_dir = dir_name.to_owned();
+            if let [single_id] = legacy_ids.as_slice() {
+                let target_id = single_id.clone();
+                let still_referenced = self
+                    .inner
+                    .app
+                    .scope(async || -> laravel::Result<bool> {
+                        let rows = laravel::db::query!(
+                            "SELECT project_id FROM annotations \
+                             WHERE has_screenshot = 1 AND screenshot_file IS NULL \
+                               AND annotation_id = {target_id}"
+                        )
+                        .select()
+                        .await?;
+                        Ok(rows.into_iter().any(|row| {
+                            row.try_get::<String>("project_id")
+                                .ok()
+                                .is_some_and(|project| folder_name(&project) == target_dir)
+                        }))
+                    })
+                    .await;
+                match still_referenced {
+                    Ok(false) => legacy_ids,
+                    Ok(true) | Err(_) => Vec::new(),
+                }
+            } else {
+                let live_legacy_ids = self
+                    .inner
+                    .app
+                    .scope(async || -> laravel::Result<HashSet<String>> {
+                        let rows = laravel::db::query!(
+                            "SELECT project_id, annotation_id FROM annotations \
+                             WHERE has_screenshot = 1 AND screenshot_file IS NULL"
+                        )
+                        .select()
+                        .await?;
+                        Ok(rows
+                            .into_iter()
+                            .filter_map(|row| {
+                                let project = row.try_get::<String>("project_id").ok()?;
+                                if folder_name(&project) != target_dir {
+                                    return None;
+                                }
+                                row.try_get::<String>("annotation_id").ok()
+                            })
+                            .collect())
+                    })
+                    .await;
+                match live_legacy_ids {
+                    Ok(referenced) => legacy_ids
+                        .into_iter()
+                        .filter(|id| !referenced.contains(id))
+                        .collect(),
+                    Err(_) => Vec::new(),
+                }
+            }
+        };
+
+        if versioned_files.is_empty() && safe_legacy_ids.is_empty() {
+            let _ = tokio::task::spawn_blocking(move || {
+                drop(file_lock);
+                drop(shot_guard);
+            })
+            .await;
+            return;
+        }
+
+        let dir_owned = dir.to_path_buf();
+        let _ = tokio::task::spawn_blocking(move || {
+            let _shot_guard = shot_guard;
+            let _file_lock = file_lock;
+            for rel in &versioned_files {
+                remove_versioned_screenshot(&dir_owned, rel);
+            }
+            for id in &safe_legacy_ids {
+                remove_screenshots(&dir_owned, id, None);
+            }
+            drop(_file_lock);
+            drop(_shot_guard);
+        })
+        .await;
     }
 
     /// Runs one-shot legacy import for `project_id` and startup orphan screenshot recovery for
@@ -737,7 +927,7 @@ impl Annotations {
             self.ensure_screenshots_swept(dir).await;
             return Ok(());
         }
-        let source = format!("annotations:{project_id}");
+        let source = legacy_project_marker(project_id);
         let already_recorded = self
             .inner
             .app
@@ -766,7 +956,7 @@ impl Annotations {
 
         let now_ms = self.inner.clock.now_ms();
         let project = project_id.to_owned();
-        let source = format!("annotations:{project_id}");
+        let source = legacy_project_marker(project_id);
         let complete = legacy.as_ref().is_none_or(|data| data.rejected_count == 0);
 
         self.inner
@@ -784,7 +974,7 @@ impl Annotations {
                     if !already {
                         if let Some(data) = legacy {
                             for id in data.deleted {
-                                let item_marker = format!("annotations:item:{project}:{id}");
+                                let item_marker = legacy_item_marker(&project, &id);
                                 laravel::db::query!(
                                     tx,
                                     "INSERT OR IGNORE INTO annotation_tombstones (project_id, annotation_id) VALUES ({project}, {id})"
@@ -805,8 +995,7 @@ impl Annotations {
                                     .and_then(Value::as_str)
                                     .unwrap_or_default()
                                     .to_owned();
-                                let item_marker =
-                                    format!("annotations:item:{project}:{annotation_id}");
+                                let item_marker = legacy_item_marker(&project, &annotation_id);
                                 let already_exists = !laravel::db::query!(
                                     tx,
                                     "SELECT 1 FROM annotations WHERE project_id = {project} AND annotation_id = {annotation_id} LIMIT 1"
@@ -1052,7 +1241,7 @@ impl Annotations {
             .to_owned();
         require_id(&id)?;
         self.require_project(project_id).await?;
-        let (_, dir) = self.directory(project_id)?;
+        let (dir_name, dir) = self.directory(project_id)?;
         let lock = self.project_lock(project_id);
         let _guard = lock.lock().await;
         self.ensure_imported_locked(project_id, &dir).await?;
@@ -1109,7 +1298,7 @@ impl Annotations {
         // Serialize screenshot publication against startup orphan recovery sweeps across both
         // tasks and processes so no sweep can observe a staged nonce directory before commit.
         let _shot_locks = if image.is_some() {
-            let mem_guard = self.inner.screenshot_lock.lock().await;
+            let mem_guard = Arc::clone(&self.inner.screenshot_lock).lock_owned().await;
             let lock_path = self.inner.screenshot_lock_path.clone();
             let file_guard =
                 tokio::task::spawn_blocking(move || acquire_screenshot_file_lock(&lock_path))
@@ -1324,26 +1513,25 @@ impl Annotations {
         drop(_shot_locks);
 
         if let Some((new_rel, _)) = published_image {
-            let has_old_versioned = commit
+            let old_versioned: Vec<String> = commit
                 .old_screenshot_file
-                .as_deref()
-                .is_some_and(|old_rel| old_rel != new_rel);
-            let should_retire_old = has_old_versioned || commit.had_legacy_screenshot;
-            if should_retire_old {
+                .into_iter()
+                .filter(|old_rel| old_rel != &new_rel)
+                .collect();
+            let legacy_ids = if commit.had_legacy_screenshot {
+                vec![id.clone()]
+            } else {
+                Vec::new()
+            };
+            if !old_versioned.is_empty() || !legacy_ids.is_empty() {
                 match self.inner.app.durable_checkpoint().await {
                     Ok(true) => {
-                        let dir_owned = dir.clone();
-                        let id_owned = id.clone();
-                        let old_screenshot_file = commit.old_screenshot_file;
-                        let _ = tokio::task::spawn_blocking(move || {
-                            if let Some(old_rel) = old_screenshot_file
-                                && old_rel != new_rel
-                            {
-                                remove_versioned_screenshot(&dir_owned, &old_rel);
-                            }
-                            // Retire any pre-versioned legacy `<dir>/<id>.<ext>` file after durable checkpoint.
-                            remove_screenshots(&dir_owned, &id_owned, None);
-                        })
+                        self.retire_screenshots_after_checkpoint(
+                            &dir_name,
+                            &dir,
+                            old_versioned,
+                            legacy_ids,
+                        )
                         .await;
                     }
                     Ok(false) => {
@@ -1390,14 +1578,15 @@ impl Annotations {
         scope: Option<AnnotationRemoveInputScope>,
     ) -> Result<Vec<String>, AnnotationError> {
         self.require_project(project_id).await?;
-        let (_, dir) = self.directory(project_id)?;
+        let (dir_name, dir) = self.directory(project_id)?;
         let lock = self.project_lock(project_id);
         let _guard = lock.lock().await;
         self.ensure_imported_locked(project_id, &dir).await?;
 
         struct RemoveOutcome {
             ids: Vec<String>,
-            screenshot_files: Vec<Option<String>>,
+            versioned_files: Vec<String>,
+            legacy_ids: Vec<String>,
             next_revision: Option<i64>,
         }
 
@@ -1411,7 +1600,7 @@ impl Annotations {
                     acquire_write_lock_tx(tx, &project).await?;
                     let rows = laravel::db::query!(
                         tx,
-                        "SELECT annotation_id, status, screenshot_file FROM annotations \
+                        "SELECT annotation_id, status, has_screenshot, screenshot_file FROM annotations \
                          WHERE project_id = {project} ORDER BY number ASC"
                     )
                     .select()
@@ -1421,10 +1610,11 @@ impl Annotations {
                         loaded.push((
                             row.try_get::<String>("annotation_id")?,
                             row.try_get::<String>("status")?,
+                            row.try_get::<bool>("has_screenshot")?,
                             row.try_get::<Option<String>>("screenshot_file")?,
                         ));
                     }
-                    let candidates: Vec<&(String, String, Option<String>)> = match &ids {
+                    let candidates: Vec<&(String, String, bool, Option<String>)> = match &ids {
                         None => loaded.iter().collect(),
                         Some(ids) => ids
                             .iter()
@@ -1433,8 +1623,9 @@ impl Annotations {
                             .collect(),
                     };
                     let mut removed = Vec::new();
-                    let mut removed_files = Vec::new();
-                    for (annotation_id, status, screenshot_file) in candidates {
+                    let mut versioned_files = Vec::new();
+                    let mut legacy_ids = Vec::new();
+                    for (annotation_id, status, has_screenshot, screenshot_file) in candidates {
                         let matches_scope = match scope {
                             Some(AnnotationRemoveInputScope::Done) => status == "done",
                             Some(AnnotationRemoveInputScope::Idle) => status != "in_progress",
@@ -1442,13 +1633,18 @@ impl Annotations {
                         };
                         if matches_scope {
                             removed.push(annotation_id.clone());
-                            removed_files.push(screenshot_file.clone());
+                            if let Some(rel) = screenshot_file {
+                                versioned_files.push(rel.clone());
+                            } else if *has_screenshot {
+                                legacy_ids.push(annotation_id.clone());
+                            }
                         }
                     }
                     if removed.is_empty() {
                         return Ok(RemoveOutcome {
                             ids: Vec::new(),
-                            screenshot_files: Vec::new(),
+                            versioned_files: Vec::new(),
+                            legacy_ids: Vec::new(),
                             next_revision: None,
                         });
                     }
@@ -1489,7 +1685,8 @@ impl Annotations {
                     save_sequence_tx(tx, &project, last_number, next_revision).await?;
                     Ok(RemoveOutcome {
                         ids: removed,
-                        screenshot_files: removed_files,
+                        versioned_files,
+                        legacy_ids,
                         next_revision: Some(next_revision),
                     })
                 })
@@ -1500,22 +1697,35 @@ impl Annotations {
 
         let RemoveOutcome {
             ids: removed,
-            screenshot_files: removed_files,
+            versioned_files,
+            legacy_ids,
             next_revision,
         } = outcome;
 
         if let Some(next_revision) = next_revision {
-            let removed_for_fs = removed.clone();
-            let dir_owned = dir;
-            let _ = tokio::task::spawn_blocking(move || {
-                for (id, rel) in removed_for_fs.iter().zip(removed_files.iter()) {
-                    if let Some(rel) = rel {
-                        remove_versioned_screenshot(&dir_owned, rel);
+            if !versioned_files.is_empty() || !legacy_ids.is_empty() {
+                match self.inner.app.durable_checkpoint().await {
+                    Ok(true) => {
+                        self.retire_screenshots_after_checkpoint(
+                            &dir_name,
+                            &dir,
+                            versioned_files,
+                            legacy_ids,
+                        )
+                        .await;
                     }
-                    remove_screenshots(&dir_owned, id, None);
+                    Ok(false) => {
+                        eprintln!(
+                            "annotations: WAL checkpoint busy; leaving removed screenshot for startup orphan sweep"
+                        );
+                    }
+                    Err(error) => {
+                        eprintln!(
+                            "annotations: WAL checkpoint failed ({error}); leaving removed screenshot for startup orphan sweep"
+                        );
+                    }
                 }
-            })
-            .await;
+            }
             self.notify(project_id, next_revision);
         }
         Ok(removed)

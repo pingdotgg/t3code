@@ -315,11 +315,21 @@ fn should_dispatch_laravel_console(raw: &[String]) -> bool {
     false
 }
 
+fn validate_state_dir_value(flag: &str, value: &str) -> Result<PathBuf, PrescanError> {
+    if value.trim().is_empty() || value == "--" {
+        return Err(PrescanError::Usage(format!(
+            "error: a non-empty value is required for '{flag} <PATH>'"
+        )));
+    }
+    Ok(PathBuf::from(value))
+}
+
 /// Pre-scans raw CLI arguments (strictly before the first `--`) for `--state-dir`, `--base-dir`,
 /// and `--home-dir` before booting the Laravel CLI application. Repeated flags take the last value
 /// in original argument order (`--base-dir` and `--home-dir` share one alias slot; `--state-dir`
-/// overrides `--base-dir`/`--home-dir`). A missing value (at end-of-args or immediately before
-/// `--`) returns [`PrescanError::Usage`] so no directory is ever initialized past `--`.
+/// overrides `--base-dir`/`--home-dir`). A missing, empty, or `--` value (at end-of-args, via
+/// `=`, or immediately before `--`) returns [`PrescanError::Usage`] so no directory is ever
+/// initialized.
 fn prescan_state_dir(raw: &[String]) -> Result<PathBuf, PrescanError> {
     let (before_sep, _) = split_before_separator(raw);
     let mut state_dir = None;
@@ -327,7 +337,7 @@ fn prescan_state_dir(raw: &[String]) -> Result<PathBuf, PrescanError> {
     let mut iter = before_sep.iter();
     while let Some(arg) = iter.next() {
         if let Some(value) = arg.strip_prefix("--state-dir=") {
-            state_dir = Some(PathBuf::from(value));
+            state_dir = Some(validate_state_dir_value("--state-dir", value)?);
         } else if arg == "--state-dir" {
             let Some(value) = iter.next() else {
                 return Err(PrescanError::Usage(
@@ -335,19 +345,20 @@ fn prescan_state_dir(raw: &[String]) -> Result<PathBuf, PrescanError> {
                         .to_owned(),
                 ));
             };
-            state_dir = Some(PathBuf::from(value));
-        } else if let Some(value) = arg
+            state_dir = Some(validate_state_dir_value("--state-dir", value)?);
+        } else if let Some((flag, value)) = arg
             .strip_prefix("--base-dir=")
-            .or_else(|| arg.strip_prefix("--home-dir="))
+            .map(|v| ("--base-dir", v))
+            .or_else(|| arg.strip_prefix("--home-dir=").map(|v| ("--home-dir", v)))
         {
-            base_dir = Some(PathBuf::from(value));
+            base_dir = Some(validate_state_dir_value(flag, value)?);
         } else if arg == "--base-dir" || arg == "--home-dir" {
             let Some(value) = iter.next() else {
                 return Err(PrescanError::Usage(format!(
                     "error: a value is required for '{arg} <PATH>' but none was supplied"
                 )));
             };
-            base_dir = Some(PathBuf::from(value));
+            base_dir = Some(validate_state_dir_value(arg, value)?);
         } else if !arg.contains('=') && takes_value(arg) {
             let _ = iter.next();
         }
@@ -677,5 +688,28 @@ mod tests {
             !should_dispatch_laravel_console(&s(&["--label", "--", "auth"])),
             "value-taking flag before `--` must not consume `--` and dispatch post-`--` command"
         );
+    }
+
+    #[test]
+    fn prescan_rejects_empty_and_separator_state_dir_values_as_usage_errors() {
+        for case in [
+            vec!["auth", "session", "list", "--state-dir="],
+            vec!["auth", "session", "list", "--base-dir="],
+            vec!["auth", "session", "list", "--home-dir="],
+            vec!["auth", "session", "list", "--state-dir", ""],
+            vec!["auth", "session", "list", "--base-dir", "   "],
+            vec!["auth", "session", "list", "--state-dir=--"],
+            vec!["auth", "session", "list", "--base-dir=--"],
+            vec!["auth", "session", "list", "--home-dir=--"],
+            vec!["auth", "session", "list", "--base-dir", "--"],
+            vec!["auth", "session", "list", "--home-dir", "--"],
+        ] {
+            let err = prescan_state_dir(&s(&case))
+                .expect_err(&format!("expected usage error for {case:?}"));
+            assert!(
+                matches!(err, PrescanError::Usage(_)),
+                "expected PrescanError::Usage for {case:?}, got {err:?}"
+            );
+        }
     }
 }

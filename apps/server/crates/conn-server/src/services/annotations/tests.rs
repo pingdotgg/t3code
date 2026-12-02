@@ -1884,3 +1884,479 @@ async fn screenshot_replacement_waits_for_durable_checkpoint_before_unlinking_ol
     );
     app.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancelling_screenshot_sweep_holds_locks_until_blocking_worker_finishes_unlinks() {
+    let dir = Dir::new("sweep-cancel-holds-locks");
+    let app = AppHandle::boot_with_options(&dir.0, None, None)
+        .await
+        .expect("boot app");
+    let projects = Arc::new(FixedProjects(vec!["proj:one".into(), "proj_one".into()]));
+    let store = Annotations::new(
+        app.clone(),
+        &dir.0,
+        Arc::new(TestClock::new(1_700_000_000_000)),
+        projects,
+    );
+
+    // Plant an orphan nonce directory in the shared sanitized directory `proj_one`.
+    let shared_dir = dir.0.join("annotations").join("proj_one");
+    let orphan_dir = shared_dir.join("screenshots").join("orphan-cancel-nonce");
+    std::fs::create_dir_all(&orphan_dir).expect("create orphan dir");
+    std::fs::write(orphan_dir.join("orphan.png"), b"orphan-bytes").expect("write orphan");
+
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel::<()>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    *store
+        .inner
+        .sweep_blocking_hook
+        .lock()
+        .expect("lock sweep hook") = Some(super::SweepBlockingHook(Box::new(move || {
+        let _ = entered_tx.send(());
+        let _ = release_rx.recv();
+    })));
+
+    let sweep_store = store.clone();
+    let sweep_task = tokio::spawn(async move { sweep_store.list("proj:one").await });
+
+    // Wait until the blocking worker is actively inside `spawn_blocking` after reading `live_files`
+    // and right before unlinking orphan directories.
+    entered_rx
+        .await
+        .expect("sweep worker reached blocking hook");
+
+    // Cancel the async caller while the blocking sweep worker is still running.
+    sweep_task.abort();
+    let _ = sweep_task.await;
+
+    // Cross-process flock MUST still be held by the blocking sweep worker.
+    #[cfg(unix)]
+    {
+        let lock_file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(dir.0.join(super::SCREENSHOT_LOCK_FILE))
+            .expect("open screenshot lock file");
+        let nonblocking = rustix::fs::flock(
+            &lock_file,
+            rustix::fs::FlockOperation::NonBlockingLockExclusive,
+        );
+        assert!(
+            nonblocking.is_err(),
+            "cross-process flock MUST remain held after cancelling async sweep caller"
+        );
+    }
+
+    // In-process screenshot publication on colliding project `proj_one` MUST block until the
+    // sweep worker finishes its final unlink and drops the owned guards.
+    let publish_store = store.clone();
+    let png = format!(
+        "data:image/png;base64,{}",
+        conn_support::base64::encode(b"concurrent-live-png")
+    );
+    let publish_task = tokio::spawn(async move {
+        let cap: AnnotationCapture = from_json(json!({
+            "id": "live-after-cancel",
+            "comment": "must not be deleted by cancelled sweep",
+            "screenshot": png,
+        }))
+        .expect("capture");
+        publish_store.create("proj_one", cap).await
+    });
+
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    assert!(
+        !publish_task.is_finished(),
+        "concurrent screenshot publication MUST wait until cancelled sweep finishes unlinking"
+    );
+
+    // Let the sweep worker finish unlinking and release its owned guards.
+    release_tx.send(()).expect("release sweep worker");
+    publish_task
+        .await
+        .expect("publish join")
+        .expect("publish succeeds after sweep releases locks");
+
+    assert!(
+        !orphan_dir.exists(),
+        "cancelled sweep worker must have finished removing the orphan directory"
+    );
+    let live_path = store
+        .screenshot_path("proj_one", "live-after-cancel".to_owned())
+        .await
+        .expect("screenshot_path")
+        .expect("newly published screenshot must survive intact");
+    assert_eq!(
+        std::fs::read(&live_path).expect("read live screenshot"),
+        b"concurrent-live-png"
+    );
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn colliding_project_legacy_screenshot_survives_replacement_and_removal_until_unreferenced() {
+    let dir = Dir::new("colliding-legacy-screenshot-protect");
+    let app = AppHandle::boot_with_options(&dir.0, None, None)
+        .await
+        .expect("boot app");
+    let projects = Arc::new(FixedProjects(vec!["proj:one".into(), "proj_one".into()]));
+    let store = Annotations::new(
+        app.clone(),
+        &dir.0,
+        Arc::new(TestClock::new(1_700_000_000_000)),
+        projects,
+    );
+
+    // Confirm both projects collide on the same sanitized directory `proj_one`.
+    assert_eq!(super::folder_name("proj:one"), "proj_one");
+    assert_eq!(super::folder_name("proj_one"), "proj_one");
+
+    let shared_dir = dir.0.join("annotations").join("proj_one");
+    std::fs::create_dir_all(&shared_dir).expect("create shared dir");
+    let legacy_a1 = shared_dir.join("a1.png");
+    let legacy_a2 = shared_dir.join("a2.png");
+    std::fs::write(&legacy_a1, b"legacy-a1-png").expect("write a1.png");
+    std::fs::write(&legacy_a2, b"legacy-a2-png").expect("write a2.png");
+
+    // Seed both projects in SQLite with legacy screenshot rows (has_screenshot=1, screenshot_file=NULL)
+    // and mark legacy project imports done so `create`/`remove` operate directly on SQLite rows.
+    app.scope(async || {
+        laravel::db::transaction(async |tx| {
+            let ts = laravel::time::Timestamp::now();
+            for project in ["proj:one", "proj_one"] {
+                let marker = super::legacy_project_marker(project);
+                laravel::db::query!(
+                    tx,
+                    "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms) VALUES ({marker}, 1)"
+                )
+                .insert()
+                .await?;
+                let empty_payload = "{}";
+                for (num, id) in [(1i64, "a1"), (2i64, "a2")] {
+                    laravel::db::query!(
+                        tx,
+                        "INSERT INTO annotations ( \
+                            project_id, annotation_id, number, revision, status, comment, \
+                            summary, question, has_screenshot, screenshot_file, created_at_iso, \
+                            claimed_at_iso, completed_at_iso, payload_json, created_at, updated_at \
+                         ) VALUES ( \
+                            {project}, {id}, {num}, {num}, 'todo', 'legacy note', \
+                            NULL, 0, 1, NULL, '2026-01-01T00:00:00Z', \
+                            NULL, NULL, {empty_payload}, {ts}, {ts} \
+                         )"
+                    )
+                    .insert()
+                    .await?;
+                }
+                laravel::db::query!(
+                    tx,
+                    "INSERT OR REPLACE INTO annotation_project_sequences (project_id, last_number, revision) \
+                     VALUES ({project}, 2, 2)"
+                )
+                .insert()
+                .await?;
+            }
+            Ok(())
+        })
+        .await
+    })
+    .await
+    .expect("seed colliding legacy annotations");
+
+    // 1. Replacement on `proj:one`'s `a1` MUST NOT delete `proj_one`'s live legacy `a1.png`.
+    let replacement_png = format!(
+        "data:image/png;base64,{}",
+        conn_support::base64::encode(b"new-proj-colon-one-a1")
+    );
+    store
+        .create(
+            "proj:one",
+            rich_capture("a1", "updated with new shot", Some(&replacement_png)),
+        )
+        .await
+        .expect("replace proj:one a1");
+    assert_eq!(
+        std::fs::read(&legacy_a1).expect("legacy a1.png must remain intact for proj_one"),
+        b"legacy-a1-png"
+    );
+    assert_eq!(
+        store
+            .screenshot_path("proj_one", "a1".to_owned())
+            .await
+            .expect("path ok"),
+        Some(legacy_a1.clone())
+    );
+    let new_colon_path = store
+        .screenshot_path("proj:one", "a1".to_owned())
+        .await
+        .expect("new path ok")
+        .expect("versioned screenshot exists");
+    assert_ne!(new_colon_path, legacy_a1);
+    assert_eq!(
+        std::fs::read(&new_colon_path).expect("read new shot"),
+        b"new-proj-colon-one-a1"
+    );
+
+    // 2. Explicit removal of `proj:one`'s `a2` MUST NOT delete `proj_one`'s live legacy `a2.png`.
+    store
+        .remove("proj:one", Some(vec!["a2".to_owned()]), None)
+        .await
+        .expect("remove proj:one a2");
+    assert_eq!(
+        std::fs::read(&legacy_a2).expect("legacy a2.png must remain intact for proj_one"),
+        b"legacy-a2-png"
+    );
+    assert_eq!(
+        store
+            .screenshot_path("proj_one", "a2".to_owned())
+            .await
+            .expect("path ok"),
+        Some(legacy_a2.clone())
+    );
+
+    // 3. Once `proj_one` ALSO replaces `a1` and removes `a2`, zero live rows reference those
+    //    legacy paths across all projects, so BOTH legacy files are now cleanly unlinked.
+    let replacement_png_2 = format!(
+        "data:image/png;base64,{}",
+        conn_support::base64::encode(b"new-proj-underscore-one-a1")
+    );
+    store
+        .create(
+            "proj_one",
+            rich_capture("a1", "updated proj_one a1", Some(&replacement_png_2)),
+        )
+        .await
+        .expect("replace proj_one a1");
+    assert!(
+        !legacy_a1.exists(),
+        "legacy a1.png must be unlinked once zero projects reference it"
+    );
+
+    store
+        .remove("proj_one", Some(vec!["a2".to_owned()]), None)
+        .await
+        .expect("remove proj_one a2");
+    assert!(
+        !legacy_a2.exists(),
+        "legacy a2.png must be unlinked once zero projects reference it"
+    );
+
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn annotation_item_marker_does_not_collide_with_whole_project_marker_or_colons() {
+    assert_ne!(
+        super::legacy_item_marker("p", "n"),
+        super::legacy_project_marker("item:p:n")
+    );
+    assert!(
+        !super::legacy_item_marker("p", "n").starts_with("annotations:"),
+        "item markers must live outside the annotations: namespace"
+    );
+    assert_ne!(
+        super::legacy_item_marker("a:b", "c"),
+        super::legacy_item_marker("a", "b:c"),
+        "length-prefixed item markers must never collide across project/id colons"
+    );
+
+    let dir = Dir::new("item-marker-namespace");
+    let folder_p = dir.0.join("annotations").join(super::folder_name("p"));
+    let folder_colliding = dir
+        .0
+        .join("annotations")
+        .join(super::folder_name("item:p:n"));
+    std::fs::create_dir_all(&folder_p).expect("dir p");
+    std::fs::create_dir_all(&folder_colliding).expect("dir item:p:n");
+
+    std::fs::write(
+        folder_p.join("n.json"),
+        json!({
+            "id": "n",
+            "projectId": "p",
+            "number": 1,
+            "revision": 1,
+            "status": "todo",
+            "comment": "Item n in project p",
+            "hasScreenshot": false,
+            "createdAt": "2026-01-01T00:00:00Z"
+        })
+        .to_string(),
+    )
+    .expect("write p/n.json");
+    std::fs::write(
+        folder_colliding.join("other-note.json"),
+        json!({
+            "id": "other-note",
+            "projectId": "item:p:n",
+            "number": 1,
+            "revision": 1,
+            "status": "todo",
+            "comment": "Whole-project note in item:p:n",
+            "hasScreenshot": false,
+            "createdAt": "2026-01-01T00:00:00Z"
+        })
+        .to_string(),
+    )
+    .expect("write item:p:n/other-note.json");
+
+    let app = AppHandle::boot_with_options(&dir.0, None, None)
+        .await
+        .expect("boot app");
+    let store = Annotations::new(
+        app.clone(),
+        &dir.0,
+        Arc::new(TestClock::new(1_700_000_000_000)),
+        Arc::new(FixedProjects(vec!["p".into(), "item:p:n".into()])),
+    );
+
+    let list_p = store.list("p").await.expect("list p");
+    assert_eq!(ids(&list_p), ["n"]);
+
+    let list_colliding = store.list("item:p:n").await.expect("list item:p:n");
+    assert_eq!(
+        ids(&list_colliding),
+        ["other-note"],
+        "importing item `n` in project `p` must NOT skip whole-project legacy import for `item:p:n`"
+    );
+
+    app.shutdown().await;
+}
+
+#[test]
+fn screenshot_publish_syncs_newly_created_directory_chain_up_to_state_dir() {
+    let dir = Dir::new("screenshot-sync-chain");
+    let state_dir = dir.0.clone();
+    let annotations_root = state_dir.join("annotations");
+    let project_dir = annotations_root.join("proj_fresh");
+    let screenshots_root = project_dir.join(super::SCREENSHOTS_SUBDIR);
+
+    // 1. Cold state_dir (annotations/ does not exist yet): must sync nonce_dir, screenshots,
+    //    project_dir, annotations_root, AND state_dir.
+    let mut synced_cold = Vec::new();
+    let (_, target1) = super::write_versioned_screenshot_with_sync(
+        &project_dir,
+        "a1",
+        "png",
+        b"cold-bytes",
+        |path| {
+            synced_cold.push(path.to_path_buf());
+            Ok(())
+        },
+    )
+    .expect("cold write");
+    let nonce_dir1 = target1.parent().expect("nonce dir").to_path_buf();
+    assert_eq!(
+        synced_cold,
+        vec![
+            nonce_dir1,
+            screenshots_root.clone(),
+            project_dir.clone(),
+            annotations_root.clone(),
+            state_dir,
+        ],
+        "creating annotations/ must sync every newly created parent all the way up to state_dir"
+    );
+
+    // 2. Subsequent publish in the same project: only nonce_dir and screenshots_root are synced.
+    let mut synced_warm = Vec::new();
+    let (_, target2) = super::write_versioned_screenshot_with_sync(
+        &project_dir,
+        "a2",
+        "png",
+        b"warm-bytes",
+        |path| {
+            synced_warm.push(path.to_path_buf());
+            Ok(())
+        },
+    )
+    .expect("warm write");
+    let nonce_dir2 = target2.parent().expect("nonce dir").to_path_buf();
+    assert_eq!(synced_warm, vec![nonce_dir2, screenshots_root]);
+
+    // 3. First publish in a second project (annotations/ already exists): syncs up to annotations_root.
+    let project_dir2 = annotations_root.join("proj_second");
+    let screenshots_root2 = project_dir2.join(super::SCREENSHOTS_SUBDIR);
+    let mut synced_second_proj = Vec::new();
+    let (_, target3) = super::write_versioned_screenshot_with_sync(
+        &project_dir2,
+        "b1",
+        "png",
+        b"second-bytes",
+        |path| {
+            synced_second_proj.push(path.to_path_buf());
+            Ok(())
+        },
+    )
+    .expect("second project write");
+    let nonce_dir3 = target3.parent().expect("nonce dir").to_path_buf();
+    assert_eq!(
+        synced_second_proj,
+        vec![
+            nonce_dir3,
+            screenshots_root2,
+            project_dir2,
+            annotations_root
+        ]
+    );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn explicit_remove_retains_screenshot_when_wal_checkpoint_busy_until_startup_sweep() {
+    let dir = Dir::new("remove-durable-checkpoint");
+    let (app, store1) = open(&dir.0).await;
+
+    let png = format!(
+        "data:image/png;base64,{}",
+        conn_support::base64::encode(b"removed-shot-bytes")
+    );
+    store1
+        .create(
+            PROJECT,
+            rich_capture("rem-wal", "will be removed", Some(&png)),
+        )
+        .await
+        .expect("create rem-wal");
+    let shot_path = store1
+        .screenshot_path(PROJECT, "rem-wal".to_owned())
+        .await
+        .expect("path ok")
+        .expect("shot exists");
+    assert_eq!(
+        std::fs::read(&shot_path).expect("read shot"),
+        b"removed-shot-bytes"
+    );
+
+    // Hold a WAL read snapshot so PRAGMA wal_checkpoint(PASSIVE) returns busy/false.
+    let reader = rusqlite::Connection::open(app.db_path()).expect("open reader");
+    reader
+        .execute_batch("BEGIN TRANSACTION; SELECT COUNT(*) FROM annotations;")
+        .expect("hold wal reader");
+
+    let removed = store1
+        .remove(PROJECT, Some(vec!["rem-wal".to_owned()]), None)
+        .await
+        .expect("remove succeeds");
+    assert_eq!(removed, vec!["rem-wal"]);
+    assert!(
+        shot_path.exists(),
+        "explicit remove MUST leave screenshot on disk when WAL checkpoint is busy"
+    );
+
+    // Release WAL reader and restart store: startup orphan sweep now checkpoints and cleans it up.
+    reader.execute_batch("COMMIT;").expect("release reader");
+    drop(reader);
+
+    let store2 = Annotations::new(
+        app.clone(),
+        &dir.0,
+        Arc::new(TestClock::new(1_700_000_002_000)),
+        Arc::new(FixedProjects(vec![PROJECT.into()])),
+    );
+    store2.list(PROJECT).await.expect("list after restart");
+    assert!(
+        !shot_path.exists(),
+        "startup orphan sweep must clean up the removed screenshot once WAL checkpoints cleanly"
+    );
+    app.shutdown().await;
+}

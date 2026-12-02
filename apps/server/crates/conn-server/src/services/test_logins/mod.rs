@@ -17,7 +17,7 @@ use conn_contract::{
 };
 use conn_engine::BoxFuture;
 use conn_mcp::TestLoginsPort;
-use laravel::model::{create, update};
+use laravel::model::update;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
@@ -168,12 +168,7 @@ impl TestLogins {
                 laravel::db::transaction(async |tx| {
                     // Acquire SQLite's RESERVED write lock BEFORE any decision-making reads so
                     // row insert, capacity check, and per-login markers commit atomically.
-                    laravel::db::query!(
-                        tx,
-                        "DELETE FROM legacy_imports WHERE source = '__test_logins_write_lock__'"
-                    )
-                    .delete()
-                    .await?;
+                    acquire_write_lock_tx(tx).await?;
                     let v2 = LEGACY_IMPORT_SOURCE_V2;
                     let v1 = LEGACY_IMPORT_SOURCE;
                     let already_v2 = !laravel::db::query!(
@@ -425,28 +420,93 @@ impl TestLogins {
         self.ensure_imported().await?;
         let _guard = self.inner.write_lock.lock().await;
         let created_at_iso = conn_support::time::iso_from_ms(conn_support::time::now_ms());
-        let login = self
-            .inner
+        let login_id = conn_support::uuid_v4();
+        let label = conn_support::text::js_trim(&input.label.unwrap_or_default()).to_owned();
+        let url = conn_support::text::js_trim(&input.url).to_owned();
+        let username = input.username;
+        let password = input.password;
+        let otp_secret = nonempty(input.otp_secret);
+        let has_otp = otp_secret.is_some();
+        let created_by_text = created_by_str(created_by);
+
+        self.inner
             .app
-            .scope(async || -> Result<TestLogin, TestLoginError> {
-                if count_logins().await? >= MAX_LOGINS {
+            .scope(async || -> Result<TestLoginSummary, TestLoginError> {
+                let mut capacity_exceeded = false;
+                let tx_outcome = laravel::db::transaction(async |tx| {
+                    // Acquire SQLite's RESERVED write lock BEFORE existence/capacity checks so
+                    // concurrent saves and partial legacy imports serialize on the DB write
+                    // boundary and can never exceed MAX_LOGINS.
+                    acquire_write_lock_tx(tx).await?;
+                    let exists = !laravel::db::query!(
+                        tx,
+                        "SELECT 1 FROM test_logins WHERE login_id = {login_id} LIMIT 1"
+                    )
+                    .select()
+                    .await?
+                    .is_empty();
+                    let password_enc = laravel::crypt::encrypt_string(&password)?;
+                    let otp_enc = otp_secret
+                        .as_deref()
+                        .map(laravel::crypt::encrypt_string)
+                        .transpose()?;
+                    let ts = laravel::time::Timestamp::now();
+                    if exists {
+                        laravel::db::query!(
+                            tx,
+                            "UPDATE test_logins \
+                             SET label = {label}, url = {url}, username = {username}, \
+                                 password = {password_enc}, otp_secret = {otp_enc}, \
+                                 updated_at = {ts} \
+                             WHERE login_id = {login_id}"
+                        )
+                        .update()
+                        .await?;
+                    } else {
+                        let count_rows =
+                            laravel::db::query!(tx, "SELECT COUNT(*) AS count FROM test_logins")
+                                .select()
+                                .await?;
+                        let count = count_rows
+                            .first()
+                            .and_then(|row| row.try_get::<i64>("count").ok())
+                            .and_then(|n| usize::try_from(n).ok())
+                            .unwrap_or(usize::MAX);
+                        if count >= MAX_LOGINS {
+                            capacity_exceeded = true;
+                            return Err(laravel::Error::msg("test_logins_capacity"));
+                        }
+                        laravel::db::query!(
+                            tx,
+                            "INSERT INTO test_logins ( \
+                                login_id, label, url, username, password, otp_secret, \
+                                created_by, created_at_iso, created_at, updated_at \
+                             ) VALUES ( \
+                                {login_id}, {label}, {url}, {username}, {password_enc}, {otp_enc}, \
+                                {created_by_text}, {created_at_iso}, {ts}, {ts} \
+                             )"
+                        )
+                        .insert()
+                        .await?;
+                    }
+                    Ok(())
+                })
+                .await;
+                if capacity_exceeded {
                     return Err(TestLoginError::Store);
                 }
-                create!(TestLogin {
-                    login_id: conn_support::uuid_v4(),
-                    label: conn_support::text::js_trim(&input.label.unwrap_or_default()).to_owned(),
-                    url: conn_support::text::js_trim(&input.url).to_owned(),
-                    username: input.username,
-                    password: input.password,
-                    otp_secret: nonempty(input.otp_secret),
-                    created_by: created_by_str(created_by),
-                    created_at_iso,
+                tx_outcome.map_err(|_| TestLoginError::Store)?;
+                Ok(TestLoginSummary {
+                    id: login_id,
+                    label,
+                    url,
+                    username,
+                    has_otp,
+                    created_at: created_at_iso,
+                    created_by,
                 })
-                .await
-                .map_err(|_| TestLoginError::Store)
             })
-            .await?;
-        Ok(row_to_summary(&login))
+            .await
     }
 
     pub async fn update(
@@ -609,16 +669,14 @@ async fn retire_legacy_file_after_checkpoint(app: &AppHandle, legacy_path: PathB
     .await;
 }
 
-async fn count_logins() -> Result<usize, TestLoginError> {
-    let rows = laravel::db::query!("SELECT COUNT(*) AS count FROM test_logins")
-        .select()
-        .await
-        .map_err(|_| TestLoginError::Store)?;
-    let count = rows
-        .first()
-        .and_then(|row| row.try_get::<i64>("count").ok())
-        .unwrap_or(0);
-    Ok(usize::try_from(count).unwrap_or(usize::MAX))
+async fn acquire_write_lock_tx(tx: &mut laravel::db::AnyTransaction<'_>) -> laravel::Result<()> {
+    laravel::db::query!(
+        tx,
+        "DELETE FROM legacy_imports WHERE source = '__test_logins_write_lock__'"
+    )
+    .delete()
+    .await?;
+    Ok(())
 }
 
 fn created_by_str(created_by: TestLoginSummaryCreatedBy) -> String {

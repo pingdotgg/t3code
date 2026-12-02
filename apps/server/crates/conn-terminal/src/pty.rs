@@ -113,6 +113,12 @@ fn shell_env_from(
             env.insert("fish_features".into(), "no-query-term".into());
         }
     }
+    // Always scrub server encryption keys AFTER merging runtime/request env entries so
+    // caller-supplied env maps can never re-introduce them into PTY children.
+    env.retain(|key, _| {
+        let upper = key.to_string_lossy().to_ascii_uppercase();
+        !conn_support::login_env::SCRUBBED_SERVER_ENV.contains(&upper.as_str())
+    });
     env.into_iter().collect()
 }
 
@@ -472,13 +478,30 @@ mod tests {
             ),
             (OsString::from("KEEP_VAR"), OsString::from("visible")),
         ];
-        let env: BTreeMap<_, _> = shell_env_from(inherited, &BTreeMap::new(), "1.2.3")
+        let runtime = BTreeMap::from([
+            (
+                "CONN_LARAVEL_APP_KEY".to_owned(),
+                "base64:runtime-active-key".to_owned(),
+            ),
+            (
+                "CONN_LARAVEL_APP_PREVIOUS_KEYS".to_owned(),
+                "base64:runtime-prev-key".to_owned(),
+            ),
+            (
+                "conn_laravel_app_key".to_owned(),
+                "base64:runtime-lowercase-key".to_owned(),
+            ),
+            ("RUNTIME_KEEP".to_owned(), "allowed".to_owned()),
+        ]);
+        let env: BTreeMap<_, _> = shell_env_from(inherited, &runtime, "1.2.3")
             .into_iter()
             .map(|(k, v)| (k.into_string().unwrap(), v.into_string().unwrap()))
             .collect();
         assert!(!env.contains_key("CONN_LARAVEL_APP_KEY"));
         assert!(!env.contains_key("CONN_LARAVEL_APP_PREVIOUS_KEYS"));
+        assert!(!env.contains_key("conn_laravel_app_key"));
         assert_eq!(env.get("KEEP_VAR").map(String::as_str), Some("visible"));
+        assert_eq!(env.get("RUNTIME_KEEP").map(String::as_str), Some("allowed"));
     }
 
     #[test]

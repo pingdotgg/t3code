@@ -88,6 +88,10 @@ const LEGACY_IMPORT_SOURCE: &str = "scheduled_tasks";
 /// `scheduled-tasks.json` decoded and imported cleanly; required before retiring the file.
 const LEGACY_IMPORT_SOURCE_V2: &str = "scheduled_tasks_v2";
 
+fn legacy_task_marker(id: &str) -> String {
+    format!("{LEGACY_IMPORT_SOURCE}:task:{id}")
+}
+
 /// `ScheduledTaskError`, the contract's failure for every scheduled task method.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{message}")]
@@ -757,7 +761,7 @@ async fn import_legacy_json(app: &AppHandle, state_dir: &Path, now_ms: i64) -> R
 
                 for task in &legacy.tasks {
                     let id = task.id.clone();
-                    let task_marker = format!("{LEGACY_IMPORT_SOURCE}:task:{id}");
+                    let task_marker = legacy_task_marker(&id);
                     let exists = !laravel::db::query!(
                         tx,
                         "SELECT 1 FROM scheduled_tasks WHERE task_id = {id} LIMIT 1"
@@ -1070,6 +1074,13 @@ impl ScheduledTasks {
                 .dispatch_closed
                 .store(true, std::sync::atomic::Ordering::Release);
         }
+        // Settle any never-started webhook deliveries that were aborted before their own cleanup
+        // completed so none are left stuck in `accepted` holding 7-day replay keys after stop().
+        for delivery_id in self.inner.hooks.drain_pending_deliveries() {
+            self.mark_delivery_failed(&delivery_id, "Server is shutting down.")
+                .await;
+            self.release_replay(&delivery_id).await;
+        }
         loop {
             let pending: Vec<tokio::task::JoinHandle<()>> = {
                 let mut followers = self
@@ -1219,14 +1230,25 @@ impl ScheduledTasks {
             return Err(error);
         }
         let ids = ids.to_vec();
+        let now_ms = self.now();
         self.inner
             .app
             .scope(async || {
                 laravel::db::transaction(async |tx| {
                     for id in ids {
+                        let task_marker = legacy_task_marker(&id);
                         laravel::db::query!(tx, "DELETE FROM scheduled_tasks WHERE task_id = {id}")
                             .delete()
                             .await?;
+                        // Record the per-task legacy import marker atomically with deletion so a
+                        // task previously skipped due to malformed legacy webhook credentials can
+                        // never be resurrected if `scheduled-tasks.json` is later repaired.
+                        laravel::db::query!(
+                            tx,
+                            "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms) VALUES ({task_marker}, {now_ms})"
+                        )
+                        .insert()
+                        .await?;
                     }
                     Ok(())
                 })

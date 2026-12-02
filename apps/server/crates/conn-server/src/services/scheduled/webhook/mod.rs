@@ -132,6 +132,10 @@ pub(super) struct State {
     pub(super) replay_import_failed: bool,
     /// Tracked in-flight webhook dispatch tasks drained on `ScheduledTasks::stop()`.
     pub(super) dispatch_tasks: tokio::sync::Mutex<tokio::task::JoinSet<()>>,
+    /// Accepted webhook deliveries that have not yet started executing a run
+    /// (`delivery_id -> task_id`). Drained on shutdown if any task is aborted before finishing
+    /// cleanup so no never-started delivery stays `accepted` holding a 7-day replay key.
+    pending_deliveries: StdMutex<HashMap<String, String>>,
     /// Read-locked across `trigger_webhook` admission through `dispatch_tasks.spawn(...)`;
     /// write-locked by `ScheduledTasks::stop()` so shutdown cannot finish draining while an
     /// admission is between the stopped check and `JoinSet::spawn`.
@@ -212,11 +216,26 @@ impl State {
         true
     }
 
-    fn permit(&self, id: &str) -> Arc<tokio::sync::Semaphore> {
+    pub(super) fn permit(&self, id: &str) -> Arc<tokio::sync::Semaphore> {
         lock(&self.permits)
             .entry(id.to_owned())
             .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(1)))
             .clone()
+    }
+
+    pub(super) fn track_pending_delivery(&self, delivery_id: &str, task_id: &str) {
+        lock(&self.pending_deliveries).insert(delivery_id.to_owned(), task_id.to_owned());
+    }
+
+    pub(super) fn untrack_pending_delivery(&self, delivery_id: &str) {
+        lock(&self.pending_deliveries).remove(delivery_id);
+    }
+
+    pub(super) fn drain_pending_deliveries(&self) -> Vec<String> {
+        lock(&self.pending_deliveries)
+            .drain()
+            .map(|(delivery_id, _)| delivery_id)
+            .collect()
     }
 
     /// `forgetWebhookTask`: a deleted task's windows, queue count and permit.
@@ -226,6 +245,7 @@ impl State {
         lock(&self.dedupe_log).remove(id);
         lock(&self.filtered_log).remove(id);
         lock(&self.permits).remove(id);
+        lock(&self.pending_deliveries).retain(|_, task_id| task_id != id);
         let prefix = format!("{id}\u{0}");
         lock(&self.queued).retain(|key, _| !key.starts_with(&prefix));
     }
@@ -797,7 +817,7 @@ impl ScheduledTasks {
             .map_err(|_| TaskError::new("Could not record webhook delivery.", Some(task_id)))
     }
 
-    async fn release_replay(&self, delivery_id: &str) {
+    pub(super) async fn release_replay(&self, delivery_id: &str) {
         if let Err(error) = store::release_replay(&self.inner.app, delivery_id).await {
             eprintln!(
                 "scheduled tasks: could not release webhook replay key for {delivery_id}: {error}"
@@ -805,12 +825,18 @@ impl ScheduledTasks {
         }
     }
 
-    async fn mark_delivery_failed(&self, delivery_id: &str, message: &str) {
+    pub(super) async fn mark_delivery_failed(&self, delivery_id: &str, message: &str) {
         if let Err(error) = store::mark_failed(&self.inner.app, delivery_id, message).await {
             eprintln!(
                 "scheduled tasks: could not mark webhook delivery {delivery_id} failed: {error}"
             );
         }
+    }
+
+    async fn cancel_unstarted_webhook_delivery(&self, delivery_id: &str, reason: &str) {
+        self.mark_delivery_failed(delivery_id, reason).await;
+        self.release_replay(delivery_id).await;
+        self.hooks().untrack_pending_delivery(delivery_id);
     }
 
     /// `triggerWebhook`: checks a request in T3's order and starts the run. A wrong token
@@ -1059,10 +1085,25 @@ impl ScheduledTasks {
             return Err(TaskError::new("Server is shutting down.", None));
         }
         while dispatches.try_join_next().is_some() {}
+        self.hooks().track_pending_delivery(&run_delivery, &task.id);
         dispatches.spawn(async move {
             let _place = place;
             let permit = service.hooks().permit(&task.id);
-            let Ok(_permit) = permit.acquire_owned().await else {
+            let permit_guard = match Arc::clone(&permit).try_acquire_owned() {
+                Ok(guard) => Some(guard),
+                Err(_) => {
+                    let mut shutdown_rx = service.inner.stopped.subscribe();
+                    tokio::select! {
+                        biased;
+                        _ = shutdown_rx.wait_for(|stopped| *stopped) => None,
+                        acquired = permit.acquire_owned() => acquired.ok(),
+                    }
+                }
+            };
+            let Some(_permit) = permit_guard else {
+                service
+                    .cancel_unstarted_webhook_delivery(&run_delivery, "Server is shutting down.")
+                    .await;
                 return;
             };
             service
@@ -1095,10 +1136,11 @@ impl ScheduledTasks {
             Some(_) => None,
         };
         if let Some(reason) = skipped {
-            self.mark_delivery_failed(delivery_id, reason).await;
-            self.release_replay(delivery_id).await;
+            self.cancel_unstarted_webhook_delivery(delivery_id, reason)
+                .await;
             return;
         }
+        self.hooks().untrack_pending_delivery(delivery_id);
         let run = super::WebhookRun {
             delivery_id: delivery_id.to_owned(),
             prompt,

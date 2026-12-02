@@ -180,19 +180,35 @@ const SWITCHES: &[&str] = &[
     "--version",
 ];
 
+/// Directory flags whose values must be non-empty and never `--`.
+const DIR_FLAGS: &[&str] = &["--state-dir", "--base-dir", "--home-dir"];
+
 impl Args {
     fn parse(raw: Vec<String>) -> Result<Self, String> {
         let mut flags = Vec::new();
         let mut positionals = Vec::new();
         let mut iter = raw.into_iter();
         while let Some(arg) = iter.next() {
+            if arg == "--" {
+                positionals.extend(iter);
+                break;
+            }
             if arg.starts_with('-') && arg.len() > 1 {
                 if let Some((name, value)) = arg.split_once('=') {
+                    if DIR_FLAGS.contains(&name) && (value.trim().is_empty() || value == "--") {
+                        return Err(format!("{name} needs a non-empty value"));
+                    }
                     flags.push((name.to_owned(), Some(value.to_owned())));
                 } else if SWITCHES.contains(&arg.as_str()) {
                     flags.push((arg, None));
                 } else {
                     let value = iter.next().ok_or_else(|| format!("{arg} needs a value"))?;
+                    if value == "--" {
+                        return Err(format!("{arg} needs a value"));
+                    }
+                    if DIR_FLAGS.contains(&arg.as_str()) && value.trim().is_empty() {
+                        return Err(format!("{arg} needs a non-empty value"));
+                    }
                     flags.push((arg, Some(value)));
                 }
             } else {
@@ -223,12 +239,14 @@ impl Args {
     }
 
     fn state_dir(&self) -> Result<PathBuf, String> {
-        home::resolve_state_dir(
-            self.value("--state-dir").map(PathBuf::from),
-            self.value("--base-dir")
-                .or_else(|| self.value("--home-dir"))
-                .map(PathBuf::from),
-        )
+        let base_dir = self
+            .flags
+            .iter()
+            .rev()
+            .find(|(n, _)| n == "--base-dir" || n == "--home-dir")
+            .and_then(|(_, v)| v.clone())
+            .map(PathBuf::from);
+        home::resolve_state_dir(self.value("--state-dir").map(PathBuf::from), base_dir)
     }
 
     /// A repeated `--scope` (the T3 CLI's flag) or `--scopes <list>`; both replace the
@@ -1377,5 +1395,28 @@ mod tests {
         assert_eq!(serve.state_dir, PathBuf::from("/s"));
         serve.apply_bootstrap(&envelope, false, false);
         assert_eq!(serve.state_dir, PathBuf::from("/home/u/.t3/userdata"));
+    }
+
+    #[test]
+    fn serve_parser_rejects_empty_dir_flags_and_separator_as_flag_value() {
+        for raw in [
+            vec!["serve", "--state-dir="],
+            vec!["serve", "--base-dir="],
+            vec!["serve", "--home-dir="],
+            vec!["serve", "--state-dir", ""],
+            vec!["serve", "--base-dir", "   "],
+            vec!["serve", "--state-dir", "--"],
+            vec!["serve", "--state-dir", "--", "/tmp/other"],
+            vec!["serve", "--base-dir", "--"],
+            vec!["serve", "--home-dir", "--"],
+            vec!["serve", "--state-dir=--"],
+            vec!["serve", "--base-dir=--"],
+        ] {
+            let argv: Vec<String> = raw.iter().map(|s| (*s).to_owned()).collect();
+            assert!(
+                parse(argv).is_err(),
+                "cli::parse must reject malformed directory flag in {raw:?}"
+            );
+        }
     }
 }
