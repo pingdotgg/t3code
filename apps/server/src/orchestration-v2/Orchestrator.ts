@@ -15067,6 +15067,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         latestRun: run,
         providerThreads: projection.providerThreads,
         turnItems: projection.turnItems,
+        subagents: projection.subagents,
         activeProviderThreadId: projection.thread.activeProviderThreadId,
         runs: projection.runs,
       }).length > 0;
@@ -15733,6 +15734,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         latestRun,
         providerThreads: projection.providerThreads,
         turnItems: projection.turnItems,
+        subagents: projection.subagents,
         activeProviderThreadId: projection.thread.activeProviderThreadId,
         runs: projection.runs,
       }).length > 0
