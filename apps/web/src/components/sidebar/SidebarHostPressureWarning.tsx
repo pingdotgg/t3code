@@ -16,7 +16,7 @@ import {
   hostPressureRanking,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT } from "gt-react";
+import { T, useGT, plural, part } from "gt-react";
 import { TriangleAlertIcon, XIcon } from "lucide-react";
 import { memo } from "react";
 
@@ -78,7 +78,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
               render={
                 <Button
                   variant="warning-outline"
-                  size="xs"
+                  size="compact"
                   data-host-pressure={strained.map((entry) => entry.environmentId).join(" ")}
                   className="w-full justify-start"
                 />
@@ -96,7 +96,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
           <Button
             variant="ghost-warning"
             size="icon-tiny"
-            aria-label={gt("Dismiss notice")}
+            aria-label={gt`Dismiss notice`}
             onClick={() => hide(canHideUntilClear ? "untilClear" : "hour")}
           >
             <XIcon className="size-3" />
@@ -145,14 +145,14 @@ const startsTitleGroup = (kinds: ReadonlyArray<HostPressureKind>, index: number)
 function machinesTitle(gt: GT, strained: ReadonlyArray<Strained>): string {
   const count = strained.length;
   const groups = new Set(strained.map((entry) => titleGroup(entry.kinds[0]!)));
-  if (groups.size > 1) return gt("{count} machines need attention", { count });
+  if (groups.size > 1) return gt`${{ count }} machines need attention`;
   switch ([...groups][0]!) {
     case "memory":
-      return gt("Memory is slowing agents on {count} machines", { count });
+      return gt`Memory is slowing agents on ${{ count }} machines`;
     case "disk":
-      return gt("{count} machines are almost out of disk space", { count });
+      return gt`${{ count }} machines are almost out of disk space`;
     default:
-      return gt("{count} machines are overloaded", { count });
+      return gt`${{ count }} machines are overloaded`;
   }
 }
 
@@ -160,15 +160,15 @@ function kindTitle(gt: GT, kind: HostPressureKind, name: string | null): string 
   switch (kind) {
     case "memory":
       return name === null
-        ? gt("Memory is slowing agents down")
-        : gt("Memory is slowing agents on {name}", { name });
+        ? gt`Memory is slowing agents down`
+        : gt`Memory is slowing agents on ${{ name }}`;
     case "disk":
       return name === null
-        ? gt("Almost out of disk space")
-        : gt("{name} is almost out of disk space", { name });
+        ? gt`Almost out of disk space`
+        : gt`${{ name }} is almost out of disk space`;
     case "cpu":
     case "io":
-      return name === null ? gt("Machine overloaded") : gt("{name} is overloaded", { name });
+      return name === null ? gt`Machine overloaded` : gt`${{ name }} is overloaded`;
   }
 }
 
@@ -176,20 +176,15 @@ function kindTitle(gt: GT, kind: HostPressureKind, name: string | null): string 
 function kindExplanation(gt: GT, kind: HostPressureKind, pressure: HostPressure | null): string {
   switch (kind) {
     case "memory":
-      return gt(
-        "Agents keep waiting while the system frees up memory, so they may stop responding. Stopping the largest agent helps the rest.",
-      );
+      return gt`Agents keep waiting while the system frees up memory, so they may stop responding. Stopping the largest agent helps the rest.`;
     case "disk":
       return pressure === null || pressure.diskFreeBytes === null
-        ? gt("Agents fail once the disk is full. Remove worktrees you no longer need.")
-        : gt(
-            "{free} left where T3 Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.",
-            { free: formatBytes(pressure.diskFreeBytes) },
-          );
+        ? gt`Agents fail once the disk is full. Remove worktrees you no longer need.`
+        : gt`${{ free: formatBytes(pressure.diskFreeBytes) }} left where T3 Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.`;
     case "cpu":
-      return gt("Work waits for a free CPU most of the time, so agents and builds run slowly.");
+      return gt`Work waits for a free CPU most of the time, so agents and builds run slowly.`;
     case "io":
-      return gt("Work waits on disk reads and writes most of the time, so agents run slowly.");
+      return gt`Work waits on disk reads and writes most of the time, so agents run slowly.`;
   }
 }
 
@@ -263,7 +258,13 @@ export function hostPressureAgentUsage(
 ): string {
   return rankedBy === "memory" || agent.cpuCores === null
     ? formatBytes(agent.memoryBytes)
-    : gt("{count, plural, one {{count} core} other {{count} cores}}", { count: agent.cpuCores });
+    : gt`${plural(
+        { count: agent.cpuCores },
+        {
+          one: part`${{ count: agent.cpuCores }} core`,
+          other: part`${{ count: agent.cpuCores }} cores`,
+        },
+      )}`;
 }
 
 function HostPressureAgentRow(props: {
@@ -279,7 +280,7 @@ function HostPressureAgentRow(props: {
   const forceStop = useForceStopThread(props.environmentId);
   const name =
     thread?.title ??
-    (threadId === null ? gt("{agent} (shared)", { agent: props.agent.agent }) : props.agent.agent);
+    (threadId === null ? gt`${{ agent: props.agent.agent }} (shared)` : props.agent.agent);
   return (
     <li className="flex min-w-0 items-center gap-2 text-xs">
       {threadRef === null ? (
