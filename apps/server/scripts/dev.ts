@@ -71,20 +71,31 @@ const onChange = (path: string, event: NodeFS.WatchEventType) => {
   debounce ??= setTimeout(flush, 200);
 };
 
+const watchSrc = (src: string) => {
+  try {
+    return NodeFS.watch(src, { recursive: true }, (event, name) =>
+      onChange(name ? NodePath.join(src, name) : src, event),
+    );
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined;
+    throw error;
+  }
+};
+
 // Watch only each workspace package's src and package.json, never its node_modules.
+// A renamed src root keeps its watch on the old tree: reattach, or wait for the next rename if gone.
 const watchers = packageDirs.flatMap((dir) => {
   const src = NodePath.join(dir, "src");
+  let srcWatcher = watchSrc(src);
   return [
     NodeFS.watch(dir, (event, name) => {
       if (name === "package.json") onChange(NodePath.join(dir, name), event);
+      if (name !== "src" || event !== "rename") return;
+      srcWatcher?.close();
+      srcWatcher = watchSrc(src);
+      onChange(src, event);
     }),
-    ...(NodeFS.existsSync(src)
-      ? [
-          NodeFS.watch(src, { recursive: true }, (event, name) =>
-            onChange(name ? NodePath.join(src, name) : src, event),
-          ),
-        ]
-      : []),
+    { close: () => srcWatcher?.close() },
   ];
 });
 
