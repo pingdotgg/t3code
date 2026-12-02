@@ -166,8 +166,8 @@ export function BrowserDocumentFrame(props: {
   readonly documentId?: string | undefined;
   /** Toolbar actions for the in-app PDF viewer; Chromium's own viewer brings its own. */
   readonly pdfActions?: ReactNode;
-  /** Called when the in-app PDF viewer retries, so the owner can renew an expired URL. */
-  readonly onPdfRetry?: () => void;
+  /** Replaces the in-app PDF viewer's reload on retry, so the owner can renew an expired URL. */
+  readonly onPdfRetry?: (() => void) | undefined;
 }) {
   const key = props.documentKey ?? props.src;
   return props.pdf ? (
