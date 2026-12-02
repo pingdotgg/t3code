@@ -20,7 +20,7 @@ import * as DateTime from "effect/DateTime";
 import type { AtomCommandResult } from "./runtime.ts";
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
 import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import type { M } from "gt-i18n";
 
 export type ApprovalResponder = (
   requestId: RuntimeRequestId,
@@ -298,13 +298,13 @@ export interface ApprovalDetailRow {
 /** What a push hooks approval names: the branch, then each hook the push would run. */
 export function pushHooksApprovalRows(
   pushHooks: ProviderApprovalPushHooks,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ReadonlyArray<ApprovalDetailRow> {
   return [
-    { label: resolve(msg("Branch", { $context: "field label" })), code: pushHooks.branch },
+    { label: resolve(msg({ context: "field label" })`Branch`), code: pushHooks.branch },
     ...pushHooks.files.map((file) => ({ label: resolve(msg("Hook file")), code: file })),
     ...pushHooks.commands.map(({ name, command }) => ({
-      label: resolve(msg("Configured hook", { $context: "a hook Git's configuration defines" })),
+      label: resolve(msg({ context: "a hook Git's configuration defines" })`Configured hook`),
       name,
       code: command,
     })),
@@ -315,7 +315,7 @@ export const FULL_ACCESS_OVERRIDE_QUESTION = msg("Why am I being asked this?");
 
 export function fullAccessOverrideExplanation(
   override: ProviderApprovalFullAccessOverride,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   return override === "ask_rule"
     ? resolve(

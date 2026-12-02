@@ -26,7 +26,7 @@ export function Sheet(props: SheetProps) {
   const close = () => {
     if (!props.dismissDisabled) setIsOpen(false);
   };
-  const closeAccessibilityLabel = props.closeLabel ?? gt("Close {title}", { title: props.title });
+  const closeAccessibilityLabel = props.closeLabel ?? gt`Close ${{ title: props.title }}`;
 
   if (props.fitToContents) {
     return (

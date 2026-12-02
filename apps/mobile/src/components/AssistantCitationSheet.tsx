@@ -55,9 +55,9 @@ export function AssistantCitationSheet(props: {
   };
   return (
     <Sheet
-      title={gt("Quote", { $context: "noun, a quoted passage" })}
+      title={gt({ context: "noun, a quoted passage" })`Quote`}
       // Done reads as saving the comment, where a back arrow reads as discarding it.
-      closeLabel={editable ? gt("Done") : undefined}
+      closeLabel={editable ? gt`Done` : undefined}
       fitToContents
       onClose={close}
       // autoFocus fires before a fit-to-content Android sheet is on screen, so the keyboard never opens.
@@ -91,11 +91,11 @@ export function AssistantCitationSheet(props: {
           </Text>
         </View>
         {editable ? (
-          <ListSection title={gt("Comment", { $context: "noun" })}>
+          <ListSection title={gt({ context: "noun" })`Comment`}>
             <TextInput
               ref={commentInput}
-              accessibilityLabel={gt("Comment on quote")}
-              placeholder={gt("Add an optional comment…")}
+              accessibilityLabel={gt`Comment on quote`}
+              placeholder={gt`Add an optional comment…`}
               placeholderTextColorClassName="accent-foreground-muted"
               multiline
               maxLength={ASSISTANT_CITATION_MAX_COMMENT_LENGTH}
@@ -113,7 +113,7 @@ export function AssistantCitationSheet(props: {
             ) : null}
           </ListSection>
         ) : citation.comment ? (
-          <ListSection title={gt("Comment", { $context: "noun" })}>
+          <ListSection title={gt({ context: "noun" })`Comment`}>
             <Text selectable textRole="body" className="px-4 py-3 text-foreground">
               {citation.comment}
             </Text>
@@ -123,7 +123,7 @@ export function AssistantCitationSheet(props: {
           <ListSection>
             <ListActionRow
               icon="arrow.up.right"
-              label={gt("Go to message")}
+              label={gt`Go to message`}
               onPress={() => {
                 if (commentTooLong) return;
                 close();
@@ -133,13 +133,13 @@ export function AssistantCitationSheet(props: {
             />
             <ListActionRow
               icon="doc.on.doc"
-              label={gt("Copy quote")}
+              label={gt`Copy quote`}
               onPress={() => copyTextWithHaptic(citation.text)}
             />
             {props.onRemove ? (
               <ListActionRow
                 icon="trash"
-                label={gt("Remove from draft")}
+                label={gt`Remove from draft`}
                 tone="danger"
                 onPress={props.onRemove}
               />
