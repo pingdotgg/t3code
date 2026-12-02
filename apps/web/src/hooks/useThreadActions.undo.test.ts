@@ -1,12 +1,23 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  IssueTrackerKind,
+  ProjectId,
+  ThreadId,
+  type IssueRef,
+  type IssueState,
+  type ThreadIssueLink,
+} from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { useThreadActions } from "./useThreadActions";
 import { threadEnvironment } from "../state/threads";
 import { toastManager } from "../components/ui/toast";
-import { useThreadUndoNotice } from "./showThreadUndoNotice";
+import { undoLatestThreadAction, useThreadUndoNotice } from "./showThreadUndoNotice";
 import { announce } from "../lib/announce";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { issueEnvironment } from "../state/issues";
 
 const commands = vi.hoisted(() => ({
   pin: vi.fn(),
@@ -19,6 +30,13 @@ const commands = vi.hoisted(() => ({
   snooze: vi.fn(),
   unsnooze: vi.fn(),
   reorderActive: vi.fn(),
+  setIssueState: vi.fn(),
+}));
+const issueReads = vi.hoisted(() => vi.fn());
+const server = vi.hoisted(() => ({
+  available: true,
+  denied: false,
+  capabilities: {} as { issues?: boolean },
 }));
 const router = vi.hoisted(() => {
   const listeners = new Set<(event: { action: { type: string } }) => void>();
@@ -38,7 +56,29 @@ vi.mock("../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => vi.
 vi.mock("../state/session", async (original) => ({
   ...(await original<typeof import("../state/session")>()),
   readEnvironmentScope: () => true,
+  readEnvironmentScopeDenied: () => server.denied,
 }));
+vi.mock("@t3tools/client-runtime/state/runtime", async (original) => ({
+  ...(await original<typeof import("@t3tools/client-runtime/state/runtime")>()),
+  executeAtomQuery: issueReads,
+}));
+vi.mock("../state/issues", () => ({
+  issueEnvironment: {
+    detail: (target: { environmentId: EnvironmentId; input: IssueRef }) => target,
+    setState: "setIssueState",
+  },
+}));
+vi.mock("../state/server", async (original) => {
+  const actual = await original<typeof import("../state/server")>();
+  const { Atom } = await import("effect/reactivity");
+  return {
+    ...actual,
+    environmentServerConfigsAtom: Atom.make(
+      new Map([["undo-env", { environment: { capabilities: server.capabilities } }]]),
+    ),
+    primaryServerKeybindingsAtom: Atom.make([]),
+  };
+});
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
   useCallback: (callback: unknown) => callback,
@@ -68,12 +108,13 @@ const threadShell = vi.hoisted(() => ({
   projectId: "project",
   environmentId: "undo-env",
   session: null,
+  issues: undefined as ThreadIssueLink[] | undefined,
 }));
 // Archived rows have no loaded shell, so deleting one takes the unresolved path.
 const shellLoaded = vi.hoisted(() => ({ current: true }));
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
-  readEnvironmentServerConfigLoaded: () => true,
+  readEnvironmentServerConfigLoaded: () => server.available,
   readThreadShell: () => (shellLoaded.current ? threadShell : null),
 }));
 vi.mock("../state/use-atom-command", () => ({
@@ -99,6 +140,8 @@ vi.mock("../state/use-atom-command", () => ({
         return commands.unsnooze;
       case threadEnvironment.reorderActive:
         return commands.reorderActive;
+      case issueEnvironment.setState:
+        return commands.setIssueState;
       default:
         return vi.fn();
     }
@@ -127,7 +170,13 @@ beforeEach(() => {
   threadShell.activeOrderKey = null;
   threadShell.unsettledAt = null;
   threadShell.snoozedUntil = null;
+  threadShell.issues = undefined;
   shellLoaded.current = true;
+  server.available = true;
+  server.denied = false;
+  server.capabilities.issues = true;
+  issueReads.mockReset();
+  vi.mocked(announce).mockClear();
 });
 afterEach(() => {
   vi.runAllTimers();
@@ -411,6 +460,260 @@ describe("settle and snooze Undo", () => {
       environmentId: target.environmentId,
       input: { threadId: target.threadId, reason: "user" },
     });
+  });
+});
+
+describe("settling threads with linked notes", () => {
+  const open = { category: "open", name: "Open" } satisfies IssueState;
+  const inProgress = { category: "open", name: "In progress" } satisfies IssueState;
+  const done = { category: "closed", name: "Done", closeReason: "completed" } satisfies IssueState;
+
+  function linkedNote(key: string, tracker = "notes") {
+    const ref = {
+      projectId: ProjectId.make("project"),
+      tracker: IssueTrackerKind.make(tracker),
+      host: tracker === "notes" ? "local" : "github.com",
+      scope: "acme/widgets",
+      key,
+    } satisfies IssueRef;
+    const link = {
+      ...ref,
+      displayKey: key,
+      title: "Rename the widget flag",
+      url: `https://example.test/acme/widgets/issues/${key}`,
+      source: "manual",
+      linkedAt: "2026-01-01T00:00:00.000Z",
+    } satisfies ThreadIssueLink;
+    return { link, ref };
+  }
+
+  const first = linkedNote("1");
+  const second = linkedNote("2");
+  const closed = linkedNote("3");
+  const external = linkedNote("4", "github");
+  const detail = (state: IssueState) => AsyncResult.success({ state });
+
+  it("reads all linked notes before settling and restores the open states after unsettle succeeds", async () => {
+    threadShell.issues = [first.link, second.link, closed.link, external.link];
+    const firstRead = Promise.withResolvers<ReturnType<typeof detail>>();
+    const secondRead = Promise.withResolvers<ReturnType<typeof detail>>();
+    issueReads
+      .mockReturnValueOnce(firstRead.promise)
+      .mockReturnValueOnce(secondRead.promise)
+      .mockResolvedValueOnce(detail(done));
+    const settling = useThreadActions().settleThread(target);
+
+    expect(issueReads).toHaveBeenCalledTimes(3);
+    for (const [index, input] of [first.ref, second.ref, closed.ref].entries()) {
+      const [registry, query, options] = issueReads.mock.calls[index]!;
+      expect(registry === appAtomRegistry).toBe(true);
+      expect(query).toEqual({ environmentId: target.environmentId, input });
+      expect(options).toMatchObject({ refresh: true, reportFailure: false });
+    }
+    expect(commands.settle).not.toHaveBeenCalled();
+    secondRead.resolve(detail(inProgress));
+    await secondRead.promise;
+    expect(commands.settle).not.toHaveBeenCalled();
+    firstRead.resolve(detail(open));
+    await settling;
+    expect(commands.settle).toHaveBeenCalledExactlyOnceWith({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId },
+    });
+    expect(useThreadUndoNotice.getState().notice).toMatchObject({
+      action: "Settled",
+      count: 1,
+      notesMarkedDone: 2,
+    });
+    expect(announce).toHaveBeenCalledWith(
+      "Settled 1 thread and marked 2 notes done, Undo",
+      "thread-undo-notice",
+    );
+    expect(commands.setIssueState).not.toHaveBeenCalled();
+
+    const unsettled = Promise.withResolvers<ReturnType<typeof AsyncResult.success<void>>>();
+    const restored = Promise.withResolvers<ReturnType<typeof AsyncResult.success<void>>>();
+    commands.unsettle.mockReturnValueOnce(unsettled.promise);
+    commands.setIssueState.mockReturnValueOnce(restored.promise);
+    const undo = currentUndo();
+    const undoing = undo();
+    expect(commands.unsettle).toHaveBeenCalledOnce();
+    expect(commands.setIssueState).not.toHaveBeenCalled();
+    await undo();
+    unsettled.resolve(AsyncResult.success(undefined));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(commands.setIssueState.mock.calls).toEqual([
+      [{ environmentId: target.environmentId, input: { ...first.ref, state: "Open" } }],
+      [{ environmentId: target.environmentId, input: { ...second.ref, state: "In progress" } }],
+    ]);
+    expect(commands.unsettle.mock.invocationCallOrder[0]).toBeLessThan(
+      commands.setIssueState.mock.invocationCallOrder[0]!,
+    );
+    restored.resolve(AsyncResult.success(undefined));
+    await undoing;
+    expect(commands.unsettle).toHaveBeenCalledOnce();
+    expect(announce).toHaveBeenLastCalledWith("Undid settle of 1 thread");
+  });
+
+  it.each(["unsettle", "pin"] as const)(
+    "restores no notes when %s fails during settle Undo",
+    async (step) => {
+      threadShell.issues = [first.link];
+      threadShell.pinnedAt = "2026-01-01T00:00:00.000Z";
+      issueReads.mockResolvedValueOnce(detail(open));
+      commands[step].mockResolvedValueOnce(
+        AsyncResult.failure(Cause.fail(new Error(`Could not ${step}`))),
+      );
+      const add = vi.spyOn(toastManager, "add").mockReturnValue("toast");
+      await useThreadActions().settleThread(target);
+      expect(useThreadUndoNotice.getState().notice?.notesMarkedDone).toBe(1);
+      await currentUndo()();
+
+      expect(commands.setIssueState).not.toHaveBeenCalled();
+      expect(add).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          type: "error",
+          title: "Failed to undo settle",
+          description: `Could not ${step}`,
+        }),
+      );
+    },
+  );
+
+  it("reports the first note restore failure and leaves the thread unsettled", async () => {
+    const third = linkedNote("5");
+    threadShell.issues = [first.link, second.link, third.link];
+    issueReads.mockResolvedValue(detail(open));
+    const firstRestore =
+      Promise.withResolvers<ReturnType<typeof AsyncResult.failure<never, Error>>>();
+    commands.setIssueState
+      .mockReturnValueOnce(firstRestore.promise)
+      .mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Second restore failed"))));
+    const add = vi.spyOn(toastManager, "add").mockReturnValue("toast");
+    await useThreadActions().settleThread(target);
+    const undoing = currentUndo()();
+    firstRestore.resolve(AsyncResult.failure(Cause.fail(new Error("First restore failed"))));
+    await undoing;
+
+    expect(commands.setIssueState).toHaveBeenCalledTimes(3);
+    expect(commands.unsettle).toHaveBeenCalledOnce();
+    expect(commands.settle).toHaveBeenCalledOnce();
+    expect(add).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        type: "error",
+        title: "Failed to undo settle",
+        description: "First restore failed",
+      }),
+    );
+  });
+
+  it.each([
+    ["the note is missing", false, "Note file not found"],
+    ["the tracker fails", false, "Notes tracker is unavailable"],
+    ["the outcome is unknown", true, "Read interrupted"],
+  ] as const)("settles with only the readable note when %s", async (_, rejected, message) => {
+    threadShell.issues = [first.link, second.link];
+    if (rejected) issueReads.mockRejectedValueOnce(new Error(message));
+    else issueReads.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error(message))));
+    const goodRead = Promise.withResolvers<ReturnType<typeof detail>>();
+    issueReads.mockReturnValueOnce(goodRead.promise);
+    const settling = useThreadActions().settleThread(target);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(commands.settle).not.toHaveBeenCalled();
+    goodRead.resolve(detail(inProgress));
+    await settling;
+
+    expect(commands.settle).toHaveBeenCalledOnce();
+    expect(useThreadUndoNotice.getState().notice?.notesMarkedDone).toBe(1);
+    await currentUndo()();
+    expect(commands.setIssueState).toHaveBeenCalledExactlyOnceWith({
+      environmentId: target.environmentId,
+      input: { ...second.ref, state: "In progress" },
+    });
+  });
+
+  it.each([0, 1])("settles at two seconds with %i of the note reads finished", async (count) => {
+    threadShell.issues = [first.link, second.link];
+    const read = Promise.withResolvers<ReturnType<typeof detail>>();
+    const late = Promise.withResolvers<ReturnType<typeof detail>>();
+    issueReads.mockReturnValueOnce(read.promise).mockReturnValueOnce(late.promise);
+    const settling = useThreadActions().settleThread(target);
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(commands.settle).not.toHaveBeenCalled();
+    if (count === 1) read.resolve(detail(open));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(commands.settle).toHaveBeenCalledOnce();
+    await settling;
+    expect(useThreadUndoNotice.getState().notice?.notesMarkedDone).toBe(count);
+
+    read.resolve(detail(open));
+    late.resolve(detail(inProgress));
+    await vi.advanceTimersByTimeAsync(0);
+    await currentUndo()();
+    expect(commands.setIssueState.mock.calls).toEqual(
+      count === 1
+        ? [[{ environmentId: target.environmentId, input: { ...first.ref, state: "Open" } }]]
+        : [],
+    );
+  });
+
+  it.each([
+    ["an empty link list", [], true],
+    ["an older thread without a link list", undefined, true],
+    ["only a third-party issue", [external.link], true],
+    ["issues disabled", [first.link], false],
+    ["an older server without an issues capability", [first.link], undefined],
+  ] as const)("uses the original notice and Undo with %s", async (_, links, issues) => {
+    threadShell.issues = links === undefined ? undefined : [...links];
+    if (issues === undefined) delete server.capabilities.issues;
+    else server.capabilities.issues = issues;
+
+    await useThreadActions().settleThread(target);
+    expect(commands.settle).toHaveBeenCalledOnce();
+    expect(issueReads).not.toHaveBeenCalled();
+    expect(useThreadUndoNotice.getState().notice).toMatchObject({
+      action: "Settled",
+      count: 1,
+      notesMarkedDone: 0,
+    });
+    expect(announce).toHaveBeenCalledExactlyOnceWith(
+      "Settled 1 thread, Undo",
+      "thread-undo-notice",
+    );
+    expect(undoLatestThreadAction()).toBe(true);
+    expect(commands.unsettle).toHaveBeenCalledExactlyOnceWith({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId, reason: "user", restoreUnsettledAt: null },
+    });
+    expect(commands.setIssueState).not.toHaveBeenCalled();
+  });
+
+  it.each(["no config", "permission denied"] as const)(
+    "does not read notes with %s",
+    async (guard) => {
+      threadShell.issues = [first.link];
+      server.available = guard !== "no config";
+      server.denied = guard === "permission denied";
+
+      const result = await useThreadActions().settleThread(target);
+
+      expect(result._tag).toBe("Failure");
+      expect(issueReads).not.toHaveBeenCalled();
+      expect(commands.settle).not.toHaveBeenCalled();
+      expect(useThreadUndoNotice.getState().notice).toBeNull();
+    },
+  );
+
+  it("does not offer Undo when settle fails after reading an open note", async () => {
+    threadShell.issues = [first.link];
+    issueReads.mockResolvedValueOnce(detail(open));
+    const failure = AsyncResult.failure(Cause.fail(new Error("Could not settle")));
+    commands.settle.mockResolvedValueOnce(failure);
+
+    expect(await useThreadActions().settleThread(target)).toBe(failure);
+    expect(issueReads).toHaveBeenCalledOnce();
+    expect(useThreadUndoNotice.getState().notice).toBeNull();
+    expect(commands.setIssueState).not.toHaveBeenCalled();
   });
 });
 

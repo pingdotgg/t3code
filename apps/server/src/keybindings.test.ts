@@ -55,6 +55,16 @@ const readKeybindingsConfig = (configPath: string) =>
 const defaultChatNewRules = SharedKeybindings.DEFAULT_KEYBINDINGS.filter(
   (rule) => rule.command === "chat.new",
 );
+const legacyNotesCapture = {
+  key: "mod+alt+k",
+  command: "notes.capture",
+  when: "!terminalFocus",
+} as const;
+const optionNotesCapture = {
+  key: "alt+n",
+  command: "notes.capture",
+  when: "!terminalFocus",
+} as const;
 
 function scriptBindingsAtChatNewCutoff(hiddenChatNewBindings: 0 | 1) {
   const defaults = SharedKeybindings.DEFAULT_RESOLVED_KEYBINDINGS;
@@ -155,11 +165,14 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
     }),
   );
 
-  it.effect("bootstraps default keybindings when config file is missing", () =>
+  it.effect.each(["missing", "empty"])("bootstraps defaults when the config is %s", (state) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
       assert.isFalse(yield* fs.exists(keybindingsConfigPath));
+      if (state === "empty") {
+        yield* writeKeybindingsConfig(keybindingsConfigPath, []);
+      }
 
       yield* Effect.gen(function* () {
         const keybindings = yield* Keybindings.Keybindings;
@@ -168,6 +181,10 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
 
       const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
       assert.deepEqual(persisted, SharedKeybindings.DEFAULT_KEYBINDINGS);
+      assert.deepStrictEqual(
+        persisted.filter((rule) => rule.command === "notes.capture" || rule.key === "alt+n"),
+        [optionNotesCapture],
+      );
     }).pipe(Effect.provide(layerKeybindings())),
   );
 
@@ -370,6 +387,7 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       existing: { key: "mod+n", command: "chat.new", when: "!terminalFocus" },
       added: { key: "c", command: "chat.new", when: "prefixActive" },
     },
+    { existing: legacyNotesCapture, added: optionNotesCapture },
   ] as const)("adds a late default to $existing.command once", ({ existing, added }) =>
     Effect.gen(function* () {
       const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
@@ -451,6 +469,109 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
   );
 
   it.effect.each([
+    { name: "customized key", notesRules: [{ ...legacyNotesCapture, key: "alt+b" }] },
+    { name: "customized condition", notesRules: [{ ...legacyNotesCapture, when: "previewFocus" }] },
+    { name: "missing condition", notesRules: [{ key: "mod+alt+k", command: "notes.capture" }] },
+    { name: "new binding alone", notesRules: [optionNotesCapture] },
+    { name: "both bindings", notesRules: [legacyNotesCapture, optionNotesCapture] },
+    {
+      name: "disabled new binding",
+      notesRules: [legacyNotesCapture, { ...optionNotesCapture, when: "false" }],
+    },
+    {
+      name: "conflicting shortcut without the legacy binding",
+      notesRules: [{ ...optionNotesCapture, command: "script.capture-selection.run" }],
+    },
+    {
+      name: "conflicting shortcut alongside the legacy binding",
+      notesRules: [
+        legacyNotesCapture,
+        { ...optionNotesCapture, key: "option+n", command: "script.capture-selection.run" },
+      ],
+    },
+  ] as const)("leaves the config unchanged with a $name", ({ notesRules }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      const keybindings = yield* Keybindings.Keybindings;
+      const rules = SharedKeybindings.DEFAULT_KEYBINDINGS.filter(
+        (entry) => entry.command !== "notes.capture",
+      );
+      const original = JSON.stringify([...rules, ...notesRules]);
+      yield* fs.writeFileString(keybindingsConfigPath, original);
+
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+
+      assert.strictEqual(yield* fs.readFileString(keybindingsConfigPath), original);
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
+  it.effect("adds the note capture binding once when startup syncs overlap", () =>
+    Effect.gen(function* () {
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      const keybindings = yield* Keybindings.Keybindings;
+      yield* writeKeybindingsConfig(keybindingsConfigPath, [legacyNotesCapture]);
+
+      const sync = keybindings.syncDefaultKeybindingsOnStartup;
+      yield* Effect.all([sync, sync], { concurrency: 2 });
+
+      const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
+      assert.deepStrictEqual(
+        persisted.filter((entry) => entry.command === "notes.capture"),
+        [optionNotesCapture, legacyNotesCapture],
+      );
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
+  it.effect.each([
+    { contents: "", name: "blank file" },
+    { contents: `[${JSON.stringify(legacyNotesCapture)},`, name: "invalid JSON" },
+    {
+      contents: JSON.stringify([legacyNotesCapture, { command: "notes.capture" }]),
+      name: "invalid rule",
+    },
+  ])("preserves a $name during note shortcut migration", ({ contents }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      const keybindings = yield* Keybindings.Keybindings;
+      yield* fs.writeFileString(keybindingsConfigPath, contents);
+
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+
+      assert.strictEqual(yield* fs.readFileString(keybindingsConfigPath), contents);
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
+  it.effect.each([
+    { name: "one slot left", slots: 1, added: [optionNotesCapture] },
+    { name: "the entry limit", slots: 0, added: [] },
+    { name: "one entry over the limit", slots: -1, added: [] },
+  ])("respects capacity for the late note shortcut with $name", ({ slots, added }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      const keybindings = yield* Keybindings.Keybindings;
+      const rules = SharedKeybindings.DEFAULT_KEYBINDINGS.filter(
+        (entry) => entry.command !== "notes.capture",
+      );
+      const fillers = Array.from(
+        { length: MAX_KEYBINDINGS_COUNT - rules.length - 1 - slots },
+        (_, index) => ({ key: "mod+alt+f1", command: `script.filler-${index}.run` }),
+      );
+      const original = [...rules, legacyNotesCapture, ...fillers];
+      yield* fs.writeFileString(keybindingsConfigPath, JSON.stringify(original));
+
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+
+      assert.deepStrictEqual(JSON.parse(yield* fs.readFileString(keybindingsConfigPath)), [
+        ...added,
+        ...original,
+      ]);
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
+  it.effect.each([
     {
       existing: {
         key: "mod+alt+enter",
@@ -463,6 +584,7 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
       existing: { key: "mod+n", command: "chat.new", when: "!terminalFocus" },
       addedKey: "c",
     },
+    { existing: legacyNotesCapture, addedKey: "alt+n" },
   ] as const)(
     "keeps the late default for $existing.command pending while full",
     ({ existing, addedKey }) =>

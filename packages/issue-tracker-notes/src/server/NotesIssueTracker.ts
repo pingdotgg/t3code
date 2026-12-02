@@ -20,7 +20,7 @@ import {
 import {
   IssueTrackerError,
   type IssueTrackerApi,
-  type TrackerAttachmentFile,
+  type TrackerAttachmentUpload,
   type TrackerIssueSummary,
 } from "@t3tools/source-control-core/server/IssueTracker";
 
@@ -167,13 +167,17 @@ const isNoteKey = (key: string) =>
   !/[/\\\0]/u.test(key) &&
   isNoteFileName(`${key}.md`);
 
-function attachmentFileName(raw: string): string {
+function cleanAttachmentName(raw: string): string {
   const segment = (raw.split(/[/\\]/u).at(-1) ?? "")
     .split("")
     .filter((char) => char.charCodeAt(0) >= 0x20 && char.charCodeAt(0) !== 0x7f)
     .join("")
     .trim();
-  const name = segment === "" || segment === "." || segment === ".." ? "attachment" : segment;
+  return segment === "" || segment === "." || segment === ".." ? "attachment" : segment;
+}
+
+function attachmentFileName(raw: string): string {
+  const name = cleanAttachmentName(raw);
   if (byteLength(name) <= MAX_ATTACHMENT_NAME_BYTES) return name;
   const dot = name.lastIndexOf(".");
   const extension = dot > 0 && name.length - dot <= 16 ? name.slice(dot) : "";
@@ -363,11 +367,10 @@ export const make = Effect.fn("NotesIssueTracker.make")(function* (
     return yield* toNote(file, key, note);
   });
 
-  const readFolder = Effect.fn("NotesIssueTracker.readFolder")(function* (operation: string) {
-    const folder = yield* folderFor(operation);
+  const readFolder = Effect.fn("NotesIssueTracker.readFolder")(function* (folder: string) {
     const names = yield* fs.readDirectory(folder).pipe(
       Effect.catchIf(isNotFound, () => Effect.succeed<ReadonlyArray<string>>([])),
-      failedOn(operation),
+      failedOn("listIssues"),
     );
     const noteNames = names.filter(
       (name) => name.endsWith(".md") && isNoteKey(name.slice(0, -".md".length)),
@@ -408,14 +411,155 @@ export const make = Effect.fn("NotesIssueTracker.make")(function* (
     );
   });
 
+  const copyAttachments = Effect.fnUntraced(function* (
+    attachments: ReadonlyArray<TrackerAttachmentUpload>,
+    folder: string,
+    taken: Set<string>,
+    added?: string[],
+  ) {
+    for (const attachment of attachments) {
+      const name = uniqueName(attachmentFileName(attachment.name), taken);
+      const file = path.join(folder, name);
+      taken.add(name);
+      added?.push(file);
+      yield* fs.copyFile(attachment.path, file);
+    }
+  });
+
+  const updateAttachments = Effect.fn("NotesIssueTracker.updateAttachments")(function* (
+    root: string,
+    key: string,
+    additions: ReadonlyArray<TrackerAttachmentUpload>,
+    removals: ReadonlyArray<string>,
+    write: Effect.Effect<void, IssueTrackerError>,
+  ) {
+    if (additions.length === 0 && removals.length === 0) return yield* write;
+    if (removals.some((name) => cleanAttachmentName(name) !== name || isStrayFileName(name))) {
+      return yield* fail("update", "failed", "An attachment must be named by its plain file name.");
+    }
+    if (additions.length > 0 && removals.length === 0) {
+      yield* fs
+        .makeDirectory(path.join(root, ATTACHMENTS_FOLDER), { recursive: true })
+        .pipe(failedOn("update"));
+      const base = yield* realSubfolder(root, ATTACHMENTS_FOLDER).pipe(failedOn("update"));
+      if (base === null) {
+        return yield* fail(
+          "update",
+          "failed",
+          "The attachments folder inside the notes folder is a link.",
+        );
+      }
+      yield* fs.makeDirectory(path.join(base, key)).pipe(
+        Effect.catchIf(
+          (error) => error.reason._tag === "AlreadyExists",
+          () => Effect.void,
+        ),
+        failedOn("update"),
+      );
+    }
+    const folder = yield* realSubfolder(root, ATTACHMENTS_FOLDER, key).pipe(failedOn("update"));
+    if (folder === null) {
+      return yield* fail("update", "failed", "The note's attachment folder is a link.");
+    }
+    const taken = new Set(yield* fs.readDirectory(folder).pipe(failedOn("update")));
+    const filesToRemove = [...new Set(removals)];
+    for (const name of filesToRemove) {
+      if (!taken.has(name)) {
+        return yield* fail("update", "not-found", "There is no attachment by that name.");
+      }
+      const info = yield* fs.lstat(path.join(folder, name)).pipe(failedOn("update"));
+      if (info.type !== "File") {
+        return yield* fail("update", "failed", "Only regular attachment files can be removed.");
+      }
+    }
+
+    // Keep removed bytes until the note write commits so a failed edit can restore them.
+    const added: string[] = [];
+    const removed: Array<{ original: string; backup: string }> = [];
+    let backupFolder: string | undefined;
+    const cleanBackup = Effect.suspend(() =>
+      backupFolder === undefined
+        ? Effect.void
+        : fs.remove(backupFolder, { recursive: true, force: true }),
+    );
+    yield* Effect.gen(function* () {
+      yield* copyAttachments(additions, folder, taken, added).pipe(failedOn("update"));
+      if (filesToRemove.length > 0) {
+        backupFolder = yield* fs
+          .makeTempDirectory({ directory: folder, prefix: ".removed-" })
+          .pipe(failedOn("update"));
+        for (const name of filesToRemove) {
+          const original = path.join(folder, name);
+          const backup = path.join(backupFolder, name);
+          yield* fs.rename(original, backup).pipe(failedOn("update"));
+          removed.push({ original, backup });
+        }
+      }
+      yield* write;
+    }).pipe(
+      Effect.onError(() =>
+        Effect.gen(function* () {
+          yield* Effect.forEach(
+            added,
+            (file) => fs.remove(file, { force: true }).pipe(Effect.ignore),
+            { discard: true },
+          );
+          yield* Effect.forEach(removed, ({ original, backup }) => fs.rename(backup, original), {
+            discard: true,
+          });
+          yield* cleanBackup;
+        }).pipe(Effect.ignore),
+      ),
+      Effect.andThen(cleanBackup.pipe(Effect.ignore)),
+      Effect.uninterruptible,
+    );
+  });
+
+  const readAttachmentFiles = Effect.fnUntraced(function* (
+    operation: "listIssues" | "listAttachments",
+    root: string,
+    key: string,
+  ) {
+    const names = yield* fs.readDirectory(attachmentsPath(root, key)).pipe(
+      Effect.catchIf(isNotFound, () => Effect.succeed<ReadonlyArray<string>>([])),
+      failedOn(operation),
+    );
+    const kept = names.filter((name) => !isStrayFileName(name));
+    if (kept.length === 0) return [];
+    const folder = yield* realSubfolder(root, ATTACHMENTS_FOLDER, key).pipe(
+      Effect.catchIf(isNotFound, () => Effect.succeed(null)),
+      failedOn(operation),
+    );
+    if (folder === null) return [];
+    const listingDetails = operation === "listAttachments";
+    const files = yield* Effect.forEach(
+      listingDetails ? kept.sort() : kept,
+      (name) => {
+        const file = path.join(folder, name);
+        return fs.lstat(file).pipe(
+          Effect.map((info) =>
+            info.type === "File" ? { name, sizeBytes: Number(info.size), path: file } : null,
+          ),
+          Effect.catchIf(isNotFound, () => Effect.succeed(null)),
+          failedOn(operation),
+        );
+      },
+      { concurrency: listingDetails ? 16 : 1 },
+    );
+    return files.filter((file) => file !== null);
+  });
+
   /** Read immediately before writing, so a field edited elsewhere since the last read survives. */
   const rewrite = Effect.fn("NotesIssueTracker.rewrite")(function* (
     operation: string,
     rawKey: string,
     changes: Parameters<typeof rewriteNote>[1],
+    additions: ReadonlyArray<TrackerAttachmentUpload> = [],
+    removals: ReadonlyArray<string> = [],
   ) {
     const key = yield* requireKey(operation, rawKey);
-    const file = notePath(yield* folderFor(operation), key);
+    const folder = yield* folderFor(operation);
+    const file = notePath(folder, key);
     let lock = writing.get(file);
     if (lock === undefined) {
       lock = Semaphore.makeUnsafe(1);
@@ -435,10 +579,16 @@ export const make = Effect.fn("NotesIssueTracker.make")(function* (
         key,
         modified: Option.getOrElse(read.info.mtime, () => new Date(0)),
       });
-      yield* writeAtomically(
-        operation,
-        file,
-        rewriteNote(doc, { ...changes, updated: now().toISOString() }),
+      yield* updateAttachments(
+        folder,
+        key,
+        additions,
+        removals,
+        writeAtomically(
+          operation,
+          file,
+          rewriteNote(doc, { ...changes, updated: now().toISOString() }),
+        ),
       );
     }).pipe(Semaphore.withPermit(lock));
   });
@@ -462,7 +612,8 @@ export const make = Effect.fn("NotesIssueTracker.make")(function* (
     getViewer: () => Effect.succeed(VIEWER.login),
 
     listIssues: Effect.fn("NotesIssueTracker.listIssues")(function* (input) {
-      const notes = yield* readFolder("listIssues");
+      const folder = yield* folderFor("listIssues");
+      const notes = yield* readFolder(folder);
       const query = input.query?.trim().toLowerCase();
       const labels = (input.labels ?? []).map((label) => label.trim().toLowerCase());
       const involved =
@@ -491,7 +642,14 @@ export const make = Effect.fn("NotesIssueTracker.make")(function* (
       const start = /^\d+$/u.test(input.cursor ?? "") ? Number(input.cursor) : 0;
       const end = start + input.limit;
       return {
-        items: sorted.slice(start, end),
+        items: yield* Effect.forEach(
+          sorted.slice(start, end),
+          (item) =>
+            readAttachmentFiles("listIssues", folder, item.key).pipe(
+              Effect.map((files) => ({ ...item, attachmentCount: files.length })),
+            ),
+          { concurrency: 16 },
+        ),
         nextCursor: end < sorted.length ? String(end) : null,
       };
     }),
@@ -537,24 +695,19 @@ export const make = Effect.fn("NotesIssueTracker.make")(function* (
           );
         }
         const target = path.join(base, key);
-        const taken = new Set<string>();
         // Removed on failure only once made here: a folder that already existed is not this note's.
-        yield* fs.makeDirectory(target).pipe(
-          Effect.andThen(
-            Effect.gen(function* () {
-              for (const attachment of attachments) {
-                const name = uniqueName(attachmentFileName(attachment.name), taken);
-                taken.add(name);
-                yield* fs.copyFile(attachment.path, path.join(target, name));
-              }
-            }).pipe(
-              Effect.onError(() =>
-                fs.remove(target, { recursive: true, force: true }).pipe(Effect.ignore),
+        yield* fs
+          .makeDirectory(target)
+          .pipe(
+            Effect.andThen(
+              copyAttachments(attachments, target, new Set()).pipe(
+                Effect.onError(() =>
+                  fs.remove(target, { recursive: true, force: true }).pipe(Effect.ignore),
+                ),
               ),
             ),
-          ),
-          failedOn("create"),
-        );
+            failedOn("create"),
+          );
       }
       const created = now().toISOString();
       const file = notePath(folder, key);
@@ -581,16 +734,22 @@ export const make = Effect.fn("NotesIssueTracker.make")(function* (
       if (input.assignees !== undefined && input.assignees.length > 0) {
         return yield* fail("update", "failed", "Notes have no assignees.");
       }
-      yield* rewrite("update", input.key, {
-        ...(input.title === undefined ? {} : { title: input.title }),
-        ...(input.body === undefined ? {} : { body: input.body }),
-        ...(input.labels === undefined
-          ? {}
-          : {
-              labels: input.labels.map((label) => label.trim()).filter((label) => label !== ""),
-            }),
-        ...(input.repository === undefined ? {} : { repository: input.repository }),
-      });
+      yield* rewrite(
+        "update",
+        input.key,
+        {
+          ...(input.title === undefined ? {} : { title: input.title }),
+          ...(input.body === undefined ? {} : { body: input.body }),
+          ...(input.labels === undefined
+            ? {}
+            : {
+                labels: input.labels.map((label) => label.trim()).filter((label) => label !== ""),
+              }),
+          ...(input.repository === undefined ? {} : { repository: input.repository }),
+        },
+        input.addAttachments,
+        input.removeAttachmentNames,
+      );
     }),
 
     setState: Effect.fn("NotesIssueTracker.setState")(function* (input) {
@@ -608,35 +767,31 @@ export const make = Effect.fn("NotesIssueTracker.make")(function* (
     listAttachments: Effect.fn("NotesIssueTracker.listAttachments")(function* (input) {
       const key = yield* requireKey("listAttachments", input.key);
       const root = yield* folderFor("listAttachments");
-      const names = yield* fs.readDirectory(attachmentsPath(root, key)).pipe(
-        Effect.catchIf(isNotFound, () => Effect.succeed<ReadonlyArray<string>>([])),
-        failedOn("listAttachments"),
-      );
-      const kept = names.filter((name) => !isStrayFileName(name)).toSorted();
-      if (kept.length === 0) return [];
-      const folder = yield* realSubfolder(root, ATTACHMENTS_FOLDER, key).pipe(
-        failedOn("listAttachments"),
-      );
-      if (folder === null) return [];
-      const files = yield* Effect.forEach(
-        kept,
-        (name) => {
-          // Paths under the resolved folder, so a link swapped in above it later is not followed.
-          const file = path.join(folder, name);
-          return fs.lstat(file).pipe(
-            Effect.map((info): TrackerAttachmentFile | null =>
-              info.type === "File"
-                ? { name, mimeType: mimeTypeOf(name), sizeBytes: Number(info.size), path: file }
-                : null,
-            ),
-            // Removed between the listing and the stat: it is no longer the note's.
-            Effect.catchIf(isNotFound, () => Effect.succeed(null)),
-            failedOn("listAttachments"),
-          );
-        },
-        { concurrency: 16 },
-      );
-      return files.filter((file) => file !== null);
+      const files = yield* readAttachmentFiles("listAttachments", root, key);
+      return files.map((file) => ({ ...file, mimeType: mimeTypeOf(file.name) }));
+    }),
+
+    attachmentPath: Effect.fn("NotesIssueTracker.attachmentPath")(function* ({ key, name }) {
+      const operation = "attachmentPath";
+      yield* requireKey(operation, key);
+      if (cleanAttachmentName(name) !== name || isStrayFileName(name)) {
+        return yield* fail(
+          operation,
+          "failed",
+          "An attachment must be named by its plain file name.",
+        );
+      }
+      const root = yield* folderFor(operation);
+      const folder = yield* realSubfolder(root, ATTACHMENTS_FOLDER, key).pipe(failedOn(operation));
+      if (folder === null) {
+        return yield* fail(operation, "failed", "The note's attachment folder is a link.");
+      }
+      const file = path.join(folder, name);
+      const info = yield* fs.lstat(file).pipe(failedOn(operation));
+      if (info.type !== "File") {
+        return yield* fail(operation, "failed", "Only regular attachment files can be read.");
+      }
+      return file;
     }),
   };
   return api;

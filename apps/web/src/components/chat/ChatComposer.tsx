@@ -128,7 +128,12 @@ import { ComposerStashBadge } from "./ComposerStashBadge";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { useComposerTriggerState } from "./useComposerTriggerState";
 import { useComposerMenuItems } from "./useComposerMenuItems";
-import { noteChipRefsEqual, noteContextReference } from "../../lib/noteContext";
+import { ComposerNoteImages } from "./notePicker/ComposerNoteImages";
+import { continueNoteMentionTrigger, isMultiWordNoteQuery } from "./notePicker/noteMentionTrigger";
+import { type NoteChipRef, noteChipRefsEqual, noteContextReference } from "../../lib/noteContext";
+import { NotePicker } from "./notePicker/NotePicker";
+import { isCommandPaletteOpen } from "../../commandPaletteBus";
+import { useNotePickerDismiss } from "./notePicker/useNotePickerDismiss";
 import { useComposerMultilinePrompt } from "./useComposerMultilinePrompt";
 import {
   type QueuedAttachmentContextBinding,
@@ -215,7 +220,9 @@ import {
 import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachments";
 import { useThreadContextDrop, threadContextDropTargetProps } from "./threadContextDrag";
 import { droppedThreadContextRecord } from "./threadContextDrop.logic";
-import { readThreadShell } from "~/state/entities";
+import { readThreadShell, useServerConfigs } from "~/state/entities";
+import { isInSideChatPane } from "../../lib/sideChatPane";
+import { registerCommands } from "../../shortcuts/dispatcher";
 import { useLinkedEnvironments } from "~/state/peerLinks";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import type {
@@ -229,8 +236,8 @@ import {
   ComposerCommandMenu,
   composerSuggestionOptionId,
 } from "./ComposerCommandMenu";
+import { ComposerAttachButton } from "./ComposerAttachButton";
 import {
-  ComposerAttachButton,
   ComposerAttachInput,
   ComposerAttachmentFileList,
   ComposerAttachmentMediaRow,
@@ -242,7 +249,10 @@ import { CollapsedComposerStopAction, ComposerPrimaryActions } from "./ComposerP
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { ComposerPluginDecisionPanel } from "./ComposerPluginDecisionPanel";
-import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
+import {
+  composerMenuSearchKey as composerMenuSearchKeyOf,
+  resolveComposerMenuActiveItemId,
+} from "./composerMenuHighlight";
 import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
 import { getComposerPromptInjectionState, getComposerReasoningStep } from "./composerProviderState";
 import { readPromptUltrathink } from "./TraitsPicker";
@@ -1176,6 +1186,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const value = isLiteralPendingAnswer ? (activePendingProgress?.customAnswer ?? prompt) : prompt;
     return collapseExpandedComposerCursor(value, value.length, isLiteralPendingAnswer);
   });
+  const serverConfigs = useServerConfigs();
+  const notesOffered =
+    serverConfigs.get(environmentId)?.environment.capabilities.issues === true &&
+    activeProjectId !== null;
+  const hiddenThread = use(HiddenThreadContext);
+  const [notePickerTargetKey, setNotePickerTargetKey] = useState<string | null>(null);
+  const notePickerOpen =
+    notesOffered && !hiddenThread && notePickerTargetKey === attachmentTargetKey;
+  if (notePickerTargetKey !== null && !notePickerOpen) setNotePickerTargetKey(null);
+  const noteMentionAnchor = useRef<number | null>(null);
   const {
     trigger: detectedComposerTrigger,
     setTrigger: setComposerTrigger,
@@ -1184,12 +1204,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     dismissTrigger: dismissComposerTrigger,
     resetTrigger: resetComposerTrigger,
   } = useComposerTriggerState(() =>
-    isLiteralPendingAnswer ? null : detectComposerTrigger(prompt, prompt.length),
+    isLiteralPendingAnswer
+      ? null
+      : continueNoteMentionTrigger({
+          text: prompt,
+          cursor: prompt.length,
+          detected: detectComposerTrigger(prompt, prompt.length),
+          anchor: null,
+        }),
   );
   // A run session refuses a leading "/", and its skills are not this thread's provider's.
   const composerTrigger =
-    runSteering !== null &&
-    (detectedComposerTrigger?.kind === "slash-command" || detectedComposerTrigger?.kind === "skill")
+    notePickerOpen ||
+    (runSteering !== null &&
+      (detectedComposerTrigger?.kind === "slash-command" ||
+        detectedComposerTrigger?.kind === "skill"))
       ? null
       : detectedComposerTrigger;
   const [composerHighlightedItemId, setComposerHighlightedItemId] = useState<string | null>(null);
@@ -1220,6 +1249,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // so collapsing would leave the surface empty and squashed beneath it.
   const isComposerCollapsedMobile =
     isMobileViewport &&
+    !notePickerOpen &&
     !forceExpandedOnMobile &&
     !isComposerFocused &&
     !hasMultilinePrompt &&
@@ -1246,7 +1276,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   });
 
   const backgroundThread = use(BackgroundThreadContext);
-  const hiddenThread = use(HiddenThreadContext);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to keydown, window blur and the desktop paste-as-text event to arm plain-text paste
   useEffect(() => {
     // A background composer listens on its own form, so it never hears the main composer's keys.
@@ -1329,6 +1358,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     linkedEnvironments,
     gitCwd,
     activeThreadId,
+    activeProjectId,
     pullRequestProjectId,
     pullRequestRepository,
     threadPullRequests,
@@ -1345,9 +1375,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     modelMentions: { instanceEntries: providerInstanceEntries, modelOptionsByInstance },
   });
 
-  const composerMenuOpen = Boolean(composerTrigger);
+  const unmatchedNoteQuery =
+    isMultiWordNoteQuery(composerTrigger) &&
+    !isComposerMenuLoading &&
+    !composerMenuItems.some((item) => item.type === "note");
+  const composerMenuOpen = composerTrigger !== null && !unmatchedNoteQuery;
   const composerMenuSearchKey = composerTrigger
-    ? `${composerSuggestionListId}:${composerTrigger.kind}:${composerTrigger.query.trim().toLowerCase()}`
+    ? composerMenuSearchKeyOf({
+        listId: composerSuggestionListId,
+        trigger: composerTrigger,
+        items: composerMenuItems,
+      })
     : null;
   const activeComposerMenuItemId = resolveComposerMenuActiveItemId({
     items: composerMenuItems,
@@ -1832,9 +1870,27 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     fromHistory = false,
   ) => {
     refreshWorkspaceSnapshotOnTyping();
+    if (unmatchedNoteQuery) {
+      noteMentionAnchor.current = null;
+    } else if (
+      composerTrigger?.kind === "path" &&
+      composerMenuItemsRef.current.some((item) => item.type === "note")
+    ) {
+      noteMentionAnchor.current = composerTrigger.rangeStart;
+    } else {
+      noteMentionAnchor.current = null;
+    }
     const trigger = cursorAdjacentToMention
       ? null
-      : detectComposerTrigger(nextPrompt, expandedCursor);
+      : continueNoteMentionTrigger({
+          text: nextPrompt,
+          cursor: expandedCursor,
+          detected: detectComposerTrigger(nextPrompt, expandedCursor),
+          anchor: composerTrigger?.kind === "path" ? noteMentionAnchor.current : null,
+        });
+    if (trigger?.kind !== "path" || trigger.rangeStart !== noteMentionAnchor.current) {
+      noteMentionAnchor.current = null;
+    }
     const updateTrigger = textChanged ? setComposerTrigger : followComposerCaret;
     if (activePendingProgress?.activeQuestion && pendingUserInputs.length > 0) {
       if (activePendingProgress.activeQuestion.allowCustomAnswer === false) return;
@@ -2193,9 +2249,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const snapshot = readComposerSnapshot();
     return {
       snapshot,
-      trigger: isLiteralPendingAnswer
-        ? null
-        : resolveComposerTrigger(detectComposerTrigger(snapshot.value, snapshot.expandedCursor)),
+      trigger:
+        isLiteralPendingAnswer || unmatchedNoteQuery
+          ? null
+          : resolveComposerTrigger(
+              continueNoteMentionTrigger({
+                text: snapshot.value,
+                cursor: snapshot.expandedCursor,
+                detected: detectComposerTrigger(snapshot.value, snapshot.expandedCursor),
+                anchor: noteMentionAnchor.current,
+              }),
+            ),
     };
   };
 
@@ -2208,6 +2272,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     });
     const { snapshot, trigger } = resolveActiveComposerTrigger();
     if (!trigger) return;
+    noteMentionAnchor.current = null;
     if (item.type === "path") {
       if (!isPathSuggestionCurrent(item.searchTarget, trigger, environmentId, gitCwd)) return;
       const replacement = `${serializeComposerFileLink(item.path)} `;
@@ -2774,7 +2839,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       setComposerCursor,
       setComposerTrigger,
       setComposerHighlightedItemId,
-      dismissComposerTrigger,
+      dismissComposerTrigger: (trigger) => {
+        noteMentionAnchor.current = null;
+        dismissComposerTrigger(trigger);
+      },
       nudgeComposerMenuHighlight,
       onSelectComposerItem,
       resolveActiveComposerTrigger,
@@ -2831,6 +2899,69 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           }
         : null,
   });
+  const openNotePicker = () => {
+    noteMentionAnchor.current = null;
+    dismissComposerTrigger(composerTrigger);
+    setIsStashMenuOpen(false);
+    setNotePickerTargetKey(attachmentTargetKey);
+  };
+  const openNotePickerStable = useStableCallback(openNotePicker);
+  const attachPickedNotes = useStableCallback((notes: ReadonlyArray<NoteChipRef>) => {
+    addComposerDraftNoteContexts(attachmentDraftTarget, notes);
+  });
+  const closeNotePicker = useStableCallback(() => {
+    const focused = document.activeElement;
+    // A focus move out of the picker has already landed elsewhere (the paperclip menu).
+    const pickerFocus = focused?.closest("[data-composer-drawer-layer]") ? focused : null;
+    setNotePickerTargetKey(null);
+    setIsComposerFocused(true);
+    window.requestAnimationFrame(() => {
+      if (attachmentTargetKeyRef.current !== attachmentTargetKey) return;
+      // Quick capture can take focus as the picker closes.
+      const activeElement = document.activeElement;
+      if (activeElement === document.body || activeElement === pickerFocus) {
+        composerEditorRef.current?.focus();
+      }
+    });
+  });
+  const dismissNotePicker = useStableCallback((focusEditor: boolean) => {
+    closeNotePicker();
+    if (focusEditor) composerEditorRef.current?.focus();
+  });
+  useNotePickerDismiss({
+    open: notePickerOpen,
+    composerFormRef,
+    dismiss: dismissNotePicker,
+  });
+  const handleAttachNoteShortcut = useStableCallback((event: KeyboardEvent) => {
+    if (!notesOffered) return false;
+    const target = event.target;
+    if (
+      isCommandPaletteOpen() ||
+      (target instanceof Element &&
+        target.closest('[role="dialog"], [role="alertdialog"]') !== null &&
+        !composerFormRef.current?.contains(target))
+    ) {
+      return false;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat && !notePickerOpen) openNotePicker();
+  });
+  const readAttachNoteShortcutContext = useStableCallback(() => ({ terminalOpen }));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers the capture-phase note shortcut for the mounted composer
+  useEffect(() => {
+    if (hiddenThread) return;
+    return registerCommands(
+      { "composer.attachNote": handleAttachNoteShortcut },
+      {
+        capture: true,
+        context: readAttachNoteShortcutContext,
+        when: (event) => isInSideChatPane(event.target) === backgroundThread,
+      },
+    );
+  }, [backgroundThread, hiddenThread, handleAttachNoteShortcut, readAttachNoteShortcutContext]);
+
   const hasBlockingComposerTopDrawer = pendingUserInputs.length > 0;
   const composerControlsCollapsed = isComposerCollapsedMobile;
   // The collapsed mobile web composer keeps a second controls row inside the card.
@@ -3864,7 +3995,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     (uncommittedSnapShotIds.length > 0 ||
       composerVideos.length > 0 ||
       standaloneComposerImages.length > 0 ||
-      preparingComposerImages.length > 0) ? (
+      preparingComposerImages.length > 0 ||
+      composerNoteContexts.length > 0) ? (
       <ComposerAttachmentMediaRow
         images={composerImages}
         expandedImages={standaloneComposerImages}
@@ -3886,7 +4018,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onFileOpen={onFileOpen}
         onRemoveImage={removeComposerImage}
         onRemoveFile={removeComposerFileFromDraft}
-      />
+      >
+        <ComposerNoteImages notes={composerNoteContexts} />
+      </ComposerAttachmentMediaRow>
     ) : null;
   const composerAttachmentFileList =
     !isComposerCollapsedMobile && composerOtherFiles.length > 0 ? (
@@ -3907,6 +4041,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     <ComposerAttachButton
       onOpenPicker={() => composerAttachInputRef.current?.click()}
       onPickFolder={canPickLocalFolder ? pickComposerFolderStable : undefined}
+      onPickNote={notesOffered ? openNotePickerStable : undefined}
+      noteShortcutLabel={
+        notesOffered ? shortcutLabelForCommand(keybindings, "composer.attachNote") : null
+      }
     />
   ) : null;
   return (
@@ -4135,7 +4273,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 isComposerCollapsedMobile && "hidden",
               )}
             >
-              {isStashMenuOpen && !composerMenuOpen && (
+              {isStashMenuOpen && !composerMenuOpen && !notePickerOpen && (
                 <ComposerCommandMenuLayer anchor={composerMenuAnchor} canOverflowTop>
                   <ComposerStashMenu
                     composerFormRef={composerFormRef}
@@ -4166,20 +4304,31 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   : ""}
               </div>
               <DeferredComposerCommandMenuLayer
-                open={composerSuggestionsVisible}
+                open={notePickerOpen || composerSuggestionsVisible}
                 anchor={composerMenuAnchor}
+                inSideChatPane={backgroundThread}
+                clearTopBar={notePickerOpen}
               >
-                <ComposerCommandMenu
-                  listId={composerSuggestionListId}
-                  items={composerMenuItems}
-                  resolvedTheme={resolvedTheme}
-                  isLoading={isComposerMenuLoading}
-                  triggerKind={composerTriggerKind}
-                  emptyStateText={composerMenuEmptyState}
-                  activeItemId={activeComposerMenuItem?.id ?? null}
-                  onHighlightedItemChange={onComposerMenuItemHighlightedStable}
-                  onSelect={onSelectComposerItemStable}
-                />
+                {notePickerOpen && activeProjectId !== null ? (
+                  <NotePicker
+                    environmentId={environmentId}
+                    projectId={activeProjectId}
+                    onAttach={attachPickedNotes}
+                    onClose={closeNotePicker}
+                  />
+                ) : (
+                  <ComposerCommandMenu
+                    listId={composerSuggestionListId}
+                    items={composerMenuItems}
+                    resolvedTheme={resolvedTheme}
+                    isLoading={isComposerMenuLoading}
+                    triggerKind={composerTriggerKind}
+                    emptyStateText={composerMenuEmptyState}
+                    activeItemId={activeComposerMenuItem?.id ?? null}
+                    onHighlightedItemChange={onComposerMenuItemHighlightedStable}
+                    onSelect={onSelectComposerItemStable}
+                  />
+                )}
               </DeferredComposerCommandMenuLayer>
 
               {!isComposerCollapsedMobile &&

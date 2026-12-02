@@ -21,7 +21,7 @@ import {
   MessagesSquareIcon,
   PackageIcon,
   SettingsIcon,
-  StickyNoteIcon,
+  NotebookPenIcon,
   UserRoundIcon,
   type LucideIcon,
 } from "lucide-react";
@@ -31,8 +31,9 @@ import { memo, useLayoutEffect, useRef, useState } from "react";
 import { type ComposerSlashCommand, type ComposerTriggerKind } from "../../composer-logic";
 import { cn } from "~/lib/utils";
 import type { NoteChipRef } from "../../lib/noteContext";
+import { NoteTitleText } from "../issue/NoteTitleText";
 import { Badge } from "../ui/badge";
-import { Command, CommandGroup, CommandItem, CommandList } from "../ui/command";
+import { Command, CommandGroup, CommandGroupLabel, CommandItem, CommandList } from "../ui/command";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PierreEntryIcon } from "./PierreEntryIcon";
@@ -132,6 +133,24 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   const highlightScrollTopRef = useRef<number | null>(null);
   const [descriptionDismissed, setDescriptionDismissed] = useState(false);
   const [highlightedItemId, setHighlightedItemId] = useState(props.activeItemId);
+  const firstNoteIndex = props.items.findIndex((item) => item.type === "note");
+  const afterNotesIndex = props.items.findIndex(
+    (item, index) => index > firstNoteIndex && item.type !== "note",
+  );
+  const noteGroupEnd = afterNotesIndex === -1 ? props.items.length : afterNotesIndex;
+  const renderItem = (item: ComposerCommandItem) => (
+    <ComposerCommandMenuItem
+      key={item.id}
+      optionId={composerSuggestionOptionId(props.listId, item.id)}
+      item={item}
+      triggerKind={props.triggerKind}
+      resolvedTheme={props.resolvedTheme}
+      isActive={props.activeItemId === item.id}
+      descriptionDismissed={props.activeItemId === item.id && descriptionDismissed}
+      onHighlight={props.onHighlightedItemChange}
+      onSelect={props.onSelect}
+    />
+  );
   if (highlightedItemId !== props.activeItemId) {
     setHighlightedItemId(props.activeItemId);
     setDescriptionDismissed(false);
@@ -182,21 +201,29 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
             className="min-h-0 scroll-pb-6"
             scrollAreaClassName="max-h-72"
           >
-            <CommandGroup>
-              {props.items.map((item) => (
-                <ComposerCommandMenuItem
-                  key={item.id}
-                  optionId={composerSuggestionOptionId(props.listId, item.id)}
-                  item={item}
-                  triggerKind={props.triggerKind}
-                  resolvedTheme={props.resolvedTheme}
-                  isActive={props.activeItemId === item.id}
-                  descriptionDismissed={props.activeItemId === item.id && descriptionDismissed}
-                  onHighlight={props.onHighlightedItemChange}
-                  onSelect={props.onSelect}
-                />
-              ))}
-            </CommandGroup>
+            {firstNoteIndex === -1 ? (
+              <CommandGroup>{props.items.map(renderItem)}</CommandGroup>
+            ) : (
+              <>
+                {firstNoteIndex > 0 && (
+                  <CommandGroup>
+                    {props.items.slice(0, firstNoteIndex).map(renderItem)}
+                  </CommandGroup>
+                )}
+                <CommandGroup>
+                  <CommandGroupLabel>{gt("Notes")}</CommandGroupLabel>
+                  {props.items.slice(firstNoteIndex, noteGroupEnd).map(renderItem)}
+                </CommandGroup>
+                {noteGroupEnd < props.items.length && (
+                  <CommandGroup>
+                    {props.items[noteGroupEnd]?.type === "path" && (
+                      <CommandGroupLabel>{gt("Files")}</CommandGroupLabel>
+                    )}
+                    {props.items.slice(noteGroupEnd).map(renderItem)}
+                  </CommandGroup>
+                )}
+              </>
+            )}
           </CommandList>
         ) : (
           <div className="px-5 pt-3.5 pb-7">
@@ -276,7 +303,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
         <MessagesSquareIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
       ) : null}
       {props.item.type === "note" ? (
-        <StickyNoteIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
+        <NotebookPenIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
       ) : null}
       {props.item.type === "environment" ? (
         <EnvironmentMachineIcon
@@ -309,6 +336,8 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
               <span className="text-secondary-label">/skill:</span>
               {formatProviderSkillDisplayName(isSlashSkill)}
             </>
+          ) : props.item.type === "note" ? (
+            <NoteTitleText title={props.item.label} noteKey={props.item.note.key} />
           ) : (
             props.item.label
           )}

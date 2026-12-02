@@ -21,11 +21,13 @@ type UndoOptions = {
   failureTitle: string;
   claim: ReturnType<typeof ThreadUndo.begin>;
   commit?: () => void;
+  notesMarkedDone?: number;
 };
 
 type UndoNotice = {
   action: UndoOptions["action"];
   count: number;
+  notesMarkedDone: number;
   undo: () => Promise<void>;
 };
 
@@ -39,6 +41,10 @@ const SUMMARY = {
   Discarded: msg("Discarded {count, plural, one {{count} draft} other {{count} drafts}}"),
 } satisfies Record<UndoOptions["action"], string>;
 
+const SETTLED_WITH_NOTES = msg(
+  "Settled {count, plural, one {{count} thread} other {{count} threads}} and marked {notes, plural, one {{notes} note} other {{notes} notes}} done",
+);
+
 const UNDONE = {
   Settled: msg("Undid settle of {count, plural, one {{count} thread} other {{count} threads}}"),
   Snoozed: msg("Undid snooze of {count, plural, one {{count} thread} other {{count} threads}}"),
@@ -47,8 +53,11 @@ const UNDONE = {
   Discarded: msg("Undid discard of {count, plural, one {{count} draft} other {{count} drafts}}"),
 } satisfies Record<UndoOptions["action"], string>;
 
-function threadUndoNoticeSummary(notice: Pick<UndoNotice, "action" | "count">): string {
-  return m(SUMMARY[notice.action], { count: notice.count });
+function threadUndoNoticeSummary({ action, count, notesMarkedDone }: UndoNotice): string {
+  if (action === "Settled" && notesMarkedDone > 0) {
+    return m(SETTLED_WITH_NOTES, { count, notes: notesMarkedDone });
+  }
+  return m(SUMMARY[action], { count });
 }
 
 /** Components pass `useMessages()` so the label follows a language switch. */
@@ -103,6 +112,7 @@ function refreshNotice() {
   setNotice({
     action: latest.action,
     count: group.length,
+    notesMarkedDone: group.reduce((total, entry) => total + (entry.notesMarkedDone ?? 0), 0),
     undo: async () => {
       const current = group.filter((entry) => liveUndos.includes(entry) && entry.claim.isCurrent());
       liveUndos = liveUndos.filter((entry) => !group.includes(entry));

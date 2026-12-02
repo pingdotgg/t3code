@@ -103,7 +103,10 @@ import {
   DraftId,
 } from "./composerDraftStore";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
-import { insertInlineContextReference } from "./lib/composerContextReferences";
+import {
+  formatInlineContextReference,
+  insertInlineContextReference,
+} from "./lib/composerContextReferences";
 import {
   buildMessageContext,
   environmentContextRecord,
@@ -113,7 +116,7 @@ import {
   collectComposerContextReferences,
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
-import type { NoteChipRef } from "./lib/noteContext";
+import { type NoteChipRef, noteContextReference } from "./lib/noteContext";
 import {
   copiedComposerAttachmentFile,
   rememberCopiedComposerAttachments,
@@ -899,6 +902,28 @@ describe("composerDraftStore note contexts", () => {
     const draft = draftFor(threadId, TEST_ENVIRONMENT_ID);
     expect(draft?.noteContexts).toEqual([note]);
     expect(noteTokens(draft?.prompt)).toEqual([]);
+  });
+
+  it("does not hand the caret handler a note the prompt already holds a chip for", () => {
+    const other: NoteChipRef = { ...note, key: "2026-12-02-def67890", title: "Slow search" };
+    const store = useComposerDraftStore.getState();
+    store.setPrompt(
+      threadRef,
+      `- [ ] ${formatInlineContextReference(noteContextReference(note))}\n`,
+    );
+    const placed: string[] = [];
+    store.setContextInsertionHandler(threadRef, (references) => {
+      placed.push(...references.map(({ label }) => label));
+      return true;
+    });
+
+    addComposerDraftNoteContexts(threadRef, [note, other]);
+    store.setContextInsertionHandler(threadRef, null);
+
+    expect(placed).toEqual(["Slow search"]);
+    const draft = draftFor(threadId, TEST_ENVIRONMENT_ID);
+    expect(draft?.noteContexts).toEqual([note, other]);
+    expect(noteTokens(draft?.prompt).map(({ label }) => label)).toEqual(["Flaky login"]);
   });
 
   it("removing the only chip removes its token and the otherwise empty draft", () => {

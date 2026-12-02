@@ -1,3 +1,4 @@
+import { ComposerContextId } from "@t3tools/contracts";
 import { decodeOptions } from "gt-react-native";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -8,6 +9,7 @@ import {
   contextChipAccent,
   contextChipPresentation,
 } from "./composerChipPresentation";
+import { enrichedContextLinkPresentation } from "./enrichedLinkPresentation";
 import {
   flattenThemeColor,
   getMobileThemeVariables,
@@ -47,6 +49,7 @@ const CHIP_ACCENTS = [
         "skill",
         "thread",
         "environment",
+        "note",
         "slack",
       ].map((kind) => contextChipPresentation(kind)),
       ...[
@@ -148,11 +151,49 @@ describe("contextChipAccent", () => {
 });
 
 describe("contextChipPresentation", () => {
+  it("draws a note record with the notebook-pen icon and gold accent", () => {
+    expect(contextChipPresentation("note", { kind: "note" })).toEqual({
+      accent: "#d9a520",
+      icon: "notebook-pen",
+    });
+  });
+
   it("draws a mentioned machine as a machine, not the generic file chip", () => {
     expect(contextChipPresentation("environment")).toEqual({ accent: "#3f9a4f", icon: "server" });
   });
 
   it("draws Slack with the Slack icon and the web palette's raspberry accent", () => {
     expect(contextChipPresentation("slack")).toEqual({ accent: "#c25485", icon: "slack" });
+  });
+});
+
+describe("sent note chip presentation", () => {
+  const href = "t3-context://v1/note/release-checklist";
+  const note = {
+    version: 1,
+    kind: "note",
+    contextId: ComposerContextId.make("release-checklist"),
+    label: "Tighten the release checklist",
+    payload: { title: "Tighten the release checklist", repository: "acme/widgets" },
+  } as const;
+
+  it("decorates the note link without overriding its title", () => {
+    expect(enrichedContextLinkPresentation(href, [note])).toStrictEqual({
+      accent: "#d9a520",
+      icon: { kind: "chip", name: "notebook-pen" },
+    });
+  });
+
+  it.each([
+    { name: "empty", records: [] },
+    { name: "unmatched", records: [{ ...note, contextId: ComposerContextId.make("other-note") }] },
+  ])("uses the unavailable glyph when the record list is $name", ({ records }) => {
+    expect(enrichedContextLinkPresentation(href, records)).toStrictEqual({
+      icon: { kind: "chip", name: "circle-dashed" },
+    });
+  });
+
+  it("leaves a malformed note link without chip presentation", () => {
+    expect(enrichedContextLinkPresentation("t3-context://v1/note/", [note])).toBeUndefined();
   });
 });

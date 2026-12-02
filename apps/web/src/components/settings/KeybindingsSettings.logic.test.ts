@@ -138,13 +138,84 @@ describe("KeybindingsSettings.logic", () => {
     ).toEqual([]);
   });
 
-  it("binds note capture to mod+alt+k outside the terminal, and no other command to that key", () => {
+  it("binds note capture to alt+n outside the terminal, and no other command to that key", () => {
     const rows = buildKeybindingRows(DEFAULT_RESOLVED_KEYBINDINGS).filter(
-      (row) => row.key === "mod+alt+k",
+      (row) => row.key === "alt+n" || row.command === "notes.capture",
     );
     expect(rows.map(({ command, key, when }) => ({ command, key, when }))).toEqual([
-      { command: "notes.capture", key: "mod+alt+k", when: "!terminalFocus" },
+      { command: "notes.capture", key: "alt+n", when: "!terminalFocus" },
     ]);
+    expect(commandLabel("notes.capture")).toBe("Notes: Capture");
+  });
+
+  it.each([
+    { name: "fresh config", rules: [] },
+    { name: "existing config", rules: [{ key: "ctrl+g", command: "board.open" as const }] },
+  ])("lists the default attach-note binding for a $name", ({ rules }) => {
+    const bindings = mergeWithDefaultKeybindings(compileResolvedKeybindingsConfig(rules));
+    const rows = buildKeybindingRows(bindings, "MacIntel").filter(
+      (row) => row.key === "alt+shift+n" || row.command === "composer.attachNote",
+    );
+    expect(rows.map(({ command, key, when }) => ({ command, key, when }))).toEqual([
+      { command: "composer.attachNote", key: "alt+shift+n", when: "!terminalFocus" },
+    ]);
+    expect(commandLabel("composer.attachNote")).toBe("Composer: Attach note");
+  });
+
+  it.each([
+    { terminalFocus: false, expected: "composer.attachNote" },
+    { terminalFocus: true, expected: null },
+  ])(
+    "dispatches Option+Shift+N with terminalFocus $terminalFocus",
+    ({ terminalFocus, expected }) => {
+      expect(
+        resolveShortcutCommand(
+          { key: "˜", code: "KeyN", altKey: true, shiftKey: true, metaKey: false, ctrlKey: false },
+          DEFAULT_RESOLVED_KEYBINDINGS,
+          { platform: "MacIntel", context: { terminalFocus } },
+        ),
+      ).toBe(expected);
+    },
+  );
+
+  it("lists a customized attach-note shortcut in place of the default", () => {
+    const bindings = mergeWithDefaultKeybindings(
+      compileResolvedKeybindingsConfig([
+        { key: "alt+shift+j", command: "composer.attachNote", when: "!terminalFocus" },
+      ]),
+    );
+    const rows = buildKeybindingRows(bindings).filter(
+      (row) => row.key === "alt+shift+n" || row.command === "composer.attachNote",
+    );
+    expect(rows.map(({ command, key, when, source }) => ({ command, key, when, source }))).toEqual([
+      {
+        command: "composer.attachNote",
+        key: "alt+shift+j",
+        when: "!terminalFocus",
+        source: "Custom",
+      },
+    ]);
+  });
+
+  it.each([
+    { context: { terminalFocus: false }, expected: "notes.capture" },
+    { context: {}, expected: "notes.capture" },
+    { context: { terminalFocus: true }, expected: null },
+  ])("dispatches Option+N with context $context to $expected", ({ context, expected }) => {
+    expect(
+      resolveShortcutCommand(
+        {
+          key: "Dead",
+          code: "KeyN",
+          altKey: true,
+          metaKey: false,
+          ctrlKey: false,
+          shiftKey: false,
+        },
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        { platform: "MacIntel", context },
+      ),
+    ).toBe(expected);
   });
 
   it("lists Board: Open as a default row bound to mod+alt+g", () => {

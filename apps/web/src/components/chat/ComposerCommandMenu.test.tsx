@@ -38,11 +38,14 @@ describe("composerSuggestionOptionId", () => {
 });
 
 const environmentId = EnvironmentId.make("environment-1");
+const now = new Date("2026-01-02T18:00:00.000Z");
 
 function noteEntry(
   key: string,
   title: string,
-  overrides: Partial<Pick<IssueListEntry, "state" | "updatedAt" | "repository" | "tracker">> = {},
+  overrides: Partial<
+    Pick<IssueListEntry, "state" | "createdAt" | "updatedAt" | "repository" | "tracker">
+  > = {},
 ): IssueListEntry {
   return {
     tracker: IssueTrackerKind.make("notes"),
@@ -60,14 +63,15 @@ function noteEntry(
     assignees: [],
     labels: [],
     commentCount: 0,
+    repository: "acme/widgets",
     projectId: ProjectId.make("project-1"),
     projectTitle: "Project",
     ...overrides,
   };
 }
 
-const match = (entries: ReadonlyArray<IssueListEntry>, query: string) =>
-  matchComposerNoteItems({ entries, environmentId, query });
+const match = (entries: ReadonlyArray<IssueListEntry>, query: string, timeZone = "UTC") =>
+  matchComposerNoteItems({ entries, environmentId, query, now, timeZone });
 
 describe("matchComposerNoteItems", () => {
   it("offers a note whose title holds the typed words, in any case or order", () => {
@@ -79,12 +83,85 @@ describe("matchComposerNoteItems", () => {
     expect(items.map((item) => item.label)).toEqual(["Fix the Login bug"]);
   });
 
-  it("offers no notes when no title matches, or when nothing is typed", () => {
+  it("offers no notes when no title matches", () => {
     const entries = [noteEntry("a", "Fix the login bug")];
 
     expect(match(entries, "payments")).toEqual([]);
-    expect(match(entries, "")).toEqual([]);
-    expect(match(entries, "   ")).toEqual([]);
+  });
+
+  it.each(["", " \t "])("offers today's open notes oldest first for %j", (query) => {
+    const entries = [
+      noteEntry("new", "Sketch the onboarding copy", {
+        createdAt: "2026-01-02T17:59:59.000Z",
+        updatedAt: "2026-01-02T17:59:59.000Z",
+      }),
+      noteEntry("old", "Write the migration guide", {
+        createdAt: "2026-01-01T23:59:59.999Z",
+        updatedAt: "2026-01-02T10:00:00.000Z",
+      }),
+      noteEntry("done", "Fix the build log", {
+        createdAt: "2026-01-02T15:00:00.000Z",
+        state: { category: "closed", name: "Done" },
+      }),
+      noteEntry("early", "Tighten the release checklist", {
+        createdAt: "2026-01-02T00:00:00.000Z",
+        updatedAt: "2026-01-02T17:00:00.000Z",
+        state: { category: "open", name: "In progress" },
+      }),
+      noteEntry("middle", "Review the staging config", {
+        createdAt: "2026-01-02T10:00:00.000Z",
+        updatedAt: "2026-01-02T18:00:00.000Z",
+      }),
+      noteEntry("tomorrow", "Check the staging status", {
+        createdAt: "2026-01-03T00:00:00.000Z",
+      }),
+      noteEntry("issue", "Triage a ticket", {
+        createdAt: "2026-01-02T12:00:00.000Z",
+        tracker: IssueTrackerKind.make("github"),
+      }),
+    ];
+
+    expect(match(entries, query).map((item) => item.label)).toEqual([
+      "Tighten the release checklist",
+      "Review the staging config",
+      "Sketch the onboarding copy",
+    ]);
+  });
+
+  it("uses the local day boundary rather than the UTC date", () => {
+    const entries = [
+      noteEntry("before", "Check staging", { createdAt: "2026-01-02T05:59:59.999Z" }),
+      noteEntry("midnight", "Check production", { createdAt: "2026-01-02T06:00:00.000Z" }),
+    ];
+    expect(match(entries, "", "America/Chicago").map((item) => item.label)).toEqual([
+      "Check production",
+    ]);
+  });
+
+  it.each([0, 5, 6])("returns at most the five oldest notes today from %i entries", (count) => {
+    const entries = Array.from({ length: count }, (_, index) =>
+      noteEntry(`n${index}`, `Draft ${index}`, {
+        createdAt: `2026-01-02T0${index}:00:00.000Z`,
+      }),
+    ).reverse();
+    expect(match(entries, "").map((item) => item.label)).toEqual(
+      count === 0 ? [] : ["Draft 0", "Draft 1", "Draft 2", "Draft 3", "Draft 4"],
+    );
+  });
+
+  it("requires all typed words and keeps matching older and done notes", () => {
+    const entries = [
+      noteEntry("a", "Tighten the release checklist", {
+        state: { category: "closed", name: "Done" },
+      }),
+      noteEntry("b", "Review the release calendar"),
+      noteEntry("c", "Sketch the onboarding checklist"),
+    ];
+
+    expect(match(entries, "CHECKLIST release").map((item) => item.label)).toEqual([
+      "Tighten the release checklist",
+    ]);
+    expect(match(entries, "release onboarding")).toEqual([]);
   });
 
   it("carries the chip a pick adds, from the note and the environment", () => {
@@ -110,14 +187,17 @@ describe("matchComposerNoteItems", () => {
       [
         noteEntry("a", "Task one", {
           state: { category: "open", name: "In progress" },
-          repository: "owner/app",
+          repository: "acme/widgets",
         }),
-        noteEntry("b", "Task two", { state: { category: "closed", name: "Done" } }),
+        noteEntry("b", "Task two", {
+          state: { category: "closed", name: "Done" },
+          repository: undefined,
+        }),
       ],
       "task",
     );
 
-    expect(items.map((item) => item.description)).toEqual(["In progress · owner/app", "Done"]);
+    expect(items.map((item) => item.description)).toEqual(["In progress · acme/widgets", "Done"]);
   });
 
   it("lists open and in-progress notes before done ones, newest update first within each", () => {
@@ -178,14 +258,13 @@ describe("matchComposerNoteItems", () => {
 });
 
 describe("finding a note past the server's first page", () => {
-  // The list contract: matches by title or body, newest update first, at most `limit` rows.
   const serve = (
     folder: ReadonlyArray<IssueListEntry>,
     input: { readonly limit?: number | undefined; readonly query?: string | undefined },
   ) =>
     folder
       .filter((entry) => entry.title.toLowerCase().includes(input.query?.toLowerCase() ?? ""))
-      .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))
+      .toSorted((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
       .slice(0, input.limit ?? 50);
 
   const folder = Array.from({ length: 350 }, (_, index) =>
@@ -193,7 +272,7 @@ describe("finding a note past the server's first page", () => {
       `note-${index}`,
       index === 259 ? "March invoice for Acme" : `Meeting notes ${index}`,
       {
-        updatedAt: new Date(Date.UTC(2026, 0, 1) + (350 - index) * 60_000).toISOString(),
+        createdAt: new Date(Date.UTC(2026, 0, 1) + (350 - index) * 60_000).toISOString(),
       },
     ),
   );
@@ -202,11 +281,28 @@ describe("finding a note past the server's first page", () => {
     const query = "invoice";
     const input = composerNoteListInput(ProjectId.make("project-1"), composerNoteSearchWord(query));
 
-    expect(input).toMatchObject({ state: "all", host: "notes", limit: 200, query: "invoice" });
+    expect(input).toEqual({
+      state: "all",
+      projectId: "project-1",
+      host: "notes",
+      limit: 200,
+      sort: "created",
+      query: "invoice",
+    });
     expect(match(serve(folder, input), query).map((item) => item.label)).toEqual([
       "March invoice for Acme",
     ]);
     expect(match(serve(folder, { limit: 200 }), query)).toEqual([]);
+  });
+
+  it("asks for the first page by creation time without sending an empty query", () => {
+    expect(composerNoteListInput(ProjectId.make("project-1"), "")).toEqual({
+      state: "all",
+      projectId: "project-1",
+      host: "notes",
+      limit: 200,
+      sort: "created",
+    });
   });
 
   it("asks for the longest typed word, which every note holding all the words also holds", () => {

@@ -31,7 +31,12 @@ import { SlackContextChip } from "../slack/mention/SlackContextChip";
 import { openSlackConversationInPanel } from "../slack/slackPanel";
 import { ThreadContextChip } from "../ThreadContextChip";
 import { ResponseReplyCard } from "./AssistantCitationChip";
-import { MessageCircleIcon, MousePointerClickIcon, PaintbrushIcon } from "lucide-react";
+import {
+  MessageCircleIcon,
+  MousePointerClickIcon,
+  NotebookPenIcon,
+  PaintbrushIcon,
+} from "lucide-react";
 import type {
   ComposerContextId,
   KnownComposerContextRecord,
@@ -58,6 +63,7 @@ import {
   reviewCommentSectionText,
 } from "~/lib/composerContextRecords";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { NOTE_CONTEXT_KIND, type SentNote } from "~/lib/noteContext";
 import { ContextChip, ContextChipLabel, type ContextChipKind } from "../ContextChip";
 import { createContextPresentationRegistry } from "../contextPresentationRegistry";
 import type { ChatMarkdownContextReference } from "../ChatMarkdown";
@@ -75,6 +81,10 @@ import {
 import { TimelineRowCtx } from "./timelineRowContext";
 import { userMessageFileLabel } from "./TimelineUserMessageRow.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { useNoteTitleText } from "../issue/NoteTitleText";
+import { OpenSentNoteAction } from "./notePicker/OpenNoteAction";
+import { NotePreviewHoverCard } from "./notePreview/NotePreviewCard";
+import type { NotePreviewData } from "./notePreview/notePreviewData";
 
 function UserMessageMentionChip(props: {
   record: Extract<KnownComposerContextRecord, { kind: "mention" }>;
@@ -322,6 +332,42 @@ function UnavailableUserMessageContextChip(props: UserMessageContextRenderContex
       copyMarkdown={props.copyMarkdown}
       tooltip={props.m(msg("This context is no longer available."))}
     />
+  );
+}
+
+function UserMessageNoteChip(props: {
+  label: string;
+  notePreview: NotePreviewData | undefined;
+  sentNote?: Pick<SentNote, "host" | "scope" | "key"> | undefined;
+  copyMarkdown: string;
+}) {
+  const m = useMessages();
+  const noteTitleText = useNoteTitleText();
+  const label = noteTitleText(
+    props.notePreview?.title ?? props.label,
+    props.notePreview?.key ?? props.sentNote?.key ?? "",
+  );
+  const kindLabel = m(msg("Note"));
+  const chip = (
+    <ContextChip
+      kind="note"
+      render={<button type="button" />}
+      aria-label={m(msg("{kind}, {label}", { kind: kindLabel, label }))}
+      data-slot="context-chip"
+      data-markdown-copy={props.copyMarkdown}
+    >
+      <NotebookPenIcon aria-hidden />
+      <ContextChipLabel>{label}</ContextChipLabel>
+    </ContextChip>
+  );
+  return props.notePreview ? (
+    <NotePreviewHoverCard
+      note={props.notePreview}
+      action={props.sentNote ? <OpenSentNoteAction note={props.sentNote} /> : undefined}
+      trigger={chip}
+    />
+  ) : (
+    chip
   );
 }
 
@@ -592,6 +638,9 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
 export function UserMessageContextReferenceChip(props: {
   reference: ChatMarkdownContextReference;
   record: KnownComposerContextRecord | undefined;
+  notePreview?: NotePreviewData | undefined;
+  noteRecordPresent?: boolean;
+  sentNote?: Pick<SentNote, "host" | "scope" | "key"> | undefined;
   annotationImage: ChatImageAttachment | null;
   attachment: ChatImageAttachment | ChatFileAttachment | null;
   onExpandImage: (image: ChatImageAttachment) => void;
@@ -605,7 +654,7 @@ export function UserMessageContextReferenceChip(props: {
     contextId: props.reference.contextId as ComposerContextId,
     label: props.reference.label,
   });
-  return userMessageContextPresentationRegistry.render(props.reference.kind, props.record, {
+  const context = {
     environmentId: activeThreadEnvironmentId,
     reference: props.reference,
     annotationImage: props.annotationImage,
@@ -616,7 +665,20 @@ export function UserMessageContextReferenceChip(props: {
     onExpandVideo: props.onExpandVideo,
     onOpenFile: props.onOpenFile,
     m,
-  });
+  };
+  if (props.reference.kind === NOTE_CONTEXT_KIND) {
+    return props.notePreview || props.noteRecordPresent ? (
+      <UserMessageNoteChip
+        label={props.reference.label}
+        notePreview={props.notePreview}
+        sentNote={props.sentNote}
+        copyMarkdown={copyMarkdown}
+      />
+    ) : (
+      <UnavailableUserMessageContextChip {...context} />
+    );
+  }
+  return userMessageContextPresentationRegistry.render(props.reference.kind, props.record, context);
 }
 
 function UserMessageReviewCommentCard({ comment }: { comment: ReviewCommentContext }) {

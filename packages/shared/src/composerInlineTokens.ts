@@ -92,7 +92,9 @@ function collectMentionTokens(text: string): ComposerInlineToken[] {
     if (
       !path ||
       (quotedPath === undefined &&
-        (SCOPED_PACKAGE_REFERENCE_REGEX.test(path) || DECORATOR_CALL_REFERENCE_REGEX.test(path)))
+        (!/[./\\]/.test(path) ||
+          SCOPED_PACKAGE_REFERENCE_REGEX.test(path) ||
+          DECORATOR_CALL_REFERENCE_REGEX.test(path)))
     ) {
       continue;
     }

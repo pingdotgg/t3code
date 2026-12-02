@@ -20,6 +20,9 @@ To free a default shortcut, choose **Unassign** from its row menu (**Reset to de
 | Pick permissions            | `mod+shift+a`     |                                                                    |
 | Pick workspace mode         | `mod+shift+x`     | `mod+shift+l` reuses the previous worktree directly.               |
 | Pick Git branch             | `mod+shift+g`     |                                                                    |
+| **Composer: Attach note**   | `alt+shift+n`     | Opens the note picker when a terminal doesn't have focus.          |
+
+The `composer.attachNote` shortcut is offered in threads with a project on an environment that supports issues. Otherwise, the keypress passes through. See [Attach notes to a message](./notes.md#attach-notes-to-a-message).
 
 Configure whether `Enter` sends or requires `mod+Enter` in **Settings → Chat → Send shortcut** (`Shift+Enter` always inserts a newline).
 
@@ -80,6 +83,7 @@ The last matching rule in `keybindings.json` wins, even across different command
 
 ## Commands with special behavior
 
+- **Notes: Capture** (`notes.capture`, default `alt+n`) opens a [quick note](./notes.md#capture-a-note), including from the composer, when a terminal doesn't have focus. Existing installs with the older default keep `mod+alt+k` alongside it, so an older configuration may still show `Cmd/Ctrl+Alt+K`.
 - `thread.stop`: Interrupts the running turn (unbound by default).
 - `thread.regenerateTitle`: Regenerates the focused thread's title (unbound by default).
 - `thread.undo` (`mod+z`): Undoes recent sidebar actions (unpin, settle, snooze, archive, discard draft) within 5 seconds, including consecutive actions of the same kind.
@@ -88,6 +92,7 @@ The last matching rule in `keybindings.json` wins, even across different command
 
 ## Reserved and platform shortcuts
 
+- On macOS, `⌥N` (Option+N) uses the same keys as the dead key for typing ñ and ˜ on US layouts. To free it for typing, find **Notes: Capture** in **Settings → Keybindings** and choose **Unassign** for that shortcut.
 - `mod+w` (desktop) closes the focused terminal, the selected range of right-panel tabs, or the active tab if there is no range. On web, browsers intercept `mod+w`. Rebind `rightPanel.close` and `terminal.close` to a shortcut such as `alt+w`.
 - `mod+shift+t`: Reopens the last closed panel tab (files, diffs, PRs, browsers, devices) in order. Browser tabs reopen as fresh sessions. Rebind on web if your browser intercepts it.
 - Keep `!terminalFocus` when remapping shortcuts that shouldn't intercept terminal input. `sidebar.toggle` ignores `Ctrl+B` inside terminals so `tmux` keeps its prefix (`Cmd+B` still works on macOS).

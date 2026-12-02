@@ -4,6 +4,7 @@ import {
   ArrowRightIcon,
   ChartNoAxesColumnIcon,
   LayoutDashboardIcon,
+  NotebookTextIcon,
   SettingsIcon,
   SlackIcon,
 } from "lucide-react";
@@ -50,6 +51,7 @@ import {
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
 import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
+import { notesSearchFromUrl } from "../notes/notesSearch.logic";
 import { useSlackPageEnvironmentId } from "../slack/page/useSlackPageEnvironmentId";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
@@ -233,7 +235,7 @@ function SidebarUtilityItem({
   indicator?: { accessibleLabel: string } | undefined;
 }) {
   return (
-    <SidebarMenuItem className="shrink-0">
+    <SidebarMenuItem className="-me-0.5 shrink-0">
       <SharedTooltipTrigger
         render={
           <SidebarMenuButton
@@ -368,6 +370,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
     closeMobileSidebar();
     void navigate({ to: "/issues", search: readIssueListPreferences() });
   };
+  const handleNotesClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/notes", search: notesSearchFromUrl({}) });
+  };
   const handleSettingsClick = () => {
     closeMobileSidebar();
     void navigate({ to: "/settings" });
@@ -386,7 +392,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   };
 
   return (
-    <SidebarMenu className="flex-row items-center">
+    <SidebarMenu className="flex-row flex-wrap items-center">
       {isOnUtilityPage ? (
         <SidebarMenuItem className="min-w-0 flex-1">
           <SidebarMenuButton onClick={handleBackClick}>
@@ -411,11 +417,18 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
             />
           ) : null}
           {issuesSupported ? (
-            <SidebarUtilityItem
-              icon={<IssueGlyph.issue />}
-              label={gt("Issues", { $context: "sidebar link to the list of issues" })}
-              onClick={handleIssuesClick}
-            />
+            <>
+              <SidebarUtilityItem
+                icon={<IssueGlyph.issue />}
+                label={gt("Issues", { $context: "sidebar link to the list of issues" })}
+                onClick={handleIssuesClick}
+              />
+              <SidebarUtilityItem
+                icon={<NotebookTextIcon />}
+                label={gt("Notes", { $context: "sidebar link to the notes page" })}
+                onClick={handleNotesClick}
+              />
+            </>
           ) : null}
           <SidebarSlackItem closeMobileSidebar={closeMobileSidebar} />
           <SidebarBoardItem
