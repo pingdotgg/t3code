@@ -755,12 +755,23 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     function* (
       input: Parameters<RemoteEnvironmentAuthorization["Service"]["authorizeDirectDpop"]>[0],
     ) {
-      const description = yield* describeDirectEndpoint({
+      const descriptorInput = {
         expectedEnvironmentId: input.expectedEnvironmentId,
         httpBaseUrl: input.httpBaseUrl,
-        connectionMethod: "direct",
+        connectionMethod: "direct" as const,
         ticket: input.ticket,
-      });
+      };
+      const description = opensBeforeDescriptor(input.httpBaseUrl, input)
+        ? yield* describeDirectEndpoint(descriptorInput)
+        : (yield* Effect.all(
+            [
+              describeDirectEndpoint(descriptorInput),
+              // Pre-warm the local DPoP keypair while the plain-HTTP descriptor check is in flight
+              // so proof signing starts immediately after host verification without sending credentials early.
+              signer.thumbprint.pipe(Effect.ignore),
+            ],
+            { concurrency: "unbounded" },
+          ))[0];
       const connection = { connectionId: input.connectionId, httpBaseUrl: input.httpBaseUrl };
       const openSocket = (credential: DpopConnectionCredential) =>
         openDpopSocket({

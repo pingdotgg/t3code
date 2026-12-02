@@ -501,12 +501,20 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       hasAsyncAtomicCache && Option.isSome(cacheStore)
         ? cacheStore.value.readBootSyncCursorSync?.(connection.environmentId)?.knownConfigDigest
         : undefined;
+    // When bootDigest is already known synchronously, let subscribeServerConfig and subscribeShell
+    // queue onto the socket before reading SQLite so local cache decoding runs in parallel with RTT.
     const asyncCachedEntry =
       hasAsyncAtomicCache && externalDigestCache.get !== undefined
-        ? yield* externalDigestCache.get(connection.environmentId).pipe(
-            Effect.orElseSucceed(() => Option.none<CachedServerConfigEntry>()),
-            Effect.forkScoped({ startImmediately: true }),
-          )
+        ? bootDigest !== undefined
+          ? yield* Effect.yieldNow.pipe(
+              Effect.andThen(externalDigestCache.get(connection.environmentId)),
+              Effect.orElseSucceed(() => Option.none<CachedServerConfigEntry>()),
+              Effect.forkScoped,
+            )
+          : yield* externalDigestCache.get(connection.environmentId).pipe(
+              Effect.orElseSucceed(() => Option.none<CachedServerConfigEntry>()),
+              Effect.forkScoped({ startImmediately: true }),
+            )
         : undefined;
     // When async get() finished synchronously (e.g. in-memory test store), use it right away.
     const polledAsyncEntry =
