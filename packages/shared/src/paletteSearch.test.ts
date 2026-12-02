@@ -778,6 +778,13 @@ describe("findSearchTokenRanges", () => {
     expect(findSearchTokenRanges("Open handlers.ts", ".ts")).toEqual([{ start: 13, end: 16 }]);
   });
 
+  it("highlights plain text for Latin query accents that survive NFC", () => {
+    expect(findSearchTokenRanges("try eko sale", "ẹ\u0301ko")).toEqual([{ start: 4, end: 7 }]);
+    expect(findSearchTokenRanges("try eko sale", '"ẹ\u0301ko sale"')).toEqual([
+      { start: 4, end: 12 },
+    ]);
+  });
+
   it("highlights SHA prefixes but not ignored SHA substrings", () => {
     const sha = "7dead52bb8";
     const text = `dead ${sha}`;
@@ -983,5 +990,21 @@ describe("scoreMessageMatch", () => {
     ] as const) {
       expect(scoreMessageMatch(text, query), `${query} in ${text}`).toEqual(expected);
     }
+  });
+
+  it("keeps Indic and Thai vowel signs intact when grading matches", () => {
+    expect(scoreMessageMatch("बातचीत अबत", "बात")).toEqual({ quality: 0.8, offset: 0 });
+    expect(scoreMessageMatch("กินข้าว อกน", "กิน")).toEqual({ quality: 0.8, offset: 0 });
+    expect(scoreMessageMatch("กน", "กิน")).toBeNull();
+    expect(scoreMessageMatch("बत करो बातचीत", '"बात करो"')).toBeNull();
+    expect(scoreMessageMatch("बत करो", "बात करो")).toBeNull();
+  });
+
+  it("matches plain text for Latin query accents that survive NFC", () => {
+    expect(scoreMessageMatch("try eko sale", "ẹ\u0301ko")).toEqual({ quality: 1, offset: 4 });
+    expect(scoreMessageMatch("try eko sale", '"ẹ\u0301ko sale"')).toEqual({
+      quality: 1.25,
+      offset: 4,
+    });
   });
 });
