@@ -3701,6 +3701,36 @@ describe("storage cleanup reports and local file policies", () => {
     ),
   );
   it.effect.each([
+    ["a .bare folder beside a gitfile", ".bare", true],
+    ["a plain bare repository", "repo.git", false],
+  ] as const)("removes a worktree of %s and its metadata", ([, gitDirName, withGitFile]) =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const fixture = yield* cleanupFixture();
+        const { fs, command, config } = fixture;
+        const root = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-bare-repo-" }),
+        );
+        const bare = `${root}/${gitDirName}`;
+        yield* command(root, ["clone", "--bare", "--", fixture.repo, bare]);
+        if (withGitFile) yield* fs.writeFileString(`${root}/.git`, `gitdir: ./${gitDirName}\n`);
+        yield* fs.makeDirectory(`${config.worktreesDir}/bare-repo`, { recursive: true });
+        const worktree = `${config.worktreesDir}/bare-repo/feature`;
+        yield* command(root, [`--git-dir=${bare}`, "worktree", "add", worktree, "feature"]);
+        fixture.setThreads([shell({ branch: "feature", worktreePath: worktree })]);
+
+        const report = yield* fixture.service.runNow;
+
+        expect(report.entries.find((entry) => entry.path === worktree)).toMatchObject({
+          outcome: "removed",
+        });
+        expect(yield* fs.exists(worktree)).toBe(false);
+        expect(yield* fs.exists(`${bare}/worktrees/feature`)).toBe(false);
+      }),
+    ),
+  );
+  it.effect.each([
     [
       "its owner's branch is cleared",
       (worktree: string) => [shell({ branch: null, worktreePath: worktree, updatedAt: at(0) })],
