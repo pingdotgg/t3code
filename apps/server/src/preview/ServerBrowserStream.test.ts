@@ -254,8 +254,8 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
     ]);
     yield* Effect.promise(() => next.promise);
     expect(received).toEqual([1, "probe"]);
-    yield* releasedCount(3);
-    expect(released).toEqual([1, 2, 3]);
+    yield* releasedCount(2);
+    expect(released).toEqual([2, 3]);
 
     // The first ack answers the empty message sent ahead of frame 1 and gives the link's
     // latency; the second answers frame 1 and shows the link is done with it.
@@ -264,10 +264,12 @@ it.effect("sends replies ahead of stale frames and only the newest frame after a
     socket.send(JSON.stringify({ type: "ack" }));
     yield* Effect.promise(() => next.promise);
     expect(received).toEqual([1, "probe", 4]);
+    // Chromium waited for the viewer's ack of frame 1; frame 4 goes out on a link now
+    // measured as fast, so Chromium is released as it is sent.
     yield* releasedCount(4);
-    expect(released).toEqual([1, 2, 3, 4]);
+    expect(released).toEqual([2, 3, 1, 4]);
 
-    // The measured link takes frames without waiting for each ack, up to six unacked.
+    // The fast link takes frames without waiting for each ack, up to six unacked.
     // The frame waiting behind them is replaced by a newer one, never sent after it.
     const receivedCount = (count: number) =>
       Effect.promise(async () => {

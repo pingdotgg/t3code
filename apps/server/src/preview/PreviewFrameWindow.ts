@@ -1,68 +1,57 @@
 const MAX_FRAMES_IN_FLIGHT = 6;
 const STALE_AFTER_MS = 2_000;
-const LATENCY_BUCKET_MS = 5_000;
+const FRAME_INTERVAL_MS = 33;
+const SLOW_FRAMES_TO_LEAVE = 2;
 
-// Whether a viewer's link is done carrying the frames it was sent, so that the next one waits
-// behind none of them and a reply behind at most one. An empty message sent ahead of a frame
-// on an idle link returns in the link's latency; what a frame takes beyond that is its
-// transfer time. Nothing is assumed of a link that has not just been measured.
+// Whether a viewer's link is fast: it carries a frame in less time than frames arrive, so
+// several can be unacked without one waiting behind another. An empty message sent ahead of
+// a frame on an idle link returns in the link's latency; what the frame takes beyond that is
+// its transfer time. Any other link gets one frame at a time, as before this existed.
 export const makePreviewFrameWindow = () => {
   let lastAckAt = Number.NEGATIVE_INFINITY;
-  let bucketAt = Number.NEGATIVE_INFINITY;
   let latency = Number.POSITIVE_INFINITY;
-  let latencyBefore = Number.POSITIVE_INFINITY;
-  let msPerByte: number | null = null;
-  let freeAt = Number.NEGATIVE_INFINITY;
-  // A latency probe has no bytes.
-  const inFlight: Array<{ readonly sentAt: number; readonly bytes: number }> = [];
+  let fast = false;
+  let slowFrames = 0;
+  const inFlight: Array<{ readonly sentAt: number; readonly probe: boolean }> = [];
 
   const forgetStale = (now: number) => {
     if (now - lastAckAt <= STALE_AFTER_MS) return;
-    latency = latencyBefore = Number.POSITIVE_INFINITY;
-    msPerByte = null;
+    latency = Number.POSITIVE_INFINITY;
+    fast = false;
+    slowFrames = 0;
   };
 
   return {
     /** An idle link can be measured: send an empty message and report it before the frame. */
     idle: () => inFlight.length === 0,
+    fast: () => fast,
     canSend: (now: number) => {
       forgetStale(now);
       if (inFlight.length === 0) return true;
-      if (msPerByte === null) return false;
-      let frames = 0;
-      let busyUntil = freeAt;
-      for (const sent of inFlight) {
-        if (sent.bytes > 0) frames += 1;
-        busyUntil = Math.max(busyUntil, sent.sentAt) + sent.bytes * msPerByte;
-      }
-      return frames < MAX_FRAMES_IN_FLIGHT && now >= busyUntil;
+      return fast && inFlight.filter((sent) => !sent.probe).length < MAX_FRAMES_IN_FLIGHT;
     },
-    sent: (now: number, bytes: number) => {
-      inFlight.push({ sentAt: now, bytes });
+    sent: (now: number, probe: boolean) => {
+      inFlight.push({ sentAt: now, probe });
     },
+    /** Which of the sent messages the viewer's ack answers. */
     acked: (now: number) => {
       const acked = inFlight.shift();
-      if (acked === undefined) return;
+      if (acked === undefined) return undefined;
       forgetStale(now);
       lastAckAt = now;
       const roundTrip = now - acked.sentAt;
-      if (acked.bytes === 0) {
-        // The shortest recent probe: a delayed one must not pass for the link's latency.
-        if (now - bucketAt > LATENCY_BUCKET_MS) {
-          bucketAt = now;
-          latencyBefore = latency;
-          latency = roundTrip;
-        } else {
-          latency = Math.min(latency, roundTrip);
-        }
-        return;
+      if (acked.probe) {
+        latency = roundTrip;
+        return "probe" as const;
       }
-      const known = Math.min(latency, latencyBefore);
-      if (!Number.isFinite(known)) return;
-      freeAt = now - known;
-      // No ack returns sooner than the link allows, so the latest one is never too low a
-      // measure, and a late one slows only the frame after it.
-      msPerByte = Math.max(0, roundTrip - known) / acked.bytes;
+      // One late ack is not a slow link; a link that became slow delays every frame.
+      if (roundTrip - latency <= FRAME_INTERVAL_MS) {
+        fast = true;
+        slowFrames = 0;
+      } else if (++slowFrames >= SLOW_FRAMES_TO_LEAVE) {
+        fast = false;
+      }
+      return "frame" as const;
     },
   };
 };

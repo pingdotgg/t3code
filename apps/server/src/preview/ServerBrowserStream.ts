@@ -131,11 +131,13 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
       }
       const viewer = attached.viewer;
       // `write` returns once the frame is queued, so the viewer's `ack` messages say when
-      // the link is done with it. A frame is sent only once the link has carried those
-      // before it and only the newest waits meanwhile, so replies never queue behind stale
-      // images on a slow link.
+      // the link is done with it. One frame is on the wire and only the newest waits behind
+      // it, so replies never queue behind stale images on a slow link. Only a link measured
+      // as fast carries several unacked frames.
       const window = makePreviewFrameWindow();
       let pending: Frame | null = null;
+      // Chromium's ack for each unacked frame, or null once it has been released.
+      const held: Array<Effect.Effect<void> | null> = [];
       const disconnectSlowViewer = Effect.sync(() => transport.destroy()).pipe(
         Effect.andThen(Effect.interrupt),
       );
@@ -147,19 +149,21 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
           }
           return writer.write(data);
         });
-      // Chromium is released when its frame is sent or superseded: holding it for the
-      // viewer's ack would cap capture at the frames Chromium leaves unacked per round trip.
-      const sendFrame = (frame: Frame, now: number) => {
+      // Frames are frequent and share the session span.
+      const sendFrame = Effect.fnUntraced(function* (frame: Frame, now: number) {
         // Viewers ack every binary message and cannot decode an empty one, so it paints
         // nothing and its ack times the link without an image on it.
         const probing = window.idle();
-        if (probing) window.sent(now, 0);
-        window.sent(now, frame.data.byteLength);
-        return Effect.andThen(
-          probing ? Effect.andThen(write(LATENCY_PROBE), write(frame.data)) : write(frame.data),
-          Effect.forkScoped(frame.ack),
-        );
-      };
+        if (probing) window.sent(now, true);
+        window.sent(now, false);
+        // On a fast link Chromium is released at once: waiting for the viewer would cap
+        // capture at the frames Chromium leaves unacked per round trip.
+        const release = window.fast();
+        held.push(release ? null : frame.ack);
+        if (probing) yield* write(LATENCY_PROBE);
+        yield* write(frame.data);
+        if (release) yield* Effect.forkScoped(frame.ack);
+      });
       const sendOutput = Effect.zip(Queue.take(viewer.output), Clock.currentTimeMillis).pipe(
         Effect.flatMap(([output, now]) => {
           switch (output._tag) {
@@ -207,11 +211,14 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
             ? viewer.input(message).pipe(Effect.forkScoped, Effect.asVoid)
             : Effect.void;
         const now = yield* Clock.currentTimeMillis;
-        window.acked(now);
-        const next = pending;
-        if (next === null || !window.canSend(now)) return;
-        pending = null;
-        return yield* sendFrame(next, now);
+        const ack = window.acked(now) === "frame" ? held.shift() : null;
+        const next = window.canSend(now) ? pending : null;
+        if (next !== null) pending = null;
+        // Forked: Chromium acks are paced and must not hold up input.
+        return yield* Effect.andThen(
+          ack ? Effect.forkScoped(ack) : Effect.void,
+          next ? sendFrame(next, now) : Effect.void,
+        );
       });
       const receiveInput = reader.pull.pipe(
         Effect.flatMap((chunks) => Effect.forEach(chunks, receive, { discard: true })),

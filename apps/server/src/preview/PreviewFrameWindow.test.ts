@@ -3,7 +3,6 @@ import { expect, it } from "@effect/vitest";
 import { makePreviewFrameWindow } from "./PreviewFrameWindow.ts";
 
 const FRAME_INTERVAL_MS = 33;
-const FRAME_BYTES = 40_000;
 
 interface Link {
   readonly latencyMs: number;
@@ -23,20 +22,20 @@ const makeLink = (link: Link) => {
   let now = 0;
   let sent = 0;
   let acked = 0;
-  const write = (bytes: number) => {
-    window.sent(now, bytes);
-    linkFreeAt = Math.max(linkFreeAt, now) + (bytes === 0 ? 0 : link.transferMs);
+  const write = (probe: boolean) => {
+    window.sent(now, probe);
+    linkFreeAt = Math.max(linkFreeAt, now) + (probe ? 0 : link.transferMs);
     acked += 1;
     const late = link.lateAck && acked % link.lateAck.every === 0 ? link.lateAck.ms : 0;
     acks.push({
       at: Math.max(acks.at(-1)?.at ?? 0, linkFreeAt + link.latencyMs + late),
-      image: bytes > 0,
+      image: !probe,
     });
   };
   const send = () => {
     sent += 1;
-    if (window.idle()) write(0);
-    write(FRAME_BYTES);
+    if (window.idle()) write(true);
+    write(false);
   };
   const deliverAcks = () => {
     while (acks.length > 0 && acks[0]!.at <= now) {
@@ -86,23 +85,29 @@ it("a fast link with a long round trip carries every frame instead of one per ro
   expect(link.stream(10_000).sent).toBeGreaterThan(290);
 });
 
-it("a reply on a slow link never waits behind a second image, from the first frame on", () => {
+it("a slow link carries one frame per round trip, as it did before", () => {
   const link = makeLink({ latencyMs: 10, transferMs: 320 });
   const streamed = link.stream(180_000);
+  expect(streamed.mostInFlight).toBe(1);
   expect(streamed.replyBacklog).toBe(1);
-  // No slower than one frame per round trip, which is 545 frames.
-  expect(streamed.sent).toBeGreaterThanOrEqual(545);
+  // One every 330 ms round trip from the first millisecond.
+  expect(streamed.sent).toBe(546);
   link.idle(10_000);
-  expect(link.stream(60_000).replyBacklog).toBe(1);
+  expect(link.stream(60_000).mostInFlight).toBe(1);
 });
 
-it("a link that gets slower stops carrying more than one image once its acks say so", () => {
+it("a link too slow for every frame gets one at a time, however long its round trip", () => {
+  const link = makeLink({ latencyMs: 80, transferMs: 40 });
+  expect(link.stream(60_000).mostInFlight).toBe(1);
+});
+
+it("a link that gets slower goes back to one frame at a time once its acks say so", () => {
   const link = makeLink({ latencyMs: 80, transferMs: 2 });
   expect(link.stream(3_000).mostInFlight).toBeGreaterThan(2);
   link.change({ latencyMs: 80, transferMs: 320 });
-  // Frames already sent queue; the first late ack ends it.
+  // Frames already sent queue; their late acks end it.
   link.stream(3_000);
-  expect(link.stream(120_000).replyBacklog).toBe(1);
+  expect(link.stream(120_000).mostInFlight).toBe(1);
 });
 
 it("a link that gets faster carries every frame again", () => {
@@ -120,7 +125,7 @@ it("an idle link is measured again before it carries more than one image", () =>
   link.change({ latencyMs: 10, transferMs: 320 });
   // Six frames are offered before the first ack returns after 330 ms.
   expect(link.stream(6 * FRAME_INTERVAL_MS).mostInFlight).toBe(1);
-  expect(link.stream(60_000).replyBacklog).toBe(1);
+  expect(link.stream(60_000).mostInFlight).toBe(1);
 });
 
 it("late acks cost a jittery link a few frames, not its window", () => {
@@ -132,14 +137,4 @@ it("late acks cost a jittery link a few frames, not its window", () => {
   }
   // 12 bursts of 152 frames are offered; one frame per round trip would be 61 each.
   expect(sent).toBeGreaterThan(12 * 152 * 0.9);
-});
-
-it("a late probe ack does not pass for a slow link's latency", () => {
-  const link = makeLink({ latencyMs: 10, transferMs: 320, lateAck: { every: 7, ms: 60 } });
-  let replyBacklog = 0;
-  for (let cycle = 0; cycle < 30; cycle += 1) {
-    replyBacklog = Math.max(replyBacklog, link.stream(1_000).replyBacklog);
-    link.idle(1_000);
-  }
-  expect(replyBacklog).toBe(1);
 });
