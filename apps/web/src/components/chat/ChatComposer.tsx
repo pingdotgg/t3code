@@ -149,7 +149,7 @@ import {
   imagesToAttachBesidePastedText,
   shouldHandleComposerAttachmentPaste,
   readComposerImageBytes,
-  withoutUnreadyClipboardImages,
+  clipboardImageNotReady,
 } from "./composerAttachmentFiles";
 import { prepareImageForAttachment } from "../../lib/imageCompression";
 import {
@@ -3229,14 +3229,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     event: React.ClipboardEvent<HTMLElement>,
     readClipboard: (plainTextOnly: boolean) => PastedComposerClipboard,
   ) => {
-    const transferred = splitTransferredFiles(event.clipboardData);
-    const { folders } = transferred;
-    const { files, imageNotReady } = withoutUnreadyClipboardImages(
-      Array.from(event.clipboardData.items, (item) => item.kind),
-      transferred,
-    );
-    const plainText = event.clipboardData.getData("text/plain");
-    if (imageNotReady && files.length === 0 && folders.length === 0 && plainText.length === 0) {
+    const { files, folders, unreadyImages } = splitTransferredFiles(event.clipboardData);
+    const bypassAutoAttachment = consumePasteAsTextShortcut(pasteAsTextShortcutUntilRef);
+    if (
+      clipboardImageNotReady({
+        types: event.clipboardData.types,
+        files,
+        folders,
+        unreadyImages,
+      })
+    ) {
       event.preventDefault();
       event.stopPropagation();
       setThreadError(
@@ -3245,7 +3247,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       );
       return;
     }
-    const bypassAutoAttachment = consumePasteAsTextShortcut(pasteAsTextShortcutUntilRef);
+    const plainText = event.clipboardData.getData("text/plain");
     const paste = readClipboard(bypassAutoAttachment);
     const pastedContext = Boolean(paste.context?.records.length);
     // A copied draft brings its pictures and files as records; the clipboard's copies would repeat them.
