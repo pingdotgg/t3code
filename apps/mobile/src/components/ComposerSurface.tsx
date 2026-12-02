@@ -191,6 +191,16 @@ export function useCompactComposerEditor(
   };
 }
 
+/** The thread composer's editor: it animates while focused on iOS and Android, and is stacked on Android. */
+export function useThreadComposerEditor(text: ScaledTextRole, value: string, focused: boolean) {
+  return useCompactComposerEditor(
+    text,
+    value,
+    focused && (Platform.OS === "ios" || Platform.OS === "android"),
+    Platform.OS === "android",
+  );
+}
+
 export const COMPOSER_TRANSITION_DURATION_MS = 220;
 // Side panes animate dock width; nested horizontal transitions would make the surface trail the toolbar.
 const composerHeightTransition: LayoutAnimationFunction = (values) => {

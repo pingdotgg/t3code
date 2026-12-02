@@ -81,7 +81,7 @@ import {
   ComposerSurface,
   INLINE_EDITOR_MIN_WIDTH,
   useComposerChrome,
-  useCompactComposerEditor,
+  useThreadComposerEditor,
 } from "../../components/ComposerSurface";
 import { fileRoutePathSegments } from "../files/filePath";
 import {
@@ -495,12 +495,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const [compactRowWidth, setCompactRowWidth] = useState(0);
   const compactAttachmentLimit = compactRowWidth >= 500 ? 3 : 1;
   // Animate only while typing; a thread switch or restored draft lands in place.
-  const compactEditor = useCompactComposerEditor(
-    bodyText,
-    draftMessage,
-    isFocused && (Platform.OS === "ios" || Platform.OS === "android"),
-    Platform.OS === "android",
-  );
+  const compactEditor = useThreadComposerEditor(bodyText, draftMessage, isFocused);
   const { resizingState, growthState } = props;
   const { isResizing, growth } = compactEditor;
   const slotHidden = props.hidden;
