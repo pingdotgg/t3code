@@ -9,7 +9,7 @@ Track token usage, cache hit rates, estimated API-equivalent costs, and pooled s
 
 Usage aggregates history across Codex, Claude Code, Grok Build, OpenCode, Antigravity, Pi, and Muse Code from your selected environments. Estimates reflect API-equivalent rates (not your subscription bill); **Premium** shows Fast/Ultrafast surcharge, and **Other** shows unsplit provider-reported costs.
 
-On a Kin host, the owner also sees two lines at the top of **Usage**: the share of Kin's agent input
+On an Avalon Flow host, the owner also sees two lines at the top of **Usage**: the share of Avalon Flow's agent input
 read from the model's cache, the estimated cost per turn, how many turns started fresh and why, and
 what keeping the cache warm cost. Yesterday is the complete day in the owner's time zone; today is
 still filling. Open **By kind of work** under a day to see what each kind of work cost, such as

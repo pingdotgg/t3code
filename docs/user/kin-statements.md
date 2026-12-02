@@ -1,23 +1,23 @@
 # Bank and card statements
 
-Send your monthly bank or card statement to your Chief of Staff in chat, and Kin works out which
+Send your monthly bank or card statement to your Chief of Staff in chat, and Avalon Flow works out which
 invoices were paid and which expenses the debits were. Nothing is recorded until you confirm.
 
 ## Sending a statement
 
-Attach the statement your bank lets you download: a PDF, CSV, XLS or XLSX. Kin checks every
+Attach the statement your bank lets you download: a PDF, CSV, XLS or XLSX. Avalon Flow checks every
 row against the statement: the opening balance plus credits less debits must come to the closing
 balance and each running balance must follow from the one before. For a PDF, each row's date,
 amount and balance must also be printed on its line of the page, and every line that starts with
-a date must be a row or something Kin can see isn't one. When Kin's own reading of a PDF doesn't
-pass, your agent reads its pages instead, and Kin takes each row's numbers from the PDF's own text
+a date must be a row or something Avalon Flow can see isn't one. When Avalon Flow's own reading of a PDF doesn't
+pass, your agent reads its pages instead, and Avalon Flow takes each row's numbers from the PDF's own text
 and tells the agent which row doesn't hold until it does. Matches start ticked only when all of
-this holds; otherwise the card says what Kin couldn't confirm, and nothing is ticked for you.
+this holds; otherwise the card says what Avalon Flow couldn't confirm, and nothing is ticked for you.
 
-If the PDF is password-protected, a card asks for the password. Type it there and it goes to Kin
-only. If you write it in a message instead, Kin uses it once to open the file and doesn't store it
+If the PDF is password-protected, a card asks for the password. Type it there and it goes to Avalon Flow
+only. If you write it in a message instead, Avalon Flow uses it once to open the file and doesn't store it
 in its own records, but your message still contains it, so delete the message if you'd rather it
-didn't. Kin tries at most five passwords from the chat for a file; the card still takes the right
+didn't. Avalon Flow tries at most five passwords from the chat for a file; the card still takes the right
 one after that. Tick
 **Remember for this account** and the next statement for that account opens on its own. The
 same card has **Forget the password** later.
@@ -36,7 +36,7 @@ One review card shows the statement in three groups:
   their oldest expenses owed by its day, less refunds on them, shows under Matched as repaying them.
   One payment often covers several. A credit from a partner whose refunds outweigh what they paid
   settles with them the same way. Confirm marks those expenses repaid on the row's day and links
-  them to its bank row. If any of them was edited, voided or repaid since Kin read the statement,
+  them to its bank row. If any of them was edited, voided or repaid since Avalon Flow read the statement,
   Confirm records nothing and asks you to read it again. A row that names a partner is never
   offered as a new expense: when it doesn't add up to their oldest expenses, they're owed nothing
   in its currency, or it looks like a repayment you already marked, it stays in Not matched, left
@@ -44,11 +44,11 @@ One review card shows the statement in three groups:
   is never offered as repaying them, and expenses a partner paid themselves are never matched to
   the company's own debits.
 - **Pick a match**: rows that fit more than one entry. Pick one, or leave it for later.
-- **Not matched**: each row starts as left for later, with what Kin suggests beside it. Make a
+- **Not matched**: each row starts as left for later, with what Avalon Flow suggests beside it. Make a
   debit a new expense, mark a row a transfer between your own accounts, or ignore it. **Use
-  Kin's suggestions** takes them all at once.
+  Avalon Flow's suggestions** takes them all at once.
 
-**Confirm** records exactly what the card shows, all or nothing. If something changed since Kin
+**Confirm** records exactly what the card shows, all or nothing. If something changed since Avalon Flow
 read the statement, such as an invoice paid in the meantime, nothing is recorded and the card
 says why. Money and Invoices update straight away.
 
@@ -56,13 +56,13 @@ After you confirm, your agent goes through the rows still unexplained with you, 
 left or you say leave them.
 
 Every row is kept in the **Bank transactions** list, so rows you left for later stay there as
-unexplained. If you already keep a list called Bank transactions, Kin uses it and knows the rows
+unexplained. If you already keep a list called Bank transactions, Avalon Flow uses it and knows the rows
 already in it. Sending the same statement again, or one that overlaps the last, adds no row
 twice. Bank transactions never count as spending or income in Money.
 
-## How far Kin sees your bank
+## How far Avalon Flow sees your bank
 
-Kin sees your bank only through the statements you confirm. Money shows the day it sees your bank
+Avalon Flow sees your bank only through the statements you confirm. Money shows the day it sees your bank
 to, such as **Bank known to Oct 31**, with **Upload a statement** to send the next one. An invoice
 still owed says it isn't recorded as paid and where the bank is known to, and each payment says
 whether it came from a statement or who recorded it.
@@ -79,7 +79,7 @@ the new reading spells them, and only rows not yet in Bank transactions are offe
 recorded before isn't in the new reading, the card names it and ticks nothing, so you decide.
 Until you confirm again, **Undo** on the new card takes back what the earlier confirm recorded.
 You can also ask your agent to read it again, or run
-`t3 kin statement reread --statement <id> --apply` on the computer running Kin. Without `--apply`
+`t3 kin statement reread --statement <id> --apply` (the command keeps the product's earlier name, Kin) on the computer running Avalon Flow. Without `--apply`
 the command only reports where the statement stands and changes nothing.
 
 ## Undoing a statement
