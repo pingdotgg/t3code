@@ -249,6 +249,23 @@ it("keeps the typed answer of a multi-select question alongside the checked opti
   });
 });
 
+it("keeps a multi-select question's suggested answer when an option is checked", async () => {
+  using _timers = fakeTimers();
+  const questions = [{ ...prompt.questions[0]!, multiSelect: true, initialAnswer: "Docs too" }];
+  await using _screen = await render(
+    <PendingRequestsProbe
+      environmentId={EnvironmentId.make("suggested-multi-select-environment")}
+      projection={questionProjection(threadRef.threadId, ["first"], questions)}
+    />,
+  );
+
+  await act(() => requests.onSelectActivePendingUserInputOption("question-0", "Incremental"));
+
+  expect(requests.activePendingResolvedAnswers).toEqual({
+    "question-0": ["Incremental", "Docs too"],
+  });
+});
+
 function QuestionPositionProbe(props: ProbeProps) {
   const state = useProbeRequests(props);
   return (
