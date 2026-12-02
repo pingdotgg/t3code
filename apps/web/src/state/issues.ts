@@ -79,13 +79,16 @@ const mergedIssueLists = createMergedIssueListAtoms(issueEnvironment, formatEnvi
 
 /** The same listing read across every connected environment, as the pull-request page does. */
 export function useIssueList(targets: ReadonlyArray<IssueListTarget>): MergedIssueList & {
+  readonly readAnswers: () => MergedIssueList["answers"];
   readonly refresh: () => void;
   readonly reload: () => void;
   readonly retry: () => void;
 } {
-  const view = useAtomValue(mergedIssueLists.atom(targets));
+  const list = mergedIssueLists.atom(targets);
+  const view = useAtomValue(list);
   return {
     ...view,
+    readAnswers: () => appAtomRegistry.get(list).answers,
     refresh: () => mergedIssueLists.refresh(appAtomRegistry, targets, "manual"),
     reload: () => mergedIssueLists.refresh(appAtomRegistry, targets, "background"),
     retry: () => mergedIssueLists.retry(appAtomRegistry, targets),

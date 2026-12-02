@@ -451,12 +451,17 @@ describe("ProcessRunner.layer", () => {
         launcher.disconnect();
         // The helper outlives its commands, so its exit means they are gone.
         yield* exited;
-        const state = yield* fs.readFileString(`/proc/${descendant}/stat`).pipe(
-          Effect.map((stat) => stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0]),
+        // The descendant can still be exiting when the helper is gone, but the kernel keeps
+        // the SIGKILL in its shared pending set until it is reaped.
+        const killed = yield* fs.readFileString(`/proc/${descendant}/status`).pipe(
+          Effect.map((status) => {
+            const pending = /^ShdPnd:\s*([0-9a-f]+)$/m.exec(status)?.[1] ?? "0";
+            return (BigInt(`0x${pending}`) & (1n << 8n)) !== 0n ? "killed" : "alive";
+          }),
           Effect.orElseSucceed(() => "gone"),
         );
 
-        expect(["gone", "Z"]).toContain(state);
+        expect(["gone", "killed"]).toContain(killed);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

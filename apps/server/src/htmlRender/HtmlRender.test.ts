@@ -73,6 +73,7 @@ describe("HtmlRender", () => {
       const literalPercent = path.join(directory, "100%25.png");
       const ampersandPngBytes = new Uint8Array([...PNG_BYTES, 0x01]);
       const commented = `<!-- 📸\r\n<img src="/t3-missing/shot.png"> -->`;
+      const quotedInText = `<p>Saved as "${png}"; delete '/t3-missing/old.png' first.</p>`;
       yield* fileSystem.writeFile(png, PNG_BYTES);
       yield* fileSystem.writeFile(ampersandPng, ampersandPngBytes);
       yield* fileSystem.writeFile(copyPng, PNG_BYTES);
@@ -93,6 +94,9 @@ describe("HtmlRender", () => {
           `<img src="${literalEntityPng}"><div style="background:url(${literalEntityPng})"></div>`,
           `<img alt="literal ampersand" src="${path.join(directory, "a&amp;copy.png")}">`,
           `<style>.shot{background:url(${literalEntityPng})}</style>`,
+          `${quotedInText}<style data-base=/assets/>.hero{background:url(${png})}</style>`,
+          `<textarea style="background:url(${png})">Notes</textarea>`,
+          `<svg xmlns="http://www.w3.org/2000/svg"><title/></svg><img alt="after svg" src="${png}">`,
           `<!--><img src="${png}"><!-- note --!><img src="${png}">`,
           `<script>const marker = '<!--'; const shots = ['${png}', \`${svg}\`, '${literalPercent}', '${literalEntityPng}'];</script>`,
           ...kept.map((src) => `<img src="${src}">`),
@@ -112,8 +116,13 @@ describe("HtmlRender", () => {
       expect(prepared).toContain(`url(${svgUri}#mark)`);
       expect(prepared).toContain(`<div style="background:url(${ampersandPngUri})"></div>`);
       expect(prepared).toContain(`<style>.shot{background:url(${pngUri})}</style>`);
+      expect(prepared).toContain(
+        `${quotedInText}<style data-base=/assets/>.hero{background:url(${pngUri})}</style>`,
+      );
       expect(prepared).toContain(`['${pngUri}', \`${svgUri}\`, '${pngUri}', '${pngUri}']`);
-      expect(prepared).not.toContain(directory);
+      expect(prepared).toContain(`<textarea style="background:url(${pngUri})">Notes</textarea>`);
+      expect(prepared).toContain(`<img alt="after svg" src="${pngUri}">`);
+      expect(prepared.replace(quotedInText, "")).not.toContain(directory);
       for (const src of kept) expect(prepared).toContain(`<img src="${src}">`);
       expect(prepared.indexOf("<head>")).toBeLessThan(prepared.indexOf('<style id="t3-theme">'));
       expect(prepared.indexOf('<style id="t3-theme">')).toBeLessThan(prepared.indexOf("<title>"));

@@ -7,7 +7,7 @@ import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import * as Arr from "effect/Array";
 import { pipe } from "effect/Function";
 import * as Order from "effect/Order";
-import { msg } from "gt-react-native";
+import { msg, plural, part } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 
@@ -18,8 +18,8 @@ type ReviewGitSource = ReviewDiffPreviewSource & { readonly kind: ReviewGitSecti
 const CHANGES_SECTION_ID = "git:branch-range";
 const GIT_SECTION_KINDS = ["working-tree", "branch-range"] as const;
 const GIT_PLACEHOLDER_TITLES = {
-  "working-tree": msg("Uncommitted", { $context: "diff section: working tree" }),
-  "branch-range": msg("Changes", { $context: "diff section: branch changes" }),
+  "working-tree": msg({ context: "diff section: working tree" })`Uncommitted`,
+  "branch-range": msg({ context: "diff section: branch changes" })`Changes`,
 } as const satisfies Record<ReviewGitSectionKind, unknown>;
 const UNCOMMITTED_SUBTITLE = msg("Staged, unstaged, and untracked files");
 
@@ -129,18 +129,22 @@ export type ReviewParsedDiff =
     };
 
 function checkpointTitle(checkpoint: ThreadCheckpointSummary, resolve: MessageResolver): string {
-  return resolve(msg("Turn {count}", { count: checkpoint.checkpointTurnCount }));
+  return resolve(msg`Turn ${{ count: checkpoint.checkpointTurnCount }}`);
 }
 
 function checkpointSubtitle(checkpoint: ThreadCheckpointSummary, resolve: MessageResolver): string {
   if (checkpoint.status !== "ready" && !turnHasChanges(checkpoint)) {
-    return resolve(msg("Diff {status}", { status: checkpoint.status }));
+    return resolve(msg`Diff ${{ status: checkpoint.status }}`);
   }
   const { repositories, totals } = turnChanges(checkpoint);
   const files = resolve(
-    msg("{count, plural, one {{count} file changed} other {{count} files changed}}", {
-      count: totals.count,
-    }),
+    msg`${plural(
+      { count: totals.count },
+      {
+        one: part`${{ count: totals.count }} file changed`,
+        other: part`${{ count: totals.count }} files changed`,
+      },
+    )}`,
   );
   return repositories.length === 0
     ? files
