@@ -445,6 +445,8 @@ export interface ThreadManagementServiceShape {
     readonly itemId: TurnItemId;
   }) => Effect.Effect<OrchestrationV2GetTurnItemResult, Orchestrator.OrchestratorV2Error>;
   readonly getThreadRecords: Orchestrator.OrchestratorV2["Service"]["getThreadRecords"];
+  readonly getWorkspaceMoveBlocker: Orchestrator.OrchestratorV2["Service"]["getWorkspaceMoveBlocker"];
+  readonly hasUnsettledCheckpointCapture: Orchestrator.OrchestratorV2["Service"]["hasUnsettledCheckpointCapture"];
   readonly getThreadProjection: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadProjection, Orchestrator.OrchestratorV2Error>;
@@ -1999,6 +2001,8 @@ const make = Effect.gen(function* () {
         );
       },
     ),
+    getWorkspaceMoveBlocker: orchestrator.getWorkspaceMoveBlocker,
+    hasUnsettledCheckpointCapture: orchestrator.hasUnsettledCheckpointCapture,
     getThreadProjection,
     getCheckpointContext,
     getThreadSnapshot,
@@ -2048,6 +2052,9 @@ const make = Effect.gen(function* () {
 
 const layerThreadWorktreeRestoreNoop = Layer.succeed(ThreadWorktreeRestore, {
   restore: Effect.fn("ThreadWorktreeRestore.restore")(function () {
+    return Effect.void;
+  }),
+  restoreLeased: Effect.fn("ThreadWorktreeRestore.restoreLeased")(function () {
     return Effect.void;
   }),
   takeRecreated: Effect.fn("ThreadWorktreeRestore.takeRecreated")(function () {

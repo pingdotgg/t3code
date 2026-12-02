@@ -357,6 +357,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                     resolvedTheme={props.resolvedTheme}
                     isActive={props.activeItemId === item.id}
                     descriptionDismissed={props.activeItemId === item.id && descriptionDismissed}
+                    onDescriptionDismissedChange={setDescriptionDismissed}
                     onHighlight={props.onHighlightedItemChange}
                     onSelect={props.onSelect}
                   />
@@ -531,6 +532,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   resolvedTheme: "light" | "dark";
   isActive: boolean;
   descriptionDismissed: boolean;
+  onDescriptionDismissedChange: (dismissed: boolean) => void;
   onHighlight: (itemId: string | null) => void;
   onSelect: (item: ComposerCommandItem) => void;
 }) {
@@ -558,6 +560,12 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
       active={props.isActive}
       onMouseMove={() => {
         if (!props.isActive) props.onHighlight(props.item.id);
+      }}
+      onMouseEnter={() => {
+        if (props.isActive) props.onDescriptionDismissedChange(false);
+      }}
+      onMouseLeave={() => {
+        if (props.isActive) props.onDescriptionDismissedChange(true);
       }}
       onClick={() => {
         props.onSelect(props.item);
