@@ -503,6 +503,11 @@ const migrationEntries = [
   ],
   [169, "FewerEventIndexWrites", () => import("./Migrations/169_FewerEventIndexWrites.ts")],
   [170, "ScheduledTaskCreatedFrom", () => import("./Migrations/170_ScheduledTaskCreatedFrom.ts")],
+  [
+    171,
+    "WorkflowRunReferenceLookup",
+    () => import("./Migrations/171_WorkflowRunReferenceLookup.ts"),
+  ],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

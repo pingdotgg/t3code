@@ -4277,9 +4277,10 @@ it.effect("a run says what it is about, and is found by it", () =>
           (yield* workflows.get(onIssue.runId)).references.map((reference) => reference.kind),
           ["issue"],
         );
+        // The run that moved on from the issue still touched it, so the issue finds it too.
         assert.deepStrictEqual(
           (yield* workflows.list({ subject: issue.url })).map((run) => run.runId),
-          [onIssue.runId],
+          [moved.runId, onIssue.runId],
         );
         assert.deepStrictEqual(
           (yield* workflows.list({ subject: "thread-1" })).map((run) => run.runId),
@@ -4292,7 +4293,7 @@ it.effect("a run says what it is about, and is found by it", () =>
           { idempotencyKey: "f" },
         );
         const found = yield* workflows.waitFor(finder.runId, status("completed", "paused"));
-        assert.deepStrictEqual(found.result, ["started thread", "b thread", "a issue"]);
+        assert.deepStrictEqual(found.result, ["started thread", "b thread", "b thread", "a issue"]);
         assert.throws(() => subject("not an address"), /is not a web address/);
         assert.throws(() => subject({ project: "/x", url: "https://x" } as never), /subject takes/);
         // Nothing can open a bare project, so it is no subject.
