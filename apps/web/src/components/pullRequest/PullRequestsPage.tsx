@@ -671,10 +671,18 @@ export function PullRequestsPage() {
   const canContinue = !showingCarried && Object.keys(nextCursors).length > 0;
   const loadMore = () => {
     if (canContinue) {
+      // An environment whose continuation failed is asked for that page again, so it stays retryable.
+      const cursors = { ...nextCursors };
+      for (const environmentId of listQuery.failed) {
+        const failedCursors = sentCursors?.[environmentId];
+        if (failedCursors !== undefined && cursors[environmentId] === undefined) {
+          cursors[environmentId] = failedCursors;
+        }
+      }
       setPage({
         key: filterKey,
         size: regrown.length === 0 ? pageSize : Math.min(pageSize + PAGE_SIZE, MAX_PAGE_SIZE),
-        cursors: nextCursors,
+        cursors,
         regrown,
         turn: turnRefreshToken,
       });

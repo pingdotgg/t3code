@@ -832,6 +832,8 @@ interface MergedEnvironmentQueryView<A> {
   readonly observations: ReadonlyArray<readonly [EnvironmentId, A, number]>;
   readonly values: ReadonlyArray<readonly [EnvironmentId, A]>;
   readonly error: EnvironmentQueryError | null;
+  /** Environments whose read failed with no earlier answer to show. */
+  readonly failed: ReadonlyArray<EnvironmentId>;
   readonly isPending: boolean;
 }
 
@@ -871,6 +873,7 @@ function createMergedEnvironmentQuery<Input, A>(
       const values: Array<readonly [EnvironmentId, A]> = [];
       const observations: Array<readonly [EnvironmentId, A, number]> = [];
       const pendingEnvironments = new Set<EnvironmentId>();
+      const failed: Array<EnvironmentId> = [];
       let error: EnvironmentQueryError | null = null;
       let isPending = false;
       for (const target of targets) {
@@ -885,6 +888,7 @@ function createMergedEnvironmentQuery<Input, A>(
         }
         const value = AsyncResult.getOrElse(result, () => null);
         if (value !== null) values.push([target.environmentId, value]);
+        else if (result._tag === "Failure") failed.push(target.environmentId);
         if (result._tag === "Success") {
           observations.push([target.environmentId, result.value, result.timestamp]);
         } else if (result._tag === "Failure") {
@@ -897,6 +901,7 @@ function createMergedEnvironmentQuery<Input, A>(
       return {
         values,
         error,
+        failed,
         isPending,
         // Another batch can still find a readable checkout on this environment.
         observations: observations.filter(
@@ -909,6 +914,7 @@ function createMergedEnvironmentQuery<Input, A>(
     observations: [],
     values: [],
     error: null,
+    failed: [],
     isPending: false,
   }).pipe(Atom.withLabel(`${label}:empty`));
   return function useMergedQuery(targets: ReadonlyArray<EnvironmentQueryTarget<Input>>) {
@@ -979,6 +985,7 @@ export function usePullRequestTurnRefresh(environmentId: EnvironmentId): number 
 export interface MergedPullRequestListView {
   readonly data: MergedPullRequestList | null;
   readonly error: EnvironmentQueryError | null;
+  readonly failed: ReadonlyArray<EnvironmentId>;
   readonly isPending: boolean;
   readonly observations: ReadonlyArray<readonly [EnvironmentId, PullRequestListResult, number]>;
   readonly refresh: (targets?: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>>) => void;
@@ -995,6 +1002,7 @@ export function usePullRequestList(
   return {
     data,
     error: query.error,
+    failed: query.failed,
     isPending: query.isPending,
     observations: query.observations,
     refresh: query.refresh,
@@ -1010,6 +1018,7 @@ export function usePullRequestHostList(
   return {
     data,
     error: query.error,
+    failed: query.failed,
     isPending: query.isPending,
     observations: query.observations,
     refresh: query.refresh,
