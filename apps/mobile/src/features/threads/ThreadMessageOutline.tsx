@@ -1,6 +1,10 @@
 import { LegendList } from "@legendapp/list/react-native";
 import { useGT } from "gt-react-native";
-import { isCompactionCommandMessage, isThreadMoveMessage, type MessageId } from "@t3tools/contracts";
+import {
+  isCompactionCommandMessage,
+  isThreadMoveMessage,
+  type MessageId,
+} from "@t3tools/contracts";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
