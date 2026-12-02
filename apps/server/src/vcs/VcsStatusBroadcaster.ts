@@ -646,10 +646,18 @@ export const make = Effect.gen(function* () {
       remote?.hasUpstream && latest?.remote !== previousRemote && latest?.remote?.branch === branch
         ? yield* workflow.upstreamDivergence(cwd)
         : null;
+    // Lets open branch pickers reload once a background fetch has moved refs.
+    const refsRevision = poll?.refsGeneration ?? previousRemote?.value?.refsRevision;
     const value =
-      remote && refreshed?.refName === branch
-        ? { ...remote, aheadCount: refreshed.aheadCount, behindCount: refreshed.behindCount }
-        : remote;
+      remote === null
+        ? remote
+        : {
+            ...remote,
+            ...(refreshed?.refName === branch
+              ? { aheadCount: refreshed.aheadCount, behindCount: refreshed.behindCount }
+              : {}),
+            ...(refsRevision === undefined ? {} : { refsRevision }),
+          };
     const currentBranch = yield* workflow.currentBranch(cwd);
     const cached = yield* getCachedStatus(cwd);
     const refreshedLocal =
