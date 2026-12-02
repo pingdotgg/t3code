@@ -536,7 +536,13 @@ private final class SheetController: NSObject, UISearchResultsUpdating,
     }
     navigation.modalPresentationStyle = .pageSheet
     if let sheet = navigation.sheetPresentationController {
-      sheet.detents = [.medium(), .large()]
+      let initialDetent: UISheetPresentationController.Detent =
+        searchPlaceholder.isEmpty
+        ? .medium()
+        : .custom(identifier: .init("pickerMedium")) { context in
+          min(max(context.maximumDetentValue * 0.68, 520), context.maximumDetentValue)
+        }
+      sheet.detents = [initialDetent, .large()]
       sheet.prefersGrabberVisible = true
       sheet.prefersScrollingExpandsWhenScrolledToEdge = false
     }
