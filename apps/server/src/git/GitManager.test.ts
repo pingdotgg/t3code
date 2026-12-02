@@ -4769,6 +4769,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
   it.effect.each([
     "working_tree",
+    "nested-project",
     "staged-deletion",
     "unstaged-deletion",
     "branch",
@@ -4779,10 +4780,13 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     "commit-failure",
   ] as const)("T3 owns logical commit installation and recovery: %s", (mode) =>
     Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-controlled-commits-");
-      yield* initRepo(repoDir);
+      const rootDir = yield* makeTempDir("t3code-controlled-commits-");
+      yield* initRepo(rootDir);
+      const repoDir = mode === "nested-project" ? NodePath.join(rootDir, "project") : rootDir;
+      NodeFS.mkdirSync(repoDir, { recursive: true });
       NodeFS.writeFileSync(NodePath.join(repoDir, "alpha.txt"), "alpha\n");
-      NodeFS.writeFileSync(NodePath.join(repoDir, "beta.txt"), "beta\n");
+      if (mode !== "nested-project")
+        NodeFS.writeFileSync(NodePath.join(repoDir, "beta.txt"), "beta\n");
       yield* runGit(repoDir, ["add", "."]);
       yield* runGit(repoDir, ["commit", "-m", "Prepare files"]);
       const base = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
@@ -4861,7 +4865,12 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           scope:
             mode === "branch"
               ? { type: "branch", baseRef: "main" }
-              : { type: "working_tree", filePaths: ["alpha.txt", "beta.txt"] },
+              : {
+                  type: "working_tree",
+                  filePaths: ["alpha.txt", "beta.txt"].map((file) =>
+                    mode === "nested-project" ? `project/${file}` : file,
+                  ),
+                },
         },
         modelSelection: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection,
         style: DEFAULT_SERVER_SETTINGS.sourceControlWritingStyle,

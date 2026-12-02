@@ -34,7 +34,11 @@ export const runLogicalCommitWorkflow = Effect.fn("LogicalCommitWorkflow.run")(
     const git = yield* GitVcsDriver.GitVcsDriver;
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const cwd = request.cwd;
+    const cwd = (yield* git.execute({
+      operation: "LogicalCommitWorkflow.root",
+      cwd: request.cwd,
+      args: ["rev-parse", "--show-toplevel"],
+    })).stdout.trim();
     const progress = reportSteps(
       onProgress,
       ["prepare", "plan", "create", "verify", "install"].map((id) => ({
