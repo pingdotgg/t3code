@@ -40,7 +40,8 @@ export function ThreadHeader(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  const [outlineThreadKey, setOutlineThreadKey] = useState<string | null>(null);
+  const [outlineOpen, setOutlineOpen] = useState(false);
+  if (outlineOpen && props.messageOutline === undefined) setOutlineOpen(false);
   const goBack = useWorkspaceBackNavigation();
   const { toggleAuxiliaryPane, startNewTask } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
@@ -92,7 +93,8 @@ export function ThreadHeader(props: {
     actions.push({
       accessibilityLabel: gt("Message outline"),
       icon: "list.number",
-      onPress: () => setOutlineThreadKey(messageOutline.threadKey),
+      separateBackground: false,
+      onPress: () => setOutlineOpen(true),
     });
   }
 
@@ -116,11 +118,11 @@ export function ThreadHeader(props: {
         menus={menus}
         hideBottomBorder
       />
-      {props.messageOutline && outlineThreadKey === props.messageOutline.threadKey ? (
+      {outlineOpen && props.messageOutline ? (
         <ThreadMessageOutline
           key={props.messageOutline.threadKey}
           {...props.messageOutline}
-          onClose={() => setOutlineThreadKey(null)}
+          onClose={() => setOutlineOpen(false)}
         />
       ) : null}
     </>
