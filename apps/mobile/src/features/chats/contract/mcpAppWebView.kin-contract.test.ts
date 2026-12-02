@@ -14,7 +14,8 @@ import * as Schema from "effect/Schema";
 import type { ComponentProps } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { outerDocument, ThreadMcpApp } from "../../threads/McpAppWebView";
+import { ThreadMcpApp } from "../../threads/McpAppWebView";
+import { mcpAppRelayDocument } from "../../threads/mcpAppRelayDocument";
 
 // Stubs only what keeps McpAppWebView.tsx from loading in Node; a new native import upstream needs one here.
 vi.mock("react-native", () => ({}));
@@ -66,7 +67,7 @@ interface Envelope {
 
 /** Runs the outer document's script against a minimal WebView DOM. */
 function mountOuterDocument(toReactNative: (data: string) => void = () => {}) {
-  const html = outerDocument("https://app.test/widget.html", "", SECRET);
+  const html = mcpAppRelayDocument("https://app.test/widget.html", "", SECRET);
   const script = html.match(/<script>([\s\S]*)<\/script>/)?.[1];
   if (script === undefined) throw new Error("outer document has no script");
 

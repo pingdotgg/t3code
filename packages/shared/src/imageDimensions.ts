@@ -103,8 +103,9 @@ function readJpeg(bytes: Uint8Array): (ImageDimensions & { orientation: number }
   const data = view(bytes);
   let offset = 2;
   let orientation: number | undefined;
+  let frame: ImageDimensions | null = null;
   while (offset + 9 <= bytes.length) {
-    if (bytes[offset] !== 0xff) return null;
+    if (bytes[offset] !== 0xff) break;
     const marker = bytes[offset + 1]!;
     if (marker === 0xff) {
       offset += 1;
@@ -114,9 +115,9 @@ function readJpeg(bytes: Uint8Array): (ImageDimensions & { orientation: number }
     if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
       const height = data.getUint16(offset + 5);
       const width = data.getUint16(offset + 7);
-      return { width, height, orientation: orientation ?? 1 };
+      frame ??= { width, height };
     }
-    if (marker === 0xd9 || marker === 0xda) return null;
+    if (marker === 0xd9 || marker === 0xda) break;
     // TEM and the restart markers stand alone, with no length field.
     if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) {
       offset += 2;
@@ -126,9 +127,11 @@ function readJpeg(bytes: Uint8Array): (ImageDimensions & { orientation: number }
     if (marker === 0xe1 && orientation === undefined) {
       orientation = exifOrientation(bytes, offset + 4, offset + 2 + length);
     }
+    if (frame && orientation !== undefined) return { ...frame, orientation };
+    if (length < 2) break;
     offset += 2 + length;
   }
-  return null;
+  return frame === null ? null : { ...frame, orientation: orientation ?? 1 };
 }
 
 function exifOrientation(bytes: Uint8Array, start: number, end: number): number | undefined {

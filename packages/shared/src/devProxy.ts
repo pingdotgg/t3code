@@ -8,18 +8,6 @@ export const DEV_PROXIED_PATH_PREFIXES = [
   "/mcp",
 ] as const;
 
-/**
- * Preserve origins for OAuth metadata validation, /ws cookie-session Origin/Host checks, and the
- * GitHub App manifest's return address, which must be the browser's origin.
- */
-export const DEV_PROXIED_ORIGIN_PRESERVING_PREFIXES: ReadonlySet<string> = new Set([
-  "/api/kin/github-app",
-  "/oauth",
-  "/.well-known",
-  "/mcp",
-  "/ws",
-]);
-
 export function isDevProxiedPath(pathname: string): boolean {
   return DEV_PROXIED_PATH_PREFIXES.some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),

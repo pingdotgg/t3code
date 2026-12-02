@@ -4,6 +4,7 @@ import {
   resolveWorkEntryToolPresentation,
   toolGroupAction,
 } from "@t3tools/client-runtime/work-log/presentation";
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { isJavaScriptReplTool } from "@t3tools/shared/toolActivity";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -35,6 +36,7 @@ export function toolGroupSummaryIconName(
       return "device";
     case "search":
       return "globe";
+    case "file-search":
     case "code-search":
       return "search";
     case "other":
@@ -116,7 +118,10 @@ export function buildToolCallExpandedBody(
           ? workEntry.toolData.input
           : undefined;
     if (input !== undefined) {
-      addBlock(resolve(msg("Tool input\n{input}", { input: JSON.stringify(input, null, 2) })));
+      addBlock(
+        resolve(msg`Tool input
+${{ input: JSON.stringify(input, null, 2) }}`),
+      );
     }
   }
   const command = workEntry.command?.trim();
@@ -207,6 +212,15 @@ export function workEntryIconName(workEntry: TimelineWorkEntry): WorkEntryIconNa
 // or reference definition beyond this prefix remains unresolved by the parser.
 export const THOUGHT_PREVIEW_SOURCE_MAX_LENGTH = 8_192;
 export const THOUGHT_PREVIEW_MAX_LENGTH = 2_048;
+
+export function sliceThoughtPreviewSource(text: string): string {
+  return text.slice(
+    0,
+    splitsSurrogatePair(text, THOUGHT_PREVIEW_SOURCE_MAX_LENGTH)
+      ? THOUGHT_PREVIEW_SOURCE_MAX_LENGTH - 1
+      : THOUGHT_PREVIEW_SOURCE_MAX_LENGTH,
+  );
+}
 
 const thoughtPreviews = new Map<string, MarkdownExtensions>();
 

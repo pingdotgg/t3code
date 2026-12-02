@@ -77,6 +77,8 @@ export const KIN_CODING_SETTING_ROWS: ReadonlySet<string> = new Set([
   "pull-request-routing",
   // Connections: the browser preview's tunnel, for the Browser page Kin hides
   "preview-tunnel",
+  // Connections: the address outside agents use to reach T3 Code's coding tools
+  "mcp-url",
   // Maintenance
   "git-fetch-interval",
   // Labs

@@ -275,6 +275,35 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
       }).pipe(Effect.provideService(HostProcess.Platform, "linux")),
   );
 
+  // regression: #45698 an update from the app left the Windows t3.cmd shim on the old runtime
+  it.effect("moves the Windows t3.cmd shim the installer wrote to the new runtime", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-" });
+      const baseDir = path.join(root, ".t3");
+      const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "t3.exe");
+      const shim = path.join(root, ".local/bin/t3.cmd");
+      for (const file of [exe("1.0.0"), exe("2.0.0")]) {
+        yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+        yield* fs.writeFileString(file, "");
+      }
+      yield* fs.makeDirectory(path.dirname(shim), { recursive: true });
+      yield* fs.writeFileString(shim, `@echo off\r\n"${exe("1.0.0")}" %*`);
+      yield* fs.writeFileString(path.join(baseDir, "runtime/launchers"), `${shim}\n`);
+
+      yield* ServiceLauncherClient.repointLaunchers({ baseDir, targetVersion: "2.0.0" }).pipe(
+        Effect.provideService(HostProcess.Environment, {
+          USERPROFILE: root,
+          T3CODE_INSTALL_BIN_DIR: path.dirname(shim),
+          PATH: path.dirname(shim),
+        }),
+      );
+
+      assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${exe("2.0.0")}" %*`);
+    }).pipe(Effect.provideService(HostProcess.Platform, "win32")),
+  );
+
   it.effect("still moves the PATH launcher when the install bin one cannot be rewritten", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -359,8 +388,13 @@ it.layer(NodeServices.layer)("self-update launchers", (it) => {
   );
 
   it.effect.each([
-    { name: "leading", searchPath: (missing: string) => `:${missing}`, moved: true },
-    { name: "trailing", searchPath: (missing: string) => `${missing}:`, moved: true },
+    // The working-directory t3 is checked by its execute bits, which Windows hosts do not set.
+    ...(HostProcess.Platform.defaultValue() === "win32"
+      ? []
+      : [
+          { name: "leading", searchPath: (missing: string) => `:${missing}`, moved: true },
+          { name: "trailing", searchPath: (missing: string) => `${missing}:`, moved: true },
+        ]),
     { name: "whole", searchPath: () => "", moved: false },
   ])("treats a $name empty PATH entry like the shell does", ({ searchPath, moved }) =>
     Effect.gen(function* () {
