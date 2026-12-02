@@ -100,6 +100,12 @@ function trimClosingDelimiters(rawValue: string, kind: TerminalLinkKind, emphasi
       ] as const
     ).map(([open, close]) => [close, output.split(close).length - output.split(open).length]),
   );
+  // `**(see https://example.com)**` closes its emphasis after the bracket, not before it.
+  const marks = /\*+$/u.exec(output)?.[0] ?? "";
+  const inside = output.slice(0, output.length - marks.length);
+  if (!closesEmphasis && marks.length > 0 && (excess.get(inside.slice(-1)) ?? 0) > 0) {
+    return trimClosingDelimiters(inside, kind, "");
+  }
   let end = output.length;
   // Walk the suffix in order so mixed wrappers such as `[(url)]` peel from the outside in.
   for (let close = output.charAt(end - 1); (excess.get(close) ?? 0) > 0;) {
