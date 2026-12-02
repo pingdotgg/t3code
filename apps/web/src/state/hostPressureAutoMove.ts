@@ -54,6 +54,7 @@ export function startHostPressureAutoMove(): void {
   // One move per machine until its overload clears, also across reloads, so a slow recovery
   // does not empty it.
   const handled = readMoved();
+  const seenSevere = new Set<EnvironmentId>();
   const check = () => {
     const settings = getClientSettings();
     const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
@@ -61,9 +62,14 @@ export function startHostPressureAutoMove(): void {
       environmentPresentations.serverConfigsAtom,
     )) {
       if (!severe(config.hostPressure)) {
-        if (handled.delete(environmentId)) writeMoved(handled);
+        // A calm reading and one not yet received look the same, so an overload ends only
+        // once this session has seen it.
+        if (seenSevere.delete(environmentId) && handled.delete(environmentId)) {
+          writeMoved(handled);
+        }
         continue;
       }
+      seenSevere.add(environmentId);
       if (
         !settings.loadBalancingEnabled ||
         !settings.loadBalancingAutoMove ||
