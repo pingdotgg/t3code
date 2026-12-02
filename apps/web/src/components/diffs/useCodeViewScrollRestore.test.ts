@@ -65,7 +65,17 @@ describe("createCodeViewScrollRestore", () => {
     expect(shrunk.scrolls).toEqual([]);
     settling.update("thread-c", true, null);
     settling.flush();
-    expect(shrunk.scrolls).toEqual([{ type: "position", position: 1500 }]);
+    // Out of range, so Pierre clamps it to the end rather than subtracting the header.
+    expect(shrunk.scrolls).toEqual([{ type: "position", position: 4032 }]);
+  });
+
+  it("puts a viewer left at the end back at the end", () => {
+    const first = viewer(10_000);
+    mount("thread-e", first).onScroll(9500, first.instance);
+
+    const again = viewer(10_000);
+    mount("thread-e", again);
+    expect(again.scrolls).toEqual([{ type: "position", position: 9532 }]);
   });
 
   it("forgets a position that a reveal or collapsing every file replaced", () => {

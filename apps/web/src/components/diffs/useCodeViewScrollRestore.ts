@@ -33,10 +33,11 @@ export function createCodeViewScrollRestore() {
       loadMore?.();
       return;
     }
-    // Pierre lands an unclamped position target one sticky header (32px) above it.
-    const position = pending + 32 <= maxScrollTop ? pending + 32 : maxScrollTop;
+    // Pierre lands an in-range position target one sticky header (32px) above it and clamps
+    // one past the end to the end, so the end itself must be passed out of range.
+    const position = pending;
     pending = null;
-    if (position > 0) handle.scrollTo({ type: "position", position });
+    if (position > 0) handle.scrollTo({ type: "position", position: position + 32 });
   };
   return {
     update(nextScopeKey: string | null, nextSettled: boolean, nextLoadMore: (() => void) | null) {
