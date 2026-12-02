@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { msg, type Msg } from "gt-i18n";
 import { useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
@@ -23,6 +24,7 @@ import { preferencesAtom } from "../../state/preferences.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { NOT_AVAILABLE_YET } from "./controls.tsx";
 import { useSettingsEnvironmentMenu } from "./EnvironmentPicker.tsx";
@@ -476,6 +478,7 @@ function settingsSections(input: {
 
 export function SettingsScreen() {
   const theme = useTheme();
+  const insets = useSafeArea("bottom");
   const navigation = useNavigation<Navigation>();
   const splitRole = useSplitRole();
   const selectedSplitDetail = useSelectedSplitDetail("SettingsTab");
@@ -515,7 +518,12 @@ export function SettingsScreen() {
         search={{ placeholder: m(msg("Search settings")), onChange: setQuery }}
         {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}
       />
-      <ScrollPage gap={28} paddingTop={8} paddingBottom={24} background={theme.screen}>
+      <ScrollPage
+        gap={28}
+        paddingTop={8}
+        paddingBottom={Platform.OS === "android" ? insets.bottom + 96 : 24}
+        background={theme.screen}
+      >
         {sections.length === 0 ? (
           <View key="empty" layout={{ paddingLeft: 16, paddingRight: 16 }}>
             <Text

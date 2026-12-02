@@ -3,9 +3,11 @@ package com.t3tools.nitrotrial
 import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent
+import androidx.core.view.WindowCompat
 import com.margelo.nitro.app.t3clerk.HybridT3Clerk
 import com.margelo.nitro.app.t3platform.HybridT3Platform
 import com.margelo.nitro.app.t3uikit.HybridT3UIKit
+import com.margelo.nitro.navigation.AndroidNavigationChrome
 import com.margelo.nitroui.runtime.NitroActivity
 import org.json.JSONObject
 
@@ -15,6 +17,8 @@ class MainActivity : NitroActivity() {
     System.loadLibrary("ghostty-vt")
     HybridT3Platform.startStartupPrefetch(applicationContext)
     super.onCreate(savedInstanceState)
+    WindowCompat.setDecorFitsSystemWindows(window, false)
+    AndroidNavigationChrome.applyWindowChrome(this)
     if (savedInstanceState == null) {
       forwardIntent(intent)
     }

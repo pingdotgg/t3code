@@ -18,6 +18,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialogFragment
 import com.google.android.material.bottomsheet.BottomSheetDragHandleView
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.callAndForget
+import com.margelo.nitro.navigation.AndroidNavigationChrome
 import com.margelo.nitro.renderer.AndroidHost
 import com.margelo.nitro.renderer.Frame
 import com.margelo.nitro.renderer.HybridViewController
@@ -135,8 +136,10 @@ class SheetModalFragment : BottomSheetDialogFragment() {
     savedInstanceState: Bundle?,
   ): View {
     val context = requireContext()
+    val palette = AndroidNavigationChrome.paletteFor(context)
     val root = LinearLayout(context).apply {
       orientation = LinearLayout.VERTICAL
+      setBackgroundColor(palette.headerBg)
       layoutParams = ViewGroup.LayoutParams(
         ViewGroup.LayoutParams.MATCH_PARENT,
         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -150,7 +153,10 @@ class SheetModalFragment : BottomSheetDialogFragment() {
         ViewGroup.LayoutParams.WRAP_CONTENT,
       ).apply { gravity = Gravity.CENTER_HORIZONTAL },
     )
-    contentContainer = FragmentContainerView(context).apply { id = View.generateViewId() }
+    contentContainer = FragmentContainerView(context).apply {
+      id = View.generateViewId()
+      setBackgroundColor(palette.screenBg)
+    }
     root.addView(
       contentContainer,
       LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f),

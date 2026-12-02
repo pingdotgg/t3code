@@ -1,30 +1,42 @@
 package com.margelo.nitro.app.t3uikit
 
 import android.content.Context
-import android.content.res.Configuration
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.Drawable
+import android.graphics.drawable.GradientDrawable
+import android.text.TextUtils
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
+import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupMenu
+import android.widget.ProgressBar
 import android.widget.SearchView
+import android.widget.TextView
 import android.widget.Toolbar
 import androidx.fragment.app.FragmentActivity
-import java.util.WeakHashMap
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.callAndForget
+import com.margelo.nitro.navigation.AndroidNavigationChrome
 import com.margelo.nitro.renderer.ActivityAttachment
 import com.margelo.nitro.renderer.AndroidHost
 import com.margelo.nitro.renderer.NativeView
 import com.margelo.nitro.renderer.NitroViewGroup
 import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
+import java.util.WeakHashMap
+import kotlin.math.roundToInt
 
-// Configures the hosting NavigationStack's native Android Toolbar (title, subtitle, status,
-// search, filter menu, actions, overflow menu, and compose button).
+// Configures the hosting NavigationStack's native Android Toolbar (brand title, dropdown switcher,
+// connection status, subtitle, search, filter menu, actions, and overflow menu).
 class HybridNavigationBarItems
 private constructor(
   override val nativeState: ViewState,
@@ -95,14 +107,8 @@ private constructor(
       dirty = true
     }
 
+  // Android places Compose in the floating FAB or Material NavigationRail, never in the top header.
   override var railCompose: Boolean = false
-    set(value) {
-      if (field != value) {
-        field = value
-        dirty = true
-      }
-    }
-
   override var materialBackground: Boolean = false
   override var minimization: String = "never"
 
@@ -132,26 +138,32 @@ private constructor(
   private var onStatusTitlePressed: Callback<() -> Unit>? = null
   private var configuredToolbar: Toolbar? = null
   private var lastSignature: String? = null
-  private var lastDarkMode: Boolean? = null
-
+  private var lastTitleSignature: String? = null
   private var wasShown = false
+
+  private val chromeListener: () -> Unit = {
+    lastSignature = null
+    lastTitleSignature = null
+    applyToToolbar()
+  }
 
   private val titleGuardListener = ViewTreeObserver.OnPreDrawListener {
     val shown = isHostFragmentVisible()
     if (shown && !wasShown) {
       wasShown = true
       lastSignature = null
+      lastTitleSignature = null
       applyToToolbar()
     } else if (!shown && wasShown) {
       clearToolbar()
     } else if (shown) {
       val toolbar = configuredToolbar
-      if (toolbar != null) {
-        val expected = desiredTitle()
-        if (expected != null && toolbar.title?.toString() != expected) {
+      if (toolbar != null && !usesCustomTitleView()) {
+        val expected = leadingTitle
+        if (!expected.isNullOrEmpty() && toolbar.title?.toString() != expected) {
           toolbar.title = expected
         }
-        val expectedSub = if (!statusTitle.isNullOrEmpty()) leadingTitle else leadingSubtitle
+        val expectedSub = leadingSubtitle
         if (toolbar.subtitle?.toString() != expectedSub) {
           toolbar.subtitle = expectedSub
         }
@@ -159,6 +171,9 @@ private constructor(
     }
     true
   }
+
+  private fun usesCustomTitleView(): Boolean =
+    !statusTitle.isNullOrEmpty() || leadingTitleBrand || titleMenu.isNotEmpty()
 
   private fun isHostFragmentVisible(): Boolean {
     if (!nativeState.view.isAttachedToWindow) return false
@@ -173,16 +188,17 @@ private constructor(
   override fun onActivityAttached(activity: FragmentActivity) {
     configuredToolbar = null
     lastSignature = null
-    lastDarkMode = null
+    lastTitleSignature = null
     nativeState.view.post {
       applyToToolbar()
-      HybridT3UIKit.styleTabBar(activity)
+      AndroidNavigationChrome.applyWindowChrome(activity)
     }
   }
 
   override fun onActivityDetached() {
     configuredToolbar = null
     lastSignature = null
+    lastTitleSignature = null
   }
 
   override fun setOnTitleMenuSelected(listener: Callback<(id: String) -> Unit>?) {
@@ -213,12 +229,6 @@ private constructor(
     }
   }
 
-  private fun desiredTitle(): String? = when {
-    !statusTitle.isNullOrEmpty() -> statusTitle
-    !leadingTitle.isNullOrEmpty() -> if (titleMenu.isNotEmpty()) "${leadingTitle} ▾" else leadingTitle
-    else -> null
-  }
-
   private fun findHostingToolbar(): Toolbar? {
     var current = nativeState.view.parent
     while (current is ViewGroup) {
@@ -231,10 +241,6 @@ private constructor(
     return null
   }
 
-  private fun isDarkMode(context: Context): Boolean =
-    (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-      Configuration.UI_MODE_NIGHT_YES
-
   private fun tintedIcon(context: Context, name: String, tint: Int): Drawable? {
     val id = context.resources.getIdentifier(name, "drawable", context.packageName)
     if (id == 0) return null
@@ -243,26 +249,230 @@ private constructor(
     }
   }
 
-  private fun styleToolbar(toolbar: Toolbar) {
-    val dark = isDarkMode(toolbar.context)
-    val bg = if (dark) 0xFF0B0B0B.toInt() else 0xFFFFFFFF.toInt()
-    val fg = if (dark) 0xFFFAFAFA.toInt() else 0xFF18181B.toInt()
-    val sub = if (dark) 0xFFA1A1AA.toInt() else 0xFF71717A.toInt()
-    toolbar.setBackgroundColor(bg)
-    toolbar.setTitleTextColor(fg)
-    toolbar.setSubtitleTextColor(sub)
-    toolbar.navigationIcon?.mutate()?.setTint(fg)
-    toolbar.overflowIcon?.mutate()?.setTint(fg)
-    (toolbar.parent as? View)?.setBackgroundColor(bg)
+  private fun removeCustomTitleView(toolbar: Toolbar) {
+    for (i in toolbar.childCount - 1 downTo 0) {
+      if (toolbar.getChildAt(i).tag == CUSTOM_TITLE_TAG) {
+        toolbar.removeViewAt(i)
+      }
+    }
+  }
+
+  private fun dp(context: Context, value: Float): Int =
+    (value * context.resources.displayMetrics.density).roundToInt()
+
+  private fun buildBrandTitleView(
+    context: Context,
+    palette: AndroidNavigationChrome.Palette,
+  ): View {
+    val row = LinearLayout(context).apply {
+      tag = CUSTOM_TITLE_TAG
+      orientation = LinearLayout.HORIZONTAL
+      gravity = Gravity.CENTER_VERTICAL
+      contentDescription = "T3 Code"
+    }
+    val wordmarkId = context.resources.getIdentifier("ic_t3_wordmark", "drawable", context.packageName)
+    if (wordmarkId != 0) {
+      val mark = ImageView(context).apply {
+        setImageResource(wordmarkId)
+        setColorFilter(palette.headerFg)
+        scaleType = ImageView.ScaleType.FIT_CENTER
+      }
+      row.addView(mark, LinearLayout.LayoutParams(dp(context, 25f), dp(context, 15f)))
+    }
+    val codeLabel = TextView(context).apply {
+      text = "Code"
+      setTextColor(palette.headerMuted)
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
+      typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+      letterSpacing = -0.024f
+      maxLines = 1
+    }
+    row.addView(
+      codeLabel,
+      LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.WRAP_CONTENT,
+        ViewGroup.LayoutParams.WRAP_CONTENT,
+      ).apply { marginStart = dp(context, 5.25f) },
+    )
+    val badge = TextView(context).apply {
+      text = "BETA"
+      setTextColor(palette.headerMuted)
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+      typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+      letterSpacing = 0.1f
+      maxLines = 1
+      setPadding(dp(context, 5.25f), dp(context, 1.75f), dp(context, 5.25f), dp(context, 1.75f))
+      background = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dp(context, 99f).toFloat()
+        setColor(palette.subtleBg)
+      }
+    }
+    row.addView(
+      badge,
+      LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.WRAP_CONTENT,
+        ViewGroup.LayoutParams.WRAP_CONTENT,
+      ).apply { marginStart = dp(context, 5.25f) },
+    )
+    return row
+  }
+
+  private fun buildStatusTitleView(
+    context: Context,
+    palette: AndroidNavigationChrome.Palette,
+    label: String,
+    progress: Boolean,
+  ): View {
+    val row = LinearLayout(context).apply {
+      tag = CUSTOM_TITLE_TAG
+      orientation = LinearLayout.HORIZONTAL
+      gravity = Gravity.CENTER_VERTICAL
+      contentDescription = label
+      setOnClickListener { onStatusTitlePressed?.callAndForget() }
+    }
+    if (progress) {
+      val spinner = ProgressBar(context, null, android.R.attr.progressBarStyleSmall).apply {
+        indeterminateTintList = ColorStateList.valueOf(palette.headerMuted)
+      }
+      row.addView(spinner, LinearLayout.LayoutParams(dp(context, 18f), dp(context, 18f)))
+    }
+    val text = TextView(context).apply {
+      this.text = label
+      setTextColor(palette.headerMuted)
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+      typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+      maxLines = 1
+      ellipsize = TextUtils.TruncateAt.END
+    }
+    row.addView(
+      text,
+      LinearLayout.LayoutParams(
+        ViewGroup.LayoutParams.WRAP_CONTENT,
+        ViewGroup.LayoutParams.WRAP_CONTENT,
+      ).apply { if (progress) marginStart = dp(context, 7f) },
+    )
+    return row
+  }
+
+  private fun buildTitleDropdownView(
+    context: Context,
+    palette: AndroidNavigationChrome.Palette,
+    label: String,
+  ): View {
+    val row = LinearLayout(context).apply {
+      tag = CUSTOM_TITLE_TAG
+      orientation = LinearLayout.HORIZONTAL
+      gravity = Gravity.CENTER_VERTICAL
+      contentDescription = "$label, switch list"
+      setPadding(0, dp(context, 6f), dp(context, 8f), dp(context, 6f))
+      setOnClickListener { anchor ->
+        val popup = PopupMenu(anchor.context, anchor, Gravity.START)
+        titleMenu.forEachIndexed { idx, entry ->
+          val item = popup.menu.add(Menu.NONE, idx, idx, entry.title)
+          item.isCheckable = true
+          item.isChecked = entry.on
+        }
+        popup.setOnMenuItemClickListener { item ->
+          val chosen = titleMenu.getOrNull(item.itemId) ?: return@setOnMenuItemClickListener false
+          onTitleMenuSelected?.callAndForget(chosen.id)
+          true
+        }
+        popup.show()
+      }
+    }
+    val text = TextView(context).apply {
+      this.text = label
+      setTextColor(palette.headerFg)
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+      typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
+      letterSpacing = -0.02f
+      maxLines = 1
+      ellipsize = TextUtils.TruncateAt.END
+    }
+    row.addView(text)
+    val chevronId = context.resources.getIdentifier("ic_t3_chevron_down", "drawable", context.packageName)
+    if (chevronId != 0) {
+      val chevron = ImageView(context).apply {
+        setImageResource(chevronId)
+        setColorFilter(palette.headerMuted)
+      }
+      row.addView(
+        chevron,
+        LinearLayout.LayoutParams(dp(context, 18f), dp(context, 18f)).apply {
+          marginStart = dp(context, 4f)
+        },
+      )
+    }
+    return row
+  }
+
+  private fun styleToolbar(toolbar: Toolbar, palette: AndroidNavigationChrome.Palette) {
+    toolbar.setBackgroundColor(palette.headerBg)
+    toolbar.setTitleTextColor(palette.headerFg)
+    toolbar.setSubtitleTextColor(palette.headerMuted)
+    toolbar.navigationIcon?.mutate()?.setTint(palette.headerFg)
+    toolbar.overflowIcon?.mutate()?.setTint(palette.headerFg)
+    (toolbar.parent as? View)?.setBackgroundColor(palette.headerBg)
+    for (i in 0 until toolbar.childCount) {
+      val child = toolbar.getChildAt(i)
+      if (child is TextView && child.tag != CUSTOM_TITLE_TAG) {
+        if (!toolbar.subtitle.isNullOrEmpty() && child.text == toolbar.subtitle) {
+          child.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+          child.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+          child.setTextColor(palette.headerMuted)
+        } else if (child.text == toolbar.title) {
+          child.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+          child.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
+          child.setTextColor(palette.headerFg)
+        }
+      }
+    }
+  }
+
+  private fun styleSearchView(searchView: SearchView, palette: AndroidNavigationChrome.Palette) {
+    fun walk(view: View) {
+      when (view) {
+        is EditText -> {
+          view.setTextColor(palette.headerFg)
+          view.setHintTextColor(palette.headerMuted)
+          view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+          view.background = null
+        }
+        is ImageView -> {
+          view.setColorFilter(palette.headerFg)
+        }
+        is ViewGroup -> {
+          val idName = runCatching { view.resources.getResourceEntryName(view.id) }.getOrNull()
+          if (idName == "search_plate" || idName == "submit_area") {
+            view.setBackgroundColor(Color.TRANSPARENT)
+          }
+          for (i in 0 until view.childCount) walk(view.getChildAt(i))
+        }
+      }
+    }
+    walk(searchView)
+  }
+
+  private fun isFilterCustomized(): Boolean {
+    if (filters.isEmpty()) return false
+    val firstByGroup = HashSet<String>()
+    for (filter in filters) {
+      val isFirstInGroup = firstByGroup.add(filter.group)
+      if (!isFirstInGroup && filter.on) return true
+    }
+    return false
   }
 
   private fun clearToolbar() {
     val toolbar = configuredToolbar ?: return
     configuredToolbar = null
     lastSignature = null
+    lastTitleSignature = null
     wasShown = false
     if (activeOwnerByToolbar[toolbar] === this) {
       activeOwnerByToolbar.remove(toolbar)
+      removeCustomTitleView(toolbar)
       toolbar.subtitle = null
       toolbar.menu.clear()
       toolbar.setOnMenuItemClickListener(null)
@@ -279,51 +489,82 @@ private constructor(
     configuredToolbar = toolbar
     wasShown = true
     activeOwnerByToolbar[toolbar] = this
-    styleToolbar(toolbar)
-    runCatching { HybridT3UIKit.styleTabBar(AndroidHost.activity) }
+    val palette = AndroidNavigationChrome.paletteFor(toolbar.context)
 
-    val effectiveTitle = desiredTitle()
-    if (effectiveTitle != null) {
-      toolbar.title = effectiveTitle
+    val titleSig = buildString {
+      append(palette.headerBg).append('|').append(palette.headerFg).append('|')
+      append(palette.headerMuted).append('|').append(palette.subtleBg).append('|')
+      append(statusTitle ?: "").append('|').append(statusProgress).append('|')
+      append(leadingTitleBrand).append('|').append(leadingTitle ?: "").append('|')
+      append(leadingSubtitle ?: "").append('|')
+      titleMenu.forEach { append(it.id).append(':').append(it.on).append(',') }
     }
-    toolbar.subtitle = if (!statusTitle.isNullOrEmpty()) leadingTitle else leadingSubtitle
-
-    if (!statusTitle.isNullOrEmpty() && onStatusTitlePressed != null) {
-      toolbar.setOnClickListener { onStatusTitlePressed?.callAndForget() }
-    } else if (titleMenu.isNotEmpty() && onTitleMenuSelected != null) {
-      toolbar.setOnClickListener { anchor ->
-        val popup = PopupMenu(anchor.context, anchor)
-        titleMenu.forEachIndexed { idx, entry ->
-          val item = popup.menu.add(Menu.NONE, idx, idx, entry.title)
-          item.isCheckable = true
-          item.isChecked = entry.on
-        }
-        popup.setOnMenuItemClickListener { item ->
-          val chosen = titleMenu.getOrNull(item.itemId) ?: return@setOnMenuItemClickListener false
-          onTitleMenuSelected?.callAndForget(chosen.id)
-          true
-        }
-        popup.show()
-      }
-    } else {
+    if (titleSig != lastTitleSignature) {
+      lastTitleSignature = titleSig
+      removeCustomTitleView(toolbar)
       toolbar.setOnClickListener(null)
+      val status = statusTitle
+      when {
+        !status.isNullOrEmpty() -> {
+          toolbar.title = ""
+          toolbar.subtitle = null
+          toolbar.addView(
+            buildStatusTitleView(toolbar.context, palette, status, statusProgress),
+            Toolbar.LayoutParams(
+              ViewGroup.LayoutParams.WRAP_CONTENT,
+              ViewGroup.LayoutParams.WRAP_CONTENT,
+              Gravity.CENTER_VERTICAL or Gravity.START,
+            ),
+          )
+        }
+        leadingTitleBrand -> {
+          toolbar.title = ""
+          toolbar.subtitle = null
+          toolbar.addView(
+            buildBrandTitleView(toolbar.context, palette),
+            Toolbar.LayoutParams(
+              ViewGroup.LayoutParams.WRAP_CONTENT,
+              ViewGroup.LayoutParams.WRAP_CONTENT,
+              Gravity.CENTER_VERTICAL or Gravity.START,
+            ),
+          )
+        }
+        titleMenu.isNotEmpty() -> {
+          toolbar.title = ""
+          toolbar.subtitle = null
+          toolbar.addView(
+            buildTitleDropdownView(toolbar.context, palette, leadingTitle ?: ""),
+            Toolbar.LayoutParams(
+              ViewGroup.LayoutParams.WRAP_CONTENT,
+              ViewGroup.LayoutParams.WRAP_CONTENT,
+              Gravity.CENTER_VERTICAL or Gravity.START,
+            ),
+          )
+        }
+        else -> {
+          if (!leadingTitle.isNullOrEmpty()) {
+            toolbar.title = leadingTitle
+          }
+          toolbar.subtitle = leadingSubtitle
+        }
+      }
     }
+    styleToolbar(toolbar, palette)
 
-    val dark = isDarkMode(toolbar.context)
-    val iconTint = if (dark) 0xFFFAFAFA.toInt() else 0xFF18181B.toInt()
+    val iconTint = palette.headerFg
+    val filterCustomized = isFilterCustomized()
     val signature = buildString {
-      append(dark).append('|')
+      append(iconTint).append('|').append(palette.headerBg).append('|')
       append(searchPlaceholder ?: "").append('|')
-      append(railCompose).append('|')
+      append(filterCustomized).append('|')
       filters.forEach { append(it.id).append(':').append(it.on).append(',') }
       append('|')
       actions.forEach { append(it.id).append(':').append(it.title).append(':').append(it.systemImage).append(',') }
       append('|')
       menuItems.forEach { append(it.id).append(':').append(it.title).append(':').append(it.on).append(':').append(it.disabled).append(',') }
     }
-    if (signature == lastSignature && lastDarkMode == dark) return
+    if (signature == lastSignature) return
     lastSignature = signature
-    lastDarkMode = dark
 
     val menu = toolbar.menu
     menu.clear()
@@ -331,10 +572,11 @@ private constructor(
     val searchText = searchPlaceholder
     if (searchText != null) {
       val searchItem = menu.add(Menu.NONE, ID_SEARCH, 0, searchText)
-      searchItem.setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM or MenuItem.SHOW_AS_ACTION_COLLAPSE_ACTION_VIEW)
+      searchItem.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS or MenuItem.SHOW_AS_ACTION_COLLAPSE_ACTION_VIEW)
       tintedIcon(toolbar.context, "ic_t3_search", iconTint)?.let { searchItem.icon = it }
       val searchView = SearchView(toolbar.context).apply {
         queryHint = searchText
+        maxWidth = Integer.MAX_VALUE
         setOnQueryTextListener(
           object : SearchView.OnQueryTextListener {
             override fun onQueryTextSubmit(query: String?): Boolean {
@@ -353,17 +595,12 @@ private constructor(
           false
         }
       }
+      styleSearchView(searchView, palette)
       searchItem.actionView = searchView
     }
 
-    if (railCompose) {
-      val composeItem = menu.add(Menu.NONE, ID_COMPOSE, 1, "New chat")
-      tintedIcon(toolbar.context, "ic_t3_compose", iconTint)?.let { composeItem.icon = it }
-      composeItem.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
-    }
-
     actions.forEachIndexed { index, action ->
-      val order = if (action.id == "__inspector_close__") 60 else 10 + index
+      val order = if (action.id == "inspector-close" || action.id == "__inspector_close__") 60 else 10 + index
       val item = menu.add(Menu.NONE, ID_ACTION_BASE + index, order, action.title)
       val iconName = when (action.systemImage) {
         "plus" -> "ic_t3_plus"
@@ -373,6 +610,7 @@ private constructor(
         "globe" -> "ic_t3_globe"
         "xmark" -> "ic_t3_close"
         "sidebar.right" -> "ic_t3_sidebar_right"
+        "sidebar.left" -> "ic_t3_sidebar_left"
         "list.bullet" -> "ic_t3_list"
         "arrow.up.left.and.arrow.down.right" -> "ic_t3_expand"
         "iphone" -> "ic_t3_iphone"
@@ -380,6 +618,8 @@ private constructor(
         "info.circle" -> "ic_t3_info"
         "chevron.left" -> "ic_t3_chevron_left"
         "doc.text" -> "ic_t3_doc_text"
+        "arrow.triangle.branch" -> "ic_t3_git_branch"
+        "exclamationmark.triangle" -> "ic_t3_warning"
         else -> null
       }
       val icon = iconName?.let { tintedIcon(toolbar.context, it, iconTint) }
@@ -393,8 +633,9 @@ private constructor(
 
     if (filters.isNotEmpty()) {
       val filterItem = menu.add(Menu.NONE, ID_FILTER, 50, "Filter")
-      tintedIcon(toolbar.context, "ic_t3_filter", iconTint)?.let { filterItem.icon = it }
-      filterItem.setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+      val filterIconName = if (filterCustomized) "ic_t3_filter_filled" else "ic_t3_filter"
+      tintedIcon(toolbar.context, filterIconName, iconTint)?.let { filterItem.icon = it }
+      filterItem.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
     }
 
     menuItems.forEachIndexed { index, entry ->
@@ -410,16 +651,14 @@ private constructor(
     toolbar.setOnMenuItemClickListener { item ->
       val id = item.itemId
       when {
-        id == ID_COMPOSE -> {
-          HybridT3UIKit.composeTabCallback?.callAndForget()
-          true
-        }
         id == ID_FILTER -> {
-          val popup = PopupMenu(toolbar.context, toolbar)
+          val anchor = toolbar.findViewById<View>(ID_FILTER) ?: toolbar
+          val popup = PopupMenu(toolbar.context, anchor, Gravity.END)
           filters.forEachIndexed { idx, filter ->
             val menuItem = popup.menu.add(Menu.NONE, idx, idx, filter.title)
             menuItem.isCheckable = true
             menuItem.isChecked = filter.on
+            menuItem.isEnabled = filter.disabled != true
           }
           popup.setOnMenuItemClickListener { chosen ->
             val filter = filters.getOrNull(chosen.itemId) ?: return@setOnMenuItemClickListener false
@@ -452,11 +691,13 @@ private constructor(
       object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(v: View) {
           dirty = false
+          AndroidNavigationChrome.addListener(chromeListener)
           v.viewTreeObserver.addOnPreDrawListener(titleGuardListener)
           v.post { applyToToolbar() }
         }
 
         override fun onViewDetachedFromWindow(v: View) {
+          AndroidNavigationChrome.removeListener(chromeListener)
           v.viewTreeObserver.removeOnPreDrawListener(titleGuardListener)
           clearToolbar()
         }
@@ -466,8 +707,8 @@ private constructor(
 
   companion object : HybridNavigationBarItemsSpec.Companion {
     private val activeOwnerByToolbar = WeakHashMap<Toolbar, HybridNavigationBarItems>()
+    private const val CUSTOM_TITLE_TAG = "t3_custom_title"
     private const val ID_SEARCH = 1001
-    private const val ID_COMPOSE = 1002
     private const val ID_FILTER = 1003
     private const val ID_ACTION_BASE = 2000
     private const val ID_MENU_BASE = 3000

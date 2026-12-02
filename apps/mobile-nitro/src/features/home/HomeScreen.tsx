@@ -42,6 +42,7 @@ import {
 import { foldSearchQuery, rankMessageMatches } from "@t3tools/shared/paletteSearch";
 import { msg } from "gt-i18n";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { Platform } from "nitro-ui-core";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import {
@@ -81,7 +82,12 @@ import {
 import { pendingThreadOrderAtom } from "../../state/threadOrder.ts";
 import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
 import { MenuChips } from "../../ui/MenuChips.tsx";
-import { type FilterGroup, filterGroup, NavigationBar } from "../../ui/NavigationBar.tsx";
+import {
+  type FilterGroup,
+  filterGroup,
+  filterMenu,
+  NavigationBar,
+} from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { isListScrolling, waitForScrollIdle } from "../../ui/uikit.ts";
 import { HostPressurePill } from "./HostPressurePill.tsx";
@@ -291,7 +297,7 @@ function ChatsContent() {
   const focused = useIsFocused();
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("left", "right");
+  const insets = useSafeArea("left", "right", "bottom");
   const stackNavigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const splitRole = useSplitRole();
   const selectedSplitDetail = useSelectedSplitDetail("Chats");
@@ -692,17 +698,23 @@ function ChatsContent() {
                 };
 
   const [rows] = useState(() => createListDataSource<Rows>({ isContentEqualByType: rowContent }));
+  const listBottomPadding = Platform.OS === "android" ? insets.bottom + 88 : 16;
   const chatsList = useMemo(
     () => (
       <List
         dataSource={rows}
         renderers={renderers}
         estimatedItemSize={72}
-        contentPadding={{ left: insets.left, right: insets.right, top: 0, bottom: 16 }}
+        contentPadding={{
+          left: insets.left,
+          right: insets.right,
+          top: 0,
+          bottom: listBottomPadding,
+        }}
         layout={{ flex: 1 }}
       />
     ),
-    [rows, insets.left, insets.right],
+    [rows, insets.left, insets.right, listBottomPadding],
   );
 
   const hasAnyThreads =
@@ -717,8 +729,9 @@ function ChatsContent() {
   // Chats stays mounted under a thread. Submit rows only when Chats is visible.
   useEffect(() => {
     if (!focused || !hasAnyThreads) return;
+    // Android keeps Environment/Project filters in the header's funnel menu like apps/mobile.
     const chips =
-      environmentCount > 0
+      Platform.OS !== "android" && environmentCount > 0
         ? [{ type: "chips" as const, key: `chips:${chipsKey}`, data: { groups: chipGroups } }]
         : [];
     const listRows: ListItem<Rows>[] = [];
@@ -868,6 +881,9 @@ function ChatsContent() {
           placeholder: m(msg({ context: "search field placeholder" })`Search`),
           onChange: setQuery,
         }}
+        {...(Platform.OS === "android" && environmentCount > 0
+          ? { filters: filterMenu(chipGroups) }
+          : {})}
         railCompose
       />
       {hasAnyThreads ? (

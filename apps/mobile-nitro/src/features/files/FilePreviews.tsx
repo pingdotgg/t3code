@@ -1,6 +1,7 @@
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
 import { useCallback, useEffect, useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
 
@@ -53,7 +54,7 @@ export function ExternalFilePreview(props: {
       {url === null ? null : (
         <View layout={{ flexDirection: "row", gap: 12 }}>
           <Button
-            label={m(msg("Open in Safari"))}
+            label={Platform.OS === "android" ? m(msg("Open in Browser")) : m(msg("Open in Safari"))}
             icon="safari"
             tone="primary"
             onPress={() => openUrl(url)}
@@ -82,7 +83,10 @@ export function urlMenuItems(url: string | null, resolve: MessageResolver) {
         },
         {
           id: "open",
-          title: resolve(msg("Open in Safari")),
+          title:
+            Platform.OS === "android"
+              ? resolve(msg("Open in Browser"))
+              : resolve(msg("Open in Safari")),
           icon: "safari",
           onPress: () => openUrl(url),
         },

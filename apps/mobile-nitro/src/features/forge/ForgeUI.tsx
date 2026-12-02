@@ -1,5 +1,6 @@
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
 import { Text, TextInput, type TextInputRef, View } from "nitro-ui-renderer";
 
@@ -238,7 +239,16 @@ export function CommentComposer(props: {
         </Text>
       )}
       <LiquidGlassView
-        style={{ cornerRadius: COMPOSER_MIN_HEIGHT / 2 }}
+        style={{
+          cornerRadius: COMPOSER_MIN_HEIGHT / 2,
+          ...(Platform.OS === "android"
+            ? {
+                background: theme.composerSurface,
+                borderWidth: 1,
+                borderColor: theme.composerBorder,
+              }
+            : {}),
+        }}
         layout={{
           flexDirection: "row",
           alignItems: "flex-end",

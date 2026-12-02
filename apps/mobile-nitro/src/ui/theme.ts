@@ -2,11 +2,16 @@ import { useAtomValue } from "@effect/atom-react";
 import { ProjectIconColor } from "@t3tools/contracts";
 import {
   DEFAULT_MOBILE_THEME_ID,
+  flattenThemeColor,
   getMobileThemeVariables,
+  isDarkThemeColor,
   type MobileThemeAppearance,
+  type MobileThemeVariables,
   themeColorWithAlpha,
+  themeColorWithContrast,
 } from "@t3tools/shared/mobileTheme";
 import { useSyncExternalStore } from "react";
+import { Platform } from "nitro-ui-core";
 import { Appearance } from "nitro-ui-renderer";
 
 import { preferencesAtom } from "../state/preferences.ts";
@@ -71,6 +76,49 @@ const FIXED = {
   },
 } as const;
 
+const ANDROID_CARD_TEXT_ROLES = [
+  "--color-foreground-secondary",
+  "--color-foreground-muted",
+  "--color-placeholder",
+  "--color-primary-text",
+] as const;
+
+/** Mirrors apps/mobile's mobileThemeVariables.ts Android chrome & card derivation. */
+function applyAndroidThemeVariables(
+  variables: MobileThemeVariables,
+  themeId: ThemeId,
+  appearance: MobileThemeAppearance,
+): MobileThemeVariables {
+  const usesDefaultPalette = themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you";
+  const frame = themeColorWithAlpha(
+    variables[usesDefaultPalette ? "--color-row-hover" : "--color-drawer"],
+    1,
+  );
+  const screen = variables["--color-screen"];
+  const groupedCard =
+    appearance === "dark"
+      ? themeColorWithContrast(
+          variables["--color-grouped-card"],
+          [screen, flattenThemeColor(frame, screen)],
+          1.2,
+        )
+      : variables["--color-grouped-card"];
+  const readableOnCard = (role: (typeof ANDROID_CARD_TEXT_ROLES)[number]) =>
+    [role, themeColorWithContrast(variables[role], groupedCard)] as const;
+  return {
+    ...variables,
+    ...Object.fromEntries(ANDROID_CARD_TEXT_ROLES.map(readableOnCard)),
+    "--color-header": frame,
+    "--color-header-foreground": variables["--color-drawer-foreground"],
+    "--color-drawer": screen,
+    "--color-grouped-card": groupedCard,
+    "--color-composer-surface": themeColorWithAlpha(
+      groupedCard,
+      appearance === "dark" ? 0.94 : 0.96,
+    ),
+  };
+}
+
 /** apps/mobile's theme tokens for a color theme, under the names Nitro's components use. */
 function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
   const baseVariables = getMobileThemeVariables(
@@ -78,7 +126,7 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
     appearance,
   );
   const systemPalettes = themeId === "material-you" ? readSystemColorPalettes() : null;
-  const v =
+  const resolved =
     themeId === "material-you" && systemPalettes !== null
       ? materialYouPaletteToMobileThemeVariables(
           systemPalettes[appearance],
@@ -86,6 +134,10 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
           baseVariables,
         )
       : baseVariables;
+  const v =
+    Platform.OS === "android" && themeId !== "material-you"
+      ? applyAndroidThemeVariables(resolved, themeId, appearance)
+      : resolved;
   // Clerk's profile pages keep its build-time palette (the default theme) under any app theme.
   const clerk = getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, appearance);
   return {
@@ -96,6 +148,10 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
     clerkForegroundMuted: clerk["--color-foreground-muted"],
     clerkBorder: clerk["--color-border"],
     appearance,
+    header: flattenThemeColor(v["--color-header"], v["--color-screen"]),
+    headerForeground: v["--color-header-foreground"],
+    composerSurface: v["--color-composer-surface"],
+    composerBorder: v["--color-composer-border"],
     screen: v["--color-screen"],
     screenClear: themeColorWithAlpha(v["--color-screen"], 0),
     sheet: v["--color-sheet"],
@@ -238,4 +294,92 @@ export function projectChipColors(
 ): { background: string; foreground: string } {
   const foreground = PROJECT_ICON_COLORS[color ?? projectMonogramColor(title)];
   return { background: `${foreground}26`, foreground };
+}
+
+function floatingNavigationContainerColor(colors: MobileThemeVariables): string {
+  const screen = colors["--color-screen"];
+  const fill = flattenThemeColor(colors["--color-secondary"], screen);
+  if (!isDarkThemeColor(screen)) return fill;
+  return themeColorWithContrast(
+    fill,
+    [screen, flattenThemeColor(colors["--color-grouped-card"], screen)],
+    1.25,
+  );
+}
+
+function androidNavColors(colors: MobileThemeVariables, rail: boolean, floating: boolean) {
+  const screen = colors["--color-screen"];
+  const header = flattenThemeColor(colors["--color-header"], screen);
+  const containerColor = rail
+    ? header
+    : floating
+      ? floatingNavigationContainerColor(colors)
+      : flattenThemeColor(themeColorWithAlpha(colors["--color-header-foreground"], 0.05), header);
+  const indicatorColor = themeColorWithContrast(
+    floating && isDarkThemeColor(screen)
+      ? containerColor
+      : flattenThemeColor(colors["--color-secondary"], containerColor),
+    containerColor,
+    1.5,
+  );
+  return {
+    containerColor,
+    indicatorColor,
+    selectedColor: themeColorWithContrast(
+      flattenThemeColor(colors["--color-secondary-foreground"], indicatorColor),
+      [indicatorColor, containerColor],
+    ),
+    unselectedColor: floating
+      ? themeColorWithContrast(
+          flattenThemeColor(colors["--color-secondary-foreground"], containerColor),
+          containerColor,
+        )
+      : flattenThemeColor(colors["--color-header-foreground"], containerColor),
+  };
+}
+
+/** Encodes Android native chrome & navigation colors matching apps/mobile's exact contrast math. */
+export function buildAndroidChromeConfigJson(input: {
+  readonly theme: Theme;
+  readonly style: "one-ui" | "material";
+  readonly hasConnections: boolean;
+  readonly chatsTabIndex: number;
+}): string {
+  const { theme, style, hasConnections, chatsTabIndex } = input;
+  const v = theme.variables;
+  const screen = v["--color-screen"];
+  const headerBg = flattenThemeColor(v["--color-header"], screen);
+  const headerFg = flattenThemeColor(v["--color-header-foreground"], headerBg);
+  const headerMuted = flattenThemeColor(v["--color-foreground-muted"], headerBg);
+  const subtleBg = flattenThemeColor(v["--color-subtle"], headerBg);
+  const borderColor = flattenThemeColor(v["--color-border"], headerBg);
+  const floating = androidNavColors(v, false, true);
+  const docked = androidNavColors(v, false, false);
+  const rail = androidNavColors(v, true, false);
+  return JSON.stringify({
+    style,
+    dark: theme.appearance === "dark",
+    headerBg,
+    headerFg,
+    headerMuted,
+    screenBg: screen,
+    subtleBg,
+    borderColor,
+    floatingContainer: floating.containerColor,
+    floatingIndicator: floating.indicatorColor,
+    floatingSelected: floating.selectedColor,
+    floatingUnselected: floating.unselectedColor,
+    dockedContainer: docked.containerColor,
+    dockedIndicator: docked.indicatorColor,
+    dockedSelected: docked.selectedColor,
+    dockedUnselected: docked.unselectedColor,
+    railContainer: rail.containerColor,
+    railIndicator: rail.indicatorColor,
+    railSelected: rail.selectedColor,
+    railUnselected: rail.unselectedColor,
+    actionBg: v["--color-primary"],
+    actionFg: v["--color-primary-foreground"],
+    hasConnections,
+    chatsTabIndex,
+  });
 }

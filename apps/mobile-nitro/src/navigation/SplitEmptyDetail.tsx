@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-i18n";
+import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
 import { forgeListAtom } from "../features/forge/forgeList.tsx";
@@ -8,6 +9,7 @@ import { beginNewChat } from "../state/newChat.ts";
 import { workspaceConnections } from "../state/threadList.ts";
 import { Button } from "../ui/Button.tsx";
 import { Icon } from "../ui/Icon.tsx";
+import { NavigationBar } from "../ui/NavigationBar.tsx";
 import { useTheme } from "../ui/theme.ts";
 import { openNewChatWithDraft } from "./rootNavigation.ts";
 import { useOptionalSplitView } from "./splitView.ts";
@@ -30,14 +32,16 @@ export function SplitEmptyDetail(props: { readonly kind: SplitEmptyDetailKind })
 function ChatsEmptyDetail() {
   const m = useMessages();
   const environments = useAtomValue(workspaceConnections.environmentsAtom);
+  const showAction = Platform.OS !== "android" && environments.length > 0;
   return (
     <EmptyDetailFrame
+      headerTitle={m(msg("Threads"))}
       icon="sidebar.left"
       title={m(msg("Select a thread"))}
       detail={m(msg("Choose a thread from the sidebar or start a new thread."))}
-      actionLabel={environments.length > 0 ? m(msg("New thread")) : undefined}
+      actionLabel={showAction ? m(msg("New thread")) : undefined}
       onAction={
-        environments.length > 0
+        showAction
           ? () => {
               beginNewChat();
               openNewChatWithDraft();
@@ -54,6 +58,7 @@ function ForgeEmptyDetail() {
   if (list === "workflows") {
     return (
       <EmptyDetailFrame
+        headerTitle={m(msg({ context: "navigation tab, durable workflow runs" })`Workflows`)}
         icon="sidebar.left"
         title={m(msg("Select a workflow run"))}
         detail={m(msg("Choose a workflow run from the sidebar to inspect it."))}
@@ -65,6 +70,7 @@ function ForgeEmptyDetail() {
   }
   return (
     <EmptyDetailFrame
+      headerTitle={m(msg("Pull requests"))}
       icon="sidebar.left"
       title={m(msg("Select a pull request"))}
       detail={m(msg("Choose a pull request from the sidebar to review it."))}
@@ -77,6 +83,7 @@ function SimpleEmptyDetail(props: { readonly kind: "issues" | "settings" }) {
   if (props.kind === "settings") {
     return (
       <EmptyDetailFrame
+        headerTitle={m(msg("Settings"))}
         icon="sidebar.left"
         title={m(msg("Select a setting"))}
         detail={m(msg("Choose a page from the sidebar."))}
@@ -85,6 +92,7 @@ function SimpleEmptyDetail(props: { readonly kind: "issues" | "settings" }) {
   }
   return (
     <EmptyDetailFrame
+      headerTitle={m(msg({ context: "screen title, list of issues" })`Issues`)}
       icon="sidebar.left"
       title={m(msg("Select an issue"))}
       detail={m(msg("Choose an issue from the sidebar to read it."))}
@@ -93,6 +101,7 @@ function SimpleEmptyDetail(props: { readonly kind: "issues" | "settings" }) {
 }
 
 function EmptyDetailFrame(props: {
+  readonly headerTitle: string;
   readonly icon: string;
   readonly title: string;
   readonly detail: string;
@@ -111,6 +120,7 @@ function EmptyDetailFrame(props: {
       }}
       style={{ background: theme.screen }}
     >
+      {Platform.OS === "android" ? <NavigationBar title={{ text: props.headerTitle }} /> : null}
       <View layout={{ maxWidth: 360, alignItems: "center", gap: 12 }}>
         <Icon name={props.icon} size={34} color={theme.iconMuted} />
         <Text

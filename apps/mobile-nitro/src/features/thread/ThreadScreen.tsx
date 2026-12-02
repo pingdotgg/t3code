@@ -36,6 +36,7 @@ import {
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { msg, part, plural } from "gt-i18n";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import {
   createListDataSource,
@@ -814,7 +815,23 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       : []),
     ...(cwd === null || inspectorPreview !== undefined
       ? []
-      : [{ id: "files", title: m(msg("Files")), systemImage: "folder" }]),
+      : [
+          { id: "files", title: m(msg("Files")), systemImage: "folder" },
+          ...(Platform.OS === "android"
+            ? [
+                {
+                  id: "git",
+                  title: m(msg({ context: "screen title" })`Git`),
+                  systemImage: "arrow.triangle.branch",
+                },
+                {
+                  id: "terminal",
+                  title: m(msg({ context: "screen title" })`Terminal`),
+                  systemImage: "terminal",
+                },
+              ]
+            : []),
+        ]),
     ...(canUseInspector && cwd === null
       ? [{ id: "inspector", title: m(msg("Toggle inspector")), systemImage: "sidebar.right" }]
       : []),
@@ -1173,6 +1190,12 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                         openDevicePreview();
                       } else if (id === "browser") {
                         openBrowserPreview();
+                      } else if (id === "git") {
+                        if (canUseInspector) toggleInspectorMode("git");
+                        else navigation.push("GitOverview", { environmentId, threadId });
+                      } else if (id === "terminal") {
+                        if (canUseInspector) toggleInspectorMode("terminal");
+                        else navigation.push("ThreadTerminal", { environmentId, threadId });
                       } else if (id === "inspector") {
                         toggleInspectorMode(activeInspectorMode);
                       } else if (canUseInspector) {

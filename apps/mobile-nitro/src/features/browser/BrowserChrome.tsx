@@ -1,6 +1,7 @@
 import { isDarkThemeColor, themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg } from "gt-i18n";
 import type { ReactNode } from "react";
+import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
 import { Text, TextInput, View } from "nitro-ui-renderer";
 
@@ -77,7 +78,16 @@ function BrowserBar(
       <LiquidGlassView
         interactive
         colorScheme={scheme}
-        style={{ cornerRadius: FIELD_HEIGHT / 2 }}
+        style={{
+          cornerRadius: FIELD_HEIGHT / 2,
+          ...(Platform.OS === "android"
+            ? {
+                background: themeColorWithAlpha(ink, scheme === "dark" ? 0.1 : 0.06),
+                borderWidth: 1,
+                borderColor: themeColorWithAlpha(ink, scheme === "dark" ? 0.14 : 0.1),
+              }
+            : {}),
+        }}
         layout={{
           flex: 1,
           minWidth: 0,
@@ -147,7 +157,16 @@ export function RoundButton(props: {
     <LiquidGlassView
       interactive
       colorScheme={props.scheme}
-      style={{ cornerRadius: ROUND_BUTTON / 2 }}
+      style={{
+        cornerRadius: ROUND_BUTTON / 2,
+        ...(Platform.OS === "android"
+          ? {
+              background: themeColorWithAlpha(props.ink, props.scheme === "dark" ? 0.1 : 0.06),
+              borderWidth: 1,
+              borderColor: themeColorWithAlpha(props.ink, props.scheme === "dark" ? 0.14 : 0.1),
+            }
+          : {}),
+      }}
       layout={{
         width: ROUND_BUTTON,
         height: ROUND_BUTTON,

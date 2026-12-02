@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/pull-request-list";
 import { msg, part, plural, type Msg } from "gt-i18n";
 import type { ReactNode } from "react";
+import { Platform } from "nitro-ui-core";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { ChipRow, FilterMenuChip } from "../../ui/MenuChips.tsx";
@@ -312,21 +313,23 @@ export function PullRequestListFilters(props: {
   return (
     <ChipRow>
       {props.savedViewsMenu}
-      <FilterMenuChip
-        key="filters"
-        label={count ? String(count) : m(msg("Filters"))}
-        icon
-        active={count > 0}
-        accessibilityTitle={
-          count
-            ? m(
-                msg`${plural({ count }, { one: part`Filters, ${{ count }} active`, other: part`Filters, ${{ count }} active` })}`,
-              )
-            : m(msg("More filters"))
-        }
-        items={filters.more}
-        onSelect={select}
-      />
+      {Platform.OS === "android" ? null : (
+        <FilterMenuChip
+          key="filters"
+          label={count ? String(count) : m(msg("Filters"))}
+          icon
+          active={count > 0}
+          accessibilityTitle={
+            count
+              ? m(
+                  msg`${plural({ count }, { one: part`Filters, ${{ count }} active`, other: part`Filters, ${{ count }} active` })}`,
+                )
+              : m(msg("More filters"))
+          }
+          items={filters.more}
+          onSelect={select}
+        />
+      )}
       {filters.environmentLabel !== null ? (
         <FilterMenuChip
           key="environment"

@@ -23,6 +23,7 @@ import {
   useMemo,
   useState,
 } from "react";
+import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import {
   createListDataSource,
@@ -176,7 +177,7 @@ const renderers: ListRenderers<Rows> = {
 export function PullRequestsScreen() {
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("left", "right");
+  const insets = useSafeArea("left", "right", "bottom");
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const splitRole = useSplitRole();
   const selectedSplitDetail = useSelectedSplitDetail("PullRequests");
@@ -432,6 +433,7 @@ export function PullRequestsScreen() {
     }),
     [loadMore],
   );
+  const listBottomPadding = Platform.OS === "android" ? insets.bottom + 88 : 24;
   const pullRequestsList = useMemo(
     () => (
       <List
@@ -442,13 +444,13 @@ export function PullRequestsScreen() {
           left: insets.left,
           right: insets.right,
           top: 0,
-          bottom: 24,
+          bottom: listBottomPadding,
         }}
         refreshControl={{ refreshing, onRefresh }}
         layout={{ flex: 1 }}
       />
     ),
-    [insets.left, insets.right, onRefresh, refreshing, rows],
+    [insets.left, insets.right, listBottomPadding, onRefresh, refreshing, rows],
   );
 
   const forgeTitle = useForgeListTitle("pulls");
@@ -465,6 +467,9 @@ export function PullRequestsScreen() {
                 setQuery(text.trim());
               },
             }}
+            {...(Platform.OS === "android"
+              ? { filters: { items: filters.more, onSelect: filters.select } }
+              : {})}
           />
           {pullRequestsList}
         </View>

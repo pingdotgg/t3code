@@ -62,6 +62,7 @@ import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { memo, useEffect, useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
@@ -847,14 +848,24 @@ function MenuPopover(props: {
     if (item.type === "command" && item.command === "usage") openAppLink({ kind: "usage" });
   };
   return (
-    <View style={{ cornerRadius: 16 }} layout={{ overflow: "hidden" }}>
-      <LiquidGlassView
-        effect="clear"
-        tintColor={theme.glassSurface}
-        interactive={false}
-        isUserInteractionEnabled={false}
-        layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
-      />
+    <View
+      style={{
+        cornerRadius: 16,
+        ...(Platform.OS === "android"
+          ? { background: theme.glassFallback, borderWidth: 1, borderColor: theme.border }
+          : {}),
+      }}
+      layout={{ overflow: "hidden" }}
+    >
+      {Platform.OS === "android" ? null : (
+        <LiquidGlassView
+          effect="clear"
+          tintColor={theme.glassSurface}
+          interactive={false}
+          isUserInteractionEnabled={false}
+          layout={{ position: "absolute", top: 0, left: 0, right: 0, bottom: 0 }}
+        />
+      )}
       {label === null ? null : (
         <Text
           fontSize={11}

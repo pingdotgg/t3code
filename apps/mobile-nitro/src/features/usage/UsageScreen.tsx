@@ -18,6 +18,7 @@ import { collectExternalUsageLinks } from "@t3tools/shared/usageLimitsCopy";
 import { isModelCostUnknown, type DailyTotals, type MergedUsage } from "@t3tools/shared/usageMerge";
 import { msg, part, plural, type Msg } from "gt-i18n";
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { Platform } from "nitro-ui-core";
 import { useNavigation } from "nitro-ui-navigation";
 import { createListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
@@ -81,7 +82,7 @@ export function UsageScreen() {
   const m = useMessages();
   const viewOptions = VIEW_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
   const windowOptions = WINDOW_OPTIONS.map((option) => ({ ...option, label: m(option.label) }));
-  const insets = useSafeArea("left", "right");
+  const insets = useSafeArea("left", "right", "bottom");
   const [view, setView] = useState<UsageView>("limits");
   const [windowSelection, setWindowSelection] = useState(() => ({
     days: 30,
@@ -181,7 +182,7 @@ export function UsageScreen() {
 
   const blocks: { key: string; node: ReactNode }[] = [];
   const add = (key: string, node: ReactNode) => blocks.push({ key, node });
-  if (showEnvironmentFilter) {
+  if (Platform.OS !== "android" && showEnvironmentFilter) {
     add(
       "environments",
       <MenuChips
@@ -319,7 +320,12 @@ export function UsageScreen() {
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
-      <NavigationBar title={{ text: m(msg({ context: "screen title" })`Usage`) }} />
+      <NavigationBar
+        title={{ text: m(msg({ context: "screen title" })`Usage`) }}
+        {...(Platform.OS === "android" && environments.length > 0
+          ? { filters: environmentFilter }
+          : {})}
+      />
       <List
         dataSource={rows}
         renderers={renderers}
@@ -329,7 +335,7 @@ export function UsageScreen() {
           left: insets.left + 20,
           right: insets.right + 20,
           top: 8,
-          bottom: 18,
+          bottom: Platform.OS === "android" ? insets.bottom + 88 : 18,
         }}
         layout={{ flex: 1 }}
         {...(showingLimits || canReadDiagnostics

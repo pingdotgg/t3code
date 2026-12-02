@@ -49,6 +49,7 @@ import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { msg } from "gt-i18n";
 import * as Cause from "effect/Cause";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
@@ -1135,21 +1136,33 @@ export function Composer(props: {
           {message}
         </Text>
       )}
-      {/* apps/mobile's surface: untinted glass under a soft drop shadow. */}
+      {/* apps/mobile's surface: untinted glass on iOS; elevated card surface + border on Android. */}
       <View
         style={{
           cornerRadius: MIN_HEIGHT / 2,
-          boxShadow: [{ offsetX: 0, offsetY: 6, blurRadius: 28, color: theme.composerShadow }],
+          ...(Platform.OS === "android"
+            ? {
+                background: theme.composerSurface,
+                borderWidth: 1,
+                borderColor: theme.composerBorder,
+              }
+            : {
+                boxShadow: [
+                  { offsetX: 0, offsetY: 6, blurRadius: 28, color: theme.composerShadow },
+                ],
+              }),
         }}
       >
         <View style={{ cornerRadius: MIN_HEIGHT / 2 }} layout={{ overflow: "hidden" }}>
           {/* Glass behind the row, 1 pt past the clip, which trims UIKit's edge highlight the
               way apps/mobile's clipped GlassSurface does. */}
-          <LiquidGlassView
-            interactive={false}
-            isUserInteractionEnabled={false}
-            layout={{ position: "absolute", top: -1, left: -1, right: -1, bottom: -1 }}
-          />
+          {Platform.OS === "android" ? null : (
+            <LiquidGlassView
+              interactive={false}
+              isUserInteractionEnabled={false}
+              layout={{ position: "absolute", top: -1, left: -1, right: -1, bottom: -1 }}
+            />
+          )}
           {attachments.length > 0 || keptAttachments.length > 0 ? (
             <View layout={{ paddingLeft: 14, paddingRight: 14, paddingTop: 12, paddingBottom: 2 }}>
               <AttachmentStrip

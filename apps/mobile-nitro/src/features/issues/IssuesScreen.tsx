@@ -20,6 +20,7 @@ import type {
 } from "@t3tools/contracts";
 import { msg, type Msg } from "gt-i18n";
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { createListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-renderer";
 
@@ -251,7 +252,7 @@ const label = <Value extends string>(
 export function IssuesScreen() {
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("left", "right");
+  const insets = useSafeArea("left", "right", "bottom");
   const environments = useAtomValue(forgeEnvironmentsAtom);
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const [state, setState] = useState<IssueListState>("open");
@@ -519,7 +520,7 @@ export function IssuesScreen() {
             left: insets.left,
             right: insets.right,
             top: 0,
-            bottom: 16,
+            bottom: Platform.OS === "android" ? insets.bottom + 88 : 16,
           }}
           refreshControl={{ refreshing: pulled, onRefresh: refresh }}
           layout={{ flex: 1 }}
