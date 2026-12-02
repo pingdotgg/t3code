@@ -5,9 +5,9 @@ import {
   type ProjectId,
   type TerminalCwdNotFoundError,
 } from "@t3tools/contracts";
-import * as NodeCrypto from "node:crypto";
-
 import * as Context from "effect/Context";
+import * as Digest from "effect/crypto/Digest";
+import * as Hex from "effect/encoding/Hex";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -291,17 +291,18 @@ export const layerThreadWorktreeRestore = Layer.effect(
     // runs setup from this marker. It lives on disk and is keyed by checkout, so a restarted
     // server or a fork sharing the checkout still runs setup, once.
     const pendingSetupDir = path.join(stateDir, "pending-worktree-setup");
+    const digest = yield* Digest.Digest;
     const pendingSetupMarker = (worktreePath: string) =>
-      path.join(
-        pendingSetupDir,
-        NodeCrypto.createHash("sha256").update(path.resolve(worktreePath)).digest("hex"),
-      );
+      digest
+        .digest(Digest.sha256, new TextEncoder().encode(path.resolve(worktreePath)))
+        .pipe(Effect.map((hash) => path.join(pendingSetupDir, Hex.encode(hash))));
     const restoreLeased = Effect.fn("ThreadWorktreeRestore.restoreLeased")(
       function* (thread: WorktreeThread) {
         const result = yield* restore(thread);
         if (result === undefined) return;
         yield* fileSystem.makeDirectory(pendingSetupDir, { recursive: true }).pipe(
-          Effect.andThen(fileSystem.writeFileString(pendingSetupMarker(result.worktreePath), "")),
+          Effect.andThen(pendingSetupMarker(result.worktreePath)),
+          Effect.flatMap((marker) => fileSystem.writeFileString(marker, "")),
           Effect.catch((cause) =>
             Effect.logWarning("failed to record pending worktree setup", {
               threadId: thread.id,
@@ -326,7 +327,8 @@ export const layerThreadWorktreeRestore = Layer.effect(
         worktreePath,
       }: Pick<WorktreeThread, "projectId" | "worktreePath">) {
         if (worktreePath === null) return undefined;
-        const claimed = yield* fileSystem.remove(pendingSetupMarker(worktreePath)).pipe(
+        const claimed = yield* pendingSetupMarker(worktreePath).pipe(
+          Effect.flatMap((marker) => fileSystem.remove(marker)),
           Effect.as(true),
           Effect.orElseSucceed(() => false),
         );
