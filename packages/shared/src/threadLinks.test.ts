@@ -374,6 +374,11 @@ describe("thread links", () => {
     );
   });
 
+  it("keeps an escaped HTML opener's backtick as a code span", () => {
+    const markdown = '\\<span title="`"> [Thread](t3-thread://v2/env/id) `';
+    expect(replaceThreadLinks(markdown, () => "chip")).toBe(markdown);
+  });
+
   it("leaves links inside code spans and fences as written", () => {
     const markdown = [
       "Live [old](t3-thread://v1/t1), literal `[old](t3-thread://v1/t1)`.",

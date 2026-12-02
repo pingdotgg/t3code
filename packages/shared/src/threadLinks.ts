@@ -383,8 +383,9 @@ function parseMarkdown(markdown: string) {
 }
 
 // An HTML tag's quoted attribute may hold a backtick, which must not open a code span.
+// A backslash-escaped < is literal text, not a tag.
 const HTML_OPEN_TAG =
-  /<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>/g;
+  /(?<=(?:^|[^\\])(?:\\\\)*)<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>/g;
 
 // Masks whole tags, attribute links included, keeping offsets and line breaks.
 function maskBacktickTags(markdown: string) {
