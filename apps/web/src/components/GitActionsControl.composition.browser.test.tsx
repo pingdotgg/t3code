@@ -14,7 +14,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../test/render";
 import { GitActionsControl, PublishRepositoryDialog } from "./GitActionsControl";
 
-const publish = vi.hoisted(() => ({ run: vi.fn() }));
+const publish = vi.hoisted(() => ({ run: vi.fn(), isPending: false }));
 const commit = vi.hoisted(() => ({
   status: undefined as VcsStatusResult | undefined,
   run: vi.fn(),
@@ -32,13 +32,13 @@ vi.mock("~/state/query", () => ({
       ...commit.status,
       sources: [],
       versionControlSystems: [],
-      sourceControlProviders: [
-        {
-          kind: SourceControlProviderKind.make("github"),
-          label: "GitHub",
+      sourceControlProviders: [["github", "GitHub"] as const, ["gitlab", "GitLab"] as const].map(
+        ([kind, label]) => ({
+          kind: SourceControlProviderKind.make(kind),
+          label,
           status: "available",
           version: Option.none(),
-          installHint: "Install gh",
+          installHint: `Install ${label}`,
           detail: Option.none(),
           auth: {
             status: "authenticated",
@@ -46,8 +46,8 @@ vi.mock("~/state/query", () => ({
             host: Option.none(),
             detail: Option.none(),
           },
-        },
-      ],
+        }),
+      ),
     },
   }),
 }));
@@ -59,7 +59,7 @@ vi.mock("~/state/sourceControlActions", () => ({
   useVcsPullAction: vi.fn(),
   useSourceControlPublishRepositoryAction: () => ({
     isAllowed: true,
-    isPending: false,
+    isPending: publish.isPending,
     run: publish.run,
   }),
 }));
@@ -67,6 +67,7 @@ vi.mock("~/state/sourceControlActions", () => ({
 function setup() {
   commit.status = undefined;
   publish.run.mockReset();
+  publish.isPending = false;
   publish.run.mockReturnValue(new Promise(() => {}));
 }
 
@@ -101,6 +102,53 @@ it("keeps composition Enter in the repository path from publishing", async () =>
 
   await userEvent.keyboard("{Enter}");
   expect(publish.run).toHaveBeenCalledOnce();
+});
+
+it("keeps the submitted provider in the publish summary", async () => {
+  setup();
+  const published = Promise.withResolvers<unknown>();
+  publish.run.mockReturnValue(published.promise);
+  let offeredProviders = { gitlab: true };
+  const ui = () => (
+    <PublishRepositoryDialog
+      open
+      onOpenChange={() => {}}
+      environmentId={null}
+      threadRef={null}
+      gitCwd="/repo"
+      offeredProviders={offeredProviders}
+    />
+  );
+  await using screen = await render(ui());
+  await page.getByRole("radio", { name: "GitLab", exact: true }).click();
+  await page.getByRole("button", { name: "Next", exact: true }).click();
+  await page.getByRole("textbox", { name: "Repository" }).fill("demo/new-repository");
+  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  expect(publish.run).toHaveBeenCalledWith(expect.objectContaining({ provider: "gitlab" }));
+  publish.isPending = true;
+  offeredProviders = { gitlab: false };
+  await screen.rerender(ui());
+
+  const url = "https://gitlab.invalid/demo/new-repository";
+  await act(async () => {
+    published.resolve(
+      AsyncResult.success({
+        repository: { provider: "gitlab", nameWithOwner: "demo/new-repository", url, sshUrl: url },
+        remoteName: "origin",
+        remoteUrl: url,
+        branch: "main",
+        status: "pushed",
+      }),
+    );
+    await published.promise;
+  });
+  publish.isPending = false;
+  await screen.rerender(ui());
+  await expect.element(page.getByRole("heading", { name: "Repository published" })).toBeVisible();
+  expect(page.getByText(/^main is now live on /).element().textContent).toBe(
+    "main is now live on GitLab.",
+  );
+  await expect.element(page.getByRole("button", { name: "Open on GitLab" })).toBeVisible();
 });
 
 it("keeps edits to a retry selection when branch status arrives after the failure", async () => {
