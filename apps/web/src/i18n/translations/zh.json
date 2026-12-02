@@ -6113,6 +6113,7 @@
   "fc18975e50af8dca": "下一页加载失败。",
   "283ada62d3847554": "{count, plural, other {{count} 个项目}}",
   "7cae1b414ae74c6b": "暂时无法读取此跟踪器。",
+  "5dd4f4419aa3444e": "{environment} · {project}：{message}",
   "beea95f3311c84c0": "issue 导航路径",
   "c0926cae8b3e947a": "请先选择一个 issue",
   "86798f07ba2d7f4d": "搜索 issue",

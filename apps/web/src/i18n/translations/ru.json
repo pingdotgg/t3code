@@ -6106,6 +6106,7 @@
   "fc18975e50af8dca": "Не удалось загрузить следующую страницу.",
   "283ada62d3847554": "{count, plural, one {{count} проект} few {{count} проекта} many {{count} проектов} other {{count} проекта}}",
   "7cae1b414ae74c6b": "Сейчас не удаётся прочитать этот трекер.",
+  "5dd4f4419aa3444e": "{environment} · {project}: {message}",
   "beea95f3311c84c0": "Навигация по issue",
   "c0926cae8b3e947a": "Сначала выберите issue",
   "86798f07ba2d7f4d": "Поиск issue",

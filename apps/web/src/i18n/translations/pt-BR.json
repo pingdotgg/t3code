@@ -6107,6 +6107,7 @@
   "fc18975e50af8dca": "Falha ao carregar a próxima página.",
   "283ada62d3847554": "{count, plural, one {{count} projeto} other {{count} projetos}}",
   "7cae1b414ae74c6b": "Não é possível ler este rastreador agora.",
+  "5dd4f4419aa3444e": "{environment} · {project}: {message}",
   "beea95f3311c84c0": "Trilha das issues",
   "c0926cae8b3e947a": "Selecione uma issue primeiro",
   "86798f07ba2d7f4d": "Pesquisar issues",
