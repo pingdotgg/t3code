@@ -1094,10 +1094,13 @@ function Shelf(props: {
     <div
       className={cn(
         // Inset and rounded inside the well, so its hide highlight follows the well's corners.
-        // Chips start on the card's left edge: the stage's inset plus the card's own, enlarged.
-        "m-1.5 mt-0 flex flex-1 flex-col gap-2 rounded-item pt-1 pe-1.5 pb-1.5 ps-[calc(0.375rem+var(--sidebar-content-inset)*var(--row-card-zoom))]",
+        "m-1.5 mt-0 flex flex-1 flex-col gap-2 rounded-item pt-1 pe-1.5 pb-1.5",
         hiding && "surface-sidebar-row-hover ring-1 ring-primary/70 ring-inset",
       )}
+      // Chips start on the card's left edge: the stage's inset plus the card's own, enlarged.
+      style={{
+        paddingInlineStart: `calc(var(--sidebar-content-inset) * ${CARD_ZOOM} + 0.375rem)`,
+      }}
     >
       <div className="flex flex-wrap content-start items-center gap-1.5">
         {props.layout.hidden.map((token) => (
