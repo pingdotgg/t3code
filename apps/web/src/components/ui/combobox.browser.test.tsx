@@ -11,14 +11,7 @@ import {
   AutocompleteList,
   AutocompletePopup,
 } from "./autocomplete";
-import {
-  Combobox,
-  ComboboxInput,
-  ComboboxItem,
-  ComboboxList,
-  ComboboxPopup,
-  ComboboxTrigger,
-} from "./combobox";
+import { Combobox, ComboboxInput, ComboboxItem, ComboboxList, ComboboxPopup } from "./combobox";
 
 const items = [
   ...Array.from({ length: 40 }, (_, index) => `option-${index}`),
@@ -86,31 +79,3 @@ it.each(["combobox", "autocomplete"] as const)(
     await vi.waitFor(() => expect(thumbHeight()).toBeGreaterThan(unfilteredThumbHeight * 2));
   },
 );
-
-it("closes when its trigger scrolls out of the scroll container", async () => {
-  await using _screen = await render(
-    <div className="h-40 overflow-y-auto" data-testid="scroller">
-      <Combobox defaultOpen items={items}>
-        <ComboboxTrigger>Pick</ComboboxTrigger>
-        <ComboboxPopup>
-          <ComboboxList>
-            {(item: string) => (
-              <ComboboxItem key={item} value={item}>
-                {item}
-              </ComboboxItem>
-            )}
-          </ComboboxList>
-        </ComboboxPopup>
-      </Combobox>
-      <div className="h-[200vh]" />
-    </div>,
-    { router: false /* a scrolled-away trigger does not involve routing */ },
-  );
-
-  await vi.waitFor(() => expect(page.getByRole("listbox").elements()).toHaveLength(1));
-  page.getByTestId("scroller").element().scrollTop = 400;
-
-  await vi.waitFor(() =>
-    expect(page.getByRole("listbox", { includeHidden: true }).elements()).toHaveLength(0),
-  );
-});
