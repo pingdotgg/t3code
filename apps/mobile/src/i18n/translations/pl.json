@@ -12276,6 +12276,7 @@
   "195408eb265c7db4": "Zamknij pliki",
   "5f0a36b3db7db055": "Otwórz pliki",
   "e24e37b097fc521a": ["Otwórz w ", ["editor"]],
+  "42d230f108bd7173": "Lista wiadomości",
   "d2332b6459392f0d": [
     "Zajmuje ",
     ["usage"],
@@ -12295,6 +12296,8 @@
   "b3aaece85b792759": "Obraz Markdown",
   "9fe86c1eda93d28b": ["Obraz niedostępny. ", ["detail"]],
   "280c97ea2a4db41e": "Ładowanie obrazu…",
+  "294d31d97fa67996": "Przejdź do mojej ostatniej wiadomości",
+  "0f663f0e725f716f": "Brak wiadomości użytkownika",
   "ed052a9db03205a9": [["appName"], ", Wątki"],
   "5576fbfe6ee82d77": "Ładowanie wątków…",
   "234faf7d865dd9e7": "Nie udało się przeszukać wiadomości wątku",

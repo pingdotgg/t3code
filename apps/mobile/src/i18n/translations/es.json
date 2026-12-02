@@ -11269,6 +11269,7 @@
   "195408eb265c7db4": "Cerrar archivos",
   "5f0a36b3db7db055": "Abrir archivos",
   "e24e37b097fc521a": ["Abrir en ", ["editor"]],
+  "42d230f108bd7173": "Índice de mensajes",
   "d2332b6459392f0d": [
     "Usa ",
     ["usage"],
@@ -11288,6 +11289,8 @@
   "b3aaece85b792759": "Imagen de Markdown",
   "9fe86c1eda93d28b": ["Imagen no disponible. ", ["detail"]],
   "280c97ea2a4db41e": "Cargando la imagen…",
+  "294d31d97fa67996": "Ir a mi último mensaje",
+  "0f663f0e725f716f": "No hay mensajes del usuario",
   "ed052a9db03205a9": [["appName"], ", Hilos"],
   "5576fbfe6ee82d77": "Cargando hilos…",
   "234faf7d865dd9e7": "No se pudo buscar en los mensajes de los hilos",

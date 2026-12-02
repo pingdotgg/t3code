@@ -11078,6 +11078,7 @@
   "195408eb265c7db4": "Close files",
   "5f0a36b3db7db055": "Open files",
   "e24e37b097fc521a": ["Open in ", ["editor"]],
+  "42d230f108bd7173": "Message outline",
   "d2332b6459392f0d": [
     "Using ",
     ["usage"],
@@ -11097,6 +11098,8 @@
   "b3aaece85b792759": "Markdown image",
   "9fe86c1eda93d28b": ["Image unavailable. ", ["detail"]],
   "280c97ea2a4db41e": "Loading image…",
+  "294d31d97fa67996": "Jump to my last message",
+  "0f663f0e725f716f": "No user messages",
   "ed052a9db03205a9": [["appName"], ", Threads"],
   "5576fbfe6ee82d77": "Loading threads…",
   "234faf7d865dd9e7": "Couldn't search thread messages",

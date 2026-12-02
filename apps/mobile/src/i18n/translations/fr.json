@@ -11315,6 +11315,7 @@
   "195408eb265c7db4": "Fermer les fichiers",
   "5f0a36b3db7db055": "Ouvrir les fichiers",
   "e24e37b097fc521a": ["Ouvrir dans ", ["editor"]],
+  "42d230f108bd7173": "Plan des messages",
   "d2332b6459392f0d": [
     "Utilise ",
     ["usage"],
@@ -11334,6 +11335,8 @@
   "b3aaece85b792759": "Image Markdown",
   "9fe86c1eda93d28b": ["Image indisponible. ", ["detail"]],
   "280c97ea2a4db41e": "Chargement de l’image…",
+  "294d31d97fa67996": "Aller à mon dernier message",
+  "0f663f0e725f716f": "Aucun message utilisateur",
   "ed052a9db03205a9": [["appName"], ", Conversations"],
   "5576fbfe6ee82d77": "Chargement des fils…",
   "234faf7d865dd9e7": "Impossible de rechercher dans les messages des fils",

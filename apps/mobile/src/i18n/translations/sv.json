@@ -11176,6 +11176,7 @@
   "195408eb265c7db4": "Stäng filer",
   "5f0a36b3db7db055": "Öppna filer",
   "e24e37b097fc521a": ["Öppna i ", ["editor"]],
+  "42d230f108bd7173": "Meddelandeöversikt",
   "d2332b6459392f0d": [
     "Använder ",
     ["usage"],
@@ -11195,6 +11196,8 @@
   "b3aaece85b792759": "Markdown-bild",
   "9fe86c1eda93d28b": ["Bilden är inte tillgänglig. ", ["detail"]],
   "280c97ea2a4db41e": "Läser in bild…",
+  "294d31d97fa67996": "Gå till mitt senaste meddelande",
+  "0f663f0e725f716f": "Inga användarmeddelanden",
   "ed052a9db03205a9": [["appName"], ", trådar"],
   "5576fbfe6ee82d77": "Läser in trådar…",
   "234faf7d865dd9e7": "Kunde inte söka i trådmeddelanden",
