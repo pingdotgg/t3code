@@ -89,6 +89,9 @@ const make = Effect.gen(function* () {
   let lastCall = 0;
   const inFlight = new Set<number>();
   const stoppedBy = new Map<string, number>();
+  // The call of each service stop by the watch it ends, so a start that arrived after that stop
+  // does not mistake it for a later one. Kept while a call that began before the stop ended runs.
+  const endedBy = new Map<string, { readonly call: number; readonly through: number }>();
 
   const requireThread = Effect.fn("PullRequestWatchService.requireThread")(function* (
     threadId: ThreadId,
@@ -112,11 +115,14 @@ const make = Effect.gen(function* () {
     const { watching } = input;
     const call = ++lastCall;
     inFlight.add(call);
+    let ending: string | undefined;
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         inFlight.delete(call);
+        if (ending !== undefined) endedBy.set(ending, { call, through: lastCall });
         const oldest = Math.min(...inFlight);
         for (const [key, stop] of stoppedBy) if (stop < oldest) stoppedBy.delete(key);
+        for (const [key, stop] of endedBy) if (stop.through < oldest) endedBy.delete(key);
       }),
     );
     const thread = yield* requireThread(input.threadId);
@@ -173,13 +179,18 @@ const make = Effect.gen(function* () {
     if (watching) {
       const now = watchedLink(yield* requireThread(thread.id));
       // Clients stop watches without this service; any stop moves the watch to `endedWatch`.
+      const ended = now?.watch === undefined ? now?.endedWatch?.startedAt : undefined;
       const stoppedSince =
-        now?.watch === undefined &&
-        now?.endedWatch !== undefined &&
-        now.endedWatch.startedAt !== before?.endedWatch?.startedAt;
+        ended !== undefined &&
+        ended !== before?.endedWatch?.startedAt &&
+        (endedBy.get(`${callKey}\u0000${ended}`)?.call ?? Infinity) > call;
       if (stoppedSince || (stoppedBy.get(callKey) ?? 0) > call) {
         return { ...target, watching: now?.watch !== undefined, wasWatching };
       }
+    }
+    if (!watching && before?.watch !== undefined) {
+      ending = `${callKey}\u0000${before.watch.startedAt}`;
+      endedBy.set(ending, { call, through: Infinity });
     }
     const uuid = yield* random.uuidV4().pipe(Effect.orDie);
     yield* engine
