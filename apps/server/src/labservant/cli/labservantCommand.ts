@@ -1257,7 +1257,7 @@ const devCommand = Command.make("dev", {
 
 const loginCommand = Command.make("login", {
   ...readFlags,
-  environment: environmentArgument,
+  environment: targetArgument,
   open: Flag.Boolean("open").pipe(
     Flag.withDescription("Open the link in the system browser."),
     Flag.withDefault(false),
@@ -1300,7 +1300,7 @@ const openCommand = Command.make("open", {
   app: Argument.Literals("app", LabServantOpenDestination.literals),
 }).pipe(
   Command.withDescription(
-    "Open on the server's Mac. Use finder for the checkout or tableplus for its database. For an environment, use site for its linked site or login for a signed login page. Both open in the preferred browser.",
+    "Open on the server's Mac. Use finder for the checkout, tableplus for its database, site for its site or login for a signed login page. Both site and login open in the preferred browser.",
   ),
   Command.withHandler((flags) =>
     withTools(

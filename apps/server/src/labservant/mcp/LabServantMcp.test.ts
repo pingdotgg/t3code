@@ -43,6 +43,7 @@ import { LabServantToolkit } from "./tools.ts";
 
 const environmentId = EnvironmentId.make("environment-labservant-mcp-test");
 const GHENT_ROOT = "/environments/labservant.ghent";
+const SOURCE_ROOT = "/environments/labservant";
 
 const environment = (city: string): LabServantEnvironment => ({
   id: `id-${city}`,
@@ -85,7 +86,7 @@ const SNAPSHOT: LabServantEnabledSnapshot = {
     clone: "copy",
   },
   importNeeded: false,
-  source: { path: "/environments/labservant", ready: true },
+  source: { path: SOURCE_ROOT, ready: true, siteUrl: "https://labservant.test" },
   environments: [environment("ghent"), environment("kyoto")],
   jobs: [job("id-ghent"), job("id-kyoto")],
   tasks: [],
@@ -114,7 +115,13 @@ const makeFacade = Effect.fn("test.makeFacade")(function* () {
   const layer = Layer.mock(LabServant.LabServant)({
     snapshot: Effect.map(Ref.get(enabled), (on) => (on ? SNAPSHOT : { enabled: false as const })),
     matchProject: (root) =>
-      Effect.succeed(root === GHENT_ROOT ? Option.some("id-ghent") : Option.none()),
+      Effect.succeed(
+        root === GHENT_ROOT
+          ? Option.some("id-ghent")
+          : root === SOURCE_ROOT
+            ? Option.some("source")
+            : Option.none(),
+      ),
     read: (query) => {
       switch (query._tag) {
         case "job":
@@ -185,6 +192,11 @@ const makeFacade = Effect.fn("test.makeFacade")(function* () {
             });
         }
         yield* Ref.update(acted, (actions) => [...actions, action]);
+        if (action._tag === "loginLink")
+          return {
+            _tag: "url" as const,
+            url: `https://${action.target}.test/login/signed?signature=abc`,
+          };
         if (action._tag === "openInBrowser" || action._tag === "openOnHost")
           return { _tag: "done" as const };
         return { _tag: "job" as const, job: job(target(action)) };
@@ -213,7 +225,11 @@ const layerProjects = (roots: Readonly<Record<string, string>>) =>
     }),
   );
 
-const ROOTS = { "project-ghent": GHENT_ROOT, "project-elsewhere": "/home/someone/app" };
+const ROOTS = {
+  "project-ghent": GHENT_ROOT,
+  "project-source": SOURCE_ROOT,
+  "project-elsewhere": "/home/someone/app",
+};
 
 const layerHandlerServices = (facade: Layer.Layer<LabServant.LabServant>) =>
   Layer.mergeAll(
@@ -353,6 +369,7 @@ describe("labservant MCP tools", () => {
     Effect.gen(function* () {
       const harness = yield* makeHarness();
       const ghent = threadScope("ghent");
+      const source = threadScope("source");
       for (const app of ["site", "login"] as const) {
         expect(
           yield* harness.call("open_on_host", { environment: "ghent", app }, ghent),
@@ -368,13 +385,23 @@ describe("labservant MCP tools", () => {
       ).toBe("outside-project");
       expect(
         harness.refusal(
-          yield* harness.call(
-            "open_on_host",
-            { environment: "source", app: "site" },
-            clientScope(),
-          ),
+          yield* harness.call("open_on_host", { environment: "source", app: "site" }, ghent),
         ),
-      ).toBe("not-found");
+      ).toBe("outside-project");
+      expect(
+        harness.refusal(yield* harness.call("login_link", { environment: "source" }, ghent)),
+      ).toBe("outside-project");
+      for (const scope of [clientScope(), source]) {
+        for (const app of ["site", "login"] as const) {
+          expect(
+            yield* harness.call("open_on_host", { environment: "source", app }, scope),
+          ).toMatchObject({ failed: false, result: { _tag: "done" } });
+        }
+        expect(yield* harness.call("login_link", { environment: "source" }, scope)).toMatchObject({
+          failed: false,
+          result: { url: "https://source.test/login/signed?signature=abc" },
+        });
+      }
       expect(
         yield* harness.call(
           "open_on_host",
@@ -383,8 +410,14 @@ describe("labservant MCP tools", () => {
         ),
       ).toMatchObject({ failed: false, result: { _tag: "done" } });
       expect(yield* Ref.get(harness.acted)).toEqual([
-        { _tag: "openInBrowser", environmentId: "id-ghent", login: false },
-        { _tag: "openInBrowser", environmentId: "id-ghent", login: true },
+        { _tag: "openInBrowser", target: "id-ghent", login: false },
+        { _tag: "openInBrowser", target: "id-ghent", login: true },
+        { _tag: "openInBrowser", target: "source", login: false },
+        { _tag: "openInBrowser", target: "source", login: true },
+        { _tag: "loginLink", target: "source" },
+        { _tag: "openInBrowser", target: "source", login: false },
+        { _tag: "openInBrowser", target: "source", login: true },
+        { _tag: "loginLink", target: "source" },
         { _tag: "openOnHost", target: "source", app: "finder" },
       ]);
     }).pipe(Effect.provide(McpProviderSessions.layer)),

@@ -71,7 +71,7 @@ export class LabServantMaintenance extends Context.Service<
       target: string,
     ) => Effect.Effect<ReadonlyArray<string>, LabServantError>;
     /** A one-time login URL for the admin user. */
-    readonly loginLink: (environmentId: string) => Effect.Effect<string, LabServantError>;
+    readonly loginLink: (target: string) => Effect.Effect<string, LabServantError>;
     readonly toggles: (
       target: string,
     ) => Effect.Effect<

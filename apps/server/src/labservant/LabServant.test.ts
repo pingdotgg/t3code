@@ -131,6 +131,7 @@ const withLabServant = <A, E>(
     | Path.Path
   >,
   options: {
+    readonly sourceEnv?: string;
     readonly state?: (
       checkouts: Checkouts,
     ) => Effect.Effect<
@@ -142,7 +143,7 @@ const withLabServant = <A, E>(
   } = {},
 ) =>
   Effect.gen(function* () {
-    const checkouts = yield* makeCheckouts();
+    const checkouts = yield* makeCheckouts(options.sourceEnv);
     if (options.state !== undefined)
       yield* writeState(checkouts.stateDir, yield* options.state(checkouts));
     return yield* Effect.gen(function* () {
@@ -227,14 +228,11 @@ describe("LabServant", () => {
           yield* enable();
           for (const login of [false, true]) {
             expect(
-              yield* labservant.act(
-                { _tag: "openInBrowser", environmentId: "id-ghent", login },
-                WEB,
-              ),
+              yield* labservant.act({ _tag: "openInBrowser", target: "id-ghent", login }, WEB),
             ).toEqual({ _tag: "done" });
           }
           const refused = yield* Effect.flip(
-            labservant.act({ _tag: "openInBrowser", environmentId: "id-kyoto", login: false }, WEB),
+            labservant.act({ _tag: "openInBrowser", target: "id-kyoto", login: false }, WEB),
           );
           expect(refused).toMatchObject({
             _tag: "LabServantRefusal",
@@ -259,6 +257,89 @@ describe("LabServant", () => {
       },
     ).pipe(Effect.provideService(HostProcess.Platform, "darwin"));
   });
+
+  it.effect(
+    "exposes normalized source.siteUrl, opens source site/login, and creates source login links",
+    () => {
+      const signedUrl = "https://labservant.test/login/signed?signature=src";
+      const fake = LabServantExec.makeFake({
+        run: {
+          "artisan labservant:login:signed": () => Effect.succeed(`Login link: ${signedUrl}\n`),
+          open: () => Effect.succeed(""),
+        },
+      });
+      return withLabServant(
+        ({ checkouts, labservant, enable }) =>
+          Effect.gen(function* () {
+            const snapshot = yield* enable();
+            assert.isTrue(snapshot.enabled);
+            if (!snapshot.enabled) return;
+            expect(snapshot.source.siteUrl).toBe("https://labservant.test");
+
+            expect(yield* labservant.act({ _tag: "loginLink", target: "source" }, WEB)).toEqual({
+              _tag: "url",
+              url: signedUrl,
+            });
+            for (const login of [false, true]) {
+              expect(
+                yield* labservant.act({ _tag: "openInBrowser", target: "source", login }, WEB),
+              ).toEqual({ _tag: "done" });
+            }
+            expect(
+              fake.calls
+                .filter((call) => call.argv[0] === "php")
+                .every((call) => call.cwd === checkouts.sourcePath),
+            ).toBe(true);
+            expect(
+              fake.calls.filter((call) => call.argv[0] === "open").map((call) => call.argv),
+            ).toEqual([
+              ["open", "https://labservant.test"],
+              ["open", signedUrl],
+            ]);
+          }),
+        {
+          sourceEnv:
+            "APP_URL=  https://labservant.test/  \nDB_HOST=127.0.0.1\nDB_PORT=3306\nDB_USERNAME=root\n",
+          layer: () => ({ exec: fake.layer }),
+        },
+      ).pipe(Effect.provideService(HostProcess.Platform, "darwin"));
+    },
+  );
+
+  it.effect(
+    "sets source.siteUrl to null and refuses openInBrowser when source APP_URL is absent or invalid",
+    () =>
+      Effect.gen(function* () {
+        for (const appUrl of [undefined, "", "ftp://labservant.test", "not-a-url"]) {
+          const sourceEnv = [
+            ...(appUrl === undefined ? [] : [`APP_URL=${appUrl}`]),
+            "DB_HOST=127.0.0.1",
+            "DB_PORT=3306",
+            "DB_USERNAME=root",
+            "",
+          ].join("\n");
+          yield* withLabServant(
+            ({ labservant, enable }) =>
+              Effect.gen(function* () {
+                const snapshot = yield* enable();
+                assert.isTrue(snapshot.enabled);
+                if (!snapshot.enabled) return;
+                expect(snapshot.source.siteUrl).toBeNull();
+                const refused = yield* Effect.flip(
+                  labservant.act({ _tag: "openInBrowser", target: "source", login: false }, WEB),
+                );
+                expect(refused).toMatchObject({
+                  _tag: "LabServantRefusal",
+                  reason: "unavailable-on-machine",
+                  environmentName: "labservant",
+                  detail: "The source checkout has no site URL in .env.",
+                });
+              }),
+            { sourceEnv },
+          );
+        }
+      }),
+  );
 
   it.effect("follows the Labs switch: off, a folder problem, ready, off again", () =>
     withLabServant(({ checkouts, labservant, updates, settings, enable }) =>

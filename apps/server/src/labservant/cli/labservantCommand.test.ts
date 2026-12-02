@@ -126,6 +126,7 @@ const snapshot: LabServantEnabledSnapshot = {
   source: {
     path: "/tmp/source",
     ready: true,
+    siteUrl: "https://labservant.test",
     git: { branch: "master", head: "1a2b3c4", changedFiles: 0, ahead: null, behind: null },
   },
   environments: [environment],
@@ -283,13 +284,21 @@ it.effect("status, show and list expose useful state, through a revoked labserva
 
 it.effect("opens the site or signed login page through the server", () =>
   Effect.gen(function* () {
-    for (const app of ["site", "login"] as const) {
-      const result = yield* runCli(["open", "amsterdam", app], {
-        open_on_host: () => ({ _tag: "done" }),
+    for (const env of ["amsterdam", "source"] as const) {
+      for (const app of ["site", "login"] as const) {
+        const result = yield* runCli(["open", env, app], {
+          open_on_host: () => ({ _tag: "done" }),
+        });
+        assert.isUndefined(result.error);
+        assert.deepStrictEqual(result.calls, [["open_on_host", { environment: env, app }]]);
+        assert.strictEqual(result.stdout, `Opened ${env} in the preferred browser.`);
+      }
+      const login = yield* runCli(["login", env], {
+        login_link: () => ({ url: `https://${env}.test/login/signed?signature=abc` }),
       });
-      assert.isUndefined(result.error);
-      assert.deepStrictEqual(result.calls, [["open_on_host", { environment: "amsterdam", app }]]);
-      assert.strictEqual(result.stdout, "Opened amsterdam in the preferred browser.");
+      assert.isUndefined(login.error);
+      assert.deepStrictEqual(login.calls, [["login_link", { environment: env }]]);
+      assert.strictEqual(login.stdout, `https://${env}.test/login/signed?signature=abc`);
     }
   }),
 );

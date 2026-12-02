@@ -299,8 +299,8 @@ const LabServantDevStackTool = tool("dev_stack", {
 const LabServantLoginLinkTool = tool("login_link", {
   title: "Login link",
   description:
-    "A signed login URL for the environment's admin user. Anonymized data uses the password `string`.",
-  parameters: { environment },
+    "A signed login URL for an environment or the source checkout's admin user. Anonymized data uses the password `string`.",
+  parameters: { environment: target },
   success: Schema.Struct({ url: Schema.String }),
 });
 
@@ -313,7 +313,7 @@ export const LabServantOpenDestination = Schema.Literals([
 const LabServantOpenOnHostTool = tool("open_on_host", {
   title: "Open on the host",
   description:
-    "Opens on the server's Mac. Use finder for the checkout, tableplus for its database, site for the linked site or login for a signed login page. The site and login page open in the preferred browser and require an environment.",
+    "Opens on the server's Mac. Use finder for the checkout, tableplus for its database, site for the site or login for a signed login page. The site and login page open in the preferred browser.",
   parameters: { environment: target, app: LabServantOpenDestination },
   success: LabServantActionResult,
 });

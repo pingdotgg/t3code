@@ -121,6 +121,20 @@ const RECENT_JOBS = 50;
 const siteUrlOf = (env: { readonly linked: boolean; readonly name: string }) =>
   env.linked ? `https://${env.name}.test` : null;
 
+function normalizeSiteUrl(raw: string | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (trimmed === undefined || trimmed === "") return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return parsed.pathname === "/" && parsed.search === "" && parsed.hash === ""
+      ? parsed.origin
+      : parsed.href;
+  } catch {
+    return null;
+  }
+}
+
 // Quarantine reasons come from the state file, which import may also write.
 const isRefusalReason = Schema.is(LabServantRefusalReason);
 
@@ -441,6 +455,7 @@ const make = Effect.gen(function* () {
 
   const sourceState = (
     resolved: EnabledResolved,
+    context: LabServantCore.CoreContext | undefined,
     state: LabServantStore.LabServantState | undefined,
     observed: ReadonlyMap<string, LabServantObservations.Observation>,
   ): LabServantSourceState => {
@@ -448,6 +463,7 @@ const make = Effect.gen(function* () {
     return {
       path: resolved.sourcePath,
       ready: state !== undefined && state.sourceReady !== false,
+      siteUrl: normalizeSiteUrl(context?.sourceEnv.APP_URL),
       ...(seen.git === undefined ? {} : { git: seen.git }),
       ...(seen.health === undefined ? {} : { health: snapshotHealth(seen.health) }),
     };
@@ -466,7 +482,7 @@ const make = Effect.gen(function* () {
           Effect.map(importNeededFor),
           Effect.orElseSucceed(() => false),
         ),
-        source: sourceState(current.resolved, undefined, observed),
+        source: sourceState(current.resolved, undefined, undefined, observed),
         environments: [],
         jobs: [],
         tasks: maintenance.tasks,
@@ -477,7 +493,7 @@ const make = Effect.gen(function* () {
       configured: current.switching ? { ok: false, problem: SWITCHING_PROBLEM } : { ok: true },
       capabilities: current.capabilities,
       importNeeded: importNeededFor(state),
-      source: sourceState(current.resolved, state, observed),
+      source: sourceState(current.resolved, current.context, state, observed),
       environments: yield* Effect.forEach(
         state.environments.filter((env) => env.status !== "removed"),
         (env) => toEnvironment(env, state, observed),
@@ -558,7 +574,9 @@ const make = Effect.gen(function* () {
             ...(removedEnvironmentIds.length > 0 ? { removedEnvironmentIds } : {}),
             ...(changedJobs.length > 0 ? { jobs: changedJobs } : {}),
             ...(removedJobIds.length > 0 ? { removedJobIds } : {}),
-            ...(source ? { source: sourceState(current.resolved, state, observedNow) } : {}),
+            ...(source
+              ? { source: sourceState(current.resolved, current.context, state, observedNow) }
+              : {}),
             ...(importChanged ? { importNeeded } : {}),
           };
           if (Object.keys(update).length > 0) updates.push({ _tag: "changes", ...update });
@@ -739,28 +757,43 @@ const make = Effect.gen(function* () {
         return done(logs.clear(action.target, action.file));
       case "loginLink":
         return maintenance
-          .loginLink(action.environmentId)
+          .loginLink(action.target)
           .pipe(Effect.map((url): LabServantActionResult => ({ _tag: "url", url })));
       case "openOnHost":
         return done(host.open(action.target, action.app));
       case "openInBrowser":
         return done(
           (action.login
-            ? maintenance.loginLink(action.environmentId)
-            : core.environment(action.environmentId).pipe(
-                Effect.flatMap((env) => {
-                  const url = siteUrlOf(env);
-                  return url === null
-                    ? Effect.fail(
-                        new LabServantRefusal({
-                          reason: "unavailable-on-machine",
-                          environmentName: env.name,
-                          detail: `${env.name} has no site.`,
-                        }),
-                      )
-                    : Effect.succeed(url);
-                }),
-              )
+            ? maintenance.loginLink(action.target)
+            : action.target === LABSERVANT_SOURCE_TARGET
+              ? core.context.pipe(
+                  Effect.flatMap((ctx) => {
+                    const url = normalizeSiteUrl(ctx.sourceEnv.APP_URL);
+                    return url === null
+                      ? Effect.fail(
+                          new LabServantRefusal({
+                            reason: "unavailable-on-machine",
+                            environmentName: "labservant",
+                            detail: "The source checkout has no site URL in .env.",
+                          }),
+                        )
+                      : Effect.succeed(url);
+                  }),
+                )
+              : core.environment(action.target).pipe(
+                  Effect.flatMap((env) => {
+                    const url = siteUrlOf(env);
+                    return url === null
+                      ? Effect.fail(
+                          new LabServantRefusal({
+                            reason: "unavailable-on-machine",
+                            environmentName: env.name,
+                            detail: `${env.name} has no site.`,
+                          }),
+                        )
+                      : Effect.succeed(url);
+                  }),
+                )
           ).pipe(Effect.flatMap(host.browse)),
         );
       case "source.update":
@@ -854,7 +887,7 @@ const make = Effect.gen(function* () {
           .pipe(Effect.map((scripts) => ({ _tag: "composerScripts" as const, scripts })));
       case "herd":
         return health
-          .herd(query.environmentId)
+          .herd(query.target)
           .pipe(Effect.map((diagnostics) => ({ _tag: "herd" as const, diagnostics })));
       case "importCandidates":
         return imports

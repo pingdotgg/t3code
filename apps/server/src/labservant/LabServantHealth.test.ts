@@ -49,6 +49,7 @@ const withHealth = <A, E>(
   body: (input: {
     readonly health: LabServantHealth.LabServantHealth["Service"];
     readonly envPath: string;
+    readonly sourcePath: string;
   }) => Effect.Effect<A, E, FileSystem.FileSystem | Path.Path>,
   options: {
     /** Rows for a statement; `undefined` fails it as an unreachable database would. */
@@ -119,7 +120,11 @@ const withHealth = <A, E>(
         root: checkouts.root,
         prefs: DEFAULT_SERVER_SETTINGS.labservant,
       });
-      return yield* body({ health: yield* LabServantHealth.LabServantHealth, envPath });
+      return yield* body({
+        health: yield* LabServantHealth.LabServantHealth,
+        envPath,
+        sourcePath: checkouts.sourcePath,
+      });
     }).pipe(
       Effect.provide(
         LabServantHealth.layer.pipe(
@@ -286,4 +291,96 @@ describe("LabServantHealth", () => {
       { fake, capabilities: MAC },
     );
   });
+
+  it.effect("reads Herd diagnostics for the source checkout when linked", () => {
+    const fake = LabServantExec.makeFake({
+      run: {
+        herd: (call) =>
+          Effect.succeed(
+            call.argv[1] === "status"
+              ? JSON.stringify({
+                  version: "1.20.0",
+                  fpm: { healthy: true },
+                  services: [{ name: "nginx", status: "active" }],
+                })
+              : JSON.stringify({
+                  url: "https://labservant.test",
+                  phpVersion: "8.4",
+                  secured: true,
+                  nodeVersion: "22.4.0",
+                  hasDevCommand: false,
+                }),
+          ),
+      },
+    });
+    return withHealth(
+      ({ health, sourcePath }) =>
+        Effect.gen(function* () {
+          expect(yield* health.herd("source")).toEqual({
+            available: true,
+            linked: true,
+            secured: true,
+            isolatedPhp: "8.4",
+            url: "https://labservant.test",
+            runtime: {
+              version: "1.20.0",
+              fpm: "healthy",
+              services: [{ name: "nginx", status: "active" }],
+            },
+            site: { node: "22.4.0", artisanDev: false },
+            problems: [],
+          });
+          expect(fake.calls.map((call) => [call.argv.join(" "), call.cwd]).toSorted()).toEqual([
+            ["herd site:info --json", sourcePath],
+            ["herd status --json", sourcePath],
+          ]);
+        }),
+      { fake, capabilities: MAC },
+    );
+  });
+
+  it.effect(
+    "degrades gracefully when source is not linked in Herd, without flagging a site problem",
+    () => {
+      const fake = LabServantExec.makeFake({
+        run: {
+          herd: (call) =>
+            call.argv[1] === "status"
+              ? Effect.succeed(
+                  JSON.stringify({
+                    version: "1.20.0",
+                    fpm: { repairing: true },
+                    services: [{ name: "nginx", status: "active" }],
+                  }),
+                )
+              : Effect.succeed({ exitCode: 1, output: "Site not found" }),
+        },
+      });
+      return withHealth(
+        ({ health }) =>
+          Effect.gen(function* () {
+            expect(yield* health.herd("source")).toEqual({
+              available: true,
+              linked: false,
+              secured: false,
+              isolatedPhp: null,
+              url: null,
+              runtime: {
+                version: "1.20.0",
+                fpm: "repairing",
+                services: [{ name: "nginx", status: "active" }],
+              },
+              problems: ["Herd is repairing PHP-FPM."],
+            });
+            const envDiag = yield* health.herd(ID);
+            expect(envDiag.linked).toBe(false);
+            expect(envDiag.problems).toEqual([
+              "Herd is repairing PHP-FPM.",
+              "Herd could not inspect this site. Check its site link and that your version supports herd site:info --json.",
+            ]);
+          }),
+        { fake, capabilities: MAC },
+      );
+    },
+  );
 });
