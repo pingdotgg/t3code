@@ -156,10 +156,10 @@ export function useSideChat(input: {
       });
     const targetRef = scopeThreadRef(threadRef.environmentId, targetThreadId);
     if (!(await waitForThreadShell(targetRef))) {
+      discard();
       // The resent fork's side chat was deleted since; start a new one instead.
       if (reused !== null) return start(threadRef, message, false);
       input.onError(m(msg("The side chat was created, but it did not reach this client.")));
-      discard();
       return false;
     }
     const sideChat = readThreadShell(targetRef);
