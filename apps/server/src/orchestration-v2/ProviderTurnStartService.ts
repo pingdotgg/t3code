@@ -983,7 +983,6 @@ export const layer: Layer.Layer<
       }
       if (recreateResult.success !== undefined)
         yield* worktreeRestore.markSetupPending(recreateResult.success.worktreePath);
-      // Setup stays pending until it succeeds, so a failed, stopped or restarted one runs again.
       const recreated =
         recreateResult.success ?? (yield* worktreeRestore.pendingSetup(projection.thread));
       if (recreated !== undefined) {

@@ -238,6 +238,7 @@ it.effect.each([
         markSetupPending: () => Effect.void,
         pendingSetup: () => Effect.undefined,
         setupDone: () => Effect.void,
+        restoreLeased: () => Effect.void,
         restore: () =>
           Effect.fail(
             new WorktreeRecreateError({
