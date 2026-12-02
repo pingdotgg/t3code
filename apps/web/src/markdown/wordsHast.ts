@@ -914,6 +914,8 @@ function mathWrapper(svg: Element): Element {
         }
       : {
           className: ["inline-block", "align-middle", ...MATH_SCROLL],
+          // An inherited rtl direction misplaces and clips the SVG's glyphs.
+          dir: "ltr",
           dataMarkdownMath: "inline",
           dataMarkdownCopy: `\\(${tex}\\)`,
         },
@@ -974,6 +976,7 @@ function insightSource(text: string, options: RenderOptions): InsightSource | nu
   const lines = text.split(/(?<=\n)|(?<=\r)(?!\n)/u);
   const skipped = new Set<number>();
   for (;;) {
+    const unopened = new Set<number>();
     // Each line's offset in the message and in the source, and how much longer it got.
     const offsets: Array<{ original: number; source: number; length: number; delta: number }> = [];
     let original = 0;
@@ -987,10 +990,13 @@ function insightSource(text: string, options: RenderOptions): InsightSource | nu
         const inCode = code.some(([start, end]) => original >= start && original < end);
         let output = line;
         if (indent === undefined) {
-          const opening = inCode ? null : INSIGHT_OPENING.exec(value);
+          const opening = inCode
+            ? null
+            : INSIGHT_OPENING.exec(lineIndex === 0 ? value.replace(/^\uFEFF/u, "") : value);
           if (opening && !skipped.has(lineIndex)) {
             indent = opening[1] ?? "";
             opened++;
+            unopened.add(lineIndex);
             output = `> [!T3-INSIGHT-${nonce}-${lineIndex}]${ending}`;
           }
         } else {
@@ -1018,7 +1024,10 @@ function insightSource(text: string, options: RenderOptions): InsightSource | nu
       for (const child of node.children) {
         if (child.type === "text") {
           for (const found of child.value.matchAll(anywhere)) {
-            if (child === quoteStart && found.index === 0) continue;
+            if (child === quoteStart && found.index === 0) {
+              unopened.delete(Number(found[1]));
+              continue;
+            }
             skipped.add(Number(found[1]));
             stranded = true;
           }
@@ -1031,7 +1040,9 @@ function insightSource(text: string, options: RenderOptions): InsightSource | nu
       }
     };
     visit(tree, undefined);
-    if (stranded) continue;
+    // A marker the parser dropped, as in an HTML comment, opened no quote.
+    for (const lineIndex of unopened) skipped.add(lineIndex);
+    if (stranded || unopened.size > 0) continue;
     return {
       source,
       tree,
@@ -1440,10 +1451,12 @@ export function markdownHtmlComments(markdown: string): Array<{ start: number; e
 export function markdownReferenceDefinitions(markdown: string): string[] {
   const labels = new Map<string, string>();
   for (const match of markdown.matchAll(/\[((?:[^\\[\]]|\\.){1,999})\]:/g)) {
-    const label = match[1]!.replace(/[ \t\r\n\f\v]+/g, " ");
-    const key = label.trim().toLowerCase();
-    // `[^1]:` is a footnote.
-    if (key !== "" && !key.startsWith("^") && !labels.has(key)) labels.set(key, label);
+    // A label wrapped inside a blockquote continues after `>` prefixes, which may also be text.
+    for (const raw of [match[1]!, match[1]!.replace(/(\r\n?|\n)(?:[ \t]*>)+/g, "$1")]) {
+      const label = raw.replace(/[ \t\r\n\f\v]+/g, " ");
+      const key = label.replace(/^ | $/g, "").toLowerCase();
+      if (key !== "" && !labels.has(key)) labels.set(key, label);
+    }
   }
   if (labels.size === 0) return [];
   let probe = "";
@@ -1458,7 +1471,11 @@ export function markdownReferenceDefinitions(markdown: string): string[] {
     for (const child of node.children) {
       if (child.type !== "element") continue;
       const label = lookups.get(child.position?.start.offset ?? -1);
-      if (child.tagName === "a" && label !== undefined) {
+      if (
+        child.tagName === "a" &&
+        label !== undefined &&
+        child.properties.dataFootnoteRef === undefined
+      ) {
         const href = String(child.properties.href ?? "")
           .replace(/&/g, "&amp;")
           .replace(/[<>\\\n]/g, encodeURIComponent);

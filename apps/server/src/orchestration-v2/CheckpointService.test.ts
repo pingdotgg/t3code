@@ -682,6 +682,9 @@ it.effect("skips post-turn captures that waited out another capture's timeout in
 
       const first = yield* captureTurn(scopeFor("first"));
       yield* Queue.take(started);
+      // After repeated timeouts a new thread's baseline skips without waiting on that capture.
+      yield* checkpoints.captureBaseline({ scope: scopeFor("new-thread"), ordinalWithinScope: 0 });
+      assert.strictEqual(yield* Ref.get(attempts), 3);
       // Other threads in the same folder finish their turns while the first capture hangs.
       const waiting = [
         yield* captureTurn(scopeFor("second")),
