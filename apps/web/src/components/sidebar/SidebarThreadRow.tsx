@@ -1037,6 +1037,10 @@ type SidebarThreadRowProps = {
   onFileDropThreads?: ((threadRef: ScopedThreadRef, files: File[]) => void) | undefined;
   /** A sample row in the layout editor: no live git, pull request or issue lookups, no hover card. */
   preview?: boolean | undefined;
+  /** A sample row's running terminals, which no terminal session backs. */
+  previewTerminalIds?: ReadonlyArray<string> | undefined;
+  /** The layout editor finds each card item by a `display: contents` span carrying its key. */
+  itemMarks?: boolean | undefined;
 };
 
 // Mounted only while renaming, so each rename starts uncommitted.
@@ -1159,10 +1163,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const lastVisitedAt = resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt);
   const isSelected = useThreadSelectionStore((state) => state.selectedThreadKeys.has(threadKey));
   const openPrLink = useOpenPrLink();
-  const runningTerminalIds = useThreadRunningTerminalIds({
+  const liveTerminalIds = useThreadRunningTerminalIds({
     environmentId: thread.environmentId,
     threadId: thread.id,
   });
+  const runningTerminalIds = (props.preview && props.previewTerminalIds) || liveTerminalIds;
   const terminalStatus = terminalStatusFromRunningIds(runningTerminalIds, messages);
   const terminalProcessCount = runningTerminalIds.length;
   const hasUnsentDraft = useThreadHasUnsentDraft(threadRef) && !props.isRouteThread;
@@ -1864,8 +1869,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     if (!builtNodes.has(token.key)) builtNodes.set(token.key, itemNode(token));
     return builtNodes.get(token.key) ?? null;
   };
+  const markedNodeFor = (token: SidebarRowToken) => {
+    const node = nodeFor(token);
+    return node === null ? null : (
+      <span data-row-item={token.key} className="contents">
+        {node}
+      </span>
+    );
+  };
   const renderLine = (tokens: ReadonlyArray<SidebarRowToken>) =>
-    sidebarCardLineItems(tokens, nodeFor);
+    sidebarCardLineItems(tokens, props.itemMarks ? markedNodeFor : nodeFor);
   const inFolderVariant = variant === "folder" || variant === "folder-multiline";
   // Folder rows sit under their project and draw the title themselves: the title's line keeps its
   // other items, and every other line joins one line under it.
@@ -2225,6 +2238,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 )}
               >
                 <span
+                  data-row-item={props.itemMarks ? slotTime?.key : undefined}
                   className={cn(
                     isWokeStatus && statusInSlot && !pendingSync
                       ? "pointer-events-auto"
