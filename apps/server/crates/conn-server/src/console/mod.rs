@@ -21,22 +21,13 @@ pub struct GlobalStateDirArgs {
     #[arg(long = "state-dir", global = true)]
     pub state_dir: Vec<PathBuf>,
     /// Base directory (state lives at `<base-dir>/userdata`).
-    #[arg(long = "base-dir", global = true)]
+    #[arg(long = "base-dir", visible_alias = "home-dir", global = true)]
     pub base_dir: Vec<PathBuf>,
-    /// Alias for `--base-dir`.
-    #[arg(long = "home-dir", global = true)]
-    pub home_dir: Vec<PathBuf>,
 }
 
 impl GlobalStateDirArgs {
     pub fn resolve(&self) -> Result<PathBuf, String> {
-        home::resolve_state_dir(
-            self.state_dir.last().cloned(),
-            self.base_dir
-                .last()
-                .cloned()
-                .or_else(|| self.home_dir.last().cloned()),
-        )
+        home::resolve_state_dir(self.state_dir.last().cloned(), self.base_dir.last().cloned())
     }
 }
 

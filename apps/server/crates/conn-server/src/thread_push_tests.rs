@@ -117,7 +117,7 @@ impl ThreadSender for FakeSender {
 }
 
 fn registered(yes: bool) -> Registered {
-    Arc::new(move || yes)
+    Arc::new(move || Ok(yes))
 }
 
 fn transient() -> Result<(), SendError> {
@@ -335,17 +335,20 @@ fn a_registration_is_a_live_session_labeled_for_the_gateway() {
             })
             .unwrap()
     };
-    assert!(!check());
+    assert!(!check().expect("check"));
     issue(None);
     issue(Some("Some phone"));
-    assert!(!check(), "only the Gateway's label counts");
+    assert!(!check().expect("check"), "only the Gateway's label counts");
     let gateway = issue(Some(REGISTRATION_LABEL));
-    assert!(check());
+    assert!(check().expect("check"));
     store
         .revoke_session(None, &gateway.principal.session_id)
         .unwrap()
         .unwrap();
-    assert!(!check(), "a revoked session no longer counts");
+    assert!(
+        !check().expect("check"),
+        "a revoked session no longer counts"
+    );
 }
 
 #[test]

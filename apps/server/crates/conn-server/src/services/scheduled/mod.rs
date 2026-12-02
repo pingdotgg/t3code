@@ -347,30 +347,67 @@ impl std::fmt::Debug for Inner {
 /// The stored tasks and the credentials of their webhooks.
 type Loaded = (Vec<ScheduledTask>, HashMap<String, webhook::Credentials>);
 
-/// Loads a legacy `scheduled-tasks.json` file (including one written by `t3_carry`). A file
-/// that does not parse moves aside, so the server still starts; a task that does not decode
-/// is dropped with a warning.
-fn load_legacy_json(path: &Path) -> Result<Loaded, String> {
+#[derive(Default)]
+struct LegacyJsonLoaded {
+    tasks: Vec<ScheduledTask>,
+    credentials: HashMap<String, webhook::Credentials>,
+    rejected_count: usize,
+}
+
+/// Loads a legacy `scheduled-tasks.json` file (including one written by `t3_carry`).
+///
+/// Rejects malformed top-level JSON, wrong-type `tasks` / `webhooks` fields, and tracks any
+/// undecodable task, over-cap task, or malformed webhook credential in `rejected_count` so
+/// `import_legacy_json` never marks import complete or deletes a partially-imported source file.
+fn load_legacy_json(path: &Path) -> Result<LegacyJsonLoaded, String> {
     let text = match std::fs::read(path) {
         Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(LegacyJsonLoaded::default());
+        }
         Err(error) => {
             return Err(format!("cannot read {}: {error}", path.display()));
         }
     };
     let mut credentials: HashMap<String, webhook::Credentials> = HashMap::new();
+    let mut malformed_webhooks: HashSet<String> = HashSet::new();
+    let mut rejected_count = 0usize;
     let rows = match serde_json::from_slice::<Value>(&text) {
         Ok(Value::Object(mut file)) => {
-            if let Some(Value::Object(hooks)) = file.remove("webhooks") {
-                for (id, value) in hooks {
-                    if let Ok(stored) = serde_json::from_value::<webhook::Credentials>(value) {
-                        credentials.insert(id, stored);
+            match file.remove("webhooks") {
+                Some(Value::Object(hooks)) => {
+                    for (id, value) in hooks {
+                        match serde_json::from_value::<webhook::Credentials>(value) {
+                            Ok(stored) => {
+                                credentials.insert(id, stored);
+                            }
+                            Err(error) => {
+                                eprintln!(
+                                    "scheduled tasks: skipped malformed legacy webhook credentials for {id}: {error}"
+                                );
+                                malformed_webhooks.insert(id);
+                                rejected_count += 1;
+                            }
+                        }
                     }
+                }
+                Some(Value::Null) | None => {}
+                Some(_) => {
+                    return Err(format!(
+                        "scheduled tasks: {} `webhooks` field is not a JSON object; leaving file in place and legacy import incomplete",
+                        path.display()
+                    ));
                 }
             }
             match file.remove("tasks") {
                 Some(Value::Array(rows)) => rows,
-                _ => Vec::new(),
+                None => Vec::new(),
+                Some(_) => {
+                    return Err(format!(
+                        "scheduled tasks: {} `tasks` field is not a JSON array; leaving file in place and legacy import incomplete",
+                        path.display()
+                    ));
+                }
             }
         }
         _ => {
@@ -383,9 +420,21 @@ fn load_legacy_json(path: &Path) -> Result<Loaded, String> {
     let mut tasks = Vec::with_capacity(rows.len().min(MAX_TASKS));
     for row in rows {
         match from_json::<ScheduledTask>(row) {
+            Ok(task) if malformed_webhooks.contains(&task.id) => {
+                eprintln!(
+                    "scheduled tasks: deferred task {} until its malformed legacy webhook credentials are repaired",
+                    task.id
+                );
+            }
             Ok(task) if tasks.len() < MAX_TASKS => tasks.push(task),
-            Ok(task) => eprintln!("scheduled tasks: over {MAX_TASKS}; dropped {}", task.id),
-            Err(error) => eprintln!("scheduled tasks: skipped an undecodable task: {error}"),
+            Ok(task) => {
+                eprintln!("scheduled tasks: over {MAX_TASKS}; dropped {}", task.id);
+                rejected_count += 1;
+            }
+            Err(error) => {
+                eprintln!("scheduled tasks: skipped an undecodable task: {error}");
+                rejected_count += 1;
+            }
         }
     }
     // Only webhook tasks keep credentials, and each shows its endpoint.
@@ -399,7 +448,11 @@ fn load_legacy_json(path: &Path) -> Result<Loaded, String> {
             .get(&task.id)
             .map(|c| webhook::endpoint(&task.id, c));
     }
-    Ok((tasks, credentials))
+    Ok(LegacyJsonLoaded {
+        tasks,
+        credentials,
+        rejected_count,
+    })
 }
 
 /// Writes `scheduled-tasks.json` in `state_dir` from a T3 server's tasks, once, before the
@@ -623,15 +676,16 @@ async fn import_legacy_json(app: &AppHandle, state_dir: &Path, now_ms: i64) -> R
     }
 
     let read_path = legacy_path.clone();
-    let (legacy_tasks, legacy_credentials) =
-        tokio::task::spawn_blocking(move || load_legacy_json(&read_path))
-            .await
-            .map_err(|e| e.to_string())??;
+    let legacy = tokio::task::spawn_blocking(move || load_legacy_json(&read_path))
+        .await
+        .map_err(|e| e.to_string())??;
+    let complete = legacy.rejected_count == 0;
 
     app.scope(async || {
         laravel::db::transaction(async |tx| {
-            for task in &legacy_tasks {
+            for task in &legacy.tasks {
                 let id = task.id.clone();
+                let task_marker = format!("{LEGACY_IMPORT_SOURCE}:task:{id}");
                 let exists = !laravel::db::query!(
                     tx,
                     "SELECT 1 FROM scheduled_tasks WHERE task_id = {id} LIMIT 1"
@@ -639,23 +693,47 @@ async fn import_legacy_json(app: &AppHandle, state_dir: &Path, now_ms: i64) -> R
                 .select()
                 .await?
                 .is_empty();
-                if !exists {
-                    upsert_task_in_tx(tx, task, legacy_credentials.get(&task.id)).await?;
+                let previously_imported = !laravel::db::query!(
+                    tx,
+                    "SELECT 1 FROM legacy_imports WHERE source = {task_marker} LIMIT 1"
+                )
+                .select()
+                .await?
+                .is_empty();
+                if !exists && !previously_imported {
+                    upsert_task_in_tx(tx, task, legacy.credentials.get(&task.id)).await?;
+                    laravel::db::query!(
+                        tx,
+                        "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms) VALUES ({task_marker}, {now_ms})"
+                    )
+                    .insert()
+                    .await?;
                 }
             }
-            let source = LEGACY_IMPORT_SOURCE;
-            laravel::db::query!(
-                tx,
-                "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms) VALUES ({source}, {now_ms})"
-            )
-            .insert()
-            .await?;
+            if complete {
+                let source = LEGACY_IMPORT_SOURCE;
+                laravel::db::query!(
+                    tx,
+                    "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms) VALUES ({source}, {now_ms})"
+                )
+                .insert()
+                .await?;
+            }
             Ok(())
         })
         .await
     })
     .await
     .map_err(|e| format!("{e:#}"))?;
+
+    if !complete {
+        eprintln!(
+            "scheduled tasks: {} legacy entries failed validation; leaving {} in place and legacy import incomplete",
+            legacy.rejected_count,
+            legacy_path.display()
+        );
+        return Ok(());
+    }
 
     let _ = tokio::task::spawn_blocking(move || match std::fs::remove_file(&legacy_path) {
         Ok(()) => {}

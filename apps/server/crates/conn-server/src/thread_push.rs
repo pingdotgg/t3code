@@ -62,20 +62,14 @@ pub trait ThreadSender: Send + Sync {
 
 /// Whether Orbit has registered this server. Read at each pass, since registration can finish
 /// after the server starts.
-pub type Registered = Arc<dyn Fn() -> bool + Send + Sync>;
+pub type Registered = Arc<dyn Fn() -> Result<bool, crate::auth::AuthError> + Send + Sync>;
 
 /// The registered check for a server whose sessions live in `auth`.
 ///
-/// On a transient [`crate::auth::AuthError`], returns `true` so outbox rows are retained rather
-/// than discarded; only a confirmed `Ok(false)` drops rows as unregistered.
+/// Propagates [`crate::auth::AuthError`] so [`drain_once`] fails closed (neither sending thread
+/// titles to Orbit nor discarding outbox rows) when the auth store is unavailable.
 pub fn registered_by(auth: Arc<crate::auth::AuthStore>) -> Registered {
-    Arc::new(move || match auth.has_session_labeled(REGISTRATION_LABEL) {
-        Ok(registered) => registered,
-        Err(error) => {
-            eprintln!("conn-server: thread push: could not check Orbit registration: {error}");
-            true
-        }
-    })
+    Arc::new(move || auth.has_session_labeled(REGISTRATION_LABEL))
 }
 
 /// The Gateway through `laravel::http::client::Client` (trusting OS/Orbit CAs natively).
@@ -193,7 +187,10 @@ pub async fn drain_once(
     } else {
         let check = registered.clone();
         match tokio::task::spawn_blocking(move || check()).await {
-            Ok(registered) => registered,
+            Ok(Ok(registered)) => registered,
+            Ok(Err(error)) => {
+                return Err(format!("could not check Orbit registration: {error}"));
+            }
             Err(error) => {
                 return Err(format!("Orbit registration check task failed: {error}"));
             }
@@ -394,6 +391,53 @@ mod regression_tests {
             .expect("read outbox");
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].thread_id, "t-1");
+
+        // AuthError from `registered_by` / `has_session_labeled` must also fail closed: zero
+        // HTTP sends and all outbox rows preserved untouched.
+        let auth_err_check: Registered = Arc::new(|| {
+            Err(crate::auth::AuthError::StoreUnavailable(
+                "simulated sqlite failure".into(),
+            ))
+        });
+        let auth_err = drain_once(&engine, &NeverCalledSender, &auth_err_check, "env-1")
+            .await
+            .expect_err("AuthError must fail closed without sending or dropping outbox rows");
+        assert!(
+            auth_err.contains("could not check Orbit registration"),
+            "unexpected error: {auth_err}"
+        );
+
+        let remaining_after_auth_err = engine
+            .thread_push_due(engine.now_millis(), 10)
+            .await
+            .expect("read outbox after auth error");
+        assert_eq!(remaining_after_auth_err.len(), 1);
+        assert_eq!(remaining_after_auth_err[0].thread_id, "t-1");
+
+        // Also verify the real `registered_by(auth)` closure propagates `AuthError` when
+        // `app.sqlite` is unavailable (shut down) rather than failing open.
+        let auth_dir = dir.join("auth-state");
+        std::fs::create_dir_all(&auth_dir).expect("create auth dir");
+        let app = crate::laravel_app::AppHandle::boot_with_options(&auth_dir, None, None)
+            .await
+            .expect("boot app");
+        let auth =
+            crate::auth::AuthStore::open_with_app(auth_dir.clone(), app.clone()).expect("auth");
+        app.shutdown().await;
+        let real_check = registered_by(auth);
+        let real_err = drain_once(&engine, &NeverCalledSender, &real_check, "env-1")
+            .await
+            .expect_err("shutdown app.sqlite must fail closed via registered_by");
+        assert!(
+            real_err.contains("could not check Orbit registration"),
+            "unexpected real_check error: {real_err}"
+        );
+        let remaining_final = engine
+            .thread_push_due(engine.now_millis(), 10)
+            .await
+            .expect("read outbox final");
+        assert_eq!(remaining_final.len(), 1);
+        assert_eq!(remaining_final[0].thread_id, "t-1");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

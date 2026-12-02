@@ -749,12 +749,14 @@ impl AuthStore {
     }
 
     /// Finalizes the legacy `auth.json` import marker once `t3-carry.pending` has been removed,
-    /// without re-importing an already-applied carry generation or resurrecting revoked sessions.
+    /// reconciling any final carry-digest changes without resurrecting revoked sessions.
     pub fn finalize_legacy_import(&self) -> io::Result<()> {
         let (Some(state_dir), Some(app)) = (&self.state_dir, &self.app) else {
             return Ok(());
         };
-        ensure_imported(state_dir, app)
+        ensure_imported(state_dir, app)?;
+        let mut state = self.lock();
+        self.reload(&mut state)
     }
 
     /// Opens the auth store backed by `app.sqlite` and `laravel::cache` using an already-booted
@@ -2286,13 +2288,16 @@ fn i64_to_ms(ms: i64) -> u64 {
 /// - Skips if `legacy_imports` already has `source = "auth_json"` (rechecked inside the write
 ///   transaction after acquiring SQLite's write lock), and retries retiring any leftover
 ///   `auth.json` on disk once T3 cutover is complete.
-/// - Reads `auth.json` while briefly holding `auth.lock`, hashes its bytes to track the applied
-///   carry generation in `auth_meta`, and inserts sessions, pairing links, spent T3 pairings, and
-///   `t3_carried_at_ms` inside one write transaction (`INSERT OR IGNORE`), skipping any T3 session
-///   previously revoked or dropped in SQLite (`t3_revoked_session:<id>`).
+/// - Holds `auth.lock` across checking pending/cutover markers, reading and hashing `auth.json`,
+///   applying the SQLite transaction, and retiring `auth.json`, so no process can read a stale
+///   carry generation and apply it after a newer generation.
+/// - Whenever the carry digest changed (including during finalization when `mark_imported` is
+///   true), reconciles all T3-origin rows from the latest `auth.json` so sessions/links revoked
+///   upstream in T3 are removed, while skipping any T3 session previously revoked locally in
+///   SQLite (`t3_revoked_session:<id>`).
 /// - Tracks Conn-native `auth.json` import separately (`legacy_imports("auth_json_native")`) so
-///   subsequent T3 carry retries with a changed digest only reconcile T3-origin records and never
-///   resurrect revoked native sessions or spent native pairing links.
+///   subsequent T3 carry retries or finalization with a changed digest only reconcile T3-origin
+///   records and never resurrect revoked native sessions or spent native pairing links.
 /// - Writes `legacy_imports("auth_json")` and retires `auth.json` on disk ONLY when
 ///   `t3-carry.pending` does not list `auth.json` AND T3 cutover is not unstarted
 ///   (`!(statev2.sqlite && !engine.sqlite)`).
@@ -2314,20 +2319,25 @@ fn ensure_imported(state_dir: &Path, app: &AppHandle) -> io::Result<()> {
             .await
     })
     .map_err(|error| io::Error::other(format!("cannot check legacy_imports: {error}")))?;
+    let auth_path = state_dir.join("auth.json");
     if already_imported {
-        if !t3_carry_pending_lists_auth(state_dir).unwrap_or(true)
-            && !t3_cutover_unstarted(state_dir).unwrap_or(true)
-        {
-            retire_legacy_auth_file(state_dir);
+        if auth_path.try_exists().unwrap_or(false) {
+            let _import_lock = lock_file(&auth_path)?;
+            if !t3_carry_pending_lists_auth(state_dir).unwrap_or(true)
+                && !t3_cutover_unstarted(state_dir).unwrap_or(true)
+            {
+                retire_legacy_auth_file(state_dir);
+            }
         }
         return Ok(());
     }
 
+    // Hold `auth.lock` across reading `auth.json` and applying it to SQLite so concurrent CLI and
+    // daemon processes cannot read an older carry generation, pause, and overwrite a newer one.
+    let _import_lock = lock_file(&auth_path)?;
     let pending = t3_carry_pending_lists_auth(state_dir)?;
     let unstarted_t3 = t3_cutover_unstarted(state_dir)?;
-    let auth_path = state_dir.join("auth.json");
     let legacy_file: Option<(AuthFile, String)> = if auth_path.try_exists()? {
-        let _lock = lock_file(&auth_path)?;
         match fs::read(&auth_path) {
             Ok(bytes) => {
                 let digest = hex(&Sha256::digest(&bytes));
@@ -2389,20 +2399,19 @@ fn ensure_imported(state_dir: &Path, app: &AppHandle) -> io::Result<()> {
                     if let Some((file, digest)) = legacy_file {
                         let digest_key = format!("{AUTH_META_CARRY_DIGEST_PREFIX}{digest}");
                         if applied_digest_key.as_deref() != Some(digest_key.as_str()) {
-                            // While `t3-carry.pending` lists `auth.json`, a repeated carry-over
-                            // with a new digest may have refreshed T3's sessions/links; replace
-                            // only T3-carried rows so sessions/links issued here stay intact.
-                            if !mark_imported {
-                                laravel::db::query!(
-                                    tx,
-                                    "DELETE FROM auth_sessions WHERE t3_signed = 1"
-                                )
+                            // Whenever the carry digest changed (including during finalization
+                            // when `mark_imported` is true), reconcile all T3-origin rows from the
+                            // latest `auth.json` so sessions/links revoked upstream in T3 are
+                            // deleted, while Conn-native credentials stay untouched.
+                            laravel::db::query!(
+                                tx,
+                                "DELETE FROM auth_sessions WHERE t3_signed = 1"
+                            )
+                            .statement()
+                            .await?;
+                            laravel::db::query!(tx, "DELETE FROM pairing_links WHERE t3 = 1")
                                 .statement()
                                 .await?;
-                                laravel::db::query!(tx, "DELETE FROM pairing_links WHERE t3 = 1")
-                                    .statement()
-                                    .await?;
-                            }
                             for s in file.sessions {
                                 if native_already_imported && !s.t3_signed {
                                     continue;
@@ -2479,7 +2488,7 @@ fn ensure_imported(state_dir: &Path, app: &AppHandle) -> io::Result<()> {
                                 )
                                 .statement()
                                 .await?;
-                            } else if !mark_imported {
+                            } else {
                                 laravel::db::query!(
                                     tx,
                                     "DELETE FROM auth_meta WHERE key = 't3_carried_at_ms'"
@@ -5136,6 +5145,242 @@ mod tests {
             store.tracked_ticket_count(),
             MAX_TRACKED_TICKETS_PER_SESSION + 1
         );
+
+        drop(store);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn final_carry_digest_change_reconciles_upstream_revoked_t3_session_when_mark_imported() {
+        let dir = std::env::temp_dir().join(format!(
+            "conn-auth-final-reconcile-{}-{}",
+            std::process::id(),
+            conn_support::uuid_v4()
+        ));
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let auth_path = dir.join("auth.json");
+        let pending_path = dir.join("t3-carry.pending");
+        let now = now_ms();
+
+        let native_tok = "native-final-0000000000000000000000000000000000000000000000000000";
+        let gen_a = AuthFile {
+            version: 1,
+            pairing_links: vec![StoredPairing {
+                id: "p-t3-revoked".into(),
+                code_hash: hex(&hash("t3-pair-code-revoked")),
+                scopes: vec!["orchestration:read".into()],
+                subject: "owner".into(),
+                label: Some("t3-link".into()),
+                created_at_ms: now,
+                expires_at_ms: now + SESSION_TTL_MS,
+                t3: true,
+                session_ttl_ms: None,
+            }],
+            sessions: vec![
+                StoredSession {
+                    id: "s-native".into(),
+                    token_hash: hex(&hash(native_tok)),
+                    subject: "owner".into(),
+                    scopes: vec!["orchestration:read".into()],
+                    method: "pairing".into(),
+                    client: ClientInfo {
+                        label: Some("native-client".into()),
+                        ..Default::default()
+                    },
+                    issued_at_ms: now,
+                    expires_at_ms: now + SESSION_TTL_MS,
+                    last_connected_at_ms: None,
+                    runtime_mode_ceiling: None,
+                    peer_link: false,
+                    t3_signed: false,
+                },
+                StoredSession {
+                    id: "s-revoked-upstream".into(),
+                    token_hash: hex(&t3_session_key("s-revoked-upstream")),
+                    subject: "owner".into(),
+                    scopes: vec!["orchestration:read".into()],
+                    method: "pairing".into(),
+                    client: ClientInfo {
+                        label: Some("revoked-t3".into()),
+                        ..Default::default()
+                    },
+                    issued_at_ms: now,
+                    expires_at_ms: now + SESSION_TTL_MS,
+                    last_connected_at_ms: None,
+                    runtime_mode_ceiling: None,
+                    peer_link: false,
+                    t3_signed: true,
+                },
+                StoredSession {
+                    id: "s-kept-t3".into(),
+                    token_hash: hex(&t3_session_key("s-kept-t3")),
+                    subject: "owner".into(),
+                    scopes: vec!["orchestration:read".into()],
+                    method: "pairing".into(),
+                    client: ClientInfo {
+                        label: Some("kept-t3".into()),
+                        ..Default::default()
+                    },
+                    issued_at_ms: now,
+                    expires_at_ms: now + SESSION_TTL_MS,
+                    last_connected_at_ms: None,
+                    runtime_mode_ceiling: None,
+                    peer_link: false,
+                    t3_signed: true,
+                },
+            ],
+            spent_t3_pairing: Vec::new(),
+            t3_carried_at_ms: Some(now),
+        };
+        fs::write(&pending_path, "auth.json\n").expect("write pending");
+        fs::write(&auth_path, serde_json::to_vec(&gen_a).unwrap()).expect("write gen A");
+
+        let store = AuthStore::open(auth_path.clone()).expect("open gen A");
+        assert!(
+            store
+                .client_sessions(None)
+                .iter()
+                .any(|s| s.session_id == "s-revoked-upstream"),
+            "gen A imports T3 session"
+        );
+        // Revoke the Conn-native session locally and issue a fresh Conn-native session in SQLite.
+        assert!(
+            store
+                .revoke_session(None, "s-native")
+                .expect("revoke native")
+                .expect("not current")
+        );
+        let local = store
+            .issue_session(SessionRequest {
+                scopes: vec!["orchestration:read".into()],
+                label: Some("fresh-local".into()),
+                subject: None,
+                ttl_ms: SESSION_TTL_MS,
+            })
+            .expect("issue fresh local");
+
+        // Upstream T3 revokes `s-revoked-upstream` and `p-t3-revoked`, writes gen B, and clears
+        // `t3-carry.pending` so finalization runs with `mark_imported == true`.
+        let gen_b = AuthFile {
+            version: 1,
+            pairing_links: Vec::new(),
+            sessions: vec![gen_a.sessions[0].clone(), gen_a.sessions[2].clone()],
+            spent_t3_pairing: Vec::new(),
+            t3_carried_at_ms: Some(now + 2_000),
+        };
+        fs::write(&auth_path, serde_json::to_vec(&gen_b).unwrap()).expect("write gen B");
+        fs::remove_file(&pending_path).expect("clear pending");
+
+        store
+            .finalize_legacy_import()
+            .expect("finalize legacy import with digest change");
+
+        let sessions = store.client_sessions(None);
+        assert!(
+            !sessions
+                .iter()
+                .any(|s| s.session_id == "s-revoked-upstream"),
+            "T3 session revoked upstream must be deleted even when mark_imported == true"
+        );
+        assert!(
+            store.pairing_link("p-t3-revoked").is_none(),
+            "T3 pairing link removed upstream must be deleted even when mark_imported == true"
+        );
+        assert!(
+            sessions.iter().any(|s| s.session_id == "s-kept-t3"),
+            "remaining T3 session must stay valid"
+        );
+        assert!(
+            !sessions.iter().any(|s| s.session_id == "s-native"),
+            "locally revoked Conn-native session must stay revoked"
+        );
+        assert!(
+            store
+                .authenticate_bearer(&local.token)
+                .expect("local auth")
+                .is_some(),
+            "Conn-native session issued in SQLite must stay intact"
+        );
+        assert!(
+            !auth_path.exists(),
+            "auth.json must be retired after finalization"
+        );
+
+        drop(store);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ensure_imported_holds_auth_lock_across_read_and_apply() {
+        let dir = std::env::temp_dir().join(format!(
+            "conn-auth-lock-order-{}-{}",
+            std::process::id(),
+            conn_support::uuid_v4()
+        ));
+        fs::create_dir_all(&dir).expect("create temp dir");
+        let auth_path = dir.join("auth.json");
+        let pending_path = dir.join("t3-carry.pending");
+        let now = now_ms();
+
+        let mk_file = |ids: &[&str], carried: u64| AuthFile {
+            version: 1,
+            pairing_links: Vec::new(),
+            sessions: ids
+                .iter()
+                .map(|id| StoredSession {
+                    id: (*id).to_owned(),
+                    token_hash: hex(&t3_session_key(id)),
+                    subject: "owner".into(),
+                    scopes: vec!["orchestration:read".into()],
+                    method: "pairing".into(),
+                    client: ClientInfo::default(),
+                    issued_at_ms: now,
+                    expires_at_ms: now + SESSION_TTL_MS,
+                    last_connected_at_ms: None,
+                    runtime_mode_ceiling: None,
+                    peer_link: false,
+                    t3_signed: true,
+                })
+                .collect(),
+            spent_t3_pairing: Vec::new(),
+            t3_carried_at_ms: Some(carried),
+        };
+
+        fs::write(&pending_path, "auth.json\n").expect("write pending");
+        fs::write(
+            &auth_path,
+            serde_json::to_vec(&mk_file(&["s-a"], now)).unwrap(),
+        )
+        .expect("write gen A");
+
+        // Hold auth.lock while updating auth.json to gen B; a concurrent AuthStore::open must
+        // block on auth.lock until gen B is in place and never observe stale gen A.
+        let lock = lock_file(&auth_path).expect("acquire auth.lock");
+        let auth_path_bg = auth_path.clone();
+        let opener = std::thread::spawn(move || AuthStore::open(auth_path_bg));
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(
+            !opener.is_finished(),
+            "ensure_imported must wait on auth.lock before reading auth.json"
+        );
+        fs::write(
+            &auth_path,
+            serde_json::to_vec(&mk_file(&["s-b"], now + 1_000)).unwrap(),
+        )
+        .expect("write gen B under lock");
+        fs::remove_file(&pending_path).expect("clear pending under lock");
+        drop(lock);
+
+        let store = opener
+            .join()
+            .expect("opener thread")
+            .expect("open succeeded");
+        let ids: Vec<String> = store
+            .client_sessions(None)
+            .into_iter()
+            .map(|s| s.session_id)
+            .collect();
+        assert_eq!(ids, vec!["s-b".to_owned()]);
 
         drop(store);
         let _ = fs::remove_dir_all(&dir);

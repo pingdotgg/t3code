@@ -3013,3 +3013,242 @@ async fn corrupt_legacy_scheduled_tasks_json_stays_in_place_and_imports_after_re
     );
     second.stop().await;
 }
+
+#[tokio::test]
+async fn partial_legacy_scheduled_tasks_json_retains_file_withholds_marker_and_never_resurrects_deletes()
+{
+    let env = Env::new("partial-legacy-json", "2026-04-01T00:00:00.000Z");
+    std::fs::create_dir_all(&env.dir).expect("create dir");
+    let legacy_path = env.dir.join("scheduled-tasks.json");
+    let good_task = json!({
+        "id": "scheduled-task:good",
+        "title": "Healthy Task",
+        "prompt": "Run healthy",
+        "enabled": true,
+        "schedule": { "type": "interval", "everyMs": 1_800_000 },
+        "projectId": "p1",
+        "workspaceStrategy": { "type": "root" },
+        "modelSelection": { "instanceId": "claudeAgent", "model": "claude-haiku-5-5" },
+        "runtimeMode": "auto",
+        "interactionMode": "default",
+        "runCount": 0,
+        "lastRunStatus": "never",
+        "createdBy": "user",
+        "creationSource": "web",
+        "createdAt": "2026-04-01T00:00:00.000Z",
+        "updatedAt": "2026-04-01T00:00:00.000Z",
+    });
+    let partial_json = json!({
+        "version": 1,
+        "tasks": [
+            good_task.clone(),
+            { "id": "scheduled-task:broken", "title": "Missing required fields" }
+        ]
+    });
+    std::fs::write(&legacy_path, partial_json.to_string()).expect("write partial json");
+
+    let first = env.start(Fake::default(), "UTC", false).await;
+    let loaded_first = tasks(&first).await;
+    assert_eq!(loaded_first.len(), 1, "healthy task should import");
+    assert_eq!(loaded_first[0].id, "scheduled-task:good");
+    assert!(
+        legacy_path.exists(),
+        "scheduled-tasks.json MUST NOT be deleted on partial import"
+    );
+    let marker_exists = env
+        .app()
+        .await
+        .scope(async || {
+            let rows = laravel::db::query!(
+                "SELECT source FROM legacy_imports WHERE source = 'scheduled_tasks'"
+            )
+            .select()
+            .await?;
+            Ok::<bool, laravel::Error>(!rows.is_empty())
+        })
+        .await
+        .expect("check legacy_imports");
+    assert!(
+        !marker_exists,
+        "completion marker MUST NOT be set when any task was undecodable"
+    );
+
+    // Delete the imported healthy task before repairing the broken sibling.
+    first
+        .delete("scheduled-task:good")
+        .await
+        .expect("delete good task");
+    first.stop().await;
+
+    // Repair the broken task and restart.
+    let repaired_json = json!({
+        "version": 1,
+        "tasks": [
+            good_task,
+            {
+                "id": "scheduled-task:broken",
+                "title": "Repaired Sibling",
+                "prompt": "Run sibling",
+                "enabled": true,
+                "schedule": { "type": "interval", "everyMs": 1_800_000 },
+                "projectId": "p1",
+                "workspaceStrategy": { "type": "root" },
+                "modelSelection": { "instanceId": "claudeAgent", "model": "claude-haiku-5-5" },
+                "runtimeMode": "auto",
+                "interactionMode": "default",
+                "runCount": 0,
+                "lastRunStatus": "never",
+                "createdBy": "user",
+                "creationSource": "web",
+                "createdAt": "2026-04-01T00:00:00.000Z",
+                "updatedAt": "2026-04-01T00:00:00.000Z",
+            }
+        ]
+    });
+    std::fs::write(&legacy_path, repaired_json.to_string()).expect("write repaired json");
+
+    let second = env.start(Fake::default(), "UTC", false).await;
+    let loaded_second = tasks(&second).await;
+    assert_eq!(
+        loaded_second.len(),
+        1,
+        "only the repaired sibling should be present; deleted healthy task must not resurrect"
+    );
+    assert_eq!(loaded_second[0].id, "scheduled-task:broken");
+    assert!(
+        !legacy_path.exists(),
+        "scheduled-tasks.json must retire once all entries import cleanly"
+    );
+    second.stop().await;
+}
+
+#[tokio::test]
+async fn wrong_type_tasks_field_and_malformed_webhook_credentials_retain_legacy_json() {
+    // 1. Wrong-type `tasks` field (object instead of array).
+    let env1 = Env::new("wrong-type-tasks", "2026-04-01T00:00:00.000Z");
+    std::fs::create_dir_all(&env1.dir).expect("create dir");
+    let path1 = env1.dir.join("scheduled-tasks.json");
+    std::fs::write(
+        &path1,
+        json!({"version": 1, "tasks": {"not": "an-array"}}).to_string(),
+    )
+    .expect("write wrong-type tasks");
+
+    let svc1 = env1.start(Fake::default(), "UTC", false).await;
+    assert!(tasks(&svc1).await.is_empty());
+    assert!(
+        path1.exists(),
+        "wrong-type `tasks` field must NOT delete scheduled-tasks.json"
+    );
+    let marker1 = env1
+        .app()
+        .await
+        .scope(async || {
+            let rows = laravel::db::query!(
+                "SELECT source FROM legacy_imports WHERE source = 'scheduled_tasks'"
+            )
+            .select()
+            .await?;
+            Ok::<bool, laravel::Error>(!rows.is_empty())
+        })
+        .await
+        .expect("check marker");
+    assert!(
+        !marker1,
+        "wrong-type `tasks` field must NOT set legacy_imports marker"
+    );
+    svc1.stop().await;
+
+    // 2. Malformed webhook credential entry.
+    let env2 = Env::new("malformed-webhook-cred", "2026-04-01T00:00:00.000Z");
+    std::fs::create_dir_all(&env2.dir).expect("create dir");
+    let path2 = env2.dir.join("scheduled-tasks.json");
+    let hook_task = json!({
+        "id": "scheduled-task:bad-cred-hook",
+        "title": "Hook With Bad Cred",
+        "prompt": "Hook {{body.msg}}",
+        "enabled": true,
+        "schedule": { "type": "webhook" },
+        "projectId": "p1",
+        "workspaceStrategy": { "type": "root" },
+        "modelSelection": { "instanceId": "claudeAgent", "model": "claude-haiku-5-5" },
+        "runtimeMode": "auto",
+        "interactionMode": "default",
+        "runCount": 0,
+        "lastRunStatus": "never",
+        "createdBy": "user",
+        "creationSource": "web",
+        "createdAt": "2026-04-01T00:00:00.000Z",
+        "updatedAt": "2026-04-01T00:00:00.000Z",
+    });
+    std::fs::write(
+        &path2,
+        json!({
+            "version": 1,
+            "tasks": [hook_task.clone()],
+            "webhooks": {
+                "scheduled-task:bad-cred-hook": { "token": 12345 }
+            }
+        })
+        .to_string(),
+    )
+    .expect("write malformed webhook cred");
+
+    let svc2 = env2.start(Fake::default(), "UTC", false).await;
+    assert!(
+        tasks(&svc2).await.is_empty(),
+        "webhook task with malformed credentials must be deferred until repaired"
+    );
+    assert!(
+        path2.exists(),
+        "malformed webhook credentials must NOT delete scheduled-tasks.json"
+    );
+    let marker2 = env2
+        .app()
+        .await
+        .scope(async || {
+            let rows = laravel::db::query!(
+                "SELECT source FROM legacy_imports WHERE source = 'scheduled_tasks'"
+            )
+            .select()
+            .await?;
+            Ok::<bool, laravel::Error>(!rows.is_empty())
+        })
+        .await
+        .expect("check marker");
+    assert!(
+        !marker2,
+        "malformed webhook credentials must NOT set legacy_imports marker"
+    );
+    svc2.stop().await;
+
+    // Repair webhook credentials and restart: webhook task imports WITH its token and retires file.
+    std::fs::write(
+        &path2,
+        json!({
+            "version": 1,
+            "tasks": [hook_task],
+            "webhooks": {
+                "scheduled-task:bad-cred-hook": { "token": "repaired-token-xyz" }
+            }
+        })
+        .to_string(),
+    )
+    .expect("repair webhook cred");
+
+    let svc2_repaired = env2.start(Fake::default(), "UTC", false).await;
+    let loaded = tasks(&svc2_repaired).await;
+    assert_eq!(loaded.len(), 1);
+    assert!(
+        loaded[0]
+            .webhook
+            .as_ref()
+            .is_some_and(|w| w.path.ends_with("/repaired-token-xyz")),
+        "repaired webhook credentials must be imported on restart"
+    );
+    assert!(
+        !path2.exists(),
+        "scheduled-tasks.json must retire once webhook credentials are repaired"
+    );
+    svc2_repaired.stop().await;
+}
