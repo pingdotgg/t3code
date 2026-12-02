@@ -11410,6 +11410,10 @@
   "fb66d39aaa1fec32": ["Abrir chat paralelo ", ["title"], ", precisa de aprovação"],
   "3ed6c4abd72e6b31": ["Abrir chat paralelo ", ["title"], ", precisa de resposta"],
   "0393de22f4c75ab3": "Chats paralelos",
+  "923f23c203c37117": "Tarefas",
+  "8e87a705b94895b2": "Em execução",
+  "915c92ecde05b381": "Pendente",
+  "7ead7eba403ccf8d": "Nenhuma tarefa nesta conversa.",
   "7f2677966de2725a": ["Workflow ", ["label"], ", ", ["status"]],
   "f59949f88261d67a": "Recolhe o workflow",
   "b176915355b94aa1": "Abre a fase atual",
@@ -11481,6 +11485,7 @@
   "3d99040e64e890ed": "Mostra o status completo do Pi",
   "fb9c21fffbf9a7a4": ["Abrir agentes, ", ["agents"]],
   "da53e8b2e6b0f117": "Abre os subagentes deste turno",
+  "feb4bd98889159fa": ["Abrir tarefas, ", ["done"], " de ", ["total"], " concluídas"],
   "f7868e6f4f77c279": [
     [
       "count",

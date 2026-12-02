@@ -12416,6 +12416,10 @@
   "fb66d39aaa1fec32": ["Otwórz czat boczny ", ["title"], ", wymaga zatwierdzenia"],
   "3ed6c4abd72e6b31": ["Otwórz czat boczny ", ["title"], ", wymaga danych"],
   "0393de22f4c75ab3": "Czaty boczne",
+  "923f23c203c37117": "Zadania",
+  "8e87a705b94895b2": "W toku",
+  "915c92ecde05b381": "Oczekujące",
+  "7ead7eba403ccf8d": "Brak zadań w tym wątku.",
   "7f2677966de2725a": ["Workflow ", ["label"], ", ", ["status"]],
   "f59949f88261d67a": "Zwija workflow",
   "b176915355b94aa1": "Otwiera bieżącą fazę",
@@ -12487,6 +12491,7 @@
   "3d99040e64e890ed": "Pokazuje pełny status Pi",
   "fb9c21fffbf9a7a4": ["Otwórz agentów, ", ["agents"]],
   "da53e8b2e6b0f117": "Otwiera subagentów tej wymiany",
+  "feb4bd98889159fa": ["Otwórz zadania, ukończono ", ["done"], " z ", ["total"]],
   "f7868e6f4f77c279": [
     [
       "count",

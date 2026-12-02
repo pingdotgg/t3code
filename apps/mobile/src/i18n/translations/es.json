@@ -11407,6 +11407,10 @@
   "fb66d39aaa1fec32": ["Abrir el chat lateral ", ["title"], ", necesita aprobación"],
   "3ed6c4abd72e6b31": ["Abrir el chat lateral ", ["title"], ", necesita una respuesta"],
   "0393de22f4c75ab3": "Chats laterales",
+  "923f23c203c37117": "Tareas",
+  "8e87a705b94895b2": "En curso",
+  "915c92ecde05b381": "Pendiente",
+  "7ead7eba403ccf8d": "No hay tareas en este hilo.",
   "7f2677966de2725a": ["Flujo de trabajo ", ["label"], ", ", ["status"]],
   "f59949f88261d67a": "Contrae el flujo de trabajo",
   "b176915355b94aa1": "Abre la fase actual",
@@ -11478,6 +11482,7 @@
   "3d99040e64e890ed": "Muestra el estado completo de Pi",
   "fb9c21fffbf9a7a4": ["Abrir agentes, ", ["agents"]],
   "da53e8b2e6b0f117": "Abre los subagentes de este turno",
+  "feb4bd98889159fa": ["Abrir tareas, ", ["done"], " de ", ["total"], " completadas"],
   "f7868e6f4f77c279": [
     [
       "count",
