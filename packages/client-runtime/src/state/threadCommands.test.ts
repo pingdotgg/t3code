@@ -930,6 +930,28 @@ describe("settle and snooze while the environment is offline", () => {
     }),
   );
 
+  it.effect("a replayed settle asks the server to require the run the user saw", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness({ connected: false });
+      const seen = {
+        ...SNAPSHOT,
+        threads: [{ ...SNAPSHOT.threads[0]!, latestRunId: RunId.make("run-1") }],
+      };
+      h.registry.set(h.snapshotAtom(ENVIRONMENT_ID), seen);
+      yield* Effect.exit(h.commands.settle.run(h.registry, target));
+
+      yield* h.reconnect();
+      const request = yield* Queue.take(h.requests);
+      expect(request.command).toMatchObject({
+        type: "thread.settle",
+        threadId: THREAD_ID,
+        expectedLatestRunId: RunId.make("run-1"),
+      });
+      yield* Deferred.succeed(request.reply, { sequence: 2 });
+      yield* nothingPending(h);
+    }),
+  );
+
   it.effect("un-settling a queued settle cancels it without contacting the server", () =>
     Effect.gen(function* () {
       const h = yield* makeHarness({ connected: false });
