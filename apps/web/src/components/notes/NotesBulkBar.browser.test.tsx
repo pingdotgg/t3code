@@ -166,10 +166,21 @@ function setup({ project = true, canWrite = true } = {}) {
     ),
     [Symbol.dispose]: () => {
       useComposerDraftStore.getState().setNoteContexts(draftId, []);
+      toastManager.close();
       registry.dispose();
     },
   };
 }
+
+const doing = { category: "open", name: "In progress" } satisfies IssueState;
+const markedDone = (add: { mock: { calls: Array<[Parameters<typeof toastManager.add>[0]]> } }) =>
+  add.mock.calls.map(([toast]) => toast).filter((toast) => toast.type === "success");
+const stateCalls = () =>
+  calls.setState.mock.calls.map(
+    ([input]) => (input as { input: { key: string; state: string } }).input,
+  );
+const checkboxWrapper = (screen: Screen, title: string) =>
+  tick(screen, title).element().parentElement!;
 
 const button = (screen: Screen, name: string) => screen.getByRole("button", { name, exact: true });
 const tick = (screen: Screen, title: string) =>
@@ -372,7 +383,7 @@ it("gives each note on the same machine its own write deadline", async () => {
   await act(() => vi.advanceTimersByTimeAsync(29_999));
   expect(calls.setState.mock.calls[1]?.[1]?.signal.aborted).toBe(false);
   await act(() => second.resolve(saved));
-  expect(add).not.toHaveBeenCalled();
+  expect(add.mock.calls.filter(([toast]) => toast.type === "error")).toEqual([]);
   expect(start(screen).query()).toBeNull();
   expect(button(screen, "Done · 2").element()).toBeInTheDocument();
   expect(calls.refresh.mock.calls).toEqual([["local"]]);
@@ -472,4 +483,126 @@ it("reports a thread timeout at 30 seconds and keeps the single tick", async () 
   expect(start(screen).element()).toBeEnabled();
   await act(() => late.resolve(null));
   expect(add).toHaveBeenCalledOnce();
+});
+
+it("tells how many notes were marked done and restores each note's own previous state in parallel", async () => {
+  using notes = setup();
+  using add = vi.spyOn(toastManager, "add").mockReturnValue("bulk-marked");
+  const started = { ...battery, state: doing };
+  const first = Promise.withResolvers<unknown>();
+  const second = Promise.withResolvers<unknown>();
+  await using screen = await render(notes.ui([started, relay]));
+  await pick(screen, started.title);
+  await pick(screen, relay.title);
+  await clickWithFakeTimers(markDone(screen));
+
+  const [toast, ...others] = markedDone(add);
+  expect(others).toEqual([]);
+  expect(toast).toMatchObject({
+    type: "success",
+    title: "Marked 2 notes done",
+    actionProps: { children: "Undo" },
+  });
+  calls.setState.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  const undo = toast!.actionProps!.onClick as () => void;
+  await act(() => {
+    undo();
+    undo();
+  });
+  expect(stateCalls().slice(2)).toHaveLength(2);
+  expect(stateCalls().slice(2)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ key: "battery", state: "In progress" }),
+      expect.objectContaining({ key: "relay", state: "Open" }),
+    ]),
+  );
+  await act(() => {
+    first.resolve(saved);
+    second.resolve(saved);
+  });
+  expect(calls.setState).toHaveBeenCalledTimes(4);
+  expect(button(screen, "Done · 2").query()).toBeNull();
+  await expect.element(tick(screen, started.title)).not.toBeChecked();
+});
+
+it("counts one note in the singular and restores only the notes whose write succeeded", async () => {
+  using notes = setup();
+  using add = vi.spyOn(toastManager, "add").mockReturnValue("partial");
+  calls.setState.mockResolvedValueOnce(AsyncResult.fail(new Error("disk full")));
+  await using screen = await render(notes.ui([battery, relay]));
+  await pick(screen, battery.title);
+  await pick(screen, relay.title);
+  await clickWithFakeTimers(markDone(screen));
+
+  expect(add.mock.calls.map(([toast]) => toast.type)).toEqual(["error", "success"]);
+  const [toast] = markedDone(add);
+  expect(toast?.title).toBe("Marked 1 note done");
+  expect(stateCalls().map(({ key }) => key)).toEqual(["relay", "battery"]);
+  await act(() => (toast!.actionProps!.onClick as () => void)());
+  expect(stateCalls().slice(2)).toEqual([
+    expect.objectContaining({ key: "battery", state: "Open" }),
+  ]);
+});
+
+it("shows no success toast when every write in the batch fails", async () => {
+  using notes = setup();
+  using add = vi.spyOn(toastManager, "add").mockReturnValue("none");
+  calls.setState.mockResolvedValue(AsyncResult.fail(new Error("disk full")));
+  await using screen = await render(notes.ui([battery, relay]));
+  await pick(screen, battery.title);
+  await pick(screen, relay.title);
+  await clickWithFakeTimers(markDone(screen));
+
+  expect(markedDone(add)).toEqual([]);
+  expect(add).toHaveBeenCalledOnce();
+});
+
+it("moves focus to the first remaining row once a bulk Mark done removes the bar", async () => {
+  using notes = setup();
+  const extra = note("bench", "Measure the bench");
+  await using screen = await render(notes.ui([extra, battery, relay]));
+  await pick(screen, battery.title);
+  await pick(screen, relay.title);
+  await markDone(screen).click();
+
+  expect(start(screen).query()).toBeNull();
+  expect(document.activeElement).toBe(button(screen, extra.title).element());
+});
+
+it("keeps the bar and its focus when a bulk Mark done partly fails", async () => {
+  using notes = setup();
+  calls.setState.mockResolvedValueOnce(AsyncResult.fail(new Error("disk full")));
+  await using screen = await render(notes.ui([battery, relay]));
+  await pick(screen, battery.title);
+  await pick(screen, relay.title);
+  await markDone(screen).click();
+
+  await expect.element(count(screen, 1)).toBeVisible();
+  expect(document.activeElement?.hasAttribute("data-note-primary")).toBe(false);
+});
+
+it("shows row checkboxes on hover or focus until one is ticked, then on every row", async () => {
+  using notes = setup();
+  await using screen = await render(notes.ui([battery, relay]));
+  const search = screen.getByRole("searchbox", { name: "Search notes", exact: true });
+  await userEvent.hover(search);
+  const opacity = (title: string) => getComputedStyle(checkboxWrapper(screen, title)).opacity;
+  expect(opacity(battery.title)).toBe("0");
+  expect(opacity(relay.title)).toBe("0");
+
+  await userEvent.hover(button(screen, battery.title));
+  expect(opacity(battery.title)).toBe("1");
+  expect(opacity(relay.title)).toBe("0");
+
+  await pick(screen, battery.title);
+  await userEvent.hover(search);
+  expect(opacity(battery.title)).toBe("1");
+  expect(opacity(relay.title)).toBe("1");
+  expect(tick(screen, relay.title).element().getAttribute("aria-label")).toBe(
+    `Select ${relay.title}`,
+  );
+
+  await button(screen, "Clear selection").click();
+  await userEvent.hover(search);
+  expect(opacity(relay.title)).toBe("0");
 });

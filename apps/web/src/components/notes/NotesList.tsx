@@ -16,7 +16,6 @@ import {
 import { groupBy } from "effect/Array";
 import { Atom } from "effect/reactivity";
 import {
-  ChevronRightIcon,
   CircleCheckIcon,
   CircleDotIcon,
   CircleIcon,
@@ -24,7 +23,7 @@ import {
   MessageSquareIcon,
 } from "lucide-react";
 import { msg, useGT } from "gt-react";
-import { memo, useId, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 
 import { encodeNoteDragPayload } from "~/components/chat/composerMentionDrag";
@@ -52,8 +51,10 @@ import { readableFailure } from "~/components/pullRequest/pullRequestDetail.logi
 import { PullRequestSearchInput } from "~/components/pullRequest/PullRequestListFilters";
 import { Button } from "~/components/ui/button";
 import { Checkbox } from "~/components/ui/checkbox";
+import { CollapsibleSectionHeader } from "~/components/ui/collapsible-section-header";
 import { Input } from "~/components/ui/input";
 import { toastManager } from "~/components/ui/toast";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { addComposerDraftNoteContexts } from "~/composerDraftStore";
 import { useHandleNewThread } from "~/hooks/useHandleNewThread";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
@@ -91,6 +92,9 @@ import { isSelectedNote, type NotesSearch } from "./notesSearch.logic";
 /** Paging is out of scope: each environment lists its newest notes up to this many. */
 const NOTES_LIST_LIMIT = 200;
 const NO_NOTES: ReadonlyArray<EnvironmentIssueEntry> = [];
+const MARKED_DONE = msg(
+  "{count, plural, one {Marked {count} note done} other {Marked {count} notes done}}",
+);
 
 export function useNotesListing(q: string | undefined) {
   const { environments } = useEnvironments();
@@ -211,7 +215,13 @@ function useDayLabel(now: Date) {
 
 const GitHubMark = getSourceControlPresentationForKind("github").Icon;
 
-function NoteStateGlyph({ state }: { readonly state: IssueState }) {
+function NoteStateGlyph({
+  state,
+  className,
+}: {
+  readonly state: IssueState;
+  readonly className?: string | undefined;
+}) {
   const inProgress = state.category === "open" && state.name !== "Open";
   const Icon =
     state.category === "closed" ? CircleCheckIcon : inProgress ? CircleDotIcon : CircleIcon;
@@ -224,15 +234,52 @@ function NoteStateGlyph({ state }: { readonly state: IssueState }) {
         inProgress || state.category === "closed"
           ? issueStatePresentation(state).toneClassName
           : "text-muted-foreground",
+        className,
       )}
     />
   );
+}
+
+function notePrimaryControl(row: Element | undefined) {
+  return row?.querySelector<HTMLElement>("[data-note-primary]") ?? null;
+}
+
+// Rows of one list (open rows, or the Done list) are siblings across a day's repository groups.
+function focusAfterRowMoves(row: HTMLElement | null, key: string) {
+  const section = row?.closest("section");
+  if (!row || !section) return null;
+  const list = row.closest("[data-done-list]");
+  const rows = [...section.querySelectorAll<HTMLElement>("[data-note-row]")].filter(
+    (candidate) => candidate.closest("[data-done-list]") === list,
+  );
+  const at = rows.indexOf(row);
+  const neighbour = notePrimaryControl(rows[at + 1] ?? rows[at - 1]);
+  return () => {
+    const moved = [...section.querySelectorAll<HTMLElement>("[data-note-row]")].find(
+      (candidate) => candidate.dataset.noteRow === key,
+    );
+    (neighbour?.isConnected
+      ? neighbour
+      : (section.querySelector<HTMLElement>("[data-done-toggle]") ?? notePrimaryControl(moved))
+    )?.focus();
+  };
+}
+
+function focusFirstNote(root: HTMLElement | null) {
+  if (!root) return;
+  const active = root.ownerDocument.activeElement;
+  if (active && active !== root.ownerDocument.body) return;
+  const first = [...root.querySelectorAll("[data-note-row]")].find(
+    (row) => !row.closest("[data-done-list]"),
+  );
+  (notePrimaryControl(first) ?? root.querySelector<HTMLElement>("[data-done-toggle]"))?.focus();
 }
 
 const NotesListRow = memo(function NotesListRow({
   note,
   selected,
   checked,
+  selecting,
   selectionBusy,
   threadTitle,
   changing,
@@ -243,42 +290,70 @@ const NotesListRow = memo(function NotesListRow({
   readonly note: EnvironmentIssueEntry;
   readonly selected: boolean;
   readonly checked: boolean;
+  readonly selecting: boolean;
   readonly selectionBusy: boolean;
   readonly threadTitle: string | undefined;
   readonly changing: boolean;
   readonly onSelect: (note: EnvironmentIssueEntry) => void;
   readonly onToggle: (note: NoteChipRef) => void;
-  readonly onStateChange: (note: EnvironmentIssueEntry, state: NoteListActionState) => void;
+  readonly onStateChange: (
+    note: EnvironmentIssueEntry,
+    state: NoteListActionState,
+    row: HTMLElement | null,
+  ) => void;
 }) {
   const gt = useGT();
   const canWrite = useAtomValue(issueEnvironment.setState.permissionAtom(note.environmentId));
   const chip = noteChipRefFromEntry(note);
   const images = note.attachmentCount ?? 0;
   const done = note.state.category === "closed";
+  const markable = !changing && canWrite;
   return (
     <li
+      data-note-row={noteRowKey(note)}
       className={cn(
         "group/note flex min-w-0 items-start rounded-md",
         selected ? "bg-accent text-foreground" : "text-foreground/80 hover:bg-accent/60",
       )}
     >
-      <div className="ms-1 flex size-7 shrink-0 items-center justify-center self-start sm:mt-1 sm:size-6">
+      <div className="group/mark ms-1 flex size-7 shrink-0 items-center justify-center self-start sm:mt-1 sm:size-6">
         {done ? (
           <NoteStateGlyph state={note.state} />
         ) : (
-          <Button
-            size="icon-xs"
-            variant="ghost-muted"
-            aria-label={gt("Mark done: {title}", { title: note.title })}
-            disabled={changing || !canWrite}
-            onClick={() => onStateChange(note, NOTE_DONE_STATE)}
-          >
-            <NoteStateGlyph state={note.state} />
-          </Button>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={gt("Mark done: {title}", { title: note.title })}
+                  disabled={!markable}
+                  onClick={(event) =>
+                    onStateChange(note, NOTE_DONE_STATE, event.currentTarget.closest("li"))
+                  }
+                />
+              }
+            >
+              <NoteStateGlyph
+                state={note.state}
+                className={
+                  markable ? "group-hover/mark:hidden group-focus-within/mark:hidden" : undefined
+                }
+              />
+              {markable ? (
+                <CircleCheckIcon
+                  aria-hidden
+                  className="hidden size-4 shrink-0 group-hover/mark:block group-focus-within/mark:block"
+                />
+              ) : null}
+            </TooltipTrigger>
+            <TooltipPopup>{gt("Mark done")}</TooltipPopup>
+          </Tooltip>
         )}
       </div>
       <button
         type="button"
+        data-note-primary=""
         aria-current={selected ? "true" : undefined}
         draggable={chip !== null}
         onDragStart={(event) => {
@@ -325,13 +400,21 @@ const NotesListRow = memo(function NotesListRow({
             size="compact"
             variant="ghost-muted"
             disabled={changing || !canWrite}
-            onClick={() => onStateChange(note, NOTE_OPEN_STATE)}
+            onClick={(event) =>
+              onStateChange(note, NOTE_OPEN_STATE, event.currentTarget.closest("li"))
+            }
           >
             {gt("Reopen")}
           </Button>
         </div>
       ) : chip === null ? null : (
-        <div className="me-1 flex size-7 shrink-0 items-center justify-center self-start sm:mt-1 sm:size-6">
+        <div
+          className={cn(
+            "me-1 flex size-7 shrink-0 items-center justify-center self-start sm:mt-1 sm:size-6",
+            !selecting &&
+              "pointer-fine:opacity-0 group-hover/note:opacity-100 group-focus-within/note:opacity-100",
+          )}
+        >
           <Checkbox
             variant="contrast"
             aria-label={gt("Select {title}", { title: note.title })}
@@ -400,10 +483,10 @@ function AddToToday({
         return listing.entries.filter((note) => note.tracker === NOTES_TRACKER);
       },
       createNote: async (input) => commandValue(await create({ environmentId, input }, options)),
-      updateNote: async (key, body) =>
+      updateNote: async (key, patch) =>
         commandValue(
           await update(
-            { environmentId, input: { projectId, tracker, host, scope, key, body } },
+            { environmentId, input: { projectId, tracker, host, scope, key, ...patch } },
             options,
           ),
         ),
@@ -480,6 +563,15 @@ function AddToToday({
   );
 }
 
+function reportStateFailure(description: string, retry: () => void) {
+  toastManager.add({
+    type: "error",
+    title: m(msg("The state could not be changed")),
+    description,
+    actionProps: { children: m(msg("Retry")), onClick: retry },
+  });
+}
+
 interface NoteStateChange {
   readonly state: IssueState;
   readonly pending: boolean;
@@ -508,6 +600,8 @@ function NotesGroupedList({
     rows,
     changes: new Map<string, NoteStateChange>(),
   }));
+  const listRef = useRef<HTMLDivElement>(null);
+  const [focus, setFocus] = useState<{ readonly apply: () => void } | null>(null);
   const inFlight = useRef(new Set<string>());
   const bulkInFlight = useRef<ReadonlySet<string> | null>(null);
   const [bulkTargets, setBulkTargets] = useState<ReadonlySet<string> | null>(null);
@@ -530,9 +624,15 @@ function NotesGroupedList({
     setWrites({ rows, changes });
   }
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus once the rows it points at have committed
+  useEffect(() => focus?.apply(), [focus]);
+  const restoreFocus = (apply: (() => void) | null) => {
+    if (apply !== null) setFocus({ apply });
+  };
+
   const writeState = async (
     note: EnvironmentIssueEntry,
-    name: NoteListActionState,
+    name: string,
     { optimistic }: { readonly optimistic: boolean },
   ) => {
     const key = noteRowKey(note);
@@ -562,11 +662,59 @@ function NotesGroupedList({
     });
     return description;
   };
-  const changeState = async (note: EnvironmentIssueEntry, name: NoteListActionState) => {
+  const undoMarkedDone = async (
+    notes: ReadonlyArray<EnvironmentIssueEntry>,
+    retry: (notes: ReadonlyArray<EnvironmentIssueEntry>) => Promise<void>,
+  ) => {
+    const results = await Promise.all(
+      notes.map(async (note) => ({
+        note,
+        description: await writeState(note, note.state.name, { optimistic: true }),
+      })),
+    );
+    const restored = new Set<EnvironmentId>();
+    const failed: Array<EnvironmentIssueEntry> = [];
+    let failure: string | null = null;
+    for (const { note, description } of results) {
+      if (description === null) restored.add(note.environmentId);
+      else {
+        failed.push(note);
+        if (failure === null) failure = description;
+      }
+    }
+    for (const environmentId of restored) refreshIssueLists(environmentId);
+    if (failure !== null) reportStateFailure(failure, () => void retry(failed));
+  };
+  const runStableUndo = useStableCallback(undoMarkedDone);
+  const runUndo = (notes: ReadonlyArray<EnvironmentIssueEntry>) => runStableUndo(notes, runUndo);
+  const showMarkedDone = (notes: ReadonlyArray<EnvironmentIssueEntry>) => {
+    let undone = false;
+    const toastId = toastManager.add({
+      type: "success",
+      title: m(MARKED_DONE, { count: notes.length }),
+      data: { actionVariant: "outline" },
+      actionProps: {
+        children: m(msg("Undo")),
+        onClick: () => {
+          if (undone) return;
+          undone = true;
+          toastManager.close(toastId);
+          void runUndo(notes);
+        },
+      },
+    });
+  };
+  const changeState = async (
+    note: EnvironmentIssueEntry,
+    name: NoteListActionState,
+    row: HTMLElement | null = null,
+  ) => {
     const chip = noteChipRefFromEntry(note);
     const key = noteRowKey(note);
     if (inFlight.current.has(key) || bulkInFlight.current?.has(key)) return;
-    const description = await writeState(note, name, { optimistic: true });
+    const writing = writeState(note, name, { optimistic: true });
+    restoreFocus(focusAfterRowMoves(row, key));
+    const description = await writing;
     if (description === null) {
       if (name === NOTE_DONE_STATE && chip !== null) {
         setSelection((current) =>
@@ -576,14 +724,10 @@ function NotesGroupedList({
         );
       }
       refreshIssueLists(note.environmentId);
+      if (name === NOTE_DONE_STATE) showMarkedDone([note]);
       return;
     }
-    toastManager.add({
-      type: "error",
-      title: m(msg("The state could not be changed")),
-      description,
-      actionProps: { children: m(msg("Retry")), onClick: () => void changeState(note, name) },
-    });
+    reportStateFailure(description, () => void changeState(note, name));
   };
   const onStateChange = useStableCallback(changeState);
 
@@ -659,6 +803,7 @@ function NotesGroupedList({
         setSelection((current) =>
           current === selection ? { ...EMPTY_NOTE_SELECTION, listKey } : current,
         );
+        restoreFocus(() => focusFirstNote(listRef.current));
       } else if (outcome.status !== "no-notes") {
         toastManager.add({
           type: "error",
@@ -695,11 +840,13 @@ function NotesGroupedList({
       }),
     );
     const environments = new Set<EnvironmentId>();
+    const marked: Array<EnvironmentIssueEntry> = [];
     const failedIds = new Set<string>();
     let failure: string | null = null;
     for (const { note, description } of environmentResults.flat()) {
       if (description === null) {
         environments.add(note.environmentId);
+        marked.push(note);
       } else {
         const chip = noteChipRefFromEntry(note);
         if (chip !== null) failedIds.add(noteContextId(chip));
@@ -711,17 +858,9 @@ function NotesGroupedList({
     bulkInFlight.current = null;
     setBulkTargets(null);
     for (const environmentId of environments) refreshIssueLists(environmentId);
-    if (failure !== null) {
-      toastManager.add({
-        type: "error",
-        title: m(msg("The state could not be changed")),
-        description: failure,
-        actionProps: {
-          children: m(msg("Retry")),
-          onClick: () => void retry("done", remaining),
-        },
-      });
-    }
+    if (failure !== null) reportStateFailure(failure, () => void retry("done", remaining));
+    if (marked.length > 0) showMarkedDone(marked);
+    if (failedIds.size === 0) restoreFocus(() => focusFirstNote(listRef.current));
   };
   const runStableBulkAction = useStableCallback(startBulkAction);
   const runBulkAction = (action: "thread" | "done", expectedSelection: NoteSelection) =>
@@ -736,6 +875,7 @@ function NotesGroupedList({
         note={note}
         selected={isSelectedNote(search, note)}
         checked={chip !== null && isNoteSelected(selection, listKey, chip)}
+        selecting={picked.length > 0}
         selectionBusy={bulkTargets !== null}
         threadTitle={threads.get(linkKey(note.environmentId, note))?.title}
         changing={bulkTargets?.has(key) === true || writes.changes.get(key)?.pending === true}
@@ -788,25 +928,23 @@ function NotesGroupedList({
             })}
             {group.done.length > 0 ? (
               <div className="flex flex-col gap-0.5 px-2 pt-1">
-                <div className="self-start">
-                  <Button
-                    size="compact"
-                    variant="ghost-muted"
-                    aria-expanded={dayExpanded}
-                    aria-controls={doneListId}
-                    onClick={() =>
-                      setExpanded((current) => {
-                        const next = new Set(current);
-                        if (!next.delete(group.day.date)) next.add(group.day.date);
-                        return next;
-                      })
-                    }
-                  >
-                    <ChevronRightIcon aria-hidden className={cn(dayExpanded && "rotate-90")} />
-                    {gt("Done · {count}", { count: group.done.length })}
-                  </Button>
-                </div>
-                <ul id={doneListId} hidden={!dayExpanded}>
+                <CollapsibleSectionHeader
+                  expanded={dayExpanded}
+                  aria-controls={doneListId}
+                  aria-label={gt("Done · {count}", { count: group.done.length })}
+                  data-done-toggle=""
+                  accessory={<span className="font-normal tabular-nums">{group.done.length}</span>}
+                  onClick={() =>
+                    setExpanded((current) => {
+                      const next = new Set(current);
+                      if (!next.delete(group.day.date)) next.add(group.day.date);
+                      return next;
+                    })
+                  }
+                >
+                  {gt("Done")}
+                </CollapsibleSectionHeader>
+                <ul id={doneListId} data-done-list="" hidden={!dayExpanded}>
                   {dayExpanded ? group.done.map(renderRow) : null}
                 </ul>
               </div>
@@ -818,7 +956,7 @@ function NotesGroupedList({
   );
   return (
     <>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
         {notice}
         {groups.length > 0 ? content : null}
       </div>
