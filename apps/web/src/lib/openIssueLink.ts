@@ -24,7 +24,8 @@ export function useOpenIssueLink(
   event: Pick<
     MouseEvent<HTMLElement>,
     "preventDefault" | "stopPropagation" | "metaKey" | "ctrlKey"
-  >,
+  > &
+    Partial<Pick<MouseEvent<HTMLElement>, "shiftKey" | "altKey">>,
   targetUrl: string,
   targetEnvironmentId?: EnvironmentId,
   trackers?: IssueTrackerConnectionList,
@@ -33,7 +34,8 @@ export function useOpenIssueLink(
   const serverConfigs = useServerConfigs();
   const navigate = useNavigate();
   return (event, targetUrl, targetEnvironmentId, trackers) => {
-    if (event.metaKey || event.ctrlKey) return false;
+    // Shift and Alt keep their browser meaning (new window, download), as on commit links.
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
     const resolvedPanelRef = panelRef ?? threadRef;
     // A list page's panel ref is a placeholder, not an environment; the link names its own.
     const environmentId = threadRef?.environmentId ?? targetEnvironmentId;
@@ -55,10 +57,10 @@ export function useOpenIssueLink(
       key: target.ref.key,
       url: targetUrl,
     };
-    // A list page's panel is the Issues page's: its pull request tabs render this markdown too,
-    // and the pull request list's own panel shows pull requests only. Opening the tab here, not
-    // only through the URL, also brings back one that is already open.
-    if (resolvedPanelRef === PULL_REQUESTS_PANEL_REF) {
+    // A list page's panel is the Issues page's: the pull request list's own panel shows pull
+    // requests only. Opening the tab here, not only through the URL, also brings back one that
+    // is already open.
+    if (resolvedPanelRef === PULL_REQUESTS_PANEL_REF || resolvedPanelRef === ISSUES_PANEL_REF) {
       useRightPanelStore.getState().openIssue(ISSUES_PANEL_REF, { ...surface, environmentId });
       const selection = {
         selectedEnvironmentId: environmentId,

@@ -742,7 +742,12 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
               ),
           }),
           Layer.mock(ThreadManagementService.ThreadManagementService)({
-            getThreadShell: () => Effect.succeed({ deletedAt: null } as never),
+            getThreadShell: () =>
+              Effect.succeed({
+                deletedAt: null,
+                archivedAt: null,
+                projectId: ProjectId.make("project:test"),
+              } as never),
             sendToThread: (input) =>
               Ref.update(sends, (all) => [
                 ...all,
@@ -805,6 +810,69 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
       assert.equal(moved.task.threadMode, "fresh_session");
       const unbound = yield* service.upsert({ ...input, threadMode: "new_thread" });
       assert.equal(unbound.task.threadId, null);
+      // Clearing the thread keeps the mode, so the next run starts a thread for later runs.
+      yield* service.upsert({ ...input, threadId: launched, threadMode: "continue" });
+      const cleared = yield* service.upsert({
+        ...input,
+        threadId: null,
+        unbindThread: true,
+        threadMode: "continue",
+      });
+      assert.equal(cleared.task.threadId, null);
+      assert.equal(cleared.task.threadMode, "continue");
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("an unbound task's launch carries its name as a chosen title", () =>
+  Effect.gen(function* () {
+    const launchInputs = yield* Ref.make<
+      Array<{ readonly title: string; readonly titleRenamed: boolean | undefined }>
+    >([]);
+    const launched = ThreadId.make("thread:named-task");
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ManagedPolicy.layerTest(),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            launch: (input) =>
+              Ref.update(launchInputs, (all) => [
+                ...all,
+                { title: input.title, titleRenamed: input.titleRenamed },
+              ]).pipe(Effect.as({ threadId: launched, resumed: false } as never)),
+          }),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          NodeCrypto.layer,
+          Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const id = ScheduledTaskId.make("task:named");
+      yield* service.upsert({
+        id,
+        title: "Nightly triage",
+        prompt: "Triage new issues",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId: ProjectId.make("project:test"),
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        threadMode: "new_thread",
+      } as const);
+      yield* service.runNow({ id });
+
+      assert.deepEqual(yield* Ref.get(launchInputs), [
+        { title: "Nightly triage", titleRenamed: true },
+      ]);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
@@ -1210,4 +1278,52 @@ it.effect("a run interrupted right after it reserves the task does not block the
       assert.equal(yield* Ref.get(launches), 1);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect(
+  "a non-Git project's worktree task runs at the root unless it selects tracked repositories",
+  () =>
+    Effect.gen(function* () {
+      const strategies = yield* Ref.make<Array<unknown>>([]);
+      const layer = ScheduledTaskService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ManagedPolicy.layerTest(),
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+              isNonGitProject: () => Effect.succeed(true),
+              launch: (input) =>
+                Ref.update(strategies, (all) => [...all, input.workspaceStrategy]).pipe(
+                  Effect.as({ threadId: ThreadId.make("thread:legacy"), resumed: false } as never),
+                ),
+            }),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+              namedProjectsRoot: "/projects",
+              isScratchProject: () => Effect.succeed(false),
+            }),
+            NodeCrypto.layer,
+            Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+          ),
+        ),
+      );
+      const sql = yield* SqlClient.SqlClient;
+      const now = "2026-11-16T00:00:00.000Z";
+      yield* insertRow(sql, { id: "task:legacy", next: null, enabled: 1, status: "never" }, now);
+      yield* sql`UPDATE scheduled_tasks SET workspace_strategy_json = ${'{"type":"worktree","baseRef":"main","startFromOrigin":true}'} WHERE task_id = ${"task:legacy"}`;
+      const tracked = {
+        type: "worktree",
+        baseRef: "main",
+        startFromOrigin: true,
+        repositories: [{ path: "/work/api" }],
+      };
+      yield* insertRow(sql, { id: "task:tracked", next: null, enabled: 1, status: "never" }, now);
+      yield* sql`UPDATE scheduled_tasks SET workspace_strategy_json = ${JSON.stringify(tracked)} WHERE task_id = ${"task:tracked"}`;
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* service.runNow({ id: ScheduledTaskId.make("task:legacy") });
+        yield* service.runNow({ id: ScheduledTaskId.make("task:tracked") });
+        assert.deepEqual(yield* Ref.get(strategies), [{ type: "root" }, tracked]);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
