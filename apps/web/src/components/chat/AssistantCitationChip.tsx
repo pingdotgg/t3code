@@ -245,20 +245,19 @@ export function AssistantCitationChip({
       });
     return !finishing && settleDraft(reason);
   };
-  const closeComment = (): boolean => {
-    if (!commentEditor?.open || !settleDraftOnClose("focus-out")) return false;
-    commentEditor.onOpenChange(false);
-    return true;
-  };
   // Pressing a sidebar thread or a file to drag it onto the box moves focus out first, so the
   // box waits for that press to end.
   const pressHeldRef = useRef(false);
   const closeOnReleaseRef = useRef(false);
+  const closeComment = (): boolean => {
+    closeOnReleaseRef.current = false;
+    if (!commentEditor?.open || !settleDraftOnClose("focus-out")) return false;
+    commentEditor.onOpenChange(false);
+    return true;
+  };
   const onPressEnd = useEffectEvent(() => {
     pressHeldRef.current = false;
-    if (!closeOnReleaseRef.current) return;
-    closeOnReleaseRef.current = false;
-    closeComment();
+    if (closeOnReleaseRef.current) closeComment();
   });
   const settledForDropRef = useRef(false);
   // The composer rewriting its text under an open box discards the comment, so any drop the
@@ -300,8 +299,8 @@ export function AssistantCitationChip({
   useEffect(() => {
     if (!commentOpen) return;
     settledForDropRef.current = false;
-    const onPressStart = () => {
-      pressHeldRef.current = true;
+    const onPressStart = (event: PointerEvent) => {
+      if (event.button === 0) pressHeldRef.current = true;
     };
     const onPressCancel = () => {
       pressHeldRef.current = false;

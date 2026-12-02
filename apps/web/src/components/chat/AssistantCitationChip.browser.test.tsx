@@ -402,6 +402,9 @@ describe("citation comment drops", () => {
     expect(box, "comment box during the press").not.toBeNull();
 
     expect(await dropThreadOn(box!)).toBe(true);
+    await act(async () => {
+      window.dispatchEvent(new PointerEvent("pointerup", { isPrimary: true }));
+    });
     expect(events).toEqual(["save compare with", "thread dropped"]);
     await vi.waitFor(() => expect(textarea()).toBeNull());
   });
