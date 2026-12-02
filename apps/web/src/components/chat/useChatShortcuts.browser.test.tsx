@@ -81,6 +81,7 @@ function Chat(props: {
       ...compileResolvedKeybindingsConfig([
         { key: "ctrl+shift+enter", command: "thread.steerQueuedMessage" },
         { key: "alt+arrowup", command: "thread.editQueuedMessage" },
+        { key: "escape", command: "thread.stop" },
       ]),
     ],
     scriptKeybindings: props.scriptKeybindings ?? [],
@@ -403,6 +404,24 @@ it("routes find and the model picker shortcut in a portalled composer menu to it
 
   expect(finds).toEqual(["side", "main"]);
   expect(toggles).toEqual(["model", "main"]);
+});
+
+it("leaves Escape to the chat's own open composer menu instead of stopping the turn", async () => {
+  const stops: string[] = [];
+  await using screen = await render(
+    <>
+      <Chat composerKeys={[]} stops={stops} />
+      <ComposerPopup label="Main composer tools" />
+    </>,
+    options,
+  );
+
+  await screen.getByRole("button", { name: "Main composer tools" }).click();
+  const item = page.getByRole("menuitem", { name: "Copy" });
+  await expect.element(item).toBeVisible();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(item).not.toBeInTheDocument();
+  expect(stops).toEqual([]);
 });
 
 it("closes the side chat's find for Escape in its find input and elsewhere in its pane", async () => {

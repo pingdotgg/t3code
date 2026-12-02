@@ -46,7 +46,8 @@ function isBlockedByLayer(command: KeybindingCommand, event: KeyboardEvent, embe
   if (!rightPanel && !escapeStop && !LAYER_BLOCKED_COMMANDS.has(command)) return false;
   return hasOpenShortcutLayer({
     allowRightPanel: embedded || rightPanel || command === "terminal.toggle",
-    composerTarget: event.target,
+    // Escape belongs to whichever popup is open, the chat's own composer popups included.
+    composerTarget: escapeStop ? undefined : event.target,
   });
 }
 
