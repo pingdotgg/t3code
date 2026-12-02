@@ -78,12 +78,7 @@ const SCHEME_URL_PATTERN = /(?<![A-Za-z\d+.-])[+-]?[A-Za-z][A-Za-z\d+.-]+:\/\/[^
 // path wholly inside the tail is dropped, so `src/contact@support.vue:12:3` keeps its link.
 const SCP_REMOTE_PATTERN = /(?<![\w.@-])[\w.-]+@[\w.-]+:[^\s"'`<>]+/gu;
 
-function trimClosingDelimiters(
-  rawValue: string,
-  kind: TerminalLinkKind,
-  emphasis: string,
-  enclosingEmphasis = "",
-): string {
+function trimClosingDelimiters(rawValue: string, kind: TerminalLinkKind, emphasis: string): string {
   // A URL or path that is ASCII up to a full-width mark ends there, as the chat renderer ends it.
   const stop = scriptPunctuationAfterAscii(rawValue);
   const value = stop > 0 ? rawValue.slice(0, stop) : rawValue;
@@ -105,15 +100,6 @@ function trimClosingDelimiters(
       ] as const
     ).map(([open, close]) => [close, output.split(close).length - output.split(open).length]),
   );
-  // `**(see https://example.com)**` closes its emphasis after the bracket, not before it.
-  const inside = output.slice(0, output.length - enclosingEmphasis.length);
-  if (
-    enclosingEmphasis.length > 0 &&
-    output.endsWith(enclosingEmphasis) &&
-    (excess.get(inside.slice(-1)) ?? 0) > 0
-  ) {
-    return trimClosingDelimiters(inside, kind, "");
-  }
   let end = output.length;
   // Walk the suffix in order so mixed wrappers such as `[(url)]` peel from the outside in.
   for (let close = output.charAt(end - 1); (excess.get(close) ?? 0) > 0;) {
@@ -161,6 +147,7 @@ function collectMatches(
 ): TerminalLinkMatch[] {
   const matches: TerminalLinkMatch[] = [];
   pattern.lastIndex = 0;
+  const firstAsterisk = line.indexOf("*");
 
   for (const rawMatch of line.matchAll(pattern)) {
     const quotedPath = rawMatch.groups?.path;
@@ -177,8 +164,10 @@ function collectMatches(
         ? trimClosingDelimiters(
             raw,
             kind,
-            emphasis,
-            kind === "url" && emphasis.length === 0 ? openingEmphasisBefore(line, start) : "",
+            emphasis ||
+              (firstAsterisk !== -1 && firstAsterisk < start && raw.includes("*")
+                ? openingEmphasisBefore(line, start)
+                : ""),
           )
         : raw;
     if (trimmed.length === 0) continue;
