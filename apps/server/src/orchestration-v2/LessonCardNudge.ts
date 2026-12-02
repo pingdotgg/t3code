@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { openLessonCardItemId } from "@t3tools/shared/quizCard";
 import * as Effect from "effect/Effect";
+import * as FiberMap from "effect/FiberMap";
 import * as Stream from "effect/Stream";
 
 import { forkParked } from "../serverActivation.ts";
@@ -66,6 +67,8 @@ export const make = Effect.gen(function* () {
     function* (threadId: OrchestrationV2Run["threadId"], completedRun: OrchestrationV2Run) {
       const thread = yield* projections.findThread(threadId);
       if (thread?.lesson === undefined) return;
+      // A learner who writes back at once needs no nudge, and would otherwise queue behind it.
+      yield* Effect.sleep("5 seconds");
       const records = yield* projections.getThreadRecords(threadId, ["runs", "messages"]);
       if (!shouldNudgeLessonCard({ ...records, completedRun })) return;
       const runId = completedRun.id;
@@ -90,10 +93,12 @@ export const make = Effect.gen(function* () {
   );
 
   const start = Effect.fn("LessonCardNudge.start")(function* () {
+    // Keyed by thread: a newer completed run replaces the waiting nudge.
+    const waiting = yield* FiberMap.make<OrchestrationV2Run["threadId"]>();
     yield* forkParked(
       Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
         event.type === "run.updated" && event.payload.status === "completed"
-          ? nudge(event.threadId, event.payload)
+          ? FiberMap.run(waiting, event.threadId, nudge(event.threadId, event.payload))
           : Effect.void,
       ),
     );
