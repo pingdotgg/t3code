@@ -323,12 +323,10 @@ export function createVcsEnvironmentAtoms<R, E>(
   return {
     listRefs,
     // An uncached read for decisions that must match the repository now, not
-    // the persisted list or the server's shared ref snapshot a picker renders from.
+    // the persisted list a picker renders from.
     readRefs: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:vcs:read-refs",
       tag: WS_METHODS.vcsListRefs,
-      execute: (input: VcsListRefsInput) =>
-        request(WS_METHODS.vcsListRefs, { ...input, refresh: true }),
     }),
     branch: createEnvironmentSubscriptionAtomFamily(runtime, {
       label: "environment-data:vcs:branch",

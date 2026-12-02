@@ -326,57 +326,6 @@ describe("cached VCS refs", () => {
     }),
   );
 
-  it.effect("reads refs for a decision past the server ref snapshot", () =>
-    Effect.gen(function* () {
-      const requests = yield* Queue.unbounded<VcsListRefsInput>();
-      const client = {
-        [WS_METHODS.vcsListRefs]: (input: VcsListRefsInput) =>
-          Queue.offer(requests, input).pipe(Effect.as(LIVE_REFS)),
-      } as unknown as WsRpcProtocolClient;
-      const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
-        target: TARGET,
-        state: yield* SubscriptionRef.make(CONNECTED_CONNECTION_STATE),
-        session: yield* SubscriptionRef.make(Option.some(session(client))),
-        prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
-        connect: Effect.void,
-        disconnect: Effect.void,
-        retryNow: Effect.void,
-      } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
-      const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (
-        _environmentId,
-        effect,
-      ) => Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
-      const runtime = Atom.runtime(
-        Layer.merge(
-          Layer.succeed(
-            EnvironmentRegistry.EnvironmentRegistry,
-            EnvironmentRegistry.EnvironmentRegistry.of({
-              run,
-            } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]),
-          ),
-          Layer.succeed(Persistence.EnvironmentCacheStore, cacheWithRefs(Option.none())),
-        ),
-      );
-      const atoms = createVcsEnvironmentAtoms(runtime);
-      const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
-        Effect.sync(() => registry.dispose()),
-      );
-
-      expect(
-        yield* atoms.readRefs.run(registry, {
-          environmentId: TARGET.environmentId,
-          input: { cwd: "/repo", query: "main", includeMatchingRemoteRefs: true },
-        }),
-      ).toEqual(LIVE_REFS);
-      expect(yield* Queue.take(requests)).toEqual({
-        cwd: "/repo",
-        query: "main",
-        includeMatchingRemoteRefs: true,
-        refresh: true,
-      });
-    }),
-  );
-
   it.effect("does not repersist a refresh superseded by ref invalidation", () =>
     Effect.gen(function* () {
       const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
