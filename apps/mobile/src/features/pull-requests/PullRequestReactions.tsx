@@ -45,6 +45,10 @@ export function ReactionPills(props: {
   const locale = useLocale();
   const [pending, setPending] = useState({ signature: "", values: EMPTY_PENDING });
   const signature = pullRequestReactionsSignature(props.reactions);
+  // Drop a stale overlay for good, or a later refresh back to the old signature revives it.
+  if (pending.signature !== signature && pending.values.size > 0) {
+    setPending({ signature, values: EMPTY_PENDING });
+  }
   const values = pending.signature === signature ? pending.values : EMPTY_PENDING;
   const shown = applyPendingPullRequestReactions(props.reactions, values);
   const toggle = async (content: PullRequestReactionContent, reacted: boolean) => {
