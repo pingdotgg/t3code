@@ -167,7 +167,7 @@ const refuseCardProblem = Effect.fn("quiz.refuseCardProblem")(function* (input: 
           const records = yield* threads.getProjectThreadRecords(
             { projectId: caller.projectId, threadId: caller.id },
             ["turnItems"],
-            { runIds: [...new Set([...shown.runIdsSinceAnswer, caller.activeRunId])] },
+            { turnItemRunIds: [...new Set([...shown.runIdsSinceAnswer, caller.activeRunId])] },
           );
           checksExplainBack = !records.turnItems.some(
             (turnItem) =>
@@ -276,7 +276,8 @@ const stripHtmlText = (html: string) =>
 const statesNumber = (text: string, value: string) => {
   if (!/^-?(?:\d+(?:\.\d*)?|\.\d+)$/u.test(value)) return false;
   return new RegExp(
-    `(?<![\\p{L}\\p{N}_])${value.replace(/[.-]/gu, "\\$&")}(?![\\p{L}\\p{N}_])`,
+    // `-` needs no escape outside a class, and `\-` is an invalid escape under /u.
+    `(?<![\\p{L}\\p{N}_])${value.replace(/\./gu, "\\.")}(?![\\p{L}\\p{N}_])`,
     "u",
   ).test(text.replace(/[−–]/gu, "-"));
 };
@@ -296,7 +297,7 @@ const checkEarlierPictures = Effect.fn("quiz.checkEarlierPictures")(function* (
     .getProjectThreadRecords(
       { projectId: context.caller.projectId, threadId: context.caller.id },
       ["turnItems"],
-      { runIds: [runId] },
+      { turnItemRunIds: [runId] },
     )
     .pipe(Effect.orElseSucceed(() => undefined));
   if (records === undefined) return false;

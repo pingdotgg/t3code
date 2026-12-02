@@ -663,7 +663,7 @@ it.effect(
               Effect.succeed({
                 ...projection,
                 messages: activeRunId === learnerRunId ? [explained] : [explained, nudge],
-                turnItems: saved && filter?.runIds?.includes(learnerRunId) ? [save] : [],
+                turnItems: saved && filter?.turnItemRunIds?.includes(learnerRunId) ? [save] : [],
               } as unknown as OrchestrationV2ThreadProjection),
             getTurnItem: ({ itemId }) =>
               Effect.succeed({ item: (itemId === "card-e" ? explainBack : null) as never }),
@@ -763,10 +763,16 @@ it.effect("refuses picture spoilers and flags a clean teaching picture", () => {
       }),
       Layer.mock(ThreadManagement.ThreadManagementService)({
         getThreadShell: () => Effect.succeed(shell),
-        getProjectThreadRecords: () =>
+        // Like the store: only turnItemRunIds narrows turn items.
+        getProjectThreadRecords: (_input, _fields, filter) =>
           Effect.succeed({
             ...projection,
-            turnItems,
+            turnItems:
+              filter?.turnItemRunIds === undefined
+                ? turnItems
+                : turnItems.filter((item) =>
+                    filter.turnItemRunIds!.includes((item as { runId: RunId }).runId),
+                  ),
           } as unknown as OrchestrationV2ThreadProjection),
       }),
     );
@@ -792,6 +798,11 @@ it.effect("refuses picture spoilers and flags a clean teaching picture", () => {
       .handle("question_card", { ...card, number: { ...card.number, answer: 30 } })
       .pipe(Stream.unwrap, Stream.runCollect);
     expect(clean.at(-1)?.result).toMatchObject({ questionCard: { picturesChecked: true } });
+    // A negative answer once built an invalid /u regex and failed the call (APP-167, r15 phys).
+    const negative = yield* toolkit
+      .handle("question_card", { ...card, number: { ...card.number, answer: -4.9 } })
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(negative.at(-1)?.result).toMatchObject({ questionCard: { picturesChecked: true } });
     const axisLabels = yield* toolkit
       .handle("question_card", {
         ...card,
@@ -810,6 +821,12 @@ it.effect("refuses picture spoilers and flags a clean teaching picture", () => {
       .pipe(Stream.unwrap, Stream.runCollect);
     expect(shortAnswer.at(-1)?.result).toHaveProperty("questionCard");
     expect(shortAnswer.at(-1)?.result).not.toHaveProperty("questionCard.picturesChecked");
+    // Only this run's pictures are checked; an earlier run's picture is not re-read.
+    turnItems = [{ ...picture, runId: RunId.make("run:earlier") }];
+    const earlierRun = yield* toolkit
+      .handle("question_card", card)
+      .pipe(Stream.unwrap, Stream.runCollect);
+    expect(earlierRun.at(-1)?.result).toMatchObject({ questionCard: {} });
     turnItems = [answeredPicture];
     const owedResult = yield* toolkit
       .handle("question_card", card)
