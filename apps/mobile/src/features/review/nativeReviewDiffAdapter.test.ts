@@ -28,7 +28,7 @@ function makeComment(text: string): ReviewInlineComment {
     endIndex: 0,
     rangeLabel: "-1",
     text,
-    diff: "@@ -1,1 +1,0 @@\n-const before = 1;",
+    diff: '@@ -1,1 +1,0 @@\n-const first = renderPanel({ label: "before", enabled: true });',
   };
 }
 
@@ -319,7 +319,7 @@ describe("getCachedNativeReviewDiffData", () => {
     }
   });
 
-  it("does not move a draft comment onto another line after its anchor leaves the diff", () => {
+  it("keeps a draft comment on the line it quotes as the diff shifts, and drops it when it leaves", () => {
     const addedLinesPatch = (lines: ReadonlyArray<string>) =>
       [
         "diff --git a/a b/a",
@@ -334,6 +334,7 @@ describe("getCachedNativeReviewDiffData", () => {
       startIndex: 2,
       endIndex: 2,
       rangeLabel: "+3",
+      diff: "@@ -0,0 +3,1 @@\n+THREE",
     };
     const rowsAfter = (lines: ReadonlyArray<string>) =>
       getCachedNativeReviewDiffData({
@@ -351,6 +352,13 @@ describe("getCachedNativeReviewDiffData", () => {
       "line 1: one",
       "line 2: two",
       "line 3: THREE",
+      "comment: On THREE",
+    ]);
+    expect(rowsAfter(["zero", "one", "two", "THREE"])).toEqual([
+      "line 1: zero",
+      "line 2: one",
+      "line 3: two",
+      "line 4: THREE",
       "comment: On THREE",
     ]);
     expect(rowsAfter(["one"])).toEqual(["line 1: one"]);

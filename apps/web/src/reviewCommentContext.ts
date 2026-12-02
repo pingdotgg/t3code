@@ -1,5 +1,6 @@
 import type { FileDiffMetadata, SelectedLineRange, SelectionSide } from "@pierre/diffs";
 import { PullRequestContextMetadata, type PullRequestReviewPosition } from "@t3tools/contracts";
+import { diffReviewExcerptLines, locateDiffReviewExcerpt } from "@t3tools/shared/diffReviewExcerpt";
 import * as Schema from "effect/Schema";
 
 import { isLineInFileDiff } from "./components/pullRequest/pullRequestDiff.logic";
@@ -264,107 +265,6 @@ function getDiffReviewRows(fileDiff: FileDiffMetadata): DiffReviewRows {
   return cached;
 }
 
-/** Start indexes of every occurrence of `needle` in `rows`, in linear time (KMP). */
-function findDiffReviewOccurrences(
-  rows: ReadonlyArray<string>,
-  needle: ReadonlyArray<string>,
-): number[] {
-  const fallback = Array.from({ length: needle.length }, () => 0);
-  for (let index = 1, length = 0; index < needle.length;) {
-    if (needle[index] === needle[length]) {
-      length += 1;
-      fallback[index] = length;
-      index += 1;
-    } else if (length > 0) {
-      length = fallback[length - 1]!;
-    } else {
-      index += 1;
-    }
-  }
-  const occurrences: number[] = [];
-  for (let index = 0, matched = 0; index < rows.length;) {
-    if (rows[index] === needle[matched]) {
-      index += 1;
-      matched += 1;
-      if (matched === needle.length) {
-        occurrences.push(index - matched);
-        matched = fallback[matched - 1]!;
-      }
-    } else if (matched > 0) {
-      matched = fallback[matched - 1]!;
-    } else {
-      index += 1;
-    }
-  }
-  return occurrences;
-}
-
-/**
- * The occurrence of `needle` whose neighbours best match the ones recorded with the comment, or
- * -1 when copies tie. The copy at `preferredIndex` wins with every recorded neighbour intact, or
- * when it ties. Any other copy needs a matching neighbour when some were recorded.
- */
-function locateDiffReviewRows(
-  formatted: ReadonlyArray<string>,
-  needle: ReadonlyArray<string>,
-  before: ReadonlyArray<string>,
-  after: ReadonlyArray<string>,
-  preferredIndex: number,
-): number {
-  let best = -1;
-  let bestScore = -1;
-  let tied = false;
-  for (const index of findDiffReviewOccurrences(formatted, needle)) {
-    let beforeScore = 0;
-    while (
-      beforeScore < before.length &&
-      formatted[index - 1 - beforeScore] === before[before.length - 1 - beforeScore]
-    ) {
-      beforeScore += 1;
-    }
-    let afterScore = 0;
-    const end = index + needle.length;
-    while (afterScore < after.length && formatted[end + afterScore] === after[afterScore]) {
-      afterScore += 1;
-    }
-    const score = beforeScore + afterScore;
-    if (index === preferredIndex && score === before.length + after.length) return index;
-    if (score > bestScore) {
-      best = index;
-      bestScore = score;
-      tied = false;
-    } else if (score === bestScore && best !== preferredIndex) {
-      tied = index !== preferredIndex;
-      if (!tied) best = index;
-    }
-  }
-  if (tied) return -1;
-  const unsupported = bestScore === 0 && before.length + after.length > 0;
-  return unsupported && best !== preferredIndex ? -1 : best;
-}
-
-/** Whether rows `startIndex..endIndex` are `excerpt` with one run of rows inserted inside it. */
-function isDiffReviewExcerptSplit(
-  formatted: ReadonlyArray<string>,
-  excerpt: ReadonlyArray<string>,
-  startIndex: number,
-  endIndex: number,
-): boolean {
-  if (startIndex < 0 || endIndex - startIndex + 1 <= excerpt.length) return false;
-  let prefix = 0;
-  while (prefix < excerpt.length && formatted[startIndex + prefix] === excerpt[prefix]) {
-    prefix += 1;
-  }
-  let suffix = 0;
-  while (
-    suffix < excerpt.length &&
-    formatted[endIndex - suffix] === excerpt[excerpt.length - 1 - suffix]
-  ) {
-    suffix += 1;
-  }
-  return prefix + suffix >= excerpt.length;
-}
-
 /**
  * Where a comment's lines are in `fileDiff` now. Its stored line numbers go stale when a
  * refresh shifts the file, so the excerpt it quotes and the rows around it decide.
@@ -389,8 +289,8 @@ function locateDiffReviewCommentRange(
   comment: ReviewCommentContext,
 ): SelectedLineRange | null {
   const range = restoreStoredDiffReviewCommentRange(fileDiff, comment);
-  const [header, ...excerpt] = comment.diff.split("\n");
-  if (!header?.startsWith("@@") || excerpt.length === 0) return range;
+  const excerpt = diffReviewExcerptLines(comment.diff);
+  if (!excerpt) return range;
 
   const preferredStart = range
     ? findDiffReviewLineIndex(fileDiff, range.start, range.side)
@@ -398,22 +298,15 @@ function locateDiffReviewCommentRange(
   const preferredEnd = range
     ? findDiffReviewLineIndex(fileDiff, range.end, range.endSide ?? range.side)
     : comment.endIndex;
-  const before = comment.surrounding?.before ?? [];
-  const after = comment.surrounding?.after ?? [];
   const { rows, formatted } = getDiffReviewRows(fileDiff);
-  let startIndex = locateDiffReviewRows(formatted, excerpt, before, after, preferredStart);
-  let endIndex = startIndex < 0 ? -1 : startIndex + excerpt.length - 1;
-  if (
-    startIndex < 0 &&
-    excerpt.length > 1 &&
-    findDiffReviewOccurrences(formatted, excerpt).length === 0
-  ) {
-    // Lines inserted inside the range: each end is found by its outer neighbours.
-    startIndex = locateDiffReviewRows(formatted, excerpt.slice(0, 1), before, [], preferredStart);
-    endIndex = locateDiffReviewRows(formatted, excerpt.slice(-1), [], after, preferredEnd);
-    if (!isDiffReviewExcerptSplit(formatted, excerpt, startIndex, endIndex)) startIndex = -1;
-  }
-  if (startIndex < 0 || endIndex < startIndex) return null;
+  const located = locateDiffReviewExcerpt(formatted, excerpt, {
+    before: comment.surrounding?.before ?? [],
+    after: comment.surrounding?.after ?? [],
+    preferredStart,
+    preferredEnd,
+  });
+  if (!located) return null;
+  const { startIndex, endIndex } = located;
   if (range && startIndex === preferredStart && endIndex === preferredEnd) return range;
 
   const startSide = comment.selection?.side ?? "additions";

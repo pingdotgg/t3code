@@ -14,7 +14,8 @@ import {
   type ReviewRenderableFile,
   type ReviewRenderableLineRow,
 } from "./reviewModel";
-import type { ReviewInlineComment } from "./reviewCommentSelection";
+import { getReviewChangeMarker, type ReviewInlineComment } from "./reviewCommentSelection";
+import { diffReviewExcerptLines, locateDiffReviewExcerpt } from "@t3tools/shared/diffReviewExcerpt";
 import { msg } from "gt-react-native";
 import { m } from "../../i18n/messages";
 
@@ -516,11 +517,15 @@ function insertFileComments(
     return file.commentedRows.rows;
   }
 
+  const formattedLines = file.rows.flatMap((row) =>
+    row.kind === "line"
+      ? [`${getReviewChangeMarker(row.change ?? "context")}${row.content ?? ""}`]
+      : [],
+  );
   const commentsByEndIndex = new Map<number, ReviewInlineComment[]>();
   for (const comment of comments) {
-    if (comment.startIndex >= file.lineCount) continue;
-    const endIndex = Math.min(comment.endIndex, file.lineCount - 1);
-    if (endIndex < 0) continue;
+    const endIndex = commentEndIndex(comment, formattedLines);
+    if (endIndex === null) continue;
     const existing = commentsByEndIndex.get(endIndex);
     if (existing) {
       existing.push(comment);
@@ -548,6 +553,27 @@ function insertFileComments(
   }
   file.commentedRows = { commentsKey, rows };
   return rows;
+}
+
+/** The line a comment shows under: its quoted excerpt's last row, wherever a refresh moved it. */
+function commentEndIndex(
+  comment: ReviewInlineComment,
+  formattedLines: ReadonlyArray<string>,
+): number | null {
+  const excerpt =
+    (comment.fenceLanguage ?? "diff") === "diff" ? diffReviewExcerptLines(comment.diff) : null;
+  if (excerpt) {
+    const located = locateDiffReviewExcerpt(formattedLines, excerpt, {
+      before: [],
+      after: [],
+      preferredStart: comment.startIndex,
+      preferredEnd: comment.endIndex,
+    });
+    return located?.endIndex ?? null;
+  }
+  if (comment.startIndex >= formattedLines.length) return null;
+  const endIndex = Math.min(comment.endIndex, formattedLines.length - 1);
+  return endIndex < 0 ? null : endIndex;
 }
 
 function prepareNativeReviewDiffData(parsedDiff: ReviewParsedDiff): PreparedNativeReviewDiffData {
