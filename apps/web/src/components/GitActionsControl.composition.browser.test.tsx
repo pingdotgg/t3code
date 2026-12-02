@@ -84,6 +84,7 @@ it("keeps composition Enter in the repository path from publishing", async () =>
   );
   await page.getByRole("button", { name: "Next" }).click();
   const path = page.getByRole("textbox", { name: "Repository" });
+  await expect.element(path).toHaveFocus();
   await path.fill("octo/repo");
 
   for (const nativeEvent of [{ isComposing: true }, { keyCode: 229 }]) {

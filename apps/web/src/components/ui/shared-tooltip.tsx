@@ -46,6 +46,8 @@ interface SharedTooltipState extends SharedTooltipContent {
   readonly anchor: HTMLElement;
   readonly positionAnchor: ReturnType<typeof createPositionAnchor> | undefined;
   readonly open: boolean;
+  /** Jump to the new anchor instead of sliding there from the previous one. */
+  readonly instant: boolean;
 }
 
 interface HoveredTrigger {
@@ -75,6 +77,12 @@ function setAriaDescribedBy(element: HTMLElement, id: string, present: boolean) 
     : tokens.filter((token) => token !== id);
   if (next.length > 0) element.setAttribute("aria-describedby", next.join(" "));
   else element.removeAttribute("aria-describedby");
+}
+
+// Sliding between unlike tooltips (a row's side card and its button's label) sweeps the popup across
+// the row under the pointer, stealing its hover; only like tooltips, as in a toolbar, glide.
+function isLikePlacement(a: SharedTooltipContent, b: SharedTooltipContent) {
+  return a.side === b.side && a.align === b.align && a.variant === b.variant;
 }
 
 function createPositionAnchor(anchor: HTMLElement) {
@@ -132,11 +140,13 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
   const [api] = useState<SharedTooltipApi>(() => {
     const show: SharedTooltipApi["show"] = (anchor, content, immediate) => {
       clearTimer();
+      const active = current.current?.open ? current.current : null;
       const next = {
         ...content,
         anchor,
         positionAnchor: content.holdPositionOnExit ? createPositionAnchor(anchor) : undefined,
         open: true,
+        instant: active !== null && active.anchor !== anchor && !isLikePlacement(active, content),
       };
       // A Root that mounts open skips Base UI's mount transition, so the popup would slide in from (0,0).
       if (!current.current) flushSync(() => commit({ ...next, open: false }));
@@ -257,6 +267,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
             align={state.align ?? "center"}
             sideOffset={state.sideOffset ?? 4}
             variant={state.variant ?? "default"}
+            instantPosition={state.instant}
             className={cn("pointer-events-auto", state.className)}
             onMouseEnter={() => api.holdOpen()}
             onMouseLeave={(event) => {
