@@ -68,8 +68,7 @@ const HostedThreadView = Html.component({
 const testLayer = Layer.mergeAll(
   Layers.layerMemory.pipe(Layer.provideMerge(T3Server.makeMemory())),
   Router.memory({ routes: AppRoute, url: "/" }),
-  TestHost.layer(),
-);
+).pipe(Layer.provideMerge(TestHost.layer()));
 
 const at = (seconds: number) => DateTime.makeUnsafe(Date.UTC(2026, 10, 1, 12, 0, seconds));
 const threadId = ThreadId.make("thread-1");

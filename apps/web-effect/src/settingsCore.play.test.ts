@@ -30,8 +30,7 @@ const testLayer = Layer.mergeAll(
   T3Server.makeMemory(),
   Layers.layerMemory,
   Router.memory({ routes: AppRoute, url: "/settings" }),
-  TestHost.layer(),
-);
+).pipe(Layer.provideMerge(TestHost.layer()));
 
 // App owns the UI language; the harness stands in for it and passes SettingsView's events up.
 const SettingsHarness = Html.component({
@@ -228,8 +227,7 @@ it.effect("General's Language row switches the app's language live", () =>
         T3Server.makeMemory(),
         Layers.layerMemory,
         Router.memory({ routes: AppRoute, url: "/settings/general" }),
-        TestHost.layer(),
-      ),
+      ).pipe(Layer.provideMerge(TestHost.layer())),
     ),
   ),
 );
@@ -270,8 +268,7 @@ it.effect("a server setting saves on the machine the scope picker chose", () => 
         T3Server.makeMemory(),
         Layers.makeMemory(environments),
         Router.memory({ routes: AppRoute, url: "/settings" }),
-        TestHost.layer(),
-      ),
+      ).pipe(Layer.provideMerge(TestHost.layer())),
     ),
   );
 });

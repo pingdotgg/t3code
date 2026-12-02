@@ -44,8 +44,7 @@ const makeTestLayer = (
   Layer.mergeAll(
     Layers.layerMemory.pipe(Layer.provideMerge(T3Server.makeMemory(options))),
     Router.memory({ routes: AppRoute, url: options?.url ?? "/" }),
-    TestHost.layer(),
-  );
+  ).pipe(Layer.provideMerge(TestHost.layer()));
 
 it.effect("renders projects, threads, routes to thread URL, and sends a prompt", () =>
   Effect.gen(function* () {
@@ -483,8 +482,7 @@ it.effect(
             },
           ).pipe(Layer.provideMerge(T3Server.makeMemory())),
           Router.memory({ routes: AppRoute, url: "/remote-env/thread-1" }),
-          TestHost.layer(),
-        ),
+        ).pipe(Layer.provideMerge(TestHost.layer())),
       ),
     ),
 );

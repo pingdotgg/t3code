@@ -142,5 +142,9 @@ it.effect("opens after a fresh sign-in and stays closed once dismissed for good"
       yield* signIn("user_2");
       yield* play.expect(title).toExist();
     }).pipe(Effect.provide(Layer.mergeAll(cloudAuthFrom(auth), RelayManager, approvalOff)));
-  }).pipe(Effect.provide(Layer.mergeAll(layers.layerMemory, TestHost.layer(), FakeHtmlHost))),
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(layers.layerMemory, FakeHtmlHost).pipe(Layer.provideMerge(TestHost.layer())),
+    ),
+  ),
 );

@@ -56,10 +56,9 @@ const testLayer = Layer.mergeAll(
       },
     },
   }),
-  TestHost.layer(),
   FakeHtmlHost,
   Router.memory({ routes: AppRoute, url: "/" }),
-);
+).pipe(Layer.provideMerge(TestHost.layer()));
 
 const HostedDiffView = Html.component({
   name: "HostedDiffView",

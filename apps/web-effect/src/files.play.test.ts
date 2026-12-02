@@ -38,11 +38,10 @@ const FakeHtmlHost = Layer.succeed(Html.Host, {
 const testLayer = Layer.mergeAll(
   T3Server.makeMemory(),
   Layers.layerMemory,
-  TestHost.layer(),
   FakeHtmlHost,
   // Side chat tabs hold a composer, which links to the threads it starts.
   Router.memory({ routes: AppRoute, url: "/" }),
-);
+).pipe(Layer.provideMerge(TestHost.layer()));
 
 // Both components read the UI locale from the I18n owner App puts above them.
 const HostedDiffView = Html.component({

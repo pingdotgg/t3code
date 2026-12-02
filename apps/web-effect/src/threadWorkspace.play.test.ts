@@ -108,11 +108,10 @@ const appLayer = <Override = never>(
       Layer.provideMerge(T3Server.makeMemory({ shell })),
     ),
     Router.memory({ routes: AppRoute, url: "/threads/thread-1" }),
-    TestHost.layer(),
     TestGlobalEvents.layer,
     FakeHtmlHost,
     override ?? Layer.empty,
-  );
+  ).pipe(Layer.provideMerge(TestHost.layer()));
 
 const row = (title: string) => HtmlLocator.role("button", { name: new RegExp(`^${title}`) });
 const pointer = { button: 2, x: 40, y: 40, shift: false, ctrl: false, alt: false, meta: false };

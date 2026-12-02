@@ -182,8 +182,7 @@ it.effect("annotating and capturing a desktop preview hand both to that thread's
         SettingsCoreApi.layerMemory,
         ComposerApi.layerMemory,
         Router.memory({ routes: AppRoute, url: "/" }),
-        TestHost.layer(),
-      ),
+      ).pipe(Layer.provideMerge(TestHost.layer())),
     ),
   ),
 );
@@ -225,8 +224,7 @@ it.effect("a preview annotation's Send cites it in the draft and sends its recor
         Router.memory({ routes: AppRoute, url: "/" }),
         SnapShots.layerUnavailable,
         PortForwards.layerUnavailable,
-        TestHost.layer(),
-      ),
+      ).pipe(Layer.provideMerge(TestHost.layer())),
     ),
   );
 });
@@ -256,8 +254,7 @@ it.effect("Mod+F opens find in a desktop-drawn preview, and Escape closes it", (
         SettingsCoreApi.layerMemory,
         ComposerApi.layerMemory,
         Router.memory({ routes: AppRoute, url: "/" }),
-        TestHost.layer(),
-      ),
+      ).pipe(Layer.provideMerge(TestHost.layer())),
     ),
   ),
 );

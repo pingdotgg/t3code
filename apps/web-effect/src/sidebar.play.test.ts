@@ -55,7 +55,6 @@ const testLayer = Layer.mergeAll(
   T3Server.makeMemory({ shell }),
   Layers.layerMemory,
   Router.memory({ routes: AppRoute, url: "/threads/thread-1" }),
-  TestHost.layer(),
   TestGlobalEvents.layer,
   Layer.succeed(Html.Host, {
     focus: () => undefined,
@@ -66,7 +65,7 @@ const testLayer = Layer.mergeAll(
     requestSubmit: () => false,
     showPicker: () => false,
   }),
-);
+).pipe(Layer.provideMerge(TestHost.layer()));
 
 const row = (title: string) => HtmlLocator.role("button", { name: new RegExp(`^${title}`) });
 const pointer = { button: 2, x: 40, y: 40, shift: false, ctrl: false, alt: false, meta: false };

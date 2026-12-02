@@ -78,10 +78,8 @@ const mount = (section: SectionName, sectionProps: SettingsSectionProps = props)
   HtmlPlay.make(HostedSection, { section, ...sectionProps });
 
 const makeTestLayer = (agents = SettingsAgentsApi.makeMemory()) =>
-  Layer.mergeAll(
-    T3Server.makeMemory(),
-    Layer.provideMerge(agents, Layers.layerMemory),
-    TestHost.layer(),
+  Layer.mergeAll(T3Server.makeMemory(), Layer.provideMerge(agents, Layers.layerMemory)).pipe(
+    Layer.provideMerge(TestHost.layer()),
   );
 
 /** A server that offers Linked environments, as the Environments page reads it. */

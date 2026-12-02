@@ -63,8 +63,7 @@ it.effect("runs the desktop app menu and shortcuts a focused preview forwards", 
         Layers.layerMemory.pipe(Layer.provideMerge(T3Server.makeMemory())),
         DesktopShell.layerFor(fake.bridge),
         Router.memory({ routes: AppRoute, url: "/" }),
-        TestHost.layer(),
-      ),
+      ).pipe(Layer.provideMerge(TestHost.layer())),
     ),
   );
 });

@@ -110,9 +110,8 @@ const makeTestLayer = (seed?: SettingsDataApi.SettingsDataMemorySeed, url = "/se
     DesktopHost.layerUnavailable,
     DesktopShell.layerFor(undefined),
     Router.memory({ routes: AppRoute, url }),
-    TestHost.layer(),
     Query.layer(),
-  );
+  ).pipe(Layer.provideMerge(TestHost.layer()));
 
 const currentSettings = Effect.flatMap(SettingsDataApi.SettingsDataApi, (api) =>
   api.settings.pipe(Stream.take(1), Stream.runHead, Effect.map(Option.getOrThrow)),

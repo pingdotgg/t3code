@@ -25,7 +25,9 @@ const FakeHtmlHost = Layer.succeed(Html.Host, {
 });
 
 const layerWith = (state = DeviceApi.MEMORY_DEVICE_STATE) =>
-  Layer.mergeAll(DeviceApi.makeMemory(state), TestHost.layer(), FakeHtmlHost);
+  Layer.mergeAll(DeviceApi.makeMemory(state), FakeHtmlHost).pipe(
+    Layer.provideMerge(TestHost.layer()),
+  );
 
 // The panel reads the UI locale from the I18n owner App puts above it.
 const HostedDevicePanel = Html.component({

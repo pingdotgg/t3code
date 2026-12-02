@@ -181,7 +181,7 @@ const Showcase = Html.component({
     ),
 });
 
-const testLayer = Layer.mergeAll(TestHost.layer(), TestGlobalEvents.layer);
+const testLayer = Layer.mergeAll(TestGlobalEvents.layer).pipe(Layer.provideMerge(TestHost.layer()));
 
 it.effect("draws the kit primitives with the T3 look and keeps their behavior", () =>
   Effect.gen(function* () {

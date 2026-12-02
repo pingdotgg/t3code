@@ -102,10 +102,9 @@ it.effect("Settings → About checks, then downloads, then offers to install the
         T3Server.makeMemory(),
         Layers.layerMemory,
         Router.memory({ routes: AppRoute, url: "/settings/about" }),
-        TestHost.layer(),
         // After layerMemory, so it replaces the bridgeless DesktopHost there.
         DesktopHost.layerFor(updater.bridge),
-      ),
+      ).pipe(Layer.provideMerge(TestHost.layer())),
     ),
   );
 });

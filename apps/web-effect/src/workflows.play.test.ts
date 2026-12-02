@@ -23,8 +23,7 @@ const makeTestLayer = (url: string) =>
     T3Server.makeMemory(),
     Layers.layerMemory,
     Router.memory({ routes: AppRoute, url }),
-    TestHost.layer(),
-  );
+  ).pipe(Layer.provideMerge(TestHost.layer()));
 
 it.effect("answers a workflow question that requires a reason, then lists the run as done", () =>
   Effect.gen(function* () {
@@ -229,7 +228,9 @@ it.effect("asks which agents' usage to read and saves the answer for each", () =
   }),
 );
 
-const onboardingLayer = Layer.mergeAll(Layers.layerMemory, T3Server.makeMemory(), TestHost.layer());
+const onboardingLayer = Layer.mergeAll(Layers.layerMemory, T3Server.makeMemory()).pipe(
+  Layer.provideMerge(TestHost.layer()),
+);
 
 it.effect("pairs with a token after a rejected one", () =>
   Effect.gen(function* () {

@@ -52,10 +52,9 @@ const testLayer = Layer.mergeAll(
   SettingsCoreApi.layerServerSettingsFromMemory.pipe(
     Layer.provideMerge(SettingsCoreApi.layerMemory),
   ),
-  TestHost.layer(),
   DesktopShell.layerFor(undefined),
   Router.PatchSearch.toLayer(() => Effect.succeed("stale" as const)),
-);
+).pipe(Layer.provideMerge(TestHost.layer()));
 
 it.effect("pull requests: groups, filters, reviews, replies and merges", () =>
   Effect.gen(function* () {

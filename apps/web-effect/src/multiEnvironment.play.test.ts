@@ -159,9 +159,8 @@ it.effect("groups one repository across machines and filters pull requests by se
           ),
         ),
         Router.memory({ routes: AppRoute, url: "/" }),
-        TestHost.layer(),
         FakeHtmlHost,
-      ),
+      ).pipe(Layer.provideMerge(TestHost.layer())),
     ),
   );
 });

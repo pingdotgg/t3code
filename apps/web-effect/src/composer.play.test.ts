@@ -186,8 +186,7 @@ it.effect("composer inserts @ and # mentions, and sends model options and thread
         Router.memory({ routes: AppRoute, url: "/threads/thread-1" }),
         SnapShots.layerUnavailable,
         PortForwards.layerUnavailable,
-        TestHost.layer(),
-      ),
+      ).pipe(Layer.provideMerge(TestHost.layer())),
     ),
   );
 });
@@ -203,8 +202,7 @@ const composerLayers = (voice: ComposerApi.ComposerApiMemoryOptions) =>
     Router.memory({ routes: AppRoute, url: "/threads/thread-1" }),
     SnapShots.layerUnavailable,
     PortForwards.layerUnavailable,
-    TestHost.layer(),
-  );
+  ).pipe(Layer.provideMerge(TestHost.layer()));
 
 const threadComposerProps = {
   threadId: ThreadId.make("thread-1"),
@@ -316,8 +314,7 @@ it.effect("composer fits images to the provider's byte limit before uploading th
         Router.memory({ routes: AppRoute, url: "/threads/thread-1" }),
         SnapShots.layerUnavailable,
         PortForwards.layerUnavailable,
-        TestHost.layer(),
-      ),
+      ).pipe(Layer.provideMerge(TestHost.layer())),
     ),
   ),
 );
@@ -390,8 +387,7 @@ it.effect("new thread starts one worktree thread per chosen model and opens the 
         Router.memory({ routes: AppRoute, url: "/new" }),
         SnapShots.layerUnavailable,
         PortForwards.layerUnavailable,
-        TestHost.layer(),
-      ),
+      ).pipe(Layer.provideMerge(TestHost.layer())),
     ),
   );
 });
@@ -474,8 +470,7 @@ it.effect("composer banners follow the environment's connection and server updat
           Router.memory({ routes: AppRoute, url: "/threads/thread-1" }),
           SnapShots.layerUnavailable,
           PortForwards.layerUnavailable,
-          TestHost.layer(),
-        ),
+        ).pipe(Layer.provideMerge(TestHost.layer())),
       ),
     );
   }),

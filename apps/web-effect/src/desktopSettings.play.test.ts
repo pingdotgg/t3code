@@ -192,7 +192,6 @@ it.effect(
           T3Server.makeMemory(),
           Layers.layerMemory,
           Router.memory({ routes: AppRoute, url: "/settings/about" }),
-          TestHost.layer(),
           // After layerMemory, so these replace its bridgeless host and empty fleet.
           UpdateEverything.layerFor(fleet, DesktopHost.layerFor(bridge as DesktopBridge)),
           UpdateTracks.layerFor({
@@ -203,7 +202,7 @@ it.effect(
             }),
             hosted: [{ connected: true, databaseMigration: 60 }],
           }),
-        ),
+        ).pipe(Layer.provideMerge(TestHost.layer())),
       ),
     );
   },
@@ -247,10 +246,9 @@ it.effect("the shortcut recorder checks a new shortcut with the desktop before s
         T3Server.makeMemory(),
         Layers.layerMemory,
         Router.memory({ routes: AppRoute, url: "/settings/snapshots" }),
-        TestHost.layer(),
         SettingsCoreApi.makeMemory({ client: { snapShotEnabled: true } }),
         SnapShots.layerFor(bridge as DesktopBridge),
-      ),
+      ).pipe(Layer.provideMerge(TestHost.layer())),
     ),
   );
 });
