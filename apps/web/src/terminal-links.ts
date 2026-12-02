@@ -41,9 +41,9 @@ const POWERSHELL_PROMPT_PATH_PATTERN = /^PS ((?:[A-Za-z]:[\\/]|\\\\|\/)[^>\r\n]*
 // Bare paths start only at a segment boundary: hover detection runs this on
 // every frame, so separator-free output must not be rescanned at every suffix.
 // Parenthesized path segments need a following slash to distinguish compiler locations.
-// A bare `name.ext` needs `:line:col` or a TS location after it, so prose and `host:port` stay text.
+// A bare `name.ext` needs `:line:col`, a TS location, or a line-start Bash `: line N:` after it.
 const FILE_PATH_PATTERN =
-  /(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)[^\s"'`<>]+|(?<![\p{L}\p{M}\p{N}._$+@-])[\p{L}\p{M}\p{N}._$+@-]+(?:(?:[\\/](?:[\p{L}\p{M}\p{N}._$+@-]|\[{1,2}[\p{L}\p{M}\p{N}._-]+\]{1,2}|\([\p{L}\p{M}\p{N}._-]+\)(?=[\\/]))+)+|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|\(\d+,\d+\):\s+(?:error|warning) TS\d+:))(?:(?::\d+){1,2}|\(\d+,\d+\)(?=:\s+(?:error|warning) (?:TS|CS)\d+:))?/gu;
+  /(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)[^\s"'`<>]+|(?<![\p{L}\p{M}\p{N}._$+@-])[\p{L}\p{M}\p{N}._$+@-]+(?:(?:[\\/](?:[\p{L}\p{M}\p{N}._$+@-]|\[{1,2}[\p{L}\p{M}\p{N}._-]+\]{1,2}|\([\p{L}\p{M}\p{N}._-]+\)(?=[\\/]))+)+|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|\(\d+,\d+\):\s+(?:error|warning) TS\d+:))(?:(?::\d+){1,2}|\(\d+,\d+\)(?=:\s+(?:error|warning) (?:TS|CS)\d+:))?|^[\p{L}\p{M}\p{N}._$+@-]+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+:)/gu;
 const QUOTED_FILE_PATH_PATTERN =
   /(["'`])(?<path>(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\|[\p{L}\p{M}\p{N}._ -]+[\\/])[^\r\n]*?|[\p{L}\p{M}\p{N}._ -]+\.[\p{L}\p{M}\p{N}_-]+(?::\d+){0,2})\1(?<position>(?::\d+){0,2})/gu;
 // The `:line` or `:line:col` that grep, ripgrep and Ruby backtraces follow with a colon and text.
@@ -115,6 +115,24 @@ function trimClosingDelimiters(rawValue: string, kind: TerminalLinkKind, emphasi
     : peeled;
 }
 
+// The marks that open `**see (https://example.com)**` and are still open at the URL. A run opens
+// only after a space or opening bracket, as in Markdown, so `src/*.ts` and `2*3` do not; a run
+// after text closes the open run of the same length. Code spans hold no emphasis.
+function openingEmphasisBefore(line: string, start: number): string {
+  const text = line.slice(0, start).replace(/`[^`]*`/gu, (span) => " ".repeat(span.length));
+  // A backtick left open before the link and closed after it puts the link in a code span.
+  if (text.includes("`") && line.indexOf("`", start) !== -1) return "";
+  const open: string[] = [];
+  for (const run of text.matchAll(/\*+/gu)) {
+    const before = text.charAt(run.index - 1);
+    const after = text.charAt(run.index + run[0].length);
+    if (/^[\s([{]?$/u.test(before)) {
+      if (after !== "" && !/\s/u.test(after)) open.push(run[0]);
+    } else if (open.at(-1) === run[0]) open.pop();
+  }
+  return open.at(-1) ?? "";
+}
+
 function toPosition(_: string, row: string, column?: string): string {
   return column === undefined ? `:${row}` : `:${row}:${column}`;
 }
@@ -142,7 +160,14 @@ function collectMatches(
     let emphasisStart = start;
     while (line.charAt(emphasisStart - 1) === "*") emphasisStart -= 1;
     const emphasis = line.slice(emphasisStart, start);
-    const trimmed = quotedPath === undefined ? trimClosingDelimiters(raw, kind, emphasis) : raw;
+    const trimmed =
+      quotedPath === undefined
+        ? trimClosingDelimiters(
+            raw,
+            kind,
+            emphasis || (raw.includes("*") ? openingEmphasisBefore(line, start) : ""),
+          )
+        : raw;
     if (trimmed.length === 0) continue;
     if (kind === "path" && isTerminalUrl(trimmed)) continue;
 
