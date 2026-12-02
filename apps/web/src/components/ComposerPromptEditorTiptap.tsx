@@ -1832,6 +1832,11 @@ function ComposerPromptEditorTiptapInner(
     if (!editor || editor.isDestroyed) return;
     const previousDraftKey = appliedDraftKeyRef.current;
     const draftChanged = previousDraftKey !== draftKey;
+    // An open comment closes with the draft it belongs to, so it is saved into that draft now; this
+    // save dispatches nothing. A question answer's set-aside save waits for the update below.
+    if (draftChanged && draftKey !== questionAnswerKey(previousDraftKey)) {
+      saveCitationDraft(editor, snapshotRef.current.value, previousDraftKey);
+    }
     // Tiptap mounts React node views with flushSync; leave React's commit before updating them.
     let active = true;
     const applyControlledUpdate = () => {
