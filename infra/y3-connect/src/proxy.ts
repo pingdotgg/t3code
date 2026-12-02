@@ -110,7 +110,7 @@ const originHeaders = [
   "nel",
 ];
 const safeType =
-  /^(?:application\/(?:json|[\w.+-]+\+json|octet-stream)|text\/(?:plain|event-stream|csv)|image\/(?:avif|gif|jpeg|png|webp|x-icon)|(?:audio|video)\/[\w.+-]+)$/u;
+  /^(?:application\/(?:json|[\w.+-]+\+json|octet-stream)|text\/(?:plain|event-stream|csv)|image\/(?:avif|gif|jpeg|png|webp|x-icon)|(?:audio|video)\/[\w.+-]+|multipart\/x-mixed-replace)$/u;
 
 function responseHeaders(
   response: NodeHttp.IncomingMessage,

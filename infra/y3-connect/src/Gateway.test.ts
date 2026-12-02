@@ -272,7 +272,7 @@ it("isolates two scoped tunnels and a legacy root on one hostname", async () => 
         held.resolve();
         void release.promise.then(() => res.end(data));
       } else if (req.url?.startsWith("/api/content/")) {
-        res.setHeader("content-type", req.url.slice("/api/content/".length));
+        res.setHeader("content-type", decodeURIComponent(req.url.slice("/api/content/".length)));
         res.end("active format");
       } else {
         const url = new URL(req.url ?? "/", rootUrl);
@@ -463,6 +463,16 @@ it("isolates two scoped tunnels and a legacy root on one hostname", async () => 
       },
     });
   }
+  const mjpeg = await get("/e/b/api/content/multipart/x-mixed-replace;%20boundary=frame");
+  expect(mjpeg).toMatchObject({
+    status: 200,
+    headers: {
+      "content-type": "multipart/x-mixed-replace; boundary=frame",
+      "content-security-policy": "sandbox; default-src 'none'",
+      "x-content-type-options": "nosniff",
+    },
+  });
+  expect(mjpeg.headers["content-disposition"]).toBeUndefined();
 
   const makeWs = (id: string) => {
     const ws = new NodeWS.WebSocket(`ws://${origin.host}/e/${id}/ws?ticket=sample`, { headers });
@@ -577,6 +587,7 @@ it.each([false, true])(
     const policy = (await get("/")).headers["content-security-policy"];
     const csp = typeof policy === "string" ? policy.split("; ") : [];
     expect(csp).toContain("connect-src 'self' https: wss: http: ws:");
+    expect(csp).toContain("frame-src 'self' https: http: blob:");
     expect(csp.find((directive) => directive.startsWith("script-src "))).toMatch(
       /^script-src https:\/\/app\.example\.test\/__y3-web\/ 'wasm-unsafe-eval' 'sha256-[\w+/]+=*'$/u,
     );

@@ -45,6 +45,7 @@ function pageCsp(origin: URL, html: string) {
     connectSrc,
     "img-src 'self' https: data: blob:",
     "media-src 'self' blob:",
+    "frame-src 'self' https: http: blob:",
     `manifest-src ${assets}`,
     "base-uri 'none'",
     "frame-ancestors 'none'",
