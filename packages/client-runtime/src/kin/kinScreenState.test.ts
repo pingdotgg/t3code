@@ -2,6 +2,7 @@
 import { EnvironmentAuthorizationError, EnvironmentId, KinChatError } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
+import { mFallback } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
 import { AVAILABLE_CONNECTION_STATE, type SupervisorConnectionState } from "../connection/model.ts";
@@ -10,6 +11,7 @@ import type { KinHost, KinProbe } from "./kinHost.ts";
 import { emptyKinInbox, type KinInboxState } from "./kinInboxModel.ts";
 import {
   formatKinTime,
+  KIN_DEAD_END,
   kinChatRowLabel,
   kinChatRowView,
   kinChatTitle,
@@ -641,4 +643,16 @@ describe("kinWaitingRowView", () => {
       text: null,
     });
   });
+});
+
+describe("KIN_DEAD_END", () => {
+  it.each(Object.entries(KIN_DEAD_END))(
+    "%s says one thing on every screen, in the person's words",
+    (_tag, copy) => {
+      const words = [copy.title, copy.detail, copy.action].flatMap((text) =>
+        text === undefined ? [] : [mFallback(text)],
+      );
+      for (const text of words) expect(text).not.toMatch(/environment|T3|Codex|Claude|\bpair/i);
+    },
+  );
 });
