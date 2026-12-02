@@ -2181,6 +2181,25 @@ describe("pullCurrentBranch", () => {
         assert.equal(yield* git(cwd, ["status", "--porcelain"]), "");
       }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect("reports another branch already at the target commit as off target", () =>
+    Effect.gen(function* () {
+      const { cwd, initialBranch, remoteHead } = yield* cloneBehindRemote;
+      yield* git(cwd, ["fetch", "origin"]);
+      yield* git(cwd, ["switch", "-c", "separate-work", remoteHead]);
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+
+      const expected = yield* driver.refreshCheckedOutBranch({
+        cwd,
+        branch: initialBranch,
+        targetCommit: remoteHead,
+      });
+      const anyBranch = yield* driver.refreshCheckedOutBranch({ cwd, targetCommit: remoteHead });
+
+      assert.deepStrictEqual(expected, { headCommit: remoteHead, moved: false, onTarget: false });
+      assert.deepStrictEqual(anyBranch, { headCommit: remoteHead, moved: false, onTarget: true });
+    }).pipe(Effect.provide(layerTest)),
+  );
 });
 
 it.effect.each(["a T3 branch creation", "an external worktree addition"] as const)(
