@@ -84,6 +84,7 @@ interface ThreadFixture {
 }
 
 interface HarnessOptions {
+  readonly workspaceRoot?: string;
   readonly git?: Partial<GitWorkflowService.GitWorkflowService["Service"]>;
   readonly thread?: ThreadFixture;
   readonly currentBranch?: string | null;
@@ -537,6 +538,141 @@ describe("t3_worktree_handoff", () => {
       const result = yield* runHandoff(harness, input);
       expect(harness.createWorktree).toHaveBeenCalledWith(expect.objectContaining({ path: null }));
       expect(result.worktreePath).toBe("/worktrees/project/feature/elsewhere");
+    });
+  });
+});
+
+describe("t3_worktree_handoff_existing", () => {
+  it.effect("moves to a detached checkout and back without touching either checkout", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "handoff-existing-" });
+      const cwd = `${directory}/repo`;
+      const target = `${directory}/shared`;
+      yield* fs.makeDirectory(cwd);
+      const command = (at: string, args: string[]) =>
+        git.execute({ operation: "handoff-existing-test", cwd: at, args });
+      yield* command(cwd, ["init", "-b", "main"]);
+      yield* command(cwd, ["config", "user.name", "Test"]);
+      yield* command(cwd, ["config", "user.email", "test@example.test"]);
+      yield* command(cwd, ["commit", "--allow-empty", "-m", "base"]);
+      yield* command(cwd, ["worktree", "add", "--detach", target, "HEAD"]);
+      const projectRoot = `${cwd}/packages/app`;
+      yield* fs.makeDirectory(projectRoot, { recursive: true });
+      yield* fs.writeFileString(`${target}/keep.txt`, "Uncommitted owner work\n");
+      const before = yield* git.listWorktrees({ cwd });
+      const harness = makeHarness({
+        workspaceRoot: projectRoot,
+        currentBranch: null,
+        git: { listWorktrees: () => git.listWorktrees({ cwd }) },
+      });
+      const service = yield* resolveService(harness);
+      const attached = yield* service.handoffExisting(harness.scope, {
+        worktreePath: target,
+        continuationPrompt: "Verify my lease, then continue the task.",
+      });
+      expect(attached).toMatchObject({
+        worktreePath: target,
+        branch: null,
+        continuation: { status: "scheduled", delivery: "queued" },
+      });
+      expect(harness.dispatch).toHaveBeenCalledWith(
+        expect.objectContaining({
+          worktreePath: target,
+          branch: null,
+          expectedWorktreePath: null,
+          continuation: expect.objectContaining({
+            text: "Verify my lease, then continue the task.",
+          }),
+        }),
+      );
+      const returning = makeHarness({
+        workspaceRoot: projectRoot,
+        currentBranch: "main",
+        thread: { worktreePath: target },
+        git: { listWorktrees: () => git.listWorktrees({ cwd }) },
+      });
+      const returningService = yield* resolveService(returning);
+      const returned = yield* returningService.handoffExisting(returning.scope, {
+        worktreePath: projectRoot,
+        continuationPrompt: "Release my lease after checking cleanup.",
+      });
+      expect(returned.worktreePath).toBeNull();
+      expect(returned.branch).toBe("main");
+      expect(returning.dispatch).toHaveBeenCalledWith(
+        expect.objectContaining({ worktreePath: null, expectedWorktreePath: target }),
+      );
+      expect(yield* git.listWorktrees({ cwd })).toEqual(before);
+      expect(yield* fs.readFileString(`${target}/keep.txt`)).toBe("Uncommitted owner work\n");
+      expect(harness.createWorktree).not.toHaveBeenCalled();
+      expect(harness.removeWorktree).not.toHaveBeenCalled();
+      expect(harness.runForThread).not.toHaveBeenCalled();
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        GitVcsDriver.layer.pipe(
+          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "handoff-existing-git-" })),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("rejects a checkout outside the project's registered worktrees", () => {
+    const harness = makeHarness({
+      git: {
+        listWorktrees: () =>
+          Effect.succeed({ worktrees: [{ path: workspaceRoot, refName: "main" }] }),
+      },
+    });
+    return Effect.gen(function* () {
+      const service = yield* resolveService(harness);
+      const result = yield* Effect.exit(
+        service.handoffExisting(harness.scope, { worktreePath: "/other/project" }),
+      );
+      expectTypedFailure(result, { code: "invalid_request" });
+      expect(harness.dispatch).not.toHaveBeenCalled();
+    });
+  });
+
+  it.effect("requires the caller's worktree capability", () => {
+    const harness = makeHarness({ capabilities: new Set(["preview"]) });
+    return Effect.gen(function* () {
+      const service = yield* resolveService(harness);
+      const result = yield* Effect.exit(
+        service.handoffExisting(harness.scope, { worktreePath: "/shared" }),
+      );
+      expectTypedFailure(result, { code: "capability_denied" });
+      expect(harness.dispatch).not.toHaveBeenCalled();
+    });
+  });
+
+  it.effect("serializes existing-checkout handoffs with new-worktree handoffs", () => {
+    return Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>();
+      const proceed = yield* Deferred.make<void>();
+      const harness = makeHarness({
+        git: {
+          listWorktrees: () =>
+            Deferred.succeed(entered, undefined).pipe(
+              Effect.andThen(Deferred.await(proceed)),
+              Effect.as({ worktrees: [] }),
+            ),
+        },
+      });
+      const service = yield* resolveService(harness);
+      const first = yield* service
+        .handoffExisting(harness.scope, { worktreePath: "/shared" })
+        .pipe(Effect.exit, Effect.forkChild);
+      yield* Deferred.await(entered);
+      const second = yield* Effect.exit(
+        service.handoff(harness.scope, { branch: "feature/other" }),
+      );
+      expectTypedFailure(second, { code: "handoff_in_progress" });
+      yield* Deferred.succeed(proceed, undefined);
+      yield* Fiber.join(first);
+      expect(harness.createWorktree).not.toHaveBeenCalled();
     });
   });
 });

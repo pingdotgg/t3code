@@ -29,6 +29,14 @@ export const WorktreeMcpHandoffInput = Schema.Struct({
 });
 export type WorktreeMcpHandoffInput = typeof WorktreeMcpHandoffInput.Type;
 
+export const WorktreeMcpExistingHandoffInput = Schema.Struct({
+  worktreePath: TrimmedNonEmptyString.annotate({
+    description: "Exact registered checkout path, including the project checkout to return there.",
+  }),
+  continuationPrompt: WorktreeMcpHandoffInput.fields.continuationPrompt,
+});
+export type WorktreeMcpExistingHandoffInput = typeof WorktreeMcpExistingHandoffInput.Type;
+
 export const WorktreeMcpSetupScriptStatus = Schema.Union([
   Schema.Struct({
     status: Schema.Literal("started"),
@@ -62,6 +70,14 @@ export const WorktreeMcpContinuationStatus = Schema.Union([
   }),
 ]);
 export type WorktreeMcpContinuationStatus = typeof WorktreeMcpContinuationStatus.Type;
+
+export const WorktreeMcpExistingHandoffResult = Schema.Struct({
+  worktreePath: Schema.NullOr(TrimmedNonEmptyString),
+  branch: Schema.NullOr(TrimmedNonEmptyString),
+  continuation: WorktreeMcpContinuationStatus,
+  note: Schema.String,
+});
+export type WorktreeMcpExistingHandoffResult = typeof WorktreeMcpExistingHandoffResult.Type;
 
 export const WorktreeMcpHandoffResult = Schema.Struct({
   worktreePath: TrimmedNonEmptyString,

@@ -5,6 +5,8 @@ import {
   MessageId,
   type ProjectId,
   WorktreeMcpFailure,
+  type WorktreeMcpExistingHandoffInput,
+  type WorktreeMcpExistingHandoffResult,
   type WorktreeMcpContinuationStatus,
   type WorktreeMcpHandoffInput,
   type WorktreeMcpHandoffResult,
@@ -40,6 +42,10 @@ export class WorktreeMcpService extends Context.Service<
       scope: McpInvocationScope,
       input: WorktreeMcpHandoffInput,
     ) => Effect.Effect<WorktreeMcpHandoffResult, WorktreeMcpFailure>;
+    readonly handoffExisting: (
+      scope: McpInvocationScope,
+      input: WorktreeMcpExistingHandoffInput,
+    ) => Effect.Effect<WorktreeMcpExistingHandoffResult, WorktreeMcpFailure>;
     readonly status: (
       scope: McpInvocationScope,
     ) => Effect.Effect<WorktreeMcpStatusResult, WorktreeMcpFailure>;
@@ -519,6 +525,114 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const handoffExisting: WorktreeMcpService["Service"]["handoffExisting"] = Effect.fn(
+    "WorktreeMcpService.handoffExisting",
+  )(function* (callerScope, input) {
+    yield* requireCapability(callerScope);
+    const scope = yield* requireThreadScope(callerScope);
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.suspend(() => {
+        if (handoffThreadsInFlight.has(scope.thread.threadId)) {
+          return Effect.fail(
+            failure(
+              "handoff_in_progress",
+              "A worktree handoff is already in progress for this thread.",
+            ),
+          );
+        }
+        handoffThreadsInFlight.add(scope.thread.threadId);
+        return restore(
+          Effect.gen(function* () {
+            const projection = yield* loadThread(scope);
+            if (projection.thread.archivedAt !== null) {
+              return yield* failure(
+                "invalid_request",
+                "An archived thread cannot change checkout.",
+              );
+            }
+            const project = yield* loadProject(scope, projection.thread.projectId);
+            const worktrees = yield* gitWorkflow
+              .listWorktrees({ cwd: project.workspaceRoot })
+              .pipe(asOperationFailed("Unable to list project worktrees"));
+            if (
+              input.worktreePath !== project.workspaceRoot &&
+              !worktrees.worktrees.some((worktree) => worktree.path === input.worktreePath)
+            ) {
+              return yield* failure(
+                "invalid_request",
+                "Choose an exact registered checkout path belonging to this project.",
+              );
+            }
+            if (
+              !(yield* fileSystem
+                .exists(input.worktreePath)
+                .pipe(asOperationFailed("Unable to inspect the target checkout")))
+            ) {
+              return yield* failure("invalid_request", "The target checkout no longer exists.");
+            }
+            const target = yield* gitWorkflow
+              .localStatus({ cwd: input.worktreePath })
+              .pipe(asOperationFailed("Unable to read target git status"));
+            if (!target.isRepo) {
+              return yield* failure(
+                "invalid_request",
+                "The target checkout is not a git repository.",
+              );
+            }
+            const worktreePath =
+              input.worktreePath === project.workspaceRoot ? null : input.worktreePath;
+            if (projection.thread.worktreePath === worktreePath) {
+              return yield* failure(
+                "invalid_request",
+                "This thread is already using the target checkout.",
+              );
+            }
+            const ids = yield* handoffIds(scope);
+            const bound = yield* threadManagement
+              .dispatch({
+                type: "thread.metadata.update",
+                commandId: ids.commandId,
+                threadId: scope.thread.threadId,
+                branch: target.refName,
+                worktreePath,
+                expectedWorktreePath: projection.thread.worktreePath,
+                expectedBranch: projection.thread.branch,
+                ...(input.continuationPrompt === undefined
+                  ? {}
+                  : {
+                      continuation: {
+                        messageId: ids.continuationMessageId,
+                        text: input.continuationPrompt,
+                      },
+                    }),
+              })
+              .pipe(asOperationFailed("Unable to hand off the thread to the existing checkout"));
+            const continuation: WorktreeMcpContinuationStatus =
+              input.continuationPrompt === undefined
+                ? { status: "skipped" }
+                : {
+                    status: "scheduled",
+                    delivery: bound.storedEvents.some(
+                      ({ event }) =>
+                        event.type === "run.created" && event.payload.status !== "queued",
+                    )
+                      ? "started"
+                      : "queued",
+                  };
+            return {
+              worktreePath,
+              branch: target.refName,
+              continuation,
+              note: "Checkout handoff recorded. The current provider session ends; any continuation resumes this same thread in the selected checkout. No branch, worktree or setup script was created or changed.",
+            };
+          }),
+        ).pipe(
+          Effect.ensuring(Effect.sync(() => handoffThreadsInFlight.delete(scope.thread.threadId))),
+        );
+      }),
+    );
+  });
+
   const status: WorktreeMcpService["Service"]["status"] = Effect.fn("WorktreeMcpService.status")(
     function* (callerScope) {
       yield* requireCapability(callerScope);
@@ -564,7 +678,7 @@ const make = Effect.gen(function* () {
     return yield* gitWorkflow.listRefs({ ...refs, cwd });
   });
 
-  return WorktreeMcpService.of({ handoff, status, listRefs });
+  return WorktreeMcpService.of({ handoff, handoffExisting, status, listRefs });
 });
 
 export const layer: Layer.Layer<
