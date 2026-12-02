@@ -940,6 +940,23 @@ Third}`;
     expect(result.pages[0]!.html).toBe("<h2><u>Underlined</u></h2><h3><s>Struck</s></h3>");
   });
 
+  it("shows each ODP slide's number for a slide number field", async () => {
+    // Impress saves the field in a slide shape as the placeholder "<number>", not the slide number.
+    const field = "<text:page-number>&lt;number&gt;</text:page-number>";
+    const page = (name: string, paragraph: string) =>
+      `<draw:page draw:name="${name}"><draw:frame><draw:text-box>${paragraph}</draw:text-box></draw:frame></draw:page>`;
+    const archive = new JSZip().file(
+      "content.xml",
+      `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><office:automatic-styles><style:style style:name="T1" style:family="text"><style:text-properties style:text-position="33% 80%"/></style:style><style:style style:name="T2" style:family="text"><style:text-properties text:display="none"/></style:style></office:automatic-styles><office:body><office:presentation>${page("One", `<text:p>Slide ${field}</text:p>`)}${page("Two", `<text:p>Slide <text:span text:style-name="T1">${field}</text:span><text:span text:style-name="T2">${field}</text:span></text:p>`)}</office:presentation></office:body></office:document-content>`,
+    );
+    const result = await openDocument(archive, "odp");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages.map((page) => page.html)).toEqual([
+      "<p>Slide 1</p>",
+      "<p>Slide <span><sup>2</sup></span></p>",
+    ]);
+  });
+
   it("resets bold inside an ODT span styled at normal weight", async () => {
     const archive = new JSZip().file(
       "content.xml",

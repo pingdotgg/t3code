@@ -38,6 +38,7 @@ import {
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { useContext, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { flushSync } from "react-dom";
 
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { m } from "~/i18n/messages";
@@ -511,6 +512,7 @@ export function IssueDetailPanel({
         ]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const restoringScroll = useRef(false);
+  const editDescriptionButtonRef = useRef<HTMLButtonElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores the issue scroller before paint, including when detail loads after a remount
   useLayoutEffect(() => {
     const scroller = scrollRef.current;
@@ -588,6 +590,11 @@ export function IssueDetailPanel({
     if (failure) {
       toastManager.add({ type: "error", title: m(msg("Older comments could not be read")) });
     }
+  };
+
+  const cancelDescriptionEdit = () => {
+    flushSync(() => setEditingBody(false));
+    editDescriptionButtonRef.current?.focus({ preventScroll: true });
   };
 
   const save = async (patch: { title?: string; body?: string }) => {
@@ -858,7 +865,7 @@ export function IssueDetailPanel({
                 saving={saving}
                 allowEmpty
                 onSave={(next) => void save({ body: next })}
-                onCancel={() => setEditingBody(false)}
+                onCancel={cancelDescriptionEdit}
               />
             ) : (
               <div className="flex items-start gap-1">
@@ -875,6 +882,7 @@ export function IssueDetailPanel({
                 />
                 {canEdit ? (
                   <PullRequestEditButton
+                    ref={editDescriptionButtonRef}
                     aria-label={gt`Edit description`}
                     onClick={() => setEditingBody(true)}
                   />
@@ -1045,6 +1053,7 @@ export function IssueDetailPanel({
                 >
                   <PullRequestCommentBody
                     className="mt-2 px-3"
+                    expandedKey={`${scrollKey}:${item.comment.id}`}
                     text={item.comment.body}
                     cwd={cwd}
                     environmentId={environmentId}

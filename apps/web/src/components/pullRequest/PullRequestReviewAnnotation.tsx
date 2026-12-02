@@ -476,6 +476,7 @@ export function ReviewThreadCard({
               ) : (
                 <PullRequestCommentBody
                   className="mt-1 min-w-0 text-body"
+                  expandedKey={`${environmentId}:${comment.id}`}
                   text={comment.body}
                   revealCount={
                     revealAnchor && pullRequestAnchorMatchesUrl(revealAnchor, comment.url) ? 1 : 0
@@ -674,6 +675,7 @@ export function ReviewThreadCard({
                   <div className="mt-1 flex items-start gap-1">
                     <PullRequestCommentBody
                       className="min-w-0 flex-1 text-body"
+                      expandedKey={`${environmentId}:${comment.id}`}
                       text={comment.body}
                       cwd={workspaceRoot}
                       environmentId={environmentId}

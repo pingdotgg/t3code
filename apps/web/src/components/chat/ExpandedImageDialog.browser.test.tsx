@@ -301,6 +301,7 @@ describe("ExpandedImageDialog", () => {
     await userEvent.keyboard("{Enter}");
     await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
     await expect.element(done).not.toBeInTheDocument();
+    await expect.element(page.getByRole("button", { name: "Draw on image" })).toHaveFocus();
   });
 
   it.each([
