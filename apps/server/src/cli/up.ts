@@ -25,6 +25,7 @@ import {
   headlessFlag,
   linkEnvironmentForConnect,
   requireConnectAllowed,
+  requireExistingCliAccountMatchesLink,
   runCloudCommand,
   waitForReachability,
 } from "./connect.ts";
@@ -281,6 +282,8 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     });
   }
   if (routes.connect && !current.connect) yield* requireConnectAllowed;
+  // Already wanted, so nothing below signs in: a CLI on another account would fail every restart.
+  if (routes.connect && current.connect) yield* requireExistingCliAccountMatchesLink(flags.baseDir);
   if (routes.lan && !current.lan) {
     const policy = yield* ManagedPolicy.ManagedPolicy;
     if (!ManagedLimits.allowsRemoteClients(policy)) {
@@ -326,6 +329,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
     const linked = yield* linkEnvironmentForConnect({
       headless: flags.headless,
       installRelayClient: true,
+      baseDir: flags.baseDir,
     });
     if (linked === null) return;
     yield* Console.log(
