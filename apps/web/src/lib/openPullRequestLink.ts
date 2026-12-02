@@ -189,6 +189,7 @@ export function useOpenChangeRequestLink(
       event.preventDefault();
       event.stopPropagation();
       const userActionRevision = useRightPanelStore.getState().markUserAction(resolvedThreadRef);
+      const isLatestOpen = takeLatestDeferredLinkOpen();
       const baseRef = selectThreadBranchBaseRef(useDiffPanelStore.getState(), resolvedThreadRef);
       const selection = selectThreadDiffPanelSelection(
         useDiffPanelStore.getState().byThreadKey,
@@ -205,6 +206,7 @@ export function useOpenChangeRequestLink(
       })
         .then((result) => {
           if (
+            !isLatestOpen() ||
             useRightPanelStore.getState().getUserActionRevision(resolvedThreadRef) !==
               userActionRevision ||
             selectThreadDiffPanelSelection(
@@ -262,6 +264,12 @@ export function useOpenChangeRequestLink(
 
 let latestDeferredLinkOpen = 0;
 
+// Every link open that waits on a lookup takes a place here; only the newest may apply its result.
+function takeLatestDeferredLinkOpen(): () => boolean {
+  const open = ++latestDeferredLinkOpen;
+  return () => open === latestDeferredLinkOpen;
+}
+
 // A side chat's panel actions land on its host thread's panel, so watch the host.
 function panelUnchangedSinceNow(panel: ScopedThreadRef): () => boolean {
   const host = rightPanelHostRef(panel);
@@ -277,11 +285,10 @@ function panelUnchangedSinceNow(panel: ScopedThreadRef): () => boolean {
  * a newer destination.
  */
 export function startDeferredChangeRequestLinkOpen(panel?: ScopedThreadRef): () => boolean {
-  const open = ++latestDeferredLinkOpen;
+  const isLatestOpen = takeLatestDeferredLinkOpen();
   const isPanelUnchanged = panel === undefined ? () => true : panelUnchangedSinceNow(panel);
   const location = window.location.href;
-  return () =>
-    open === latestDeferredLinkOpen && window.location.href === location && isPanelUnchanged();
+  return () => isLatestOpen() && window.location.href === location && isPanelUnchanged();
 }
 
 export function useOpenPrLink(threadRef?: ScopedThreadRef) {

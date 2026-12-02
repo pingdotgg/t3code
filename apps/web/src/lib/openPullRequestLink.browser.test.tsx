@@ -256,3 +256,25 @@ it.each([
   await newer();
   expect(isCurrent()).toBe(expected);
 });
+
+it("lets a slow link clicked after a slow commit link open when the commit resolves first", async () => {
+  setup();
+  const commitLookup = Promise.withResolvers<unknown>();
+  state.preview.mockReturnValue(commitLookup.promise);
+  let isCurrent = () => false;
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <CommitLink />
+      <DeferredThreadLink label="Slow reference" onStart={(check) => (isCurrent = check)} />
+    </AppAtomRegistryProvider>,
+  );
+  await screen.getByRole("link", { name: "Commit" }).click();
+  await screen.getByRole("button", { name: "Slow reference" }).click();
+  await act(async () =>
+    commitLookup.resolve(
+      AsyncResult.success({ sources: [{ kind: "commit", headRef: "a".repeat(40) }] }),
+    ),
+  );
+  expect(useDiffPanelStore.getState().byThreadKey).toEqual({});
+  expect(isCurrent()).toBe(true);
+});
