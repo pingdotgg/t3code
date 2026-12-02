@@ -3,6 +3,7 @@
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
@@ -27,6 +28,15 @@ export class NpmLauncherCommandFailedError extends Schema.TaggedError<NpmLaunche
 ) {
   override get message(): string {
     return `${this.command} exited with code ${this.exitCode}.`;
+  }
+}
+
+export class NpmLauncherBuildAlreadyRunningError extends Schema.TaggedError<NpmLauncherBuildAlreadyRunningError>()(
+  "NpmLauncherBuildAlreadyRunningError",
+  { lockPath: Schema.String },
+) {
+  override get message(): string {
+    return `Another npm launcher build owns '${this.lockPath}'. Wait for it to finish. If a build was killed, confirm no npm launcher build is running, then remove this lock.`;
   }
 }
 
@@ -93,23 +103,49 @@ export const buildNpmLauncher = Effect.fn("buildNpmLauncher")(function* (input: 
 
   const packageDir = path.join(input.outputDir, NPM_LAUNCHER_PACKAGE_NAME);
   const tarball = path.join(input.outputDir, `${NPM_LAUNCHER_PACKAGE_NAME}.tgz`);
-  yield* fs.remove(tarball, { force: true });
-  const tar = (yield* HostProcess.Platform) === "win32" ? windowsSystemTar() : "tar";
-  // npm tarballs root everything under `package/`.
-  const child = yield* spawner.spawn(
-    ChildProcess.make(tar, ["-czf", tarball, "-C", scratch, "package"], {
-      stdout: "inherit",
-      stderr: "inherit",
-    }),
+  const lockPath = path.join(input.outputDir, ".npm-launcher-build.lock");
+  return yield* Effect.acquireUseRelease(
+    fs
+      .makeDirectory(lockPath)
+      .pipe(
+        Effect.mapError((error) =>
+          error.reason._tag === "AlreadyExists"
+            ? new NpmLauncherBuildAlreadyRunningError({ lockPath })
+            : error,
+        ),
+      ),
+    () =>
+      Effect.gen(function* () {
+        yield* fs.remove(tarball, { force: true });
+        const tar = (yield* HostProcess.Platform) === "win32" ? windowsSystemTar() : "tar";
+        // npm tarballs root everything under `package/`.
+        const child = yield* spawner.spawn(
+          ChildProcess.make(tar, ["-czf", tarball, "-C", scratch, "package"], {
+            stdout: "inherit",
+            stderr: "inherit",
+          }),
+        );
+        const exitCode = Number(yield* child.exitCode);
+        if (exitCode !== 0) {
+          return yield* new NpmLauncherCommandFailedError({
+            command: `tar (${tarball})`,
+            exitCode,
+          });
+        }
+        yield* fs.remove(packageDir, { recursive: true, force: true });
+        yield* fs.rename(stageDir, packageDir);
+        yield* Effect.log(`[npm-launcher] Wrote ${packageDir} and ${tarball}`);
+        return { packageDir, tarball };
+      }),
+    (_, exit) =>
+      fs
+        .remove(lockPath, { recursive: true, force: true })
+        .pipe(
+          Effect.catch((error) =>
+            Exit.isFailure(exit) ? Effect.logError(error) : Effect.fail(error),
+          ),
+        ),
   );
-  const exitCode = Number(yield* child.exitCode);
-  if (exitCode !== 0) {
-    return yield* new NpmLauncherCommandFailedError({ command: `tar (${tarball})`, exitCode });
-  }
-  yield* fs.remove(packageDir, { recursive: true, force: true });
-  yield* fs.rename(stageDir, packageDir);
-  yield* Effect.log(`[npm-launcher] Wrote ${packageDir} and ${tarball}`);
-  return { packageDir, tarball };
 }, Effect.scoped);
 
 const command = Command.make(

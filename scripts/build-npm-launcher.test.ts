@@ -112,6 +112,23 @@ exit 7
 });
 
 it.layer(NodeServices.layer)("build-npm-launcher", (it) => {
+  it.effect("rejects a second build for the same output directory", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-npm-launcher-lock-test-" });
+      const outputDir = path.join(root, "out");
+      const lockPath = path.join(outputDir, ".npm-launcher-build.lock");
+      yield* fs.makeDirectory(lockPath, { recursive: true });
+
+      const error = yield* buildNpmLauncher({ version: VERSION, outputDir }).pipe(Effect.flip);
+      if (error._tag !== "NpmLauncherBuildAlreadyRunningError") {
+        return assert.fail(`Unexpected error: ${error._tag}`);
+      }
+      assert.equal(error.lockPath, lockPath);
+    }),
+  );
+
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     "publishes a launcher that downloads, verifies, caches, and runs the release executable",
     () =>
