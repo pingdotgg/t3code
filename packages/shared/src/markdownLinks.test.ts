@@ -249,6 +249,13 @@ describe("workspaceRelativeFilePath", () => {
 
 describe("extractInlineCodeSpans", () => {
   it.each([
+    ['[example](https://example.com "`/tmp/other/main.ts`")', ["/tmp/current/main.ts"]],
+    ["[`example`](https://example.com/`/tmp/other/main.ts`)", ["example", "/tmp/current/main.ts"]],
+  ])("ignores backticks in accepted link tails: %s", (link, spans) => {
+    expect(extractInlineCodeSpans(`${link} and \`/tmp/current/main.ts\``)).toEqual(spans);
+  });
+
+  it.each([
     ["``./a/shared.ts`` and `./b/shared.ts`", ["./a/shared.ts", "./b/shared.ts"]],
     ["``a ` b`` and `./b/shared.ts`", ["a ` b", "./b/shared.ts"]],
     ["``unclosed and `./b/shared.ts`", ["./b/shared.ts"]],
@@ -265,6 +272,10 @@ describe("extractInlineCodeSpans", () => {
       ["```", "./a/shared.ts", "./b/shared.ts"],
     ],
     ["```x``` then `./a/shared.ts`", ["x", "./a/shared.ts"]],
+    [
+      '```[example](https://example.com "`hidden`")\n`/tmp/current/main.ts`',
+      ["/tmp/current/main.ts"],
+    ],
     ["~~~\n`./a/shared.ts`\n~~~\n`./b/shared.ts`", ["./b/shared.ts"]],
     ["````md\n```ts\n`./a/shared.ts`\n```\n````\n`./b/shared.ts`", ["./b/shared.ts"]],
     ["```\n    ```\n`./a/shared.ts`\n```\n`./b/shared.ts`", ["./b/shared.ts"]],
@@ -283,7 +294,7 @@ describe("extractInlineCodeSpans", () => {
     ["Example\n\n    `src/a/index.ts`\n\nOpen `src/b/index.ts`", ["src/b/index.ts"]],
     ["\r\t`src/a/index.ts`\r\rOpen `src/b/index.ts`", ["src/b/index.ts"]],
     ["Example\n    `src/a/index.ts`\n\n    `src/b/index.ts`", ["src/a/index.ts"]],
-  ])("skips code spans inside code blocks in %j", (markdown, spans) => {
+  ])("only skips code spans inside actual code blocks in %j", (markdown, spans) => {
     expect(extractInlineCodeSpans(markdown)).toEqual(spans);
   });
 });
