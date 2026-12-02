@@ -496,6 +496,66 @@ it.live("a file loads again with the current version of the helpers it imports",
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.live("a rescan takes a helper edit when the file that imports it is unchanged", () =>
+  Effect.gen(function* () {
+    const { at, directory, fileSystem } = yield* setup();
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    yield* fileSystem.remove(at("hold.ts"));
+    yield* fileSystem.writeFileString(at("_helpers.ts"), "export const version = 1;\n");
+    const demo =
+      'import { version } from "./_helpers.ts";\nT3.workflow("demo", { version, payload: Schema.Struct({}), returns: Schema.String }, () => Effect.succeed("x"));\n';
+    yield* fileSystem.writeFileString(at("demo.ts"), demo);
+    const rescan = `
+      import * as NodeFS from "node:fs";
+      import * as NodePath from "node:path";
+      import * as NodeServices from "@effect/platform-node/NodeServices";
+      import * as Context from "effect/Context";
+      import * as Effect from "effect/Effect";
+      import * as Layer from "effect/Layer";
+      import * as WorkflowRuntime from ${JSON.stringify(new URL("./WorkflowRuntime.ts", import.meta.url).href)};
+      import * as Workflows from ${JSON.stringify(new URL("./Workflows.ts", import.meta.url).href)};
+      const directory = process.argv.at(-2);
+      const demo = process.argv.at(-1);
+      const builds = [];
+      const program = Effect.gen(function* () {
+        const context = yield* WorkflowRuntime.make(
+          Effect.succeed((definitions) =>
+            Layer.sync(Workflows.Workflows, () => {
+              builds.push(definitions.map((definition) => definition.version));
+              return Workflows.disabled;
+            }),
+          ),
+          directory,
+          Effect.succeed(true),
+        );
+        NodeFS.writeFileSync(NodePath.join(directory, "_helpers.ts"), "export const version = 2;\\n");
+        const saved = yield* Context.get(context, WorkflowRuntime.WorkflowDefinitions).save("demo.ts", demo);
+        return { problems: saved.problems, builds };
+      });
+      console.log(JSON.stringify(await Effect.runPromise(Effect.scoped(Effect.provide(program, NodeServices.layer)))));
+      process.exit(0);
+    `;
+    const child = yield* spawner.spawn(
+      ChildProcess.make(
+        process.execPath,
+        ["--input-type=module", "--eval", rescan, directory, demo],
+        { cwd: import.meta.dirname },
+      ),
+    );
+    const [stdout, stderr] = yield* Effect.all(
+      [
+        child.stdout.pipe(Stream.decodeText(), Stream.mkString),
+        child.stderr.pipe(Stream.decodeText(), Stream.mkString),
+      ],
+      { concurrency: "unbounded" },
+    );
+    // Logs share stdout, so the result is its last line.
+    const { problems, builds } = JSON.parse(stdout.trim().split("\n").at(-1) || "{}");
+    assert.deepStrictEqual(problems, [], stderr);
+    assert.deepStrictEqual(builds?.at(-1), [2], stderr);
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("loads a workflow edited on disk after the folder watch recovers", () =>
   Effect.gen(function* () {
     const lost = yield* Deferred.make<void>();
