@@ -4616,72 +4616,101 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
-  it.effect("keeps a client stop that lands just before an agent watch start registers", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const threadId = ThreadId.make("runtime-pull-request-watch-client-stop");
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        createdBy: "user",
-        creationSource: "web",
-        commandId: CommandId.make("pr-watch-client-stop-create"),
-        threadId,
-        projectId: ProjectId.make("pr-watch-project"),
-        title: "Watch",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-      });
-      const key = { host: "github.com", repository: "pingdotgg/t3code", number: 7 };
-      const url = "https://github.com/pingdotgg/t3code/pull/7";
-      // The web, desktop and mobile clients dispatch watch changes directly. Theirs land after
-      // every read the agent's start makes and ahead of its own registration.
-      const clientStartAndStop = Effect.forEach([true, false], (watching) =>
-        orchestrator.dispatch({
-          type: "thread.pull-request.watch",
-          commandId: CommandId.make(`pr-watch-client-${watching}`),
-          threadId,
-          ...key,
-          watching,
-          ...(watching && { link: { url, source: "manual" as const } }),
-        }),
-      );
-      const service = yield* PullRequestWatchService.PullRequestWatchService.pipe(
-        Effect.provide(
-          PullRequestWatchService.layer.pipe(
-            Layer.provide(NodeCrypto.layerSecureRandom),
-            Layer.provide(
-              Layer.succeed(Orchestrator.OrchestratorV2, {
-                ...orchestrator,
-                dispatch: (command) =>
-                  clientStartAndStop.pipe(Effect.andThen(orchestrator.dispatch(command))),
-              }),
+  it.effect(
+    "keeps a client stop or unlink that lands just before an agent watch start registers",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const key = { host: "github.com", repository: "pingdotgg/t3code", number: 7 };
+        const url = "https://github.com/pingdotgg/t3code/pull/7";
+        // The web, desktop and mobile clients dispatch watch and link changes directly. Theirs land
+        // after every read the agent's start makes and ahead of its own registration.
+        const cases = [
+          { name: "stop", linked: false, client: ["start", "stop"], pullRequests: 1 },
+          { name: "unlink", linked: true, client: ["unlink"], pullRequests: 0 },
+        ] as const;
+        for (const { name, linked, client, pullRequests } of cases) {
+          const threadId = ThreadId.make(`runtime-pull-request-watch-client-${name}`);
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            createdBy: "user",
+            creationSource: "web",
+            commandId: CommandId.make(`pr-watch-client-${name}-create`),
+            threadId,
+            projectId: ProjectId.make("pr-watch-project"),
+            title: "Watch",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          });
+          if (linked) {
+            yield* orchestrator.dispatch({
+              type: "thread.pull-request.link",
+              commandId: CommandId.make(`pr-watch-client-${name}-link`),
+              threadId,
+              ...key,
+              url,
+              source: "manual",
+            });
+          }
+          const clientCommands = Effect.forEach(client, (action) =>
+            orchestrator.dispatch(
+              action === "unlink"
+                ? {
+                    type: "thread.pull-request.unlink",
+                    commandId: CommandId.make(`pr-watch-client-${name}-${action}`),
+                    threadId,
+                    ...key,
+                  }
+                : {
+                    type: "thread.pull-request.watch",
+                    commandId: CommandId.make(`pr-watch-client-${name}-${action}`),
+                    threadId,
+                    ...key,
+                    watching: action === "start",
+                    ...(action === "start" && { link: { url, source: "manual" as const } }),
+                  },
             ),
-            Layer.provide(
-              Layer.mock(PullRequestService.PullRequestService)({
-                addressedProject: () => Effect.undefined,
-                summary: (ref) =>
-                  Effect.succeed({
-                    ...ref,
-                    provider: SourceControlProviderKind.make("github"),
-                    url,
-                    title: "Watch",
-                    state: "open" as const,
-                    headBranch: "feature",
-                    baseBranch: "main",
-                    updatedAt: "2026-10-02T12:30:00Z",
+          );
+          const service = yield* PullRequestWatchService.PullRequestWatchService.pipe(
+            Effect.provide(
+              PullRequestWatchService.layer.pipe(
+                Layer.provide(NodeCrypto.layerSecureRandom),
+                Layer.provide(
+                  Layer.succeed(Orchestrator.OrchestratorV2, {
+                    ...orchestrator,
+                    dispatch: (command) =>
+                      clientCommands.pipe(Effect.andThen(orchestrator.dispatch(command))),
                   }),
-              }),
+                ),
+                Layer.provide(
+                  Layer.mock(PullRequestService.PullRequestService)({
+                    addressedProject: () => Effect.undefined,
+                    summary: (ref) =>
+                      Effect.succeed({
+                        ...ref,
+                        provider: SourceControlProviderKind.make("github"),
+                        url,
+                        title: "Watch",
+                        state: "open" as const,
+                        headBranch: "feature",
+                        baseBranch: "main",
+                        updatedAt: "2026-10-02T12:30:00Z",
+                      }),
+                  }),
+                ),
+              ),
             ),
-          ),
-        ),
-      );
-      const started = yield* service.setWatching({ threadId, target: { url }, watching: true });
-      assert.isFalse(started.watching);
-      assert.isUndefined((yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch);
-    }),
+          );
+          const started = yield* service.setWatching({ threadId, target: { url }, watching: true });
+          assert.isFalse(started.watching, name);
+          const links = (yield* orchestrator.getThreadShell(threadId))?.pullRequests ?? [];
+          assert.lengthOf(links, pullRequests, name);
+          assert.isUndefined(links[0]?.watch, name);
+        }
+      }),
   );
 
   it.effect("keeps an agent watch start that arrived after an earlier stop landed", () =>
