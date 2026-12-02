@@ -264,10 +264,15 @@ function ExpandedWorkGroupEntries({
     const element = listRef.current?.getScrollableNode();
     if (!element) return;
     const updateLayout = () => {
-      const overflow = element.scrollHeight - element.clientHeight;
-      // Fractional zoom can round scrollHeight 1px above clientHeight on content that fits;
-      // without this slack the allowance toggles on every layout pass.
-      setFitsWithAllowance(overflow <= (fitsWithAllowance ? 1 : workGroupOverflowAllowance - 1));
+      // Compare the content with the limit the allowance would give, not with the box: the box
+      // moves with the allowance, so an ancestor's cap, zoom rounding or rows measured only once
+      // the taller box shows them flip it on every layout pass until React gives up. The 1px
+      // covers scrollHeight rounding up at fractional zoom.
+      const maxHeight = Number.parseFloat(getComputedStyle(element).maxHeight);
+      if (Number.isFinite(maxHeight)) {
+        const limit = maxHeight + (fitsWithAllowance ? 0 : workGroupOverflowAllowance);
+        setFitsWithAllowance(element.scrollHeight <= limit + 1);
+      }
       updateScrollFades();
     };
     updateLayout();
