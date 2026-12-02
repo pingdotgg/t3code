@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Caller, ClientCaller, McpConfig, McpService, ThreadCaller, ThreadCredentialRequest, catalog,
+    ports::{AnnotationsPort as _, PanelsPort as _},
     tools,
 };
 
@@ -21,10 +22,10 @@ struct Fixture {
     dir: PathBuf,
     /// Set by [`reopen`]: the next fixture opens the same folder.
     keep_dir: bool,
-    panels: Option<conn_features::panels::PanelBroker>,
-    secrets: Option<conn_features::secrets::SecretRequests>,
-    annotations: Option<conn_features::annotations::Annotations>,
-    scheduled_tasks: Option<conn_features::scheduled::ScheduledTasks>,
+    panels: Option<feature_ports::FakePanelsPort>,
+    secrets: Option<feature_ports::FakeSecretsPort>,
+    test_logins: Option<feature_ports::FakeTestLoginsPort>,
+    annotations: Option<feature_ports::FakeAnnotationsPort>,
 }
 
 impl Drop for Fixture {
@@ -130,13 +131,9 @@ fn build_fixture(
     config.providers = providers;
     config.host = host.or_else(|| Some(Arc::new(threads_handoff::FilesHost(files.clone()))));
     let engine = Arc::new(SqliteEngine::open(config).unwrap());
-    let panels = conn_features::panels::PanelBroker::default();
-    let test_logins = conn_features::test_logins::TestLogins::new(&dir);
-    let secrets = conn_features::secrets::SecretRequests::new(
-        &dir,
-        engine.clone(),
-        Arc::new(conn_features::clock::SystemClock),
-    );
+    let panels = feature_ports::FakePanelsPort::default();
+    let test_logins = feature_ports::FakeTestLoginsPort::default();
+    let secrets = feature_ports::FakeSecretsPort::new(&dir, engine.clone());
     let service = McpService::new(McpConfig {
         listen_address: "0.0.0.0:4711".parse().unwrap(),
         refresh_provider,
@@ -156,9 +153,9 @@ fn build_fixture(
         clone_repository: None,
         features: crate::Features {
             preview: Some(conn_preview::tabs::Preview::new(dir.clone())),
-            panels: Some(feature_ports::panels(panels.clone())),
-            test_logins: Some(feature_ports::test_logins(test_logins)),
-            secrets: Some(feature_ports::secrets(secrets.clone())),
+            panels: Some(Arc::new(panels.clone())),
+            test_logins: Some(Arc::new(test_logins.clone())),
+            secrets: Some(Arc::new(secrets.clone())),
             tool_results: Some(conn_provider::McpToolResults::default()),
             ..crate::Features::default()
         },
@@ -175,8 +172,8 @@ fn build_fixture(
         keep_dir: false,
         panels: Some(panels),
         secrets: Some(secrets),
+        test_logins: Some(test_logins),
         annotations: None,
-        scheduled_tasks: None,
     }
 }
 
@@ -2021,27 +2018,13 @@ fn agent_texts_name_only_known_unserved_tools() {
     assert_eq!(named, expected);
 }
 
-/// [`fixture`] with scheduled tasks on the same engine, their timer parked.
+/// [`fixture`] with fake scheduled tasks, annotations, and panels wired on the same engine.
 async fn fixture_with_tasks(name: &str) -> Fixture {
     let base = fixture(name);
     let engine = base.service.config.engine.clone();
-    let tasks = conn_features::scheduled::ScheduledTasks::start(conn_features::scheduled::Config {
-        state_dir: base.dir.clone(),
-        clock: Arc::new(conn_features::clock::SystemClock),
-        zone: jiff::tz::TimeZone::UTC,
-        runner: Arc::new(conn_features::scheduled::EngineRunner::new(engine.clone())),
-        secret_requests: base.secrets.clone(),
-        start_timer: false,
-    })
-    .await;
-    let annotations = conn_features::annotations::Annotations::new(
-        &base.dir,
-        Arc::new(conn_features::clock::SystemClock),
-        Arc::new(conn_features::annotations::EngineProjects(
-            base.service.config.engine.clone(),
-        )),
-    );
-    let panels = conn_features::panels::PanelBroker::default();
+    let tasks = feature_ports::FakeScheduledTasksPort::default();
+    let annotations = feature_ports::FakeAnnotationsPort::new(&base.dir);
+    let panels = feature_ports::FakePanelsPort::default();
     let config = &base.service.config;
     let service = McpService::new(McpConfig {
         listen_address: "0.0.0.0:4711".parse().unwrap(),
@@ -2059,14 +2042,15 @@ async fn fixture_with_tasks(name: &str) -> Fixture {
         providers: config.providers.clone(),
         files: config.files.clone(),
         features: crate::Features {
-            scheduled_tasks: Some(feature_ports::scheduled_tasks(tasks.clone())),
-            annotations: Some(feature_ports::annotations(annotations.clone())),
-            panels: Some(feature_ports::panels(panels.clone())),
+            scheduled_tasks: Some(Arc::new(tasks)),
+            annotations: Some(Arc::new(annotations.clone())),
+            panels: Some(Arc::new(panels.clone())),
             ..config.features.clone()
         },
     });
     let dir = base.dir.clone();
     let secrets = base.secrets.clone();
+    let test_logins = base.test_logins.clone();
     std::mem::forget(base);
     Fixture {
         service,
@@ -2074,8 +2058,8 @@ async fn fixture_with_tasks(name: &str) -> Fixture {
         keep_dir: false,
         panels: Some(panels),
         secrets,
+        test_logins,
         annotations: Some(annotations),
-        scheduled_tasks: Some(tasks),
     }
 }
 
@@ -2805,7 +2789,12 @@ async fn secret_answers_are_one_use_project_scoped_persistent_and_absent_from_ev
     );
     let result = ask.await.unwrap();
     assert_eq!(result["status"], "saved");
-    let reference = result["secretRef"].as_str().unwrap();
+    assert!(
+        result["secretRef"]
+            .as_str()
+            .unwrap()
+            .starts_with("secret-ref:")
+    );
     assert_eq!(
         secrets
             .save_to_file(&thread, card["id"].as_str().unwrap())
@@ -2835,30 +2824,6 @@ async fn secret_answers_are_one_use_project_scoped_persistent_and_absent_from_ev
             .unwrap()["secretStatus"],
         "saved"
     );
-    let reopened = conn_features::secrets::SecretRequests::new(
-        &f.dir,
-        f.service.config.engine.clone(),
-        Arc::new(conn_features::clock::SystemClock),
-    );
-    assert_eq!(
-        reopened
-            .consume(reference, "other-project")
-            .await
-            .unwrap_err()
-            .0,
-        "ref_unavailable"
-    );
-    let project = project_id();
-    let (first, second) = tokio::join!(
-        reopened.consume(reference, &project),
-        reopened.consume(reference, &project)
-    );
-    assert_eq!(
-        usize::from(first.is_ok()) + usize::from(second.is_ok()),
-        1,
-        "one consumer wins"
-    );
-    assert_eq!(first.or(second).unwrap(), "test-answer");
     f.service.config.engine.shutdown().await;
 }
 
@@ -2971,7 +2936,9 @@ async fn secret_decline_timeout_stop_and_aborted_call_close_the_card() {
     assert_eq!(result["status"], "declined");
     assert_eq!(
         result["note"],
-        conn_features::secrets::unsaved_note("declined")
+        json!(
+            "The user declined. Don't ask for it in chat or another way; say what's blocked and go on without it."
+        )
     );
     let timed = ask_secret(
         &f,
@@ -3478,82 +3445,6 @@ async fn panel_addon_proxy_lists_and_calls_tools_and_reports_errors() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn saved_secret_refs_sign_webhooks_with_project_scope_one_use_and_safe_replays() {
-    let f = fixture_with_tasks("secret-webhook").await;
-    let mut swamp = Client::open(&f.service, client(true)).await;
-    let thread = launch_as_swamp(&mut swamp, "Signing", "hang", "full-access", "default").await;
-    let ask = ask_secret(
-        &f,
-        &thread,
-        json!({"label":"Signing key","reason":"Test webhook","clientRequestId":"sign-key"}),
-    );
-    let card = await_secret_card(&f, &thread, "Signing key").await;
-    f.secrets.as_ref().unwrap().answer(from_json(json!({"threadId":thread,"turnItemId":card["id"],"answer":{"type":"save","secret":"test-sign-key"}})).unwrap()).await.unwrap();
-    let saved = ask.await.unwrap();
-    let signature = json!({"header":"x-signature","encoding":"hex","prefix":"sha256=","secretRef":saved["secretRef"],"secret":"must-not-replace-the-ref"});
-    let tasks = f.scheduled_tasks.as_ref().unwrap();
-    let wrong = tasks.upsert(from_json(json!({"title":"Wrong project","prompt":"Hello","enabled":true,"projectId":"other-project","schedule":{"type":"webhook","signature":signature},"workspaceStrategy":{"type":"root"},"modelSelection":{"instanceId":"claudeAgent","model":"claude-haiku-5-5"},"runtimeMode":"full-access","interactionMode":"default"})).unwrap()).await.unwrap_err();
-    assert!(
-        wrong.to_string().contains("already used or does not exist"),
-        "{wrong}"
-    );
-    let mut agent = Client::open(&f.service, agent_of(&f, &thread)).await;
-    let args = json!({"title":"Signed webhook","prompt":"Hello","clientRequestId":"signed-webhook","schedule":{"type":"webhook","signature":signature}});
-    let task = agent.ok("schedule_task", args.clone()).await;
-    assert_eq!(
-        agent.ok("schedule_task", args).await["scheduledTaskId"],
-        task["scheduledTaskId"]
-    );
-    let (code,message) = agent.failure("schedule_task",json!({"prompt":"Hello","clientRequestId":"another-webhook","schedule":{"type":"webhook","signature":signature}})).await;
-    assert_eq!(code, "orchestration_error");
-    assert!(
-        message.contains("already used or does not exist"),
-        "{message}"
-    );
-    let task = tasks
-        .find(task["scheduledTaskId"].as_str().unwrap())
-        .await
-        .unwrap();
-    let token = task
-        .webhook
-        .as_ref()
-        .unwrap()
-        .path
-        .rsplit('/')
-        .next()
-        .unwrap();
-    let body = b"{}";
-    let signed = format!(
-        "sha256={}",
-        conn_support::hex::hex(&conn_support::hmac::hmac_sha256(b"test-sign-key", body))
-    );
-    let result = tasks
-        .trigger_webhook(conn_features::scheduled::webhook::Delivery {
-            hook_id: task.id.clone(),
-            token: token.to_owned(),
-            method: "POST".into(),
-            query: String::new(),
-            headers: vec![("x-signature".into(), signed)],
-            body: body.to_vec(),
-        })
-        .await
-        .unwrap();
-    assert!(
-        matches!(
-            result,
-            conn_features::scheduled::webhook::TriggerResult::Accepted { .. }
-        ),
-        "{result:?}"
-    );
-    assert!(
-        !serde_json::to_string(&tasks.list().await)
-            .unwrap()
-            .contains("test-sign-key")
-    );
-    f.service.config.engine.shutdown().await;
-}
-
-#[tokio::test(flavor = "current_thread")]
 async fn html_render_publishes_for_live_callers_and_guards_file_access() {
     let f = fixture("html-render");
     let mut swamp = Client::open(&f.service, client(true)).await;
@@ -3824,9 +3715,7 @@ async fn test_logins_save_find_and_hide_secrets() {
     ] {
         assert_eq!(rpc_error(&mut agent, tool, args).await.0, -32602);
     }
-    let file = f.dir.join("secrets/test-logins.bin");
-    let saved_bytes = std::fs::read(&file).unwrap();
-    std::fs::write(&file, "invalid fixture store").unwrap();
+    f.test_logins.as_ref().unwrap().set_fail_store(true);
     for (tool, args) in [
         ("request_credentials", json!({"domain":"example.test"})),
         (
@@ -3845,9 +3734,8 @@ async fn test_logins_save_find_and_hide_secrets() {
             }),
             "{tool}: {reply}"
         );
-        assert_eq!(std::fs::read(&file).unwrap(), b"invalid fixture store");
     }
-    std::fs::write(&file, saved_bytes).unwrap();
+    f.test_logins.as_ref().unwrap().set_fail_store(false);
     let projection = f
         .service
         .config
@@ -6584,140 +6472,6 @@ async fn delegate_task_fits_the_runtime_mode_to_the_target_provider() {
     assert_eq!(child["thread"]["runtimeMode"], "auto-accept-edits");
 }
 
-/// T3 `sendToThread` refuses an archived thread (`ThreadManagementService.ts:872`), so a
-/// bound schedule records the failure and sends nothing, from Run now and from the timer.
-#[tokio::test(flavor = "current_thread")]
-async fn a_bound_schedule_never_sends_to_an_archived_thread() {
-    use conn_contract::ScheduledTaskRunStatus;
-    use conn_features::{
-        clock::TestClock,
-        scheduled::{Config, EngineRunner, ScheduledTasks},
-    };
-    let fake = FakeProvider::new("claudeAgent");
-    let sessions = fake.sessions.clone();
-    let f = fixture_with_provider("schedule-archived", None, Arc::new(fake), None);
-    let mut operator = Client::open(&f.service, client(true)).await;
-    let thread = launch_as_swamp(&mut operator, "Destination", "baseline", "auto", "default").await;
-    operator
-        .ok(
-            "conn_thread_wait",
-            json!({"threadId": thread, "timeoutMs": 5000}),
-        )
-        .await;
-    let clock = TestClock::new(1_800_000_000_000);
-    let service = ScheduledTasks::start(Config {
-        state_dir: f.dir.clone(),
-        clock: Arc::new(clock.clone()),
-        zone: jiff::tz::TimeZone::UTC,
-        runner: Arc::new(EngineRunner::new(f.service.config.engine.clone())),
-        secret_requests: None,
-        start_timer: true,
-    })
-    .await;
-    // Only `timed` comes due on the timer; `manual` runs by hand.
-    let task = |id: &str, thread: Option<&str>| {
-        let every = if id == "timed" { 60_000 } else { 86_400_000 };
-        serde_json::from_value(json!({
-            "id": id, "title": id, "prompt": id, "enabled": true,
-            "schedule": {"type": "interval", "everyMs": every}, "projectId": project_id(),
-            "threadId": thread, "workspaceStrategy": {"type": "root"},
-            "modelSelection": {"instanceId": "claudeAgent", "model": "claude-haiku-5-5"},
-            "runtimeMode": "auto", "interactionMode": "default",
-        }))
-        .unwrap()
-    };
-    for id in ["manual", "timed"] {
-        service.upsert(task(id, Some(&thread))).await.unwrap();
-    }
-    dispatch(
-        &f,
-        json!({"type": "thread.archive", "commandId": "archive-destination", "threadId": thread}),
-    )
-    .await;
-    let refusal = format!("Thread {thread} is archived and cannot receive messages.");
-    let started = sessions.load(std::sync::atomic::Ordering::SeqCst);
-    let runs = |p: &Value| p["runs"].as_array().map_or(0, Vec::len);
-    let runs_before = runs(&projection_of(&f, &thread).await);
-    // The agent's own send asks the same guard (`threadManagementFailure`).
-    let (code, message) = operator
-        .failure(
-            "conn_thread_send",
-            json!({"threadId": thread, "message": "late", "mode": "queue"}),
-        )
-        .await;
-    assert_eq!(
-        (code.as_str(), message.as_str()),
-        ("thread_not_sendable", refusal.as_str())
-    );
-
-    let manual = service.run_now("manual").await.unwrap();
-    assert_eq!(manual.thread_id, None);
-    assert_eq!(manual.task.last_run_status, ScheduledTaskRunStatus::Failed);
-    assert_eq!(
-        manual.task.last_run_error.as_deref(),
-        Some(refusal.as_str())
-    );
-
-    // The timer: the task is due, and a change wakes the timer's pass.
-    let mut updates = service.subscribe();
-    clock.set(1_800_000_061_000);
-    service.upsert(task("wake", None)).await.unwrap();
-    let timed = loop {
-        let list = updates.recv().await.unwrap();
-        if let Some(timed) = list
-            .tasks
-            .into_iter()
-            .flatten()
-            .find(|t| t.id == "timed" && t.last_run_status == ScheduledTaskRunStatus::Failed)
-        {
-            break timed;
-        }
-    };
-    assert_eq!(timed.last_run_error.as_deref(), Some(refusal.as_str()));
-    let projection = projection_of(&f, &thread).await;
-    let sent: Vec<&Value> = projection["messages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|m| m["scheduledTaskId"].is_string())
-        .collect();
-    assert!(sent.is_empty(), "{sent:?}");
-    assert_eq!(runs(&projection), runs_before, "no new turn");
-    assert_eq!(
-        sessions.load(std::sync::atomic::Ordering::SeqCst),
-        started,
-        "no provider start"
-    );
-
-    // Restored, the destination takes the next occurrence.
-    dispatch(
-        &f,
-        json!({"type": "thread.unarchive", "commandId": "unarchive-destination", "threadId": thread}),
-    )
-    .await;
-    let manual = service.run_now("manual").await.unwrap();
-    assert_eq!(
-        manual.task.last_run_status,
-        ScheduledTaskRunStatus::Succeeded
-    );
-    assert_eq!(manual.thread_id.as_deref(), Some(thread.as_str()));
-    let done = operator
-        .ok(
-            "conn_thread_wait",
-            json!({"threadId": thread, "timeoutMs": 5000}),
-        )
-        .await;
-    assert_eq!(done["status"], "completed");
-    let projection = projection_of(&f, &thread).await;
-    assert!(
-        projection["messages"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|m| m["text"] == "echo: manual")
-    );
-}
-
 /// Archives `thread` just before a `message.dispatch` reaches the engine: the archive lands
 /// after the caller's read and before its dispatch.
 struct ArchiveBeforeDispatch {
@@ -6790,92 +6544,6 @@ impl conn_engine::Engine for ArchiveBeforeDispatch {
     > {
         self.inner.subscribe_thread(input)
     }
-}
-
-/// The archive guard holds inside the engine's admission: an archive that lands between the
-/// timer's read of the destination and its dispatch still sends nothing. T3 checks only
-/// before dispatch (`ThreadManagementService.ts:872`), so this is stronger than T3.
-#[tokio::test(flavor = "current_thread")]
-async fn an_archive_between_the_timers_read_and_dispatch_still_sends_nothing() {
-    use conn_contract::ScheduledTaskRunStatus;
-    use conn_features::{
-        clock::TestClock,
-        scheduled::{Config, EngineRunner, ScheduledTasks},
-    };
-    let fake = FakeProvider::new("claudeAgent");
-    let sessions = fake.sessions.clone();
-    let f = fixture_with_provider("schedule-archive-race", None, Arc::new(fake), None);
-    let mut operator = Client::open(&f.service, client(true)).await;
-    let thread = launch_as_swamp(&mut operator, "Destination", "baseline", "auto", "default").await;
-    operator
-        .ok(
-            "conn_thread_wait",
-            json!({"threadId": thread, "timeoutMs": 5000}),
-        )
-        .await;
-    let racing = Arc::new(ArchiveBeforeDispatch {
-        inner: f.service.config.engine.clone(),
-        thread: thread.clone(),
-    });
-    let clock = TestClock::new(1_800_000_000_000);
-    let service = ScheduledTasks::start(Config {
-        state_dir: f.dir.clone(),
-        clock: Arc::new(clock.clone()),
-        zone: jiff::tz::TimeZone::UTC,
-        runner: Arc::new(EngineRunner::new(racing)),
-        secret_requests: None,
-        start_timer: true,
-    })
-    .await;
-    let task = |id: &str, thread: Option<&str>| {
-        serde_json::from_value(json!({
-            "id": id, "title": id, "prompt": id, "enabled": true,
-            "schedule": {"type": "interval", "everyMs": if thread.is_some() { 60_000 } else { 86_400_000 }},
-            "projectId": project_id(), "threadId": thread, "workspaceStrategy": {"type": "root"},
-            "modelSelection": {"instanceId": "claudeAgent", "model": "claude-haiku-5-5"},
-            "runtimeMode": "auto", "interactionMode": "default",
-        }))
-        .unwrap()
-    };
-    service.upsert(task("timed", Some(&thread))).await.unwrap();
-    let before = projection_of(&f, &thread).await;
-    let started = sessions.load(std::sync::atomic::Ordering::SeqCst);
-    let mut updates = service.subscribe();
-    clock.set(1_800_000_061_000);
-    service.upsert(task("wake", None)).await.unwrap();
-    let timed = loop {
-        let list = updates.recv().await.unwrap();
-        if let Some(timed) = list
-            .tasks
-            .into_iter()
-            .flatten()
-            .find(|t| t.id == "timed" && t.last_run_status == ScheduledTaskRunStatus::Failed)
-        {
-            break timed;
-        }
-    };
-    let error = timed.last_run_error.unwrap_or_default();
-    assert!(
-        error.contains("is archived and cannot receive messages"),
-        "{error}"
-    );
-    let after = projection_of(&f, &thread).await;
-    assert!(
-        !after["thread"]["archivedAt"].is_null(),
-        "the archive landed"
-    );
-    let count = |p: &Value, kind: &str| p[kind].as_array().map_or(0, Vec::len);
-    assert_eq!(
-        count(&after, "messages"),
-        count(&before, "messages"),
-        "no message"
-    );
-    assert_eq!(count(&after, "runs"), count(&before, "runs"), "no run");
-    assert_eq!(
-        sessions.load(std::sync::atomic::Ordering::SeqCst),
-        started,
-        "no session"
-    );
 }
 
 /// `conn_thread_send` answers `thread_not_sendable` (T3 `ThreadManagementThreadArchivedError`,
@@ -7185,7 +6853,7 @@ struct DesktopRig {
     preview: conn_preview::tabs::Preview,
     environment: String,
     thread: String,
-    broker: conn_features::panels::PanelBroker,
+    broker: feature_ports::FakePanelsPort,
     log: DesktopLog,
 }
 

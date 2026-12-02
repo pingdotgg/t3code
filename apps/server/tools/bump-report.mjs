@@ -543,6 +543,14 @@ function servedRoutes() {
             }
           }
         }
+        // Laravel routes: `route.get("/...", ...)`, `route\n  .post("/...", ...)`, etc.
+        for (const m of text.matchAll(/\broute\s*\.\s*(get|post|put|patch|delete|any|on)\(\s*"([^"]+)"/g)) {
+          const verb = m[1].toUpperCase();
+          const methods = verb === "ANY" || verb === "ON" ? ["GET", "POST", "PUT", "PATCH", "DELETE"] : [verb];
+          for (const each of methods) {
+            found.add(routeShape(routeKey(each, m[2])));
+          }
+        }
       }
     }
   };

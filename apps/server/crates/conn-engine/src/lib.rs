@@ -53,6 +53,7 @@ mod fork;
 mod fresh;
 mod history;
 mod html_cleanup;
+mod js_date;
 mod limit_recovery;
 mod link_requests;
 mod outbox;

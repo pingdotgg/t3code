@@ -492,3 +492,21 @@ fn a_completion_past_its_grace_is_kept_when_a_run_starts() {
     .unwrap();
     assert_eq!(due(conn, later, 10).unwrap().len(), 1);
 }
+
+#[test]
+fn ulids_encode_time_then_randomness() {
+    // The time of the ULID spec's example id, 01ARYZ6S41…
+    assert_eq!(
+        ulid_from(1_469_918_176_385, [0; 10]),
+        "01ARYZ6S410000000000000000",
+        "ULID spec timestamp encoding"
+    );
+    assert_eq!(
+        ulid_from(0, [0xFF; 10]),
+        "0000000000ZZZZZZZZZZZZZZZZ",
+        "max random bits"
+    );
+    let (a, b) = (ulid(1_000), ulid(2_000));
+    assert_eq!(a.len(), 26, "canonical ULID length");
+    assert!(a < b, "{a} {b}");
+}

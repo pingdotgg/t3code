@@ -1584,8 +1584,14 @@ mod tests {
         assert!(written.is_ok(), "{written:?}");
         let file = agent::config_path(devices.state_dir(), "mac");
         let text = std::fs::read_to_string(file).unwrap_or_default();
+        let parsed: serde_json::Value =
+            serde_json::from_str(&text).expect("valid agent config json");
         assert_eq!(
-            text, r#"{"daemonAuthToken":"t","daemonBaseUrl":"http://127.0.0.1:9"}"#,
+            parsed,
+            serde_json::json!({
+                "daemonAuthToken": "t",
+                "daemonBaseUrl": "http://127.0.0.1:9",
+            }),
             "config"
         );
         let _ = std::fs::remove_dir_all(dir);

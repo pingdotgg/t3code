@@ -34,6 +34,9 @@ jiff.workspace = true
 unicode-segmentation = "1.13"
 # Search folding (`src/fold.rs`): canonical and compatibility decomposition, NFC, as T3.
 unicode-normalization.workspace = true
+# Attention event ULIDs (`src/attention.rs`), filled from the OS random source.
+ulid.workspace = true
+getrandom.workspace = true
 # Search word rules (`src/fold.rs`): T3's `\p{L}`, `\p{N}`, `\p{Ll}`, `\p{Lu}` and `\p{So}`, exactly.
 regex-syntax.workspace = true
 

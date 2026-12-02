@@ -4,11 +4,12 @@
 
 use std::{sync::Arc, time::Duration};
 
+use conn_source_control::Secret;
 use futures_core::future::BoxFuture;
-use http_body_util::{BodyExt, Full, Limited};
-use hyper::{Request, body::Bytes};
-use hyper_util::rt::TokioIo;
+use laravel::http::client::Client;
 use serde_json::{Value, json};
+
+use crate::services::http_client::{self, HttpError, HttpRequest, Method};
 
 use super::provision::Provision;
 
@@ -72,10 +73,8 @@ pub trait Gateway: Send + Sync {
 
 /// The real Gateway over HTTPS.
 pub struct HttpsGateway {
-    host: String,
-    port: u16,
-    base_path: String,
-    tls: Arc<rustls::ClientConfig>,
+    base_url: String,
+    client: Client,
     credential: Arc<str>,
     environment_id: Arc<str>,
     generation: u64,
@@ -84,8 +83,7 @@ pub struct HttpsGateway {
 impl std::fmt::Debug for HttpsGateway {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HttpsGateway")
-            .field("host", &self.host)
-            .field("port", &self.port)
+            .field("base_url", &self.base_url)
             .finish_non_exhaustive()
     }
 }
@@ -96,16 +94,13 @@ impl HttpsGateway {
         if url.scheme() != "https" {
             return Err("the Gateway URL must be https".into());
         }
-        let host = url
-            .host_str()
-            .ok_or("the Gateway URL has no host")?
-            .to_owned();
-        let port = url.port_or_known_default().unwrap_or(443);
+        if url.host_str().is_none() {
+            return Err("the Gateway URL has no host".into());
+        }
+        let client = http_client::client_with_certs_only(&provision.ca_pem, CALL_TIMEOUT)?;
         Ok(Self {
-            host,
-            port,
-            base_path: url.path().trim_end_matches('/').to_owned(),
-            tls: lab_tls(&provision.ca_pem)?,
+            base_url: provision.gateway_url.trim_end_matches('/').to_owned(),
+            client,
             credential: provision.credential.clone(),
             environment_id: provision.environment_id.clone().into(),
             generation: provision.generation,
@@ -130,21 +125,10 @@ impl HttpsGateway {
             object.insert("environment_id".into(), json!(&*self.environment_id));
             object.insert("generation".into(), json!(self.generation));
         }
-        let call = post_json(
-            self.host.clone(),
-            self.port,
-            format!("{}/api/v1/conn/managed{path}", self.base_path),
-            self.tls.clone(),
-            self.credential.clone(),
-            body,
-            envelope,
-        );
-        Box::pin(async move {
-            match tokio::time::timeout(CALL_TIMEOUT, call).await {
-                Ok(result) => result,
-                Err(_) => Err(GatewayError::Transport("timeout".into())),
-            }
-        })
+        let client = self.client.clone();
+        let url = format!("{}/api/v1/conn/managed{path}", self.base_url);
+        let credential = self.credential.clone();
+        Box::pin(async move { post_json(&client, url, credential, body, envelope).await })
     }
 }
 
@@ -241,52 +225,40 @@ pub async fn connect_tls(
 }
 
 async fn post_json(
-    host: String,
-    port: u16,
-    path: String,
-    tls: Arc<rustls::ClientConfig>,
+    client: &Client,
+    url: String,
     credential: Arc<str>,
     body: Value,
     envelope: Envelope,
 ) -> Result<Value, GatewayError> {
     let transport = |what: &str| GatewayError::Transport(what.to_owned());
-    let stream = connect_tls(&host, port, tls).await?;
-    let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
-        .await
-        .map_err(|_| transport("http handshake"))?;
-    tokio::spawn(async move {
-        let _ = connection.await;
-    });
-    let authority = if port == 443 {
-        host.clone()
-    } else {
-        format!("{host}:{port}")
-    };
-    let request = Request::post(path)
-        .header("host", authority)
-        .header("authorization", format!("Bearer {credential}"))
+    let request = HttpRequest::new(Method::POST, url)
+        .secret_header("authorization", "Bearer ", Secret::new(&*credential))
         .header("content-type", "application/json")
         .header("accept", "application/json")
-        .body(Full::new(Bytes::from(body.to_string())))
-        .map_err(|_| transport("request"))?;
-    let response = sender
-        .send_request(request)
+        .body(body.to_string().into_bytes())
+        .timeout(CALL_TIMEOUT)
+        .max_response_bytes(MAX_ANSWER_BYTES);
+    let response = http_client::send_with_client(client, request)
         .await
-        .map_err(|_| transport("request failed"))?;
-    let status = response.status().as_u16();
-    let bytes = Limited::new(response.into_body(), MAX_ANSWER_BYTES)
-        .collect()
-        .await
-        .map_err(|_| transport("answer"))?
-        .to_bytes();
-    let answer: Value = match serde_json::from_slice(&bytes) {
+        .map_err(|error| match error {
+            HttpError::Timeout { .. } => transport("timeout"),
+            HttpError::InvalidUrl => transport("request"),
+            HttpError::Connect { message, .. } | HttpError::Transport { message, .. } => {
+                GatewayError::Transport(message)
+            }
+        })?;
+    if response.truncated {
+        return Err(transport("answer"));
+    }
+    let answer: Value = match serde_json::from_slice(&response.body) {
         Ok(answer) => answer,
         // A route that needs only the status may answer 2xx with no JSON; an error without
         // JSON still has its status.
         Err(_) if envelope == Envelope::Any => Value::Null,
         Err(_) => return Err(transport("answer is not JSON")),
     };
-    decode_answer(status, answer, envelope)
+    decode_answer(response.status, answer, envelope)
 }
 
 /// How a route wraps a successful answer.

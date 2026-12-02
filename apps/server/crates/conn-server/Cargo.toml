@@ -29,19 +29,22 @@ conn-mcp.workspace = true
 conn-vcs.workspace = true
 conn-files.workspace = true
 conn-terminal.workspace = true
-conn-features.workspace = true
 # Device hosts: `device.*`, `subscribeDeviceState`, the hub proxy and the device tools.
 conn-devices.workspace = true
-# The scheduled tasks' time zone, as conn-features reads it (workspace dependency).
+# Scheduled tasks' local calendar time zone (workspace dependency).
 jiff.workspace = true
 conn-source-control.workspace = true
 axum = { workspace = true, features = ["form"] }
 # Fills tokens from the OS random source (workspace dependency).
 getrandom.workspace = true
+# One-time codes for saved test logins (`services/test_logins/totp.rs`): HMAC with SHA-1.
+# Shares `digest` 0.11 with `sha2`.
+sha1 = { version = "0.11", default-features = false }
 # Hashes credentials at rest (workspace dependency).
 sha2.workspace = true
 serde.workspace = true
-serde_json.workspace = true
+# Match Laravel inside the server without imposing its JSON representation on client crates.
+serde_json = { workspace = true, features = ["preserve_order", "arbitrary_precision"] }
 thiserror.workspace = true
 # `signal`: a clean stop on SIGTERM and SIGINT. `fs` streams asset files and uploads
 # (tokio's own spawn_blocking file I/O).
@@ -74,6 +77,8 @@ futures-util = { version = "0.3", default-features = false, features = ["sink"] 
 # The main `/ws` socket with permessage-deflate (RFC 7692), which tungstenite lacks. No TLS
 # features; deflate through flate2's miniz_oxide, already in the tree.
 yawc = { version = "0.5", default-features = false, features = ["axum"] }
+# Application foundation (`app.sqlite`, migrations, models, encryption, HTTP routing).
+laravel-rust = { version = "0.1.2", default-features = false, features = ["database-sqlite"] }
 # Orbit Relay: when the Gateway's `/realtime` names a `relay_url`, the managed notices come
 # from NATS `TARGET_NOTICES` over WSS instead of Reverb (`managed/notices.rs`).
 orbit-relay.workspace = true

@@ -1,18 +1,18 @@
 //! The two text generator APIs, as `textGeneratorDrivers.ts` calls them: OpenAI-compatible
 //! (`/chat/completions`, `/models`) and Anthropic (`/messages`, `/models` with pages).
 //!
-//! Each call opens one connection through `conn_source_control::http` and follows no
-//! redirect, because a redirect could carry the key to another origin. Errors are worded for
-//! the person who configured the generator and never hold the key.
+//! Calls go through `crate::services::http_client` (`laravel::http::client::Client`) with
+//! redirects disabled (`Policy::none()`) so a redirect can never carry the key to another
+//! origin, and with link-local SSRF protection enforced on both literal IPs and DNS answers.
+//! Errors are worded for the person who configured the generator and never hold the key.
 
 use std::time::Duration;
 
 use conn_contract::TextGeneratorModel;
-use conn_source_control::{
-    Secret,
-    http::{self, HttpRequest, HttpResponse, LinkLocal, Method},
-};
+use conn_source_control::Secret;
 use serde_json::Value;
+
+use crate::services::http_client::{self, HttpRequest, HttpResponse, LinkLocal, Method};
 
 use super::js;
 
@@ -153,10 +153,12 @@ impl Connection {
             link_local: LinkLocal::Refuse,
             ..request.timeout(timeout)
         };
-        let response = http::send(request).await.map_err(|error| match error {
-            http::HttpError::Timeout { .. } => self.too_slow(),
-            _ => self.reach_error(),
-        })?;
+        let response = http_client::send(request)
+            .await
+            .map_err(|error| match error {
+                http_client::HttpError::Timeout { .. } => self.too_slow(),
+                _ => self.reach_error(),
+            })?;
         if is_redirect(&response) {
             return Err(self.reach_error());
         }
@@ -307,7 +309,7 @@ impl Connection {
     }
 
     async fn list_openai(&self) -> Result<Vec<TextGeneratorModel>, RequestError> {
-        let request = self.with_auth(HttpRequest::new(Method::Get, self.endpoint("/models")));
+        let request = self.with_auth(HttpRequest::new(Method::GET, self.endpoint("/models")));
         let reply = self.send_json(request, LIST_MODELS_TIMEOUT).await?;
         let entries = model_entries(&reply, "name").ok_or_else(|| self.unreadable())?;
         let mut models: Vec<TextGeneratorModel> = Vec::new();
@@ -330,7 +332,7 @@ impl Connection {
                 url.push_str("&after_id=");
                 url.push_str(&form_encode(after));
             }
-            let request = self.with_auth(HttpRequest::new(Method::Get, url));
+            let request = self.with_auth(HttpRequest::new(Method::GET, url));
             let page = self.send_json(request, LIST_MODELS_TIMEOUT).await?;
             let entries = model_entries(&page, "display_name").ok_or_else(|| self.unreadable())?;
             let has_more = match page.get("has_more") {
@@ -364,7 +366,7 @@ impl Connection {
 }
 
 fn json_post(url: String, body: String) -> HttpRequest {
-    HttpRequest::new(Method::Post, url)
+    HttpRequest::new(Method::POST, url)
         .header("content-type", "application/json")
         .body(body.into_bytes())
 }

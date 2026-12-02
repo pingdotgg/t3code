@@ -60,7 +60,7 @@ async fn run(state_dir: &Path, project: &Path) {
         environment: Some(environment.clone()),
         features: conn_server::feature_ports::ServerFeatures {
             preview: Some(conn_preview::tabs::Preview::new(state_dir.join("browser"))),
-            panels: Some(conn_features::panels::PanelBroker::default()),
+            panels: Some(conn_server::services::panels::PanelBroker::default()),
             ..Default::default()
         },
         ..Deps::default()

@@ -876,10 +876,6 @@ pub struct RuntimeRequestResponse {
 /// Serializes like the TS event (`type` tag, camelCase fields) for recorded-session tests.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all_fields = "camelCase")]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "each event moves once into the channel"
-)]
 pub enum ProviderEvent {
     #[serde(rename = "provider_session.updated")]
     ProviderSessionUpdated { provider_session: ProviderSession },

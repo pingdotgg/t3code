@@ -3133,7 +3133,7 @@ impl Session for AcpSession {
     fn start_turn(&self, input: TurnInput) -> BoxFuture<'_, ProviderResult<()>> {
         Box::pin(async move {
             let run_id = input.run_id.as_str().to_owned();
-            let result = self.start_turn_checked(input).await;
+            let result = Box::pin(self.start_turn_checked(input)).await;
             let mut abandoned = self
                 .inner
                 .abandoned_run

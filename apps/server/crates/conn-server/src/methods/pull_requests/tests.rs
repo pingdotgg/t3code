@@ -130,6 +130,7 @@ fn panel(engine: Arc<Shell>, dir: &TestDir, endpoint: &str) -> Arc<Panel> {
     Arc::new(Panel {
         engine,
         environment: None,
+        laravel_app: None,
         cache: TtlCache::new(32),
         diffs: TtlCache::new(DIFF_CACHE_CAPACITY),
         identities: TtlCache::new(8),
@@ -3349,6 +3350,11 @@ async fn guide_panel(
         .expect("settings");
     let p = Arc::get_mut(&mut panel).expect("new panel");
     p.environment = Some(environment);
+    p.laravel_app = Some(
+        crate::laravel_app::AppHandle::boot(&dir.0)
+            .await
+            .expect("laravel app"),
+    );
     p.providers = conn_provider::ProviderSet::from(vec![model as Arc<dyn conn_provider::Provider>]);
     panel
 }

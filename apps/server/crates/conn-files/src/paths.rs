@@ -134,13 +134,15 @@ pub struct InternalPaths {
     secrets_dir: PathBuf,
     terminals_dir: PathBuf,
     auth_file: PathBuf,
+    laravel_app_key_file: PathBuf,
 }
 
 /// Folder and file names inside the state folder that [`InternalPaths`] refuses. Written by
-/// `signer.rs`, `conn-server`'s terminal methods and its auth store.
+/// `signer.rs`, `conn-server`'s terminal methods, its auth store, and the embedded Laravel app.
 pub const SECRETS_DIR: &str = "secrets";
 pub const TERMINALS_DIR: &str = "terminals";
 pub const AUTH_FILE: &str = "auth.json";
+pub const LARAVEL_APP_KEY_FILE: &str = "laravel-app.key";
 
 impl InternalPaths {
     pub fn new(state_dir: &Path) -> Self {
@@ -149,6 +151,7 @@ impl InternalPaths {
             secrets_dir: state_dir.join(SECRETS_DIR),
             terminals_dir: state_dir.join(TERMINALS_DIR),
             auth_file: state_dir.join(AUTH_FILE),
+            laravel_app_key_file: state_dir.join(LARAVEL_APP_KEY_FILE),
             state_dir,
         }
     }
@@ -159,6 +162,7 @@ impl InternalPaths {
         is_within(path, &self.secrets_dir)
             || is_within(path, &self.terminals_dir)
             || path == self.auth_file
+            || path == self.laravel_app_key_file
             || (path.parent() == Some(self.state_dir.as_path())
                 && path
                     .file_name()

@@ -15,8 +15,13 @@ tls = ["dep:rustls", "dep:webpki-roots"]
 serde.workspace = true
 serde_json.workspace = true
 regex-automata.workspace = true
-# HMAC-SHA256 needs the hash; already in the tree (workspace dependency).
+# HMAC-SHA256 and constant-time equality; already in the tree (workspace dependencies).
 sha2.workspace = true
+hmac.workspace = true
+subtle.workspace = true
+# Base64 and lowercase hex; already in the tree (workspace dependencies).
+base64.workspace = true
+hex.workspace = true
 uuid.workspace = true
 # The random bytes for v4 ids, from the OS random source.
 getrandom.workspace = true

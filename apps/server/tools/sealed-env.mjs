@@ -213,6 +213,10 @@ export const RUN_SET = [
  * `tools/sealed-run-check.mjs` fails when the code reads a variable in none of these lists.
  */
 export const RUN_DROPPED = [
+  // Laravel encryption keys belong to the real server, never a test application.
+  "APP_KEY", "APP_PREVIOUS_KEYS",
+  // Proxy test helpers set these only in their own child process.
+  "CONN_PROXY_ENV_CHILD", "CONN_PROXY_TEST_TARGET",
   "CONN_SERVER_BROWSER_PATH", "T3CODE_SERVER_BROWSER_SANDBOX", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_BIN", "CAFE_TOKEN", "T3_ACP_MCP_ENDPOINT",
   "T3_ACP_MCP_AUTHORIZATION", "PROGRAMDATA", "HOSTNAME", "GIT_CONFIG_COUNT",
   // The Android SDK and emulator options of this machine (conn-devices, the local host).

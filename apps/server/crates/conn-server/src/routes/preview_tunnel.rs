@@ -101,16 +101,19 @@ async fn tunnel(
     let (Ok(upgrade), Some(port)) = (upgrade, port) else {
         return (StatusCode::BAD_REQUEST, "Bad Request").into_response();
     };
-    let Some(principal) =
-        crate::http::authenticate_upgrade(&state, &query, &headers, "media").await
-    else {
-        let reason =
-            if query.contains_key("wsTicket") || headers.contains_key(header::AUTHORIZATION) {
-                "invalid_credential"
-            } else {
-                "missing_credential"
-            };
-        return crate::http::auth_invalid(reason);
+    let principal = match crate::http::authenticate_upgrade(&state, &query, &headers, "media").await
+    {
+        Ok(Some(principal)) => principal,
+        Ok(None) => {
+            let reason =
+                if query.contains_key("wsTicket") || headers.contains_key(header::AUTHORIZATION) {
+                    "invalid_credential"
+                } else {
+                    "missing_credential"
+                };
+            return crate::http::auth_invalid(reason);
+        }
+        Err(response) => return *response,
     };
     if !principal.has_scope(SCOPE) {
         return crate::http::scope_required(SCOPE);
@@ -321,7 +324,11 @@ mod tests {
     async fn a_revoked_session_closes_its_tunnel() {
         let (addr, auth) = serve().await;
         let token = session(&auth, &["terminal:operate"]);
-        let session_id = auth.authenticate_bearer(&token).unwrap().session_id;
+        let session_id = auth
+            .authenticate_bearer(&token)
+            .unwrap()
+            .unwrap()
+            .session_id;
         let port = echo().await;
         let mut socket = open(addr, &format!("port={port}"), Some(&token))
             .await

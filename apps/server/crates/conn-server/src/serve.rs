@@ -236,9 +236,18 @@ pub async fn serve_with_instances(
         Ok(Err(error)) => or_exit(Err(error), "cannot carry over the T3 server's state"),
         Err(error) => or_exit(Err(error), "cannot carry over the T3 server's state"),
     }
+    // Boot `app.sqlite` before `Environment::load_with_app` so `AuthStore` shares the same
+    // `AppHandle` and registers itself into the Laravel container.
+    let laravel_app = or_exit(
+        crate::laravel_app::AppHandle::boot(&state_dir).await,
+        "cannot boot the Laravel application",
+    );
     let load_environment = {
         let state_dir = state_dir.clone();
-        tokio::task::spawn_blocking(move || Environment::load(&state_dir, label, cwd, restart))
+        let laravel_app = laravel_app.clone();
+        tokio::task::spawn_blocking(move || {
+            Environment::load_with_app(&state_dir, label, cwd, restart, laravel_app)
+        })
     };
     let environment = or_exit(
         or_exit(
@@ -337,6 +346,12 @@ pub async fn serve_with_instances(
     .await;
     if matches!(imported, Ok(Ok(_))) {
         crate::t3_carry::finish_carry(&state_dir);
+        let auth = auth.clone();
+        if let Ok(Err(error)) =
+            tokio::task::spawn_blocking(move || auth.finalize_legacy_import()).await
+        {
+            eprintln!("conn-server: cannot finalize legacy auth import: {error}");
+        }
     }
     match imported {
         Ok(Ok(Some(report))) => eprintln!("conn-server: {}", report.summary()),
@@ -400,8 +415,18 @@ pub async fn serve_with_instances(
         "cannot open the engine",
     ));
     let engine: Arc<dyn Engine> = sqlite_engine.clone();
-    let features =
-        feature_services(&state_dir, &environment, &engine, inert, mcp_tool_results).await;
+    let features = or_exit(
+        feature_services(
+            &state_dir,
+            &laravel_app,
+            &environment,
+            &engine,
+            inert,
+            mcp_tool_results,
+        )
+        .await,
+        "cannot start feature services",
+    );
     let mut deps = Deps {
         features,
         engine: Some(engine.clone()),
@@ -419,6 +444,7 @@ pub async fn serve_with_instances(
         // An inert copy holds the original's peer links: it must not use them.
         peers: (!inert).then(|| crate::peers::PeerLinks::new(environment.clone(), engine.clone())),
         provider_status: crate::methods::provider::ProviderStatus::with_notifier(status_notifier),
+        laravel_app: Some(laravel_app.clone()),
         ..Deps::default()
     };
     deps.mcp = crate::routes::mcp::service(&deps, addr);
@@ -460,6 +486,7 @@ pub async fn serve_with_instances(
         engine: Some(engine.clone()),
         deps,
     };
+    laravel_app.attach_state(state.clone());
 
     // Orbit's task turns read `model-manifest.json` once the server says it is ready.
     if !crate::model_manifest::write(&state_dir).await {
@@ -514,7 +541,7 @@ pub async fn serve_with_instances(
         None => {
             crate::thread_push::spawn(
                 sqlite_engine.clone(),
-                Arc::new(crate::thread_push::CurlSender::new(state_dir.clone())),
+                Arc::new(crate::thread_push::HttpSender::new(state_dir.clone())),
                 crate::thread_push::registered_by(environment.auth.clone()),
                 environment.environment_id().to_owned(),
             );
@@ -567,15 +594,16 @@ pub async fn serve_with_instances(
             let _ = tokio::time::timeout(Duration::from_secs(2), &mut server).await;
         }
     }
-    stop_in_order(
+    stop_in_order(StopParts {
         managed_server,
         settlement,
         worktree_cleanup,
-        &host,
-        &terminals,
-        mcp.as_deref(),
-        engine.as_ref(),
-    )
+        host: &host,
+        terminals: &terminals,
+        mcp: mcp.as_deref(),
+        engine: engine.as_ref(),
+        laravel_app: &laravel_app,
+    })
     .await;
     let _ = tokio::task::spawn_blocking(move || runtime.clear(&state_dir)).await;
     if restart.requested() {
@@ -584,19 +612,32 @@ pub async fn serve_with_instances(
     }
 }
 
+struct StopParts<'a> {
+    managed_server: Option<tokio::task::JoinHandle<()>>,
+    settlement: Option<tokio::task::JoinHandle<()>>,
+    worktree_cleanup: Option<crate::worktree_cleanup::Running>,
+    host: &'a Host,
+    terminals: &'a conn_terminal::TerminalManager,
+    mcp: Option<&'a conn_mcp::McpService>,
+    engine: &'a dyn Engine,
+    laravel_app: &'a crate::laravel_app::AppHandle,
+}
+
 /// Stops a running server's parts, one after the other. The order is the point: each step
 /// says why it sits where it does, and a new part's stop gets its own line at the place its
 /// needs give it. On a signal the caller has already marked the shutdown on the engine and
 /// told the listener to stop.
-async fn stop_in_order(
-    managed_server: Option<tokio::task::JoinHandle<()>>,
-    settlement: Option<tokio::task::JoinHandle<()>>,
-    worktree_cleanup: Option<crate::worktree_cleanup::Running>,
-    host: &Host,
-    terminals: &conn_terminal::TerminalManager,
-    mcp: Option<&conn_mcp::McpService>,
-    engine: &dyn Engine,
-) {
+async fn stop_in_order(parts: StopParts<'_>) {
+    let StopParts {
+        managed_server,
+        settlement,
+        worktree_cleanup,
+        host,
+        terminals,
+        mcp,
+        engine,
+        laravel_app,
+    } = parts;
     if let Some(managed) = managed_server {
         managed.abort();
     }
@@ -623,9 +664,14 @@ async fn stop_in_order(
     if let Some(mcp) = mcp {
         mcp.stop_remote_tasks().await;
     }
+    let features = hooks.map(|h| &h.features);
+    // Cancel scheduler timer/outcome waits and drain completion writes already under way
+    // before closing the engine and app.sqlite pool.
+    if let Some(scheduled) = features.and_then(|f| f.scheduled_tasks.as_ref()) {
+        scheduled.stop().await;
+    }
     engine.shutdown().await;
     // The feature services with something to stop, after the engine's sessions that used them.
-    let features = hooks.map(|h| &h.features);
     if let Some(preview) = features.and_then(|f| f.preview.as_ref()) {
         preview.shutdown().await;
     }
@@ -634,6 +680,9 @@ async fn stop_in_order(
     if let Some(devices) = features.and_then(|f| f.devices.as_ref()) {
         let _ = tokio::time::timeout(Duration::from_secs(10), devices.stop_all()).await;
     }
+    // Close the embedded Laravel app's `app.sqlite` pool last, after the listener, engine,
+    // and feature tasks that may read or write Laravel models have drained.
+    laravel_app.shutdown().await;
 }
 
 /// Builds the feature services, in the order they need each other: the secret requests
@@ -642,41 +691,50 @@ async fn stop_in_order(
 /// engine host and `/mcp` hold the one result. An inert copy's scheduled tasks start no timer.
 async fn feature_services(
     state_dir: &Path,
+    laravel_app: &crate::laravel_app::AppHandle,
     environment: &Arc<Environment>,
     engine: &Arc<dyn Engine>,
     inert: bool,
     tool_results: conn_provider::McpToolResults,
-) -> crate::feature_ports::ServerFeatures {
-    let secrets = conn_features::secrets::SecretRequests::new(
+) -> Result<crate::feature_ports::ServerFeatures, String> {
+    let secrets = crate::services::secrets::SecretRequests::new(
+        laravel_app.clone(),
         state_dir,
         engine.clone(),
-        Arc::new(conn_features::clock::SystemClock),
+        Arc::new(crate::services::clock::SystemClock),
     );
     let scheduled_tasks =
-        conn_features::scheduled::ScheduledTasks::start(conn_features::scheduled::Config {
+        crate::services::scheduled::ScheduledTasks::start(crate::services::scheduled::Config {
+            app: laravel_app.clone(),
             state_dir: state_dir.to_owned(),
-            clock: Arc::new(conn_features::clock::SystemClock),
+            clock: Arc::new(crate::services::clock::SystemClock),
             zone: jiff::tz::TimeZone::system(),
-            runner: Arc::new(conn_features::scheduled::EngineRunner::new(engine.clone())),
+            runner: Arc::new(crate::services::scheduled::EngineRunner::new(
+                engine.clone(),
+            )),
             secret_requests: Some(secrets.clone()),
             start_timer: !inert,
         })
-        .await;
+        .await?;
     // Every field by name: a new service fails to compile until it has its line here.
-    crate::feature_ports::ServerFeatures {
+    Ok(crate::feature_ports::ServerFeatures {
         preview: Some(conn_preview::tabs::Preview::new(state_dir.to_owned())),
-        panels: Some(conn_features::panels::PanelBroker::default()),
+        panels: Some(crate::services::panels::PanelBroker::default()),
         secrets: Some(secrets),
-        test_logins: Some(conn_features::test_logins::TestLogins::new(state_dir)),
-        scheduled_tasks: Some(scheduled_tasks),
-        annotations: Some(conn_features::annotations::Annotations::new(
+        test_logins: Some(crate::services::test_logins::TestLogins::new(
+            laravel_app.clone(),
             state_dir,
-            Arc::new(conn_features::clock::SystemClock),
-            Arc::new(conn_features::annotations::EngineProjects(engine.clone())),
+        )),
+        scheduled_tasks: Some(scheduled_tasks),
+        annotations: Some(crate::services::annotations::Annotations::new(
+            laravel_app.clone(),
+            state_dir,
+            Arc::new(crate::services::clock::SystemClock),
+            Arc::new(crate::services::annotations::EngineProjects(engine.clone())),
         )),
         devices: Some(crate::methods::devices::start(environment.clone())),
         tool_results: Some(tool_results),
-    }
+    })
 }
 
 /// Gives the host its services built on the engine, then starts the effects the engine held,

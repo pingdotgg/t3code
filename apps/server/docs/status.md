@@ -6,6 +6,11 @@ it with every merged step.
 
 The GPUI desktop and SwiftUI iOS clients use Conn Server. Earlier rollout and parity results appear below.
 
+Scheduled shutdown cancels provider outcome waits and wakes an idle timer through a retained
+watch signal. Completion writes already under way drain before the application pool closes.
+Laravel's JSON features stay in `conn-server`; shared contract crates use plain `serde_json`
+so the client workspaces and locked decode fixture keep their own representation.
+
 Provider replay coverage now includes Claude Auto approvals and late background task
 notifications, router cooldowns, Codex prompt delivery on interruption, and context
 restoration across the Codex 0.171 boundary. ACP approval checks use the changed paths

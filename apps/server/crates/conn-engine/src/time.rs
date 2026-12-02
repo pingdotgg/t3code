@@ -10,7 +10,7 @@ use jiff::tz::{AmbiguousOffset, TimeZone};
 /// Milliseconds since the epoch of a command's time string, as T3's `DateTime.make` reads it:
 /// `Date.parse` after Effect's zone rule, a time without a zone in `zone`.
 pub(crate) fn date_input_millis(text: &str, zone: &TimeZone) -> Option<i64> {
-    conn_support::js_date::effect_date_time_make(text, |local| local_offset_ms(zone, local))
+    crate::js_date::effect_date_time_make(text, |local| local_offset_ms(zone, local))
 }
 
 /// The offset of `zone` at a local time, in milliseconds, as V8 asks ICU for it

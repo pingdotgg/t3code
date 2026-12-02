@@ -52,7 +52,7 @@ async fn run(state_dir: &Path, project: &Path, config_out: &Path) {
         engine: Some(engine.clone()),
         providers: vec![provider].into(),
         features: conn_server::feature_ports::ServerFeatures {
-            panels: Some(conn_features::panels::PanelBroker::default()),
+            panels: Some(conn_server::services::panels::PanelBroker::default()),
             ..Default::default()
         },
         files: Some(Arc::new(

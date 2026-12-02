@@ -70,6 +70,8 @@ pub struct Deps {
     pub peers: Option<Arc<crate::peers::PeerLinks>>,
     /// `provider.auth.*` flows (`provider_auth`).
     pub provider_auth: provider_auth::AuthFlows,
+    /// Embedded `laravel-rust` application backed by `<state-dir>/app.sqlite`.
+    pub laravel_app: Option<crate::laravel_app::AppHandle>,
 }
 
 impl std::fmt::Debug for Deps {

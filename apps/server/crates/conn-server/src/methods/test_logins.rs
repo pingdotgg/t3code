@@ -1,9 +1,9 @@
 //! The user's test-login list and edit form, including explicit secret reveal.
 
 use super::Deps;
+use crate::services::test_logins::TestLoginError;
 use crate::table::{Failure, MethodTable};
 use conn_contract::{SaveTestLoginInput, TestLoginSummaryCreatedBy, UpdateTestLoginInput, rpc};
-use conn_features::test_logins::TestLoginError;
 
 fn fail(error: TestLoginError) -> Failure {
     Failure::Fail(error.to_contract())
@@ -71,12 +71,18 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn rpc_crud_decodes_success_and_typed_errors_and_rejects_bad_inputs() {
         let dir = std::env::temp_dir().join(format!("conn-login-rpc-{}", conn_support::uuid_v4()));
+        let app = crate::laravel_app::AppHandle::boot_with_options(&dir, None, None)
+            .await
+            .expect("boot app");
         let mut table = MethodTable::new();
         register(
             &mut table,
             &Deps {
                 features: crate::feature_ports::ServerFeatures {
-                    test_logins: Some(conn_features::test_logins::TestLogins::new(&dir)),
+                    test_logins: Some(crate::services::test_logins::TestLogins::new(
+                        app.clone(),
+                        &dir,
+                    )),
                     ..Default::default()
                 },
                 ..Deps::default()
@@ -161,6 +167,8 @@ mod tests {
                 "{tag}"
             );
         }
+        drop(table);
+        app.shutdown().await;
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

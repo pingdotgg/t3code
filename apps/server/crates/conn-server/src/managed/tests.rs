@@ -733,6 +733,7 @@ async fn the_managed_ingress_admits_only_managed_readers() {
         .app
         .auth
         .issue_ticket(&native.token, Some("rpc"))
+        .unwrap()
         .unwrap();
     assert_eq!(
         connect(lab.v4, &format!("&wsTicket={native_ticket}"), None)

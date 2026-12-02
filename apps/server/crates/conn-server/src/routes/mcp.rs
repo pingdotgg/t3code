@@ -185,14 +185,21 @@ async fn mcp(
     let token = bearer(&headers);
     let caller = match token.and_then(|t| service.resolve_thread_token(t)) {
         Some(thread) => Some(Caller::Thread(thread)),
-        // The auth store may reread `auth.json`: blocking file work, off the runtime thread.
+        // The auth store may reread `app.sqlite`: blocking work, off the runtime thread.
         None => match token.map(str::to_owned) {
             Some(token) => {
                 let auth = state.auth.clone();
-                tokio::task::spawn_blocking(move || client_caller(&auth, &token))
-                    .await
-                    .ok()
-                    .flatten()
+                match tokio::task::spawn_blocking(move || client_caller(&auth, &token)).await {
+                    Ok(Ok(caller)) => caller,
+                    Ok(Err(error)) => {
+                        eprintln!("conn-server: mcp auth verification failed: {error}");
+                        return crate::http::internal_reason("auth_verification_failed");
+                    }
+                    Err(error) => {
+                        eprintln!("conn-server: mcp auth task failed: {error}");
+                        return crate::http::internal_reason("auth_verification_failed");
+                    }
+                }
             }
             None => None,
         },
@@ -258,10 +265,13 @@ async fn mcp(
 }
 
 /// An MCP OAuth client at its approved access, else a native bearer session with its scopes.
-/// Blocking: the auth store may reread its file.
-fn client_caller(auth: &crate::auth::AuthStore, token: &str) -> Option<Caller> {
-    if let Some(client) = auth.authenticate_mcp_client(token) {
-        return Some(Caller::Client(ClientCaller {
+/// Blocking: the auth store may reread `app.sqlite`.
+fn client_caller(
+    auth: &crate::auth::AuthStore,
+    token: &str,
+) -> Result<Option<Caller>, crate::auth::AuthError> {
+    if let Some(client) = auth.authenticate_mcp_client(token)? {
+        return Ok(Some(Caller::Client(ClientCaller {
             session_id: client.session_id,
             max_runtime_mode: crate::auth::MCP_ACCESS_LEVELS
                 .iter()
@@ -272,10 +282,12 @@ fn client_caller(auth: &crate::auth::AuthStore, token: &str) -> Option<Caller> {
             narrowed: None,
             sender_thread: None,
             scopes: None,
-        }));
+        })));
     }
-    let principal = auth.authenticate_bearer(token)?;
-    principal.has_scope("orchestration:read").then(|| {
+    let Some(principal) = auth.authenticate_bearer(token)? else {
+        return Ok(None);
+    };
+    Ok(principal.has_scope("orchestration:read").then(|| {
         Caller::Client(ClientCaller {
             session_id: principal.session_id.clone(),
             max_runtime_mode: principal
@@ -284,7 +296,7 @@ fn client_caller(auth: &crate::auth::AuthStore, token: &str) -> Option<Caller> {
             scopes: Some(principal.scopes.clone()),
             ..ClientCaller::default()
         })
-    })
+    }))
 }
 
 fn bearer(headers: &HeaderMap) -> Option<&str> {
@@ -350,7 +362,7 @@ mod tests {
             let issued = auth
                 .issue_mcp_client_session("Peer", "auto", peer_link, Default::default(), 60_000)
                 .unwrap();
-            let Some(Caller::Client(client)) = client_caller(&auth, &issued.token) else {
+            let Ok(Some(Caller::Client(client))) = client_caller(&auth, &issued.token) else {
                 panic!("an MCP client")
             };
             assert_eq!(client.linked, peer_link);

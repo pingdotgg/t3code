@@ -81,18 +81,21 @@ async fn handle(State(state): State<AppState>, request: Request<Body>) -> Respon
     let query: HashMap<String, String> = conn_support::url::search_params(&raw_query)
         .into_iter()
         .collect();
-    let Some(principal) =
-        crate::http::authenticate_upgrade(&state, &query, request.headers(), "media").await
-    else {
-        let reason = if query.contains_key("wsTicket")
-            || request.headers().contains_key(header::AUTHORIZATION)
-        {
-            "invalid_credential"
-        } else {
-            "missing_credential"
+    let principal =
+        match crate::http::authenticate_upgrade(&state, &query, request.headers(), "media").await {
+            Ok(Some(principal)) => principal,
+            Ok(None) => {
+                let reason = if query.contains_key("wsTicket")
+                    || request.headers().contains_key(header::AUTHORIZATION)
+                {
+                    "invalid_credential"
+                } else {
+                    "missing_credential"
+                };
+                return crate::http::auth_invalid(reason);
+            }
+            Err(response) => return *response,
         };
-        return crate::http::auth_invalid(reason);
-    };
     let scope = if operate {
         "orchestration:operate"
     } else {

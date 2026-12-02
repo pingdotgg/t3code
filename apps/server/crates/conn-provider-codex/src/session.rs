@@ -2824,7 +2824,7 @@ while IFS= read -r line; do
       emit '{"method":"item/started","params":{"threadId":"th1","turnId":"tu5","item":{"type":"subAgentActivity","id":"a9","kind":"started","agentThreadId":"ch9","agentPath":"/root/helper"}}}'
       emit '{"method":"turn/started","params":{"threadId":"ch9","turn":{"id":"ct9","status":"inProgress","startedAt":1}}}'
       emit '{"method":"turn/completed","params":{"threadId":"th1","turn":{"id":"tu5","status":"completed","completedAt":5}}}' ;;
-    *'"method":"thread/read"'*'"includeTurns":true'*'ch9'*)
+    *'"method":"thread/read"'*'"includeTurns":true'*'ch9'*|*'"method":"thread/read"'*'ch9'*'"includeTurns":true'*)
       emit "{\"id\":$id,\"error\":{\"code\":-32600,\"message\":\"rollout for thread ch9 not found\"}}"
       if [ "${int9:-0}" = 1 ]; then sleep 0.3; emit '{"method":"turn/completed","params":{"threadId":"ch9","turn":{"id":"ct9","status":"completed","completedAt":5}}}'; fi ;;
     *'"method":"turn/interrupt"'*'"ct9"'*)
@@ -2835,7 +2835,7 @@ while IFS= read -r line; do
       emit '{"method":"item/started","params":{"threadId":"th1","turnId":"tu5","item":{"type":"subAgentActivity","id":"ab","kind":"started","agentThreadId":"chb","agentPath":"/root/helper"}}}'
       emit '{"method":"turn/started","params":{"threadId":"chb","turn":{"id":"ctb","status":"inProgress","startedAt":1}}}'
       emit '{"method":"turn/completed","params":{"threadId":"th1","turn":{"id":"tu5","status":"completed","completedAt":5}}}' ;;
-    *'"method":"thread/read"'*'"includeTurns":true'*'chb'*)
+    *'"method":"thread/read"'*'"includeTurns":true'*'chb'*|*'"method":"thread/read"'*'chb'*'"includeTurns":true'*)
       readsb=$((${readsb:-0} + 1))
       emit "{\"id\":$id,\"result\":{\"thread\":{\"id\":\"chb\",\"model\":\"gpt-6-luna\",\"turns\":[{\"id\":\"ctb\",\"status\":\"inProgress\"}]}}}"
       if [ "$readsb" = 60 ]; then emit '{"method":"turn/completed","params":{"threadId":"chb","turn":{"id":"ctb","status":"completed","completedAt":5}}}'; fi ;;
@@ -2857,9 +2857,9 @@ while IFS= read -r line; do
       emit '{"method":"item/started","params":{"threadId":"th1","turnId":"tu5","item":{"type":"subAgentActivity","id":"a6","kind":"started","agentThreadId":"ch6","agentPath":"/root/helper"}}}'
       emit '{"method":"turn/started","params":{"threadId":"ch6","turn":{"id":"ct6","status":"inProgress","startedAt":1}}}'
       emit '{"method":"turn/completed","params":{"threadId":"th1","turn":{"id":"tu5","status":"completed","completedAt":3}}}' ;;
-    *'"method":"thread/read"'*'"includeTurns":true'*'ch5'*)
+    *'"method":"thread/read"'*'"includeTurns":true'*'ch5'*|*'"method":"thread/read"'*'ch5'*'"includeTurns":true'*)
       emit "{\"id\":$id,\"result\":{\"thread\":{\"id\":\"ch5\",\"model\":\"gpt-6-luna\",\"turns\":[{\"id\":\"ct5\",\"status\":\"completed\"}]}}}" ;;
-    *'"method":"thread/read"'*'"includeTurns":true'*'ch6'*)
+    *'"method":"thread/read"'*'"includeTurns":true'*'ch6'*|*'"method":"thread/read"'*'ch6'*'"includeTurns":true'*)
       emit '{"method":"turn/completed","params":{"threadId":"ch6","turn":{"id":"ct6","status":"completed","completedAt":4}}}'
       sleep 0.5
       emit "{\"id\":$id,\"result\":{\"thread\":{\"id\":\"ch6\",\"model\":\"gpt-6-luna\",\"turns\":[{\"id\":\"ct6\",\"status\":\"inProgress\"}]}}}" ;;
@@ -2868,7 +2868,7 @@ while IFS= read -r line; do
       emit '{"method":"item/started","params":{"threadId":"th1","turnId":"tu5","item":{"type":"subAgentActivity","id":"ar","kind":"started","agentThreadId":"chr","agentPath":"/root/helper"}}}'
       emit '{"method":"turn/started","params":{"threadId":"chr","turn":{"id":"ctr","status":"inProgress","startedAt":1}}}'
       emit '{"method":"turn/completed","params":{"threadId":"th1","turn":{"id":"tu5","status":"completed","completedAt":3}}}' ;;
-    *'"method":"thread/read"'*'"includeTurns":true'*'chr'*)
+    *'"method":"thread/read"'*'"includeTurns":true'*'chr'*|*'"method":"thread/read"'*'chr'*'"includeTurns":true'*)
       if [ "${intr:-0}" = 1 ] && [ "${rr:-0}" = 1 ]; then
         emit "{\"id\":$id,\"result\":{\"thread\":{\"id\":\"chr\",\"model\":\"gpt-6-luna\",\"turns\":[{\"id\":\"ctr\",\"status\":\"interrupted\"}]}}}"
       else
@@ -2892,7 +2892,7 @@ while IFS= read -r line; do
       emit '{"method":"item/started","params":{"threadId":"th1","turnId":"tu5","item":{"type":"subAgentActivity","id":"a7","kind":"started","agentThreadId":"ch7","agentPath":"/root/helper"}}}'
       emit '{"method":"turn/started","params":{"threadId":"ch7","turn":{"id":"ct7","status":"inProgress","startedAt":1}}}'
       emit '{"method":"turn/completed","params":{"threadId":"th1","turn":{"id":"tu5","status":"completed","completedAt":3}}}' ;;
-    *'"method":"thread/read"'*'"includeTurns":true'*'ch7'*)
+    *'"method":"thread/read"'*'"includeTurns":true'*'ch7'*|*'"method":"thread/read"'*'ch7'*'"includeTurns":true'*)
       emit "{\"id\":$id,\"error\":{\"code\":-32603,\"message\":\"temporary failure\"}}" ;;
     *'"method":"turn/interrupt"'*'"ct7"'*)
       emit "{\"id\":$id,\"result\":{}}"
@@ -2920,7 +2920,7 @@ while IFS= read -r line; do
       emit "{\"id\":$id,\"result\":{}}"
       emit '{"method":"turn/started","params":{"threadId":"ch1","turn":{"id":"ct","status":"inProgress","startedAt":1}}}'
       emit '{"method":"turn/completed","params":{"threadId":"ch1","turn":{"id":"ct","status":"completed","completedAt":4}}}' ;;
-    *'"method":"thread/read"'*'"includeTurns":true'*'ch3'*)
+    *'"method":"thread/read"'*'"includeTurns":true'*'ch3'*|*'"method":"thread/read"'*'ch3'*'"includeTurns":true'*)
       emit "{\"id\":$id,\"result\":{\"thread\":{\"id\":\"ch3\",\"model\":\"gpt-6-luna\",\"turns\":[{\"id\":\"ct3\",\"status\":\"completed\",\"completedAt\":9}]}}}" ;;
     *'"method":"thread/read"'*'ch3'*)
       emit "{\"id\":$id,\"result\":{\"thread\":{\"id\":\"ch3\",\"model\":\"gpt-6-luna\"}}}" ;;

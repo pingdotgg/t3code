@@ -800,7 +800,7 @@ fn callback_request(kind: &str, args: &Value) -> Option<ControlRequest> {
     match kind {
         "canUseTool" => {
             let options = args.get("options").unwrap_or(&Value::Null);
-            Some(ControlRequest::CanUseTool(CanUseTool {
+            Some(ControlRequest::CanUseTool(Box::new(CanUseTool {
                 tool_name: text(args, "toolName").unwrap_or_default(),
                 input: args.get("input").cloned().unwrap_or(Value::Null),
                 tool_use_id: text(options, "toolUseID").unwrap_or_default(),
@@ -812,7 +812,7 @@ fn callback_request(kind: &str, args: &Value) -> Option<ControlRequest> {
                 description: text(options, "description"),
                 blocked_path: text(options, "blockedPath"),
                 agent_id: text(options, "agentID"),
-            }))
+            })))
         }
         "elicitation" => Some(ControlRequest::Elicitation(Elicitation {
             mcp_server_name: text(args, "serverName").unwrap_or_default(),

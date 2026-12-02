@@ -5,14 +5,18 @@
 //! reach the result, an error, a log or storage.
 //!
 //! Orbit knows callers by their WireGuard address, so the request carries no credential. It
-//! goes through the system `curl`, as T3's `OrbitGateway.ts`: the system curl trusts the system
-//! CA store, where Orbit installs its root CA.
+//! goes through `crate::services::http_client` (`laravel::http::client::Client`), which
+//! trusts the OS CA store natively via `rustls-platform-verifier` (including Orbit's root CA)
+//! and never follows redirects (`Policy::none()`).
 
 use std::{sync::Arc, time::Duration};
 
 use serde_json::{Value, json};
 
-use crate::peers::{LinkInput, PeerLinkError, PeerLinks};
+use crate::{
+    peers::{LinkInput, PeerLinkError, PeerLinks},
+    services::http_client::{self, HttpRequest, Method},
+};
 
 pub const DEFAULT_GATEWAY_URL: &str = "https://gateway.orbit";
 const REQUEST_TIMEOUT_SECONDS: u64 = 60;
@@ -20,7 +24,7 @@ const REQUEST_TIMEOUT_SECONDS: u64 = 60;
 const OPERATION_TIMEOUT: Duration = Duration::from_secs(60);
 const MIN_POLL: Duration = Duration::from_millis(500);
 const MAX_POLL: Duration = Duration::from_secs(15);
-/// The largest Gateway answer read (`curl` output).
+/// The largest Gateway answer read.
 const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 
 /// `OrbitEnvironmentLinkError`: a code scripts branch on and a message that says what to do.
@@ -68,105 +72,49 @@ pub type Transport = Arc<
         + Sync,
 >;
 
-/// `OrbitGateway.request` through the system curl.
-pub fn curl_transport(gateway_url: &str) -> Transport {
+/// `OrbitGateway.request` through `laravel::http::client::Client` (trusting OS/Orbit CAs).
+pub fn http_transport(gateway_url: &str) -> Transport {
     let base = gateway_url.trim_end_matches('/').to_owned();
     Arc::new(move |method, path| {
         let url = format!("{base}/api/v1/conn{path}");
         Box::pin(async move {
-            tokio::task::spawn_blocking(move || {
-                curl(
-                    method,
-                    &url,
-                    None,
-                    Duration::from_secs(REQUEST_TIMEOUT_SECONDS),
-                )
-            })
+            let method = Method::from_bytes(method.as_bytes())
+                .map_err(|e| format!("Invalid HTTP method: {e}"))?;
+            send_json(
+                method,
+                url,
+                None,
+                Duration::from_secs(REQUEST_TIMEOUT_SECONDS),
+            )
             .await
-            .map_err(|e| e.to_string())?
         })
     })
 }
 
-/// One JSON request through the system curl, for a caller that sends a body and wants its own
-/// time limit. Returns the status and the answer, as [`curl_transport`] does.
-pub fn curl_json(
-    method: &str,
-    url: &str,
-    body: &str,
-    max_time: Duration,
+/// Sends one JSON request through `laravel::http::client::Client`, trusting the OS/Orbit CA
+/// store natively and capping the response body to [`MAX_RESPONSE_BYTES`].
+pub async fn send_json(
+    method: Method,
+    url: String,
+    body: Option<String>,
+    timeout: Duration,
 ) -> Result<(u16, String), String> {
-    curl(method, url, Some(body), max_time)
-}
-
-fn curl(
-    method: &str,
-    url: &str,
-    body: Option<&str>,
-    max_time: Duration,
-) -> Result<(u16, String), String> {
-    // A shell PATH can put another curl (e.g. Homebrew's) first.
-    let binary = if std::path::Path::new("/usr/bin/curl").exists() {
-        "/usr/bin/curl"
-    } else {
-        "curl"
-    };
-    let mut command = std::process::Command::new(binary);
-    // `-q` first: no `.curlrc`, so no configured trace file ever holds a pairing link.
-    command
-        .args(["-q", "-sS", "--max-time"])
-        .arg(max_time.as_secs_f64().to_string())
-        .args(["-X", method, "-H", "accept: application/json"]);
-    if body.is_some() {
-        // The body comes on stdin, so it never shows in the process list.
-        command.args([
-            "-H",
-            "content-type: application/json",
-            "--data-binary",
-            "@-",
-        ]);
+    let mut request = HttpRequest::new(method, url)
+        .header("accept", "application/json")
+        .timeout(timeout)
+        .max_response_bytes(MAX_RESPONSE_BYTES);
+    if let Some(body) = body {
+        request = request
+            .header("content-type", "application/json")
+            .body(body.into_bytes());
     }
-    let mut child = command
-        .args(["-w", "\n%{http_code}", url])
-        .stdin(if body.is_some() {
-            std::process::Stdio::piped()
-        } else {
-            std::process::Stdio::null()
-        })
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("Could not run curl: {e}"))?;
-    if let (Some(body), Some(mut stdin)) = (body, child.stdin.take()) {
-        use std::io::Write;
-        // A short write error shows in curl's own exit status below.
-        let _ = stdin.write_all(body.as_bytes());
-    }
-    let output = child
-        .wait_with_output()
-        .map_err(|e| format!("Could not run curl: {e}"))?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let detail = stderr.trim().lines().last().unwrap_or_default().to_owned();
-        return Err(if detail.is_empty() {
-            "Orbit is not reachable from this machine.".to_owned()
-        } else {
-            format!("Orbit is not reachable from this machine: {detail}")
-        });
-    }
-    if output.stdout.len() > MAX_RESPONSE_BYTES {
+    let response = http_client::send(request)
+        .await
+        .map_err(|e| format!("Orbit is not reachable from this machine: {e}"))?;
+    if response.truncated {
         return Err("Orbit answered with too much data.".to_owned());
     }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    // curl's `-w '\n%{http_code}'`: the body, then the status on the last line.
-    let (body, status) = stdout.rsplit_once('\n').unwrap_or(("", &stdout));
-    let status: u16 = status
-        .trim()
-        .parse()
-        .ok()
-        .filter(|s| *s > 0)
-        .ok_or_else(|| "Orbit returned no HTTP status.".to_owned())?;
-    Ok((status, body.to_owned()))
+    Ok((response.status, response.text()))
 }
 
 /// The Gateway's `/api/v1/conn` client, as far as a link needs it (`createOrbitGatewayClient`).
@@ -486,61 +434,27 @@ impl conn_engine::Engine for NoEngine {
 }
 
 /// `t3 environment link-orbit`: links from the state folder, whether or not its server runs.
-/// Prints what T3's command prints; returns the exit code.
-pub fn run_cli(
+/// Runs directly inside the booted Laravel console command context.
+pub async fn link_from_state_dir(
     state_dir: &std::path::Path,
     environment_id: &str,
     access: &str,
     gateway_url: &str,
-) -> i32 {
-    let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
-        Ok(runtime) => runtime,
-        Err(error) => {
-            eprintln!("conn-server: cannot start: {error}");
-            return 1;
-        }
-    };
-    let environment = match crate::environment::Environment::load(
+) -> Result<Value, OrbitLinkError> {
+    let environment = crate::environment::Environment::load(
         state_dir,
         None,
         state_dir.to_owned(),
         crate::restart::Restart::default(),
-    ) {
-        Ok(environment) => Arc::new(environment),
-        Err(error) => {
-            eprintln!("could not read {}: {error}", state_dir.display());
-            return 1;
-        }
-    };
-    let links = PeerLinks::new(environment, Arc::new(NoEngine));
-    let linked = runtime.block_on(link(
-        &links,
-        curl_transport(gateway_url),
-        environment_id,
-        access,
-    ));
-    match linked {
-        Ok(link) => {
-            // The thread push follows the Gateway this link proved to work.
-            crate::thread_push::remember_gateway(state_dir, gateway_url);
-            println!(
-                "Linked {} ({}) with {} access, until {}.\n",
-                link["label"].as_str().unwrap_or_default(),
-                link["environmentId"].as_str().unwrap_or_default(),
-                link["access"].as_str().unwrap_or_default(),
-                link["expiresAt"].as_str().unwrap_or_default(),
-            );
-            0
-        }
-        Err(error) => {
-            // Scripts branch on the code, so it leads the message.
-            eprintln!("{}: {}", error.code, error.message);
-            1
-        }
-    }
+    )
+    .map_err(|error| {
+        link_error(
+            "state_unreadable",
+            format!("could not read {}: {error}", state_dir.display()),
+        )
+    })?;
+    let links = PeerLinks::new(Arc::new(environment), Arc::new(NoEngine));
+    link(&links, http_transport(gateway_url), environment_id, access).await
 }
 
 #[cfg(test)]
@@ -579,5 +493,34 @@ mod tests {
         );
         assert_eq!(pending.code, "pairing_pending");
         assert!(pending.message.contains("Operation 7"));
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn http_transport_talks_json_through_laravel_http_client() {
+        let app = laravel::Application::configure()
+            .replace_env(laravel::config::Env::default())
+            .create();
+        let (status, body) = app
+            .scope(async || {
+                let http = laravel::http::client::fake()
+                    .with(
+                        "gateway.orbit/api/v1/conn/environments",
+                        json!({"data": [{"environment_id": "env-1", "label": "Box", "url": "https://box.orbit", "status": "registered"}]}),
+                    )
+                    .prevent_stray_requests();
+                let transport = http_transport("https://gateway.orbit/");
+                let answer = transport("GET", "/environments".to_owned())
+                    .await
+                    .expect("faked transport call");
+                http.assert_sent(|request| {
+                    request.url() == "https://gateway.orbit/api/v1/conn/environments"
+                        && request.has_header("accept", "application/json")
+                });
+                answer
+            })
+            .await;
+        assert_eq!(status, 200, "gateway status");
+        let parsed: Value = serde_json::from_str(&body).expect("valid json");
+        assert_eq!(parsed["data"][0]["environment_id"], "env-1");
     }
 }

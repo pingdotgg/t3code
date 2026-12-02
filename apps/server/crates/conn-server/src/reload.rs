@@ -315,7 +315,10 @@ mod tests {
                 crate::auth::ClientInfo::default(),
             )
             .unwrap();
-        let (ticket, _) = auth.issue_ticket(&session.token, Some("rpc")).unwrap();
+        let (ticket, _) = auth
+            .issue_ticket(&session.token, Some("rpc"))
+            .unwrap()
+            .unwrap();
         let request = format!("ws://{addr}/ws?orchestrationProtocol=2&wsTicket={ticket}")
             .into_client_request()
             .unwrap();

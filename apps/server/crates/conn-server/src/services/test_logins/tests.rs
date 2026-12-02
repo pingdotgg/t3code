@@ -1,0 +1,540 @@
+use std::path::PathBuf;
+
+use conn_contract::{
+    SaveTestLoginInput, TestLoginSummaryCreatedBy, UpdateTestLoginInput, from_json,
+};
+use conn_mcp::TestLoginsPort;
+use serde_json::json;
+
+use super::{MAX_LEGACY_BYTES, MAX_LOGINS, TestLoginError, TestLogins, origin, totp};
+use crate::{laravel_app::AppHandle, models::TestLogin};
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(label: &str) -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "conn-test-logins-{label}-{}-{}",
+            std::process::id(),
+            conn_support::uuid_v4()
+        ));
+        std::fs::create_dir_all(&path).expect("create temp dir");
+        Self(path)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+async fn boot_store(label: &str) -> (TempDir, AppHandle, TestLogins) {
+    let dir = TempDir::new(label);
+    let app = AppHandle::boot_with_options(&dir.0, None, None)
+        .await
+        .expect("boot laravel app");
+    let store = TestLogins::new(app.clone(), &dir.0);
+    (dir, app, store)
+}
+
+fn input() -> SaveTestLoginInput {
+    from_json(json!({
+        "url": " https://example.test/login ",
+        "username": " admin ",
+        "password": " exact password ",
+        "label": " Admin ",
+        "otpSecret": " OTP "
+    }))
+    .unwrap()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn crud_encrypts_secrets_at_rest_and_round_trips_totp() {
+    let (_dir, app, store) = boot_store("crud").await;
+
+    let saved = store
+        .save(
+            SaveTestLoginInput {
+                label: Some("  Admin  ".into()),
+                url: "  http://myapp.test/login  ".into(),
+                username: "admin@myapp.test".into(),
+                password: "super-secret-password".into(),
+                otp_secret: Some("  JBSWY3DPEHPK3PXP  ".into()),
+            },
+            TestLoginSummaryCreatedBy::Agent,
+        )
+        .await
+        .expect("save login");
+    assert_eq!(saved.label, "Admin", "label must be trimmed");
+    assert_eq!(saved.url, "http://myapp.test/login", "url must be trimmed");
+    assert!(saved.has_otp, "has_otp must reflect stored otp_secret");
+    assert_eq!(
+        saved.created_by,
+        TestLoginSummaryCreatedBy::Agent,
+        "created_by must round-trip"
+    );
+
+    // Verify raw SQLite columns hold ciphertext, never plaintext.
+    let (raw_pw, raw_otp) = app
+        .scope(async || -> laravel::Result<(String, Option<String>)> {
+            let id = saved.id.clone();
+            let rows = laravel::db::query!(
+                "SELECT password, otp_secret FROM test_logins WHERE login_id = {id}"
+            )
+            .select()
+            .await?;
+            let row = rows.first().expect("stored row");
+            Ok((row.try_get("password")?, row.try_get("otp_secret")?))
+        })
+        .await
+        .expect("raw sqlite read");
+    assert_ne!(
+        raw_pw, "super-secret-password",
+        "password column must be encrypted at rest"
+    );
+    assert!(
+        !raw_pw.contains("super-secret-password"),
+        "plaintext password must not appear in ciphertext"
+    );
+    let raw_otp = raw_otp.expect("otp_secret stored");
+    assert_ne!(
+        raw_otp, "JBSWY3DPEHPK3PXP",
+        "otp_secret column must be encrypted at rest"
+    );
+
+    // Reveal decrypts both fields cleanly.
+    let revealed = store.reveal(&saved.id).await.expect("reveal");
+    assert_eq!(
+        revealed.password, "super-secret-password",
+        "decrypted password must match"
+    );
+    assert_eq!(
+        revealed.otp_secret.as_deref(),
+        Some("JBSWY3DPEHPK3PXP"),
+        "decrypted otp_secret must match"
+    );
+
+    // Port TOTP helper computes RFC 6238 code.
+    let code =
+        TestLoginsPort::totp_code(&store, revealed.otp_secret.as_deref().expect("otp"), 59_000)
+            .expect("totp code");
+    assert_eq!(code.len(), 6, "default TOTP code has 6 digits");
+    let setup = totp::parse_totp_setup("JBSWY3DPEHPK3PXP").expect("totp setup");
+    assert_eq!(
+        code,
+        totp::totp_code(&setup, 59_000),
+        "port totp_code matches helper"
+    );
+
+    // Update clearing otp_secret sets has_otp = false.
+    let updated = store
+        .update(UpdateTestLoginInput {
+            id: saved.id.clone(),
+            label: Some("Staff".into()),
+            url: None,
+            username: None,
+            password: None,
+            otp_secret: Some(Some("   ".into())),
+        })
+        .await
+        .expect("update login");
+    assert_eq!(updated.label, "Staff", "label updated");
+    assert!(!updated.has_otp, "blank otp_secret clears otp");
+    let revealed_after = store.reveal(&saved.id).await.expect("reveal after update");
+    assert_eq!(
+        revealed_after.password, "super-secret-password",
+        "untouched password stays intact"
+    );
+    assert_eq!(
+        revealed_after.otp_secret, None,
+        "cleared otp_secret reveals as None"
+    );
+
+    store.remove(&saved.id).await.expect("remove login");
+    assert!(
+        matches!(
+            store.reveal(&saved.id).await,
+            Err(TestLoginError::NotFound(_))
+        ),
+        "removed login must return NotFound"
+    );
+
+    assert_eq!(
+        origin::matching_origin(&["myapp.test".into()], "http://www.myapp.test/login"),
+        Some("http://www.myapp.test".into()),
+        "origin matching strips www and allows http for .test"
+    );
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn one_shot_legacy_import_preserves_legacy_file_and_never_resurrects_deleted_rows() {
+    let dir = TempDir::new("legacy-import");
+    let secrets_dir = dir.0.join("secrets");
+    let legacy_payload = json!({
+        "version": 1,
+        "logins": [{
+            "id": "legacy-1",
+            "label": "Legacy User",
+            "url": "https://example.com/login",
+            "username": "legacy@example.com",
+            "password": "legacy-password",
+            "otpSecret": "GEZDGNBVGY3TQOJQ",
+            "createdAt": "2026-01-02T03:04:05Z",
+            "createdBy": "user"
+        }]
+    });
+    conn_support::secret_store::write(
+        &secrets_dir,
+        "test-logins",
+        legacy_payload.to_string().as_bytes(),
+    )
+    .expect("write legacy test-logins.bin");
+
+    let app = AppHandle::boot_with_options(&dir.0, None, None)
+        .await
+        .expect("boot app");
+    let store = TestLogins::new(app.clone(), &dir.0);
+
+    let listed = store.list().await.expect("list after import");
+    assert_eq!(listed.items.len(), 1, "legacy login must be imported");
+    assert_eq!(listed.items[0].id, "legacy-1", "legacy id preserved");
+    assert_eq!(
+        listed.items[0].created_at, "2026-01-02T03:04:05Z",
+        "legacy createdAt preserved"
+    );
+    assert!(listed.items[0].has_otp, "legacy otp preserved");
+    assert!(
+        secrets_dir.join("test-logins.bin").exists(),
+        "legacy file must remain on disk for safe downgrade"
+    );
+
+    let secrets = store.reveal("legacy-1").await.expect("reveal imported");
+    assert_eq!(
+        secrets.password, "legacy-password",
+        "imported password decrypts cleanly"
+    );
+    assert_eq!(
+        secrets.otp_secret.as_deref(),
+        Some("GEZDGNBVGY3TQOJQ"),
+        "imported otp_secret decrypts cleanly"
+    );
+
+    // Delete the imported row and simulate a full server restart.
+    store.remove("legacy-1").await.expect("remove imported");
+    app.shutdown().await;
+
+    let rebooted = AppHandle::boot_with_options(&dir.0, None, None)
+        .await
+        .expect("reboot app");
+    let reopened = TestLogins::new(rebooted.clone(), &dir.0);
+    let after_restart = reopened.list().await.expect("list after restart");
+    assert!(
+        after_restart.items.is_empty(),
+        "deleted login must not be resurrected from legacy file on restart"
+    );
+    rebooted.shutdown().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn save_update_reveal_remove_keep_order_and_exact_secrets_across_restarts() {
+    let (dir, app, store) = boot_store("order-and-restart").await;
+    assert!(store.list().await.unwrap().items.is_empty());
+
+    let first = store
+        .save(input(), TestLoginSummaryCreatedBy::User)
+        .await
+        .unwrap();
+    let second = store
+        .save(input(), TestLoginSummaryCreatedBy::Agent)
+        .await
+        .unwrap();
+    assert_ne!(first.id, second.id);
+    assert_eq!(first.label, "Admin");
+    assert_eq!(first.url, "https://example.test/login");
+    assert_eq!(first.username, " admin ");
+    assert!(first.has_otp);
+
+    app.shutdown().await;
+    let rebooted = AppHandle::boot_with_options(&dir.0, None, None)
+        .await
+        .expect("reboot app");
+    let reopened = TestLogins::new(rebooted.clone(), &dir.0);
+    assert_eq!(
+        reopened.list().await.unwrap().items,
+        vec![first.clone(), second.clone()]
+    );
+    let secrets = reopened.reveal(&first.id).await.unwrap();
+    assert_eq!(secrets.password, " exact password ");
+    assert_eq!(secrets.otp_secret.as_deref(), Some("OTP"));
+
+    let next = reopened
+        .update(
+            from_json(json!({
+                "id": first.id,
+                "label": " New ",
+                "url": " localhost ",
+                "password": "",
+                "otpSecret": null
+            }))
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(next.created_at, first.created_at);
+    assert_eq!(next.created_by, first.created_by);
+    assert_eq!(next.label, "New");
+    assert_eq!(next.url, "localhost");
+    assert_eq!(next.username, first.username);
+    assert!(!next.has_otp);
+    assert_eq!(reopened.reveal(&first.id).await.unwrap().password, "");
+
+    let listed = reopened.list().await.unwrap();
+    assert_eq!(listed.items, vec![next, second.clone()]);
+    assert!(!serde_json::to_string(&listed).unwrap().contains("password"));
+
+    reopened.remove(&first.id).await.unwrap();
+    for error in [
+        reopened.remove(&first.id).await.unwrap_err(),
+        reopened.reveal(&first.id).await.unwrap_err(),
+        reopened
+            .update(from_json(json!({"id": first.id})).unwrap())
+            .await
+            .unwrap_err(),
+    ] {
+        assert_eq!(
+            error.to_contract(),
+            json!({"_tag": "TestLoginNotFoundError", "id": first.id})
+        );
+    }
+    assert_eq!(reopened.list().await.unwrap().items, vec![second]);
+    rebooted.shutdown().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn concurrent_saves_preserve_both_entries() {
+    let (_dir, app, store) = boot_store("concurrent").await;
+    let (a, b) = tokio::join!(
+        store.save(input(), TestLoginSummaryCreatedBy::User),
+        store.save(input(), TestLoginSummaryCreatedBy::Agent)
+    );
+    let ids: Vec<_> = store
+        .list()
+        .await
+        .unwrap()
+        .items
+        .into_iter()
+        .map(|s| s.id)
+        .collect();
+    assert_eq!(ids.len(), 2);
+    assert!(ids.contains(&a.unwrap().id));
+    assert!(ids.contains(&b.unwrap().id));
+    app.shutdown().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn reads_t3_records_and_refuses_corruption_without_overwriting_it() {
+    let dir = TempDir::new("t3-valid");
+    let record = json!({
+        "version": 1,
+        "logins": [{
+            "id": "legacy",
+            "label": "",
+            "url": "localhost",
+            "username": "u",
+            "password": "p",
+            "otpSecret": null,
+            "createdAt": "2026-11-16T00:00:00.000Z",
+            "createdBy": "user"
+        }]
+    });
+    conn_support::secret_store::write(
+        &dir.0.join("secrets"),
+        "test-logins",
+        record.to_string().as_bytes(),
+    )
+    .unwrap();
+    let app = AppHandle::boot_with_options(&dir.0, None, None)
+        .await
+        .expect("boot app");
+    let store = TestLogins::new(app.clone(), &dir.0);
+    assert_eq!(store.list().await.unwrap().items[0].id, "legacy");
+    app.shutdown().await;
+
+    for (idx, bytes) in [
+        b"broken".as_slice(),
+        b"{\"version\":2,\"logins\":[]}",
+        b"{\"version\":1,\"logins\":[{}]}",
+        br#"{"version":1,"logins":[{"id":"legacy","label":"","url":"localhost","username":"u","password":"p","createdAt":"2026-11-16T00:00:00.000Z","createdBy":"user"}]}"#,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let dir = TempDir::new(&format!("t3-corrupt-{idx}"));
+        conn_support::secret_store::write(&dir.0.join("secrets"), "test-logins", bytes).unwrap();
+        let app = AppHandle::boot_with_options(&dir.0, None, None)
+            .await
+            .expect("boot app");
+        let store = TestLogins::new(app.clone(), &dir.0);
+        assert_eq!(
+            store.list().await.unwrap_err().to_contract(),
+            json!({"_tag": "TestLoginStoreError"})
+        );
+        assert!(
+            store
+                .save(input(), TestLoginSummaryCreatedBy::Agent)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            conn_support::secret_store::read(&dir.0.join("secrets"), "test-logins")
+                .unwrap()
+                .unwrap(),
+            bytes
+        );
+        app.shutdown().await;
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn refuses_full_or_oversized_stores_without_changing_them() {
+    let dir = TempDir::new("full");
+    let logins: Vec<_> = (0..MAX_LOGINS)
+        .map(|i| {
+            json!({
+                "id": format!("legacy-{i}"),
+                "label": "",
+                "url": "localhost",
+                "username": "u",
+                "password": "p",
+                "otpSecret": null,
+                "createdAt": "2026-11-16T00:00:00.000Z",
+                "createdBy": "user"
+            })
+        })
+        .collect();
+    let full = json!({"version": 1, "logins": logins}).to_string();
+    conn_support::secret_store::write(&dir.0.join("secrets"), "test-logins", full.as_bytes())
+        .unwrap();
+    let app = AppHandle::boot_with_options(&dir.0, None, None)
+        .await
+        .expect("boot app");
+    let store = TestLogins::new(app.clone(), &dir.0);
+    assert_eq!(store.list().await.unwrap().items.len(), MAX_LOGINS);
+    assert!(
+        store
+            .save(input(), TestLoginSummaryCreatedBy::Agent)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        conn_support::secret_store::read(&dir.0.join("secrets"), "test-logins")
+            .unwrap()
+            .unwrap(),
+        full.as_bytes()
+    );
+    app.shutdown().await;
+
+    let oversized_dir = TempDir::new("oversized");
+    conn_support::secret_store::write(
+        &oversized_dir.0.join("secrets"),
+        "test-logins",
+        b"placeholder",
+    )
+    .unwrap();
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(oversized_dir.0.join("secrets/test-logins.bin"))
+        .unwrap();
+    file.set_len(MAX_LEGACY_BYTES + 1).unwrap();
+    let oversized_app = AppHandle::boot_with_options(&oversized_dir.0, None, None)
+        .await
+        .expect("boot app");
+    let oversized_store = TestLogins::new(oversized_app.clone(), &oversized_dir.0);
+    assert!(oversized_store.list().await.is_err());
+    assert!(
+        oversized_store
+            .save(input(), TestLoginSummaryCreatedBy::Agent)
+            .await
+            .is_err()
+    );
+    assert_eq!(file.metadata().unwrap().len(), MAX_LEGACY_BYTES + 1);
+    drop(file);
+    oversized_app.shutdown().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn test_login_model_debug_redacts_password_and_otp_secret() {
+    let (_dir, app, store) = boot_store("debug-redaction").await;
+    let saved = store
+        .save(
+            SaveTestLoginInput {
+                label: Some("Admin".into()),
+                url: "https://example.test/login".into(),
+                username: "admin@example.test".into(),
+                password: "super-secret-password-xyz".into(),
+                otp_secret: Some("JBSWY3DPEHPK3PXP".into()),
+            },
+            TestLoginSummaryCreatedBy::User,
+        )
+        .await
+        .expect("save login");
+
+    let model = app
+        .scope(async || {
+            let id = saved.id.clone();
+            TestLogin::query()
+                .filter(TestLogin::login_id.eq(id))
+                .first()
+                .await
+        })
+        .await
+        .expect("query TestLogin")
+        .expect("stored TestLogin");
+
+    let debug = format!("{model:?}");
+    assert!(
+        debug.contains("[redacted]"),
+        "TestLogin Debug output must contain [redacted], got: {debug}"
+    );
+    assert!(
+        !debug.contains("super-secret-password-xyz"),
+        "TestLogin Debug output must never contain plaintext password"
+    );
+    assert!(
+        !debug.contains("JBSWY3DPEHPK3PXP"),
+        "TestLogin Debug output must never contain plaintext otp_secret"
+    );
+    app.shutdown().await;
+}
+
+/// T3's `matchingOrigin`, `parseSavedUrl`, `parseTotpSetup` and `totpCode`
+/// (recorded once from T3's code).
+#[test]
+fn fill_rules_match_t3s_functions() {
+    let cases: Vec<serde_json::Value> =
+        serde_json::from_str(include_str!("credential-cases.json")).expect("T3 cases");
+    assert_eq!(cases.len(), 299, "expected all 299 T3 parity cases");
+    for case in cases {
+        let actual = match case["kind"].as_str().expect("kind") {
+            "origin" => {
+                let saved: Vec<String> =
+                    serde_json::from_value(case["saved"].clone()).expect("saved");
+                serde_json::json!(origin::matching_origin(
+                    &saved,
+                    case["tab"].as_str().expect("tab")
+                ))
+            }
+            "savedHost" => serde_json::json!(
+                origin::parse_saved_url(case["saved"].as_str().expect("saved")).map(|t| t.host)
+            ),
+            "totp" => serde_json::json!(
+                totp::parse_totp_setup(case["setup"].as_str().expect("setup"))
+                    .map(|setup| totp::totp_code(&setup, case["now"].as_u64().expect("now")))
+            ),
+            other => panic!("unknown case {other}"),
+        };
+        assert_eq!(actual, case["expected"], "{case}");
+    }
+}

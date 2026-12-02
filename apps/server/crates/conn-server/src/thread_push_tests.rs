@@ -382,10 +382,10 @@ fn the_request_is_the_gateways_thread_record() {
     assert_eq!(body, json!({"thread_id": "t/1", "title": "Fix \"it\""}));
 }
 
-/// The system curl posts the JSON body from stdin to a stand-in Gateway on loopback, whose
-/// address comes from the saved state file; a refusal that may pass is a retry.
+/// The HTTP sender posts the JSON body to a stand-in Gateway on loopback, whose address comes
+/// from the saved state file; a refusal that may pass is a retry.
 #[tokio::test(flavor = "current_thread")]
-async fn curl_posts_the_record_to_the_saved_gateway() {
+async fn http_sender_posts_the_record_to_the_saved_gateway() {
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
@@ -429,7 +429,7 @@ async fn curl_posts_the_record_to_the_saved_gateway() {
     });
     let dir = TempDir::new();
     remember_gateway(&dir.0, &base);
-    let sender = CurlSender::new(dir.0.clone());
+    let sender = HttpSender::new(dir.0.clone());
     assert!(matches!(
         sender.record(thread("t1", "Fix the build")).await,
         Err(SendError::RetryLater(_))

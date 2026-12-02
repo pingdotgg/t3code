@@ -826,6 +826,7 @@ mod tests {
         );
         let session = auth
             .authenticate_mcp_client(token["access_token"].as_str().unwrap())
+            .unwrap()
             .unwrap();
         assert_eq!(session.access, "auto");
         assert!(session.peer_link, "the session is a peer link");

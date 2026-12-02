@@ -1,37 +1,31 @@
 //! HTTP routes: the environment descriptor, pairing and auth, and the `/ws` upgrade.
 //! Shapes follow `packages/contracts/src/environmentHttp.ts` and `auth.ts`.
 
-use std::{collections::HashMap, net::SocketAddr, sync::Arc, time::Duration};
+pub mod controllers;
+pub mod middleware;
+
+use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use axum::{
-    Extension, Form, Json, Router,
-    extract::{ConnectInfo, Path, Query, Request, State},
+    Json, Router,
+    extract::{Query, Request, State},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
-    middleware::{self, Next},
+    middleware::{self as axum_middleware, Next},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::get,
 };
-use serde::Deserialize;
 use serde_json::{Value, json};
 
-use conn_engine::{Engine, EngineError, ThreadHistory, ThreadTranscript};
-
-use conn_support::time::iso_from_ms;
+use conn_engine::Engine;
 
 use crate::{
-    auth::{
-        self, AccessChange, AuthStore, ClientInfo, ExchangeError, PairingRequest, Principal,
-        scope_response,
-    },
-    scopes,
+    auth::{self, AccessChange, AuthStore, Principal},
     session::{self, SessionOptions},
-    settings::BatchError,
-    table::{CallContext, Failure, MethodTable},
+    table::{CallContext, MethodTable},
 };
 
 pub const ORCHESTRATION_PROTOCOL_VERSION: u32 = 2;
 const ORCHESTRATION_PROTOCOL_QUERY_PARAM: &str = "orchestrationProtocol";
-const ORCHESTRATION_PROTOCOL_HEADER: &str = "x-t3-orchestration-protocol";
 /// The largest client message `/ws` accepts.
 pub const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 
@@ -59,54 +53,57 @@ impl std::fmt::Debug for AppState {
 }
 
 pub fn router(state: AppState) -> Router {
+    let laravel_router = match state.deps.laravel_app.as_ref() {
+        Some(app) => {
+            app.attach_state(state.clone());
+            app.router()
+        }
+        None => crate::laravel_app::router_for_state(state.clone()),
+    };
+    // Raw Axum streaming/specialized routes match first; all standard REST routes are served by
+    // the embedded Laravel router. CORS wraps the combined outermost router so every route
+    // (including Laravel routes and OPTIONS preflight) receives identical CORS headers.
     Router::new()
-        .route("/", get(root))
-        .route("/health", get(health))
-        .route("/.well-known/t3/environment", get(descriptor))
-        .route("/api/auth/session", get(session_state))
-        .route("/oauth/token", post(token))
-        .route("/api/auth/websocket-ticket", post(ticket))
-        .route("/api/auth/websocket-ticket/{use}", post(ticket_for))
-        .route("/api/auth/pairing-token", post(pairing_token))
-        .route("/api/auth/pairing-links/revoke", post(revoke_pairing_link))
-        .route("/api/auth/clients", get(clients))
-        .route("/api/auth/clients/revoke", post(revoke_client))
-        .route("/api/auth/clients/extend", post(extend_client))
-        .route("/api/auth/logout", post(logout))
-        .route(
-            "/api/auth/clients/revoke-others",
-            post(revoke_other_clients),
-        )
-        .route("/api/orchestration/shell", get(shell_snapshot))
-        .route("/api/projects/mutate", post(projects_mutate))
-        .route(
-            "/api/settings/provider-instances",
-            get(provider_instances).post(mutate_provider_instances),
-        )
-        .route(
-            "/api/orchestration/threads/{thread_id}",
-            get(thread_snapshot),
-        )
-        .route(
-            "/api/orchestration/threads/{thread_id}/transcript",
-            get(thread_transcript),
-        )
-        .route(
-            "/api/orchestration/threads/{thread_id}/history",
-            get(thread_history),
-        )
-        .route(
-            "/api/orchestration/threads/{thread_id}/outline",
-            get(thread_outline),
-        )
-        .route(
-            "/api/orchestration/threads/{thread_id}/window",
-            get(thread_window),
-        )
         .route("/ws", get(ws))
         .merge(crate::routes::router())
-        .layer(middleware::from_fn(cors))
         .with_state(state)
+        .fallback_service(laravel_router.layer(axum_middleware::from_fn(laravel_parity)))
+        .layer(axum_middleware::from_fn(cors))
+}
+
+/// Original `x-forwarded-proto` header captured before Laravel's `TrustProxies` runs, so
+/// `OAuthMcpController` sees the exact proxy scheme even when `ConnectInfo<SocketAddr>` is
+/// absent (such as in unit tests).
+#[derive(Clone, Debug)]
+pub struct ForwardedProto(pub(crate) Option<String>);
+
+/// Preserves exact Axum path matching and `405 Method Not Allowed` empty-body semantics for
+/// routes served by the embedded Laravel router:
+/// - Rejects non-root trailing slashes (e.g. `/health/`) with `404` instead of normalizing.
+/// - Captures `x-forwarded-proto` before Laravel's `TrustProxies` runs.
+/// - Strips Laravel's negotiated error body on `405`, preserving the `Allow` header.
+async fn laravel_parity(mut request: Request, next: Next) -> Response {
+    let path = request.uri().path();
+    if path.len() > 1 && path.ends_with('/') {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let forwarded_proto = request
+        .headers()
+        .get("x-forwarded-proto")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    request
+        .extensions_mut()
+        .insert(ForwardedProto(forwarded_proto));
+    let response = next.run(request).await;
+    if response.status() == StatusCode::METHOD_NOT_ALLOWED {
+        let mut empty = StatusCode::METHOD_NOT_ALLOWED.into_response();
+        if let Some(allow) = response.headers().get(header::ALLOW) {
+            empty.headers_mut().insert(header::ALLOW, allow.clone());
+        }
+        return empty;
+    }
+    response
 }
 
 /// Packaged T3 allows any origin: credentials are bearer tokens, never cookies.
@@ -138,231 +135,7 @@ async fn cors(request: Request, next: Next) -> Response {
     response
 }
 
-/// The T3 server serves its web client here. This server has none (clients are the Conn apps),
-/// but the root must still answer 2xx: Conn desktop's SSH setup (`__ssh-helper wait-ready`,
-/// `packages/ssh`) probes `GET /` on the host's loopback server before it reuses it, and
-/// without a 2xx it would neither attach nor start a second server.
-async fn root() -> Response {
-    (
-        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-        "<!doctype html><meta charset=\"utf-8\"><title>Conn Server</title>\
-         <p>This is a Conn Server. Connect to it from a Conn app.</p>\n",
-    )
-        .into_response()
-}
-
-async fn health(State(state): State<AppState>) -> Json<Value> {
-    let coverage = state.table.coverage();
-    // The T3 server has no `/health`; this route is how a caller tells the Conn Server apart.
-    Json(json!({
-        "status": "ok",
-        "server": "conn-server",
-        "version": env!("CARGO_PKG_VERSION"),
-        "contractDigest": conn_contract::contract_digest(),
-        "methods": { "implemented": coverage.implemented, "total": coverage.total },
-    }))
-}
-
-async fn descriptor(State(state): State<AppState>) -> Json<Value> {
-    Json(state.descriptor.borrow().clone())
-}
-
-async fn session_state(State(state): State<AppState>, headers: HeaderMap) -> Json<Value> {
-    let principal = match bearer(&headers).map(str::to_owned) {
-        Some(token) => state
-            .auth
-            .blocking(move |auth| auth.authenticate_bearer(&token))
-            .await
-            .ok()
-            .flatten(),
-        None => None,
-    };
-    let Some(principal) = principal else {
-        return Json(json!({ "authenticated": false, "auth": state.auth.descriptor() }));
-    };
-    let mut body = scope_response(&principal.scopes);
-    body["authenticated"] = json!(true);
-    body["auth"] = state.auth.descriptor();
-    body["sessionMethod"] = json!("bearer-access-token");
-    body["expiresAt"] = json!(iso_from_ms(principal.expires_at_ms));
-    Json(body)
-}
-
-/// `AuthTokenExchangeRequest`, form encoded.
-#[derive(Deserialize)]
-struct TokenRequest {
-    grant_type: String,
-    subject_token: String,
-    subject_token_type: String,
-    requested_token_type: String,
-    scope: Option<String>,
-    client_label: Option<String>,
-    client_device_type: Option<String>,
-    client_os: Option<String>,
-}
-
-const GRANT_TYPE: &str = "urn:ietf:params:oauth:grant-type:token-exchange";
-const ACCESS_TOKEN_TYPE: &str = "urn:ietf:params:oauth:token-type:access_token";
-const BOOTSTRAP_TOKEN_TYPE: &str = "urn:t3:params:oauth:token-type:environment-bootstrap";
-
-/// `CREDENTIAL_RESPONSE_HEADERS`: no cache may keep a response that carries a credential.
-fn no_store(mut response: Response) -> Response {
-    let headers = response.headers_mut();
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    headers.insert(header::PRAGMA, HeaderValue::from_static("no-cache"));
-    response
-}
-
-async fn token(
-    State(state): State<AppState>,
-    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
-    headers: HeaderMap,
-    Form(request): Form<TokenRequest>,
-) -> Response {
-    // The exchange writes `auth.json` and may read T3's pairing table: blocking work.
-    let exchanged =
-        tokio::task::spawn_blocking(move || exchange_token(&state, peer, &headers, request)).await;
-    no_store(exchanged.unwrap_or_else(|_| internal_reason("access_token_issuance_failed")))
-}
-
-fn exchange_token(
-    state: &AppState,
-    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
-    headers: &HeaderMap,
-    request: TokenRequest,
-) -> Response {
-    if request.grant_type != GRANT_TYPE
-        || request.subject_token_type != BOOTSTRAP_TOKEN_TYPE
-        || request.requested_token_type != ACCESS_TOKEN_TYPE
-    {
-        return error(
-            StatusCode::BAD_REQUEST,
-            "EnvironmentRequestInvalidError",
-            "invalid_request",
-            "invalid_command",
-        );
-    }
-    // A DPoP client expects a key-bound token. A bearer token would drop that binding,
-    // so refuse before the code is spent.
-    if headers.contains_key("dpop") {
-        return auth_invalid("invalid_credential");
-    }
-    let requested: Option<Vec<String>> = request
-        .scope
-        .as_deref()
-        .map(|scope| scope.split_whitespace().map(str::to_owned).collect());
-    let device_type = request.client_device_type.filter(|d| {
-        matches!(
-            d.as_str(),
-            "desktop" | "mobile" | "tablet" | "bot" | "unknown"
-        )
-    });
-    let client = ClientInfo::from_request(
-        request.client_label,
-        device_type,
-        request.client_os.filter(|o| !o.trim().is_empty()),
-        headers
-            .get(header::USER_AGENT)
-            .and_then(|v| v.to_str().ok()),
-        peer.map(|Extension(ConnectInfo(addr))| addr.ip().to_canonical().to_string()),
-    );
-    match state
-        .auth
-        .exchange(&request.subject_token, requested.as_deref(), client)
-    {
-        Ok(issued) => Json(json!({
-            "access_token": issued.token,
-            "issued_token_type": ACCESS_TOKEN_TYPE,
-            "token_type": "Bearer",
-            "expires_in": issued.principal.expires_at_ms.saturating_sub(conn_support::time::now_ms()) / 1000,
-            "scope": issued.principal.scopes.join(" "),
-        }))
-        .into_response(),
-        Err(ExchangeError::InvalidCredential) => auth_invalid("invalid_credential"),
-        Err(ExchangeError::InvalidScope) => error(
-            StatusCode::BAD_REQUEST,
-            "EnvironmentRequestInvalidError",
-            "invalid_request",
-            "invalid_scope",
-        ),
-        Err(ExchangeError::ScopeNotGranted) => error(
-            StatusCode::BAD_REQUEST,
-            "EnvironmentRequestInvalidError",
-            "invalid_request",
-            "scope_not_granted",
-        ),
-        Err(ExchangeError::Storage) => internal_reason("access_token_issuance_failed"),
-    }
-}
-
-async fn ticket(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    issue_ticket(&state, &headers, None).await
-}
-
-async fn ticket_for(
-    State(state): State<AppState>,
-    Path(route): Path<String>,
-    headers: HeaderMap,
-) -> Response {
-    if route != "rpc" && route != "media" {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-    issue_ticket(&state, &headers, Some(&route)).await
-}
-
-async fn issue_ticket(state: &AppState, headers: &HeaderMap, route: Option<&str>) -> Response {
-    let Some(token) = bearer(headers).map(str::to_owned) else {
-        return auth_invalid("missing_credential");
-    };
-    let route = route.map(str::to_owned);
-    let issued = state
-        .auth
-        .blocking(move |auth| auth.issue_ticket(&token, route.as_deref()))
-        .await;
-    match issued {
-        Ok(Some((ticket, expires_at_ms))) => no_store(
-            Json(json!({ "ticket": ticket, "expiresAt": iso_from_ms(expires_at_ms) }))
-                .into_response(),
-        ),
-        Ok(None) => auth_invalid("invalid_credential"),
-        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-    }
-}
-
-/// `AuthCreatePairingCredentialInput`, plus Conn's `sessionTtl` for the session the code grants.
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-struct PairingTokenRequest {
-    label: Option<String>,
-    scopes: Option<Vec<String>>,
-    access: Option<String>,
-    purpose: Option<String>,
-    /// Any JSON value, so `null` and numbers reach [`session_ttl`] and get its 400.
-    #[serde(default, deserialize_with = "present")]
-    session_ttl: Option<Value>,
-}
-
-/// A field that is present, `null` included; a missing one stays `None` (`serde(default)`).
-fn present<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
-    Value::deserialize(deserializer).map(Some)
-}
-
-/// A request's `sessionTtl`: only the string `until-revoked` is taken.
-fn session_ttl(value: &Value) -> Option<u64> {
-    value.as_str().and_then(auth::parse_session_ttl)
-}
-
-/// A `sessionTtl` other than `until-revoked`: 400.
-fn invalid_session_ttl() -> Response {
-    error(
-        StatusCode::BAD_REQUEST,
-        "EnvironmentRequestInvalidError",
-        "invalid_session_ttl",
-        "session_ttl_must_be_until_revoked",
-    )
-}
-
-/// The bearer session behind a request, or the 401 refusing it (sync, for blocking tasks).
+/// The bearer session behind a request, or the 401/500 refusing it (sync, for blocking tasks).
 fn authenticated_blocking(
     state: &AppState,
     headers: &HeaderMap,
@@ -370,45 +143,23 @@ fn authenticated_blocking(
     let Some(token) = bearer(headers) else {
         return Err(Box::new(auth_invalid("missing_credential")));
     };
-    state
-        .auth
-        .authenticate_bearer(token)
-        .ok_or_else(|| Box::new(auth_invalid("invalid_credential")))
+    match state.auth.authenticate_bearer(token) {
+        Ok(Some(principal)) => Ok(principal),
+        Ok(None) => Err(Box::new(auth_invalid("invalid_credential"))),
+        Err(error) => {
+            eprintln!("conn-server: bearer auth check failed: {error}");
+            Err(Box::new(internal_reason("auth_verification_failed")))
+        }
+    }
 }
 
 /// The bearer session behind a request that needs `scope` (sync, for blocking tasks).
-fn require_scope_blocking(
+pub(crate) fn require_scope_blocking(
     state: &AppState,
     headers: &HeaderMap,
     scope: &str,
 ) -> Result<Principal, Box<Response>> {
     let principal = authenticated_blocking(state, headers)?;
-    if !principal.has_scope(scope) {
-        return Err(Box::new(scope_required(scope)));
-    }
-    Ok(principal)
-}
-
-/// The bearer session behind a request, checked off the Tokio reactor thread.
-async fn authenticated(state: &AppState, headers: &HeaderMap) -> Result<Principal, Box<Response>> {
-    let Some(token) = bearer(headers).map(str::to_owned) else {
-        return Err(Box::new(auth_invalid("missing_credential")));
-    };
-    let principal = state
-        .auth
-        .blocking(move |auth| auth.authenticate_bearer(&token))
-        .await
-        .map_err(|_| Box::new(StatusCode::INTERNAL_SERVER_ERROR.into_response()))?;
-    principal.ok_or_else(|| Box::new(auth_invalid("invalid_credential")))
-}
-
-/// The bearer session behind a request that needs `scope`, checked off the Tokio reactor thread.
-pub(crate) async fn require_scope(
-    state: &AppState,
-    headers: &HeaderMap,
-    scope: &str,
-) -> Result<Principal, Box<Response>> {
-    let principal = authenticated(state, headers).await?;
     if !principal.has_scope(scope) {
         return Err(Box::new(scope_required(scope)));
     }
@@ -430,7 +181,7 @@ fn scope_required_body(scope: &str) -> Value {
     })
 }
 
-fn internal(reason: &str, error: std::io::Error) -> Response {
+pub(crate) fn internal(reason: &str, error: std::io::Error) -> Response {
     eprintln!("conn-server: {reason}: {error}");
     Json(json!({
         "_tag": "EnvironmentInternalError",
@@ -441,686 +192,7 @@ fn internal(reason: &str, error: std::io::Error) -> Response {
     .with_status(StatusCode::INTERNAL_SERVER_ERROR)
 }
 
-/// `POST /api/auth/pairing-token`: a one-time link with the standard scopes or the ones named,
-/// each of which the caller must hold. Orbit's Gateway creates its device links here.
-async fn pairing_token(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    body: Option<Json<PairingTokenRequest>>,
-) -> Response {
-    // The auth store rereads and writes `auth.json` under a file lock: blocking work, off the
-    // runtime thread.
-    let request = body.map(|Json(b)| b).unwrap_or_default();
-    tokio::task::spawn_blocking(move || pairing_token_blocking(&state, &headers, request))
-        .await
-        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
-}
-
-fn pairing_token_blocking(
-    state: &AppState,
-    headers: &HeaderMap,
-    request: PairingTokenRequest,
-) -> Response {
-    let principal = match require_scope_blocking(state, headers, "access:write") {
-        Ok(principal) => principal,
-        Err(response) => return *response,
-    };
-    let session_ttl_ms = match &request.session_ttl {
-        None => None,
-        Some(ttl) => match session_ttl(ttl) {
-            Some(ms) => Some(ms),
-            None => return invalid_session_ttl(),
-        },
-    };
-    // A peer-link code (`peerLinkPairingCodes`): the scopes its access needs, spent only by a link.
-    if let (Some(access), Some("peer-link")) =
-        (request.access.as_deref(), request.purpose.as_deref())
-        && auth::is_mcp_access(access)
-    {
-        if let Some(missing) = auth::mcp_client_scopes(access)
-            .iter()
-            .find(|s| !principal.has_scope(s))
-        {
-            return scope_required(missing);
-        }
-        let label = request.label.filter(|l| !l.trim().is_empty());
-        let issued = match state
-            .auth
-            .issue_peer_link_pairing(access, label, session_ttl_ms)
-        {
-            Ok(issued) => issued,
-            Err(e) => return internal("pairing_credential_issuance_failed", e),
-        };
-        let mut body = json!({
-            "id": issued.id,
-            "credential": issued.code,
-            "expiresAt": iso_from_ms(issued.expires_at_ms),
-            "access": access,
-            "purpose": "peer-link",
-        });
-        if let Some(label) = issued.label {
-            body["label"] = json!(label);
-        }
-        return no_store(Json(body).into_response());
-    }
-    // MCP approval codes (`access` alone) are not served: only peer-link codes are. A
-    // `purpose` without its `access` matches no branch of `AuthCreatePairingCredentialInput`,
-    // so it is refused too, never issued as an ordinary pairing code.
-    if request.access.is_some() || request.purpose.is_some() {
-        return error(
-            StatusCode::BAD_REQUEST,
-            "EnvironmentRequestInvalidError",
-            "invalid_request",
-            "invalid_scope",
-        );
-    }
-    let scopes: Vec<String> = request.scopes.unwrap_or_else(|| {
-        auth::STANDARD_SCOPES
-            .iter()
-            .map(|s| s.to_string())
-            .collect()
-    });
-    let mut unique = scopes.clone();
-    unique.sort();
-    unique.dedup();
-    if scopes.is_empty()
-        || unique.len() != scopes.len()
-        || !scopes.iter().all(|s| auth::is_grant_scope(s))
-    {
-        return error(
-            StatusCode::BAD_REQUEST,
-            "EnvironmentRequestInvalidError",
-            "invalid_request",
-            "invalid_scope",
-        );
-    }
-    if let Some(missing) = scopes.iter().find(|s| !principal.has_scope(s)) {
-        return scope_required(missing);
-    }
-    let label = request.label.filter(|l| !l.trim().is_empty());
-    let issued = match state.auth.issue_pairing(PairingRequest {
-        scopes,
-        label,
-        ttl_ms: auth::PAIRING_CODE_TTL_MS,
-        session_ttl_ms,
-    }) {
-        Ok(issued) => issued,
-        Err(e) => return internal("pairing_credential_issuance_failed", e),
-    };
-    let mut body = json!({
-        "id": issued.id,
-        "credential": issued.code,
-        "expiresAt": iso_from_ms(issued.expires_at_ms),
-    });
-    if let Some(label) = issued.label {
-        body["label"] = json!(label);
-    }
-    // The T3 server sends no cache headers here; the body is a credential all the same.
-    no_store(Json(body).into_response())
-}
-
-#[derive(Deserialize)]
-struct IdRequest {
-    id: String,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SessionIdRequest {
-    session_id: String,
-}
-
-async fn revoke_pairing_link(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(request): Json<IdRequest>,
-) -> Response {
-    tokio::task::spawn_blocking(move || {
-        if let Err(response) = require_scope_blocking(&state, &headers, "access:write") {
-            return *response;
-        }
-        match state.auth.revoke_pairing_link(&request.id) {
-            Ok(revoked) => Json(json!({ "revoked": revoked })).into_response(),
-            Err(e) => internal("pairing_link_revoke_failed", e),
-        }
-    })
-    .await
-    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
-}
-
-/// `GET /api/auth/clients`: the Gateway checks a session's owner here before revoking it.
-async fn clients(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    tokio::task::spawn_blocking(move || {
-        match require_scope_blocking(&state, &headers, "access:read") {
-            Ok(principal) => {
-                Json(state.auth.client_sessions(Some(&principal.session_id))).into_response()
-            }
-            Err(response) => *response,
-        }
-    })
-    .await
-    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
-}
-
-async fn revoke_client(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(request): Json<SessionIdRequest>,
-) -> Response {
-    tokio::task::spawn_blocking(move || {
-        let principal = match require_scope_blocking(&state, &headers, "access:write") {
-            Ok(principal) => principal,
-            Err(response) => return *response,
-        };
-        match state
-            .auth
-            .revoke_session(Some(&principal.session_id), &request.session_id)
-        {
-            Ok(Ok(revoked)) => Json(json!({ "revoked": revoked })).into_response(),
-            Ok(Err(auth::RevokeCurrentSession)) => Json(json!({
-                "_tag": "EnvironmentOperationForbiddenError",
-                "code": "operation_forbidden",
-                "reason": "current_session_revoke_not_allowed",
-                "traceId": trace_id(),
-            }))
-            .with_status(StatusCode::FORBIDDEN),
-            Err(e) => internal("client_session_revoke_failed", e),
-        }
-    })
-    .await
-    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
-}
-
-/// `POST /api/auth/logout` (Conn only): ends the caller's own session, which
-/// `/api/auth/clients/revoke` refuses. Any session may call it, native or MCP. A repeat gets
-/// the usual 401, which a caller counts as done. Sessions here are bearer tokens, so no
-/// cookie to clear.
-async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    tokio::task::spawn_blocking(move || {
-        let Some(token) = bearer(&headers) else {
-            return auth_invalid("missing_credential");
-        };
-        match state.auth.logout(token) {
-            Ok(Some(id)) => {
-                no_store(Json(json!({ "sessionId": id, "revoked": true })).into_response())
-            }
-            Ok(None) => auth_invalid("invalid_credential"),
-            Err(e) => internal("client_session_revoke_failed", e),
-        }
-    })
-    .await
-    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ExtendRequest {
-    session_id: Option<String>,
-    /// Any JSON value, missing as `null`, so every value but `until-revoked` gets the 400.
-    #[serde(default)]
-    session_ttl: Value,
-}
-
-/// `POST /api/auth/clients/extend` (Conn only): moves a session's end out, the caller's own
-/// without `sessionId`. Orbit upgrades held sessions here instead of pairing again, and a
-/// peer link's holder upgrades its own MCP session.
-async fn extend_client(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(request): Json<ExtendRequest>,
-) -> Response {
-    tokio::task::spawn_blocking(move || extend_client_blocking(&state, &headers, request))
-        .await
-        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
-}
-
-fn extend_client_blocking(
-    state: &AppState,
-    headers: &HeaderMap,
-    request: ExtendRequest,
-) -> Response {
-    // A peer link's MCP session may extend itself, so links upgrade without a re-pair.
-    // Any other MCP session, and any `sessionId`, needs a native session with access:write.
-    let mcp = bearer(headers).and_then(|token| state.auth.authenticate_mcp_client(token));
-    let id = match (mcp, request.session_id) {
-        (Some(mcp), None) if mcp.peer_link => mcp.session_id,
-        (Some(_), _) => return scope_required("access:write"),
-        (None, session_id) => match require_scope_blocking(state, headers, "access:write") {
-            Ok(principal) => session_id.unwrap_or(principal.session_id),
-            Err(response) => return *response,
-        },
-    };
-    let Some(ttl_ms) = session_ttl(&request.session_ttl) else {
-        return invalid_session_ttl();
-    };
-    match state.auth.extend_session(&id, ttl_ms) {
-        Ok(Ok(expires_at_ms)) => Json(json!({
-            "sessionId": id,
-            "expiresAt": iso_from_ms(expires_at_ms),
-        }))
-        .into_response(),
-        Ok(Err(auth::ExtendError::NotFound)) => error(
-            StatusCode::NOT_FOUND,
-            "EnvironmentRequestInvalidError",
-            "invalid_request",
-            "client_session_not_found",
-        ),
-        Ok(Err(auth::ExtendError::CarriedFromT3)) => error(
-            StatusCode::CONFLICT,
-            "EnvironmentOperationForbiddenError",
-            "operation_forbidden",
-            "t3_session_extend_not_allowed",
-        ),
-        Err(e) => internal("client_session_extend_failed", e),
-    }
-}
-
-async fn revoke_other_clients(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    tokio::task::spawn_blocking(move || {
-        let principal = match require_scope_blocking(&state, &headers, "access:write") {
-            Ok(principal) => principal,
-            Err(response) => return *response,
-        };
-        match state.auth.revoke_other_sessions(&principal.session_id) {
-            Ok(count) => Json(json!({ "revokedCount": count })).into_response(),
-            Err(e) => internal("client_session_revoke_failed", e),
-        }
-    })
-    .await
-    .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
-}
-
-/// Checks what every `/api/orchestration/*` route requires: the protocol header, a bearer
-/// token with `orchestration:read`, and an engine.
-async fn orchestration_access(
-    state: &AppState,
-    headers: &HeaderMap,
-) -> Result<Arc<dyn Engine>, Box<Response>> {
-    if headers
-        .get(ORCHESTRATION_PROTOCOL_HEADER)
-        .and_then(|v| v.to_str().ok())
-        != Some("2")
-    {
-        return Err(Box::new(error(
-            StatusCode::BAD_REQUEST,
-            "EnvironmentRequestInvalidError",
-            "invalid_request",
-            "invalid_command",
-        )));
-    }
-    require_scope(state, headers, "orchestration:read").await?;
-    state
-        .engine
-        .clone()
-        .ok_or_else(|| Box::new(StatusCode::NOT_FOUND.into_response()))
-}
-
-fn snapshot_failed<E>(reason: &str, error: EngineError<E>) -> Response {
-    if let EngineError::Internal(message) = &error {
-        eprintln!("{reason}: {message}");
-    }
-    Json(json!({
-        "_tag": "EnvironmentInternalError",
-        "code": "internal_error",
-        "reason": reason,
-        "traceId": trace_id(),
-    }))
-    .with_status(StatusCode::INTERNAL_SERVER_ERROR)
-}
-
-/// `GET /api/orchestration/shell` (`answerShellSnapshot`): `{"resumable":true}` when the
-/// shell stream can resume from `resumeFrom`, else the snapshot with the query's omissions,
-/// as `subscribeShell` trims it.
-async fn shell_snapshot(
-    State(state): State<AppState>,
-    Query(query): Query<HashMap<String, String>>,
-    headers: HeaderMap,
-) -> Response {
-    let engine = match orchestration_access(&state, &headers).await {
-        Ok(engine) => engine,
-        Err(response) => return *response,
-    };
-    let flag = |name: &str| query.get(name).is_some_and(|v| v == "1");
-    let options = conn_engine::HttpShellQuery {
-        omit_idle_subagents: flag("omitIdleSubagents"),
-        omit_older_settled: flag("omitOlderSettled"),
-        // `Number.isSafeInteger(resumeFrom) && resumeFrom >= 0`.
-        resume_from: query
-            .get("resumeFrom")
-            .and_then(|v| v.parse::<u64>().ok())
-            .filter(|v| *v < (1 << 53)),
-    };
-    match engine.http_shell_snapshot(options).await {
-        Ok(Some(snapshot)) => Json(snapshot).into_response(),
-        Ok(None) => Json(json!({"resumable": true})).into_response(),
-        Err(error) => snapshot_failed("orchestration_snapshot_failed", error),
-    }
-}
-
-/// `GET /api/orchestration/threads/:threadId`. An unknown thread is a plain 404, never the
-/// structured not-found error, which would make the client mark the thread deleted.
-async fn thread_snapshot(
-    State(state): State<AppState>,
-    Path(thread_id): Path<String>,
-    headers: HeaderMap,
-) -> Response {
-    let engine = match orchestration_access(&state, &headers).await {
-        Ok(engine) => engine,
-        Err(response) => return *response,
-    };
-    match engine.thread_snapshot(thread_id.into()).await {
-        Ok(Some(snapshot)) => Json(snapshot).into_response(),
-        Ok(None) => StatusCode::NOT_FOUND.into_response(),
-        Err(error) => snapshot_failed("orchestration_thread_snapshot_failed", error),
-    }
-}
-
-async fn thread_outline(
-    State(state): State<AppState>,
-    Path(thread_id): Path<String>,
-    headers: HeaderMap,
-) -> Response {
-    let engine = match orchestration_access(&state, &headers).await {
-        Ok(engine) => engine,
-        Err(response) => return *response,
-    };
-    history_result(engine.thread_outline(thread_id.into()).await)
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct WindowQuery {
-    entry_id: String,
-}
-
-async fn thread_window(
-    State(state): State<AppState>,
-    Path(thread_id): Path<String>,
-    Query(query): Query<WindowQuery>,
-    headers: HeaderMap,
-) -> Response {
-    let engine = match orchestration_access(&state, &headers).await {
-        Ok(engine) => engine,
-        Err(response) => return *response,
-    };
-    history_result(engine.thread_window(thread_id.into(), query.entry_id).await)
-}
-
-fn history_result<T: serde::Serialize, E>(result: Result<Option<T>, EngineError<E>>) -> Response {
-    match result {
-        Ok(Some(value)) => Json(value).into_response(),
-        Ok(None) => StatusCode::NOT_FOUND.into_response(),
-        Err(error) => snapshot_failed("orchestration_thread_history_failed", error),
-    }
-}
-
-/// Full-thread exports at once, as T3's `transcriptExportPermits`: each holds a whole
-/// projection in memory.
-static TRANSCRIPT_EXPORTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
-
-/// `GET /api/orchestration/threads/:threadId/transcript` (`OrchestrationV2ThreadTranscript`):
-/// the thread's visible turn items for the composer's context import. As T3's
-/// `getThreadTranscript`, the items are the stored ones, not cut for transport. A transcript
-/// whose file (header line plus one JSON line per item) would pass
-/// `PROVIDER_SEND_TURN_MAX_FILE_BYTES` is refused with `thread_transcript_too_large`; the
-/// engine stops reading at that row (`Engine::thread_transcript`). An
-/// unknown thread is T3's `EnvironmentResourceNotFoundError`: the caller is a command, not the
-/// thread view.
-async fn thread_transcript(
-    State(state): State<AppState>,
-    Path(thread_id): Path<String>,
-    headers: HeaderMap,
-) -> Response {
-    let engine = match orchestration_access(&state, &headers).await {
-        Ok(engine) => engine,
-        Err(response) => return *response,
-    };
-    let Ok(_permit) = TRANSCRIPT_EXPORTS.acquire().await else {
-        return internal_reason("orchestration_thread_snapshot_failed");
-    };
-    let environment_id = state.descriptor.borrow()["environmentId"]
-        .as_str()
-        .unwrap_or("")
-        .to_owned();
-    let limit = conn_contract::PROVIDER_SEND_TURN_MAX_FILE_BYTES;
-    // The engine reads and encodes off the runtime thread, and stops at the limit.
-    match engine
-        .thread_transcript(thread_id.into(), environment_id, limit)
-        .await
-    {
-        Ok(ThreadTranscript::Body(body)) => (
-            [(
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("application/json"),
-            )],
-            body,
-        )
-            .into_response(),
-        Ok(ThreadTranscript::NotFound) => error(
-            StatusCode::NOT_FOUND,
-            "EnvironmentResourceNotFoundError",
-            "not_found",
-            "thread_not_found",
-        ),
-        Ok(ThreadTranscript::TooLarge) => error(
-            StatusCode::BAD_REQUEST,
-            "EnvironmentRequestInvalidError",
-            "invalid_request",
-            "thread_transcript_too_large",
-        ),
-        Err(error) => snapshot_failed("orchestration_thread_snapshot_failed", error),
-    }
-}
-
-/// `GET /api/orchestration/threads/:threadId/history?cursor=` (`OrchestrationV2ThreadHistoryPage`):
-/// the page before a bounded snapshot's or an earlier page's cursor (T3's `threadHistoryPage`).
-/// `view=conversation` leaves work rows out. Work folding (`deferWork`, `view=work`) is not
-/// served: this server's snapshots fold no work.
-async fn thread_history(
-    State(state): State<AppState>,
-    Path(thread_id): Path<String>,
-    Query(query): Query<HashMap<String, String>>,
-    headers: HeaderMap,
-) -> Response {
-    let engine = match orchestration_access(&state, &headers).await {
-        Ok(engine) => engine,
-        Err(response) => return *response,
-    };
-    let invalid = || {
-        error(
-            StatusCode::BAD_REQUEST,
-            "EnvironmentRequestInvalidError",
-            "invalid_request",
-            "invalid_history_cursor",
-        )
-    };
-    let Some(cursor) = query.get("cursor").cloned() else {
-        return invalid();
-    };
-    let view = match query.get("view").map(String::as_str) {
-        Some("messages") => conn_engine::HistoryView::Messages,
-        Some("conversation") => conn_engine::HistoryView::Conversation,
-        _ => conn_engine::HistoryView::Timeline,
-    };
-    match engine
-        .thread_history_page(
-            thread_id.into(),
-            cursor,
-            query.get("throughEntryId").cloned(),
-            view,
-        )
-        .await
-    {
-        Ok(ThreadHistory::Page(page)) => Json(page).into_response(),
-        Ok(ThreadHistory::NotFound) => error(
-            StatusCode::NOT_FOUND,
-            "EnvironmentResourceNotFoundError",
-            "not_found",
-            "thread_not_found",
-        ),
-        Ok(ThreadHistory::InvalidCursor) => invalid(),
-        Err(error) => snapshot_failed("orchestration_thread_history_failed", error),
-    }
-}
-
-/// `POST /api/projects/mutate`: `projects.mutate` over HTTP, so `conn-server project add`
-/// reaches a running server without a WebSocket (Orbit adds its project this way). The body
-/// is the method's payload. It needs the same scopes as over `/ws`
-/// (`requiredScopesForProjectMutation`): changing scripts, which run on the host, takes
-/// `settings:write` too. Errors answer as `project/http.ts` does.
-async fn projects_mutate(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(body): Json<Value>,
-) -> Response {
-    let principal = match authenticated(&state, &headers).await {
-        Ok(principal) => principal,
-        Err(response) => return *response,
-    };
-    let context = CallContext {
-        principal: Some(Arc::new(principal)),
-        ..CallContext::default()
-    };
-    if let Err(failure) = scopes::check("projects.mutate", &context, &body) {
-        let (Failure::Fail(error) | Failure::Die(error)) = failure;
-        let scope = error
-            .get("requiredPermission")
-            .and_then(Value::as_str)
-            .unwrap_or("orchestration:operate");
-        return scope_required(scope);
-    }
-    let Some(engine) = &state.engine else {
-        return StatusCode::SERVICE_UNAVAILABLE.into_response();
-    };
-    match engine.call("projects.mutate", body).await {
-        Ok(result) => Json(result).into_response(),
-        Err(EngineError::Rejected(error)) if is_invalid_project_command(&error) => error_invalid(),
-        Err(EngineError::Rejected(error)) => {
-            eprintln!("conn-server: project_mutation_failed: {error}");
-            internal_reason("project_mutation_failed")
-        }
-        Err(EngineError::Internal(message)) => {
-            eprintln!("conn-server: project_mutation_failed: {message}");
-            internal_reason("project_mutation_failed")
-        }
-    }
-}
-
-const PROVIDERS_MANAGE: &str = "providers:manage";
-
-/// `GET /api/settings/provider-instances`: `providerInstances` of the settings as
-/// `server.getSettings` sends them, secrets left out. Orbit reads what it provisioned here.
-async fn provider_instances(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Err(response) = require_providers_manage(&state, &headers).await {
-        return *response;
-    }
-    let Some(environment) = &state.deps.environment else {
-        return engine_unavailable();
-    };
-    crate::settings::refresh(environment).await;
-    provider_instances_view(&environment.settings.for_client())
-}
-
-/// `POST /api/settings/provider-instances` (ADR 0274): up to 32 `providerInstanceMutation`s
-/// of `server.updateSettings`, applied in order and saved once with one revision and the live
-/// reconcile (`SettingsStore::apply_provider_instances`). A failed mutation saves nothing.
-/// The credential and the engine are checked before the body is read. The body holds
-/// secrets: nothing here logs it.
-async fn mutate_provider_instances(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    body: axum::body::Body,
-) -> Response {
-    if let Err(response) = require_providers_manage(&state, &headers).await {
-        return *response;
-    }
-    let (Some(_), Some(environment)) = (&state.engine, &state.deps.environment) else {
-        return engine_unavailable();
-    };
-    let Ok(body) = axum::body::to_bytes(body, MAX_MESSAGE_BYTES).await else {
-        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
-    };
-    let mutations = match provider_instance_mutations(&body) {
-        Ok(mutations) => mutations,
-        Err(message) => return invalid_mutation(0, message),
-    };
-    let environment = environment.clone();
-    let saved = tokio::task::spawn_blocking(move || {
-        environment.settings.apply_provider_instances(mutations)
-    })
-    .await;
-    match saved {
-        Ok(Ok(view)) => provider_instances_view(&view),
-        Ok(Err(BatchError::Invalid { index, message })) => invalid_mutation(index, &message),
-        Ok(Err(BatchError::Failed(error))) => {
-            eprintln!(
-                "conn-server: provider_instances_update_failed: {}",
-                error.operation
-            );
-            internal_reason("provider_instances_update_failed")
-        }
-        Err(_) => internal_reason("provider_instances_update_failed"),
-    }
-}
-
-/// [`require_scope`] for `providers:manage`; the 403 also carries the `scope_required` reason
-/// that ADR 0274 names.
-async fn require_providers_manage(
-    state: &AppState,
-    headers: &HeaderMap,
-) -> Result<(), Box<Response>> {
-    let principal = authenticated(state, headers).await?;
-    if principal.has_scope(PROVIDERS_MANAGE) {
-        return Ok(());
-    }
-    let mut body = scope_required_body(PROVIDERS_MANAGE);
-    body["reason"] = json!("scope_required");
-    Err(Box::new(Json(body).with_status(StatusCode::FORBIDDEN)))
-}
-
-/// The request's `mutations` list; each one is checked in order by the settings store.
-fn provider_instance_mutations(body: &[u8]) -> Result<Vec<Value>, &'static str> {
-    let body: Value = serde_json::from_slice(body).map_err(|_| "the body is not JSON")?;
-    match body.get("mutations") {
-        Some(Value::Array(mutations)) => Ok(mutations.clone()),
-        _ => Err("the body holds no mutations list"),
-    }
-}
-
-/// `{"providerInstances": …}` from a client view of the settings.
-fn provider_instances_view(settings: &Value) -> Response {
-    let instances = settings
-        .get("providerInstances")
-        .cloned()
-        .unwrap_or_else(|| json!({}));
-    Json(json!({ "providerInstances": instances })).into_response()
-}
-
-/// ADR 0274's 400 body, exactly: Orbit's Gateway reads `reason` and `index`.
-fn invalid_mutation(index: usize, message: &str) -> Response {
-    Json(json!({ "reason": "invalid_mutation", "index": index, "message": message }))
-        .with_status(StatusCode::BAD_REQUEST)
-}
-
-/// ADR 0274's 503 body, exactly.
-fn engine_unavailable() -> Response {
-    Json(json!({ "reason": "engine_unavailable" })).with_status(StatusCode::SERVICE_UNAVAILABLE)
-}
-
-/// `failProjectMutation`: a project the request names wrongly is the caller's error.
-fn is_invalid_project_command(error: &Value) -> bool {
-    matches!(
-        error["cause"]["_tag"].as_str(),
-        Some(
-            "ProjectNotFoundError"
-                | "ProjectConflictError"
-                | "ProjectNotEmptyError"
-                | "ProjectInvalidError"
-        )
-    )
-}
-
-fn error_invalid() -> Response {
+pub(crate) fn error_invalid() -> Response {
     error(
         StatusCode::BAD_REQUEST,
         "EnvironmentRequestInvalidError",
@@ -1157,14 +229,18 @@ async fn ws(
         }))
         .with_status(StatusCode::UPGRADE_REQUIRED);
     }
-    let Some(principal) = authenticate_upgrade(&state, &query, &headers, "rpc").await else {
-        let reason =
-            if query.contains_key("wsTicket") || headers.contains_key(header::AUTHORIZATION) {
-                "invalid_credential"
-            } else {
-                "missing_credential"
-            };
-        return auth_invalid(reason);
+    let principal = match authenticate_upgrade(&state, &query, &headers, "rpc").await {
+        Ok(Some(principal)) => principal,
+        Ok(None) => {
+            let reason =
+                if query.contains_key("wsTicket") || headers.contains_key(header::AUTHORIZATION) {
+                    "invalid_credential"
+                } else {
+                    "missing_credential"
+                };
+            return auth_invalid(reason);
+        }
+        Err(response) => return *response,
     };
     let session_id = principal.session_id.clone();
     let options = SessionOptions {
@@ -1210,9 +286,17 @@ pub(crate) async fn revoked(auth: &Arc<AuthStore>, session_id: &str) {
     let session_active = || {
         let id = session_id.to_owned();
         async move {
-            auth.blocking(move |auth| auth.session_active(&id))
-                .await
-                .unwrap_or(true)
+            match auth.blocking(move |auth| auth.session_active(&id)).await {
+                Ok(Ok(active)) => active,
+                Ok(Err(error)) => {
+                    eprintln!("conn-server: failed to verify active session: {error}");
+                    false
+                }
+                Err(error) => {
+                    eprintln!("conn-server: active session check task failed: {error}");
+                    false
+                }
+            }
         }
     };
     loop {
@@ -1237,12 +321,13 @@ pub(crate) async fn revoked(auth: &Arc<AuthStore>, session_id: &str) {
 }
 
 /// `authenticateWebSocketUpgrade`: a ticket for the route's scope, else a bearer header.
+/// Fails closed with a `500 EnvironmentInternalError` response when the auth store cannot be read.
 pub(crate) async fn authenticate_upgrade(
     state: &AppState,
     query: &HashMap<String, String>,
     headers: &HeaderMap,
     scope: &str,
-) -> Option<Principal> {
+) -> Result<Option<Principal>, Box<Response>> {
     let ticket = query
         .get("wsTicket")
         .map(|t| t.trim())
@@ -1253,21 +338,33 @@ pub(crate) async fn authenticate_upgrade(
         .then(|| bearer(headers).map(str::to_owned))
         .flatten();
     if ticket.is_none() && bearer_token.is_none() {
-        return None;
+        return Ok(None);
     }
     let scope = scope.to_owned();
-    state
+    match state
         .auth
         .blocking(move |auth| match ticket {
             Some(ticket) => auth.authenticate_ticket(&ticket, &scope),
-            None => bearer_token.and_then(|t| auth.authenticate_bearer(&t)),
+            None => match bearer_token {
+                Some(t) => auth.authenticate_bearer(&t),
+                None => Ok(None),
+            },
         })
         .await
-        .ok()
-        .flatten()
+    {
+        Ok(Ok(principal)) => Ok(principal),
+        Ok(Err(error)) => {
+            eprintln!("conn-server: websocket upgrade auth failed: {error}");
+            Err(Box::new(internal_reason("auth_verification_failed")))
+        }
+        Err(error) => {
+            eprintln!("conn-server: websocket upgrade auth task failed: {error}");
+            Err(Box::new(internal_reason("auth_verification_failed")))
+        }
+    }
 }
 
-fn bearer(headers: &HeaderMap) -> Option<&str> {
+pub(crate) fn bearer(headers: &HeaderMap) -> Option<&str> {
     let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
     let (scheme, token) = value.split_once(' ')?;
     scheme
@@ -1276,7 +373,7 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
         .filter(|t| !t.is_empty())
 }
 
-fn trace_id() -> String {
+pub(crate) fn trace_id() -> String {
     auth::random_hex(16)
 }
 
@@ -1289,7 +386,7 @@ pub(crate) fn auth_invalid(reason: &str) -> Response {
     )
 }
 
-fn error(status: StatusCode, tag: &str, code: &str, reason: &str) -> Response {
+pub(crate) fn error(status: StatusCode, tag: &str, code: &str, reason: &str) -> Response {
     Json(json!({ "_tag": tag, "code": code, "reason": reason, "traceId": trace_id() }))
         .with_status(status)
 }
@@ -1306,6 +403,9 @@ impl<T: IntoResponse> WithStatus for T {
 
 #[cfg(test)]
 mod tests {
+    use crate::auth::ClientInfo;
+    use conn_support::time::iso_from_ms;
+
     /// A thaw after a freeze in which the monotonic clock ran on: one tick, then the period.
     #[tokio::test(flavor = "current_thread", start_paused = true)]
     async fn a_check_fires_once_after_a_long_freeze() {
@@ -1659,10 +759,10 @@ mod tests {
             "GET {url}&wsTicket=%20%20 HTTP/1.1\r\n{UPGRADE}\r\nauthorization: Bearer {read}"
         );
         assert_eq!(call(addr, &blank_ticket, "").await.0, 404);
-        let ticket = auth.issue_ticket(&read, Some("rpc")).unwrap().0;
+        let ticket = auth.issue_ticket(&read, Some("rpc")).unwrap().unwrap().0;
         let head = format!("GET {url}&wsTicket={ticket} HTTP/1.1\r\n{UPGRADE}");
         assert_eq!(call(addr, &head, "").await.0, 401);
-        let ticket = auth.issue_ticket(&read, Some("media")).unwrap().0;
+        let ticket = auth.issue_ticket(&read, Some("media")).unwrap().unwrap().0;
         let head = format!("GET {url}&wsTicket={ticket} HTTP/1.1\r\n{UPGRADE}");
         assert_eq!(call(addr, &head, "").await.0, 404);
         assert_eq!(
@@ -2038,12 +1138,13 @@ mod tests {
     /// The contract's bodies: `{reason, index, message}` and nothing else.
     fn assert_invalid(status: u16, body: &Value, index: usize) {
         assert_eq!(status, 400, "{body}");
-        let keys: Vec<&str> = body
+        let mut keys: Vec<&str> = body
             .as_object()
             .unwrap()
             .keys()
             .map(String::as_str)
             .collect();
+        keys.sort_unstable();
         assert_eq!(keys, ["index", "message", "reason"], "{body}");
         assert_eq!(body["reason"], "invalid_mutation");
         assert_eq!(body["index"], index, "{body}");
@@ -3486,6 +2587,7 @@ done
         let before = auth
             .authenticate_bearer(&device.token)
             .unwrap()
+            .unwrap()
             .expires_at_ms;
         let device_head = format!(
             "POST /api/auth/clients/extend HTTP/1.1\r\nauthorization: Bearer {}\r\ncontent-type: application/json",
@@ -3507,6 +2609,7 @@ done
         }
         assert_eq!(
             auth.authenticate_bearer(&device.token)
+                .unwrap()
                 .unwrap()
                 .expires_at_ms,
             before
@@ -3580,6 +2683,7 @@ done
         assert!(
             auth.authenticate_bearer(&device.token)
                 .unwrap()
+                .unwrap()
                 .expires_at_ms
                 > admin.principal.expires_at_ms + auth::SESSION_TTL_MS
         );
@@ -3600,7 +2704,7 @@ done
         let theirs = format!(r#"{{"sessionId":"{}"}}"#, device.principal.session_id);
         let (status, body) = post("/api/auth/clients/revoke", &theirs).await;
         assert_eq!((status, body.as_str()), (200, r#"{"revoked":true}"#));
-        assert!(auth.authenticate_bearer(&device.token).is_none());
+        assert!(auth.authenticate_bearer(&device.token).unwrap().is_none());
 
         let unused = auth
             .issue_pairing_code(None, auth::PAIRING_CODE_TTL_MS)
@@ -3626,7 +2730,7 @@ done
             changes.try_recv().unwrap(),
             AccessChange::ClientRemoved(held.principal.session_id.clone())
         );
-        assert!(auth.authenticate_bearer(&held.token).is_none());
+        assert!(auth.authenticate_bearer(&held.token).unwrap().is_none());
         let (status, _) = call(addr, &logout, "").await;
         assert_eq!(status, 401);
         let (status, _) = call(
@@ -3656,7 +2760,10 @@ done
                 ClientInfo::default(),
             )
             .unwrap();
-        let (ticket, _) = auth.issue_ticket(&session.token, Some("rpc")).unwrap();
+        let (ticket, _) = auth
+            .issue_ticket(&session.token, Some("rpc"))
+            .unwrap()
+            .unwrap();
         let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
         let request = format!(
             "GET /ws?orchestrationProtocol=2&wsTicket={ticket} HTTP/1.1\r\nhost: {addr}\r\n{UPGRADE}\r\n\r\n"
@@ -4011,10 +3118,8 @@ done
 
     /// A storage failure in the exchange is the server's fault (`access_token_issuance_failed`),
     /// never a bad credential.
-    #[cfg(unix)]
     #[tokio::test(flavor = "current_thread")]
     async fn a_storage_failure_in_the_exchange_answers_500() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("conn-server-http-ro-{}", auth::random_hex(6)));
         std::fs::create_dir_all(&dir).unwrap();
         let auth = AuthStore::open(dir.join("auth.json")).unwrap();
@@ -4038,9 +3143,25 @@ done
             "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Atoken-exchange&subject_token={code}&subject_token_type=urn%3At3%3Aparams%3Aoauth%3Atoken-type%3Aenvironment-bootstrap&requested_token_type=urn%3Aietf%3Aparams%3Aoauth%3Atoken-type%3Aaccess_token"
         );
         let head = "POST /oauth/token HTTP/1.1\r\ncontent-type: application/x-www-form-urlencoded";
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let app = auth.app_handle_for_test().unwrap().clone();
+        app.scope(async || {
+            laravel::db::query!(
+                "CREATE TRIGGER fail_http_auth_insert BEFORE INSERT ON auth_sessions
+                 BEGIN SELECT RAISE(ABORT, 'simulated storage failure'); END"
+            )
+            .statement()
+            .await
+        })
+        .await
+        .unwrap();
         let (status, body) = call(addr, head, &form).await;
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        app.scope(async || {
+            laravel::db::query!("DROP TRIGGER fail_http_auth_insert")
+                .statement()
+                .await
+        })
+        .await
+        .unwrap();
         assert_eq!(status, 500, "{body}");
         assert_eq!(
             serde_json::from_str::<Value>(&body).unwrap()["reason"],
@@ -4144,6 +3265,10 @@ done
 
     /// Blocking `AuthStore` disk I/O (lock contention on `auth.lock`) must run on the blocking
     /// pool so `/health` stays responsive on the single-threaded Tokio reactor.
+    #[expect(
+        clippy::await_holding_lock,
+        reason = "test intentionally holds auth write_lock across await to verify revoke endpoints block on spawn_blocking, not the reactor"
+    )]
     #[tokio::test(flavor = "current_thread")]
     async fn revoke_endpoints_do_not_block_the_single_threaded_reactor() {
         let dir = std::env::temp_dir().join(format!("conn-http-nonblock-{}", auth::random_hex(6)));
@@ -4184,15 +3309,8 @@ done
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move { axum::serve(listener, router(state)).await });
 
-        // Hold `auth.lock` exclusively from another thread while sending revoke requests.
-        let lock_path = file.with_extension("lock");
-        let lock_file = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&lock_path)
-            .unwrap();
-        lock_file.lock().unwrap();
+        // Hold the auth store's write lock so revoke requests block inside `spawn_blocking`.
+        let lock_file = auth.lock_writes_for_test();
 
         let revoke_link_head = format!(
             "POST /api/auth/pairing-links/revoke HTTP/1.1\r\nauthorization: Bearer {}\r\ncontent-type: application/json",
@@ -4249,7 +3367,7 @@ done
             serde_json::from_str::<Value>(&others_resp).unwrap()["revokedCount"],
             json!(1)
         );
-        assert!(auth.authenticate_bearer(&other.token).is_none());
+        assert!(auth.authenticate_bearer(&other.token).unwrap().is_none());
 
         // External CLI writes are still observed via `refresh_read` on HTTP read endpoints.
         let cli = AuthStore::open(file).unwrap();
@@ -4274,6 +3392,390 @@ done
         assert_eq!(
             serde_json::from_str::<Value>(&sess_body).unwrap()["authenticated"],
             json!(true)
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Finding 5: HTTP guards (`GET /api/auth/clients`, `GET /api/auth/session`,
+    /// `POST /api/auth/websocket-ticket`, `GET /ws`) must fail closed with `500`
+    /// (`EnvironmentInternalError`) when `AuthStore` refresh fails, rather than authorizing a
+    /// previously cached bearer token from stale in-memory state.
+    #[tokio::test]
+    async fn http_guards_return_500_on_auth_refresh_failure() {
+        let dir = std::env::temp_dir().join(format!(
+            "conn-http-auth-fail-closed-{}",
+            auth::random_hex(6)
+        ));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let file = dir.join("auth.json");
+        let auth = AuthStore::open(file).expect("open auth store");
+        let session = auth
+            .issue_session(auth::SessionRequest {
+                scopes: vec!["access:read".into(), "orchestration:read".into()],
+                label: Some("cached-http-client".into()),
+                subject: None,
+                ttl_ms: auth::SESSION_TTL_MS,
+            })
+            .expect("issue session");
+        let state = AppState {
+            table: Arc::new(MethodTable::new()),
+            auth: Arc::clone(&auth),
+            descriptor: tokio::sync::watch::channel(json!({})).1,
+            engine: None,
+            deps: Default::default(),
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind test listener");
+        let addr = listener.local_addr().expect("local addr");
+        tokio::spawn(async move { axum::serve(listener, router(state)).await });
+
+        let bearer_header = format!("authorization: Bearer {}", session.token);
+        let (status, body) = call(
+            addr,
+            &format!("GET /api/auth/clients HTTP/1.1\r\n{bearer_header}"),
+            "",
+        )
+        .await;
+        assert_eq!(
+            status, 200,
+            "cached session should work before DB failure: {body}"
+        );
+
+        // Break `auth_meta` to force SQLite refresh errors on every authorization check.
+        let app = auth.app_handle_for_test().expect("app handle").clone();
+        app.scope(async || {
+            laravel::db::query!("DROP TABLE auth_meta")
+                .statement()
+                .await
+        })
+        .await
+        .expect("drop auth_meta");
+
+        for (label, head) in [
+            (
+                "clients",
+                format!("GET /api/auth/clients HTTP/1.1\r\n{bearer_header}"),
+            ),
+            (
+                "session",
+                format!("GET /api/auth/session HTTP/1.1\r\n{bearer_header}"),
+            ),
+            (
+                "websocket-ticket",
+                format!("POST /api/auth/websocket-ticket HTTP/1.1\r\n{bearer_header}"),
+            ),
+            (
+                "ws",
+                format!("GET /ws?orchestrationProtocol=2 HTTP/1.1\r\n{bearer_header}\r\n{UPGRADE}"),
+            ),
+        ] {
+            let (status, body) = call(addr, &head, "").await;
+            assert_eq!(
+                status, 500,
+                "{label} must fail closed with 500 on auth refresh error: {body}"
+            );
+            let parsed: Value = serde_json::from_str(&body).expect("json error body");
+            assert_eq!(
+                parsed["_tag"], "EnvironmentInternalError",
+                "{label} must return EnvironmentInternalError"
+            );
+            assert_eq!(
+                parsed["code"], "internal_error",
+                "{label} must return internal_error code"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn trailing_slash_returns_404_and_method_not_allowed_has_empty_body_and_allow_header() {
+        let (addr, _auth) = serve().await;
+
+        let (status, _) = call(addr, "GET /health/ HTTP/1.1", "").await;
+        assert_eq!(status, 404, "trailing slash on /health/ must return 404");
+
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        stream
+            .write_all(b"POST /health HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        let mut raw = String::new();
+        stream.read_to_string(&mut raw).await.unwrap();
+        let (head, body) = raw.split_once("\r\n\r\n").expect("HTTP response");
+        assert!(
+            head.starts_with("HTTP/1.1 405 "),
+            "POST /health must return 405, got: {head}"
+        );
+        assert!(
+            body.is_empty(),
+            "405 response body must be empty, got: {body:?}"
+        );
+        let has_allow = head
+            .lines()
+            .any(|line| line.to_ascii_lowercase().starts_with("allow:"));
+        assert!(has_allow, "405 response must preserve Allow header: {head}");
+    }
+
+    #[tokio::test]
+    async fn provider_instances_oversized_content_length_checks_auth_and_engine_first() {
+        let (addr, auth) = serve().await;
+        let session = auth
+            .issue_session(auth::SessionRequest {
+                scopes: vec!["providers:manage".into()],
+                label: Some("admin".into()),
+                subject: None,
+                ttl_ms: auth::SESSION_TTL_MS,
+            })
+            .unwrap();
+
+        // Unauthenticated with >16 MiB Content-Length -> 401 (never early 413).
+        let unauth_req = "POST /api/settings/provider-instances HTTP/1.1\r\n\
+             host: localhost\r\n\
+             content-type: application/json\r\n\
+             content-length: 20000000\r\n\
+             connection: close\r\n\r\n";
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        stream.write_all(unauth_req.as_bytes()).await.unwrap();
+        let mut unauth_resp = String::new();
+        stream.read_to_string(&mut unauth_resp).await.unwrap();
+        assert!(
+            unauth_resp.starts_with("HTTP/1.1 401 "),
+            "unauthenticated oversized request must return 401, got: {unauth_resp}"
+        );
+
+        // Authenticated with providers:manage and no engine -> 503 engine_unavailable (never early 413).
+        let auth_req = format!(
+            "POST /api/settings/provider-instances HTTP/1.1\r\n\
+             host: localhost\r\n\
+             authorization: Bearer {}\r\n\
+             content-type: application/json\r\n\
+             content-length: 20000000\r\n\
+             connection: close\r\n\r\n",
+            session.token
+        );
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        stream.write_all(auth_req.as_bytes()).await.unwrap();
+        let mut auth_resp = String::new();
+        stream.read_to_string(&mut auth_resp).await.unwrap();
+        assert!(
+            auth_resp.starts_with("HTTP/1.1 503 "),
+            "authenticated oversized request without engine must return 503, got: {auth_resp}"
+        );
+        let (_, body) = auth_resp.split_once("\r\n\r\n").unwrap();
+        let json: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(json, json!({ "reason": "engine_unavailable" }));
+    }
+
+    #[tokio::test]
+    async fn malformed_oauth_inputs_return_custom_400_envelopes_with_no_store() {
+        let dir = std::env::temp_dir().join(format!(
+            "conn-malformed-oauth-{}-{}",
+            std::process::id(),
+            conn_support::uuid_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let auth = AuthStore::open(dir.join("auth.json")).unwrap();
+        let oauth = Arc::new(crate::oauth::McpOAuth::new(&dir));
+        let deps = crate::methods::Deps {
+            oauth: Some(oauth),
+            ..crate::methods::Deps::default()
+        };
+        let (_, descriptor) = tokio::sync::watch::channel(json!({}));
+        let state = AppState {
+            table: Arc::new(crate::method_table(&deps)),
+            auth,
+            descriptor,
+            engine: None,
+            deps,
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router(state)).await });
+
+        let send_raw = |head: String, body: String| async move {
+            let req = format!(
+                "{head}\r\nhost: localhost\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+            stream.write_all(req.as_bytes()).await.unwrap();
+            let mut raw = String::new();
+            stream.read_to_string(&mut raw).await.unwrap();
+            raw
+        };
+
+        let assert_no_store = |head: &str| {
+            let lower = head.to_ascii_lowercase();
+            assert!(
+                lower.contains("cache-control: no-store"),
+                "missing cache-control: no-store in: {head}"
+            );
+            assert!(
+                lower.contains("pragma: no-cache"),
+                "missing pragma: no-cache in: {head}"
+            );
+        };
+
+        // POST /oauth/token with malformed form body -> 400 EnvironmentRequestInvalidError + no-store
+        let raw = send_raw(
+            "POST /oauth/token HTTP/1.1\r\ncontent-type: application/x-www-form-urlencoded".into(),
+            "grant_type=only".into(),
+        )
+        .await;
+        let (head, body) = raw.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("HTTP/1.1 400 "), "{raw}");
+        assert_no_store(head);
+        let value: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(value["_tag"], "EnvironmentRequestInvalidError");
+
+        // POST /oauth/mcp/decision with `{}` -> 400 AuthMcpApprovalError + no-store
+        let raw = send_raw(
+            "POST /oauth/mcp/decision HTTP/1.1\r\ncontent-type: application/json".into(),
+            "{}".into(),
+        )
+        .await;
+        let (head, body) = raw.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("HTTP/1.1 400 "), "{raw}");
+        assert_no_store(head);
+        let value: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(value["_tag"], "AuthMcpApprovalError");
+
+        // POST /oauth/mcp/token with malformed content-type/body -> 400 RFC 6749 error + no-store
+        let raw = send_raw(
+            "POST /oauth/mcp/token HTTP/1.1\r\ncontent-type: application/json".into(),
+            "{}".into(),
+        )
+        .await;
+        let (head, body) = raw.split_once("\r\n\r\n").unwrap();
+        assert!(head.starts_with("HTTP/1.1 400 "), "{raw}");
+        assert_no_store(head);
+        let value: Value = serde_json::from_str(body).unwrap();
+        assert_eq!(value["error"], "invalid_request");
+        assert!(value["error_description"].as_str().is_some());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn oauth_mcp_preserves_x_forwarded_proto_https_behind_tls_proxy() {
+        let dir = std::env::temp_dir().join(format!(
+            "conn-oauth-mcp-proto-{}-{}",
+            std::process::id(),
+            conn_support::uuid_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("settings.json"),
+            r#"{"linkedEnvironmentsEnabled":true}"#,
+        )
+        .unwrap();
+        let env = Arc::new(
+            crate::environment::Environment::load(
+                &dir,
+                None,
+                dir.clone(),
+                crate::restart::Restart::default(),
+            )
+            .unwrap(),
+        );
+        let auth = env.auth.clone();
+        let oauth = Arc::new(crate::oauth::McpOAuth::new(&dir));
+        let deps = crate::methods::Deps {
+            oauth: Some(oauth),
+            environment: Some(env),
+            ..crate::methods::Deps::default()
+        };
+        let (_, descriptor) = tokio::sync::watch::channel(json!({}));
+        let state = AppState {
+            table: Arc::new(crate::method_table(&deps)),
+            auth: auth.clone(),
+            descriptor,
+            engine: None,
+            deps,
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router(state)).await });
+
+        // 1. Register an MCP client.
+        let reg_body = json!({
+            "client_name": "peer-test",
+            "redirect_uris": ["http://127.0.0.1:9999/callback"],
+            "grant_types": ["authorization_code"],
+            "response_types": ["code"],
+            "token_endpoint_auth_method": "none",
+        })
+        .to_string();
+        let (reg_status, reg_resp) = call(
+            addr,
+            "POST /oauth/mcp/register HTTP/1.1\r\ncontent-type: application/json",
+            &reg_body,
+        )
+        .await;
+        assert_eq!(reg_status, 201, "{reg_resp}");
+        let client_id = serde_json::from_str::<Value>(&reg_resp).unwrap()["client_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        // 2. Issue a pairing code and approve with `x-forwarded-proto: https`.
+        let pairing = auth
+            .issue_pairing(auth::PairingRequest {
+                scopes: auth::STANDARD_SCOPES
+                    .iter()
+                    .map(|s| (*s).to_owned())
+                    .collect(),
+                label: Some("peer".into()),
+                ttl_ms: auth::PAIRING_CODE_TTL_MS,
+                session_ttl_ms: None,
+            })
+            .unwrap();
+        let decision_body = json!({
+            "authorization": {
+                "response_type": "code",
+                "client_id": client_id,
+                "redirect_uri": "http://127.0.0.1:9999/callback",
+                "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+                "code_challenge_method": "S256",
+                "resource": "https://proxy.example.test/mcp",
+                "state": "st-1",
+            },
+            "decision": {
+                "_tag": "pairing-code",
+                "code": pairing.code,
+                "access": "read-only",
+            },
+        })
+        .to_string();
+        let req = format!(
+            "POST /oauth/mcp/decision HTTP/1.1\r\n\
+             host: proxy.example.test\r\n\
+             x-forwarded-proto: https\r\n\
+             content-type: application/json\r\n\
+             content-length: {}\r\n\
+             connection: close\r\n\r\n{}",
+            decision_body.len(),
+            decision_body
+        );
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        stream.write_all(req.as_bytes()).await.unwrap();
+        let mut raw = String::new();
+        stream.read_to_string(&mut raw).await.unwrap();
+        assert!(
+            raw.starts_with("HTTP/1.1 200 "),
+            "expected 200 with https resource when x-forwarded-proto: https is preserved, got: {raw}"
+        );
+        let (_, body) = raw.split_once("\r\n\r\n").unwrap();
+        let redirect_to = serde_json::from_str::<Value>(body).unwrap()["redirectTo"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(
+            redirect_to.contains("code="),
+            "expected authorization code in redirectTo, got: {redirect_to}"
         );
 
         let _ = std::fs::remove_dir_all(&dir);

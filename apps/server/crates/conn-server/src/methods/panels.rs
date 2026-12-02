@@ -46,7 +46,7 @@ mod tests {
     #[tokio::test(flavor = "current_thread")]
     async fn files_actions_target_one_window_and_only_accept_its_reply() {
         use conn_contract::source::{DesktopPanelResponse, FilesAction};
-        let broker = conn_features::panels::PanelBroker::default();
+        let broker = crate::services::panels::PanelBroker::default();
         let mut table = MethodTable::new();
         register(
             &mut table,
@@ -131,7 +131,7 @@ mod tests {
             &mut table,
             &Deps {
                 features: crate::feature_ports::ServerFeatures {
-                    panels: Some(conn_features::panels::PanelBroker::default()),
+                    panels: Some(crate::services::panels::PanelBroker::default()),
                     ..Default::default()
                 },
                 ..Deps::default()
@@ -162,7 +162,7 @@ mod tests {
     /// Electron app's subscription, with `deviceName` alone, does not.
     #[tokio::test(flavor = "current_thread")]
     async fn only_a_subscription_that_advertises_tab_hosting_is_a_tab_host() {
-        let broker = conn_features::panels::PanelBroker::default();
+        let broker = crate::services::panels::PanelBroker::default();
         let mut table = MethodTable::new();
         register(
             &mut table,
@@ -198,7 +198,7 @@ mod tests {
     }
     #[tokio::test(flavor = "current_thread")]
     async fn rpc_delivers_the_request_and_the_first_response_finishes_the_wait() {
-        let broker = conn_features::panels::PanelBroker::default();
+        let broker = crate::services::panels::PanelBroker::default();
         let mut table = MethodTable::new();
         register(
             &mut table,

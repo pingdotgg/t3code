@@ -18,7 +18,8 @@
 //! - The Gateway is `ORBIT_GATEWAY_URL` when set, else the address `environment link-orbit`
 //!   last used (`orbit-gateway-url` in the state folder), else `https://gateway.orbit`.
 //! - Orbit knows this machine by its WireGuard address, so the call carries no credential. It
-//!   goes through the system `curl`, as the Orbit link does.
+//!   goes through `crate::services::http_client` (`laravel::http::client::Client`), trusting
+//!   the OS/Orbit CA store natively.
 //!
 //! The title is the only thread content that leaves the server, and it is never logged.
 
@@ -31,6 +32,7 @@ use serde_json::json;
 
 use crate::attention::{SendError, backoff};
 use crate::orbit_link::DEFAULT_GATEWAY_URL;
+use crate::services::http_client::Method;
 
 /// Overrides the Gateway address. `t3-orbit-register` reads the same variable.
 pub const GATEWAY_VAR: &str = "ORBIT_GATEWAY_URL";
@@ -38,7 +40,7 @@ pub const GATEWAY_VAR: &str = "ORBIT_GATEWAY_URL";
 pub const GATEWAY_FILE: &str = "orbit-gateway-url";
 /// The label of the admin session `t3-orbit-register` issues for the Gateway.
 pub const REGISTRATION_LABEL: &str = "Orbit Gateway";
-/// How long curl may take. The Gateway answers in milliseconds.
+/// How long one push request may take. The Gateway answers in milliseconds.
 const SEND_TIMEOUT: Duration = Duration::from_secs(5);
 /// Threads read from the outbox per pass.
 const BATCH: usize = 32;
@@ -67,31 +69,32 @@ pub fn registered_by(auth: Arc<crate::auth::AuthStore>) -> Registered {
     Arc::new(move || auth.has_session_labeled(REGISTRATION_LABEL))
 }
 
-/// The Gateway through the system curl.
+/// The Gateway through `laravel::http::client::Client` (trusting OS/Orbit CAs natively).
 #[derive(Debug)]
-pub struct CurlSender {
+pub struct HttpSender {
     state_dir: PathBuf,
 }
 
-impl CurlSender {
+impl HttpSender {
     pub fn new(state_dir: PathBuf) -> Self {
         Self { state_dir }
     }
 }
 
-impl ThreadSender for CurlSender {
+impl ThreadSender for HttpSender {
     fn record(&self, thread: NewThread) -> BoxFuture<'static, Result<(), SendError>> {
         let state_dir = self.state_dir.clone();
         Box::pin(async move {
-            // Reading the state file and running curl both block.
-            let answer = tokio::task::spawn_blocking(move || {
-                let (url, body) = request(&gateway_base(&state_dir), &thread);
-                crate::orbit_link::curl_json("POST", &url, &body, SEND_TIMEOUT)
-            })
-            .await
-            .map_err(|error| SendError::RetryLater(error.to_string()))?
-            .map_err(SendError::RetryLater)?;
-            match answer.0 {
+            // Reading the state file blocks; the HTTP POST is async.
+            let base = tokio::task::spawn_blocking(move || gateway_base(&state_dir))
+                .await
+                .map_err(|error| SendError::RetryLater(error.to_string()))?;
+            let (url, body) = request(&base, &thread);
+            let (status, _) =
+                crate::orbit_link::send_json(Method::POST, url, Some(body), SEND_TIMEOUT)
+                    .await
+                    .map_err(SendError::RetryLater)?;
+            match status {
                 200..300 => Ok(()),
                 status => Err(classify(status)),
             }

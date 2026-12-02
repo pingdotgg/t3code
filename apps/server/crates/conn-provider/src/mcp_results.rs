@@ -21,21 +21,55 @@ pub const MAX_THREADS: usize = 1_024;
 /// The input's identity: SHA-256 of its sorted-key JSON (`hashToolInput`). A value that is no
 /// object counts as `{}`.
 pub fn hash_tool_input(input: &Value) -> [u8; 32] {
-    let text = match input {
-        // serde_json's map is ordered by key here, so this is the stable form.
-        Value::Object(map) => serde_json::to_string(map).unwrap_or_default(),
-        _ => "{}".to_owned(),
-    };
-    conn_support::hmac::sha256(text.as_bytes())
+    match input {
+        Value::Object(map) => hash_tool_arguments(map),
+        _ => conn_support::hmac::sha256(b"{}"),
+    }
 }
 
 /// [`hash_tool_input`] of an argument map, without building a `Value`.
 pub fn hash_tool_arguments(arguments: &Map<String, Value>) -> [u8; 32] {
-    conn_support::hmac::sha256(
-        serde_json::to_string(arguments)
-            .unwrap_or_default()
-            .as_bytes(),
-    )
+    let mut text = String::new();
+    write_canonical_map(arguments, &mut text);
+    conn_support::hmac::sha256(text.as_bytes())
+}
+
+fn write_canonical_value(value: &Value, out: &mut String) {
+    match value {
+        Value::Object(map) => write_canonical_map(map, out),
+        Value::Array(items) => {
+            out.push('[');
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    out.push(',');
+                }
+                write_canonical_value(item, out);
+            }
+            out.push(']');
+        }
+        other => {
+            if let Ok(encoded) = serde_json::to_string(other) {
+                out.push_str(&encoded);
+            }
+        }
+    }
+}
+
+fn write_canonical_map(map: &Map<String, Value>, out: &mut String) {
+    let mut entries: Vec<(&str, &Value)> = map.iter().map(|(k, v)| (k.as_str(), v)).collect();
+    entries.sort_unstable_by_key(|(k, _)| *k);
+    out.push('{');
+    for (index, (key, value)) in entries.into_iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        if let Ok(encoded_key) = serde_json::to_string(key) {
+            out.push_str(&encoded_key);
+        }
+        out.push(':');
+        write_canonical_value(value, out);
+    }
+    out.push('}');
 }
 
 #[derive(Debug)]

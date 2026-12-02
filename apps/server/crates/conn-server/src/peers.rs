@@ -8,9 +8,9 @@
 //! rest of each link to `peer-links.json` (0600), at most [`MAX_LINKS`]. A forwarded tool call
 //! opens one MCP session per peer and address and reuses it (at most [`MAX_SESSIONS`]).
 //!
-//! Requests go out one connection each through `conn_source_control::http` (rustls with
-//! Mozilla's roots). Redirects are never followed: only the origin checked here may receive a
-//! pairing code or a token.
+//! Requests go out through `crate::services::http_client` (`laravel::http::client::Client`),
+//! sharing a connection pool across peer MCP calls while never following redirects
+//! (`Policy::none()`) so only the origin checked here may receive a pairing code or a token.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -21,16 +21,16 @@ use std::{
 
 use conn_engine::{BoxFuture, Engine};
 use conn_mcp::{LinkAsk, LinkInfo, PeerCall, PeerFailure, Peers};
-use conn_source_control::{
-    Secret,
-    http::{self, HttpError, HttpRequest, HttpResponse, Method},
-};
+use conn_source_control::Secret;
 use conn_support::{base64, ids::encode_component as enc, time::iso_from_ms};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use tokio::task::JoinSet;
 
-use crate::environment::Environment;
+use crate::{
+    environment::Environment,
+    services::http_client::{self, HttpError, HttpRequest, HttpResponse, Method},
+};
 
 /// Where a link's sign-in redirects. Nothing listens there: the code comes back in the answer.
 const LINK_REDIRECT_URI: &str = "http://127.0.0.1/t3code-peer-link";
@@ -261,6 +261,12 @@ fn random_b64(len: usize) -> String {
     base64::url_encode(&bytes)
 }
 
+/// Sends a peer HTTP request with proxies disabled (`no_proxy()`) so plain HTTP pairing codes
+/// and bearer tokens on loopback/Tailscale/WireGuard can never leak to `HTTP_PROXY`/`ALL_PROXY`.
+async fn send_peer(request: HttpRequest) -> Result<HttpResponse, HttpError> {
+    http_client::send(request.no_proxy()).await
+}
+
 /// The body of an MCP answer: JSON, or one server-sent event carrying JSON.
 fn response_json(response: &HttpResponse) -> String {
     let text = response.text();
@@ -364,7 +370,7 @@ impl PeerLinks {
         let timeout = probe_timeout(origin);
         let url = format!("{origin}/.well-known/t3/environment");
         let once = || async {
-            match http::send(HttpRequest::new(Method::Get, url.clone()).timeout(timeout)).await {
+            match send_peer(HttpRequest::new(Method::GET, url.clone()).timeout(timeout)).await {
                 Ok(response) => descriptor_of(&response).ok_or(Probed::NotT3),
                 Err(error) => Err(Probed::Http(error)),
             }
@@ -385,9 +391,9 @@ impl PeerLinks {
                 "{origin} did not answer within {} seconds.",
                 timeout.as_secs()
             ))),
-            Ok(Err(Probed::Http(HttpError::Transport { message, .. })))
-                if message.contains("certificate") =>
-            {
+            Ok(Err(Probed::Http(
+                HttpError::Connect { message, .. } | HttpError::Transport { message, .. },
+            ))) if message.to_ascii_lowercase().contains("certificate") => {
                 Err(unreachable(format!(
                     "{origin} presented a certificate this machine rejected (UNABLE_TO_VERIFY_LEAF_SIGNATURE)."
                 )))
@@ -561,12 +567,12 @@ impl PeerLinks {
             )
         };
         let post_json = |path: &str, body: Value| {
-            HttpRequest::new(Method::Post, format!("{origin}{path}"))
+            HttpRequest::new(Method::POST, format!("{origin}{path}"))
                 .header("content-type", "application/json")
                 .body(body.to_string().into_bytes())
                 .timeout(Duration::from_secs(30))
         };
-        let registered = http::send(post_json(
+        let registered = send_peer(post_json(
             "/oauth/mcp/register",
             json!({
                 "client_name": client_name,
@@ -601,7 +607,7 @@ impl PeerLinks {
         let challenge = base64::url_encode(&conn_support::hmac::sha256(verifier.as_bytes()));
         let state = random_b64(16);
         let resource = format!("{origin}/mcp");
-        let decided = http::send(post_json(
+        let decided = send_peer(post_json(
             "/oauth/mcp/decision",
             json!({
                 "authorization": {
@@ -662,8 +668,8 @@ impl PeerLinks {
             .append_pair("code_verifier", &verifier)
             .append_pair("resource", &resource)
             .finish();
-        let token = http::send(
-            HttpRequest::new(Method::Post, format!("{origin}/oauth/mcp/token"))
+        let token = send_peer(
+            HttpRequest::new(Method::POST, format!("{origin}/oauth/mcp/token"))
                 .header("content-type", "application/x-www-form-urlencoded")
                 .body(form.into_bytes())
                 .timeout(Duration::from_secs(30)),
@@ -985,7 +991,7 @@ impl PeerLinks {
         body: &Value,
         headers: &[(&'static str, String)],
     ) -> HttpRequest {
-        let mut request = HttpRequest::new(Method::Post, format!("{url}/mcp"))
+        let mut request = HttpRequest::new(Method::POST, format!("{url}/mcp"))
             .header("accept", "application/json, text/event-stream")
             .header("content-type", "application/json")
             .secret_header("authorization", "Bearer ", Secret::new(token))
@@ -1004,7 +1010,7 @@ impl PeerLinks {
     ) -> Result<String, PeerFailure> {
         let timeout = probe_timeout(url);
         let open = async {
-            let initialized = http::send(
+            let initialized = send_peer(
                 Self::mcp_request(
                     url,
                     token,
@@ -1038,7 +1044,7 @@ impl PeerLinks {
                     )
                 });
             };
-            let _ = http::send(
+            let _ = send_peer(
                 Self::mcp_request(
                     url,
                     token,
@@ -1139,7 +1145,7 @@ impl PeerLinks {
             let mut headers = headers.clone();
             headers.push(("mcp-session-id", session));
             headers.push(("mcp-protocol-version", PROTOCOL_VERSION.to_owned()));
-            http::send(
+            send_peer(
                 Self::mcp_request(&resolved.url, &resolved.token, &body, &headers)
                     .timeout(CALL_TIMEOUT),
             )
@@ -1349,8 +1355,8 @@ const MIN_SELF_EXTEND_VERSION: (u64, u64, u64) = (0, 5, 1);
 /// Extends the link's session at `url` to `until-revoked`, after the `/health` gate. Returns
 /// the new end the peer reports.
 async fn extend_at(url: &str, token: &str) -> Result<u64, String> {
-    let health = http::send(
-        HttpRequest::new(Method::Get, format!("{url}/health")).timeout(LIST_PROBE_TIMEOUT),
+    let health = send_peer(
+        HttpRequest::new(Method::GET, format!("{url}/health")).timeout(LIST_PROBE_TIMEOUT),
     )
     .await
     .map_err(|e| format!("/health: {e}"))?;
@@ -1371,8 +1377,8 @@ async fn extend_at(url: &str, token: &str) -> Result<u64, String> {
             health["server"], health["version"]
         ));
     }
-    let reply = http::send(
-        HttpRequest::new(Method::Post, format!("{url}/api/auth/clients/extend"))
+    let reply = send_peer(
+        HttpRequest::new(Method::POST, format!("{url}/api/auth/clients/extend"))
             .header("content-type", "application/json")
             .secret_header("authorization", "Bearer ", Secret::new(token))
             .body(
@@ -1427,7 +1433,12 @@ enum Probed {
 impl Probed {
     /// A certificate this machine rejected: trying again would not change it.
     fn rejected_certificate(&self) -> bool {
-        matches!(self, Probed::Http(HttpError::Transport { message, .. }) if message.contains("certificate"))
+        matches!(
+            self,
+            Probed::Http(
+                HttpError::Connect { message, .. } | HttpError::Transport { message, .. }
+            ) if message.to_ascii_lowercase().contains("certificate")
+        )
     }
 }
 

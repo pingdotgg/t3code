@@ -16,9 +16,10 @@ use axum::{
 };
 use serde_json::json;
 
-use conn_features::scheduled::webhook::{Delivery, MAX_BODY_BYTES, TriggerResult};
-
-use crate::AppState;
+use crate::{
+    AppState,
+    services::scheduled::webhook::{Delivery, MAX_BODY_BYTES, TriggerResult},
+};
 
 /// The relay records this header.
 const OUTCOME_HEADER: &str = "x-t3-hook-outcome";

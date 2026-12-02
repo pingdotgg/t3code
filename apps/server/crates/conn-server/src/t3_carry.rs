@@ -23,7 +23,7 @@
 //! - **Scheduled tasks** (`scheduled_tasks`, `ScheduledTaskService.decodeRow`): every task
 //!   with its schedule, state, counters and webhook credentials. Not carried: webhook replay
 //!   keys and deliveries waiting for dispatch, and webhook coalescing (this server has none);
-//!   tasks over [`conn_features::scheduled::MAX_TASKS`].
+//!   tasks over [`crate::services::scheduled::MAX_TASKS`].
 
 use std::path::Path;
 
@@ -122,7 +122,7 @@ pub fn carry_t3_state(state_dir: &Path) -> Result<Option<CarryReport>, String> {
     if carry.contains(&TASKS_FILE) && has_table(&conn, "scheduled_tasks")? {
         let tasks = read_scheduled_tasks(&conn)?;
         report.scheduled_tasks = Some(
-            conn_features::scheduled::write_t3_import(state_dir, tasks)
+            crate::services::scheduled::write_t3_import(state_dir, tasks)
                 .map_err(|e| format!("t3 carry: cannot write {TASKS_FILE}: {e}"))?,
         );
     }
@@ -369,7 +369,7 @@ fn read_peer_links(conn: &Connection) -> Result<Vec<T3PeerLink>, String> {
 
 type TaskRow = (
     Value,
-    Option<conn_features::scheduled::webhook::Credentials>,
+    Option<crate::services::scheduled::webhook::Credentials>,
 );
 
 /// Each task as T3's `decodeRow` builds it, with its webhook credentials.
@@ -430,7 +430,7 @@ fn task_row(row: &Row<'_>) -> rusqlite::Result<TaskRow> {
         "lastRunError": text(19)?,
         "runCount": row.get::<_, i64>(20)?,
     });
-    let credentials = text(21)?.map(|token| conn_features::scheduled::webhook::Credentials {
+    let credentials = text(21)?.map(|token| crate::services::scheduled::webhook::Credentials {
         token,
         secret: text(22).ok().flatten(),
     });

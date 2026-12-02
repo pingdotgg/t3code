@@ -642,7 +642,7 @@ struct Job {
     lookup: Lookup,
     detail: Value,
     head_sha: String,
-    store: PathBuf,
+    laravel_app: crate::laravel_app::AppHandle,
 }
 
 /// `write`: everything after the claim, in the background.
@@ -726,7 +726,7 @@ async fn write(panel: Arc<Panel>, job: Job) -> Result<(), String> {
     let _owner = panel.guide_runs.ownership.lock().await;
     if panel.guide_runs.owns(&job.key, job.run_id) {
         let (host, repository, number) = split_key(&job.key);
-        guides::store(job.store, host, repository, number, guide)
+        guides::store(&job.laravel_app, host, repository, number, guide)
             .await
             .map_err(|_| "The review guide could not be written.".to_owned())?;
     }
@@ -797,7 +797,8 @@ impl Panel {
         ];
         let (detail, stored) = tokio::join!(
             self.fresh_detail(&project, &client, &lookup),
-            guides::load(
+            guides::load_with_app(
+                self.laravel_app.as_ref(),
                 paths,
                 key.host.clone(),
                 key.repository.clone(),
@@ -860,6 +861,17 @@ impl Panel {
                 json!({"guide": stored, "run": claimed, "currentHeadSha": head, "started": false}),
             );
         }
+        let laravel_app = match self.laravel_app.clone() {
+            Some(app) => app,
+            None => crate::laravel_app::AppHandle::boot(&environment.state_dir)
+                .await
+                .map_err(|_| {
+                    operation_error(
+                        "generateReviewGuide",
+                        "The review guide could not be written.",
+                    )
+                })?,
+        };
         let current = detail.get("headSha").cloned();
         let job = Job {
             key: run_key.clone(),
@@ -869,11 +881,11 @@ impl Panel {
             lookup,
             detail,
             head_sha: head.clone(),
-            store: environment.state_dir.join(guides::OWN_FILE),
+            laravel_app,
         };
         let panel = Arc::clone(self);
         tokio::spawn(async move {
-            let result = write(Arc::clone(&panel), job).await;
+            let result = Box::pin(write(Arc::clone(&panel), job)).await;
             let next = result.err().map(|detail| {
                 json!({"_tag": "Failed", "headSha": head, "failedAt": conn_support::time::now_iso(), "detail": detail})
             });

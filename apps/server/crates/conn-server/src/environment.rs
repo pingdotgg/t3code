@@ -83,10 +83,36 @@ impl Environment {
         cwd: PathBuf,
         restart: crate::restart::Restart,
     ) -> io::Result<Self> {
+        Self::load_inner(state_dir, label, cwd, restart, None)
+    }
+
+    /// Same as [`Self::load`], reusing an already-booted [`crate::laravel_app::AppHandle`] for
+    /// `AuthStore` (`app.sqlite` + `laravel::cache`).
+    pub fn load_with_app(
+        state_dir: &Path,
+        label: Option<String>,
+        cwd: PathBuf,
+        restart: crate::restart::Restart,
+        app: crate::laravel_app::AppHandle,
+    ) -> io::Result<Self> {
+        Self::load_inner(state_dir, label, cwd, restart, Some(app))
+    }
+
+    fn load_inner(
+        state_dir: &Path,
+        label: Option<String>,
+        cwd: PathBuf,
+        restart: crate::restart::Restart,
+        app: Option<crate::laravel_app::AppHandle>,
+    ) -> io::Result<Self> {
         fs::create_dir_all(state_dir)?;
         let environment_id = load_or_create_id(&state_dir.join("environment-id"))?;
         let label = label.filter(|l| !l.trim().is_empty());
         let orbit_instance_file = PathBuf::from(ORBIT_INSTANCE_FILE);
+        let auth = match app {
+            Some(app) => AuthStore::open_with_app(state_dir.to_owned(), app)?,
+            None => AuthStore::open(state_dir.join("auth.json"))?,
+        };
         Ok(Self {
             descriptor: watch::Sender::new(descriptor(
                 &environment_id,
@@ -105,7 +131,7 @@ impl Environment {
             scratch_dir: state_dir.join("scratch"),
             settings: SettingsStore::open(state_dir.join("settings.json")),
             keybindings: KeybindingsStore::open(state_dir.join("keybindings.json")),
-            auth: AuthStore::open(state_dir.join("auth.json"))?,
+            auth,
         })
     }
 
@@ -458,13 +484,14 @@ mod tests {
         let typed: ExecutionEnvironmentDescriptor =
             conn_contract::from_json(descriptor.clone()).unwrap();
         assert_eq!(typed.server_version, conn_contract::T3_SERVER_VERSION);
-        let advertised: Vec<&String> = descriptor["capabilities"]
+        let mut advertised: Vec<&String> = descriptor["capabilities"]
             .as_object()
             .unwrap()
             .iter()
             .filter(|(_, v)| *v != &Value::Bool(false))
             .map(|(k, _)| k)
             .collect();
+        advertised.sort_unstable();
         assert_eq!(
             advertised,
             [

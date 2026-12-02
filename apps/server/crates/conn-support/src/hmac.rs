@@ -1,6 +1,8 @@
-//! SHA-256, HMAC-SHA256 (RFC 2104) and a compare for secrets.
+//! SHA-256, HMAC-SHA256 (RFC 2104) and constant-time secret comparison.
 
+use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
 
 /// SHA-256 of `bytes`.
 pub fn sha256(bytes: &[u8]) -> [u8; 32] {
@@ -9,38 +11,14 @@ pub fn sha256(bytes: &[u8]) -> [u8; 32] {
 
 /// HMAC-SHA256 with a key of any length.
 pub fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
-    let mut block = [0u8; 64];
-    let hashed: [u8; 32];
-    let key = if key.len() > block.len() {
-        hashed = Sha256::digest(key).into();
-        &hashed[..]
-    } else {
-        key
-    };
-    for (slot, byte) in block.iter_mut().zip(key) {
-        *slot = *byte;
-    }
-    let pad = |byte: u8| block.map(|b| b ^ byte);
-    let inner = Sha256::new()
-        .chain_update(pad(0x36))
-        .chain_update(message)
-        .finalize();
-    Sha256::new()
-        .chain_update(pad(0x5c))
-        .chain_update(inner)
-        .finalize()
-        .into()
+    let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC accepts keys of any length");
+    mac.update(message);
+    mac.finalize().into_bytes().into()
 }
 
-/// Compares two secrets in time that depends only on their length. `black_box` keeps the
-/// compiler from ending the loop at the first difference.
+/// Compares two secrets in constant time for equal lengths.
 pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len()
-        && std::hint::black_box(
-            a.iter()
-                .zip(b)
-                .fold(0u8, |acc, (x, y)| std::hint::black_box(acc | (x ^ y))),
-        ) == 0
+    bool::from(a.ct_eq(b))
 }
 
 #[cfg(test)]

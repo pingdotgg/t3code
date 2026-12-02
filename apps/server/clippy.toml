@@ -10,3 +10,8 @@ max-fn-params-bools = 0
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-print-in-tests = true
+
+# `serde_json`'s `preserve_order` (unified with `laravel-rust`) replaces `BTreeMap` with
+# `IndexMap`, adding 24 bytes per `serde_json::Value` inside contract error variants such as
+# `TerminalOpenError` (144 B) and `AssetsCreateUrlError` (160 B).
+large-error-threshold = 192

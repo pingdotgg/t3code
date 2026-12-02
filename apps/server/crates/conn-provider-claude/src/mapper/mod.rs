@@ -1930,7 +1930,7 @@ impl<E: Env> Mapper<E> {
 
     fn on_control_request(&mut self, cli_id: String, request: ControlRequest, out: &mut Vec<Out>) {
         match request {
-            ControlRequest::CanUseTool(req) => self.on_can_use_tool(cli_id, req, out),
+            ControlRequest::CanUseTool(req) => self.on_can_use_tool(cli_id, *req, out),
             // T3 registers no hooks without device tools; answer like an empty hook.
             ControlRequest::HookCallback { .. } => {
                 out.push(Out::Write(control_success(&cli_id, json!({}))))

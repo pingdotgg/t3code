@@ -28,14 +28,18 @@ async fn upgrade(
     headers: HeaderMap,
     ws: WebSocketUpgrade,
 ) -> Response {
-    let principal = crate::http::authenticate_upgrade(&state, &query, &headers, "media").await;
-    let Some(principal) = principal else {
-        return (
-            StatusCode::UNAUTHORIZED,
-            [(header::WWW_AUTHENTICATE, "Bearer")],
-            "Unauthorized",
-        )
-            .into_response();
+    let principal = match crate::http::authenticate_upgrade(&state, &query, &headers, "media").await
+    {
+        Ok(Some(principal)) => principal,
+        Ok(None) => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                [(header::WWW_AUTHENTICATE, "Bearer")],
+                "Unauthorized",
+            )
+                .into_response();
+        }
+        Err(response) => return *response,
     };
     if !principal.has_scope("orchestration:read") {
         return (StatusCode::FORBIDDEN, "Forbidden").into_response();

@@ -127,7 +127,7 @@ fn decode_control_request(value: &Value) -> Option<Inbound> {
     let request = match subtype {
         "can_use_tool" => Deserialize::deserialize(body)
             .ok()
-            .map(ControlRequest::CanUseTool),
+            .map(|req| ControlRequest::CanUseTool(Box::new(req))),
         "hook_callback" => Some(ControlRequest::HookCallback {
             callback_id: str_field(body, "callback_id"),
         }),
@@ -169,7 +169,7 @@ pub fn truncate(text: &str, max: usize) -> String {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ControlRequest {
-    CanUseTool(CanUseTool),
+    CanUseTool(Box<CanUseTool>),
     HookCallback {
         callback_id: String,
     },

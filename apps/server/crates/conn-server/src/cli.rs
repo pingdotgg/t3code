@@ -777,14 +777,9 @@ pub fn run(command: Command) -> i32 {
     if matches!(command, Command::AcpMcpBridge) {
         return crate::acp_mcp_bridge::main();
     }
-    if let Command::EnvironmentLinkOrbit {
-        state_dir,
-        environment_id,
-        access,
-        gateway_url,
-    } = &command
-    {
-        return crate::orbit_link::run_cli(state_dir, environment_id, access, gateway_url);
+    if matches!(command, Command::EnvironmentLinkOrbit { .. }) {
+        eprintln!("environment link-orbit runs via the Laravel console");
+        return 1;
     }
     match run_inner(command) {
         Ok(()) => 0,

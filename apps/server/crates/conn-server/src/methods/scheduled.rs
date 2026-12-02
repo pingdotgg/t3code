@@ -1,4 +1,4 @@
-//! `scheduledTasks.*`: the service in `conn_features::scheduled`. Owner: the Conn-only areas
+//! `scheduledTasks.*`: the service in `crate::services::scheduled`. Owner: the Conn-only areas
 //! track. Webhook deliveries arrive on `/api/hooks/...` (`routes/hooks.rs`).
 //!
 //! Scopes: `scopes.rs`. As the T3 server (`withVisibleWebhookUrls`), the list stream shows a
@@ -8,13 +8,15 @@ use conn_contract::{
     ScheduledTaskGetWebhookDeliveryInput, ScheduledTaskListWebhookDeliveriesInput,
     ScheduledTaskSetEnabledInput, to_json,
 };
-use conn_features::scheduled::{Failure as TaskFailure, ScheduledTasks, TaskError, UpsertInput};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use super::Deps;
-use crate::table::{Failure, MethodTable};
+use crate::{
+    services::scheduled::{Failure as TaskFailure, ScheduledTasks, TaskError, UpsertInput},
+    table::{Failure, MethodTable},
+};
 
 /// `ScheduledTaskDeleteInput` and `ScheduledTaskRunNowInput`: `{id}`.
 #[derive(Debug, Deserialize)]

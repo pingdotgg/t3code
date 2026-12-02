@@ -47,10 +47,14 @@ mod tests {
             ))
             .unwrap(),
         );
-        let secrets = conn_features::secrets::SecretRequests::new(
+        let app = crate::laravel_app::AppHandle::boot_with_options(&dir, None, None)
+            .await
+            .expect("boot app");
+        let secrets = crate::services::secrets::SecretRequests::new(
+            app.clone(),
             &dir,
             engine.clone(),
-            Arc::new(conn_features::clock::SystemClock),
+            Arc::new(crate::services::clock::SystemClock),
         );
         let mut table = MethodTable::new();
         register(
@@ -90,6 +94,7 @@ mod tests {
         }
         conn_engine::Engine::shutdown(engine.as_ref()).await;
         drop(table);
+        app.shutdown().await;
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

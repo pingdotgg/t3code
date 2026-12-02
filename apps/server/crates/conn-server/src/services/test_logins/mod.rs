@@ -1,0 +1,415 @@
+//! Test users stored in `<state-dir>/app.sqlite` via the Laravel `TestLogin` model, with
+//! `password` and `otp_secret` encrypted at rest using `APP_KEY` (`laravel-app.key`), plus
+//! one-shot automatic import from legacy `<state-dir>/secrets/test-logins.bin`.
+
+use std::{
+    io::Read as _,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+use conn_contract::{
+    SaveTestLoginInput, TestLoginList, TestLoginSecrets, TestLoginSummary,
+    TestLoginSummaryCreatedBy, UpdateTestLoginInput,
+};
+use conn_engine::BoxFuture;
+use conn_mcp::TestLoginsPort;
+use laravel::model::{create, update};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tokio::sync::Mutex;
+
+use crate::{laravel_app::AppHandle, models::TestLogin};
+
+pub mod origin;
+pub mod totp;
+
+/// T3 has no count cap; bound each store to 1,024 rows matching legacy `conn-features`.
+pub const MAX_LOGINS: usize = 1024;
+/// Bounds the legacy secret-store file read, including files written by T3.
+const MAX_LEGACY_BYTES: u64 = 16 * 1024 * 1024;
+/// Marker key in `legacy_imports` preventing re-import after user deletions.
+const LEGACY_IMPORT_SOURCE: &str = "test_logins";
+
+#[derive(Debug, thiserror::Error)]
+pub enum TestLoginError {
+    #[error("Conn could not read or save its test logins.")]
+    Store,
+    #[error("No test login with this id.")]
+    NotFound(String),
+}
+
+impl TestLoginError {
+    pub fn to_contract(&self) -> Value {
+        match self {
+            Self::Store => json!({"_tag":"TestLoginStoreError"}),
+            Self::NotFound(id) => json!({"_tag":"TestLoginNotFoundError","id":id}),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LegacyStoredLogin {
+    id: String,
+    label: String,
+    url: String,
+    username: String,
+    password: String,
+    #[serde(deserialize_with = "Option::deserialize")]
+    otp_secret: Option<String>,
+    created_at: String,
+    created_by: TestLoginSummaryCreatedBy,
+}
+
+#[derive(Serialize, Deserialize)]
+struct LegacyStored {
+    version: u8,
+    logins: Vec<LegacyStoredLogin>,
+}
+
+#[derive(Clone, Debug)]
+pub struct TestLogins {
+    inner: Arc<Inner>,
+}
+
+#[derive(Debug)]
+struct Inner {
+    app: AppHandle,
+    legacy_dir: PathBuf,
+    write_lock: Mutex<()>,
+    import_lock: Mutex<()>,
+    imported: AtomicBool,
+}
+
+impl TestLogins {
+    pub fn new(app: AppHandle, state_dir: &Path) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                app,
+                legacy_dir: state_dir.join("secrets"),
+                write_lock: Mutex::new(()),
+                import_lock: Mutex::new(()),
+                imported: AtomicBool::new(false),
+            }),
+        }
+    }
+
+    async fn ensure_imported(&self) -> Result<(), TestLoginError> {
+        if self.inner.imported.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let _guard = self.inner.import_lock.lock().await;
+        if self.inner.imported.load(Ordering::Acquire) {
+            return Ok(());
+        }
+
+        let already_recorded = self
+            .inner
+            .app
+            .scope(async || {
+                let source = LEGACY_IMPORT_SOURCE;
+                let rows = laravel::db::query!(
+                    "SELECT source FROM legacy_imports WHERE source = {source}"
+                )
+                .select()
+                .await?;
+                Ok::<bool, laravel::Error>(!rows.is_empty())
+            })
+            .await
+            .map_err(|_| TestLoginError::Store)?;
+
+        if already_recorded {
+            self.inner.imported.store(true, Ordering::Release);
+            return Ok(());
+        }
+
+        let legacy_path = self.inner.legacy_dir.join("test-logins.bin");
+        let legacy_logins = tokio::task::spawn_blocking(move || read_legacy(&legacy_path))
+            .await
+            .map_err(|_| TestLoginError::Store)??;
+
+        let now_ms = conn_support::time::now_ms() as i64;
+        self.inner
+            .app
+            .scope(async || -> Result<(), TestLoginError> {
+                if let Some(logins) = legacy_logins {
+                    for login in logins {
+                        let login_id = login.id.clone();
+                        let exists = TestLogin::query()
+                            .filter(TestLogin::login_id.eq(login_id))
+                            .first()
+                            .await
+                            .map_err(|_| TestLoginError::Store)?;
+                        if exists.is_some() {
+                            continue;
+                        }
+                        let current_count = count_logins().await?;
+                        if current_count >= MAX_LOGINS {
+                            break;
+                        }
+                        create!(TestLogin {
+                            login_id: login.id,
+                            label: login.label,
+                            url: login.url,
+                            username: login.username,
+                            password: login.password,
+                            otp_secret: nonempty(login.otp_secret),
+                            created_by: created_by_str(login.created_by),
+                            created_at_iso: login.created_at,
+                        })
+                        .await
+                        .map_err(|_| TestLoginError::Store)?;
+                    }
+                }
+                let source = LEGACY_IMPORT_SOURCE;
+                laravel::db::query!(
+                    "INSERT OR IGNORE INTO legacy_imports (source, imported_at_ms) VALUES ({source}, {now_ms})"
+                )
+                .insert()
+                .await
+                .map_err(|_| TestLoginError::Store)?;
+                Ok(())
+            })
+            .await?;
+
+        self.inner.imported.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    pub async fn list(&self) -> Result<TestLoginList, TestLoginError> {
+        self.ensure_imported().await?;
+        let rows = self
+            .inner
+            .app
+            .scope(async || TestLogin::query().order_by(TestLogin::id.asc()).get().await)
+            .await
+            .map_err(|_| TestLoginError::Store)?;
+        Ok(TestLoginList {
+            items: rows.iter().map(row_to_summary).collect(),
+        })
+    }
+
+    pub async fn save(
+        &self,
+        input: SaveTestLoginInput,
+        created_by: TestLoginSummaryCreatedBy,
+    ) -> Result<TestLoginSummary, TestLoginError> {
+        self.ensure_imported().await?;
+        let _guard = self.inner.write_lock.lock().await;
+        let created_at_iso = conn_support::time::iso_from_ms(conn_support::time::now_ms());
+        let login = self
+            .inner
+            .app
+            .scope(async || -> Result<TestLogin, TestLoginError> {
+                if count_logins().await? >= MAX_LOGINS {
+                    return Err(TestLoginError::Store);
+                }
+                create!(TestLogin {
+                    login_id: conn_support::uuid_v4(),
+                    label: conn_support::text::js_trim(&input.label.unwrap_or_default()).to_owned(),
+                    url: conn_support::text::js_trim(&input.url).to_owned(),
+                    username: input.username,
+                    password: input.password,
+                    otp_secret: nonempty(input.otp_secret),
+                    created_by: created_by_str(created_by),
+                    created_at_iso,
+                })
+                .await
+                .map_err(|_| TestLoginError::Store)
+            })
+            .await?;
+        Ok(row_to_summary(&login))
+    }
+
+    pub async fn update(
+        &self,
+        input: UpdateTestLoginInput,
+    ) -> Result<TestLoginSummary, TestLoginError> {
+        self.ensure_imported().await?;
+        let _guard = self.inner.write_lock.lock().await;
+        let updated = self
+            .inner
+            .app
+            .scope(async || -> Result<TestLogin, TestLoginError> {
+                let id = input.id.clone();
+                let mut login = TestLogin::query()
+                    .filter(TestLogin::login_id.eq(id))
+                    .first()
+                    .await
+                    .map_err(|_| TestLoginError::Store)?
+                    .ok_or_else(|| TestLoginError::NotFound(input.id.clone()))?;
+
+                let label = input
+                    .label
+                    .map(|value| conn_support::text::js_trim(&value).to_owned())
+                    .unwrap_or_else(|| login.label.clone());
+                let url = input
+                    .url
+                    .map(|value| conn_support::text::js_trim(&value).to_owned())
+                    .unwrap_or_else(|| login.url.clone());
+                let username = input.username.unwrap_or_else(|| login.username.clone());
+                let password = input
+                    .password
+                    .unwrap_or_else(|| login.password.as_ref().to_owned());
+                let otp_secret = match input.otp_secret {
+                    Some(value) => nonempty(value),
+                    None => login.otp_secret.as_ref().map(|s| s.as_ref().to_owned()),
+                };
+
+                update!(login {
+                    label,
+                    url,
+                    username,
+                    password,
+                    otp_secret,
+                })
+                .await
+                .map_err(|_| TestLoginError::Store)?;
+                Ok(login)
+            })
+            .await?;
+        Ok(row_to_summary(&updated))
+    }
+
+    pub async fn remove(&self, id: &str) -> Result<(), TestLoginError> {
+        self.ensure_imported().await?;
+        let _guard = self.inner.write_lock.lock().await;
+        let id = id.to_owned();
+        self.inner
+            .app
+            .scope(async || -> Result<(), TestLoginError> {
+                let login = TestLogin::query()
+                    .filter(TestLogin::login_id.eq(id.clone()))
+                    .first()
+                    .await
+                    .map_err(|_| TestLoginError::Store)?
+                    .ok_or(TestLoginError::NotFound(id))?;
+                login.delete().await.map_err(|_| TestLoginError::Store)?;
+                Ok(())
+            })
+            .await
+    }
+
+    pub async fn reveal(&self, id: &str) -> Result<TestLoginSecrets, TestLoginError> {
+        self.ensure_imported().await?;
+        let id = id.to_owned();
+        let login = self
+            .inner
+            .app
+            .scope(async || -> Result<TestLogin, TestLoginError> {
+                TestLogin::query()
+                    .filter(TestLogin::login_id.eq(id.clone()))
+                    .first()
+                    .await
+                    .map_err(|_| TestLoginError::Store)?
+                    .ok_or(TestLoginError::NotFound(id))
+            })
+            .await?;
+        Ok(TestLoginSecrets {
+            password: login.password.into_inner(),
+            otp_secret: login.otp_secret.map(laravel::crypt::Encrypted::into_inner),
+        })
+    }
+}
+
+impl TestLoginsPort for TestLogins {
+    fn list(&self) -> BoxFuture<'_, Result<TestLoginList, String>> {
+        Box::pin(async move { TestLogins::list(self).await.map_err(|e| e.to_string()) })
+    }
+
+    fn save(
+        &self,
+        input: SaveTestLoginInput,
+        created_by: TestLoginSummaryCreatedBy,
+    ) -> BoxFuture<'_, Result<TestLoginSummary, String>> {
+        Box::pin(async move {
+            TestLogins::save(self, input, created_by)
+                .await
+                .map_err(|e| e.to_string())
+        })
+    }
+
+    fn reveal(&self, id: &str) -> BoxFuture<'_, Result<TestLoginSecrets, String>> {
+        let id = id.to_owned();
+        Box::pin(async move {
+            TestLogins::reveal(self, &id)
+                .await
+                .map_err(|e| e.to_string())
+        })
+    }
+
+    fn totp_code(&self, otp_secret: &str, now_ms: u64) -> Option<String> {
+        totp::parse_totp_setup(otp_secret).map(|setup| totp::totp_code(&setup, now_ms))
+    }
+}
+
+async fn count_logins() -> Result<usize, TestLoginError> {
+    let rows = laravel::db::query!("SELECT COUNT(*) AS count FROM test_logins")
+        .select()
+        .await
+        .map_err(|_| TestLoginError::Store)?;
+    let count = rows
+        .first()
+        .and_then(|row| row.try_get::<i64>("count").ok())
+        .unwrap_or(0);
+    Ok(usize::try_from(count).unwrap_or(usize::MAX))
+}
+
+fn created_by_str(created_by: TestLoginSummaryCreatedBy) -> String {
+    match created_by {
+        TestLoginSummaryCreatedBy::User => "user".to_owned(),
+        TestLoginSummaryCreatedBy::Agent => "agent".to_owned(),
+    }
+}
+
+fn parse_created_by(value: &str) -> TestLoginSummaryCreatedBy {
+    match value {
+        "agent" => TestLoginSummaryCreatedBy::Agent,
+        _ => TestLoginSummaryCreatedBy::User,
+    }
+}
+
+fn row_to_summary(row: &TestLogin) -> TestLoginSummary {
+    TestLoginSummary {
+        id: row.login_id.clone(),
+        label: row.label.clone(),
+        url: row.url.clone(),
+        username: row.username.clone(),
+        has_otp: row.otp_secret.is_some(),
+        created_at: row.created_at_iso.clone(),
+        created_by: parse_created_by(&row.created_by),
+    }
+}
+
+fn nonempty(value: Option<String>) -> Option<String> {
+    value
+        .map(|s| conn_support::text::js_trim(&s).to_owned())
+        .filter(|s| !s.is_empty())
+}
+
+fn read_legacy(path: &Path) -> Result<Option<Vec<LegacyStoredLogin>>, TestLoginError> {
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(TestLoginError::Store),
+    };
+    let mut bytes = Vec::new();
+    file.take(MAX_LEGACY_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| TestLoginError::Store)?;
+    if bytes.len() as u64 > MAX_LEGACY_BYTES {
+        return Err(TestLoginError::Store);
+    }
+    let stored: LegacyStored = serde_json::from_slice(&bytes).map_err(|_| TestLoginError::Store)?;
+    if stored.version != 1 || stored.logins.len() > MAX_LOGINS {
+        return Err(TestLoginError::Store);
+    }
+    Ok(Some(stored.logins))
+}
+
+#[cfg(test)]
+mod tests;

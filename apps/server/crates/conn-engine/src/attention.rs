@@ -350,7 +350,7 @@ fn enqueue(
            thread_title, created_ms, next_attempt_ms)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
-            conn_support::ulid(now_ms),
+            ulid(now_ms),
             event.event_type.as_str(),
             event.kind.map(ConnAttentionKind::as_str),
             thread_id,
@@ -500,6 +500,20 @@ pub(crate) fn drop_older(conn: &Connection, before_ms: u64) -> StoreResult<usize
         [before_ms as i64],
     )
     .map_err(err)
+}
+
+/// A ULID for `ms` milliseconds since the epoch: 48 bits of time, then 80 random bits from the
+/// OS random source, in Crockford base32 (26 characters). Ids made later sort later.
+fn ulid(ms: u64) -> String {
+    let mut random = [0u8; 10];
+    getrandom::fill(&mut random).expect("the OS random source is available");
+    ulid_from(ms, random)
+}
+
+fn ulid_from(ms: u64, random: [u8; 10]) -> String {
+    let mut bytes = [0u8; 16];
+    bytes[6..].copy_from_slice(&random);
+    ulid::Ulid::from_parts(ms, u128::from_be_bytes(bytes)).to_string()
 }
 
 #[cfg(test)]

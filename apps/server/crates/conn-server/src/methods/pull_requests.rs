@@ -145,6 +145,7 @@ fn cache_ttl(result: &Result<Value, Failure>, seconds: u64) -> Duration {
 struct Panel {
     engine: Arc<dyn Engine>,
     environment: Option<Arc<ServerEnvironment>>,
+    laravel_app: Option<crate::laravel_app::AppHandle>,
     cache: TtlCache<ReadKey, Result<Value, Failure>>,
     /// T3's `diffCache`: its own capacity and patch budget, apart from the other reads.
     diffs: TtlCache<ReadKey, Result<Value, Failure>>,
@@ -1006,7 +1007,8 @@ impl Panel {
         let key = thread_key(input, &project.host).ok_or_else(unidentified)?;
         let run = self.guide_runs.get(&key.text());
         let guide = if let Some(environment) = &self.environment {
-            guides::load(
+            guides::load_with_app(
+                self.laravel_app.as_ref(),
                 vec![
                     environment.state_dir.join(guides::OWN_FILE),
                     environment.state_dir.join("statev2.sqlite"),
@@ -1952,6 +1954,7 @@ impl Shared {
                     Arc::new(Panel {
                         engine,
                         environment: deps.environment.clone(),
+                        laravel_app: deps.laravel_app.clone(),
                         cache: TtlCache::new(32),
                         diffs: TtlCache::new(DIFF_CACHE_CAPACITY),
                         identities: TtlCache::new(8),

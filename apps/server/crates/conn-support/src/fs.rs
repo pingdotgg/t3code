@@ -26,15 +26,22 @@ pub fn write_atomic_to(tmp: &Path, path: &Path, bytes: &[u8], mode: u32) -> io::
     #[cfg(not(unix))]
     let _ = mode;
     let mut file = options.open(tmp)?;
-    // `mode` applies only to a new file, under the umask; set it on the open file as well.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(fs::Permissions::from_mode(mode))?;
+    let write_result = (|| -> io::Result<()> {
+        // `mode` applies only to a new file, under the umask; set it on the open file as well.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(fs::Permissions::from_mode(mode))?;
+        }
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(tmp, path)
+    })();
+    if write_result.is_err() {
+        let _ = fs::remove_file(tmp);
     }
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    fs::rename(tmp, path)
+    write_result
 }
 
 /// [`write_atomic`] with a file only the owner can read (0600).

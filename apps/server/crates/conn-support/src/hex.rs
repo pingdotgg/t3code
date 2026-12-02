@@ -2,14 +2,7 @@
 
 /// `bytes` as lowercase hex, two digits per byte.
 pub fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        for nibble in [byte >> 4, byte & 15] {
-            out.push(char::from(DIGITS[usize::from(nibble)]));
-        }
-    }
-    out
+    hex::encode(bytes)
 }
 
 #[cfg(test)]
