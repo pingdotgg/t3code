@@ -73,7 +73,8 @@ export function getProjectFilePickerMatches(
 
   const queryChars = Array.from(
     normalizeSearchQuery(rawQuery, {
-      trimLeadingPattern: /^[@./]+/,
+      // A dot is only a prefix as "./" or "../"; ".github" and ".env" name dotfiles.
+      trimLeadingPattern: /^(?:[@/]|\.{1,2}(?=\/|$))+/,
     }).replaceAll(/\s/g, ""),
   );
   const matches: ProjectFilePickerMatch[] = [];

@@ -319,7 +319,8 @@ export const make = Effect.gen(function* () {
     function* (input) {
       const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd);
       const normalizedQuery = normalizeSearchQuery(input.query, {
-        trimLeadingPattern: /^[@./]+/,
+        // A dot is only a prefix as "./" or "../"; ".github" and ".env" name dotfiles.
+        trimLeadingPattern: /^(?:[@/]|\.{1,2}(?=\/|$))+/,
       });
       const indexKey = WorkspaceSearchIndex.workspaceSearchIndexKey(normalizedCwd, "paths");
       markSearched(indexKey, yield* Clock.currentTimeMillis);
