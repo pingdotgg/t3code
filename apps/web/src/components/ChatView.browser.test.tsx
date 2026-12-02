@@ -56,7 +56,7 @@ import {
   threadWithQuestion,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
-import { act, fakeTimers, render } from "../../test/render";
+import { act, fakeTimers, render, stubGlobal } from "../../test/render";
 
 const PNG = Uint8Array.from(
   atob(
@@ -1782,4 +1782,65 @@ it("highlights the top match when a second @ mention search resolves after kept 
     .toHaveAttribute("aria-selected", "true");
   await userEvent.keyboard("{Enter}");
   await expect.element(editor).toHaveTextContent("my notes file.md café-résumé.txt");
+});
+
+it("a folder dropped with the caret inside the prompt keeps its path", async () => {
+  const thread = threadWithHistory("folder-drop", 1);
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await userEvent.keyboard("fix this bug{ArrowLeft}{ArrowLeft}{ArrowLeft}");
+
+  const dropTarget = document.querySelector("[data-chat-workspace-drop-target]");
+  const folder = new File([], "reports");
+  // A real DataTransfer cannot hold a directory entry, so the drop carries a stand-in.
+  const folderDrag = (type: string) => {
+    const event = new DragEvent(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", {
+      value: {
+        types: ["Files"],
+        files: [folder],
+        items: [
+          {
+            kind: "file",
+            getAsFile: () => folder,
+            webkitGetAsEntry: () => ({ isDirectory: true }),
+          },
+        ],
+        dropEffect: "none",
+      },
+    });
+    return event;
+  };
+  {
+    // Only what a drop reads; a fuller bridge would switch the whole app into desktop mode.
+    using _bridge = stubGlobal("desktopBridge", {
+      getLocalEnvironmentEnabled: () => true,
+      getLocalEnvironmentBootstraps: () => [],
+      getPathForFile: (file: File) => `/tmp/${file.name}`,
+      getWindowZoomFactor: () => 1,
+    });
+    await act(() => {
+      dropTarget?.dispatchEvent(folderDrag("dragenter"));
+    });
+    await act(() => {
+      dropTarget?.dispatchEvent(folderDrag("drop"));
+    });
+  }
+
+  await expect.element(page.getByRole("button", { name: "Preview /tmp/reports" })).toBeVisible();
+  expect(editor.element().textContent).toContain("fix this");
 });
