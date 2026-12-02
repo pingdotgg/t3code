@@ -520,6 +520,18 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta labs bot memory markdown editor blocks preview source memory.md")],
   },
   {
+    id: "scheduled-task-quick-add",
+    title: msg("Scheduled task quick add"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta natural language quick add schedule english romanian cron automation")],
+  },
+  {
+    id: "in-flight-panel",
+    title: msg("In-flight panel"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta in-flight active running waiting needs you bots workflows monitor")],
+  },
+  {
     id: "boring-sidebar-multiline",
     title: msg("Two-line folder rows"),
     to: "/settings/labs",
