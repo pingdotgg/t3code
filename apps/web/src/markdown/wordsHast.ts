@@ -527,11 +527,12 @@ function recoverIndentedCode(
   // The prefix keeps block syntax at the start, such as `#`, from opening a block.
   const source = `${walk.definitions(value)}${INLINE_PREFIX}${value.trim()}`;
   const recovered = walk.render(source, indent);
-  const paragraph = recovered.children.find((child) => child.type === "element");
-  const first = isElement(paragraph, "p") ? paragraph.children[0] : undefined;
+  const block = recovered.children.find((child) => child.type === "element");
+  if (!block || !/^(?:p|h[1-6])$/.test(block.tagName)) return false;
+  const first = block.children[0];
   if (first?.type !== "text" || !first.value.startsWith(INLINE_PREFIX)) return false;
   first.value = first.value.slice(INLINE_PREFIX.length);
-  if (first.value === "") paragraph!.children.shift();
+  if (first.value === "") block.children.shift();
   transform(recovered, { ...walk, source }, inLink, inCode);
   transform(item, walk, inLink, inCode);
   let blocks = recovered.children.filter(
@@ -547,10 +548,12 @@ function recoverIndentedCode(
       ...(index > 0 ? [{ type: "text", value: "\n" } as Text] : []),
       ...(isElement(block, "p") ? block.children : [block]),
     ]);
-    const isBlank = (node: ElementContent | undefined) =>
-      node?.type === "text" && node.value.trim() === "";
-    if (at === 1 && isBlank(item.children[0])) [at, remove] = [0, 2];
-    if (at + remove === item.children.length - 1 && isBlank(item.children.at(-1))) remove++;
+    if (block.tagName === "p") {
+      const isBlank = (node: ElementContent | undefined) =>
+        node?.type === "text" && node.value.trim() === "";
+      if (at === 1 && isBlank(item.children[0])) [at, remove] = [0, 2];
+      if (at + remove === item.children.length - 1 && isBlank(item.children.at(-1))) remove++;
+    }
   }
   item.children.splice(at, remove, ...blocks);
   return true;
@@ -911,6 +914,8 @@ function mathWrapper(svg: Element): Element {
         }
       : {
           className: ["inline-block", "align-middle", ...MATH_SCROLL],
+          // An inherited rtl direction misplaces and clips the SVG's glyphs.
+          dir: "ltr",
           dataMarkdownMath: "inline",
           dataMarkdownCopy: `\\(${tex}\\)`,
         },
@@ -971,6 +976,7 @@ function insightSource(text: string, options: RenderOptions): InsightSource | nu
   const lines = text.split(/(?<=\n)|(?<=\r)(?!\n)/u);
   const skipped = new Set<number>();
   for (;;) {
+    const unopened = new Set<number>();
     // Each line's offset in the message and in the source, and how much longer it got.
     const offsets: Array<{ original: number; source: number; length: number; delta: number }> = [];
     let original = 0;
@@ -984,10 +990,13 @@ function insightSource(text: string, options: RenderOptions): InsightSource | nu
         const inCode = code.some(([start, end]) => original >= start && original < end);
         let output = line;
         if (indent === undefined) {
-          const opening = inCode ? null : INSIGHT_OPENING.exec(value);
+          const opening = inCode
+            ? null
+            : INSIGHT_OPENING.exec(lineIndex === 0 ? value.replace(/^\uFEFF/u, "") : value);
           if (opening && !skipped.has(lineIndex)) {
             indent = opening[1] ?? "";
             opened++;
+            unopened.add(lineIndex);
             output = `> [!T3-INSIGHT-${nonce}-${lineIndex}]${ending}`;
           }
         } else {
@@ -1015,7 +1024,10 @@ function insightSource(text: string, options: RenderOptions): InsightSource | nu
       for (const child of node.children) {
         if (child.type === "text") {
           for (const found of child.value.matchAll(anywhere)) {
-            if (child === quoteStart && found.index === 0) continue;
+            if (child === quoteStart && found.index === 0) {
+              unopened.delete(Number(found[1]));
+              continue;
+            }
             skipped.add(Number(found[1]));
             stranded = true;
           }
@@ -1028,7 +1040,9 @@ function insightSource(text: string, options: RenderOptions): InsightSource | nu
       }
     };
     visit(tree, undefined);
-    if (stranded) continue;
+    // A marker the parser dropped, as in an HTML comment, opened no quote.
+    for (const lineIndex of unopened) skipped.add(lineIndex);
+    if (stranded || unopened.size > 0) continue;
     return {
       source,
       tree,
@@ -1247,6 +1261,8 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
     // llm-math's `\(…\)` and `\[…\]`, which agents write as often as `$`.
     texDelimiters: options.math,
     autolinkBoundaries: true,
+    // CommonMark's flanking rules leave `**文本。**后续` unclosed; this lets CJK emphasis close.
+    cjk: true,
     singleTilde: !extensions.userMessage,
     leadingWhitespace: extensions.leadingWhitespace === true,
     windowsPaths: true,
@@ -1316,14 +1332,16 @@ export function codexDirectiveSources(markdown: string): CodexDirectiveSource[] 
       const name = child.properties.dataDirective;
       if (typeof name === "string" && child.position) {
         const { start, end } = child.position;
+        const hasLabel = textOf(child).trim().length > 0;
         found.push({
           name,
           attributes: directiveAttributes(child),
           start: start.offset!,
           end: end.offset!,
-          label: directiveLabel(markdown.slice(start.offset, end.offset)),
+          label: hasLabel ? directiveLabel(markdown, child) : "",
           inLink,
         });
+        if (name === "codex-followup" && !hasLabel) continue;
       }
       visit(child, inLink || child.tagName === "a");
     }
@@ -1340,13 +1358,27 @@ export function codexDirectiveSources(markdown: string): CodexDirectiveSource[] 
 }
 
 /** The label of a directive as written, `:name[label]{…}`: brackets nest in it, and `\` escapes. */
-function directiveLabel(written: string): string {
+function directiveLabel(markdown: string, directive: Element): string {
+  const written = markdown.slice(directive.position!.start.offset, directive.position!.end.offset);
   const open = written.indexOf("[");
   if (open < 0) return "";
+  // A nested link's destination can hold `]`, so skip each positioned descendant whole.
+  const childEnds = new Map<number, number>();
+  const offset = directive.position!.start.offset!;
+  const collect = (node: Element) => {
+    for (const child of node.children) {
+      if (child.type !== "element") continue;
+      if (!child.position) collect(child);
+      else
+        childEnds.set(child.position.start.offset! - offset, child.position.end.offset! - offset);
+    }
+  };
+  collect(directive);
   let depth = 0;
   for (let index = open; index < written.length; index++) {
     const character = written[index];
-    if (character === "\\") index++;
+    if (index > open && childEnds.has(index)) index = childEnds.get(index)! - 1;
+    else if (character === "\\") index++;
     else if (character === "[") depth++;
     else if (character === "]" && --depth === 0) return written.slice(open + 1, index);
   }
@@ -1364,6 +1396,7 @@ export function markdownTree(
   return parse(markdown, {
     windowsPaths: true,
     autolinkBoundaries: true,
+    cjk: true,
     skipHtml: options.skipHtml === true,
     singleTilde: options.singleTilde !== false,
     math: options.math === true,
@@ -1418,10 +1451,13 @@ export function markdownHtmlComments(markdown: string): Array<{ start: number; e
 export function markdownReferenceDefinitions(markdown: string): string[] {
   const labels = new Map<string, string>();
   for (const match of markdown.matchAll(/\[((?:[^\\[\]]|\\.){1,999})\]:/g)) {
-    const label = match[1]!.replace(/[ \t\r\n\f\v]+/g, " ");
-    const key = label.trim().toLowerCase();
-    // `[^1]:` is a footnote.
-    if (key !== "" && !key.startsWith("^") && !labels.has(key)) labels.set(key, label);
+    // A label wrapped inside a blockquote continues after `>` prefixes, which may also be text.
+    for (const raw of [match[1]!, match[1]!.replace(/(\r\n?|\n)(?:[ \t]*>)+/g, "$1")]) {
+      const label = raw.replace(/[ \t\r\n\f\v]+/g, " ");
+      const key = label.trim().toLowerCase();
+      // `[^1]:` is a footnote.
+      if (key !== "" && !key.startsWith("^") && !labels.has(key)) labels.set(key, label);
+    }
   }
   if (labels.size === 0) return [];
   let probe = "";

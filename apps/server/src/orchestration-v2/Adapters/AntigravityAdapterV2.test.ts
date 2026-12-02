@@ -582,6 +582,23 @@ describe("AntigravityAdapterV2 client file system", () => {
         context("fs/read_text_file"),
       );
       assert.equal(viaInsideLink.content, "inside");
+      const relativeInside = yield* readTextFile(
+        { sessionId: "mock-session-1", path: path.join("src", "inside.ts") },
+        context("fs/read_text_file"),
+      );
+      assert.equal(relativeInside.content, "inside");
+      const dotDotFile = path.join(workspace, "..notes.txt");
+      yield* fileSystem.writeFileString(dotDotFile, "dotdot");
+      const dotDotRead = yield* readTextFile(
+        { sessionId: "mock-session-1", path: dotDotFile },
+        context("fs/read_text_file"),
+      );
+      assert.equal(dotDotRead.content, "dotdot");
+      const relativeEscape = yield* readTextFile(
+        { sessionId: "mock-session-1", path: path.relative(workspace, outsideFile) },
+        context("fs/read_text_file"),
+      ).pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(relativeEscape), "a relative path escaping cwd is denied");
     }).pipe(Effect.provide(layerSession)),
   );
 });
@@ -1630,6 +1647,22 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   options?: {
     readonly profileDirectory?: string;
     readonly initialToolCalls?: ReadonlyArray<EffectAcpSchema.SessionUpdate>;
+    readonly steerDispatchGate?: {
+      readonly reached: Deferred.Deferred<void>;
+      readonly release: Deferred.Deferred<void>;
+    };
+    /** Finalization pauses here between marking the turn finalized and clearing it. */
+    readonly finalizeGate?: {
+      readonly reached: Deferred.Deferred<void>;
+      readonly release: Deferred.Deferred<void>;
+    };
+    /** Trailing transcript reads pause here while holding transcriptDrainPermit. */
+    readonly trailingTranscriptGate?: {
+      readonly armed: Ref.Ref<boolean>;
+      readonly reached: Deferred.Deferred<void>;
+      readonly release: Deferred.Deferred<void>;
+      readonly reconcileChecked: Deferred.Deferred<void>;
+    };
   },
 ) {
   const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -1662,6 +1695,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   const usage = { sessionUpdate: "usage_update", used: 9000, size: 1048576 } as const;
   const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
   const scheduledFinalizes = yield* Queue.unbounded<Duration.Input>();
+  const promptSettledWithBackgroundWork = yield* Queue.unbounded<void>();
   const instanceId = ProviderInstanceId.make("antigravity-wake-test");
   const threadId = ThreadId.make("thread-antigravity-wake");
   const selfInvocation = yield* resolveSelfInvocation();
@@ -1702,6 +1736,10 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
           prompt: (payload, promptOptions) =>
             Effect.gen(function* () {
               prompts.push({ prompt: payload.prompt, released: promptOptions?.released });
+              if (prompts.length > 1 && options?.steerDispatchGate !== undefined) {
+                yield* Deferred.succeed(options.steerDispatchGate.reached, undefined);
+                yield* Deferred.await(options.steerDispatchGate.release);
+              }
               if (promptOptions?.dispatched !== undefined) {
                 yield* Deferred.succeed(promptOptions.dispatched, undefined);
               }
@@ -1743,24 +1781,83 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
     defaultModel: Effect.undefined,
     ...(profileDirectory === undefined ? {} : { profileDirectory }),
   };
-  const adapter =
+  const finalizeGate = options?.finalizeGate;
+  const trailingTranscriptGate = options?.trailingTranscriptGate;
+  const baseFlavor =
     options === undefined
+      ? undefined
+      : makeAntigravityAcpAdapterFlavor({
+          ...adapterOptions,
+          random: crypto,
+          fileSystem: yield* FileSystem.FileSystem,
+          path,
+          host: yield* ProviderHost.ProviderHost,
+        });
+  const adapter =
+    baseFlavor === undefined
       ? yield* makeAntigravityAdapterV2(adapterOptions)
       : yield* makeAcpAdapterV2({
           instanceId,
-          flavor: makeAntigravityAcpAdapterFlavor({
-            ...adapterOptions,
-            random: crypto,
-            fileSystem: yield* FileSystem.FileSystem,
-            path,
-            host: yield* ProviderHost.ProviderHost,
-          }),
+          flavor: {
+            ...baseFlavor,
+            ...(finalizeGate === undefined
+              ? {}
+              : {
+                  executedModel: () =>
+                    Deferred.succeed(finalizeGate.reached, undefined).pipe(
+                      Effect.andThen(Deferred.await(finalizeGate.release)),
+                      Effect.as(undefined),
+                    ),
+                }),
+            ...(trailingTranscriptGate === undefined
+              ? {}
+              : {
+                  ...(baseFlavor.readSubagentTranscript === undefined
+                    ? {}
+                    : {
+                        readSubagentTranscript: (readInput) =>
+                          Effect.gen(function* () {
+                            if (
+                              readInput.finalize &&
+                              (yield* Ref.get(trailingTranscriptGate.armed))
+                            ) {
+                              yield* Ref.set(trailingTranscriptGate.armed, false);
+                              yield* Deferred.succeed(trailingTranscriptGate.reached, undefined);
+                              yield* Deferred.await(trailingTranscriptGate.release);
+                            }
+                            return yield* baseFlavor.readSubagentTranscript!(readInput);
+                          }),
+                      }),
+                  ...(baseFlavor.subagentsOutlivingPrompt === undefined
+                    ? {}
+                    : {
+                        subagentsOutlivingPrompt: (queryInput) =>
+                          baseFlavor.subagentsOutlivingPrompt!(queryInput).pipe(
+                            Effect.tap((working) =>
+                              Effect.gen(function* () {
+                                if (
+                                  working.length > 0 &&
+                                  (yield* Deferred.isDone(trailingTranscriptGate.reached))
+                                ) {
+                                  yield* Deferred.succeed(
+                                    trailingTranscriptGate.reconcileChecked,
+                                    undefined,
+                                  );
+                                }
+                              }),
+                            ),
+                          ),
+                      }),
+                }),
+          },
           selfInvocation,
           ...(adapterOptions.continuationRequests === undefined
             ? {}
             : { continuationRequests: adapterOptions.continuationRequests }),
           testHooks: {
             onDeferredFinalizeScheduled: (debounce) => Queue.offer(scheduledFinalizes, debounce),
+            afterPromptSettledWithBackgroundWork: () =>
+              Queue.offer(promptSettledWithBackgroundWork, undefined),
           },
         });
   const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
@@ -1842,11 +1939,14 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   return {
     session,
     providerThread,
+    threadId,
     command,
     usage,
     offers,
     scheduledFinalizes,
+    promptSettledWithBackgroundWork,
     send,
+    events,
     startTurn,
     until,
     throughTerminal: until((event) => event.type === "turn.terminal"),
@@ -2404,6 +2504,10 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
     Effect.gen(function* () {
       const { session, providerThread, startTurn, throughPromptSettled } =
         yield* openSessionWithRunningCommand({ WaitMsBeforeAsync: 10000 });
+      assert.isTrue(
+        session.providerSession.capabilities.tools.supportsBackgroundWait,
+        "Antigravity must advertise supportsBackgroundWait so t3_background_wait is exposed",
+      );
       yield* startTurn(1, false);
       yield* throughPromptSettled;
       const taskIds = ["mock-session-1/task-2"];
@@ -2414,6 +2518,118 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         awaited: true,
       });
       assert.deepEqual(result.matched, taskIds);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  // `waiting=false` lets the run end while the command keeps running, as with a daemon.
+  it.effect("ends the run when t3_background_wait releases a running command", () =>
+    Effect.gen(function* () {
+      const { session, providerThread, command, offers, send, startTurn, ...run } =
+        yield* openSessionWithRunningCommand({ WaitMsBeforeAsync: 10000 });
+      yield* startTurn(1, false);
+      const beforeRelease = yield* run.throughPromptSettled;
+      const originalCommandItem = beforeRelease.findLast(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === command.toolCallId,
+      );
+      assert.isDefined(originalCommandItem);
+      const taskIds = ["mock-session-1/task-2"];
+      const released = yield* session.awaitBackgroundTasks!({
+        providerThread,
+        taskIds,
+        awaited: false,
+      });
+      assert.deepEqual(released.matched, taskIds);
+      yield* TestClock.adjust("5 seconds");
+      const settledEvents = yield* run.throughTerminal;
+      const terminal = settledEvents.at(-1);
+      assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+      assert.equal(run.cancels(), 0, "releasing a running command must not cancel it");
+      const itemAtSettle = [...beforeRelease, ...settledEvents].findLast(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === command.toolCallId,
+      );
+      assert.equal(
+        itemAtSettle?.type === "turn_item.updated" && itemAtSettle.turnItem.status,
+        "running",
+        "releasing a running command must not mark its tool row completed before it finishes",
+      );
+
+      yield* send({
+        sessionUpdate: "tool_call_update",
+        ...command,
+        status: "completed",
+        rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
+      });
+      const completedUpdate = (yield* run.until(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === command.toolCallId &&
+          event.turnItem.status === "completed",
+      )).at(-1);
+      assert.equal(
+        completedUpdate?.type === "turn_item.updated" && completedUpdate.turnItem.id,
+        originalCommandItem?.type === "turn_item.updated" && originalCommandItem.turnItem.id,
+        "eventual completion must update the released command's original row",
+      );
+      assert.include(JSON.stringify(completedUpdate), "Command exited with code 0.");
+      assert.lengthOf(offers, 1, "the released command still wakes the thread when it ends");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("wakes the thread when a released command ends while its run finalizes", () =>
+    Effect.gen(function* () {
+      const finalizeGate = {
+        reached: yield* Deferred.make<void>(),
+        release: yield* Deferred.make<void>(),
+      };
+      const { session, providerThread, command, offers, send, startTurn, ...run } =
+        yield* openSessionWithRunningCommand({ WaitMsBeforeAsync: 10000 }, undefined, undefined, {
+          finalizeGate,
+        });
+      yield* startTurn(1, false);
+      yield* run.throughPromptSettled;
+      yield* session.awaitBackgroundTasks!({
+        providerThread,
+        taskIds: ["mock-session-1/task-2"],
+        awaited: false,
+      });
+      yield* TestClock.adjust("5 seconds");
+      yield* Deferred.await(finalizeGate.reached);
+      yield* send({
+        sessionUpdate: "tool_call_update",
+        ...command,
+        status: "completed",
+        rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
+      });
+      yield* Deferred.succeed(finalizeGate.release, undefined);
+      yield* run.throughTerminal;
+      assert.lengthOf(offers, 1, "a completion during finalization still wakes the thread");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("fails a released command's row when its agent exits", () =>
+    Effect.gen(function* () {
+      const { session, providerThread, command, startTurn, ...run } =
+        yield* openSessionWithRunningCommand({ WaitMsBeforeAsync: 10000 });
+      yield* startTurn(1, false);
+      yield* run.throughPromptSettled;
+      yield* session.awaitBackgroundTasks!({
+        providerThread,
+        taskIds: ["mock-session-1/task-2"],
+        awaited: false,
+      });
+      yield* TestClock.adjust("5 seconds");
+      yield* run.throughTerminal;
+      yield* run.runtimeDies;
+      yield* run.until(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === command.toolCallId &&
+          event.turnItem.status === "failed",
+      );
     }).pipe(Effect.provide(layerSession)),
   );
 
@@ -2497,6 +2713,126 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       );
       assert.notInclude(subagentStatuses, "interrupted");
       assert.equal(subagentStatuses.at(-1), "idle");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect.each([
+    { label: "steers alone preserve the inactivity deadline", providerProgress: false },
+    {
+      label: "provider progress after a steer extends the inactivity deadline",
+      providerProgress: true,
+    },
+  ])("$label", ({ providerProgress }) =>
+    Effect.gen(function* () {
+      const opened = yield* openSessionWithRunningCommand(
+        {},
+        undefined,
+        { agentVersion: "1.5.11", holdsFirstPrompt: true },
+        { initialToolCalls: [] },
+      );
+      yield* opened.startTurn(1, false);
+      const began = yield* opened.until(
+        (event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
+      );
+      const running = began.find((event) => event.type === "provider_turn.updated");
+      if (running === undefined) throw new Error("Missing provider turn");
+      const terminal = yield* opened.throughTerminal.pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      const steer = (id: string) =>
+        opened.session.steerTurn({
+          threadId: opened.threadId,
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: running.providerTurn.id,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make(id),
+            text: "Are you still working?",
+            attachments: [],
+          },
+        });
+
+      yield* TestClock.adjust("13 minutes");
+      yield* steer("first-check-in");
+      yield* TestClock.adjust("1 minute");
+      yield* steer("second-check-in");
+      assert.lengthOf(opened.prompts, 3);
+      if (providerProgress) {
+        yield* opened.send({
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: "Still working." },
+        });
+      }
+
+      yield* TestClock.adjust("59999 millis");
+      assert.isUndefined(terminal.pollUnsafe());
+      yield* TestClock.adjust("1 millis");
+      if (providerProgress) {
+        assert.isUndefined(terminal.pollUnsafe());
+        yield* TestClock.adjust("14 minutes");
+      }
+      assert.isDefined(terminal.pollUnsafe(), "the silent turn should retire at its deadline");
+      const failed = (yield* Fiber.join(terminal)).at(-1);
+      assert.equal(failed?.type === "turn.terminal" && failed.status, "failed");
+      assert.include(failed?.type === "turn.terminal" && failed.failure?.message, "15 minutes");
+
+      yield* opened.releaseSteer;
+      yield* opened.startTurn(2, false);
+      const next = (yield* opened.throughTerminal).at(-1);
+      assert.equal(next?.type === "turn.terminal" && next.status, "completed");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("rejects a steer that has yet to dispatch when the silent turn times out", () =>
+    Effect.gen(function* () {
+      const steerDispatchGate = {
+        reached: yield* Deferred.make<void>(),
+        release: yield* Deferred.make<void>(),
+      };
+      const opened = yield* openSessionWithRunningCommand(
+        {},
+        undefined,
+        { agentVersion: "1.5.11", holdsFirstPrompt: true },
+        { initialToolCalls: [], steerDispatchGate },
+      );
+      yield* opened.startTurn(1, false);
+      const began = yield* opened.until(
+        (event) =>
+          event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
+      );
+      const running = began.find((event) => event.type === "provider_turn.updated");
+      if (running === undefined) throw new Error("Missing provider turn");
+      const terminal = yield* opened.throughTerminal.pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
+
+      yield* TestClock.adjust("14 minutes");
+      const steer = yield* opened.session
+        .steerTurn({
+          threadId: opened.threadId,
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId: running.providerTurn.id,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make("check-in-before-deadline"),
+            text: "Are you still working?",
+            attachments: [],
+          },
+        })
+        .pipe(Effect.exit, Effect.forkScoped({ startImmediately: true }));
+      yield* Deferred.await(steerDispatchGate.reached);
+
+      yield* TestClock.adjust("1 minute");
+      assert.isDefined(terminal.pollUnsafe());
+      const failed = (yield* Fiber.join(terminal)).at(-1);
+      assert.equal(failed?.type === "turn.terminal" && failed.status, "failed");
+      assert.isDefined(steer.pollUnsafe(), "a steer awaiting dispatch should end with the turn");
+      assert.isTrue(Exit.isFailure(yield* Fiber.join(steer)));
     }).pipe(Effect.provide(layerSession)),
   );
 
@@ -3118,6 +3454,971 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect(
+    "reactivates a parked swarm worker in a later turn, streams new transcript items without duplication, and settles back to idle",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-antigravity-swarm-reactivate-",
+        });
+        const records = (conversationId: string, kind: string) =>
+          path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
+        const writeJson = (directory: string, name: string, value: unknown) =>
+          fileSystem
+            .makeDirectory(directory, { recursive: true })
+            .pipe(
+              Effect.andThen(
+                fileSystem.writeFileString(path.join(directory, name), JSON.stringify(value)),
+              ),
+            );
+        const writeTranscript = (lines: ReadonlyArray<unknown>) => {
+          const directory = records("worker-1", "logs");
+          return fileSystem
+            .makeDirectory(directory, { recursive: true })
+            .pipe(
+              Effect.andThen(
+                fileSystem.writeFileString(
+                  path.join(directory, "transcript.jsonl"),
+                  `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`,
+                ),
+              ),
+            );
+        };
+        const writeMembers = (wakeMode: "working" | "mentions") =>
+          writeJson(records("mock-session-1", "swarm"), "members.json", {
+            title: "Swarm reactivation",
+            members: {
+              coordinator: {
+                conversation_id: "mock-session-1",
+                role: "coordinator",
+                wake_mode: "mentions",
+              },
+              author: {
+                conversation_id: "worker-1",
+                role: "worker",
+                phase: "RUNNING",
+                wake_mode: wakeMode,
+              },
+            },
+          });
+
+        yield* writeJson(records("mock-session-1", "subagents"), "worker-1.json", {
+          conversationId: "worker-1",
+          subagentDescriptor: { typeName: "self", role: "Swarm Worker (author)" },
+          state: "SUBAGENT_STATE_ALIVE",
+        });
+        yield* writeJson(records("worker-1", "messages"), "launch.json", {
+          sender: "mock-session-1",
+          content: "Fix bug 1",
+          sourceMetadata: {
+            tool: {
+              conversationId: "mock-session-1",
+              toolCall: {
+                id: "call_swarm_author",
+                name: "swarm",
+                argumentsJson: JSON.stringify({
+                  action: "add",
+                  name: "author",
+                  brief: "Fix bug 1",
+                }),
+              },
+            },
+          },
+        });
+        const roundOneSteps = [
+          { step_index: 0, type: "SYSTEM_MESSAGE", status: "DONE", content: "Fix bug 1" },
+          {
+            step_index: 1,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            content: "Round 1 completed.",
+          },
+        ];
+        yield* writeTranscript(roundOneSteps);
+        yield* writeMembers("working");
+
+        const { usage, send, startTurn, until, throughPromptSettled, releaseSteer } =
+          yield* openSessionWithRunningCommand({}, undefined, undefined, {
+            profileDirectory: profile,
+            initialToolCalls: [
+              {
+                sessionUpdate: "tool_call",
+                toolCallId: "call_swarm_author",
+                kind: "other",
+                title: "Run swarm",
+                status: "completed",
+                rawInput: { action: "add", name: "author", brief: "Fix bug 1" },
+                rawOutput: { conversation_id: "worker-1", name: "author" },
+              },
+            ],
+          });
+
+        yield* startTurn(1, false);
+        const turn1Prompt = yield* throughPromptSettled;
+        const childThread = turn1Prompt.find((event) => event.type === "app_thread.created");
+        const childThreadId =
+          childThread?.type === "app_thread.created" ? childThread.appThread.id : undefined;
+        assert.isDefined(childThreadId);
+
+        // Worker posts a board message (persisting its id in coordinator inbox) and parks.
+        yield* writeJson(records("mock-session-1", "messages"), "board-1.json", {
+          sender: "worker-1",
+          content: "[swarm] new board message #1",
+        });
+        yield* writeMembers("mentions");
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Round 1 summary." },
+        });
+        yield* send(usage);
+        yield* TestClock.adjust("3 seconds");
+        const turn1Tail = yield* until((event) => event.type === "turn.terminal");
+        const turn1LastSubagent = [...turn1Prompt, ...turn1Tail].findLast(
+          (event) => event.type === "subagent.updated",
+        );
+        assert.equal(
+          turn1LastSubagent?.type === "subagent.updated" ? turn1LastSubagent.subagent.status : null,
+          "idle",
+        );
+
+        // Turn 2 wakes the existing parked worker via post_message; write Round 2 entries
+        // before reactivation so the restarted follower reads them deterministically on first poll.
+        yield* startTurn(2, false);
+        yield* writeTranscript([
+          ...roundOneSteps,
+          {
+            step_index: 2,
+            type: "SYSTEM_MESSAGE",
+            status: "DONE",
+            content:
+              "<SYSTEM_MESSAGE>\n[Message] sender=mock-session-1 content=@author please run round 2\n</SYSTEM_MESSAGE>",
+          },
+          {
+            step_index: 3,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            content: "Round 2 verified.",
+          },
+        ]);
+        yield* writeMembers("working");
+        yield* send({
+          sessionUpdate: "tool_call",
+          toolCallId: "call_post_round2",
+          kind: "other",
+          title: "Run post_message",
+          status: "completed",
+          rawInput: { text: "@author please run round 2" },
+        });
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Waiting on @author for round 2." },
+        });
+        const reactivatedEvents = yield* until((event) =>
+          JSON.stringify(event).includes("Waiting on @author for round 2."),
+        );
+        const reactivated = reactivatedEvents.findLast(
+          (event) => event.type === "subagent.updated",
+        );
+        assert.equal(
+          reactivated?.type === "subagent.updated" ? reactivated.subagent.status : null,
+          "running",
+        );
+        assert.equal(
+          reactivated?.type === "subagent.updated" ? reactivated.subagent.runId : null,
+          RunId.make("run-antigravity-wake-2"),
+        );
+
+        const isRound2Reply = (event: ProviderAdapter.ProviderAdapterV2Event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.threadId === childThreadId &&
+          event.turnItem.type === "assistant_message" &&
+          event.turnItem.text === "Round 2 verified.";
+        const liveRound2Events = reactivatedEvents.some(isRound2Reply)
+          ? []
+          : yield* until(isRound2Reply);
+        // Round 1 assistant message must NOT be re-emitted during Turn 2.
+        const round1ReEmitted = [...reactivatedEvents, ...liveRound2Events].filter(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.threadId === childThreadId &&
+            event.turnItem.type === "assistant_message" &&
+            event.turnItem.text === "Round 1 completed.",
+        );
+        assert.lengthOf(round1ReEmitted, 0);
+
+        // An in-flight sibling `swarm add` (not yet written to members.json) must survive a
+        // mid-turn coordination tool call without idling and still receive its childSessionId.
+        yield* send({
+          sessionUpdate: "tool_call",
+          toolCallId: "call_swarm_helper",
+          kind: "other",
+          title: "Run swarm",
+          status: "in_progress",
+          rawInput: { action: "add", name: "helper", brief: "Assist round 2" },
+        });
+        yield* send({
+          sessionUpdate: "tool_call",
+          toolCallId: "call_post_midturn",
+          kind: "other",
+          title: "Run post_message",
+          status: "completed",
+          rawInput: { text: "Status update while @helper spawns" },
+        });
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "call_swarm_helper",
+          status: "completed",
+          rawOutput: { conversation_id: "worker-2", name: "helper" },
+        });
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Helper spawned." },
+        });
+        const helperEvents = yield* until((event) =>
+          JSON.stringify(event).includes("Helper spawned."),
+        );
+        const helperUpdates = helperEvents.flatMap((event) =>
+          event.type === "subagent.updated" &&
+          event.subagent.nativeTaskRef?.nativeId === "call_swarm_helper"
+            ? [event.subagent]
+            : [],
+        );
+        assert.isAbove(
+          helperUpdates.length,
+          0,
+          "expected subagent.updated events for the sibling swarm add",
+        );
+        assert.isFalse(
+          helperUpdates.some((subagent) => subagent.status === "idle"),
+          "an in-flight swarm add must not idle before its launch tool call completes",
+        );
+        assert.isString(
+          helperUpdates.at(-1)?.providerThreadId,
+          "completed sibling swarm add must still bind its childSessionId",
+        );
+
+        // Worker parks again and Turn 2 completes; worker must settle back to idle with Round 2 result.
+        yield* writeMembers("mentions");
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Round 2 summary." },
+        });
+        yield* send(usage);
+        yield* releaseSteer;
+        yield* TestClock.adjust("3 seconds");
+        const turn2Tail = yield* until((event) => event.type === "turn.terminal");
+        const finalSubagent = turn2Tail.findLast(
+          (event) =>
+            event.type === "subagent.updated" &&
+            event.subagent.nativeTaskRef?.nativeId === "call_swarm_author",
+        );
+        assert.equal(
+          finalSubagent?.type === "subagent.updated" ? finalSubagent.subagent.status : null,
+          "idle",
+        );
+        assert.equal(
+          finalSubagent?.type === "subagent.updated" ? finalSubagent.subagent.result : null,
+          "Round 2 verified.",
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "stops a reactivated swarm worker transcript follower on Stop so late transcript lines never leak",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-antigravity-swarm-stop-",
+        });
+        const records = (conversationId: string, kind: string) =>
+          path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
+        const writeJson = (directory: string, name: string, value: unknown) =>
+          fileSystem
+            .makeDirectory(directory, { recursive: true })
+            .pipe(
+              Effect.andThen(
+                fileSystem.writeFileString(path.join(directory, name), JSON.stringify(value)),
+              ),
+            );
+        const writeTranscript = (lines: ReadonlyArray<unknown>) => {
+          const directory = records("worker-1", "logs");
+          return fileSystem
+            .makeDirectory(directory, { recursive: true })
+            .pipe(
+              Effect.andThen(
+                fileSystem.writeFileString(
+                  path.join(directory, "transcript.jsonl"),
+                  `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`,
+                ),
+              ),
+            );
+        };
+        const writeMembers = (wakeMode: "working" | "mentions") =>
+          writeJson(records("mock-session-1", "swarm"), "members.json", {
+            title: "Swarm stop test",
+            members: {
+              coordinator: {
+                conversation_id: "mock-session-1",
+                role: "coordinator",
+                wake_mode: "mentions",
+              },
+              author: {
+                conversation_id: "worker-1",
+                role: "worker",
+                phase: "RUNNING",
+                wake_mode: wakeMode,
+              },
+            },
+          });
+
+        yield* writeJson(records("mock-session-1", "subagents"), "worker-1.json", {
+          conversationId: "worker-1",
+          subagentDescriptor: { typeName: "self", role: "Swarm Worker (author)" },
+          state: "SUBAGENT_STATE_ALIVE",
+        });
+        yield* writeJson(records("worker-1", "messages"), "launch.json", {
+          sender: "mock-session-1",
+          content: "Work",
+          sourceMetadata: {
+            tool: {
+              conversationId: "mock-session-1",
+              toolCall: {
+                id: "call_swarm_author",
+                name: "swarm",
+                argumentsJson: JSON.stringify({ action: "add", name: "author", brief: "Work" }),
+              },
+            },
+          },
+        });
+        const roundOneSteps = [
+          { step_index: 0, type: "SYSTEM_MESSAGE", status: "DONE", content: "Work" },
+          { step_index: 1, type: "PLANNER_RESPONSE", status: "DONE", content: "Round 1." },
+        ];
+        yield* writeTranscript(roundOneSteps);
+        yield* writeMembers("mentions");
+
+        const { session, providerThread, events, send, startTurn, until, releaseSteer } =
+          yield* openSessionWithRunningCommand({}, undefined, undefined, {
+            profileDirectory: profile,
+            initialToolCalls: [
+              {
+                sessionUpdate: "tool_call",
+                toolCallId: "call_swarm_author",
+                kind: "other",
+                title: "Run swarm",
+                status: "completed",
+                rawInput: { action: "add", name: "author", brief: "Work" },
+                rawOutput: { conversation_id: "worker-1", name: "author" },
+              },
+            ],
+          });
+
+        yield* startTurn(1, false);
+        yield* TestClock.adjust("3 seconds");
+        const turn1Events = yield* until((event) => event.type === "turn.terminal");
+        const childThread = turn1Events.find((event) => event.type === "app_thread.created");
+        const childThreadId =
+          childThread?.type === "app_thread.created" ? childThread.appThread.id : undefined;
+        assert.isDefined(childThreadId);
+
+        // Turn 2 reactivates the worker.
+        yield* startTurn(2, false);
+        yield* writeMembers("working");
+        yield* send({
+          sessionUpdate: "tool_call",
+          toolCallId: "call_post_2",
+          kind: "other",
+          title: "Run post_message",
+          status: "completed",
+          rawInput: { text: "@author continue" },
+        });
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Waiting on @author." },
+        });
+        const turn2Start = yield* until((event) =>
+          JSON.stringify(event).includes("Waiting on @author."),
+        );
+        const turn2Row = turn2Start.find((event) => event.type === "provider_turn.updated");
+        if (turn2Row?.type !== "provider_turn.updated") {
+          return assert.fail("turn 2 must start");
+        }
+        const reactivated = turn2Start.findLast((event) => event.type === "subagent.updated");
+        assert.equal(
+          reactivated?.type === "subagent.updated" ? reactivated.subagent.status : null,
+          "running",
+        );
+
+        // Stop Turn 2 and release the mock prompt so finalize completes.
+        const interruptFiber = yield* session
+          .interruptTurn({
+            providerThread,
+            providerTurnId: turn2Row.providerTurn.id,
+            requestRuntimeRestart: true,
+          })
+          .pipe(Effect.forkScoped);
+        yield* releaseSteer;
+        yield* Fiber.join(interruptFiber);
+        yield* until((event) => event.type === "turn.terminal");
+        yield* Queue.clear(events);
+
+        // Transcript writes after Stop must NOT emit late child items.
+        yield* writeTranscript([
+          ...roundOneSteps,
+          { step_index: 2, type: "PLANNER_RESPONSE", status: "DONE", content: "Late leak." },
+        ]);
+        yield* TestClock.adjust("5 seconds");
+        const leaked = yield* Queue.clear(events);
+        assert.lengthOf(
+          leaked.filter(
+            (event) =>
+              (event.type === "turn_item.updated" && event.turnItem.threadId === childThreadId) ||
+              event.type === "subagent.updated",
+          ),
+          0,
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "releases a post-settle held turn when a reactivated swarm worker parks without another root update",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-antigravity-swarm-post-settle-park-",
+        });
+        const records = (conversationId: string, kind: string) =>
+          path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
+        const writeJson = (directory: string, name: string, value: unknown) =>
+          fileSystem
+            .makeDirectory(directory, { recursive: true })
+            .pipe(
+              Effect.andThen(
+                fileSystem.writeFileString(path.join(directory, name), JSON.stringify(value)),
+              ),
+            );
+        const writeTranscript = (lines: ReadonlyArray<unknown>) => {
+          const directory = records("worker-1", "logs");
+          return fileSystem
+            .makeDirectory(directory, { recursive: true })
+            .pipe(
+              Effect.andThen(
+                fileSystem.writeFileString(
+                  path.join(directory, "transcript.jsonl"),
+                  `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`,
+                ),
+              ),
+            );
+        };
+        const writeMembers = (wakeMode: "working" | "mentions") =>
+          writeJson(records("mock-session-1", "swarm"), "members.json", {
+            title: "Swarm post-settle park",
+            members: {
+              coordinator: {
+                conversation_id: "mock-session-1",
+                role: "coordinator",
+                wake_mode: "mentions",
+              },
+              author: {
+                conversation_id: "worker-1",
+                role: "worker",
+                phase: "RUNNING",
+                wake_mode: wakeMode,
+              },
+            },
+          });
+
+        yield* writeJson(records("mock-session-1", "subagents"), "worker-1.json", {
+          conversationId: "worker-1",
+          subagentDescriptor: { typeName: "self", role: "Swarm Worker (author)" },
+          state: "SUBAGENT_STATE_ALIVE",
+        });
+        yield* writeJson(records("worker-1", "messages"), "launch.json", {
+          sender: "mock-session-1",
+          content: "Initial task",
+          sourceMetadata: {
+            tool: {
+              conversationId: "mock-session-1",
+              toolCall: {
+                id: "call_swarm_author",
+                name: "swarm",
+                argumentsJson: JSON.stringify({
+                  action: "add",
+                  name: "author",
+                  brief: "Initial task",
+                }),
+              },
+            },
+          },
+        });
+        const roundOneSteps = [
+          { step_index: 0, type: "SYSTEM_MESSAGE", status: "DONE", content: "Initial task" },
+          {
+            step_index: 1,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            content: "Round 1 completed.",
+          },
+        ];
+        yield* writeTranscript(roundOneSteps);
+        yield* writeMembers("mentions");
+
+        const {
+          usage,
+          send,
+          startTurn,
+          until,
+          releaseSteer,
+          scheduledFinalizes,
+          promptSettledWithBackgroundWork,
+        } = yield* openSessionWithRunningCommand({}, undefined, undefined, {
+          profileDirectory: profile,
+          initialToolCalls: [
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "call_swarm_author",
+              kind: "other",
+              title: "Run swarm",
+              status: "completed",
+              rawInput: { action: "add", name: "author", brief: "Initial task" },
+              rawOutput: { conversation_id: "worker-1", name: "author" },
+            },
+          ],
+        });
+
+        yield* startTurn(1, false);
+        yield* TestClock.adjust("3 seconds");
+        yield* until((event) => event.type === "turn.terminal");
+        yield* Queue.clear(scheduledFinalizes);
+        yield* Queue.clear(promptSettledWithBackgroundWork);
+
+        // Turn 2 reactivates the worker, whose restarted follower projects its Round 2 reply.
+        yield* startTurn(2, false);
+        yield* writeTranscript([
+          ...roundOneSteps,
+          {
+            step_index: 2,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            content: "Round 2 done after prompt settlement.",
+          },
+        ]);
+        yield* writeMembers("working");
+        yield* send({
+          sessionUpdate: "tool_call",
+          toolCallId: "call_post_round2",
+          kind: "other",
+          title: "Run post_message",
+          status: "completed",
+          rawInput: { text: "@author continue after settle" },
+        });
+        yield* until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "assistant_message" &&
+            event.turnItem.text === "Round 2 done after prompt settlement.",
+        );
+        // Root updates share the follower's callback permit, so this echo means the follower
+        // finished its file reads and is waiting on the test clock before the clock moves.
+        yield* send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Waiting on @author after settle." },
+        });
+        yield* until((event) => JSON.stringify(event).includes("Waiting on @author after settle."));
+        yield* send(usage);
+        yield* releaseSteer;
+        yield* Queue.take(promptSettledWithBackgroundWork);
+
+        // The worker parks without any further root usage_update or tool call.
+        yield* writeMembers("mentions");
+        yield* TestClock.adjust("5 seconds");
+        assert.equal(yield* Queue.take(scheduledFinalizes), "3000 millis");
+        yield* TestClock.adjust("3 seconds");
+        const turn2Tail = yield* until((event) => event.type === "turn.terminal");
+        const idleUpdate = turn2Tail.findLast(
+          (event) =>
+            event.type === "subagent.updated" &&
+            event.subagent.nativeTaskRef?.nativeId === "call_swarm_author",
+        );
+        assert.equal(
+          idleUpdate?.type === "subagent.updated" ? idleUpdate.subagent.status : null,
+          "idle",
+        );
+        assert.equal(
+          idleUpdate?.type === "subagent.updated" ? idleUpdate.subagent.result : null,
+          "Round 2 done after prompt settlement.",
+        );
+        const terminal = turn2Tail.at(-1);
+        assert.equal(terminal?.type === "turn.terminal" ? terminal.status : null, "completed");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("captures a late closing reply written after a reactivated swarm worker parks", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fileSystem.makeTempDirectoryScoped({
+        prefix: "t3-antigravity-swarm-late-reply-",
+      });
+      const records = (conversationId: string, kind: string) =>
+        path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
+      const writeJson = (directory: string, name: string, value: unknown) =>
+        fileSystem
+          .makeDirectory(directory, { recursive: true })
+          .pipe(
+            Effect.andThen(
+              fileSystem.writeFileString(path.join(directory, name), JSON.stringify(value)),
+            ),
+          );
+      const writeTranscript = (lines: ReadonlyArray<unknown>) => {
+        const directory = records("worker-1", "logs");
+        return fileSystem
+          .makeDirectory(directory, { recursive: true })
+          .pipe(
+            Effect.andThen(
+              fileSystem.writeFileString(
+                path.join(directory, "transcript.jsonl"),
+                `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`,
+              ),
+            ),
+          );
+      };
+      const writeMembers = (wakeMode: "working" | "mentions") =>
+        writeJson(records("mock-session-1", "swarm"), "members.json", {
+          title: "Swarm late reply",
+          members: {
+            coordinator: {
+              conversation_id: "mock-session-1",
+              role: "coordinator",
+              wake_mode: "mentions",
+            },
+            author: {
+              conversation_id: "worker-1",
+              role: "worker",
+              phase: "RUNNING",
+              wake_mode: wakeMode,
+            },
+          },
+        });
+
+      yield* writeJson(records("mock-session-1", "subagents"), "worker-1.json", {
+        conversationId: "worker-1",
+        subagentDescriptor: { typeName: "self", role: "Swarm Worker (author)" },
+        state: "SUBAGENT_STATE_ALIVE",
+      });
+      yield* writeJson(records("worker-1", "messages"), "launch.json", {
+        sender: "mock-session-1",
+        content: "Round 1 task",
+        sourceMetadata: {
+          tool: {
+            conversationId: "mock-session-1",
+            toolCall: {
+              id: "call_swarm_author",
+              name: "swarm",
+              argumentsJson: JSON.stringify({
+                action: "add",
+                name: "author",
+                brief: "Round 1 task",
+              }),
+            },
+          },
+        },
+      });
+      const roundOneSteps = [
+        { step_index: 0, type: "SYSTEM_MESSAGE", status: "DONE", content: "Round 1 task" },
+        {
+          step_index: 1,
+          type: "PLANNER_RESPONSE",
+          status: "DONE",
+          content: "Round 1 completed.",
+        },
+      ];
+      yield* writeTranscript(roundOneSteps);
+      yield* writeMembers("mentions");
+
+      const { session, providerThread, usage, send, startTurn, until, releaseSteer } =
+        yield* openSessionWithRunningCommand({}, undefined, undefined, {
+          profileDirectory: profile,
+          initialToolCalls: [
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "call_swarm_author",
+              kind: "other",
+              title: "Run swarm",
+              status: "completed",
+              rawInput: { action: "add", name: "author", brief: "Round 1 task" },
+              rawOutput: { conversation_id: "worker-1", name: "author" },
+            },
+          ],
+        });
+      const runKeepsIngesting = session.hasPendingBackgroundWorkForThread!(providerThread);
+
+      yield* startTurn(1, false);
+      yield* TestClock.adjust("3 seconds");
+      const turn1Events = yield* until((event) => event.type === "turn.terminal");
+      const childThread = turn1Events.find((event) => event.type === "app_thread.created");
+      const childThreadId =
+        childThread?.type === "app_thread.created" ? childThread.appThread.id : undefined;
+      assert.isDefined(childThreadId);
+
+      // Turn 2 reactivates the worker while transcript.jsonl still only contains Round 1.
+      yield* startTurn(2, false);
+      yield* writeMembers("working");
+      yield* send({
+        sessionUpdate: "tool_call",
+        toolCallId: "call_post_round2",
+        kind: "other",
+        title: "Run post_message",
+        status: "completed",
+        rawInput: { text: "@author round 2" },
+      });
+      yield* send({
+        sessionUpdate: "agent_message_chunk",
+        content: { type: "text", text: "Waiting on @author." },
+      });
+      const reactivatedEvents = yield* until((event) =>
+        JSON.stringify(event).includes("Waiting on @author."),
+      );
+
+      // Worker parks BEFORE its Round 2 closing PLANNER_RESPONSE flushes to transcript.jsonl.
+      // Round 1's unchanged PLANNER_RESPONSE must NOT suppress the trailing drain.
+      yield* writeMembers("mentions");
+      yield* send(usage);
+      yield* releaseSteer;
+      const parkedEvents = yield* until(
+        (event) =>
+          event.type === "subagent.updated" &&
+          event.subagent.nativeTaskRef?.nativeId === "call_swarm_author" &&
+          event.subagent.status === "idle",
+      );
+      assert.isTrue(yield* runKeepsIngesting);
+
+      // Closing Round 2 reply lands after the reactivated worker parked at idle.
+      yield* writeTranscript([
+        ...roundOneSteps,
+        {
+          step_index: 2,
+          type: "PLANNER_RESPONSE",
+          status: "DONE",
+          content: "Late Round 2 reply.",
+        },
+      ]);
+      yield* TestClock.adjust("2 seconds");
+      const trailingEvents = yield* until(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.threadId === childThreadId &&
+          event.turnItem.type === "assistant_message" &&
+          event.turnItem.text === "Late Round 2 reply.",
+      );
+      const allTurn2Events = [...reactivatedEvents, ...parkedEvents, ...trailingEvents];
+      assert.lengthOf(
+        allTurn2Events.filter(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.threadId === childThreadId &&
+            event.turnItem.type === "assistant_message" &&
+            event.turnItem.text === "Round 1 completed.",
+        ),
+        0,
+      );
+
+      let pending = true;
+      let lastResult: string | null = null;
+      for (let attempt = 0; attempt < 3 && pending; attempt += 1) {
+        const batch = yield* until((event) => event.type === "subagent.updated");
+        const updated = batch.findLast((event) => event.type === "subagent.updated");
+        if (updated?.type === "subagent.updated") {
+          lastResult = updated.subagent.result;
+        }
+        pending = yield* runKeepsIngesting;
+      }
+      assert.isFalse(pending);
+      assert.equal(lastResult, "Late Round 2 reply.");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "does not emit running after turn finalization when reactivation waits on a trailing transcript drain",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-antigravity-swarm-finalize-race-",
+        });
+        const records = (conversationId: string, kind: string) =>
+          path.join(profile, "antigravity-acp", "brain", conversationId, ".system_generated", kind);
+        const writeJson = (directory: string, name: string, value: unknown) =>
+          fileSystem
+            .makeDirectory(directory, { recursive: true })
+            .pipe(
+              Effect.andThen(
+                fileSystem.writeFileString(path.join(directory, name), JSON.stringify(value)),
+              ),
+            );
+        const writeTranscript = (lines: ReadonlyArray<unknown>) => {
+          const directory = records("worker-1", "logs");
+          return fileSystem
+            .makeDirectory(directory, { recursive: true })
+            .pipe(
+              Effect.andThen(
+                fileSystem.writeFileString(
+                  path.join(directory, "transcript.jsonl"),
+                  `${lines.map((line) => JSON.stringify(line)).join("\n")}\n`,
+                ),
+              ),
+            );
+        };
+        const writeMembers = (wakeMode: "working" | "mentions") =>
+          writeJson(records("mock-session-1", "swarm"), "members.json", {
+            title: "Swarm finalize race",
+            members: {
+              coordinator: {
+                conversation_id: "mock-session-1",
+                role: "coordinator",
+                wake_mode: "mentions",
+              },
+              author: {
+                conversation_id: "worker-1",
+                role: "worker",
+                phase: "RUNNING",
+                wake_mode: wakeMode,
+              },
+            },
+          });
+
+        yield* writeJson(records("mock-session-1", "subagents"), "worker-1.json", {
+          conversationId: "worker-1",
+          subagentDescriptor: { typeName: "self", role: "Swarm Worker (author)" },
+          state: "SUBAGENT_STATE_ALIVE",
+        });
+        yield* writeJson(records("worker-1", "messages"), "launch.json", {
+          sender: "mock-session-1",
+          content: "Round 1 task",
+          sourceMetadata: {
+            tool: {
+              conversationId: "mock-session-1",
+              toolCall: {
+                id: "call_swarm_author",
+                name: "swarm",
+                argumentsJson: JSON.stringify({
+                  action: "add",
+                  name: "author",
+                  brief: "Round 1 task",
+                }),
+              },
+            },
+          },
+        });
+        // No PLANNER_RESPONSE yet so parking starts a trailing transcript drain.
+        yield* writeTranscript([
+          { step_index: 0, type: "SYSTEM_MESSAGE", status: "DONE", content: "Round 1 task" },
+        ]);
+        yield* writeMembers("working");
+
+        const trailingTranscriptGate = {
+          armed: yield* Ref.make(false),
+          reached: yield* Deferred.make<void>(),
+          release: yield* Deferred.make<void>(),
+          reconcileChecked: yield* Deferred.make<void>(),
+        };
+
+        const {
+          events,
+          usage,
+          send,
+          startTurn,
+          until,
+          scheduledFinalizes,
+          promptSettledWithBackgroundWork,
+        } = yield* openSessionWithRunningCommand({}, undefined, undefined, {
+          profileDirectory: profile,
+          initialToolCalls: [
+            {
+              sessionUpdate: "tool_call",
+              toolCallId: "call_swarm_author",
+              kind: "other",
+              title: "Run swarm",
+              status: "completed",
+              rawInput: { action: "add", name: "author", brief: "Round 1 task" },
+              rawOutput: { conversation_id: "worker-1", name: "author" },
+            },
+          ],
+          trailingTranscriptGate,
+        });
+
+        // Turn 1 settles while the worker is still running, keeping the turn open.
+        yield* startTurn(1, false);
+        yield* Queue.take(promptSettledWithBackgroundWork);
+        yield* Queue.clear(scheduledFinalizes);
+
+        // Park the worker: trailing transcript drain starts and deferred finalize arms.
+        yield* writeMembers("mentions");
+        yield* send(usage);
+        yield* until(
+          (event) =>
+            event.type === "subagent.updated" &&
+            event.subagent.nativeTaskRef?.nativeId === "call_swarm_author" &&
+            event.subagent.status === "idle",
+        );
+        assert.equal(yield* Queue.take(scheduledFinalizes), "3000 millis");
+
+        // Pause the first trailing transcript poll while it holds transcriptDrainPermit.
+        yield* Ref.set(trailingTranscriptGate.armed, true);
+        yield* TestClock.adjust("500 millis");
+        yield* Deferred.await(trailingTranscriptGate.reached);
+
+        // Start reactivation; it blocks in stopSubagentTranscriptFollower waiting on the permit.
+        yield* writeMembers("working");
+        const reconcileFiber = yield* send(usage).pipe(Effect.forkScoped);
+        yield* Deferred.await(trailingTranscriptGate.reconcileChecked);
+        yield* Effect.yieldNow;
+
+        // While reactivation waits on the permit, the worker is still idle so Turn 1 finalizes.
+        yield* TestClock.adjust("3 seconds");
+        yield* until((event) => event.type === "turn.terminal");
+
+        // Release the trailing drain and let the blocked reconciliation finish.
+        yield* Deferred.succeed(trailingTranscriptGate.release, undefined);
+        yield* Fiber.join(reconcileFiber);
+        yield* Effect.yieldNow;
+
+        const postTerminalEvents = Array.from(yield* Queue.takeAll(events));
+        const lateRunning = postTerminalEvents.filter(
+          (event) =>
+            event.type === "subagent.updated" &&
+            event.subagent.nativeTaskRef?.nativeId === "call_swarm_author" &&
+            event.subagent.status === "running",
+        );
+        assert.lengthOf(
+          lateRunning,
+          0,
+          "reconcileOutlivingSubagents must not emit running after turn finalization",
+        );
+
+        // The parked worker must remain tracked in idleOutlivingSubagents so Turn 2 can reactivate it.
+        yield* startTurn(2, false);
+        const turn2Reactivated = yield* until(
+          (event) =>
+            event.type === "subagent.updated" &&
+            event.subagent.nativeTaskRef?.nativeId === "call_swarm_author" &&
+            event.subagent.status === "running",
+        );
+        const reactivated = turn2Reactivated.at(-1);
+        assert.equal(
+          reactivated?.type === "subagent.updated" ? reactivated.subagent.runId : null,
+          RunId.make("run-antigravity-wake-2"),
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
   it.effect("ends a continuation run whose replayed reply launched a subagent", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -3175,6 +4476,71 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         const terminal = (yield* opened.throughTerminal).at(-1);
         assert.equal(terminal?.type === "turn.terminal" && terminal.status, status);
         assert.equal(opened.cancels(), cancels);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "fails a post-settle reply immediately and cancels pending requests when the agent exits",
+    () =>
+      Effect.gen(function* () {
+        const opened = yield* openSessionWithRunningCommand({ WaitMsBeforeAsync: 10000 });
+        yield* opened.startTurn(1, false);
+        yield* opened.throughPromptSettled;
+        yield* opened.send({
+          sessionUpdate: "tool_call_update",
+          ...opened.command,
+          status: "completed",
+          rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
+        });
+        yield* opened.send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: "Partial post-settle reply" },
+        });
+        yield* opened.runtimeDies;
+        const terminal = (yield* opened.throughTerminal).at(-1);
+        assert.equal(terminal?.type === "turn.terminal" && terminal.status, "failed");
+
+        const withQuestion = yield* openSessionWithRunningCommand({ WaitMsBeforeAsync: 10000 });
+        yield* withQuestion.startTurn(1, false);
+        yield* withQuestion.throughPromptSettled;
+        const question = yield* withQuestion
+          .requestPermission(
+            {
+              sessionId: "mock-session-1",
+              toolCall: {
+                toolCallId: "interaction_crash_1",
+                kind: "other",
+                title: "Which branch should I deploy?",
+                status: "pending",
+              },
+              options: [
+                { optionId: "main", name: "main", kind: "allow_once" },
+                { optionId: "dev", name: "dev", kind: "allow_once" },
+              ],
+            },
+            { requestId: "question-crash-1", method: "session/request_permission" },
+          )
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* withQuestion.until(
+          (event) =>
+            event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
+        );
+        yield* withQuestion.runtimeDies;
+        const events = yield* withQuestion.throughTerminal;
+        const questionTerminal = events.at(-1);
+        assert.equal(
+          questionTerminal?.type === "turn.terminal" && questionTerminal.status,
+          "failed",
+        );
+        assert.isTrue(
+          events.some(
+            (event) =>
+              event.type === "runtime_request.updated" &&
+              event.runtimeRequest.status === "cancelled",
+          ),
+          "pending runtime request must be cancelled when the agent exits",
+        );
+        assert.deepEqual(yield* Fiber.join(question), { outcome: { outcome: "cancelled" } });
       }).pipe(Effect.provide(layerSession)),
   );
 });
@@ -3281,6 +4647,48 @@ describe("AntigravityAdapterV2 executed model", () => {
           ? completed.providerTurn.turnTokenUsage?.models
           : undefined;
       assert.equal(models?.length, 1);
+    }).pipe(Effect.provide(layerSession)),
+  );
+});
+
+describe("AntigravityAdapterV2 Stop-hook continuations", () => {
+  // agy ends a turn with a reply that has no tool call. A Stop hook that returns
+  // `decision: "continue"` makes it think and reply again inside the same prompt, so the
+  // reply written before the hook must stay visible once the run folds, as Claude's does.
+  it.effect("keeps the reply written before a Stop-hook continuation as a final answer", () =>
+    Effect.gen(function* () {
+      const answer = "Here is the rewritten prompt: build a CLI that backs up photos nightly.";
+      const { startTurn, throughTerminal } = yield* openSessionWithRunningCommand(
+        {},
+        undefined,
+        undefined,
+        {
+          initialToolCalls: [
+            { sessionUpdate: "agent_message_chunk", content: { type: "text", text: answer } },
+            {
+              sessionUpdate: "agent_thought_chunk",
+              content: { type: "text", text: "The Stop hook asks me to check X first." },
+            },
+          ],
+        },
+      );
+      yield* startTurn(1, false);
+      const run = yield* throughTerminal;
+      const replies = new Map<string, { readonly text: string; readonly phase: unknown }>();
+      for (const event of run) {
+        if (event.type !== "turn_item.updated" || event.turnItem.type !== "assistant_message") {
+          continue;
+        }
+        replies.set(event.turnItem.id, {
+          text: event.turnItem.text,
+          phase: event.turnItem.phase,
+        });
+      }
+      const [preHook, postHook] = [...replies.values()];
+      assert.equal(replies.size, 2);
+      assert.equal(preHook?.text, answer);
+      assert.equal(postHook?.text, "I'll render once the fetch finishes.");
+      assert.equal(preHook?.phase, "final_answer");
     }).pipe(Effect.provide(layerSession)),
   );
 });
@@ -3939,6 +5347,100 @@ describe("AntigravityAdapterV2 update_steps checklist", () => {
         ["Create a.txt", "completed"],
         ["Create b.txt", "running"],
       ]);
+    }).pipe(Effect.provide(layerSession)),
+  );
+});
+
+describe("AntigravityAdapterV2 failed edits", () => {
+  // Frames as agy 1.5.21 sent them for an `edit_file` whose Target was not in the file.
+  it.effect("keeps the tool's error on a failed file change", () =>
+    Effect.gen(function* () {
+      const error =
+        "target content not found in the file; the Target must exactly match existing file text, including whitespace";
+      const edit = {
+        toolCallId: "call_failed_edit",
+        kind: "edit",
+        title: "File example.py",
+        locations: [{ path: "/project/example.py" }],
+        rawInput: {
+          Path: "/project/example.py",
+          Replacement: 'return "bye"',
+          Target: 'return "goodbye"',
+        },
+      } as const;
+      const { usage, send, startTurn, until, throughPromptSettled } =
+        yield* openSessionWithRunningCommand({}, undefined, undefined, {
+          initialToolCalls: [
+            { sessionUpdate: "tool_call", ...edit, status: "in_progress" },
+            {
+              sessionUpdate: "tool_call_update",
+              ...edit,
+              status: "failed",
+              rawOutput: error,
+              content: [{ type: "content", content: { type: "text", text: error } }],
+            },
+          ],
+        });
+      yield* startTurn(1, false);
+      const events = [...(yield* throughPromptSettled)];
+      yield* send(usage);
+      yield* TestClock.adjust("3 seconds");
+      events.push(...(yield* until((event) => event.type === "turn.terminal")));
+      const failedEdit = events.findLast(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === "call_failed_edit",
+      );
+      assert.isTrue(failedEdit?.type === "turn_item.updated");
+      const item = failedEdit?.type === "turn_item.updated" ? failedEdit.turnItem : undefined;
+      assert.equal(item?.type, "file_change");
+      assert.equal(item?.status, "failed");
+      assert.equal(item?.type === "file_change" ? item.diffStr : undefined, error);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect("keeps the tool's error when the failed update resends no content", () =>
+    Effect.gen(function* () {
+      const error =
+        "target content not found in the file; the Target must exactly match existing file text, including whitespace";
+      const edit = {
+        toolCallId: "call_failed_edit",
+        kind: "edit",
+        title: "File example.py",
+        locations: [{ path: "/project/example.py" }],
+        rawInput: {
+          Path: "/project/example.py",
+          Replacement: 'return "bye"',
+          Target: 'return "goodbye"',
+        },
+      } as const;
+      const { usage, send, startTurn, until, throughPromptSettled } =
+        yield* openSessionWithRunningCommand({}, undefined, undefined, {
+          initialToolCalls: [
+            { sessionUpdate: "tool_call", ...edit, status: "in_progress" },
+            {
+              sessionUpdate: "tool_call_update",
+              ...edit,
+              status: "failed",
+              rawOutput: error,
+            },
+          ],
+        });
+      yield* startTurn(1, false);
+      const events = [...(yield* throughPromptSettled)];
+      yield* send(usage);
+      yield* TestClock.adjust("3 seconds");
+      events.push(...(yield* until((event) => event.type === "turn.terminal")));
+      const failedEdit = events.findLast(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === "call_failed_edit",
+      );
+      assert.isTrue(failedEdit?.type === "turn_item.updated");
+      const item = failedEdit?.type === "turn_item.updated" ? failedEdit.turnItem : undefined;
+      assert.equal(item?.type, "file_change");
+      assert.equal(item?.status, "failed");
+      assert.equal(item?.type === "file_change" ? item.diffStr : undefined, error);
     }).pipe(Effect.provide(layerSession)),
   );
 });

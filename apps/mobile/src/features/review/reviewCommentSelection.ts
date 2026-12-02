@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
-import type { OrchestrationMessageContext } from "@t3tools/contracts";
+import { type OrchestrationMessageContext, ReviewCommentContextRecord } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
 import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
@@ -313,11 +315,9 @@ export function reviewCommentRangeText(rangeLabel: string, resolve: MessageResol
   return range === null
     ? rangeLabel
     : resolve(
-        msg("{start} to {end}", {
-          $context: "a range of lines in a file or diff",
-          start: range[1]!,
-          end: range[2]!,
-        }),
+        msg({
+          context: "a range of lines in a file or diff",
+        })`${{ start: range[1]! }} to ${{ end: range[2]! }}`,
       );
 }
 
@@ -353,13 +353,13 @@ function parseReviewInlineComment(
     sectionId,
     sectionTitle:
       attributes.sectionTitle?.trim() ||
-      resolve(msg("Review", { $context: "review comment section" })),
+      resolve(msg({ context: "review comment section" })`Review`),
     filePath,
     startIndex: Math.min(startIndex, endIndex),
     endIndex: Math.max(startIndex, endIndex),
     rangeLabel: attributes.rangeLabel?.trim()
       ? reviewCommentRangeText(attributes.rangeLabel.trim(), resolve)
-      : resolve(msg("line", { $context: "review comment range" })),
+      : resolve(msg({ context: "review comment range" })`line`),
     text: body.text,
     diff: body.contents,
     fenceLanguage: body.language,
@@ -391,6 +391,17 @@ export function formatReviewCommentContext(target: ReviewCommentTarget, comment:
     fence,
     "</review_comment>",
   ].join("\n");
+}
+
+const isReviewCommentContextRecord = Schema.is(ReviewCommentContextRecord);
+
+/** Parses only the generated block, so markup in the note cannot end it or open its fence. */
+export function reviewCommentComposerDraft(target: ReviewCommentTarget, comment: string) {
+  const draft = upgradeLegacyContextMessage(formatReviewCommentContext(target, ""));
+  const record = { ...draft.records[0], text: comment.trim() };
+  return isReviewCommentContextRecord(record)
+    ? { text: draft.text, records: [record] }
+    : upgradeLegacyContextMessage(formatReviewCommentContext(target, comment));
 }
 
 export function parseReviewInlineComments(

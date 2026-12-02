@@ -329,6 +329,27 @@ it("distinguishes text edits from caret moves in change notifications", async ()
   expect(onChange.mock.lastCall?.[5]).toBe(false);
 });
 
+it.each([
+  { value: "`see #4 more`", suppressed: true },
+  { value: "see #4 more", suppressed: false },
+  { value: "`see` #4 more", suppressed: false },
+])("suppresses triggers typed inside inline code in $value", async ({ value, suppressed }) => {
+  const onChange = vi.fn<ComposerPromptEditorProps["onChange"]>();
+  await using screen = await mountEditor(value, true, [], onChange);
+  const { editor } = screen;
+  await act(async () => {
+    let caret = -1;
+    editor.state.doc.descendants((node, pos) => {
+      const index = node.isText ? (node.text ?? "").indexOf("#4") : -1;
+      if (index >= 0) caret = pos + index + 2;
+    });
+    editor.commands.setTextSelection(caret);
+    typeText(editor, caret, caret, "2");
+  });
+  expect(onChange.mock.lastCall?.[0]).toBe(value.replace("#4", "#42"));
+  expect(onChange.mock.lastCall?.[3]).toBe(suppressed);
+});
+
 // The mocked server keybindings bind Command-Up and Command-Down to thread navigation.
 it("leaves Command-arrow thread navigation bindings to the app on macOS", async () => {
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
@@ -437,15 +458,19 @@ it.each([
   },
 );
 
-it("lets composition replace selected text without surrounding it", async () => {
-  await using screen = await mountEditor("word");
+it.each([
+  { richText: true, composing: true, text: '"', expected: '"' },
+  { richText: true, composing: false, text: "*", expected: "*word*" },
+  { richText: false, composing: false, text: "*", expected: "*" },
+])("replaces or surrounds selected text: %j", async ({ richText, composing, text, expected }) => {
+  await using screen = await mountEditor("word", richText);
   const { editor } = screen;
   await act(async () => {
     editor.commands.setTextSelection({ from: 1, to: 5 });
-    editor.view.dom.dispatchEvent(new CompositionEvent("compositionstart"));
-    typeText(editor, 1, 5, '"');
+    if (composing) editor.view.dom.dispatchEvent(new CompositionEvent("compositionstart"));
+    typeText(editor, 1, 5, text);
   });
-  expect(serializeEditorDoc(editor.state.doc).value).toBe('"');
+  await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toBe(expected));
 });
 
 it("keeps replacement behavior at a prose mention boundary", async () => {
@@ -556,6 +581,43 @@ it.each([
   });
   expect(value()).toBe(row.composed);
   expect(textWithMark(editor, "bold")).toEqual(row.bold);
+});
+
+it.each(["Check why __init__ is called twice", "a _note_ here"])(
+  "restores the typed underscores of the draft %j",
+  async (value) => {
+    await using screen = await mountEditor(value);
+    expect(screen.editor.state.doc.textContent).toBe(value);
+  },
+);
+
+it("italicizes a selection beside a restored double-underscore identifier", async () => {
+  await using screen = await mountEditor("why __init__");
+  const { editor } = screen;
+  await act(async () => {
+    editor.commands.setTextSelection({ from: 1, to: 4 });
+    typeText(editor, 1, 4, "*");
+  });
+  await act(async () => {
+    editor.commands.focus("end");
+  });
+  expect(serializeEditorDoc(editor.state.doc).value).toBe("*why* __init__");
+  expect(textWithMark(editor, "italic")).toEqual(["why"]);
+});
+
+it("shows and parses back the markers of a restored styled identifier", async () => {
+  const value = "*__init__* after";
+  await using screen = await mountEditor(value);
+  const { editor } = screen;
+  await act(async () => {
+    editor.commands.focus(3);
+  });
+  expect(textWithMark(editor, "markdownSource")).toEqual([value.slice(0, 10)]);
+  await act(async () => {
+    editor.commands.focus("end");
+  });
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(value);
+  expect(textWithMark(editor, "italic")).toEqual(["__init__"]);
 });
 
 it("keeps unknown dollar names editable when restoring and pasting a draft", async () => {
@@ -1275,6 +1337,42 @@ describe("Markdown markers around styled text", () => {
     });
     expect(editor.state.doc.textContent).toBe("bold after?");
     expect(textWithMark(editor, "bold")).toEqual(["bold"]);
+  });
+
+  it("keeps text a mouse drag selects still, and shows markers for a click on release", async () => {
+    await using screen = await mountEditor("start **bold words** end");
+    const { editor } = screen;
+    const frame = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    const point = (pos: number) => {
+      const { left, top, bottom } = editor.view.coordsAtPos(pos);
+      return { x: frame.left + left, y: frame.top + (top + bottom) / 2 };
+    };
+    const mouse = (
+      type: "mousePressed" | "mouseMoved" | "mouseReleased",
+      { x, y }: { x: number; y: number },
+    ) => cdp().send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+    const end = editor.state.doc.content.size - 1;
+    const hidden = editor.state.doc.textContent;
+    // A press that focuses the editor starts ProseMirror's 20ms focus timer, which can
+    // take the first drag move's selection as already read and never dispatch it.
+    await focusAt(editor, "end");
+    await mouse("mousePressed", point(end));
+    for (const pos of [end - 2, "start bold wo".length + 1, "start bo".length + 1]) {
+      await mouse("mouseMoved", point(pos));
+      await vi.waitFor(() => expect(editor.state.selection.head).toBe(pos));
+      expect(editor.state.doc.textContent).toBe(hidden);
+    }
+    const released = point("start bo".length + 1);
+    await mouse("mouseReleased", released);
+    await vi.waitFor(() => expect(editor.state.selection.head).toBe("start bo".length + 1));
+    const { from, to } = editor.state.selection;
+    expect(editor.state.doc.textBetween(from, to)).toBe("ld words end");
+    expect(editor.state.doc.textContent).toBe(hidden);
+
+    await mouse("mousePressed", released);
+    await mouse("mouseReleased", released);
+    await vi.waitFor(() => expect(editor.state.doc.textContent).toBe("start **bold words** end"));
+    expect(editor.state.selection.empty).toBe(true);
   });
 
   it("keeps bold around a skill pasted inside it", async () => {

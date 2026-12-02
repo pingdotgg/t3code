@@ -17,7 +17,7 @@ import type { EpubLocation, EpubNarrationCue, EpubPage } from "./officePreviewPr
 import { isPreviewError, PreviewError } from "./previewFailure";
 
 const htmlTags = new Set(
-  "a abbr acronym address article aside audio b bdi bdo big blockquote canvas caption cite code col colgroup dd del details dfn div dl dt em figcaption figure footer h1 h2 h3 h4 h5 h6 header hgroup i ins kbd li main mark nav ol p pre q rp rt ruby s samp section small span strong sub summary sup table tbody td tfoot th thead time tr tt u ul var video".split(
+  "a abbr acronym address article aside audio b bdi bdo big blockquote canvas caption center cite code col colgroup dd del details dfn div dl dt em figcaption figure footer h1 h2 h3 h4 h5 h6 header hgroup i ins kbd li main mark nav ol p pre q rp rt ruby s samp section small span strike strong sub summary sup table tbody td tfoot th thead time tr tt u ul var video".split(
     " ",
   ),
 );
@@ -31,7 +31,8 @@ const staticControls = new Set(["button", "input", "select", "textarea"]);
 const svgTags = new Set(
   (
     "svg g a defs desc title path rect circle ellipse line polyline polygon text tspan image use symbol switch textPath clipPath mask pattern marker linearGradient radialGradient stop " +
-    "filter feGaussianBlur feColorMatrix feSpecularLighting feDiffuseLighting feDistantLight fePointLight feSpotLight feComposite feOffset feComponentTransfer feFuncA feFuncR feFuncG feFuncB feFlood feBlend feMerge feMergeNode feDropShadow"
+    "filter feGaussianBlur feColorMatrix feSpecularLighting feDiffuseLighting feDistantLight fePointLight feSpotLight feComposite feOffset feComponentTransfer feFuncA feFuncR feFuncG feFuncB feFlood feBlend feMerge feMergeNode feDropShadow " +
+    "feMorphology feTurbulence feDisplacementMap feConvolveMatrix feTile"
   ).split(" "),
 );
 const mathTags = new Set(
@@ -116,7 +117,8 @@ const svgAttrs = (
   "marker-start marker-mid marker-end markerWidth markerHeight markerUnits refX refY orient " +
   "filter filterUnits primitiveUnits stdDeviation in in2 result type values color-interpolation-filters flood-color flood-opacity mode " +
   "kernelUnitLength surfaceScale specularExponent specularConstant lighting-color azimuth elevation operator slope intercept tableValues amplitude exponent " +
-  "diffuseConstant z pointsAtX pointsAtY pointsAtZ limitingConeAngle k1 k2 k3 k4"
+  "diffuseConstant z pointsAtX pointsAtY pointsAtZ limitingConeAngle k1 k2 k3 k4 " +
+  "radius baseFrequency numOctaves seed stitchTiles scale xChannelSelector yChannelSelector order kernelMatrix divisor bias targetX targetY edgeMode preserveAlpha"
 ).split(" ");
 const mathAttrs = (
   "display displaystyle mathvariant mathsize mathcolor mathbackground accent accentunder columnalign " +
@@ -170,6 +172,7 @@ const xhtmlTypes = new Set(["application/xhtml+xml", "text/html"]);
 const tagName = (node: XmlNode) => node.name.replace(/^\{[^}]*\}|^(?:svg|math):/, "");
 const attr = (name: string, value: string | undefined) =>
   value === undefined ? "" : ` ${name}="${escape(value)}"`;
+const urlFragment = (href: string) => /#.*/s.exec(href.trim())?.[0] ?? "";
 const extension = (path: string) => path.split(".").at(-1)?.toLowerCase() ?? "";
 const shortTitle = (value: string) =>
   value
@@ -234,6 +237,18 @@ async function readChapter(archive: JSZip, path: string, mime: string): Promise<
     ),
     text: "",
   };
+}
+
+function cssUnescape(value: string) {
+  return value.replace(
+    /\\(?:([\da-f]{1,6})(?:\r\n|[ \t\r\n\f])?|\r\n|[\r\n\f]|([\s\S]))/gi,
+    (_, hex: string | undefined, char: string | undefined) => {
+      if (!hex) return char ?? "";
+      const code = Number.parseInt(hex, 16);
+      const valid = code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff);
+      return String.fromCodePoint(valid ? code : 0xfffd);
+    },
+  );
 }
 
 function localPath(archive: JSZip, base: string, href: string) {
@@ -377,7 +392,7 @@ export async function openEpub(archive: JSZip) {
     if (!chapterIndex.has(chapter.path)) chapterIndex.set(chapter.path, index);
   function resolve(base: string, href: string): EpubLocation | undefined {
     const [path, fragment] = href.trim().split(/#(.*)/s);
-    const target = path ? localPath(archive, base, path) : base;
+    const target = path && !path.startsWith("?") ? localPath(archive, base, path) : base;
     const index = target ? chapterIndex.get(target) : undefined;
     if (index === undefined) return;
     let anchor = fragment;
@@ -603,8 +618,14 @@ export async function openEpub(archive: JSZip) {
       const bytes = await entry.async("uint8array");
       if (bytes.length > 1024 * 1024) return "";
       const type = media.get(target);
+      const ext = extension(target);
       let content;
-      if (type === "application/ttml+xml" || extension(target) === "ttml") {
+      if (
+        type === "application/ttml+xml" ||
+        type === "application/ttaf+xml" ||
+        ext === "ttml" ||
+        ext === "dfxp"
+      ) {
         try {
           content = ttmlCaptions(parseXml(officeXmlDecoder(bytes).decode(bytes)));
         } catch (cause) {
@@ -650,18 +671,23 @@ export async function openEpub(archive: JSZip) {
       let result = "";
       let end = 0;
       for (const match of css.matchAll(
-        /\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\burl\(\s*(?:"([^"]*)"|'([^']*)'|([^\s)]*))\s*\)/gi,
+        /\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\burl\(\s*(?:"((?:\\[\s\S]|[^"\\])*)"|'((?:\\[\s\S]|[^'\\])*)'|((?:\\(?:[\da-f]{6}|[\da-f]{1,5}(?![\da-f]))(?:\r\n|[ \t\r\n\f])?|\\[^\da-f]|[^\s()\\])*))\s*\)/gi,
       )) {
-        const href = match[1] ?? match[2] ?? match[3];
-        if (href === undefined || href.startsWith("#")) continue;
+        const raw = match[1] ?? match[2] ?? match[3];
+        if (raw === undefined) continue;
+        const href = /^data:/i.test(raw) ? raw : cssUnescape(raw);
+        if (href.startsWith("#")) continue;
         const data = /^data:/i.test(href)
           ? embeddedAsset(
               href.replace(/\\(?:\r\n|[\r\n\f])/g, ""),
               /^data:image\//i.test(href) ? "raster" : "font",
             )
           : await resource(localPath(archive, base, href));
+        const fragment = /^data:/i.test(href)
+          ? ""
+          : urlFragment(href).replace(/["\\\s]/g, encodeURIComponent);
         result += bounded(
-          css.slice(end, match.index) + (data ? `url("${data}")` : "url(about:blank)"),
+          css.slice(end, match.index) + (data ? `url("${data}${fragment}")` : "url(about:blank)"),
         );
         end = match.index + match[0].length;
       }
@@ -675,12 +701,17 @@ export async function openEpub(archive: JSZip) {
       styleBytes += css.length;
       if (depth >= 8 || styleBytes > 1024 * 1024 || styles.length >= 64) return;
       css = css.replace(/^\uFEFF/, "").replace(/^\s*@charset\s+["'][^"']+["']\s*;/i, "");
+      // `(?=(x))\1` makes the target and the tail atomic; backtracking into them is quadratic.
       const prelude =
-        /^\s*(?:\/\*[\s\S]*?\*\/\s*)*@import\s+(?:url\(\s*)?(?:"([^"]+)"|'([^']+)'|([^\s;)]+))\s*\)?\s*([^;]*);/i;
+        /^\s*(?:\/\*[\s\S]*?\*\/\s*)*@import\s+(?:url\(\s*)?(?:"(?=((?:\\[\s\S]|[^"\\])+))\1"|'(?=((?:\\[\s\S]|[^'\\])+))\2'|(?=((?:\\(?:[\da-f]{6}|[\da-f]{1,5}(?![\da-f]))(?:\r\n|[ \t\r\n\f])?|\\[^\da-f]|[^\s;)\\])+))\3)(?=(\s*\)?\s*([^;]*)))\4;/i;
       for (let match = prelude.exec(css); match; match = prelude.exec(css)) {
         css = css.slice(match[0].length);
-        const target = localPath(archive, base, match[1] ?? match[2] ?? match[3] ?? "");
-        const condition = match[4]?.trim() ?? "";
+        const target = localPath(
+          archive,
+          base,
+          cssUnescape(match[1] ?? match[2] ?? match[3] ?? ""),
+        );
+        const condition = match[5]?.trim() ?? "";
         if (target && !stylePaths.has(target)) {
           stylePaths.add(target);
           const imported = await archive.file(target)!.async("string");
@@ -739,7 +770,9 @@ export async function openEpub(archive: JSZip) {
           // Images use the sanitized image path. Other objects keep their authored fallback.
           const props = await attributes(node, htmlAttrs, base);
           const alt = node.attrs.alt === undefined ? attr("alt", shortTitle(text(node)) ?? "") : "";
-          return bounded(`<img${props}${alt}${attr("src", src)}>`);
+          return bounded(
+            `<img${props}${alt}${attr("src", src + urlFragment(node.attrs.data ?? ""))}>`,
+          );
         }
       }
       const allowed =
@@ -776,12 +809,14 @@ export async function openEpub(archive: JSZip) {
       const svgImage = namespace === "svg" && tag === "image";
       if (tag === "img" || imageControl || svgImage) {
         const source = (node.attrs.src ?? node.attrs.href ?? node.attrs["xlink:href"] ?? "").trim();
-        const src = /^data:/i.test(source)
+        const embedded = /^data:/i.test(source);
+        const src = embedded
           ? embeddedAsset(source, "raster")
           : await resource(localPath(archive, base, source));
         if (!src && !imageControl)
           return tag === "img" ? bounded(escape(node.attrs.alt ?? "")) : "";
-        if (src) props += attr(svgImage ? "href" : "src", src);
+        const fragment = embedded ? "" : urlFragment(source);
+        if (src) props += attr(svgImage ? "href" : "src", src + fragment);
       }
       if (
         namespace === "svg" &&
@@ -800,8 +835,9 @@ export async function openEpub(archive: JSZip) {
         if (tag !== "source" && node.attrs.muted !== undefined) props += " muted";
         if (tag === "video") {
           props += " playsinline";
-          const poster = await resource(localPath(archive, base, node.attrs.poster ?? ""));
-          if (poster) props += attr("poster", poster);
+          const posterHref = node.attrs.poster ?? "";
+          const poster = await resource(localPath(archive, base, posterHref));
+          if (poster) props += attr("poster", poster + urlFragment(posterHref));
         }
       }
       if (namespace === undefined && tag === "track") {

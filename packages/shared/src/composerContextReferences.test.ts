@@ -11,7 +11,9 @@ import { serializeAssistantCitation } from "./assistantCitations.ts";
 import {
   ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
   collectComposerContextReferences,
+  composerContextProviderTextForDisplay,
   formatComposerContextHref,
+  formatComposerContextReference,
   isImageReferencesOnly,
   parseComposerContextHref,
   projectComposerContextForProvider,
@@ -23,6 +25,7 @@ import {
   toComposerContextId,
   toKindScopedComposerContextId,
 } from "./composerContextReferences.ts";
+import { hostedThreadLink } from "./threadLinks.ts";
 
 const ctx = (value: string) => value as ComposerContextId;
 
@@ -454,8 +457,34 @@ describe("provider projection", () => {
     expect(projected).toContain('<context kind="environment" id="env_vps">');
     expect(projected).toContain("label: vps");
     expect(projected).toContain("environmentId: environment-vps");
-    expect(projected).toContain("t3_environment_link with this environmentId");
+    expect(projected).toContain("pass this environmentId to t3_thread_handoff");
+    expect(projected).toContain("link it if needed with t3_environment_link");
     expect(projected).not.toMatch(/https?:/);
+  });
+
+  it("shows a context-tag label without its envelope in answer display text", () => {
+    const annotation: ComposerContextRecord = {
+      version: 1,
+      contextId: ctx("preview-annotation_a1"),
+      kind: "preview-annotation",
+      label: "Fix <CONTEXT> and </t3_context> parsing",
+      annotationId: "a1",
+      pageUrl: "http://localhost:3000/",
+      pageTitle: "Home",
+      comment: "Fix <CONTEXT> and </t3_context> parsing",
+      targetSummary: "Page",
+      styleChanges: [],
+      elements: [],
+    };
+    const projected = projectComposerContextForProvider({
+      text: `see ${formatComposerContextReference(annotation)}`,
+      records: [annotation],
+    });
+    expect(composerContextProviderTextForDisplay(projected)).toBe(
+      "see [Preview annotation: Fix <CONTEXT> and </t3_context> parsing]",
+    );
+    const literal = projected.replace("&lt;CONTEXT>", "&lt;div>");
+    expect(composerContextProviderTextForDisplay(literal)).toBe(literal);
   });
 
   it("marks duplicate identities unavailable instead of choosing one payload", () => {
@@ -487,6 +516,40 @@ describe("provider projection", () => {
         `${before}\n\n[File: example; ref=demo]\n\n<t3_context version="1">\n<context kind="file" id="demo" unavailable="true"/>\n</t3_context>`,
       );
     }
+  });
+
+  it("keeps inline-code context link examples literal while projecting prose references", () => {
+    const link = "[example](t3-context://v1/file/demo)";
+    const inline = `Show the literal syntax: \`${link}\``;
+    expect(projectComposerContextForProvider({ text: inline, records: [] })).toBe(inline);
+    expect(projectComposerContextForProvider({ text: `${inline} ${link}`, records: [] })).toBe(
+      `${inline} [File: example; ref=demo]\n\n<t3_context version="1">\n<context kind="file" id="demo" unavailable="true"/>\n</t3_context>`,
+    );
+    // A backtick in a chip's own label can pair with one outside it without hiding the chip.
+    for (const [text, marker] of [
+      ["[a`b](t3-context://v1/file/demo) then `c`", "[File: a`b; ref=demo] then `c`"],
+      [
+        "Review `unfinished [draft`notes.md](t3-context://v1/file/demo) please",
+        "Review `unfinished [File: draft`notes.md; ref=demo] please",
+      ],
+    ] as const) {
+      expect(projectComposerContextForProvider({ text, records: [] }).split("\n")[0]).toBe(marker);
+    }
+    // A chip the user wrapped in backticks still carries its attached record.
+    const chip = projectComposerContextForProvider({
+      text: inline,
+      records: [
+        {
+          version: 1,
+          kind: "mention",
+          contextId: ctx("demo"),
+          label: "example",
+          path: "src/example.ts",
+        },
+      ],
+    });
+    expect(chip).toContain("`[Mention: example; ref=demo]`");
+    expect(chip).toContain("path: src/example.ts");
   });
 });
 
@@ -653,6 +716,38 @@ describe("threadLinkContextReferences", () => {
       threadLinkContextReferences("https://app.t3.codes/threads/env-9/t9", [], () => undefined)
         .records,
     ).toEqual([threadContextRecord(thread("env-9", "t9"), "Thread")]);
+  });
+
+  it("keeps each pasted link pointed at its own machine when both imported threads share an ID", () => {
+    const first = thread("env-1", "import:codex:session-1");
+    const second = thread("env-2", first.threadId);
+    const pasted = threadLinkContextReferences(
+      [hostedThreadLink(first), hostedThreadLink(second)].join("\n"),
+      [],
+      ({ environmentId }) => (environmentId === first.environmentId ? "First copy" : "Second copy"),
+    );
+    const [firstChip, secondChip] = collectComposerContextReferences(pasted.text);
+    expect(
+      pasted.records.find((record) => record.contextId === firstChip?.contextId)?.environmentId,
+    ).toBe(first.environmentId);
+    expect(
+      pasted.records.find((record) => record.contextId === secondChip?.contextId)?.environmentId,
+    ).toBe(second.environmentId);
+  });
+
+  it("keeps a chip whose own id is another pasted thread's fallback id", () => {
+    const paste = (refs: ReadonlyArray<ReturnType<typeof thread>>) => {
+      const links = refs.map((ref) => hostedThreadLink(ref)).join("\n");
+      const { text, records } = threadLinkContextReferences(links, [], () => "Title");
+      return collectComposerContextReferences(text).map(({ contextId }) => {
+        const record = records.find((record) => record.contextId === contextId)!;
+        return { contextId, ref: thread(record.environmentId, record.threadId) };
+      });
+    };
+    const [first, second] = [thread("env-1", "s"), thread("env-2", "s")];
+    const occupant = thread("env-3", paste([first, second])[1]!.contextId.slice("thread_".length));
+    const refs = [occupant, first, second, second];
+    expect(paste(refs).map(({ ref }) => ref)).toEqual(refs);
   });
 
   it.each(["\r", "\r\n", "\n"])("keeps fenced examples literal with %j line endings", (eol) => {
