@@ -1,8 +1,18 @@
+import { Collapsible as CollapsiblePrimitive } from "@base-ui/react/collapsible";
 import { ChevronDownIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
-import { CollapsibleTrigger } from "../ui/collapsible";
+
+function SettingsDisclosureTrigger({ label }: { readonly label: string }) {
+  return (
+    <CollapsiblePrimitive.Trigger
+      aria-label={label}
+      className="block size-full cursor-pointer rounded-[inherit] outline-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:forced-colors:-outline-offset-2"
+      data-slot="collapsible-trigger"
+    />
+  );
+}
 
 export function SettingsDisclosureHeader({
   label,
@@ -28,15 +38,9 @@ export function SettingsDisclosureHeader({
       )}
     >
       {label ? (
-        <CollapsibleTrigger
-          aria-label={label}
-          render={
-            <button
-              type="button"
-              className="absolute inset-0 rounded-[inherit] outline-none focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:forced-colors:-outline-offset-2"
-            />
-          }
-        />
+        <div className="absolute inset-0 rounded-[inherit]">
+          <SettingsDisclosureTrigger label={label} />
+        </div>
       ) : null}
       <div className="pointer-events-none relative min-w-0 flex-1 space-y-1 [&_a]:pointer-events-auto [&_button]:pointer-events-auto">
         {children}

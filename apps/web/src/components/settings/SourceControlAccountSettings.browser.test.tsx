@@ -7,6 +7,8 @@ import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
+import { Collapsible, CollapsibleContent } from "../ui/collapsible";
+import { SettingsDisclosureHeader } from "./SettingsDisclosureHeader";
 import { SourceControlAccountSettings } from "./SourceControlAccountSettings";
 import { DiscoveryItemRow } from "./SourceControlSettings";
 
@@ -62,4 +64,35 @@ it("names the Git availability switch in the UI language", async () => {
     </GTProvider>,
   );
   await expect.element(screen.getByRole("switch")).toHaveAccessibleName("Verfügbarkeit von Git");
+});
+
+it("opens details from the overlay without swallowing the header action", async () => {
+  const onAction = vi.fn();
+  await using screen = await render(
+    <Collapsible>
+      <SettingsDisclosureHeader
+        label="Connection details"
+        expanded={false}
+        actions={
+          <button type="button" onClick={onAction}>
+            Connect
+          </button>
+        }
+      >
+        <span>Git provider</span>
+      </SettingsDisclosureHeader>
+      <CollapsibleContent animate={false}>Account details</CollapsibleContent>
+    </Collapsible>,
+  );
+
+  const trigger = screen.getByRole("button", { name: "Connection details" });
+  await expect.element(trigger).toHaveAttribute("aria-expanded", "false");
+  await userEvent.click(screen.getByRole("button", { name: "Connect" }));
+  expect(onAction).toHaveBeenCalledOnce();
+  await expect.element(trigger).toHaveAttribute("aria-expanded", "false");
+
+  await userEvent.click(trigger);
+  await expect.element(screen.getByText("Account details")).toBeVisible();
+  await userEvent.keyboard("{Enter}");
+  await expect.element(trigger).toHaveAttribute("aria-expanded", "false");
 });
