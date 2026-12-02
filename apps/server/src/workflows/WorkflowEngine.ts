@@ -328,6 +328,13 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       ) {
         return yield* other(earlier);
       }
+      // A pruned run has no row to answer with, and its work must not start again. A live row
+      // another start just wrote is not a receipt: it goes on to the holder check below.
+      if (earlier === undefined && (yield* store.runPruned(name, options.idempotencyKey))) {
+        return yield* new WorkflowInputError({
+          problem: `The run of ${name} under this key was skipped and has since been deleted, so it is not started again. Give the start a key of its own.`,
+        });
+      }
       const payloadCodec = Schema.toCodecJson(definition.payload);
       const encode = Schema.encodeUnknownEffect(payloadCodec);
       const encoded = yield* encode(input).pipe(
@@ -342,16 +349,6 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       // The row is written first, with who waits for it: the run's own first step writes the same
       // row without that, and whichever write lands first is the one that stays.
       const runId = yield* engine.executionId(payload);
-      // Only a top-level skipped run is pruned to a receipt, so it never answers an invoke. A live
-      // row another start just wrote is not one: that row goes on to the holder check below.
-      if (earlier === undefined && (yield* store.runPruned(name, options.idempotencyKey))) {
-        if (options.parent !== undefined) {
-          return yield* new WorkflowInputError({
-            problem: `A run of ${name} was started by something else under this key, so it cannot be invoked. Give the invoke a key of its own.`,
-          });
-        }
-        return { runId };
-      }
       yield* store.runStarted({
         runId,
         workflow: definition.name,
