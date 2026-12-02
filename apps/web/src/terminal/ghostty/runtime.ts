@@ -10,12 +10,16 @@ interface TypeField {
 }
 
 interface TypeLayout {
+  readonly kind: "struct" | "union" | "enum";
   readonly size: number;
   readonly align: number;
   readonly fields: Readonly<Record<string, TypeField>>;
 }
 
 type TypeLayouts = Readonly<Record<string, TypeLayout>>;
+
+const TERMINAL_OPT_USERDATA = 1;
+const TERMINAL_OPT_WRITE_PTY = 2;
 
 const textDecoder = new TextDecoder();
 
@@ -48,7 +52,10 @@ export class GhosttyRuntime {
     const jsonPointer = this.call("ghostty_type_json");
     const bytes = this.memoryBytes();
     const end = bytes.indexOf(0, jsonPointer);
-    return JSON.parse(textDecoder.decode(bytes.subarray(jsonPointer, end))) as TypeLayouts;
+    const schema = JSON.parse(textDecoder.decode(bytes.subarray(jsonPointer, end))) as {
+      readonly types: TypeLayouts;
+    };
+    return schema.types;
   }
 
   static async load(): Promise<GhosttyRuntime> {
@@ -90,14 +97,14 @@ export class GhosttyRuntime {
   }
 
   alloc(size: number): number {
-    const pointer = this.call("ghostty_wasm_alloc_u8_array", size);
+    const pointer = this.call("ghostty_wasm_alloc", size);
     if (pointer === 0) throw new Error(`libghostty-vt failed to allocate ${size} bytes`);
     new Uint8Array(this.memory.buffer, pointer, size).fill(0);
     return pointer;
   }
 
   free(pointer: number, size: number): void {
-    if (pointer !== 0) this.call("ghostty_wasm_free_u8_array", pointer, size);
+    if (pointer !== 0) this.call("ghostty_wasm_free", pointer, size);
   }
 
   allocOpaque(): number {
@@ -122,14 +129,14 @@ export class GhosttyRuntime {
     }
     const id = this.nextPtyWriterId++;
     this.ptyWriters.set(id, writer);
-    this.call("ghostty_terminal_set", terminal, 0, id);
-    this.call("ghostty_terminal_set", terminal, 1, this.writePtyFunctionIndex);
+    this.call("ghostty_terminal_set", terminal, TERMINAL_OPT_USERDATA, id);
+    this.call("ghostty_terminal_set", terminal, TERMINAL_OPT_WRITE_PTY, this.writePtyFunctionIndex);
     return id;
   }
 
   detachPtyWriter(terminal: number, id: number): void {
-    this.call("ghostty_terminal_set", terminal, 1, 0);
-    this.call("ghostty_terminal_set", terminal, 0, 0);
+    this.call("ghostty_terminal_set", terminal, TERMINAL_OPT_WRITE_PTY, 0);
+    this.call("ghostty_terminal_set", terminal, TERMINAL_OPT_USERDATA, 0);
     this.ptyWriters.delete(id);
   }
 
@@ -159,9 +166,16 @@ export class GhosttyRuntime {
     }
   }
 
-  setField(pointer: number, structName: string, fieldName: string, value: number): void {
+  // Enum-typed fields name their enum; every libghostty-vt enum is a 32-bit integer.
+  private scalarType(structName: string, fieldName: string): { offset: number; type: string } {
     const field = this.layout(structName).fields[fieldName];
     if (!field) throw new Error(`libghostty-vt field is unavailable: ${structName}.${fieldName}`);
+    const type = this.layouts[field.type]?.kind === "enum" ? "u32" : field.type;
+    return { offset: field.offset, type };
+  }
+
+  setField(pointer: number, structName: string, fieldName: string, value: number): void {
+    const field = this.scalarType(structName, fieldName);
     const view = this.memoryDataView();
     const offset = pointer + field.offset;
     switch (field.type) {
@@ -188,8 +202,7 @@ export class GhosttyRuntime {
   }
 
   readField(pointer: number, structName: string, fieldName: string): number {
-    const field = this.layout(structName).fields[fieldName];
-    if (!field) throw new Error(`libghostty-vt field is unavailable: ${structName}.${fieldName}`);
+    const field = this.scalarType(structName, fieldName);
     const view = this.memoryDataView();
     const offset = pointer + field.offset;
     switch (field.type) {

@@ -282,7 +282,7 @@ describe("GhosttyTerminalCore snapshots", () => {
     expect(core.selectionText()).toBe("abcdefghijkl日本\nlast");
     expect(core.selectionText({ unwrap: false })).toBe("abcdefghijkl\n日本\nlast");
     expect(
-      call.mock.calls.filter(([name]) => name.startsWith("ghostty_terminal_selection_format")),
+      call.mock.calls.filter(([name]) => name.startsWith("ghostty_formatter_format")),
     ).toHaveLength(2);
     core.clearSelection();
     expect(core.selectionText()).toBe("");
