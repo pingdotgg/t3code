@@ -2379,18 +2379,35 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     Effect.orElseSucceed(() => null),
   );
 
+  const lastRefSnapshotDigestByCwd = new Map<string, string>();
   const readRefSnapshot: GitVcsDriver.GitVcsDriver["Service"]["readRefSnapshot"] = Effect.fn(
     "GitVcsDriver.readRefSnapshot",
   )(
     function* (cwd, refs) {
-      const localRefs = refs ?? (yield* readBranchPickerRefs(cwd));
-      if (localRefs === null) return null;
       const gitCommonDir = yield* resolveGitCommonDir(cwd);
-      const worktrees = yield* Cache.get(worktreeBranchPathsCache, gitCommonDir).pipe(
-        Effect.timeoutOption(5_000),
-        Effect.map(Option.getOrNull),
-      );
-      return worktrees === null ? null : `${localRefs}\0${worktrees.stamp}`;
+      const localRefs = refs ?? (yield* readBranchPickerRefs(cwd));
+      const worktrees =
+        localRefs === null
+          ? null
+          : yield* Cache.get(worktreeBranchPathsCache, gitCommonDir).pipe(
+              Effect.timeoutOption(5_000),
+              Effect.map(Option.getOrNull),
+            );
+      const snapshot =
+        localRefs === null || worktrees === null ? null : `${localRefs}\0${worktrees.stamp}`;
+      // Clients reload the branch list when this changes or is missing, so a coalesced list read
+      // before the change must not answer that reload.
+      const snapshotDigest = snapshot === null ? null : yield* sha256Hex(snapshot);
+      if (snapshotDigest === null || lastRefSnapshotDigestByCwd.get(cwd) !== snapshotDigest) {
+        lastRefSnapshotDigestByCwd.delete(cwd);
+        if (snapshotDigest !== null) lastRefSnapshotDigestByCwd.set(cwd, snapshotDigest);
+        if (lastRefSnapshotDigestByCwd.size > REPOSITORY_PATHS_CACHE_CAPACITY) {
+          const oldestCwd = lastRefSnapshotDigestByCwd.keys().next().value;
+          if (oldestCwd !== undefined) lastRefSnapshotDigestByCwd.delete(oldestCwd);
+        }
+        yield* invalidateListRefsSnapshots(gitCommonDir, currentListRefsGeneration(gitCommonDir));
+      }
+      return snapshot;
     },
     Effect.orElseSucceed(() => null),
   );
@@ -2583,6 +2600,55 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
 
     return yield* resolvePrimaryRemoteName(cwd).pipe(Effect.orElseSucceed(() => null));
+  });
+
+  const isAncestorRef = (cwd: string, ancestor: string, descendant: string) =>
+    executeGit(
+      "GitVcsDriver.resolvePublishedBranchRef.isAncestor",
+      cwd,
+      ["merge-base", "--is-ancestor", ancestor, descendant],
+      { allowNonZeroExit: true },
+    ).pipe(Effect.map((result) => result.exitCode === 0));
+
+  // Deleting a branch also drops its `pushRemote`, so every remote is checked under the name a
+  // push publishes to, and the full local name for a `branch.<name>.remote = .` publish.
+  // The newest tip wins; diverged tips keep the push remote, then the primary, and the full name
+  // before the stripped one, which for `origin/main` is the default branch.
+  const resolvePublishedBranchRef = Effect.fn("resolvePublishedBranchRef")(function* (
+    cwd: string,
+    branch: string,
+  ) {
+    const pushRemoteName = yield* resolveConfiguredPushRemoteName(cwd, branch).pipe(
+      Effect.orElseSucceed(() => null),
+    );
+    const primaryRemoteName = yield* findPrimaryRemoteName(cwd).pipe(
+      Effect.orElseSucceed(() => null),
+    );
+    const remoteNames = yield* listRemoteNames(cwd);
+    let published: string | null = null;
+    const refNames = new Set<string>();
+    for (const remoteName of [pushRemoteName, primaryRemoteName, ...remoteNames]) {
+      if (remoteName === null || !remoteNames.includes(remoteName)) continue;
+      refNames.add(`refs/remotes/${remoteName}/${branch}`);
+      refNames.add(`refs/remotes/${remoteName}/${resolvePublishBranchName(branch, remoteName)}`);
+    }
+    for (const refName of refNames) {
+      const exists = yield* executeGit(
+        "GitVcsDriver.resolvePublishedBranchRef.hasCommit",
+        cwd,
+        ["rev-parse", "--verify", "--quiet", `${refName}^{commit}`],
+        { allowNonZeroExit: true },
+      ).pipe(Effect.map((result) => result.exitCode === 0));
+      if (!exists) continue;
+      if (
+        published === null ||
+        (!(yield* isAncestorRef(cwd, refName, published)) &&
+          (yield* isAncestorRef(cwd, published, refName)))
+      ) {
+        published = refName;
+      }
+    }
+    return published;
   });
 
   const remoteRefContainsHead = (cwd: string, remoteRef: string, head: string) =>
@@ -6468,6 +6534,24 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               },
             ]
           : [];
+      // A refresh coalesces into a snapshot that still misses a branch created outside T3 Code
+      // without a checkout, so a refreshed query reads its exact name from Git.
+      const queriedName = input.refresh === true ? input.query : undefined;
+      const unlistedQueriedBranch: ReadonlyArray<VcsRef> =
+        queriedName !== undefined &&
+        queriedName !== currentBranch &&
+        !snapshot.localBranches.some((ref) => ref.name === queriedName) &&
+        (yield* branchExists(input.cwd, queriedName).pipe(Effect.orElseSucceed(() => false)))
+          ? [
+              {
+                name: queriedName,
+                current: false,
+                isRemote: false,
+                isDefault: queriedName === snapshot.defaultBranch,
+                worktreePath: null,
+              },
+            ]
+          : [];
       const listedBranches = snapshot.localBranches.map((ref) => {
         const current = ref.name === currentBranch;
         return {
@@ -6483,7 +6567,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           current,
         };
       });
-      const localBranches = [...unlistedCurrentBranch, ...listedBranches];
+      const localBranches = [...unlistedCurrentBranch, ...unlistedQueriedBranch, ...listedBranches];
       const localNames = new Set(localBranches.map((ref) => ref.name));
       // A mixed list follows checkout's precedence for ambiguous short names.
       const remoteBranches =
@@ -7924,12 +8008,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const createRef: GitVcsDriver.GitVcsDriver["Service"]["createRef"] = Effect.fn("createRef")(
     function* (input) {
-      yield* executeGit("GitVcsDriver.createRef", input.cwd, ["branch", "--", input.refName], {
-        timeoutMs: 10_000,
-        fallbackErrorDetail: "git branch create failed",
-        // `branch.autoSetupMerge=always` records HEAD's branch as the upstream.
-        writesSharedConfig: true,
-      });
+      yield* executeGit(
+        "GitVcsDriver.createRef",
+        input.cwd,
+        ["branch", "--", input.refName, ...(input.startPoint ? [input.startPoint] : [])],
+        {
+          timeoutMs: 10_000,
+          fallbackErrorDetail: "git branch create failed",
+          // `branch.autoSetupMerge=always` records the starting branch as the upstream.
+          writesSharedConfig: true,
+        },
+      );
       if (input.switchRef) {
         yield* switchRef({ cwd: input.cwd, refName: input.refName });
       }
@@ -8076,6 +8165,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       return yield* withListRefsInvalidation(input.cwd, ensureRemote(input));
     }),
     resolvePrimaryRemoteName,
+    resolvePublishedBranchRef,
     resolveDefaultBranchName,
     fetchRemote: Effect.fnUntraced(function* (input) {
       return yield* withListRefsInvalidation(
