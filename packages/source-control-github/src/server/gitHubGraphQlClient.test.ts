@@ -174,6 +174,34 @@ describe("GitHubGraphQlAuth", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("pauses the host on a secondary limit that still names its quota", () => {
+    const { layer, requests } = harness(() =>
+      json(
+        { message: "You have exceeded a secondary rate limit." },
+        {
+          status: 403,
+          headers: {
+            "retry-after": "60",
+            "x-ratelimit-resource": "graphql",
+            "x-ratelimit-remaining": "4000",
+          },
+        },
+      ),
+    );
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const first = yield* Effect.flip(readStats("github.com"));
+      expect(first).toMatchObject({ _tag: "GitHubApiRateLimitError", retryAt: NOW + 60_000 });
+      expect(first).not.toHaveProperty("resource");
+      const api = yield* GitHubRest.GitHubRest;
+      const rest = yield* Effect.flip(
+        api.rest({ host: "github.com", operation: "stack", path: "repos/acme/web/stacks" }),
+      );
+      expect(rest).toMatchObject({ _tag: "SourceControlRateLimitPausedError" });
+      expect(requests).toHaveLength(1);
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("reads an untyped exhausted-quota error sent with HTTP 200 as a rate limit", () => {
     const reset = Math.floor(NOW / 1000) + 900;
     const { layer } = harness(() =>
