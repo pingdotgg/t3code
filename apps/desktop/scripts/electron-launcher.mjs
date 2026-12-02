@@ -449,6 +449,11 @@ export function resolveElectronLaunchCommand(args = []) {
   };
 }
 
+/** Launcher flags stay before the entry so Electron and Chromium read them as switches. */
+export function resolveDesktopEntryArguments(flags = []) {
+  return [...flags, "dist-electron/main.cjs"];
+}
+
 export function resolveElectronBinaryPath({
   ensureRuntime = ensureElectronRuntime,
   createRequire = NodeModule.createRequire,

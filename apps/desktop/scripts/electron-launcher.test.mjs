@@ -10,12 +10,21 @@ import { assert, describe, it } from "vite-plus/test";
 import {
   makeDevelopmentEnvironmentScript,
   makeDevelopmentLauncherScript,
+  resolveDesktopEntryArguments,
   resolveElectronBinaryPath,
   resolveMacLauncherPaths,
   writeDevelopmentLauncherScript,
 } from "./electron-launcher.mjs";
 
 describe("electron development launcher", () => {
+  it("keeps launcher flags before the app entry", () => {
+    assert.deepEqual(resolveDesktopEntryArguments(["--accessibility"]), [
+      "--accessibility",
+      "dist-electron/main.cjs",
+    ]);
+    assert.deepEqual(resolveDesktopEntryArguments(), ["dist-electron/main.cjs"]);
+  });
+
   it("uses captured values only as fallbacks for a live runner environment", () => {
     const environmentScript = makeDevelopmentEnvironmentScript({
       VITE_DEV_SERVER_URL: "http://127.0.0.1:8526",
