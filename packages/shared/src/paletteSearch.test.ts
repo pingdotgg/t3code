@@ -1016,6 +1016,24 @@ describe("scoreMessageMatch", () => {
     }
   });
 
+  it("reads words as together across a decomposed accent before whitespace", () => {
+    for (const query of ['"cafe install"', '"café install"']) {
+      expect(scoreMessageMatch("Cafe\u0301 install", query), query).toEqual({
+        quality: 1.25,
+        offset: 0,
+      });
+      expect(findSearchTokenRanges("Cafe\u0301 install", query), query).toEqual([
+        { start: 0, end: 13 },
+      ]);
+    }
+    expect(scoreMessageMatch("Cafe\u0301 install", "cafe install")).toEqual({
+      quality: 1.25,
+      offset: 0,
+    });
+    expect(scoreMessageMatch("Cafe\u0301install", '"cafe install"')).toBeNull();
+    expect(scoreMessageMatch("Cafe\u093f install", '"cafe install"')).toBeNull();
+  });
+
   it("keeps Indic and Thai vowel signs intact when grading matches", () => {
     expect(scoreMessageMatch("बातचीत अबत", "बात")).toEqual({ quality: 0.8, offset: 0 });
     expect(scoreMessageMatch("กินข้าว อกน", "กิน")).toEqual({ quality: 0.8, offset: 0 });

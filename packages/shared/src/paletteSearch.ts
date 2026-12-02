@@ -632,9 +632,11 @@ export const EXACT_PHRASE_GAP = 16;
 function wordsTogether(words: ReadonlyArray<string>, exact: boolean): RegExp | null {
   if (words.length < 2) return null;
   const escaped = words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  // A decomposed accent ending a word stays in folded text, before the whitespace.
+  const accents = `${COMBINING_ACCENT.source}*`;
   return exact
-    ? new RegExp(escaped.join(`\\s{1,${EXACT_PHRASE_GAP}}`), "giu")
-    : new RegExp(`(?<![\\p{L}\\p{N}])${escaped.join("\\s+")}(?![\\p{L}\\p{N}])`, "iu");
+    ? new RegExp(escaped.join(`${accents}\\s{1,${EXACT_PHRASE_GAP}}`), "giu")
+    : new RegExp(`(?<![\\p{L}\\p{N}])${escaped.join(`${accents}\\s+`)}(?![\\p{L}\\p{N}])`, "iu");
 }
 
 /**
