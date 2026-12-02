@@ -1352,6 +1352,28 @@ describe("question answer paths", () => {
           exact: "次は東京(とうきょう)から京都まで。",
         },
         {
+          ext: "docx",
+          parts: {
+            "word/document.xml": `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>
+    <w:p>
+      <w:r><w:t>Invoice</w:t></w:r>
+      <w:r><w:t xml:space="preserve"> </w:t></w:r>
+      <w:r><w:t>INV-</w:t></w:r>
+      <w:r><w:t>0042: $1</w:t></w:r>
+      <w:r>
+        <w:rPr><w:b/></w:rPr>
+        <w:t>200</w:t>
+      </w:r>
+      <w:r><w:tab/><w:t>due</w:t><w:br/><w:t>today</w:t></w:r>
+    </w:p>
+  </w:body>
+</w:document>`,
+          },
+          expected: [],
+          exact: "Invoice INV-0042: $1200\tdue\ntoday",
+        },
+        {
           ext: "odt",
           bounded: true,
           parts: { "content.xml": '<document><p>Start<s c="1000001"/>Unneeded</p></document>' },

@@ -120,6 +120,7 @@ interface XmlNode {
   imageDescription?: string;
   pptxHidden?: boolean;
   docxHidden?: boolean;
+  wordElementOnly?: boolean;
   docxHiddenContent?: boolean;
   spaceCount?: number;
   wordOutlineHeadingLevel?: number;
@@ -362,6 +363,12 @@ function xml(
     const parent = stack.at(-1)!;
     parent.children.push(node);
     stack.push(node);
+    if (
+      extension === ".docx" &&
+      name !== "t" &&
+      WORDPROCESSINGML_NAMESPACES.has(namespaceOf(tag.name, stack) ?? "")
+    )
+      node.wordElementOnly = true;
     if (
       xlsx &&
       ["worksheet", "cols", "col", "AlternateContent", "Choice", "Fallback"].includes(node.name)
@@ -745,7 +752,7 @@ function xml(
   });
   const text = (value: string) => {
     const node = stack.at(-1)!;
-    if (node.odfSpanHidden) return;
+    if (node.odfSpanHidden || (node.wordElementOnly && !/[^\t\r\n ]/u.test(value))) return;
     node.children.push(value);
     if (value.trim() !== "") node.hasText = true;
   };
