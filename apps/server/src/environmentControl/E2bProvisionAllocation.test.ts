@@ -118,7 +118,7 @@ async function providerHttp(drop?: "create" | "fork") {
       for await (const chunk of req) chunks.push(Buffer.from(chunk));
       const body = Buffer.concat(chunks).toString();
       res.setHeader("content-type", "application/json");
-      if (req.method === "POST" && url.pathname === "/sandboxes") {
+      if (req.method === "POST" && url.pathname === "/v2/sandboxes") {
         const parsed = decodeCreate(body);
         creates.push(parsed);
         const resource = sandbox(`parent-${creates.length}`, parsed.metadata, parsed.templateID);
@@ -133,7 +133,7 @@ async function providerHttp(drop?: "create" | "fork") {
         res.end(JSON.stringify(resource));
         return;
       }
-      const parentId = url.pathname.split("/")[2];
+      const parentId = url.pathname.replace(/^\/v2\//, "/").split("/")[2];
       const parent = resources.find((item) => item.sandboxID === parentId);
       if (req.method === "POST" && url.pathname.endsWith("/fork") && parent) {
         const parsed = decodeFork(body);
