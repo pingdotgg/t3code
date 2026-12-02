@@ -16,6 +16,7 @@ import {
   imagesToAttachBesidePastedText,
   normalizeComposerImageFileMimeType,
   shouldHandleComposerAttachmentPaste,
+  withoutUnreadyClipboardImages,
 } from "./composerAttachmentFiles";
 
 describe("composer attachment files", () => {
@@ -178,6 +179,34 @@ describe("composer attachment files", () => {
     expect(imagesToAttachBesidePastedText(message)).toEqual([image]);
     expect(imagesToAttachBesidePastedText({ ...message, htmlHasImageAndText: false })).toEqual([]);
     expect(imagesToAttachBesidePastedText({ ...message, bypassAutoAttachment: true })).toEqual([]);
+  });
+
+  it("reports a Universal Clipboard photo that has not arrived yet", () => {
+    const photo = new File(["png"], "image.png", { type: "image/png" });
+    const empty = new File([], "image.png", { type: "image/png" });
+    const emptyText = new File([], "notes.txt", { type: "text/plain" });
+    // Chromium offers the image item but has no bytes for it yet.
+    expect(withoutUnreadyClipboardImages(["file"], { files: [], folders: [] })).toEqual({
+      files: [],
+      imageNotReady: true,
+    });
+    expect(withoutUnreadyClipboardImages(["file"], { files: [empty], folders: [] })).toEqual({
+      files: [],
+      imageNotReady: true,
+    });
+    expect(withoutUnreadyClipboardImages(["file"], { files: [photo], folders: [] })).toEqual({
+      files: [photo],
+      imageNotReady: false,
+    });
+    // An empty text file keeps its own "is empty" error.
+    expect(withoutUnreadyClipboardImages(["file"], { files: [emptyText], folders: [] })).toEqual({
+      files: [emptyText],
+      imageNotReady: false,
+    });
+    expect(withoutUnreadyClipboardImages(["string"], { files: [], folders: [] })).toEqual({
+      files: [],
+      imageNotReady: false,
+    });
   });
 
   it("preserves text when the clipboard also includes generic image files", () => {

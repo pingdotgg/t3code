@@ -255,6 +255,24 @@ function isPastedImageFile(file: File): boolean {
   return classification === "image" || classification === "unsupported-image";
 }
 
+/**
+ * macOS Universal Clipboard fetches a photo from the phone on demand, so a first paste can offer an
+ * image Chromium cannot read yet: its item has no file, or an empty one.
+ */
+export function withoutUnreadyClipboardImages(
+  itemKinds: ReadonlyArray<string>,
+  transferred: { readonly files: ReadonlyArray<File>; readonly folders: ReadonlyArray<File> },
+): { readonly files: File[]; readonly imageNotReady: boolean } {
+  const files = transferred.files.filter((file) => file.size > 0 || !isPastedImageFile(file));
+  const offered = itemKinds.filter((kind) => kind === "file").length;
+  return {
+    files,
+    imageNotReady:
+      files.length < transferred.files.length ||
+      offered > transferred.files.length + transferred.folders.length,
+  };
+}
+
 /** The images of a message copied with its text: they attach while the text pastes as text. */
 export function imagesToAttachBesidePastedText(input: {
   readonly files: ReadonlyArray<File>;

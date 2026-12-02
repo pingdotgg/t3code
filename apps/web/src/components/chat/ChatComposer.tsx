@@ -149,6 +149,7 @@ import {
   imagesToAttachBesidePastedText,
   shouldHandleComposerAttachmentPaste,
   readComposerImageBytes,
+  withoutUnreadyClipboardImages,
 } from "./composerAttachmentFiles";
 import { prepareImageForAttachment } from "../../lib/imageCompression";
 import {
@@ -3228,8 +3229,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     event: React.ClipboardEvent<HTMLElement>,
     readClipboard: (plainTextOnly: boolean) => PastedComposerClipboard,
   ) => {
-    const { files, folders } = splitTransferredFiles(event.clipboardData);
+    const transferred = splitTransferredFiles(event.clipboardData);
+    const { folders } = transferred;
+    const { files, imageNotReady } = withoutUnreadyClipboardImages(
+      Array.from(event.clipboardData.items, (item) => item.kind),
+      transferred,
+    );
     const plainText = event.clipboardData.getData("text/plain");
+    if (imageNotReady && files.length === 0 && folders.length === 0 && plainText.length === 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      setThreadError(
+        activeThreadId,
+        resolveMessage(msg("The pasted image has not finished copying. Paste again in a moment.")),
+      );
+      return;
+    }
     const bypassAutoAttachment = consumePasteAsTextShortcut(pasteAsTextShortcutUntilRef);
     const paste = readClipboard(bypassAutoAttachment);
     const pastedContext = Boolean(paste.context?.records.length);
