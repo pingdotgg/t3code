@@ -1371,10 +1371,6 @@ export const make = Effect.gen(function* () {
       pullRequest: MaterializedPullRequest,
       localBranch = pullRequest.headBranch,
     ) {
-      if (pullRequest.state !== "open") {
-        return yield* fetchRecordedHeadIntoBranch(cwd, pullRequest, localBranch);
-      }
-
       const repositoryNameWithOwner = resolveHeadRepositoryNameWithOwner(pullRequest) ?? "";
 
       if (repositoryNameWithOwner.length === 0) {
@@ -1447,30 +1443,41 @@ export const make = Effect.gen(function* () {
     pullRequest: MaterializedPullRequest,
     localBranch = pullRequest.headBranch,
   ) =>
-    materializePullRequestHeadBranchBase(cwd, pullRequest, localBranch).pipe(
-      Effect.catch((primaryCause) =>
-        (pullRequest.state === "open"
-          ? fetchChangeRequestHeadIntoBranch(cwd, pullRequest.number, localBranch)
-          : fetchRecordedHeadIntoBranch(cwd, pullRequest, localBranch)
-        ).pipe(
+    pullRequest.state !== "open"
+      ? fetchRecordedHeadIntoBranch(cwd, pullRequest, localBranch).pipe(
           Effect.mapError(
-            (fallbackCause) =>
+            (cause) =>
               new GitPullRequestMaterializationError({
                 cwd,
                 pullRequestNumber: pullRequest.number,
                 headRepository: resolveHeadRepositoryNameWithOwner(pullRequest),
                 headBranch: pullRequest.headBranch,
                 localBranch,
-                cause: new AggregateError(
-                  [primaryCause, fallbackCause],
-                  `Repository-head and pull-request-ref fetches both failed for pull request #${pullRequest.number}.`,
-                  { cause: primaryCause },
-                ),
+                cause,
               }),
           ),
-        ),
-      ),
-    );
+        )
+      : materializePullRequestHeadBranchBase(cwd, pullRequest, localBranch).pipe(
+          Effect.catch((primaryCause) =>
+            fetchChangeRequestHeadIntoBranch(cwd, pullRequest.number, localBranch).pipe(
+              Effect.mapError(
+                (fallbackCause) =>
+                  new GitPullRequestMaterializationError({
+                    cwd,
+                    pullRequestNumber: pullRequest.number,
+                    headRepository: resolveHeadRepositoryNameWithOwner(pullRequest),
+                    headBranch: pullRequest.headBranch,
+                    localBranch,
+                    cause: new AggregateError(
+                      [primaryCause, fallbackCause],
+                      `Repository-head and pull-request-ref fetches both failed for pull request #${pullRequest.number}.`,
+                      { cause: primaryCause },
+                    ),
+                  }),
+              ),
+            ),
+          ),
+        );
   const tempDir = yield* Config.String("TMPDIR").pipe(
     Config.orElse(() => Config.String("TEMP")),
     Config.orElse(() => Config.String("TMP")),
