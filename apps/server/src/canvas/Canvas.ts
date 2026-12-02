@@ -238,13 +238,14 @@ const make = Effect.gen(function* () {
     const byFile = frames.find(
       ({ file }) => file === selector || `${CANVAS_FOLDER}/${file}` === selector,
     );
-    const byId = frames.find(({ id }) => id === selector);
-    if (byFile !== undefined && byId !== undefined && byFile !== byId) {
+    const matches = new Set(frames.filter(({ id }) => id === selector));
+    if (byFile !== undefined) matches.add(byFile);
+    if (matches.size > 1) {
       return yield* new CanvasFrameAmbiguousError({
-        files: [byFile, byId].map(({ file }) => `${CANVAS_FOLDER}/${file}`),
+        files: Array.from(matches, ({ file }) => `${CANVAS_FOLDER}/${file}`),
       });
     }
-    const frame = byFile ?? byId;
+    const [frame] = matches;
     if (folder === null || frame === undefined) {
       return yield* new CanvasFrameNotFoundError({ availableFrameIds: frames.map(({ id }) => id) });
     }
