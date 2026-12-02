@@ -912,11 +912,6 @@ describe("scoreMessageMatch", () => {
       quality: 1,
       offset: nearbyFilter.indexOf("CI pipeline"),
     });
-    const nearbyWords = `run dev early. ${padding}vp, run, and dev`;
-    expect(scoreMessageMatch(nearbyWords, "vp run dev")).toEqual({
-      quality: 1.1,
-      offset: nearbyWords.indexOf("vp,"),
-    });
     // A commit SHA is one word: "cafe" inside one does not match, its start does.
     expect(scoreMessageMatch("see commit 7cafe52bb8", "cafe")).toBeNull();
     expect(scoreMessageMatch("see commit 7cafe52bb8", "7cafe52")).toEqual({

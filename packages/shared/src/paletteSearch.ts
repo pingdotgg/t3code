@@ -811,8 +811,10 @@ export function messageMatcher(query: string): (text: string) => MessageMatch | 
     if (together !== null) return { quality: quality + MESSAGE_PHRASE_BONUS, offset: together };
     // An exact query matches only written together; a single word must be whole.
     if (exact && (words.length > 1 || quality < 1)) return null;
-    // Keep nearby words together in the snippet; a distant short filter
-    // should not hide the words the snippet can highlight.
+    // Else the shortest stretch that holds every word: the snippet starts
+    // there, so it shows them all, and words close together rank above words
+    // far apart ("lakebed perf"). A short filter word far from the rest would
+    // push the highlighted words out of the snippet, so then it starts at them.
     const near = shortestSpan(positions);
     return {
       quality:
