@@ -445,6 +445,8 @@ export interface ThreadManagementServiceShape {
     readonly itemId: TurnItemId;
   }) => Effect.Effect<OrchestrationV2GetTurnItemResult, Orchestrator.OrchestratorV2Error>;
   readonly getThreadRecords: Orchestrator.OrchestratorV2["Service"]["getThreadRecords"];
+  readonly hasWorkspaceMoveBlocker: Orchestrator.OrchestratorV2["Service"]["hasWorkspaceMoveBlocker"];
+  readonly hasUnsettledCheckpointCapture: Orchestrator.OrchestratorV2["Service"]["hasUnsettledCheckpointCapture"];
   readonly getThreadProjection: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadProjection, Orchestrator.OrchestratorV2Error>;
@@ -1999,6 +2001,8 @@ const make = Effect.gen(function* () {
         );
       },
     ),
+    hasWorkspaceMoveBlocker: orchestrator.hasWorkspaceMoveBlocker,
+    hasUnsettledCheckpointCapture: orchestrator.hasUnsettledCheckpointCapture,
     getThreadProjection,
     getCheckpointContext,
     getThreadSnapshot,

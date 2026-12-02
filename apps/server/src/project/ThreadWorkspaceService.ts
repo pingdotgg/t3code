@@ -19,7 +19,6 @@ import * as Schema from "effect/Schema";
 
 import {
   OrchestratorDispatchError,
-  OrchestratorV2,
   threadHasUnfinishedWork,
 } from "../orchestration-v2/Orchestrator.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
@@ -77,7 +76,6 @@ export class ThreadWorkspaceService extends Context.Service<
 const make = Effect.gen(function* () {
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
   const projects = yield* ProjectService.ProjectService;
-  const orchestrator = yield* OrchestratorV2;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
   const random = yield* SecureRandom.SecureRandom;
@@ -213,11 +211,7 @@ const make = Effect.gen(function* () {
           turnItemTypes: [],
         })
         .pipe(
-          Effect.flatMap((records) =>
-            target.type === "project-directory"
-              ? orchestrator.hasWorkspaceMoveBlocker(records)
-              : Effect.succeed(threadHasUnfinishedWork(records)),
-          ),
+          Effect.flatMap(threads.hasWorkspaceMoveBlocker),
           Effect.mapError(fail("Could not read the thread's activity.")),
         );
       if (busy) {
@@ -281,8 +275,8 @@ const make = Effect.gen(function* () {
                   .getThreadRecords(candidate.id, ["runs", "runtimeRequests"], {
                     turnItemTypes: [],
                   })
-                  .pipe(Effect.flatMap(orchestrator.hasWorkspaceMoveBlocker))
-              : orchestrator.hasUnsettledCheckpointCapture(candidate.id)
+                  .pipe(Effect.flatMap(threads.hasWorkspaceMoveBlocker))
+              : threads.hasUnsettledCheckpointCapture(candidate.id)
           ).pipe(Effect.mapError(fail(`Could not read "${candidate.title}".`)));
           if (candidateBusy) {
             return yield* new ThreadWorkspaceError({
