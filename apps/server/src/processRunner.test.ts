@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - Tests kill the server or its helper and watch commands through a FIFO.
 import { isWindowsCommandNotFound } from "@t3tools/provider-core/server/snapshotProbe";
 import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
@@ -316,8 +317,16 @@ describe("ProcessRunner.layer", () => {
       Effect.gen(function* () {
         const runner = yield* ProcessRunner.ProcessRunner;
         const result = yield* runner.run({ command: "sh", args: ["-c", "echo $PPID"] });
+        const helper = expectHelperPid(result.stdout);
 
-        expectHelperPid(result.stdout);
+        // A helper that inherits the server's stdout or stderr shares that file, and a stalled
+        // reader then blocks the server's own writes, so the helper must open its own.
+        for (const fd of [1, 2]) {
+          const own = NodeFS.readlinkSync(`/proc/${process.pid}/fd/${fd}`);
+          // Output discarded to /dev/null matches the helper's own /dev/null, so there is no signal.
+          if (own !== "/dev/null")
+            expect(NodeFS.readlinkSync(`/proc/${helper}/fd/${fd}`)).not.toBe(own);
+        }
       }).pipe(Effect.provide(layerLaunched.pipe(Layer.provide(NodeServices.layer)))),
   );
 

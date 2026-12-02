@@ -413,6 +413,29 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     ).toContain("VS Code remote support");
   });
 
+  it("matches quoted phrases across decomposed accents before whitespace", () => {
+    const query = foldSearchQuery('"café install"');
+    const composed = scoreThreadSearch(query, { title: "Café install", activityAt: null }, 0);
+    expect(composed).toMatchObject({ wholeWords: true, ranges: [{ start: 0, end: 12 }] });
+    expect(scoreThreadSearch(query, { title: "Cafe\u0301 install", activityAt: null }, 0)).toEqual({
+      ...composed,
+      ranges: [{ start: 0, end: 13 }],
+    });
+    expect(
+      scoreThreadSearch(query, { title: "Cafe\u0301install", activityAt: null }, 0),
+    ).toBeNull();
+    expect(
+      scoreThreadSearch(query, { title: "Cafe\u093f install", activityAt: null }, 0),
+    ).toBeNull();
+    expect(
+      scoreThreadSearch(
+        foldSearchQuery('"кафе install"'),
+        { title: "кафе\u0301 install", activityAt: null },
+        0,
+      ),
+    ).not.toBeNull();
+  });
+
   it("matches a query in double quotes only as whole words together, as typed", () => {
     const threads = [
       thread("Fix sidebar lag"),
@@ -778,6 +801,15 @@ describe("findSearchTokenRanges", () => {
     expect(findSearchTokenRanges("Open handlers.ts", ".ts")).toEqual([{ start: 13, end: 16 }]);
   });
 
+  it("highlights SHA prefixes but not ignored SHA substrings", () => {
+    const sha = "7dead52bb8";
+    const text = `dead ${sha}`;
+    expect(messageMatcher("dead")(sha)).toBeNull();
+    expect(findSearchTokenRanges(text, "dead")).toEqual([{ start: 0, end: 4 }]);
+    expect(messageMatcher("7dead")(sha)).not.toBeNull();
+    expect(findSearchTokenRanges(text, "7dead")).toEqual([{ start: 5, end: 10 }]);
+  });
+
   it("highlights a query in double quotes only where its words are together", () => {
     expect(
       findSearchTokenRanges("files, then the Missing osprey  files", '"missing osprey files"'),
@@ -901,6 +933,17 @@ describe("scoreMessageMatch", () => {
     // Only where a word counts: not "fix" in "prefix".
     const prefix = `fix ${"unrelated words ".repeat(40)}prefix has CI`;
     expect(scoreMessageMatch(prefix, "fix ci")?.offset).toBe(0);
+    const padding = "padding ".repeat(40);
+    const distantFilter = `to ${padding}deploy`;
+    expect(scoreMessageMatch(distantFilter, "to deploy")).toEqual({
+      quality: 1,
+      offset: distantFilter.indexOf("deploy"),
+    });
+    const nearbyFilter = `deploy early. ${padding}CI pipeline deploy failed`;
+    expect(scoreMessageMatch(nearbyFilter, "ci deploy")).toEqual({
+      quality: 1,
+      offset: nearbyFilter.indexOf("CI pipeline"),
+    });
     // A commit SHA is one word: "cafe" inside one does not match, its start does.
     expect(scoreMessageMatch("see commit 7cafe52bb8", "cafe")).toBeNull();
     expect(scoreMessageMatch("see commit 7cafe52bb8", "7cafe52")).toEqual({
