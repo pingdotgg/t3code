@@ -171,6 +171,32 @@ describe("git action copy", () => {
           (item) => item.id === "pr",
         )?.kind,
       ).toBe("open_pr");
+      const mergedParents = {
+        ...completeStack,
+        layers: completeStack.layers.map((layer, index) =>
+          index < current
+            ? { ...layer, pullRequest: { ...layer.pullRequest, state: "merged" as const } }
+            : layer,
+        ),
+      };
+      expect(
+        buildMenuItems(withCurrentReview, false, true, mergedParents).find(
+          (item) => item.id === "pr",
+        ),
+      ).toMatchObject({ kind: "open_pr", label: "View MR", disabled: false });
+      const closedParents = {
+        ...mergedParents,
+        layers: mergedParents.layers.map((layer, index) =>
+          index < current
+            ? { ...layer, pullRequest: { ...layer.pullRequest, state: "closed" as const } }
+            : layer,
+        ),
+      };
+      expect(
+        buildMenuItems(withCurrentReview, false, true, closedParents).find(
+          (item) => item.id === "pr",
+        ),
+      ).toMatchObject({ kind: "open_dialog", action: "commit_push_pr", disabled: false });
       const onlyUpperMissing = {
         ...completeStack,
         layers: completeStack.layers.map((layer, index) =>

@@ -54,13 +54,11 @@ export function getStackHasMissingReviews(
   const current = stack.layers.findIndex((layer) => layer.branch === gitStatus.refName);
   return (
     current >= 0 &&
-    stack.layers
-      .slice(0, current + 1)
-      .some(
-        (layer) =>
-          (layer.current ? (gitStatus.pr ?? layer.pullRequest) : layer.pullRequest)?.state !==
-          "open",
-      )
+    stack.layers.slice(0, current + 1).some((layer) => {
+      const state = (layer.current ? (gitStatus.pr ?? layer.pullRequest) : layer.pullRequest)
+        ?.state;
+      return state !== "open" && (layer.current || state !== "merged");
+    })
   );
 }
 
