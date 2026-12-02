@@ -6,6 +6,7 @@ import {
   ProviderSetupError,
   RuntimeMode,
   type ServerProvider,
+  type ServerProviderUsageLimits,
   settingsSecretLiteral,
 } from "@t3tools/contracts";
 import {
@@ -44,6 +45,7 @@ import {
   makeAntigravityTextGeneration,
 } from "../../textGeneration/AntigravityTextGeneration.ts";
 import { makeAntigravityAuth, type AntigravityAuth } from "../AntigravityAuth.ts";
+import { readAntigravityUsageLimits, SIGNED_OUT } from "../antigravityUsageLimits.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
@@ -668,7 +670,10 @@ export const AntigravityDriver: ProviderDriver<
     const authFlow: AntigravityAuth = yield* makeAntigravityAuth({
       instanceId,
       makeRuntime: makeDisposableRuntime,
-      onAuthenticated: publishCatalog,
+      onAuthenticated: (started, runtime) =>
+        Effect.suspend(() => provider.onSignedIn).pipe(
+          Effect.andThen(publishCatalog(started, runtime)),
+        ),
       onSignedOut: Effect.suspend(() => provider.onSignedOut),
       usesBrowser: antigravityAuthUsesBrowser(auth.authMethod),
       codeLogin,
@@ -745,6 +750,50 @@ export const AntigravityDriver: ProviderDriver<
       };
     });
 
+    // Google supports `/usage` in print mode; it runs no turn. Key-based sign-ins have no plan limits.
+    const readUsageLimits: Effect.Effect<ServerProviderUsageLimits | undefined> = Effect.gen(
+      function* () {
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-antigravity-usage-" });
+        const processScope = yield* Scope.make();
+        yield* Effect.addFinalizer((exit) => Scope.close(processScope, exit));
+        const read = Effect.gen(function* () {
+          const { executable, spawn } = yield* prepareSpawn(cwd, processEnvironment);
+          // Older CLIs sent `/usage` to the model as a prompt, and only the managed runtime has a known version.
+          if (!executable.version || !antigravityServesT3Code(executable.version)) return undefined;
+          return yield* readAntigravityUsageLimits(
+            ChildProcess.make(
+              spawn.command,
+              [
+                // Print mode ignores GEMINI_HOME, so it needs the profile in flags.
+                "--gemini_dir",
+                path.resolve(profileDirectory),
+                "--app_data_dir",
+                "antigravity-acp",
+                "-p",
+                "/usage",
+                "--output-format",
+                "json",
+                "--print-timeout",
+                "20s",
+              ],
+              { cwd, env: spawn.env, extendEnv: false, shell: false, stdin: "ignore" },
+            ),
+          );
+        });
+        // Sign-in and sign-out stop owned processes, so a read cannot outlive the account it reads.
+        const limits = yield* authFlow
+          .withProcess(Scope.close(processScope, Exit.void), read)
+          .pipe(Effect.provideService(Scope.Scope, processScope));
+        if (limits !== SIGNED_OUT) return limits;
+        yield* provider.onAuthRequired;
+        return undefined;
+      },
+    ).pipe(
+      Effect.scoped,
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.catchCause(() => Effect.undefined),
+    );
+
     const provider = yield* makeAntigravityProvider(settings, {
       environment: processEnvironment,
       stampIdentity: classifyModels,
@@ -774,6 +823,7 @@ export const AntigravityDriver: ProviderDriver<
         ),
       ),
       probe,
+      ...(antigravityAuthUsesBrowser(auth.authMethod) ? { readUsageLimits } : {}),
       auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
       ...(rememberedRuntimeModes ? { rememberedRuntimeModes } : {}),
       rememberRuntimeModes: (modes) =>

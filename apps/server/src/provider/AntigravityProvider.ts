@@ -8,6 +8,7 @@ import {
   type ServerProvider,
   type ServerProviderModel,
   type ServerProviderSlashCommand,
+  type ServerProviderUsageLimits,
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
@@ -38,6 +39,7 @@ import {
   isCommandMissingCause,
   type ServerProviderDraft,
 } from "@t3tools/provider-core/server/snapshotProbe";
+import { resolveUsageLimitsAfterProbe } from "@t3tools/provider-core/server/usageLimits";
 
 import { antigravityThinkingConfig } from "./acp/AntigravityAcpSupport.ts";
 
@@ -204,6 +206,7 @@ interface AntigravityProviderOptions {
     EffectAcpErrors.AcpError | ProviderSetupError | AntigravityProbeIncompatibility
   >;
   readonly supportsTextGeneration: Effect.Effect<boolean>;
+  readonly readUsageLimits?: Effect.Effect<ServerProviderUsageLimits | undefined>;
   readonly resolveMaintenance?: Effect.Effect<ProviderMaintenanceCapabilities>;
   /** Republishes the snapshot when something `stampIdentity` reads besides the draft changes. */
   readonly snapshotInputChanges?: Stream.Stream<unknown>;
@@ -307,8 +310,28 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       yield* options.rememberRuntimeModes(next);
     }
   });
+  // Health checks never spawn the CLI, so they republish the last read instead of erasing it.
+  let usageLimits: ServerProviderUsageLimits | undefined;
+  const stampWithLimits = (draft: ServerProviderDraft) =>
+    options.stampIdentity(
+      usageLimits && draft.installed && draft.auth.status !== "unauthenticated"
+        ? { ...draft, usageLimits }
+        : draft,
+    );
   const getSnapshot = SubscriptionRef.get(metadata).pipe(
-    Effect.flatMap((state) => options.stampIdentity(state.draft)),
+    Effect.flatMap((state) => stampWithLimits(state.draft)),
+  );
+  const checkUsageLimits = options.readUsageLimits?.pipe(
+    Effect.flatMap((probed) =>
+      SubscriptionRef.get(metadata).pipe(
+        Effect.map(({ draft }) => {
+          // A sign-out during the read must not bring the old account's limits back.
+          if (probed === undefined || draft.auth.status === "unauthenticated") return undefined;
+          usageLimits = resolveUsageLimitsAfterProbe({ published: usageLimits, probed });
+          return probed;
+        }),
+      ),
+    ),
   );
 
   const checkProvider = Effect.fn("checkAntigravityProvider")(function* () {
@@ -388,7 +411,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const stored = deferFailure && state.draft.status === "ready" ? state : checked;
       return [checked, stored === state ? Option.none() : Option.some(stored)];
     });
-    return yield* options.stampIdentity(next.draft);
+    return yield* stampWithLimits(next.draft);
   });
 
   const resolveMaintenance =
@@ -399,6 +422,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         packageName: null,
       }),
     );
+  const scope = yield* Effect.scope;
+  // Enrichment keeps published limits, so a full check, which never spawns, republishes without them.
+  const dropUsageLimits = Effect.suspend(() => {
+    usageLimits = undefined;
+    return managed.refresh.pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(scope));
+  });
   const managed = yield* makeManagedServerProvider({
     resolveMaintenance: () => resolveMaintenance,
     getSettings: Effect.succeed(settings),
@@ -406,6 +435,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     haveSettingsChanged: () => false,
     initialSnapshot: () => getSnapshot,
     checkProvider: checkProvider(),
+    ...(checkUsageLimits ? { checkUsageLimits } : {}),
     enrichSnapshot: ({ publishSnapshot }) =>
       Stream.merge(
         SubscriptionRef.changes(metadata),
@@ -573,6 +603,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     workspaceCommands.clear();
     thinkingLevels.clear();
     defaultModelSlug = undefined;
+    yield* dropUsageLimits;
   });
 
   const snapshotForCwd = Effect.fn("AntigravityProvider.snapshotForCwd")(function* (
@@ -611,6 +642,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     onSessionStarted,
     onConfigOptionsUpdated,
     onAvailableCommands,
+    // The new sign-in may be another account.
+    onSignedIn: dropUsageLimits,
     onSignedOut: clearAccountMetadata(),
     onAuthRequired: clearAccountMetadata(),
     snapshotForCwd,

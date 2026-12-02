@@ -27,7 +27,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderHostLive from "./ProviderHostLive.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
-import type { ServerProvider } from "@t3tools/contracts";
+import type { ServerProvider, ServerProviderUsageLimits } from "@t3tools/contracts";
 import {
   buildAntigravityModelsFromSession,
   makeAntigravityProvider,
@@ -140,6 +140,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly enabled?: boolean;
     readonly safe?: boolean;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
+    readonly readUsageLimits?: Effect.Effect<ServerProviderUsageLimits | undefined>;
   } = {},
 ) {
   const savedRuntimeModes = yield* Ref.make<ReadonlyArray<ReadonlyArray<RuntimeMode>>>([]);
@@ -155,6 +156,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     {
       stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
       ...(options.auth ? { auth: options.auth } : {}),
+      ...(options.readUsageLimits ? { readUsageLimits: options.readUsageLimits } : {}),
       ...(options.rememberedRuntimeModes
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
         : {}),
@@ -554,6 +556,30 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       );
       expect(refreshed.supportsTextGeneration).toBe(false);
     }),
+  );
+
+  it.effect.each(["onSignedOut", "onSignedIn"] as const)(
+    "keeps read limits through health checks and drops them on %s",
+    (transition) =>
+      Effect.gen(function* () {
+        const limits = {
+          checkedAt: "2026-12-02T16:00:00.000Z",
+          windows: [
+            { id: "gemini-5h", label: "Gemini · 5-hour", kind: "session", usedPercent: 40 },
+          ],
+        } satisfies ServerProviderUsageLimits;
+        const harness = yield* makeHarness({ readUsageLimits: Effect.succeed(limits) });
+        yield* harness.initialize;
+        yield* harness.provider.snapshot.refreshUsage!;
+        expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toEqual(limits);
+        expect((yield* harness.provider.snapshot.refresh).usageLimits).toEqual(limits);
+        const dropped = yield* harness.nextPublish(
+          (snapshot) => snapshot.usageLimits === undefined,
+        );
+        yield* harness.provider[transition];
+        yield* dropped;
+        expect((yield* harness.provider.snapshot.refresh).usageLimits).toBeUndefined();
+      }),
   );
 
   it.effect("replaces live model choices and accepts an empty catalog", () =>

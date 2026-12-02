@@ -131,6 +131,8 @@ describe("new thread model fallback", () => {
     ["cursor", ["autoPercentUsed"], "claude-opus-5-5", false, undefined, undefined],
     ["cursor", ["autoPercentUsed"], "composer-2.5", false, undefined, undefined],
     ["cursor", ["autoPercentUsed", "apiPercentUsed"], "composer-2.5", true, undefined, undefined],
+    ["antigravity", ["gemini-weekly"], "claude-opus-5-5", false, undefined, undefined],
+    ["antigravity", ["3p-weekly"], "claude-opus-5-5", true, undefined, undefined],
     ["codex", ["individual"], "gpt-5.5", true, undefined, undefined],
     ["opencode", ["go_weekly"], "opencode/big-pickle", false, undefined, undefined],
     ["opencode", ["go_weekly"], "opencode-go/big-pickle", true, undefined, undefined],
@@ -207,6 +209,25 @@ describe("new thread model fallback", () => {
       ).toEqual(usesFallback ? fallback : defaultSelection);
     },
   );
+  it("matches the Antigravity default alias to its model's pool", () => {
+    const antigravity = provider({
+      driver: ProviderDriverKind.make("antigravity"),
+      models: [
+        {
+          slug: "gemini-4-neon",
+          name: "Gemini",
+          isCustom: false,
+          aliases: ["antigravity-default"],
+          capabilities: null,
+        },
+      ],
+      usageLimits: {
+        checkedAt: limited.checkedAt,
+        windows: [{ ...window, id: "3p-5h", usedPercent: 100 }],
+      },
+    });
+    expect(exhaustedUsageWindow(antigravity, now, "antigravity-default")).toBeUndefined();
+  });
 });
 
 describe("pace", () => {

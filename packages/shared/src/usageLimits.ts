@@ -48,6 +48,16 @@ export function exhaustedUsageWindow(
       const auto = exhausted.find((window) => window.id === "autoPercentUsed");
       return /^(auto|default|grok|composer)/.test(model) ? auto && api : api;
     }
+    case "antigravity": {
+      // Gemini models and Claude & GPT models ("3p") spend separate quotas.
+      const slug = provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
+      const family = slug.match(/^(gemini|claude|gpt)-/)?.[1];
+      return exhausted.find(
+        (window) =>
+          family === undefined ||
+          (window.id.startsWith("3p-") ? family !== "gemini" : window.id.startsWith(`${family}-`)),
+      );
+    }
     case "codex": {
       // Seat-based plans spend credits only past their plan windows, so the credit cap blocks only plans without them.
       const hasPlanWindows = windows.some(
