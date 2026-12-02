@@ -132,13 +132,13 @@ function formatHeaderDiffSummary(
   if (files) {
     return {
       additions: `+${formatDiffCount(files.reduce((total, file) => total + file.additions, 0))}`,
-      deletions: `-${formatDiffCount(files.reduce((total, file) => total + file.deletions, 0))}`,
+      deletions: `−${formatDiffCount(files.reduce((total, file) => total + file.deletions, 0))}`,
     };
   }
   if (parsedDiff.kind !== "files") return { additions: null, deletions: null };
   return {
     additions: `+${formatDiffCount(parsedDiff.additions)}`,
-    deletions: `-${formatDiffCount(parsedDiff.deletions)}`,
+    deletions: `−${formatDiffCount(parsedDiff.deletions)}`,
   };
 }
 
@@ -215,9 +215,11 @@ export function useReviewDiffData(input: {
                     request: {
                       cwd,
                       ...(lazySource.baseRef ? { baseRef: lazySource.baseRef } : {}),
+                      ...(lazySource.mergeBase ? { mergeBase: lazySource.mergeBase } : {}),
                       file: {
                         path: file.path,
                         previousPath: file.previousPath,
+                        ...(file.changeType ? { changeType: file.changeType } : {}),
                         sourceKind: lazySource.kind,
                       },
                     },

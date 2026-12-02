@@ -61,7 +61,6 @@ describe("snapshot deadline diagnostics", () => {
           title: "",
           loading: false,
           visibleText: "",
-          interactiveElements: [],
         }),
         ariaSnapshot: async () => "",
         ...options.page,
@@ -275,6 +274,23 @@ describe("server browser element refs", () => {
   };
   const repeatedRows = `<ul>${Array.from({ length: 5 }, (_, i) => `<li>row ${i + 1}<button data-testid="delete-row" onclick="this.parentElement.remove()">delete</button></li>`).join("")}</ul>`;
 
+  it("does not report an empty interactiveElements list beside a tree full of controls", async () => {
+    await page.setContent(
+      `<a href="#signin">Sign in</a><button>Open menu</button><button>Dismiss local database notice</button>`,
+    );
+    const result = await takeSnapshot();
+    expect(buttonLocator(result.accessibilityTree, "Open menu")).toBeDefined();
+    expect(String(result.accessibilityTree)).toContain('link "Sign in"');
+    const elements = (
+      result as { readonly interactiveElements?: ReadonlyArray<{ readonly name: string }> }
+    ).interactiveElements;
+    if (elements !== undefined) {
+      expect(elements.map((element) => element.name)).toEqual(
+        expect.arrayContaining(["Sign in", "Open menu", "Dismiss local database notice"]),
+      );
+    }
+  });
+
   it("clicks the fifth repeated delete control without touching row one", async () => {
     await page.setContent(repeatedRows);
     const result = await takeSnapshot();
@@ -331,6 +347,9 @@ describe("server browser element refs", () => {
       'The click may have happened and removed its target or navigated; check the page before retrying. No element matches ".definitely-no-such-t3-target" after the timeout; take a fresh snapshot and use its locator.',
     );
     expect(absent.cause).toMatchObject({ name: "TimeoutError" });
+    const longEmoji = await failure(`text=x${"🎉".repeat(150)}`);
+    expect(longEmoji.message).toContain(`${"🎉".repeat(96)}...`);
+    expect(longEmoji.message.isWellFormed()).toBe(true);
     const hidden = await failure("button");
     expect(hidden.tag).toBe("PreviewAutomationTimeoutError");
     expect(hidden.message).toBe(
@@ -392,6 +411,36 @@ describe("server browser element refs", () => {
       tag: "PreviewAutomationTargetNotEditableError",
     });
     expect(await inner.inputValue()).toBe("");
+  });
+
+  it("types into a field that builds its value from keydown, with and without clear", async () => {
+    await page.setContent(
+      `<input id=a><input id=b><script>for(const f of[a,b]){f.keys="";f.onkeydown=e=>{if(e.key.length===1){e.preventDefault();f.keys+=e.key}}}</script>`,
+    );
+    const keys = (selector: string) =>
+      page.locator(selector).evaluate((field) => (field as unknown as { keys: string }).keys);
+    await ServerBrowserPage.type(page, { locator: "#a", text: "girona42" });
+    expect(await keys("#a")).toBe("girona42");
+    await ServerBrowserPage.type(page, { locator: "#b", text: "girona42", clear: true });
+    expect(await keys("#b")).toBe("girona42");
+    await ServerBrowserPage.type(page, { locator: "#b", text: "a".repeat(501), clear: true });
+    expect(await keys("#b")).toBe(`girona42${"a".repeat(501)}`);
+
+    await page.setContent(
+      `<form onsubmit="event.preventDefault();sent.value='sent'"><label for=e>Email</label><input id=e value=old><input id=d type=date value=2020-02-02><label>Tint <input id=c type=color></label><input id=r type=range><textarea id=t></textarea><input id=sent></form>`,
+    );
+    await ServerBrowserPage.type(page, { locator: "text=Email", text: "a@b.c", clear: true });
+    expect(await page.locator("#e").inputValue()).toBe("a@b.c");
+    await ServerBrowserPage.type(page, { locator: "#d", text: "2026-01-31", clear: true });
+    expect(await page.locator("#d").inputValue()).toBe("2026-01-31");
+    await ServerBrowserPage.type(page, { locator: "text=Tint", text: "#ff0000", clear: true });
+    expect(await page.locator("#c").inputValue()).toBe("#ff0000");
+    await ServerBrowserPage.type(page, { locator: "#r", text: "70", clear: true });
+    expect(await page.locator("#r").inputValue()).toBe("70");
+    await ServerBrowserPage.type(page, { locator: "#e", text: "x\ny" });
+    await ServerBrowserPage.type(page, { locator: "#t", text: "one\r\ntwo" });
+    expect(await page.locator("#t").inputValue()).toBe("one\ntwo");
+    expect(await page.locator("#sent").inputValue()).toBe("");
   });
 
   it("shows dotted fields as dots wherever their value appears, keeping text values and refs", async () => {
@@ -957,7 +1006,7 @@ describe("server browser type", () => {
     ({
       locator: () => ({ last: () => ({ count: () => new Promise<number>(() => {}) }) }),
       evaluate: focusAnswer,
-      keyboard: { insertText: async (text: string) => void typed.push(text) },
+      keyboard: { type: async (text: string) => void typed.push(text) },
     }) as unknown as Page;
 
   it("types into the focused field when Playwright's utility world never answers", async () => {
@@ -993,6 +1042,30 @@ describe("server browser type", () => {
         tag: "PreviewAutomationTimeoutError",
         detail: { timeoutMs: 300 },
       });
+      expect(typed).toEqual([]);
+
+      // A target whose element is found but whose page then stops answering.
+      const fill = vi.fn(async () => {});
+      const hung = {
+        locator: () => ({ evaluate: () => new Promise(() => {}), fill }),
+        keyboard: { type: async (text: string) => void typed.push(text) },
+      } as unknown as Page;
+      void ServerBrowserPage.type(hung, {
+        locator: "#field",
+        text: "hello",
+        clear: true,
+        timeoutMs: 300,
+      }).then(
+        () => (outcome = "typed"),
+        (error: unknown) => (outcome = error),
+      );
+      outcome = "pending";
+      await vi.advanceTimersByTimeAsync(300);
+      expect(outcome).toMatchObject({
+        tag: "PreviewAutomationTimeoutError",
+        detail: { timeoutMs: 300 },
+      });
+      expect(fill).not.toHaveBeenCalled();
       expect(typed).toEqual([]);
     } finally {
       vi.useRealTimers();
@@ -1039,5 +1112,61 @@ describe("server browser net errors", () => {
     ["net::ERR_TLS13_DOWNGRADE_DETECTED", "ERR_TLS13_DOWNGRADE_DETECTED", -2],
   ])("reads the whole error name from %j", (errorText, description, code) => {
     expect(ServerBrowserPage.parseNetError(errorText)).toEqual({ description, code });
+  });
+});
+
+describe("server browser recording encoder", () => {
+  it("keeps the chunks under the attachment limit when a recording outgrows it", async () => {
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const page = await browser.newPage();
+      await page.evaluate(() => {
+        type Handler = ((event: { data: { size: number } }) => void) | null;
+        class StubRecorder {
+          static isTypeSupported = () => true;
+          state = "inactive";
+          mimeType = "video/webm";
+          onstart: (() => void) | null = null;
+          onstop: (() => void) | null = null;
+          ondataavailable: Handler = null;
+          readonly stream: unknown;
+          constructor(stream: unknown) {
+            this.stream = stream;
+            (globalThis as unknown as { stub: StubRecorder }).stub = this;
+          }
+          start() {
+            this.state = "recording";
+            queueMicrotask(() => this.onstart?.());
+          }
+          stop() {
+            this.state = "inactive";
+            this.ondataavailable?.({ data: { size: 1 } });
+            queueMicrotask(() => this.onstop?.());
+          }
+        }
+        (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = StubRecorder;
+      });
+      await page.evaluate(ServerBrowserPage.recordingEncoderScript(30));
+      await page.evaluate(`(() => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 8;
+        canvas.height = 8;
+        return __t3Recorder.frame(canvas.toDataURL("image/jpeg").split(",")[1], 8);
+      })()`);
+
+      const result = await page.evaluate(async () => {
+        const MiB = 1024 * 1024;
+        const { stub, __t3Recorder } = globalThis as unknown as {
+          stub: { ondataavailable: (event: { data: { size: number } }) => void };
+          __t3Recorder: { stop: () => Promise<unknown> };
+        };
+        for (const size of [20 * MiB, 20 * MiB, 20 * MiB]) stub.ondataavailable({ data: { size } });
+        return __t3Recorder.stop();
+      });
+
+      expect(result).toEqual({ mimeType: "video/webm", count: 2, bytes: 40 * 1024 * 1024 });
+    } finally {
+      await browser.close();
+    }
   });
 });
