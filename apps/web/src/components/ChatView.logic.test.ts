@@ -861,9 +861,9 @@ describe("worktree setup visibility", () => {
     const held = holdWorktreeSetupSnapshot({ snapshot: failed, released: false }, null);
     expect(held?.snapshot).toBe(failed);
     expect(holdWorktreeSetupSnapshot(held, retry)?.snapshot).toBe(retry);
-    expect(
-      holdWorktreeSetupSnapshot({ snapshot: failed, released: false }, retry)?.snapshot,
-    ).toBe(failed);
+    expect(holdWorktreeSetupSnapshot({ snapshot: failed, released: false }, retry)?.snapshot).toBe(
+      failed,
+    );
   });
 });
 
