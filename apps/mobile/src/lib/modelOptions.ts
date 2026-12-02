@@ -28,13 +28,8 @@ import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 /** The contracts `disallowedProviderMessage` English, as translatable sentences. */
 function disallowedProviderText(organization: string | undefined, label: string): string {
   return organization === undefined
-    ? m(msg("Your organization policy does not allow the {label} provider.", { label }))
-    : m(
-        msg("{organization}''s policy does not allow the {label} provider.", {
-          organization,
-          label,
-        }),
-      );
+    ? m(msg`Your organization policy does not allow the ${{ label }} provider.`)
+    : m(msg`${{ organization }}'s policy does not allow the ${{ label }} provider.`);
 }
 export type ModelOption = {
   readonly key: string;
@@ -234,9 +229,7 @@ export function describeUnavailableModelSelection(
     return {
       title: m(msg("Provider not allowed")),
       detail: m(
-        msg("{message} Choose another model.", {
-          message: disallowedProviderText(config?.managedPolicy?.organization, label),
-        }),
+        msg`${{ message: disallowedProviderText(config?.managedPolicy?.organization, label) }} Choose another model.`,
       ),
     };
   }
@@ -246,11 +239,9 @@ export function describeUnavailableModelSelection(
         detail: m(msg("Turn it back on from web or desktop, or choose another model.")),
       }
     : {
-        title: m(msg("{provider} model unavailable", { provider: "Antigravity" })),
+        title: m(msg`${{ provider: "Antigravity" }} model unavailable`),
         detail: m(
-          msg("Set up {provider} on web or desktop, or choose another model.", {
-            provider: "Antigravity",
-          }),
+          msg`Set up ${{ provider: "Antigravity" }} on web or desktop, or choose another model.`,
         ),
       };
 }

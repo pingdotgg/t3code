@@ -20,6 +20,7 @@ import WorkflowMailSenderMigration from "../persistence/Migrations/117_WorkflowM
 import WorkflowPoolsMigration from "../persistence/Migrations/118_WorkflowPools.ts";
 import WorkflowRunSubjectMigration from "../persistence/Migrations/119_WorkflowRunSubject.ts";
 import WorkflowOpenedRunReceiptsMigration from "../persistence/Migrations/122_WorkflowOpenedRunReceipts.ts";
+import WorkflowRunTagIndexMigration from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
 import * as MilestoneHub from "../milestones/MilestoneHub.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 import { KeyValues, layerKeyValues } from "./stepServices.ts";
@@ -46,6 +47,7 @@ const withStore = <A, E>(
         Effect.andThen(WorkflowPoolsMigration),
         Effect.andThen(WorkflowRunSubjectMigration),
         Effect.andThen(WorkflowOpenedRunReceiptsMigration),
+        Effect.andThen(WorkflowRunTagIndexMigration),
       ),
     );
     return yield* Effect.provide(
@@ -257,6 +259,48 @@ it.effect("a run's subject learns its title and address from whatever touches it
       yield* store.referenceNoted("r1", "look", { ...issue, title: "" });
       yield* store.runSubject("r1", { ...issue, title: "" });
       assert.deepStrictEqual(yield* subject, { ...issue, title: "Crash", url: "https://x/1" });
+    }),
+  ),
+);
+
+it.effect("a run is found by the issues and pull requests it touched, not only its subject", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      const start = (runId: string) =>
+        store.runStarted({
+          runId,
+          workflow: "change",
+          version: 1,
+          engineTag: "change@1",
+          idempotencyKey: runId,
+          input: null,
+        });
+      yield* start("r1");
+      yield* start("r2");
+      const pr = (key: string) => ({
+        kind: "pullRequest",
+        key,
+        address: { key },
+        title: "",
+        url: `https://x/pull/${key}`,
+      });
+      yield* store.runSubject("r1", pr("1"));
+      yield* store.referenceNoted("r1", "open", pr("2"));
+      yield* store.referenceNoted("r2", "read", {
+        kind: "url",
+        key: "u",
+        address: "https://x/pull/2",
+        title: "",
+        url: "https://x/pull/2",
+      });
+      const found = (subject: Parameters<typeof store.runsWhere>[0]["subject"]) =>
+        Effect.map(store.runsWhere({ subject }), (rows) => rows.map((row) => row.run_id));
+      assert.deepStrictEqual(yield* found({ kind: "pullRequest", key: "1" }), ["r1"]);
+      assert.deepStrictEqual(yield* found({ kind: "pullRequest", key: "2" }), ["r1"]);
+      // A link that only mentions the pull request does not make a run about it.
+      assert.deepStrictEqual(yield* found("https://x/pull/2"), ["r1"]);
+      assert.deepStrictEqual(yield* found({ kind: "issue", key: "2" }), []);
     }),
   ),
 );
@@ -812,7 +856,7 @@ it.effect("prunes past the kept number when runs share a start time, and tells w
   ),
 );
 
-it.effect("pruning keeps the keys of runs opened issues and pull requests started", () =>
+it.effect("pruning keeps the key of every skipped run it deletes", () =>
   withStore(
     Effect.gen(function* () {
       const store = yield* WorkflowStore.WorkflowStore;
@@ -829,10 +873,12 @@ it.effect("pruning keeps the keys of runs opened issues and pull requests starte
       }
       assert.equal(yield* store.pruneSkipped(0, 100), keys.length);
       assert.deepStrictEqual(yield* store.runs(undefined), []);
-      assert.deepStrictEqual(
-        yield* Effect.forEach(keys, (key) => store.openedRunSeen("intake", key)),
-        [true, true, false, false],
-      );
+      assert.deepStrictEqual(yield* Effect.forEach(keys, (key) => store.runSeen("intake", key)), [
+        true,
+        true,
+        true,
+        true,
+      ]);
     }),
   ),
 );
@@ -886,12 +932,14 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
         });
         if (status !== "running") yield* store.runEnded(`r${index}`, status as never, null, null);
       }
+      yield* store.runTags("r2", ["pr"]);
       const reads = {
         list: store.runs(undefined),
         listOfStatus: store.runs("skipped"),
         listOfWorkflow: store.runsWhere({ workflow: "intake" }),
         listOfWorkflowStatus: store.runsWhere({ workflow: "intake", status: "completed" }),
         listOfKeys: store.runsWhere({ workflow: "intake", keyPrefix: "hook:" }),
+        listOfStatusTag: store.runsWhere({ status: "completed", tag: "pr" }),
         counts: store.counts,
         unfinished: store.unfinished,
         untold: store.untold,
@@ -927,6 +975,15 @@ it.effect("reads that run on every change or sweep do not read every run", () =>
           .pruneSkipped!.filter((detail) => /^(SCAN|SEARCH) (workflow_runs|r) /.test(detail))
           .every((detail) => detail.includes("workflow_runs_skipped")),
         JSON.stringify(plans.pruneSkipped),
+      );
+      // Tags are read from the index, not from each run of the status behind its large input.
+      assert.isTrue(
+        plans.listOfStatusTag!.some((detail) => detail.includes("workflow_runs_status_tags")),
+        JSON.stringify(plans.listOfStatusTag),
+      );
+      assert.deepStrictEqual(
+        (yield* store.runsWhere({ status: "completed", tag: "pr" })).map((run) => run.run_id),
+        ["r2"],
       );
       // The list leaves skipped runs to their own index-ordered half.
       assert.isTrue(

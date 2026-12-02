@@ -118,7 +118,7 @@ export default function DocumentPages(props: {
             {props.details}
           </span>
           <FileSurfaceAction
-            label={gt("Decrease reading size")}
+            label={gt`Decrease reading size`}
             disabled={zoom <= 0.5}
             onPress={() => setZoom((value) => Math.max(0.5, value - 0.25))}
           >
@@ -126,14 +126,14 @@ export default function DocumentPages(props: {
           </FileSurfaceAction>
           <span className="min-w-10 text-center tabular-nums">{Math.round(zoom * 100)}%</span>
           <FileSurfaceAction
-            label={gt("Increase reading size")}
+            label={gt`Increase reading size`}
             disabled={zoom >= 2}
             onPress={() => setZoom((value) => Math.min(2, value + 0.25))}
           >
             <PlusIcon className="size-3.5" />
           </FileSurfaceAction>
           <FileSurfaceAction
-            label={gt("Reset reading size")}
+            label={gt`Reset reading size`}
             disabled={zoom === 1}
             onPress={() => setZoom(1)}
           >
