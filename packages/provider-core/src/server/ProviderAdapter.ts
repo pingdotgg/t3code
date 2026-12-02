@@ -645,6 +645,25 @@ export interface ProviderAdapterV2SteerInput {
   readonly appContext?: ProviderAdapterV2TurnInput["appContext"];
 }
 
+/** What a background wait did, so an agent that named the wrong ID learns the right one. */
+export interface ProviderAdapterV2BackgroundWait {
+  /** Named IDs running here, now marked or unmarked. */
+  readonly matched: ReadonlyArray<string>;
+  /** Named IDs that already ended on this thread: nothing to wait on. */
+  readonly finished?: ReadonlyArray<{
+    readonly taskId: string;
+    readonly outcome: "completed" | "failed" | "cancelled";
+  }>;
+  /** Marked in place of named IDs that ran nowhere: commands the current turn started. */
+  readonly adopted?: ReadonlyArray<string>;
+  /** Background work running on this thread, whatever was named. */
+  readonly running?: ReadonlyArray<{
+    readonly taskId: string;
+    readonly kind: string;
+    readonly description?: string;
+  }>;
+}
+
 export interface ProviderAdapterV2InterruptInput {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly providerTurnId: ProviderTurnId;
@@ -860,7 +879,7 @@ export interface ProviderAdapterV2SessionRuntime {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly taskIds: ReadonlyArray<string>;
     readonly awaited: boolean;
-  }) => Effect.Effect<{ readonly matched: ReadonlyArray<string> }, ProviderAdapterV2Error>;
+  }) => Effect.Effect<ProviderAdapterV2BackgroundWait, ProviderAdapterV2Error>;
   readonly interruptTurn: (
     input: ProviderAdapterV2InterruptInput,
   ) => Effect.Effect<void, ProviderAdapterV2Error>;

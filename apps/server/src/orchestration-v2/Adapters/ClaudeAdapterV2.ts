@@ -2599,13 +2599,13 @@ function splitClaudeSleepTimerSteps(tail: string): string[] | undefined {
   return steps;
 }
 
-// Claude Code defers most MCP tools behind ToolSearch, and the system prompt tells it when
-// to reach for t3_background_wait.
+// The one rule for waiting. Claude Code's own sleep block names Monitor for every wait, and
+// T3 forbids Monitor on PRs and delegates, so this says which wait fits which work.
 const CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS = `
 
-### Background work you wait on
+### Waiting
 
-To wait for a background command or Monitor you started (tests, a build), call \`t3_background_wait\` with \`taskIds: ["<id>"]\` before ending your turn. Do not mark work you leave running, or PRs. Load deferred tools with ToolSearch first.
+Never \`sleep\` to wait. A background command you started (tests, a build): once its result prints the ID, call \`t3_background_wait\` with \`taskIds: ["<id>"]\`, then keep working or end your turn; its end wakes you. A file or log line: a Monitor until-loop, which T3 waits on. PRs and delegates: their own rules, never a Monitor. Load deferred tools with ToolSearch first.
 `;
 
 // Claude 5.1+ returns text written before a tool call as a progress update, which the API
@@ -6872,6 +6872,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const opaqueBackgroundTaskReplayTombstonesByNativeThread = yield* Ref.make(
           new Map<string, Set<string>>(),
         );
+        // Lets t3_background_wait answer a task that ended before the agent asked to wait on it.
+        const finishedBackgroundTasksByNativeThread = new Map<
+          string,
+          Map<string, "completed" | "failed" | "cancelled">
+        >();
         const lastProviderThreadByNativeThread = yield* Ref.make(
           new Map<string, OrchestrationV2ProviderThread>(),
         );
@@ -11682,6 +11687,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             });
             rosterChanged = true;
           } else if (message.type === "system" && message.subtype === "task_notification") {
+            const finished =
+              finishedBackgroundTasksByNativeThread.get(input.nativeThreadId) ?? new Map();
+            finished.set(message.task_id, claudeTaskOutcome(message.status));
+            for (const oldest of finished.keys()) {
+              if (finished.size <= 32) break;
+              finished.delete(oldest);
+            }
+            finishedBackgroundTasksByNativeThread.set(input.nativeThreadId, finished);
             yield* endClaudeMonitorTasks((taskId) => taskId === message.task_id);
             yield* Ref.update(toolUseIdsByTaskId, (current) => {
               if (!current.has(message.task_id)) return current;
@@ -16257,13 +16270,45 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 yield* Ref.get(pendingBackgroundTasksByNativeThread),
                 nativeThreadId,
               );
-              const matched = [...new Set(taskIds)].filter((taskId) => roster.has(taskId));
-              if (matched.length === 0) return { matched };
+              const running = [...roster.values()].map((task) => ({
+                taskId: task.taskId,
+                kind: task.kind,
+                ...(task.description === undefined ? {} : { description: task.description }),
+              }));
+              const ended = finishedBackgroundTasksByNativeThread.get(nativeThreadId);
+              const named = [...new Set(taskIds)];
+              const matched = named.filter((taskId) => roster.has(taskId));
+              const finished = named.flatMap((taskId) => {
+                const outcome = roster.has(taskId) ? undefined : ended?.get(taskId);
+                return outcome === undefined ? [] : [{ taskId, outcome }];
+              });
+              const active = yield* Ref.get(activeTurn);
+              const alreadyAwaited = taskIdSetForNativeThread(
+                yield* Ref.get(awaitedBackgroundTasksByNativeThread),
+                nativeThreadId,
+              );
+              // An ID the agent could not have seen yet, sent beside the command that starts the
+              // work, means that work: wait on this turn's own unmarked commands.
+              const adopted =
+                awaited && matched.length === 0 && finished.length === 0
+                  ? [...roster.values()]
+                      .filter(
+                        (task) =>
+                          task.kind === "command" &&
+                          !alreadyAwaited.has(task.taskId) &&
+                          task.nativeItemId !== undefined &&
+                          active?.nativeThreadId === nativeThreadId &&
+                          active.itemOrdinals.has(task.nativeItemId),
+                      )
+                      .map((task) => task.taskId)
+                  : [];
+              const marked = [...matched, ...adopted];
+              if (marked.length === 0) return { matched, finished, adopted, running };
               if (awaited) {
                 yield* addTaskIdsToNativeThreadSet(
                   awaitedBackgroundTasksByNativeThread,
                   nativeThreadId,
-                  matched,
+                  marked,
                 );
               } else {
                 for (const taskId of matched) {
@@ -16274,12 +16319,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   );
                 }
               }
-              const active = yield* Ref.get(activeTurn);
               yield* emitRosterUpdate(
                 nativeThreadId,
                 active?.nativeThreadId === nativeThreadId ? active : null,
               );
-              return { matched };
+              return { matched, finished, adopted, running };
             },
             (effect) => sdkMessageLock.withPermits(1)(effect),
           ),

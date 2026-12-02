@@ -45,6 +45,7 @@ import {
   type TurnItemId,
 } from "@t3tools/contracts";
 import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { latestUnheldRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
@@ -387,6 +388,12 @@ export class ThreadManagementBackgroundWaitError extends Schema.TaggedError<Thre
   {
     threadId: ThreadId,
     reason: Schema.Literals(["unsupported", "unavailable", "failed", "unmatched"]),
+    /** For `unmatched`: what does run here, so the agent can pass the right ID. */
+    running: Schema.optional(
+      Schema.Array(
+        Schema.Struct({ taskId: Schema.String, description: Schema.optional(Schema.String) }),
+      ),
+    ),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -398,8 +405,17 @@ export class ThreadManagementBackgroundWaitError extends Schema.TaggedError<Thre
         return "This thread has no live provider session.";
       case "failed":
         return "Failed to update the awaited background work.";
-      case "unmatched":
-        return "None of these IDs is running background work on this thread, so this request registers no wait for them. If the task already finished, read its output now. Otherwise pass the task ID of a background command or Monitor you started. Subagent, Agent tool, and Workflow runs already keep the thread working until they finish, and delegate_task IDs don't go here either.";
+      case "unmatched": {
+        const running = (this.running ?? []).map(
+          ({ taskId, description }) =>
+            `${taskId}${description === undefined ? "" : ` (${description.slice(0, 80)})`}`,
+        );
+        return `None of these IDs is running background work on this thread, so this request registers no wait for them. ${
+          running.length === 0
+            ? "Nothing runs in the background here."
+            : `Running here: ${running.join(", ")}. Pass those IDs.`
+        } Pass the ID a start's result prints, in a call after that result, not beside the start. Subagent, Agent tool, Workflow and delegate_task runs need no wait.`;
+      }
     }
   }
 }
@@ -550,7 +566,9 @@ export interface ThreadManagementServiceShape {
     readonly taskIds: ReadonlyArray<string>;
     readonly awaited: boolean;
   }) => Effect.Effect<
-    { readonly matched: ReadonlyArray<string>; readonly unmatched: ReadonlyArray<string> },
+    Omit<ProviderAdapter.ProviderAdapterV2BackgroundWait, "running"> & {
+      readonly unmatched: ReadonlyArray<string>;
+    },
     ThreadManagementBackgroundWaitError
   >;
   readonly stopDelegatedTasks: (input: {
@@ -1824,7 +1842,12 @@ const make = Effect.gen(function* () {
         reason: "unsupported",
       });
     }
-    const { matched } = yield* runtime.value
+    const {
+      matched,
+      finished = [],
+      adopted = [],
+      running,
+    } = yield* runtime.value
       .awaitBackgroundTasks({ providerThread, taskIds: input.taskIds, awaited: input.awaited })
       .pipe(
         Effect.timeout("15 seconds"),
@@ -1837,14 +1860,27 @@ const make = Effect.gen(function* () {
             }),
         ),
       );
-    if (input.awaited && matched.length === 0) {
+    if (input.awaited && matched.length === 0 && finished.length === 0 && adopted.length === 0) {
       return yield* new ThreadManagementBackgroundWaitError({
         threadId: input.threadId,
         reason: "unmatched",
+        ...(running === undefined
+          ? {}
+          : {
+              running: running.map(({ taskId, description }) => ({
+                taskId,
+                ...(description === undefined ? {} : { description }),
+              })),
+            }),
       });
     }
-    const matchedIds = new Set(matched);
-    return { matched, unmatched: input.taskIds.filter((taskId) => !matchedIds.has(taskId)) };
+    const known = new Set([...matched, ...finished.map(({ taskId }) => taskId)]);
+    return {
+      matched,
+      unmatched: input.taskIds.filter((taskId) => !known.has(taskId)),
+      ...(finished.length === 0 ? {} : { finished }),
+      ...(adopted.length === 0 ? {} : { adopted }),
+    };
   });
 
   // Mirrors what Orchestrator's thread.stop would change; a clause missing here leaves that work running.

@@ -15552,6 +15552,140 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  it.effect(
+    "a wait naming no running ID marks this turn's commands, and a finished ID says it ended",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        const now = yield* DateTime.now;
+        const awaitBackgroundTasks = harness.runtime.awaitBackgroundTasks;
+        if (awaitBackgroundTasks === undefined) {
+          throw new Error("Claude adapter runtime must expose awaitBackgroundTasks.");
+        }
+        const nextRoster = Effect.fn("nextRoster")(function* (
+          matches: (tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>) => boolean,
+        ) {
+          while (true) {
+            const { providerThread } = yield* Queue.take(harness.providerThreadReceipts);
+            const tasks = providerThread.pendingBackgroundTasks ?? [];
+            if (matches(tasks)) return tasks;
+          }
+        });
+        const marks = (tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>) =>
+          tasks.map((task) => [task.taskId, task.awaited === true]);
+
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now,
+            attemptId: RunAttemptId.make("attempt-claude-adopted-wait"),
+            text: "Run the tests in the background and wait for them.",
+            attachments: [],
+          }),
+        );
+        // The agent starts the tests and, in the same batch, waits on an ID it made up.
+        yield* Queue.offer(
+          harness.sdkMessages,
+          claudeSdkFrame({
+            type: "assistant",
+            message: {
+              model: "claude-sonnet-4-6",
+              id: "msg_start_and_wait",
+              type: "message",
+              role: "assistant",
+              content: [
+                {
+                  type: "tool_use",
+                  id: WAKE_TOOL_USE_ID,
+                  name: "Bash",
+                  input: { command: "vp test run", run_in_background: true },
+                },
+                {
+                  type: "tool_use",
+                  id: "toolu_wait_beside_start",
+                  name: "mcp__t3-code__t3_background_wait",
+                  input: { taskIds: ["b-invented"] },
+                },
+              ],
+            },
+            parent_tool_use_id: null,
+            uuid: "start-and-wait",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        yield* Queue.offer(harness.sdkMessages, wakeTaskStarted);
+        // A dev server an earlier turn left running is not this turn's command.
+        yield* Queue.offer(
+          harness.sdkMessages,
+          claudeSdkFrame({
+            type: "system",
+            subtype: "background_tasks_changed",
+            tasks: [
+              { task_id: WAKE_TASK_ID, task_type: "local_bash", description: "vp test run" },
+              { task_id: "dev-server", task_type: "local_bash", description: "vp run dev" },
+            ],
+            uuid: "00000000-0000-4000-8000-000000000401",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        yield* nextRoster((tasks) => tasks.length === 2);
+
+        const invented = yield* awaitBackgroundTasks({
+          providerThread: harness.providerThread,
+          taskIds: ["b-invented"],
+          awaited: true,
+        });
+        assert.deepStrictEqual(invented.matched, []);
+        assert.deepStrictEqual(invented.adopted, [WAKE_TASK_ID]);
+        assert.deepStrictEqual(
+          invented.running?.map((task) => task.taskId),
+          [WAKE_TASK_ID, "dev-server"],
+        );
+        assert.deepStrictEqual(
+          marks(yield* nextRoster((tasks) => tasks.some((task) => task.awaited === true))),
+          [
+            [WAKE_TASK_ID, true],
+            ["dev-server", false],
+          ],
+        );
+
+        yield* Queue.offer(harness.sdkMessages, wakeNotification);
+        yield* nextRoster((tasks) => tasks.length === 1);
+        const late = yield* awaitBackgroundTasks({
+          providerThread: harness.providerThread,
+          taskIds: [WAKE_TASK_ID],
+          awaited: true,
+        });
+        assert.deepStrictEqual(late.matched, []);
+        assert.deepStrictEqual(late.finished, [{ taskId: WAKE_TASK_ID, outcome: "completed" }]);
+        assert.deepStrictEqual(late.adopted, []);
+
+        // With none of this turn's commands left, a made-up ID marks nothing.
+        const stray = yield* awaitBackgroundTasks({
+          providerThread: harness.providerThread,
+          taskIds: ["b-invented"],
+          awaited: true,
+        });
+        assert.deepStrictEqual(stray.adopted, []);
+        assert.deepStrictEqual(
+          stray.running?.map((task) => task.taskId),
+          ["dev-server"],
+        );
+        yield* Queue.offer(harness.sdkMessages, turnOneResult);
+        yield* Queue.take(harness.terminalReceipts);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
   it.effect("keeps a running Claude monitor typed after many newer monitors end", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarness;
