@@ -11918,6 +11918,15 @@
     },
     ". Ouvrez ChatGPT avec le compte que vous avez connecté."
   ],
+  "5261e23d30fab800": "Actualiser les limites",
+  "51aa0219340d940c": "Aucun fournisseur des environnements sélectionnés ne signale de limites d’abonnement.",
+  "ef6f24ec951d5f6b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " n’a pas pu actualiser les limites. Affichage des dernières valeurs connues."
+  ],
   "1f8486f9b5a75976": "Impossible d'enregistrer l'accès à l'utilisation",
   "411d9136c9e0dae3": "Afficher l’utilisation des agents ?",
   "b8621dc367f22530": "T3 Code lit ces données pour chaque agent, sur tout le système. Choisissez les agents à autoriser.",
@@ -11989,7 +11998,6 @@
     ]
   ],
   "748868c96e771b99": "Sélectionnez un environnement pour voir les limites.",
-  "51aa0219340d940c": "Aucun fournisseur des environnements sélectionnés ne signale de limites d’abonnement.",
   "1d27750e85c2b8dc": "Compte",
   "d0fa717d49d42313": "Masquer l’e-mail du compte",
   "9028c87074e02483": "Afficher l’e-mail du compte",
@@ -12009,13 +12017,6 @@
     },
     " ",
     "restants"
-  ],
-  "ef6f24ec951d5f6b": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " n’a pas pu actualiser les limites. Affichage des dernières valeurs connues."
   ],
   "726ece0c7139ce8a": "Ce compte ne signale plus de limites dans les environnements sélectionnés.",
   "3ef5c308620f2dd2": [

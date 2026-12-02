@@ -11865,6 +11865,15 @@
     },
     ". Abra o ChatGPT com a conta que você conectou."
   ],
+  "5261e23d30fab800": "Atualizar limites",
+  "51aa0219340d940c": "Nenhum provedor nos ambientes selecionados informa limites de assinatura.",
+  "ef6f24ec951d5f6b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " não conseguiu atualizar os limites. Mostrando os últimos valores conhecidos."
+  ],
   "1f8486f9b5a75976": "Não foi possível salvar o acesso ao uso",
   "411d9136c9e0dae3": "Mostrar o uso dos agentes?",
   "b8621dc367f22530": "O T3 Code lê isso de cada agente em todo o sistema. Escolha quais agentes permitir.",
@@ -11944,7 +11953,6 @@
     ]
   ],
   "748868c96e771b99": "Selecione um ambiente para ver os limites.",
-  "51aa0219340d940c": "Nenhum provedor nos ambientes selecionados informa limites de assinatura.",
   "1d27750e85c2b8dc": "Conta",
   "d0fa717d49d42313": "Ocultar e-mail da conta",
   "9028c87074e02483": "Mostrar e-mail da conta",
@@ -11964,13 +11972,6 @@
     },
     " ",
     "restante"
-  ],
-  "ef6f24ec951d5f6b": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " não conseguiu atualizar os limites. Mostrando os últimos valores conhecidos."
   ],
   "726ece0c7139ce8a": "Esta conta não está mais informando limites nos ambientes selecionados.",
   "3ef5c308620f2dd2": [

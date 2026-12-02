@@ -21158,6 +21158,9 @@
       "v": "v"
     }
   ],
+  "b7d2b3e87fd73e81": [["remaining"], " % restant"],
+  "19b959010380b402": ["et ", ["count"], " de plus"],
+  "8bd6f07136317c8f": "Aucun fournisseur des environnements sélectionnés ne signale de limites d’abonnement.",
   "bd552766bcbbe3b3": "App de bureau",
   "d34613bf880c6c24": "Rien à mettre à jour",
   "9f1635a2f4fa4dad": [
@@ -21550,7 +21553,6 @@
     " % de la fenêtre restant"
   ],
   "6977df3fb154ad9c": [["remaining"], " % restant · ", ["timeLeft"], " % de la fenêtre restant"],
-  "b7d2b3e87fd73e81": [["remaining"], " % restant"],
   "8916271b7399914a": ["Réinitialisation ", ["resetsAt"], " · ", ["resetsIn"]],
   "655e5ff47f47156c": ["Réinitialisation ", ["resetsAt"]],
   "c517732cc9303a51": "Utilisation…",
@@ -21592,7 +21594,6 @@
       "v": "v"
     }
   ],
-  "8bd6f07136317c8f": "Aucun fournisseur des environnements sélectionnés ne signale de limites d’abonnement.",
   "87f5d0c61b335f38": "Consultez l’utilisation dans ChatGPT avec votre compte connecté.",
   "d57eef71f53204b9": "Coût",
   "794c799ae95f95cd": "Sans prix",

@@ -20779,6 +20779,9 @@
       "v": "v"
     }
   ],
+  "b7d2b3e87fd73e81": [["remaining"], "% left"],
+  "19b959010380b402": ["and ", ["count"], " more"],
+  "8bd6f07136317c8f": "No provider on the selected environments reports subscription limits.",
   "bd552766bcbbe3b3": "Desktop app",
   "d34613bf880c6c24": "Nothing to update",
   "9f1635a2f4fa4dad": [
@@ -21164,7 +21167,6 @@
     "% of the window left"
   ],
   "6977df3fb154ad9c": [["remaining"], "% left · ", ["timeLeft"], "% of the window left"],
-  "b7d2b3e87fd73e81": [["remaining"], "% left"],
   "8916271b7399914a": ["Resets ", ["resetsAt"], " · ", ["resetsIn"]],
   "655e5ff47f47156c": ["Resets ", ["resetsAt"]],
   "c517732cc9303a51": "Using…",
@@ -21206,7 +21208,6 @@
       "v": "v"
     }
   ],
-  "8bd6f07136317c8f": "No provider on the selected environments reports subscription limits.",
   "87f5d0c61b335f38": "View usage in ChatGPT with your connected account.",
   "d57eef71f53204b9": "Cost",
   "794c799ae95f95cd": "Unpriced",

@@ -11673,6 +11673,15 @@
     },
     ". Open ChatGPT with the account you connected."
   ],
+  "5261e23d30fab800": "Refresh limits",
+  "51aa0219340d940c": "No provider on the selected environments reports subscription limits.",
+  "ef6f24ec951d5f6b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " could not refresh limits. Showing the last known values."
+  ],
   "1f8486f9b5a75976": "Could not save usage access",
   "411d9136c9e0dae3": "Show agent usage?",
   "b8621dc367f22530": "T3 Code reads these from each agent, system-wide. Pick which agents to allow.",
@@ -11744,7 +11753,6 @@
     ]
   ],
   "748868c96e771b99": "Select an environment to see limits.",
-  "51aa0219340d940c": "No provider on the selected environments reports subscription limits.",
   "1d27750e85c2b8dc": "Account",
   "d0fa717d49d42313": "Hide account email",
   "9028c87074e02483": "Reveal account email",
@@ -11764,13 +11772,6 @@
     },
     " ",
     "left"
-  ],
-  "ef6f24ec951d5f6b": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " could not refresh limits. Showing the last known values."
   ],
   "726ece0c7139ce8a": "This account is no longer reporting limits on the selected environments.",
   "3ef5c308620f2dd2": [

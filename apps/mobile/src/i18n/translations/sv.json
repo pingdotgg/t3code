@@ -11771,6 +11771,15 @@
     },
     ". Öppna ChatGPT med kontot du anslöt."
   ],
+  "5261e23d30fab800": "Uppdatera gränser",
+  "51aa0219340d940c": "Ingen leverantör i de valda miljöerna rapporterar abonnemangsgränser.",
+  "ef6f24ec951d5f6b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " kunde inte uppdatera gränserna. Visar de senast kända värdena."
+  ],
   "1f8486f9b5a75976": "Kunde inte spara användningsåtkomst",
   "411d9136c9e0dae3": "Visa agenternas användning?",
   "b8621dc367f22530": "T3 Code läser det här från varje agent, i hela systemet. Välj vilka agenter du tillåter.",
@@ -11842,7 +11851,6 @@
     ]
   ],
   "748868c96e771b99": "Välj en miljö för att se gränser.",
-  "51aa0219340d940c": "Ingen leverantör i de valda miljöerna rapporterar abonnemangsgränser.",
   "1d27750e85c2b8dc": "Konto",
   "d0fa717d49d42313": "Dölj kontots e-postadress",
   "9028c87074e02483": "Visa kontots e-postadress",
@@ -11862,13 +11870,6 @@
     },
     " ",
     "kvar"
-  ],
-  "ef6f24ec951d5f6b": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " kunde inte uppdatera gränserna. Visar de senast kända värdena."
   ],
   "726ece0c7139ce8a": "Kontot rapporterar inte längre gränser i de valda miljöerna.",
   "3ef5c308620f2dd2": [

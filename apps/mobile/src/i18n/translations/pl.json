@@ -12894,6 +12894,15 @@
     },
     ". Otwórz ChatGPT na połączonym koncie."
   ],
+  "5261e23d30fab800": "Odśwież limity",
+  "51aa0219340d940c": "Żaden dostawca w wybranych środowiskach nie zgłasza limitów subskrypcji.",
+  "ef6f24ec951d5f6b": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " nie udało się odświeżyć limitów. Wyświetlam ostatnie znane wartości."
+  ],
   "1f8486f9b5a75976": "Nie udało się zapisać dostępu do użycia",
   "411d9136c9e0dae3": "Pokazać użycie agentów?",
   "b8621dc367f22530": "T3 Code odczytuje te dane z każdego agenta w całym systemie. Wybierz, którym agentom na to pozwolić.",
@@ -12977,7 +12986,6 @@
     ]
   ],
   "748868c96e771b99": "Wybierz środowisko, aby zobaczyć limity.",
-  "51aa0219340d940c": "Żaden dostawca w wybranych środowiskach nie zgłasza limitów subskrypcji.",
   "1d27750e85c2b8dc": "Konto",
   "d0fa717d49d42313": "Ukryj adres e-mail konta",
   "9028c87074e02483": "Odkryj adres e-mail konta",
@@ -12997,13 +13005,6 @@
     },
     " ",
     "pozostało"
-  ],
-  "ef6f24ec951d5f6b": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " nie udało się odświeżyć limitów. Wyświetlam ostatnie znane wartości."
   ],
   "726ece0c7139ce8a": "To konto nie zgłasza już limitów w wybranych środowiskach.",
   "3ef5c308620f2dd2": [

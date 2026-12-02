@@ -21038,6 +21038,9 @@
       "v": "v"
     }
   ],
+  "b7d2b3e87fd73e81": ["Queda un ", ["remaining"], "%"],
+  "19b959010380b402": ["y ", ["count"], " más"],
+  "8bd6f07136317c8f": "Ningún proveedor de los entornos seleccionados informa de límites de suscripción.",
   "bd552766bcbbe3b3": "App de escritorio",
   "d34613bf880c6c24": "Nada que actualizar",
   "9f1635a2f4fa4dad": [
@@ -21435,7 +21438,6 @@
     ["timeLeft"],
     "% de la ventana"
   ],
-  "b7d2b3e87fd73e81": ["Queda un ", ["remaining"], "%"],
   "8916271b7399914a": ["Se restablece ", ["resetsAt"], " · ", ["resetsIn"]],
   "655e5ff47f47156c": ["Se restablece ", ["resetsAt"]],
   "c517732cc9303a51": "Usando…",
@@ -21477,7 +21479,6 @@
       "v": "v"
     }
   ],
-  "8bd6f07136317c8f": "Ningún proveedor de los entornos seleccionados informa de límites de suscripción.",
   "87f5d0c61b335f38": "Consulta el uso en ChatGPT con tu cuenta conectada.",
   "d57eef71f53204b9": "Coste",
   "794c799ae95f95cd": "Sin precio",
