@@ -4467,13 +4467,15 @@ export const make = Effect.gen(function* () {
     filePaths?: readonly string[],
   ) {
     // A detached checkout is identified by its commit; an unborn one has neither.
-    const readStartPoint = (checkedOutBranch: string | null) =>
-      checkedOutBranch !== null
-        ? Effect.succeed(`refs/heads/${checkedOutBranch}`)
-        : gitCore.resolveCommit({ cwd, revision: "HEAD" }).pipe(
-            Effect.map((resolved): string | null => resolved.commitSha),
-            Effect.orElseSucceed(() => null),
-          );
+    const readStartPoint = Effect.fn("GitManager.readStartPoint")(function* (
+      checkedOutBranch: string | null,
+    ) {
+      if (checkedOutBranch !== null) return `refs/heads/${checkedOutBranch}`;
+      return yield* gitCore.resolveCommit({ cwd, revision: "HEAD" }).pipe(
+        Effect.map((resolved): string | null => resolved.commitSha),
+        Effect.orElseSucceed(() => null),
+      );
+    });
     const startPoint = yield* readStartPoint(branch);
     const suggestion = yield* resolveCommitAndBranchSuggestion({
       cwd,
