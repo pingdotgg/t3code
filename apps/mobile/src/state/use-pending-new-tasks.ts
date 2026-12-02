@@ -7,6 +7,7 @@ import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   buildPendingNewTasks,
+  composerDraftHasUserContent,
   isQueuedCreationSending,
   type PendingNewTask,
   type ThreadOutboxSendGate,
@@ -14,7 +15,7 @@ import {
 import { pendingThreadCreationOutcomesAtom, withLaunchingThreads } from "./pending-thread-creation";
 import { flattenQueuedThreadMessages } from "./thread-outbox-model";
 import { environmentThreadShells } from "./threads";
-import { newTaskComposerDraftsAtom } from "./use-composer-drafts";
+import { composerDraftsAtom, newTaskComposerDraftsAtom } from "./use-composer-drafts";
 import {
   editingQueuedMessageIdsAtom,
   retryingQueuedMessageIdsAtom,
@@ -68,6 +69,27 @@ export function usePendingNewTasks(): ReadonlyArray<PendingNewTask> {
     },
     resolve,
   );
+}
+
+const unsentDraftThreadKeysAtom = Atom.make(
+  (get): ReadonlySet<string> =>
+    new Set(
+      Object.entries(get(composerDraftsAtom)).flatMap(([draftKey, draft]) =>
+        composerDraftHasUserContent(draft) ? [draftKey] : [],
+      ),
+    ),
+).pipe(
+  // Every keystroke rewrites a draft; the list only changes when a key joins or leaves the set.
+  Atom.withEquality(
+    (a: ReadonlySet<string>, b: ReadonlySet<string>) =>
+      a.size === b.size && [...a].every((key) => b.has(key)),
+  ),
+  Atom.withLabel("mobile:pending-new-tasks:unsent-draft-thread-keys"),
+);
+
+/** A thread's composer draft is keyed by its scoped thread key. */
+export function useUnsentDraftThreadKeys(): ReadonlySet<string> {
+  return useAtomValue(unsentDraftThreadKeysAtom);
 }
 
 /** The list's threads, with creations the outbox is sending placed as working. */

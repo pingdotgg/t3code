@@ -179,6 +179,7 @@ export function useThreadListV2(input: {
   readonly pinReorderEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly activeReorderEnvironmentIds: ReadonlySet<EnvironmentId>;
   readonly queuedThreadKeys: ReadonlySet<string>;
+  readonly unsentDraftThreadKeys: ReadonlySet<string>;
   readonly settledLimit: number;
   readonly now: string;
   readonly pendingOrder: LayoutInput["pendingOrder"];
@@ -417,6 +418,7 @@ export function useThreadListV2(input: {
       activeReorderEnvironmentIds: visibleReorderEnvironmentIds.activeReorderEnvironmentIds,
       workingShelfEnabled: activeReorderDisabled,
       queuedThreadKeys: input.queuedThreadKeys,
+      unsentDraftThreadKeys: input.unsentDraftThreadKeys,
       moveAvailability,
       shelfPreferencesLoading: !input.shelfPreferencesLoaded,
       resolve: messages,
@@ -432,6 +434,7 @@ export function useThreadListV2(input: {
     visibleReorderMask,
     activeReorderDisabled,
     input.queuedThreadKeys,
+    input.unsentDraftThreadKeys,
     moveAvailability,
     input.shelfPreferencesLoaded,
     messages,
