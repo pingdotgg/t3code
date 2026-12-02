@@ -263,6 +263,7 @@ export function QueuedRunsControl({
 
   const collapsible = items.length > QUEUE_VISIBLE_ROWS;
   const visibleItems = collapsible && !showAll ? items.slice(0, QUEUE_VISIBLE_ROWS - 1) : items;
+  const hiddenQueuedCount = items.length - visibleItems.length;
 
   return (
     <section
@@ -450,10 +451,10 @@ export function QueuedRunsControl({
             {showAll
               ? gt`Show fewer`
               : gt`${plural(
-                  { count: items.length },
+                  { count: hiddenQueuedCount },
                   {
-                    one: part`Show all ${{ count: items.length }} queued`,
-                    other: part`Show all ${{ count: items.length }} queued`,
+                    one: part`Show ${{ count: hiddenQueuedCount }} more queued`,
+                    other: part`Show ${{ count: hiddenQueuedCount }} more queued`,
                   },
                 )}`}
             <ChevronDownIcon
