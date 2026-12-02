@@ -13112,7 +13112,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ) {
     const projection = yield* loadProjectionForCommand(
       command,
-      ["runs", "messages", "nodes", "attempts", "subagents", "turnItems"],
+      ["runs", "messages", "nodes", "attempts", "turnItems"],
       // Cancelling reads the queued run's own message and root node, never a settled leaf.
       {
         runIds: [command.runId],
@@ -13137,13 +13137,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const now = yield* DateTime.now;
     if (queuedMessage?.delegatedCompletion !== undefined) {
       const parentRunId = queuedMessage.delegatedCompletion.parentRunId;
-      const { runs: parentRuns } = yield* loadProjectionForCommand(command, ["runs"], {
+      // Disposing reads only the parent run and the tasks it started.
+      const parent = yield* loadProjectionForCommand(command, ["runs", "subagents"], {
         runIds: [parentRunId],
+        subagentRunIds: [parentRunId],
       });
       yield* disposeDelegatedCompletionCohort({
         command,
         events,
-        projection: { ...projection, runs: [...projection.runs, ...parentRuns] },
+        projection: {
+          ...projection,
+          runs: [...projection.runs, ...parent.runs],
+          subagents: parent.subagents,
+        },
         parentRunId,
         disposition: "disposed",
         now,
