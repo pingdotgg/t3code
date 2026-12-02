@@ -11232,6 +11232,7 @@
   "5608ecc50b01947d": "Máquinas guardadas não podem ir em uma resposta",
   "ef4cb923bcc27e45": "Os arquivos guardados pertencem a outro ambiente",
   "accf62d0df299c53": "Restaure este prompt no ambiente que recebeu os arquivos dele.",
+  "0fd73b26bb7d56d5": "Restaure este prompt quando as imagens dele forem salvas.",
   "ba7c2c6a906261d5": "O prompt restaurado pode reaparecer nos guardados",
   "8cab6f88570418eb": "O armazenamento do navegador rejeitou a atualização, então este item ainda pode estar lá após recarregar.",
   "441e8d3f2548ab3f": [
@@ -12311,6 +12312,7 @@
   "c721b2d1d3a71b6e": "As pré-visualizações de bancos de dados são limitadas a 100 tabelas.",
   "1dee3d6aebe912dd": "As pré-visualizações de texto suportam arquivos de até 256 MB.",
   "b32ba29fde7513d2": "Este arquivo contém dados binários.",
+  "1739c231b22644c5": "Este arquivo não é texto UTF-8. Abra-o em outro aplicativo para ver o conteúdo.",
   "6899ece6b5c96d88": "Uma linha ou registro excede o limite de pré-visualização de 1 MB.",
   "01747e7d54d77bcd": "As pré-visualizações de texto suportam até 5 milhões de linhas.",
   "ff20cd8ef9ef937b": "O download do arquivo ficou incompleto. Feche-o e tente novamente.",
@@ -15160,7 +15162,16 @@
   "739c6af9b23c2762": "Não foi possível desativar o merge automático",
   "4567f447ab644255": "O host recusou. Verifique se você tem acesso de gravação e se o branch base não divergiu de um jeito que o host não consegue mesclar.",
   "5aeab156de5a401f": "O host recusou. Verifique se o merge automático está ativado neste repositório e se você tem acesso de gravação.",
-  "359ab84295216d99": [["closed"], " de ", ["total"], " pull requests fechados"],
+  "7d63b633f9abbc41": [
+    [
+      "total",
+      "plural",
+      {
+        "one": [["closed"], " de ", ["total"], " pull request fechado"],
+        "other": [["closed"], " de ", ["total"], " pull requests fechados"]
+      }
+    ]
+  ],
   "57ea90f3b2eb4784": [
     [
       "closed",
@@ -18394,7 +18405,6 @@
   "baae238d32303934": "Não definido",
   "7b421fa00833aeca": "Informe um nome.",
   "ee817488b5716bc0": "Informe a conta do 1Password.",
-  "10c3f518f0ce2d86": "O nome precisa ter pelo menos uma letra ou um dígito.",
   "75302d75e5939d6a": "Já existe um provedor de segredos com este nome.",
   "96f46fc6fb6f61f4": ["Editar ", ["label"]],
   "a6163bffd6001d73": "Adicionar um provedor 1Password",
@@ -22221,5 +22231,24 @@
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
+  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
+  "4cf9f622f256004d": "Pasta de trabalho ausente",
+  "fcd156036dc2d6e9": "Não foi possível alterar o espaço de trabalho.",
+  "a4c53bf5d0a7ed47": "Pasta do projeto atualizada",
+  "89b07083f1587c13": "Espaço de trabalho da conversa atualizado",
+  "e7bd97e7e42f893c": "Escolher uma pasta de trabalho",
+  "39db243430e8a76e": "Usar pasta",
+  "58dcadb35e8e5fce": "Escolha uma pasta na máquina da conversa.",
+  "37217296b2d03faf": "Mover para projeto…",
+  "16a8dea865f34121": "Projeto de destino",
+  "0ee67c40e79362f8": "Pasta de trabalho ausente",
+  "32cfc1bf9dd250a7": "Alterar pasta do projeto",
+  "23e7449cfd05fb45": "Escolher pasta",
+  "9f7c800f44d9f94c": "Continuar sem projeto",
+  "8c9cb890056dbc1b": "Mover conversa para projeto",
+  "2df76011417604dd": "Esta conversa continuará em uma pasta vazia. O histórico permanece aqui.",
+  "9ed416604a3e6a5f": "O histórico da conversa é mantido. Os arquivos ficam na pasta atual.",
+  "6837963e9a802a65": "Pasta atual",
+  "cf13d3cec58613fb": "Nenhum projeto",
+  "dbdefddd97dbdbac": "Mover thread"
 }
