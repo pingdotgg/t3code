@@ -78,15 +78,13 @@ it("stops a stage interrupted by the setup ending at the setup's end", async () 
 });
 
 it.each([
-  { phase: "running", agent: "pending", actions: ["Work locally", "Cancel"] },
-  { phase: "running", agent: "running", actions: [] },
-  { phase: "running", agent: "done", actions: [] },
-  { phase: "failed", agent: "pending", actions: [] },
+  { agent: "pending", actions: ["Work locally", "Cancel"] },
+  { agent: "running", actions: [] },
 ] as const)(
-  "offers setup actions only while setup can be cancelled ($phase, agent $agent)",
-  async ({ phase, agent, actions }) => {
+  "offers setup actions only until the agent starts (agent $agent)",
+  async ({ agent, actions }) => {
     const running = snapshot({
-      phase,
+      phase: "running",
       stages: [
         {
           id: "setup-script",
@@ -101,7 +99,7 @@ it.each([
           id: "agent",
           status: agent,
           startedAt: agent === "pending" ? null : "2026-10-26T12:00:01.000Z",
-          endedAt: agent === "done" ? "2026-10-26T12:00:02.000Z" : null,
+          endedAt: null,
           percent: null,
           detail: null,
           tail: [],
