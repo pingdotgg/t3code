@@ -35,11 +35,14 @@ export function redactQuery(query: string): string {
       const separator = part.indexOf("=");
       if (separator === -1) return part;
       const name = part.slice(0, separator);
-      let decoded = name;
+      let isCredential: boolean;
       try {
-        decoded = decodeURIComponent(name.replaceAll("+", " "));
-      } catch {}
-      return CREDENTIAL_NAME.test(decoded) ? `${name}=${REDACTED}` : part;
+        isCredential = CREDENTIAL_NAME.test(decodeURIComponent(name.replaceAll("+", " ")));
+      } catch {
+        const decoded = parseParams(name).keys().next().value ?? name;
+        isCredential = CREDENTIAL_NAME.test(decoded) || CREDENTIAL_NAME.test(name);
+      }
+      return isCredential ? `${name}=${REDACTED}` : part;
     })
     .join("&");
 }

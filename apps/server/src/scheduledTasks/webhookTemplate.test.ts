@@ -196,6 +196,36 @@ describe("renderWebhookPrompt", () => {
     );
   });
 
+  it("redacts percent-encoded credential query parameters with malformed escapes", () => {
+    const request: WebhookRequest = {
+      ...githubPullRequest,
+      query:
+        "%74oken%ZZ=super-secret&api_%6bey%2=another-secret&x-t3-relay-a%0Ab%ZZ=relay-secret&%4Auth=blue&source=github",
+    };
+    const rendered = renderWebhookPrompt("{{request}}\n---\n{{query}}", request, "id", true).prompt;
+    assert.notInclude(rendered, "super-secret");
+    assert.notInclude(rendered, "another-secret");
+    assert.notInclude(rendered, "relay-secret");
+    assert.include(
+      rendered,
+      "?%74oken%ZZ=[redacted]&api_%6bey%2=[redacted]&x-t3-relay-a%0Ab%ZZ=[redacted]&%4Auth=blue&source=github\n",
+    );
+    assert.include(
+      rendered,
+      JSON.stringify(
+        {
+          "token%ZZ": "[redacted]",
+          "api_key%2": "[redacted]",
+          "x-t3-relay-a\nb%ZZ": "[redacted]",
+          Juth: "blue",
+          source: "github",
+        },
+        null,
+        2,
+      ),
+    );
+  });
+
   it("renders a [] wildcard as the list of matching values", () => {
     const rendered = renderWebhookPrompt(
       "Labels: {{body.pull_request.labels[]}} Names: {{body.reviewers[].login}}",
