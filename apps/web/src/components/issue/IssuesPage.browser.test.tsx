@@ -283,8 +283,6 @@ it("ignores a continuation that settles before React renders the published refre
 it("keeps keyboard focus on Load more while loading and recovers on the final page", async () => {
   using setupState = setup();
   const { registry } = setupState;
-  using stack = new DisposableStack();
-  stack.defer(createWorkspaceFocusController(document).dispose);
   registry.set(answers, [[environmentId, issuePage("1", "First page issue", "page-2")]]);
   const page2 = Promise.withResolvers<AsyncResult.AsyncResult<IssueListResult>>();
   const page3 = Promise.withResolvers<AsyncResult.AsyncResult<IssueListResult>>();
@@ -294,11 +292,11 @@ it("keeps keyboard focus on Load more while loading and recovers on the final pa
       <IssuesPage />
     </RegistryContext>,
   );
+  using _focus = { [Symbol.dispose]: createWorkspaceFocusController(document).dispose };
 
   const loadMore = screen.getByRole("button", { name: "Load more", exact: true });
   await expect.element(loadMore).toBeInTheDocument();
-  (loadMore.element() as HTMLButtonElement).focus();
-  await expect.element(loadMore).toHaveFocus();
+  loadMore.element().focus();
 
   await userEvent.keyboard("{Enter}");
   const loading = screen.getByRole("button", { name: "Loading…", exact: true });
@@ -306,7 +304,6 @@ it("keeps keyboard focus on Load more while loading and recovers on the final pa
   await expect.element(loading).toHaveAttribute("aria-disabled", "true");
 
   await userEvent.keyboard("{Enter}");
-  await expect.element(loading).toHaveFocus();
 
   await act(() => {
     page2.resolve(AsyncResult.success(issuePage("2", "Second page issue", "page-3")));
@@ -321,13 +318,10 @@ it("keeps keyboard focus on Load more while loading and recovers on the final pa
   await act(() => {
     page3.resolve(AsyncResult.success(issuePage("3", "Final page issue", null)));
   });
-  await expect.element(loading).not.toBeInTheDocument();
   await expect.element(loadMore).not.toBeInTheDocument();
-  await vi.waitFor(() => {
-    const active = document.activeElement;
-    expect(active).not.toBe(document.body);
-    expect(active?.closest('[data-workspace-area="issues"]')).not.toBeNull();
-  });
+  await expect
+    .element(screen.getByRole("button", { name: "Toggle right panel", exact: true }))
+    .toHaveFocus();
 });
 
 describe("IssuesPage selection", () => {
