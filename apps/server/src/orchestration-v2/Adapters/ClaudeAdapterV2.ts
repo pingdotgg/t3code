@@ -146,6 +146,7 @@ import {
   type ThreadId,
   resolveIdleCompaction,
   isDelegatedAppThread,
+  STOP_HOOK_CONTINUATION_SUMMARY,
 } from "@t3tools/contracts";
 
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
@@ -12043,10 +12044,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ordinal: yield* resolveItemOrdinal(context, nativeItemId),
                 type: "notification",
                 status: "completed",
-                title: "Stop hook asked Claude to continue",
+                title: STOP_HOOK_CONTINUATION_SUMMARY,
                 source: { kind: "system" },
                 outcome: "updated",
-                summary: "Stop hook asked Claude to continue",
+                summary: STOP_HOOK_CONTINUATION_SUMMARY,
                 detail: stopHookFeedback.trim(),
                 startedAt: now,
                 completedAt: now,

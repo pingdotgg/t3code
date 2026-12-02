@@ -1682,6 +1682,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
                   row.kind === "worktree-setup" ||
                   row.kind === "event" ||
                   row.kind === "attempt-fold" ||
+                  row.kind === "original-response" ||
                   row.kind === "html-render" ||
                   row.kind === "sent-message" ||
                   row.kind === "mcp-app" ||
@@ -1726,6 +1727,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       ) : null}
       {row.kind === "turn-fold" ? <TurnFoldTimelineRow key={row.id} row={row} /> : null}
       {row.kind === "attempt-fold" ? <AttemptFoldTimelineRow row={row} /> : null}
+      {row.kind === "original-response" ? <OriginalResponseTimelineRow row={row} /> : null}
       {row.kind === "context-compaction" ? <ContextCompactionTimelineRow row={row} /> : null}
       {row.kind === "message" && row.message.role === "user" ? <UserMessageRow row={row} /> : null}
       {row.kind === "message" && row.message.role === "assistant" ? (
@@ -1924,6 +1926,36 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
       </div>
       {loading ? <WorkHistorySkeleton /> : null}
     </div>
+  );
+}
+
+function OriginalResponseTimelineRow({
+  row,
+}: {
+  row: Extract<TimelineRow, { kind: "original-response" }>;
+}) {
+  const ctx = use(TimelineRowCtx);
+
+  return (
+    <button
+      type="button"
+      aria-expanded={row.expanded}
+      data-scroll-anchor-ignore
+      onClick={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
+      className="flex w-full cursor-pointer select-none items-center gap-2 rounded-md border border-border/60 bg-muted/20 px-2.5 py-2 text-left transition-colors hover:bg-muted/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+    >
+      {row.expanded ? (
+        <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
+      ) : (
+        <ChevronRightIcon className="size-3.5 shrink-0 text-muted-foreground" />
+      )}
+      <span className="text-xs font-medium text-foreground/80">
+        <T>Original response</T>
+      </span>
+      <span className="text-2xs text-muted-foreground">
+        <T>Before the Stop hook</T>
+      </span>
+    </button>
   );
 }
 

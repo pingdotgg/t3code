@@ -2224,6 +2224,31 @@ function renderFeedEntry(
     );
   }
 
+  if (entry.type === "original-response") {
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: entry.expanded }}
+        onPress={() => props.onToggleWorkGroup(entry.groupId, entry.id)}
+        hitSlop={4}
+        className="mb-2 min-h-11 flex-row items-center gap-2 rounded-lg border border-border-subtle px-3"
+      >
+        <ThreadDisclosureChevron
+          expanded={entry.expanded}
+          collapsedDirection="right"
+          size={15}
+          tintColor={iconSubtleColor}
+        />
+        <Text className="font-t3-medium text-sm text-foreground">
+          <T>Original response</T>
+        </Text>
+        <Text className="shrink text-xs text-foreground-muted" numberOfLines={1}>
+          <T>Before the Stop hook</T>
+        </Text>
+      </Pressable>
+    );
+  }
+
   if (entry.type === "work-toggle") {
     return (
       <ThreadWorkGroupToggle
