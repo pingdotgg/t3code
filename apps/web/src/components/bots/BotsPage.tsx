@@ -41,7 +41,7 @@ import { requestConfirmDialog } from "../../confirmDialog";
 import { m } from "../../i18n/messages";
 import { readEnvironmentScope } from "../../state/session";
 import { useEnvironmentQuery } from "../../state/query";
-import { useQuietThreadShell } from "../../state/entities";
+import { useProjects, useQuietThreadShell } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import { BotRunReportsGate } from "./BotRunReportsPanel";
 import { useEnvironmentShellHasSnapshot } from "../../state/shell";
@@ -68,6 +68,7 @@ import {
   WorkspaceBreadcrumbText,
 } from "../WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { InFlightPanel } from "../in-flight/InFlightPanel";
 import ChatView from "../ChatView";
 import { BackgroundThreadContext } from "../chat/backgroundThread";
 import { BotAvatar } from "./BotAvatar";
@@ -675,6 +676,8 @@ export function BotsPage() {
       ? DENIED_PERMISSION_ATOM
       : serverEnvironment.upsertBot.permissionAtom(environmentId),
   );
+  const inFlightPanelEnabled = useClientSettings((settings) => settings.inFlightPanelEnabled);
+  const projects = useProjects();
   const [editProfile, setEditProfile] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const tasks = tasksQuery.data?.tasks ?? [];
@@ -771,6 +774,27 @@ export function BotsPage() {
               selected !== null && "flex min-h-0 flex-col",
             )}
           >
+            {inFlightPanelEnabled && environmentId !== null ? (
+              <div className="mb-3 shrink-0">
+                <InFlightPanel
+                  environments={[
+                    {
+                      environmentId,
+                      label:
+                        connected.find((environment) => environment.environmentId === environmentId)
+                          ?.label ?? environmentId,
+                      projects: projects
+                        .filter((project) => project.environmentId === environmentId)
+                        .map((project) => ({ id: project.id, title: project.title })),
+                      bots,
+                      threads: shells,
+                      workflowSnapshot: null,
+                      scheduledTasks: tasks,
+                    },
+                  ]}
+                />
+              </div>
+            ) : null}
             <div className="mb-4 flex items-center justify-between gap-3">
               {connected.length > 1 && environmentId !== null ? (
                 <Select

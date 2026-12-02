@@ -68,6 +68,7 @@ const state = vi.hoisted(() => ({
   providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
   settings: null as unknown as UnifiedSettings,
   upsert: vi.fn(),
+  quickAddEnabled: false,
 }));
 const secondaryId = EnvironmentId.make("secondary");
 const permissions = new Map<string, Atom.Writable<boolean>>();
@@ -81,6 +82,7 @@ function setup() {
   state.providers = Atom.make<ReadonlyArray<ServerProvider>>([]);
   state.settings = DEFAULT_UNIFIED_SETTINGS;
   state.upsert.mockReset().mockReturnValue(Effect.succeed({ id: task.id }));
+  state.quickAddEnabled = false;
   permissions.clear();
   permissions.set(environmentId, Atom.make(true));
   permissions.set(secondaryId, Atom.make(true));
@@ -180,6 +182,9 @@ vi.mock(import("../../state/entities"), async (original) => ({
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),
   useEnvironmentSettings: (() => state.settings) as never,
+  useClientSettings: ((
+    selector: (settings: { scheduledTaskQuickAddEnabled: boolean }) => unknown,
+  ) => selector({ scheduledTaskQuickAddEnabled: state.quickAddEnabled })) as never,
 }));
 
 function setupEffortTask() {
@@ -474,5 +479,50 @@ describe("ScheduledTasksSettings", () => {
 
     await expect.element(dialog).toHaveAttribute("data-open");
     await expect.element(name).toHaveValue("My draft");
+  });
+});
+
+describe("scheduled task quick-add", () => {
+  it("does not render the quick-add field when the setting is off by default", async () => {
+    setup();
+    await using screen = await render(<ScheduledTasksSettings />);
+    await screen.getByRole("button", { name: "New task" }).click();
+    await expect.element(page.getByRole("button", { name: "Create task" })).toBeVisible();
+    expect(document.getElementById("scheduled-task-quick-add")).toBeNull();
+  });
+
+  it("parses Romanian input, applies to the draft, and never saves by itself", async () => {
+    setup();
+    state.quickAddEnabled = true;
+    await using screen = await render(<ScheduledTasksSettings />);
+    await screen.getByRole("button", { name: "New task" }).click();
+    const input = document.getElementById("scheduled-task-quick-add") as HTMLInputElement | null;
+    expect(input).not.toBeNull();
+    await userEvent.fill(input!, "în fiecare luni la 9");
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("Monday");
+    });
+    expect(state.upsert).not.toHaveBeenCalled();
+    await userEvent.click(page.getByRole("button", { name: "Apply to draft" }));
+    await vi.waitFor(() => {
+      const time = document.getElementById("scheduled-task-time") as HTMLInputElement | null;
+      expect(time?.value).toBe("09:00");
+    });
+    // Applying only fills the draft — the user must still save explicitly.
+    expect(state.upsert).not.toHaveBeenCalled();
+  });
+
+  it("rejects unsupported rhythms explicitly and keeps Apply disabled", async () => {
+    setup();
+    state.quickAddEnabled = true;
+    await using screen = await render(<ScheduledTasksSettings />);
+    await screen.getByRole("button", { name: "New task" }).click();
+    const input = document.getElementById("scheduled-task-quick-add") as HTMLInputElement | null;
+    await userEvent.fill(input!, "every 2 weeks");
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("not supported");
+    });
+    const apply = page.getByRole("button", { name: "Apply to draft" });
+    await expect.element(apply).toBeDisabled();
   });
 });
