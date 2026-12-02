@@ -43,6 +43,7 @@ import {
   EventId,
   GitCommandError,
   MessageId,
+  PullRequestOperationError,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -637,6 +638,7 @@ function runStackedAction(
     actionId?: string;
     commitMessage?: string;
     featureBranch?: boolean;
+    expectedBranch?: string;
     filePaths?: readonly string[];
   },
   options?: Parameters<GitManager.GitManager["Service"]["runStackedAction"]>[1],
@@ -3930,6 +3932,16 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           )
           .map((event) => event.text);
         expect(hookLines).toContain("a".repeat(499));
+
+        // Myanmar KA plus vowel sign AA: Intl.Segmenter puts a boundary between them.
+        NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "split spacing mark\n");
+        const spacing = yield* runStackedAction(manager, {
+          cwd: repoDir,
+          action: "commit",
+          commitMessage: `${"a".repeat(68)}\u1000\u102Bbbbb`,
+        });
+
+        expect(spacing.toast.description).toBe(`${"a".repeat(68)}...`);
       }),
   );
 
@@ -4004,6 +4016,33 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       });
 
       expect(intact.toast.description).toBe(`${"a".repeat(65)}${flag}...`);
+    }),
+  );
+
+  it.effect("truncates a typed commit subject without splitting a joined emoji", () =>
+    Effect.gen(function* () {
+      const technologist = "👩‍💻";
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "split joined emoji\n");
+      const { manager } = yield* makeManager();
+
+      const split = yield* runStackedAction(manager, {
+        cwd: repoDir,
+        action: "commit",
+        commitMessage: `${"a".repeat(67)}${technologist}bbbb`,
+      });
+
+      expect(split.toast.description).toBe(`${"a".repeat(67)}...`);
+
+      NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "whole joined emoji\n");
+      const intact = yield* runStackedAction(manager, {
+        cwd: repoDir,
+        action: "commit",
+        commitMessage: `${"a".repeat(64)}${technologist}bbbb`,
+      });
+
+      expect(intact.toast.description).toBe(`${"a".repeat(64)}${technologist}...`);
     }),
   );
 
@@ -4584,6 +4623,120 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           "feature/push-dirty",
         ]).pipe(Effect.map((output) => output.stdout.trim())),
       ).toBe("Push dirty branch");
+    }),
+  );
+
+  it.effect("changes nothing when the confirmed branch is no longer checked out", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/moved"]);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Feature work"]);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "moved.txt"), "moved\n");
+
+      const { manager } = yield* makeManager();
+      for (const action of ["push", "commit_push"] as const) {
+        const error = yield* runStackedAction(manager, {
+          cwd: repoDir,
+          action,
+          expectedBranch: "main",
+        }).pipe(Effect.flip);
+        expect(error.message).toContain(`main is no longer checked out at ${repoDir}.`);
+      }
+
+      expect(
+        yield* runGit(repoDir, ["log", "-1", "--pretty=%s"]).pipe(
+          Effect.map((output) => output.stdout.trim()),
+        ),
+      ).toBe("Feature work");
+      expect(
+        yield* runGit(remoteDir, ["--git-dir=.", "branch", "--list"]).pipe(
+          Effect.map((output) => output.stdout.trim()),
+        ),
+      ).toBe("");
+
+      const result = yield* runStackedAction(manager, {
+        cwd: repoDir,
+        action: "push",
+        expectedBranch: "feature/moved",
+      });
+      expect(result.push.status).toBe("pushed");
+    }),
+  );
+
+  it.effect("commits nothing when the checkout moves while the message is generated", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      yield* runGit(repoDir, ["branch", "feature/moved"]);
+      const tip = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
+      NodeFS.writeFileSync(NodePath.join(repoDir, "moved.txt"), "moved\n");
+
+      const { manager } = yield* makeManager({
+        textGeneration: {
+          generateCommitMessage: () =>
+            Effect.sync(() => {
+              NodeChildProcess.execFileSync("git", ["switch", "--quiet", "feature/moved"], {
+                cwd: repoDir,
+              });
+              return { subject: "Moved change", body: "" };
+            }),
+        },
+      });
+      const error = yield* runStackedAction(manager, {
+        cwd: repoDir,
+        action: "commit_push",
+        expectedBranch: "main",
+      }).pipe(Effect.flip);
+
+      expect(error.message).toContain(`main is no longer checked out at ${repoDir}.`);
+      for (const branch of ["main", "feature/moved"]) {
+        expect((yield* runGit(repoDir, ["rev-parse", branch])).stdout.trim()).toBe(tip);
+      }
+      expect((yield* runGit(repoDir, ["diff", "--cached", "--name-only"])).stdout.trim()).toBe("");
+    }),
+  );
+
+  it.effect("pushes the confirmed branch when the checkout moves during the push", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "HEAD:main"]);
+      yield* runGit(repoDir, ["push", "origin", "HEAD:refs/heads/feature/moved"]);
+      const initial = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
+      yield* runGit(repoDir, ["config", "push.default", "current"]);
+      yield* runGit(repoDir, ["switch", "-c", "feature/moved"]);
+      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Feature work"]);
+      yield* runGit(repoDir, ["switch", "main"]);
+      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Main work"]);
+      const mainTip = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
+      const gate = {
+        matches: (args: ReadonlyArray<string>) =>
+          args.join(" ") === "config --get branch.main.remote",
+        reached: yield* Deferred.make<void>(),
+        release: yield* Deferred.make<void>(),
+      };
+      const { manager } = yield* makeManager({ gitSpawnGate: gate });
+
+      const action = yield* Effect.forkChild(
+        runStackedAction(manager, { cwd: repoDir, action: "push", expectedBranch: "main" }),
+      );
+      yield* Deferred.await(gate.reached);
+      yield* runGit(repoDir, ["switch", "feature/moved"]);
+      yield* Deferred.succeed(gate.release, undefined);
+      const result = yield* Fiber.join(action);
+
+      expect(result.push.status).toBe("pushed");
+      const remoteTip = (branch: string) =>
+        runGit(remoteDir, ["--git-dir=.", "rev-parse", branch]).pipe(
+          Effect.map((output) => output.stdout.trim()),
+        );
+      expect(yield* remoteTip("main")).toBe(mainTip);
+      expect(yield* remoteTip("feature/moved")).toBe(initial);
     }),
   );
 
@@ -6013,21 +6166,52 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         { repository: "pingdotgg/codething-mvp", number: 7, action: "draft" },
       ]);
 
-      // A draft of a PR the host does not list yet fails, so a retry drafts it.
+      // A draft of a PR the host does not list yet is still an opened PR, with the reason.
       const unlisted = yield* makeManager({
         providerScenario: { prListSequence: [[], []], createsDraftChangeRequests: false },
       });
-      const notListed = yield* Effect.flip(
-        unlisted.manager.createPullRequest({
+      const notListed = yield* unlisted.manager.createPullRequest({
+        cwd: repoDir,
+        projectId: ProjectId.make("project-1"),
+        title: "Feature",
+        body: "Body",
+        draft: true,
+      });
+      expect(notListed).toMatchObject({
+        status: "created",
+        notDrafted: expect.stringContaining("does not list it yet"),
+      });
+      expect(created(unlisted.providerCalls)).toHaveLength(1);
+
+      // A host with no draft conversion, such as Forgejo, returns the PR it opened and why it
+      // is not a draft, instead of failing after the PR exists.
+      const noDrafts = yield* makeManager({
+        providerScenario: { prListSequence: [[], [open]], createsDraftChangeRequests: false },
+        pullRequests: {
+          runAction: () =>
+            Effect.fail(
+              new PullRequestOperationError({
+                operation: "runAction",
+                detail: "This host cannot draft a change request.",
+              }),
+            ),
+        },
+      });
+      expect(
+        yield* noDrafts.manager.createPullRequest({
           cwd: repoDir,
           projectId: ProjectId.make("project-1"),
           title: "Feature",
           body: "Body",
           draft: true,
         }),
-      );
-      expect(notListed.message).toContain("does not list it yet");
-      expect(created(unlisted.providerCalls)).toHaveLength(1);
+      ).toMatchObject({
+        status: "created",
+        number: 7,
+        url: open.url,
+        notDrafted: expect.stringContaining("This host cannot draft a change request."),
+      });
+      expect(created(noDrafts.providerCalls)).toHaveLength(1);
 
       // A new PR asked for as a draft is opened as one, never ready first.
       const newActions: Array<PullRequestActionInput> = [];
@@ -6051,6 +6235,45 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         ),
       ).toEqual([true]);
       expect(newActions).toEqual([]);
+
+      // A host failure after the push says the branch was pushed, and a retry that none was needed.
+      NodeFS.writeFileSync(NodePath.join(repoDir, "limited.txt"), "limited\n");
+      yield* runGit(repoDir, ["add", "limited.txt"]);
+      yield* runGit(repoDir, ["commit", "-m", "Rate limited"]);
+      const { service: github } = createFakeSourceControlProvider();
+      const limited = yield* makeManager({
+        sourceControlProvider: {
+          ...github,
+          listChangeRequests: (input) =>
+            Effect.fail(
+              new SourceControlProviderFailure({
+                provider: github.kind,
+                operation: "listChangeRequests",
+                cwd: input.cwd,
+                detail:
+                  "GitHub API rate limit exceeded. Requests resume at 2026-11-30 18:05:00 UTC.",
+              }),
+            ),
+        },
+      });
+      const createLimited = Effect.flip(
+        limited.manager.createPullRequest({
+          cwd: repoDir,
+          projectId: ProjectId.make("project-1"),
+          title: "Feature",
+          body: "Body",
+        }),
+      );
+      expect(yield* createLimited).toMatchObject({
+        _tag: "GitPullRequestNotOpenedError",
+        message:
+          "Pushed feature/unpushed to origin/feature/unpushed, but could not open the pull request.",
+        cause: { operation: "listChangeRequests" },
+      });
+      expect(yield* remoteHead("feature/unpushed")).toBe(yield* localHead());
+      expect(yield* createLimited).toMatchObject({
+        message: "feature/unpushed needed no push, but could not open the pull request.",
+      });
     }),
   );
 

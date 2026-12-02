@@ -3,10 +3,12 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
 import {
   isAtomCommandInterrupted,
+  isAtomCommandOutcomeUnknown,
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  CommandId,
   MessageId,
   ThreadId,
   type ModelSelection,
@@ -14,6 +16,7 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { msg, useGT } from "gt-react-native";
+import { useRef } from "react";
 import { m } from "../../i18n/messages";
 
 import * as Dialog from "../../components/ui/Dialog";
@@ -36,6 +39,12 @@ export type SideChatMessage = Pick<
  */
 export function useStartSideChat() {
   const gt = useGT();
+  // A fork whose reply was lost may exist; the next attempt resends it instead of making another.
+  const unconfirmedForkRef = useRef<{
+    readonly source: ScopedThreadRef;
+    readonly targetThreadId: ThreadId;
+    readonly commandId: CommandId;
+  } | null>(null);
   const forkSideChat = useAtomCommand(threadEnvironment.forkSideChat, { reportFailure: false });
   const deleteThread = useAtomCommand(threadEnvironment.delete, { reportFailure: false });
   const setRuntimeMode = useAtomCommand(threadEnvironment.setRuntimeMode, { reportFailure: false });
@@ -48,7 +57,7 @@ export function useStartSideChat() {
   ) => {
     if (isAtomCommandInterrupted(failure)) return;
     const error = squashAtomCommandFailure(failure);
-    Dialog.alert(gt("Side chat not started"), errorDisplayMessage(error, m) ?? fallback);
+    Dialog.alert(gt`Side chat not started`, errorDisplayMessage(error, m) ?? fallback);
   };
 
   return async (
@@ -56,18 +65,28 @@ export function useStartSideChat() {
     message: SideChatMessage,
     settings: { readonly runtimeMode: RuntimeMode; readonly modelSelection: ModelSelection },
   ): Promise<boolean> => {
-    const targetThreadId = ThreadId.make(uuidv4());
+    const unconfirmed = unconfirmedForkRef.current;
+    const { targetThreadId, commandId } =
+      unconfirmed !== null &&
+      unconfirmed.source.environmentId === source.environmentId &&
+      unconfirmed.source.threadId === source.threadId
+        ? unconfirmed
+        : { targetThreadId: ThreadId.make(uuidv4()), commandId: CommandId.make(uuidv4()) };
     const fork = await forkSideChat({
       environmentId: source.environmentId,
       input: {
+        commandId,
         sourceThreadId: source.threadId,
         targetThreadId,
         title: m(msg("Side chat")),
         creationSource: "mobile",
       },
     });
+    unconfirmedForkRef.current = isAtomCommandOutcomeUnknown(fork)
+      ? { source, targetThreadId, commandId }
+      : null;
     if (fork._tag === "Failure") {
-      alertFailure(fork, gt("Could not start a side chat."));
+      alertFailure(fork, gt`Could not start a side chat.`);
       return false;
     }
     // Drops the empty side chat a failed start leaves behind; one that got its message stays.
@@ -79,15 +98,15 @@ export function useStartSideChat() {
     const targetRef = scopeThreadRef(source.environmentId, targetThreadId);
     if (!(await waitForThreadShell(targetRef))) {
       Dialog.alert(
-        gt("Side chat not started"),
-        gt("The side chat was created, but it did not reach this device."),
+        gt`Side chat not started`,
+        gt`The side chat was created, but it did not reach this device.`,
       );
       discard();
       return false;
     }
     const sideChat = appAtomRegistry.get(environmentThreadShells.threadShellAtom(targetRef));
     if (sideChat === null) {
-      Dialog.alert(gt("Side chat not started"), gt("The side chat is no longer available."));
+      Dialog.alert(gt`Side chat not started`, gt`The side chat is no longer available.`);
       discard();
       return false;
     }
@@ -101,7 +120,7 @@ export function useStartSideChat() {
         },
       });
       if (mode._tag === "Failure") {
-        alertFailure(mode, gt("Could not set the side chat's permission mode."));
+        alertFailure(mode, gt`Could not set the side chat's permission mode.`);
         discard();
         return false;
       }
@@ -120,7 +139,7 @@ export function useStartSideChat() {
       },
     });
     if (turn._tag === "Failure") {
-      alertFailure(turn, gt("Could not send the side chat message."));
+      alertFailure(turn, gt`Could not send the side chat message.`);
       discard();
       return false;
     }

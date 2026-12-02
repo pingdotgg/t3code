@@ -57,7 +57,7 @@ async function fetchMediaBlob(src: string): Promise<Blob> {
   }
   const status = native?.status ?? response?.status;
   if (status !== undefined)
-    throw new Error(m(msg("The file could not be fetched (HTTP {status}).", { status })));
+    throw new Error(m(msg`The file could not be fetched (HTTP ${{ status }}).`));
   throw new Error(
     desktop
       ? m(msg("The file could not be fetched. Check the connection and try again."))
