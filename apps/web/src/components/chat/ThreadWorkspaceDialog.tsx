@@ -24,6 +24,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
+import { MiddleTruncate } from "../ui/middle-truncate";
 import { Radio, RadioGroup } from "../ui/radio-group";
 import { toastManager } from "../ui/toast";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -59,13 +60,15 @@ export function missingWorkspaceBannerItem(
     variant: "warning",
     icon: <FolderXIcon />,
     title: <T>Workspace folder missing</T>,
+    // The path's end names the missing folder, so the start gives way. Too narrow for that end
+    // to fit, the path moves into the details popover.
     description: (
       <SharedTooltipTrigger
-        render={<span className="min-w-0 truncate font-mono" />}
+        render={<span className="flex min-w-0 font-mono @max-[30rem]:sr-only" />}
         label={input.path}
         side="top"
       >
-        {input.path}
+        <MiddleTruncate value={input.path} showTitle={false} />
       </SharedTooltipTrigger>
     ),
     // Below the width where three actions fit beside the path's end, the two moves fold into a menu.
