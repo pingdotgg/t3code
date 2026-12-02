@@ -169,6 +169,7 @@ export interface Preferences {
   readonly projectGroupingMode?: SidebarProjectGroupingMode;
   readonly toolCallVisibility?: ToolCallVisibility;
   readonly workingShelfEnabled?: boolean;
+  readonly botMemoryMarkdownEditorEnabled?: boolean;
   readonly scheduledTaskQuickAddEnabled?: boolean;
   readonly inFlightPanelEnabled?: boolean;
   readonly useLastProjectForNewThreads?: boolean;
@@ -229,7 +230,7 @@ export class MobilePreferencesStore extends Context.Service<
 const isToolCallVisibility = Schema.is(ToolCallVisibility);
 const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
 
-function sanitizePreferences(parsed: Preferences): Preferences {
+export function sanitizePreferences(parsed: Preferences): Preferences {
   const preferences: {
     navigationTabOrder?: readonly string[];
     hiddenNavigationTabs?: readonly string[];
@@ -261,6 +262,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     projectGroupingMode?: SidebarProjectGroupingMode;
     toolCallVisibility?: ToolCallVisibility;
     workingShelfEnabled?: boolean;
+    botMemoryMarkdownEditorEnabled?: boolean;
     scheduledTaskQuickAddEnabled?: boolean;
     inFlightPanelEnabled?: boolean;
     useLastProjectForNewThreads?: boolean;
@@ -397,6 +399,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.workingShelfEnabled === "boolean") {
     preferences.workingShelfEnabled = parsed.workingShelfEnabled;
+  }
+  if (typeof parsed.botMemoryMarkdownEditorEnabled === "boolean") {
+    preferences.botMemoryMarkdownEditorEnabled = parsed.botMemoryMarkdownEditorEnabled;
   }
   if (typeof parsed.scheduledTaskQuickAddEnabled === "boolean") {
     preferences.scheduledTaskQuickAddEnabled = parsed.scheduledTaskQuickAddEnabled;

@@ -37,6 +37,8 @@ export function SettingsLabsRouteScreen() {
   const insets = useSafeAreaInsets();
   const savePreferences = useAtomCommand(saveMobilePreferences);
   const preferences = useAtomValue(mobilePreferencesAtom);
+  const memoryEditorEnabled =
+    AsyncResult.isSuccess(preferences) && preferences.value.botMemoryMarkdownEditorEnabled === true;
   const quickAddEnabled =
     AsyncResult.isSuccess(preferences) && preferences.value.scheduledTaskQuickAddEnabled === true;
   const inFlightPanelEnabled =
@@ -61,6 +63,17 @@ export function SettingsLabsRouteScreen() {
           )}
         />
         <SettingsSection title={gt("Client")}>
+          <SettingsSwitchRow
+            icon="doc.text"
+            label={gt("Markdown memory editor")}
+            subtitle={gt(
+              "Edit bot MEMORY.md as structured Markdown with a preview. Off uses the plain text field.",
+            )}
+            value={memoryEditorEnabled}
+            onValueChange={(value) => {
+              void savePreferences({ botMemoryMarkdownEditorEnabled: value });
+            }}
+          />
           <SettingsSwitchRow
             icon="calendar.badge.clock"
             label={gt("Scheduled task quick add")}

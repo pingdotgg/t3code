@@ -671,6 +671,10 @@
       "types": "./src/pullRequestReferences.ts",
       "default": "./src/pullRequestReferences.ts"
     },
+    "./markdown-memory-doc": {
+      "types": "./src/markdownMemoryDoc.ts",
+      "default": "./src/markdownMemoryDoc.ts"
+    },
     "./scheduled-task-quick-add": {
       "types": "./src/scheduledTaskQuickAdd.ts",
       "default": "./src/scheduledTaskQuickAdd.ts"
