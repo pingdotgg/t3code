@@ -2810,7 +2810,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "node.updated": {
               const payloadJson = yield* encodeNodePayload(event.payload);
               const payload = parseEncodedPayload(payloadJson);
-              yield* sql`
+              // While an item's identity columns are unchanged, upserts SET only what an update can
+              // change: SQLite rewrites every index that names a SET column, even when its key is the same.
+              const nodeWrites = yield* sql`
               INSERT INTO orchestration_v2_projection_nodes (
                 node_id,
                 thread_id,
@@ -2841,18 +2843,37 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               )
               ON CONFLICT(node_id)
               DO UPDATE SET
-                thread_id = excluded.thread_id,
-                run_id = excluded.run_id,
-                parent_node_id = excluded.parent_node_id,
                 root_node_id = excluded.root_node_id,
-                kind = excluded.kind,
                 status = excluded.status,
                 provider_thread_id = excluded.provider_thread_id,
-                provider_turn_id = excluded.provider_turn_id,
                 started_at = excluded.started_at,
                 completed_at = excluded.completed_at,
                 payload_json = excluded.payload_json
+              WHERE thread_id IS excluded.thread_id
+                AND run_id IS excluded.run_id
+                AND parent_node_id IS excluded.parent_node_id
+                AND kind IS excluded.kind
+                AND provider_turn_id IS excluded.provider_turn_id
+              RETURNING 1 AS written
             `;
+              if (nodeWrites.length === 0) {
+                yield* sql`
+                UPDATE orchestration_v2_projection_nodes
+                SET
+                  thread_id = ${event.payload.threadId},
+                  run_id = ${event.payload.runId},
+                  parent_node_id = ${event.payload.parentNodeId},
+                  root_node_id = ${event.payload.rootNodeId},
+                  kind = ${event.payload.kind},
+                  status = ${event.payload.status},
+                  provider_thread_id = ${event.payload.providerThreadId},
+                  provider_turn_id = ${event.payload.providerTurnId},
+                  started_at = ${nullableStringField(payload, "startedAt")},
+                  completed_at = ${nullableStringField(payload, "completedAt")},
+                  payload_json = ${payloadJson}
+                WHERE node_id = ${event.payload.id}
+              `;
+              }
               batch?.nodeReads.set(event.payload.id, payloadJson);
               break;
             }
@@ -3183,7 +3204,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               const payloadJson = yield* encodeMessagePayload(event.payload);
               const createdAt = yield* encodePayloadTimestamp(event.payload.createdAt);
               const updatedAt = yield* encodePayloadTimestamp(event.payload.updatedAt);
-              yield* sql`
+              const messageWrites = yield* sql`
               INSERT INTO orchestration_v2_projection_messages (
                 message_id,
                 thread_id,
@@ -3210,16 +3231,33 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               )
               ON CONFLICT(message_id)
               DO UPDATE SET
-                thread_id = excluded.thread_id,
-                run_id = excluded.run_id,
-                node_id = excluded.node_id,
-                role = excluded.role,
                 streaming = excluded.streaming,
-                created_at = excluded.created_at,
                 updated_at = excluded.updated_at,
                 payload_json = excluded.payload_json,
                 search_text = excluded.search_text
+              WHERE thread_id IS excluded.thread_id
+                AND run_id IS excluded.run_id
+                AND node_id IS excluded.node_id
+                AND role IS excluded.role
+                AND created_at IS excluded.created_at
+              RETURNING 1 AS written
             `;
+              if (messageWrites.length === 0) {
+                yield* sql`
+                UPDATE orchestration_v2_projection_messages
+                SET
+                  thread_id = ${event.payload.threadId},
+                  run_id = ${event.payload.runId},
+                  node_id = ${event.payload.nodeId},
+                  role = ${event.payload.role},
+                  streaming = ${booleanInt(event.payload.streaming)},
+                  created_at = ${createdAt},
+                  updated_at = ${updatedAt},
+                  payload_json = ${payloadJson},
+                  search_text = ${readableSearchText(event.payload.text)}
+                WHERE message_id = ${event.payload.id}
+              `;
+              }
               break;
             }
             case "plan.updated": {
@@ -3257,7 +3295,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "turn-item.updated": {
               const payloadJson = yield* encodeTurnItemPayload(event.payload);
               const updatedAt = yield* encodePayloadTimestamp(event.payload.updatedAt);
-              yield* sql`
+              const inlineWorkOutput =
+                event.payload.type === "dynamic_tool" && isInlineWorkOutput(payloadJson) ? 1 : 0;
+              const turnItemWrites = yield* sql`
               INSERT INTO orchestration_v2_projection_turn_items (
                 turn_item_id,
                 thread_id,
@@ -3286,23 +3326,43 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.status},
                 ${updatedAt},
                 ${payloadJson},
-                ${event.payload.type === "dynamic_tool" && isInlineWorkOutput(payloadJson) ? 1 : 0}
+                ${inlineWorkOutput}
               )
               ON CONFLICT(turn_item_id)
               DO UPDATE SET
-                thread_id = excluded.thread_id,
-                run_id = excluded.run_id,
-                node_id = excluded.node_id,
                 provider_thread_id = excluded.provider_thread_id,
-                provider_turn_id = excluded.provider_turn_id,
                 parent_item_id = excluded.parent_item_id,
-                ordinal = excluded.ordinal,
-                type = excluded.type,
                 status = excluded.status,
                 updated_at = excluded.updated_at,
                 payload_json = excluded.payload_json,
                 inline_work_output = excluded.inline_work_output
+              WHERE thread_id IS excluded.thread_id
+                AND run_id IS excluded.run_id
+                AND node_id IS excluded.node_id
+                AND provider_turn_id IS excluded.provider_turn_id
+                AND ordinal IS excluded.ordinal
+                AND type IS excluded.type
+              RETURNING 1 AS written
             `;
+              if (turnItemWrites.length === 0) {
+                yield* sql`
+                UPDATE orchestration_v2_projection_turn_items
+                SET
+                  thread_id = ${event.payload.threadId},
+                  run_id = ${event.payload.runId},
+                  node_id = ${event.payload.nodeId},
+                  provider_thread_id = ${event.payload.providerThreadId},
+                  provider_turn_id = ${event.payload.providerTurnId},
+                  parent_item_id = ${event.payload.parentItemId},
+                  ordinal = ${event.payload.ordinal},
+                  type = ${event.payload.type},
+                  status = ${event.payload.status},
+                  updated_at = ${updatedAt},
+                  payload_json = ${payloadJson},
+                  inline_work_output = ${inlineWorkOutput}
+                WHERE turn_item_id = ${event.payload.id}
+              `;
+              }
               break;
             }
             case "checkpoint-scope.created": {

@@ -4240,6 +4240,99 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
+  it.effect("re-keys a turn item and node when an update moves them to another run", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = yield* addRolledBackRecoveryCandidate("moved-turn-item");
+      const firstRunId = RunId.make("run:moved-turn-item:first");
+      const secondRunId = RunId.make("run:moved-turn-item:second");
+      const now = DateTime.makeUnsafe("2026-01-02T03:04:05.006Z");
+      const itemId = TurnItemId.make("item:moved-turn-item");
+      const nodeId = NodeId.make("node:moved-turn-item");
+      const apply = (runId: RunId, ordinal: number, status: "running" | "completed") =>
+        Effect.gen(function* () {
+          yield* store.apply({
+            id: EventId.make(`event:moved-turn-item:node:${runId}:${status}`),
+            type: "node.updated",
+            threadId,
+            runId,
+            nodeId,
+            occurredAt: now,
+            payload: {
+              id: nodeId,
+              threadId,
+              runId,
+              rootNodeId: nodeId,
+              parentNodeId: null,
+              kind: "tool_call",
+              status,
+              countsForRun: true,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              runtimeRequestId: null,
+              checkpointScopeId: null,
+              startedAt: now,
+              completedAt: status === "completed" ? now : null,
+            },
+          });
+          yield* store.apply({
+            id: EventId.make(`event:moved-turn-item:item:${runId}:${status}`),
+            type: "turn-item.updated",
+            threadId,
+            runId,
+            occurredAt: now,
+            payload: {
+              id: itemId,
+              threadId,
+              runId,
+              nodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal,
+              type: "assistant_message",
+              status,
+              title: "Assistant",
+              messageId: MessageId.make("message:moved-turn-item"),
+              text: status,
+              streaming: status === "running",
+              startedAt: now,
+              completedAt: status === "completed" ? now : null,
+              updatedAt: now,
+            },
+          });
+        });
+
+      yield* apply(firstRunId, 1, "running");
+      yield* apply(firstRunId, 1, "completed");
+      yield* apply(secondRunId, 7, "completed");
+
+      assert.deepStrictEqual(
+        yield* sql`
+          SELECT run_id, ordinal, status FROM orchestration_v2_projection_turn_items
+          WHERE turn_item_id = ${itemId}
+        `,
+        [{ run_id: secondRunId, ordinal: 7, status: "completed" }],
+      );
+      assert.deepStrictEqual(
+        yield* sql`
+          SELECT run_key, item_count FROM orchestration_v2_projection_turn_item_counts
+          WHERE thread_id = ${threadId} AND run_key IN (${firstRunId}, ${secondRunId})
+        `,
+        [{ run_key: secondRunId, item_count: 1 }],
+      );
+      assert.deepStrictEqual(
+        yield* sql`
+          SELECT run_id, status FROM orchestration_v2_projection_nodes WHERE node_id = ${nodeId}
+        `,
+        [{ run_id: secondRunId, status: "completed" }],
+      );
+    }),
+  );
+
   it.effect(
     "SQL recovery selects unfinished runless native subagents",
     () => runlessNativeSubagentNeedsRecovery,
