@@ -4,6 +4,7 @@ import {
   type WorktreeRepositoryChoice,
 } from "@t3tools/client-runtime/state/thread-repositories";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { trimAsciiWhitespace } from "@t3tools/contracts";
 import { FolderGitIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
 import { Fragment, memo, useState } from "react";
@@ -160,7 +161,10 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
                 <MenuSearchInput
                   value={baseBranch}
                   onChange={(event) =>
-                    setWorktreeBaseBranch(props.project, event.currentTarget.value.trim())
+                    setWorktreeBaseBranch(
+                      props.project,
+                      trimAsciiWhitespace(event.currentTarget.value),
+                    )
                   }
                   placeholder={gt`Each repository's default branch`}
                   aria-label={gt`Base branch`}
