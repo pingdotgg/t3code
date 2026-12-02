@@ -15,7 +15,7 @@ COPY .pnpmfile.cjs package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY patches/ patches/
 COPY packages/ packages/
 COPY apps/web/ apps/web/
-RUN pnpm --filter '@t3tools/web...' install --frozen-lockfile
+RUN pnpm --filter '@t3tools/web...' install --frozen-lockfile --ignore-scripts
 COPY tsconfig*.json third-party-licenses.config.json ./
 COPY scripts/lib/ scripts/lib/
 COPY third-party-licenses/ third-party-licenses/
