@@ -8744,63 +8744,32 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("rejects worktree prep when the PR head branch is checked out in the main repo", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      yield* runGit(repoDir, ["checkout", "-b", "feature/pr-root-only"]);
-
-      const { manager } = yield* makeManager({
-        providerScenario: {
-          pullRequest: {
-            number: 79,
-            title: "Root-only PR",
-            url: "https://github.com/pingdotgg/codething-mvp/pull/79",
-            baseRefName: "main",
-            headRefName: "feature/pr-root-only",
-            state: "open",
-          },
-        },
-      });
-
-      const errorMessage = yield* preparePullRequestThread(manager, {
-        cwd: repoDir,
-        reference: "79",
-        mode: "worktree",
-      }).pipe(
-        Effect.flip,
-        Effect.map((error) => error.message),
-      );
-
-      expect(errorMessage).toContain("already checked out in the main repo");
-    }),
-  );
-
-  it.effect(
-    "rejects worktree prep from a nested project when the PR head branch is checked out in the main repo",
-    () =>
+  it.effect.each([{ projectDir: "." }, { projectDir: "package" }])(
+    "rejects worktree prep from $projectDir when the PR head branch is checked out in the main repo",
+    ({ projectDir }) =>
       Effect.gen(function* () {
         const repoDir = yield* makeTempDir("t3code-git-manager-");
         yield* initRepo(repoDir);
-        const nestedDir = NodePath.join(repoDir, "package");
-        NodeFS.mkdirSync(nestedDir);
-        yield* runGit(repoDir, ["checkout", "-b", "feature/pr-root-nested"]);
+        const cwd = NodePath.join(repoDir, projectDir);
+        NodeFS.mkdirSync(cwd, { recursive: true });
+        yield* runGit(repoDir, ["checkout", "-b", "feature/pr-root-only"]);
+
         const { manager } = yield* makeManager({
           providerScenario: {
             pullRequest: {
-              number: 80,
-              title: "Nested root-only PR",
-              url: "https://github.com/pingdotgg/codething-mvp/pull/80",
+              number: 79,
+              title: "Root-only PR",
+              url: "https://github.com/pingdotgg/codething-mvp/pull/79",
               baseRefName: "main",
-              headRefName: "feature/pr-root-nested",
+              headRefName: "feature/pr-root-only",
               state: "open",
             },
           },
         });
 
         const errorMessage = yield* preparePullRequestThread(manager, {
-          cwd: nestedDir,
-          reference: "80",
+          cwd,
+          reference: "79",
           mode: "worktree",
         }).pipe(
           Effect.flip,
