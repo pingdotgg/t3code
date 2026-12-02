@@ -384,7 +384,9 @@ effectIt.effect("keeps a restored checkout's setup pending across restarts until
       branch: "feature/restore",
     };
     // Each provide builds a fresh service, as a server restart does.
-    const withService = <A>(use: (service: ThreadWorktreeRestore["Service"]) => Effect.Effect<A>) =>
+    const withService = <A, E>(
+      use: (service: ThreadWorktreeRestore["Service"]) => Effect.Effect<A, E>,
+    ) =>
       Effect.gen(function* () {
         return yield* use(yield* ThreadWorktreeRestore);
       }).pipe(
@@ -1403,7 +1405,7 @@ function makeLocalCommandHarness(input: {
   );
   const recreatedBeforeDispatch = { pending: input.recreatedBeforeDispatch === true };
   const markSetupPending = vi.fn(() => Effect.void);
-  const setupDone = vi.fn(() => Effect.void);
+  const setupDone = vi.fn<ThreadWorktreeRestore["Service"]["setupDone"]>(() => Effect.void);
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -2179,12 +2181,13 @@ effectIt.effect("leaves a managed worktree folder without .git that holds user f
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-effectIt.effect.each<{ async: boolean; exitCode: number | null }>([
+effectIt.effect.each<{ async: boolean; exitCode: number | null; clearFails?: boolean }>([
   { async: false, exitCode: 0 },
   { async: false, exitCode: 1 },
   { async: false, exitCode: null },
   { async: true, exitCode: 0 },
-])("restored setup respects async=$async and exitCode=$exitCode", (input) =>
+  { async: false, exitCode: 0, clearFails: true },
+])("restored setup respects async=$async, exitCode=$exitCode, clearFails=$clearFails", (input) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -2220,6 +2223,17 @@ effectIt.effect.each<{ async: boolean; exitCode: number | null }>([
         .makeDirectory(path.join(worktreePath, ".git"), { recursive: true })
         .pipe(Effect.as({} as never), Effect.orDie),
     );
+    // A marker left behind would rerun setup on the retried start instead of opening the provider.
+    if (input.clearFails === true)
+      harness.setupDone.mockImplementation(() =>
+        Effect.fail(
+          PlatformError.systemError({
+            _tag: "PermissionDenied",
+            module: "FileSystem",
+            method: "remove",
+          }),
+        ),
+      );
 
     const startup = yield* harness.start.pipe(Effect.forkChild({ startImmediately: true }));
     yield* Deferred.await(setupStarted);
@@ -2235,12 +2249,13 @@ effectIt.effect.each<{ async: boolean; exitCode: number | null }>([
 
     // Setup stays pending unless it succeeds, so a failed or stopped one runs on the next send.
     expect(harness.markSetupPending).toHaveBeenCalledWith(worktreePath);
-    const failed = !input.async && input.exitCode !== 0;
-    expect(harness.setupDone).toHaveBeenCalledTimes(failed ? 0 : 1);
+    const scriptFailed = !input.async && input.exitCode !== 0;
+    const failed = scriptFailed || input.clearFails === true;
+    expect(harness.setupDone).toHaveBeenCalledTimes(scriptFailed ? 0 : 1);
     expect(harness.open).toHaveBeenCalledTimes(failed ? 0 : 1);
     if (input.exitCode === null) return;
     expect(harness.projection().runs.at(-1)?.status).toBe(failed ? "failed" : "running");
-    if (failed) {
+    if (scriptFailed) {
       expect(harness.projection().turnItems).toMatchObject([
         {
           type: "error",
@@ -2249,6 +2264,10 @@ effectIt.effect.each<{ async: boolean; exitCode: number | null }>([
             message: `Setup script exited with ${input.exitCode} in '${worktreePath}'.`,
           },
         },
+      ]);
+    } else if (failed) {
+      expect(harness.projection().turnItems).toMatchObject([
+        { type: "error", title: "Couldn't set up restored workspace" },
       ]);
     }
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),

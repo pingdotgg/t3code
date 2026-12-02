@@ -1001,14 +1001,16 @@ export const layer: Layer.Layer<
                   project,
                   observeCompletion: {},
                 });
-                if (setup.status !== "started" || !setup.completion) return;
-                if (setup.async) {
-                  yield* setup.completion.pipe(Effect.forkDetach);
-                } else {
-                  const { exitCode } = yield* setup.completion;
-                  if (exitCode !== 0)
-                    return yield* new WorktreeSetupScriptFailedError({ worktreePath, exitCode });
+                if (setup.status === "started" && setup.completion) {
+                  if (setup.async) {
+                    yield* setup.completion.pipe(Effect.forkDetach);
+                  } else {
+                    const { exitCode } = yield* setup.completion;
+                    if (exitCode !== 0)
+                      return yield* new WorktreeSetupScriptFailedError({ worktreePath, exitCode });
+                  }
                 }
+                yield* worktreeRestore.setupDone(worktreePath);
               }),
             );
             if (setupResult._tag === "Failure") {
@@ -1020,7 +1022,6 @@ export const layer: Layer.Layer<
               });
               return;
             }
-            yield* worktreeRestore.setupDone(worktreePath);
             yield* startWithWorkspaceLease(input);
           }),
         };

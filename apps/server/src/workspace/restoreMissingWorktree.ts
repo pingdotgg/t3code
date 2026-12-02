@@ -11,6 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
@@ -273,7 +274,7 @@ export class ThreadWorktreeRestore extends Context.Service<
     readonly markSetupPending: (worktreePath: string) => Effect.Effect<void>;
     /** The thread's recreated checkout whose setup has not succeeded yet. */
     readonly pendingSetup: (thread: WorktreeThread) => Effect.Effect<RecreatedWorktree | undefined>;
-    readonly setupDone: (worktreePath: string) => Effect.Effect<void>;
+    readonly setupDone: (worktreePath: string) => Effect.Effect<void, PlatformError.PlatformError>;
   }
 >()("t3/workspace/restoreMissingWorktree/ThreadWorktreeRestore") {}
 
@@ -329,18 +330,11 @@ export const layerThreadWorktreeRestore = Layer.effect(
         },
         Effect.orElseSucceed(() => undefined),
       ),
-      setupDone: Effect.fn("ThreadWorktreeRestore.setupDone")(
-        function* (worktreePath: string) {
-          const file = yield* setupPendingFile(worktreePath);
-          if (file !== null) yield* fileSystem.remove(file, { force: true });
-        },
-        (effect, worktreePath) =>
-          effect.pipe(
-            Effect.catch((cause) =>
-              Effect.logWarning("could not clear pending worktree setup", { worktreePath, cause }),
-            ),
-          ),
-      ),
+      // A marker left behind would rerun setup on the retried start, so this fails instead.
+      setupDone: Effect.fn("ThreadWorktreeRestore.setupDone")(function* (worktreePath: string) {
+        const file = yield* setupPendingFile(worktreePath);
+        if (file !== null) yield* fileSystem.remove(file, { force: true });
+      }),
     };
   }),
 );
