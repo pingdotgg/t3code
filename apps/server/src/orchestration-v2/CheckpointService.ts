@@ -530,20 +530,27 @@ export const layer: Layer.Layer<
               ));
           if (copied) return;
 
-          // A rolled-back run can leave a note for this ordinal that no longer holds.
-          repositoryStates.delete(input.scope.id);
           if (yield* skipBaselineAfterRepeatedTimeouts(input)) return;
 
-          // A clean folder is only noted; its ref is written from HEAD once the turn settles.
-          const cleanHead = yield* checkpointStore.resolveCleanHead(input.scope.cwd).pipe(
-            Effect.timeout(BASELINE_CAPTURE_BUDGET),
-            Effect.orElseSucceed(() => null),
-          );
+          // A clean folder's snapshot is HEAD's tree, written without staging the workspace.
+          // Only at a repository's top without submodules: those need refs of their own.
+          const { cwd } = input.scope;
+          const cleanHead =
+            (yield* fileSystem
+              .exists(path.join(cwd, ".git"))
+              .pipe(Effect.orElseSucceed(() => false))) &&
+            !(yield* fileSystem
+              .exists(path.join(cwd, ".gitmodules"))
+              .pipe(Effect.orElseSucceed(() => true)))
+              ? yield* checkpointStore.resolveCleanHead(cwd).pipe(
+                  Effect.timeout(BASELINE_CAPTURE_BUDGET),
+                  Effect.orElseSucceed(() => null),
+                )
+              : null;
           if (cleanHead !== null) {
-            return yield* noteRepositoryState(input.scope.id, {
-              ordinal: input.ordinalWithinScope,
-              cleanHead,
-            });
+            return yield* checkpointStore
+              .captureHeadCheckpoint({ cwd, checkpointRef, head: cleanHead })
+              .pipe(Effect.timeout(BASELINE_CAPTURE_BUDGET));
           }
 
           yield* captureWorkspaceCheckpoint(
@@ -630,30 +637,6 @@ export const layer: Layer.Layer<
             });
             const repository =
               input.forceMissing === true ? "missing" : yield* probeRepository(input.scope);
-            // The turn started on a clean folder; its snapshot was left until one was needed.
-            const writeNotedBaseline = Effect.gen(function* () {
-              const known = repositoryStates.get(input.scope.id);
-              if (known?.ordinal !== input.ordinalWithinScope || known.cleanHead === null) {
-                return false;
-              }
-              return yield* checkpointStore
-                .captureHeadCheckpoint({
-                  cwd: input.scope.cwd,
-                  checkpointRef,
-                  head: known.cleanHead,
-                  seenAt: known.seenAt,
-                })
-                .pipe(
-                  Effect.as(true),
-                  Effect.catch((cause) =>
-                    Effect.logWarning("orchestration V2 noted baseline could not be written", {
-                      scopeId: input.scope.id,
-                      checkpointRef,
-                      cause: String(cause),
-                    }).pipe(Effect.as(false)),
-                  ),
-                );
-            });
             const status =
               repository === "repository"
                 ? yield* checkpointStore
@@ -662,9 +645,6 @@ export const layer: Layer.Layer<
                       checkpointRef,
                     })
                     .pipe(
-                      Effect.flatMap((exists) =>
-                        exists ? Effect.succeed(true) : writeNotedBaseline,
-                      ),
                       Effect.map((exists) => (exists ? ("ready" as const) : ("missing" as const))),
                       Effect.catch((cause) =>
                         Effect.logWarning("orchestration V2 baseline ref lookup failed", {

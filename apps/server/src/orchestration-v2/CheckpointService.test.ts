@@ -19,6 +19,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -76,7 +77,6 @@ it.effect(
               Layer.mock(CheckpointStore.CheckpointStore)({
                 isGitRepository: () => Effect.succeed(true),
                 hasCheckpointRef: () => Effect.succeed(false),
-                resolveCleanHead: () => Effect.succeed(null),
                 captureCheckpoint: () => Effect.fail(captureError),
               }),
             ),
@@ -148,7 +148,6 @@ it.effect(
               isGitRepository: () => Effect.succeed(true),
               hasCheckpointRef: ({ checkpointRef }) =>
                 Ref.get(refs).pipe(Effect.map((current) => current.has(checkpointRef))),
-              resolveCleanHead: () => Effect.succeed(null),
               captureCheckpoint: ({ checkpointRef }) =>
                 Effect.gen(function* () {
                   yield* Ref.update(snapshots, (count) => count + 1);
@@ -239,7 +238,6 @@ it.effect.each([
               record("copy").pipe(
                 Effect.andThen(row.copy === undefined ? Effect.never : Effect.succeed(row.copy)),
               ),
-            resolveCleanHead: () => Effect.succeed(null),
             captureCheckpoint: () => record("snapshot").pipe(Effect.as(null)),
           }),
         ),
@@ -259,8 +257,11 @@ it.effect.each([
   }),
 );
 
-it.effect("notes a clean thread folder at a first turn's start instead of snapshotting it", () =>
+it.effect("snapshots a clean thread folder at a first turn's start from HEAD alone", () =>
   Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-clean-baseline-" });
+    yield* fs.makeDirectory(`${cwd}/.git`);
     const scope: OrchestrationV2CheckpointScope = {
       id: CheckpointScopeId.make("checkpoint-scope:clean-first-turn"),
       threadId: ThreadId.make("thread:clean-first-turn"),
@@ -271,43 +272,63 @@ it.effect("notes a clean thread folder at a first turn's start instead of snapsh
       kind: "root_run",
       ordinalWithinParent: 0,
       advancesAppRunCount: true,
-      cwd: "/repo/clean-first-turn",
+      cwd,
       createdAt: DateTime.makeUnsafe("2026-07-28T00:00:00.000Z"),
     };
     const calls = yield* Ref.make<ReadonlyArray<string>>([]);
     const record = (call: string) => Ref.update(calls, (current) => [...current, call]);
-    const layerTest = CheckpointService.layer.pipe(
+    // Refs outlive the service, as they do across a server restart.
+    const refs = new Set<string>();
+    const freshService = CheckpointService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
           IdAllocator.layer,
           layerNoTrackedFolders,
           Layer.mock(CheckpointStore.CheckpointStore)({
             isGitRepository: () => Effect.succeed(true),
-            hasCheckpointRef: () => Effect.succeed(false),
+            hasCheckpointRef: ({ checkpointRef }) => Effect.sync(() => refs.has(checkpointRef)),
             resolveCleanHead: () => record("status").pipe(Effect.as("a".repeat(40))),
-            captureCheckpoint: () => record("snapshot").pipe(Effect.as(null)),
-            captureHeadCheckpoint: ({ head }) => record(`head ${head.slice(0, 1)}`),
+            captureCheckpoint: ({ checkpointRef }) =>
+              record("snapshot").pipe(
+                Effect.tap(() => Effect.sync(() => refs.add(checkpointRef))),
+                Effect.as(null),
+              ),
+            captureHeadCheckpoint: ({ checkpointRef, head }) =>
+              record(`head ${head.slice(0, 1)}`).pipe(
+                Effect.tap(() => Effect.sync(() => refs.add(checkpointRef))),
+              ),
           }),
         ),
       ),
       Layer.provideMerge(NodeCrypto.layer),
     );
+    const withService = <A, E>(
+      use: (checkpoints: CheckpointService.CheckpointServiceV2["Service"]) => Effect.Effect<A, E>,
+    ) =>
+      Effect.flatMap(CheckpointService.CheckpointServiceV2, use).pipe(Effect.provide(freshService));
 
-    yield* Effect.gen(function* () {
-      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
-      yield* checkpoints.captureBaseline({ scope, ordinalWithinScope: 0 });
-      assert.deepEqual(yield* Ref.get(calls), ["status"]);
-      // Once the turn settles, the noted baseline is written from the commit it matched.
-      const baseline = yield* checkpoints.materializeBaselineCheckpoint({
+    yield* withService((checkpoints) =>
+      checkpoints.captureBaseline({ scope, ordinalWithinScope: 0 }),
+    );
+    assert.deepEqual(yield* Ref.get(calls), ["status", "head a"]);
+    const baseline = yield* withService((checkpoints) =>
+      checkpoints.materializeBaselineCheckpoint({
         scope,
         ordinalWithinScope: 0,
         nodeId: scope.nodeId,
         capturedAt: scope.createdAt,
-      });
-      assert.strictEqual(baseline.status, "ready");
-      assert.deepEqual(yield* Ref.get(calls), ["status", "head a"]);
-    }).pipe(Effect.provide(layerTest));
-  }),
+      }),
+    );
+    assert.strictEqual(baseline.status, "ready", "a restarted server still finds the baseline");
+
+    // Submodules get refs of their own only from a full snapshot.
+    yield* fs.writeFileString(`${cwd}/.gitmodules`, "");
+    yield* Ref.set(calls, []);
+    yield* withService((checkpoints) =>
+      checkpoints.captureBaseline({ scope, ordinalWithinScope: 1 }),
+    );
+    assert.deepEqual(yield* Ref.get(calls), ["snapshot"]);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 it.effect(
@@ -586,7 +607,6 @@ it.effect("backs off only baseline retries after repeated workspace capture time
           Layer.mock(CheckpointStore.CheckpointStore)({
             isGitRepository: () => Effect.succeed(true),
             hasCheckpointRef: () => Effect.succeed(false),
-            resolveCleanHead: () => Effect.succeed(null),
             captureCheckpoint: () =>
               Effect.suspend(() => {
                 attempts++;
