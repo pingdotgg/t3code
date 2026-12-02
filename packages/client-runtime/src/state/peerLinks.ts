@@ -84,6 +84,9 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
               items: subscribe(WS_METHODS.peerLinksSubscribeThread, input),
               historyPage: (cursor) =>
                 request(WS_METHODS.peerLinksThreadHistoryPage, { ...input, cursor }),
+              saved: request(WS_METHODS.peerLinksSavedThread, input).pipe(
+                Effect.map((copy) => copy.snapshot),
+              ),
               previous: registry.get(kept),
             }),
           ),
@@ -117,7 +120,9 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
       const atom = names({ environmentId, input: {} });
       const result = registry.get(atom);
       if (!AsyncResult.isSuccess(result) || result.waiting) return;
-      const known = new Set(result.value.links.map((link) => link.environmentId));
+      const known = new Set(
+        [...result.value.links, ...(result.value.saved ?? [])].map((link) => link.environmentId),
+      );
       if (wanted.every((id) => known.has(id))) return;
       registry.refresh(atom);
     },

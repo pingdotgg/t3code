@@ -84,6 +84,8 @@ Link two T3 Code machines (beta) so agents on one can launch, message, delegate 
 
 Open a delegated task or thread link on a linked machine to follow it live (read-only) in the right panel without pairing your client directly. Click **Connect to interact** to pair and take action (one-click if the link has Full access and you can manage access). Files, images, and HTML renders stay on the remote machine until you connect directly.
 
+When a workflow step or delegated task on a linked machine ends, the machine holding the link saves that thread's transcript. You can still open it from the run or the parent thread while the linked machine is stopped, after it is deleted, and after its link expires or is removed. A saved transcript is read-only, shows the thread as it was when the work last ended, and is dropped 30 days after it was last saved.
+
 ### Continue a thread on another machine
 
 A thread can move to a linked machine with its conversation and its code: commits you have not pushed, uncommitted edits and new files. Choose **Continue on another machine** from the thread's menu or the command palette (the thread's long-press menu on mobile), then pick the machine. The thread has to be idle.

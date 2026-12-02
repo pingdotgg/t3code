@@ -44,6 +44,12 @@ side lists and revokes it in Sharing & access like any other session, and owns i
 - **Clients read linked threads as standard thread streams.**
   [`PeerThreadRelay`](../../apps/server/src/peer/PeerThreadRelay.ts) proxies the same stream format
   read-only so there is no second transcript schema to maintain.
+- **A linked thread's copy belongs to the environment, not the link.** A linked machine can be
+  stopped or deleted, so the linking side saves the thread (the same snapshot and history pages)
+  when a workflow step or delegated task there ends. The copy is keyed by environment and thread,
+  so it still reads after the link expires or is removed, and reading it never contacts the
+  machine. `peerLinks.names` therefore lists such environments apart from links (`saved`):
+  they route a read, and must never be offered as somewhere to start or continue work.
 
 ## Hosted web is a client
 

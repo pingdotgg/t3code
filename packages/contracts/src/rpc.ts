@@ -631,6 +631,7 @@ export const WS_METHODS = {
   peerLinksSubscribeThread: "peerLinks.subscribeThread",
   peerLinksThreadHistoryPage: "peerLinks.threadHistoryPage",
   peerLinksThreadItem: "peerLinks.threadItem",
+  peerLinksSavedThread: "peerLinks.savedThread",
   peerLinksPairClient: "peerLinks.pairClient",
   peerLinksPairLink: "peerLinks.pairLink",
   serverGetSettings: "server.getSettings",
@@ -1062,7 +1063,14 @@ const WsPeerLinksListRpc = Rpc.make(WS_METHODS.peerLinksList, {
 /** The unexpired links' names, readable with thread read access. */
 const WsPeerLinksNamesRpc = Rpc.make(WS_METHODS.peerLinksNames, {
   payload: Schema.Struct({}),
-  success: Schema.Struct({ links: Schema.Array(PeerLinkName) }),
+  success: Schema.Struct({
+    links: Schema.Array(PeerLinkName),
+    /**
+     * Environments with no usable link whose threads this one still holds a saved copy of:
+     * readable here, and nowhere an agent can work.
+     */
+    saved: Schema.optional(Schema.Array(PeerLinkName)),
+  }),
   error: Schema.Union([PeerLinkError, EnvironmentAuthorizationError]),
 });
 
@@ -1090,6 +1098,18 @@ const WsPeerLinksThreadHistoryPageRpc = Rpc.make(WS_METHODS.peerLinksThreadHisto
   payload: PeerLinkThreadHistoryInput,
   success: OrchestrationV2ThreadHistoryPage,
   error: Schema.Union([PeerLinkThreadReadError, EnvironmentAuthorizationError]),
+});
+
+/**
+ * The copy this environment saved of a linked environment's thread when a run there last ended,
+ * for a client whose live read failed. Null when it holds none.
+ */
+const WsPeerLinksSavedThreadRpc = Rpc.make(WS_METHODS.peerLinksSavedThread, {
+  payload: PeerLinkThreadInput,
+  success: Schema.Struct({
+    snapshot: Schema.NullOr(OrchestrationV2RpcSchemas.subscribeThread.output),
+  }),
+  error: EnvironmentAuthorizationError,
 });
 
 const WsPeerLinksThreadItemRpc = Rpc.make(WS_METHODS.peerLinksThreadItem, {
@@ -2663,6 +2683,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPeerLinksAnswerRequestRpc,
   WsPeerLinksSubscribeThreadRpc,
   WsPeerLinksThreadHistoryPageRpc,
+  WsPeerLinksSavedThreadRpc,
   WsPeerLinksThreadItemRpc,
   WsPeerLinksPairClientRpc,
   WsPeerLinksPairLinkRpc,

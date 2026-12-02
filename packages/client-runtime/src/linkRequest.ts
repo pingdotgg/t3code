@@ -48,6 +48,21 @@ export function linkedEnvironmentNames(input: {
   );
 }
 
+/**
+ * The environments whose threads can be read through an environment: the machines it links to,
+ * and those it only holds saved copies of threads from, whose link expired or was removed. The
+ * second kind is for reading alone; nothing can be started or continued there.
+ */
+export const readableEnvironmentLinks = (
+  names:
+    | {
+        readonly links: ReadonlyArray<PeerLinkName>;
+        readonly saved?: ReadonlyArray<PeerLinkName> | undefined;
+      }
+    | null
+    | undefined,
+): ReadonlyArray<PeerLinkName> => [...(names?.links ?? []), ...(names?.saved ?? [])];
+
 /** The access a request opens with: the agent's suggestion, else supervised. */
 export const linkRequestDefaultAccess = (
   item: Pick<LinkRequestItem, "requestedAccess">,

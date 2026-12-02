@@ -2,6 +2,7 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import {
   EnvironmentId,
   EventId,
+  OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2StoredEvent,
   OrchestrationV2ThreadStreamItem,
   type PeerLinkThreadReadError,
@@ -20,11 +21,12 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpRouter, HttpServerResponse } from "effect/http";
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -327,4 +329,131 @@ it.effect("gives up on an answer whose body never arrives", () =>
       expect(yield* Fiber.join(page)).toMatchObject({ reason: "rejected", label: "Box" });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+const encodeHistoryPage = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ThreadHistoryPage));
+
+it.effect(
+  "keeps a copy of a linked thread that reads after its machine and its link are gone",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const deleted = yield* Ref.make(false);
+        const gone = HttpServerResponse.jsonUnsafe({ error: "thread_not_found" }, { status: 404 });
+        const frame = encodeStreamItem({
+          kind: "snapshot",
+          snapshotSequence: 7,
+          projection: boxProjection,
+          historyCursor: "cursor-1",
+          hasMoreHistory: true,
+        });
+        const b = yield* servePeer(
+          box,
+          Layer.empty,
+          Layer.mergeAll(
+            HttpRouter.add(
+              "GET",
+              PEER_LINK_THREAD_STREAM_ROUTE,
+              Effect.gen(function* () {
+                if (yield* Ref.get(deleted)) return gone;
+                return HttpServerResponse.stream(
+                  Stream.make(`data: ${frame}\n\n`).pipe(
+                    Stream.concat(Stream.never),
+                    Stream.encodeText,
+                  ),
+                  { contentType: "text/event-stream" },
+                );
+              }),
+            ),
+            HttpRouter.add(
+              "GET",
+              PEER_LINK_THREAD_HISTORY_ROUTE,
+              Effect.gen(function* () {
+                const request = yield* HttpServerRequest.HttpServerRequest;
+                const first = request.url.includes("cursor=cursor-1");
+                return HttpServerResponse.jsonUnsafe(
+                  encodeHistoryPage({
+                    snapshotSequence: 7,
+                    items: [],
+                    hasMoreHistory: first,
+                    nextCursor: first ? "cursor-2" : null,
+                  }),
+                );
+              }),
+            ),
+          ),
+        );
+        const a = yield* makeLaptop;
+        yield* linkTo(a.links, b);
+        const reasonOf = <A>(read: Effect.Effect<A, PeerLinkThreadReadError>) =>
+          read.pipe(
+            Effect.flip,
+            Effect.map((error) => error.reason),
+          );
+        const live = a.relay.subscribe(input).pipe(Stream.runHead);
+        const savedSequence = a.relay
+          .saved(input)
+          .pipe(Effect.map((saved) => Option.getOrNull(saved)?.snapshotSequence ?? null));
+
+        expect(yield* savedSequence).toBeNull();
+        yield* a.relay.capture(input);
+        expect(Option.getOrThrow(yield* a.relay.saved(input))).toMatchObject({
+          snapshotSequence: 7,
+          historyCursor: "cursor-1",
+          projection: { thread: { id: boxThread, title: "On the box" } },
+        });
+        // While the link works the thread is read live, so it is not named as only saved.
+        expect(yield* a.relay.savedEnvironments).toEqual([]);
+
+        // Deleted there on purpose: its copy goes with it, and a later capture saves it again.
+        yield* Ref.set(deleted, true);
+        expect(yield* reasonOf(live)).toBe("thread_not_found");
+        expect(yield* savedSequence).toBeNull();
+        yield* Ref.set(deleted, false);
+        yield* a.relay.capture(input);
+        expect(yield* savedSequence).toBe(7);
+
+        // The link expires: nothing is asked of the box, and the copy still reads in full.
+        yield* Ref.set(b.bearers, []);
+        yield* TestClock.adjust(Duration.days(31));
+        expect(yield* reasonOf(live)).toBe("expired");
+        expect(yield* a.links.names).toEqual([]);
+        expect(yield* a.relay.savedEnvironments).toEqual([
+          { environmentId: box.environmentId, label: "Box" },
+        ]);
+        expect(yield* savedSequence).toBe(7);
+        expect(yield* a.relay.historyPage({ ...input, cursor: "cursor-1" })).toMatchObject({
+          hasMoreHistory: true,
+          nextCursor: "cursor-2",
+        });
+        expect(yield* a.relay.historyPage({ ...input, cursor: "cursor-2" })).toMatchObject({
+          hasMoreHistory: false,
+          nextCursor: null,
+        });
+        // A page the copy does not hold fails as the live read did.
+        expect(yield* reasonOf(a.relay.historyPage({ ...input, cursor: "cursor-9" }))).toBe(
+          "expired",
+        );
+        expect(yield* Ref.get(b.bearers)).toEqual([]);
+
+        // The link is removed: the copy is still found and read.
+        yield* a.links.unlink(box.environmentId);
+        expect(yield* reasonOf(live)).toBe("unknown_link");
+        expect(yield* a.relay.savedEnvironments).toEqual([
+          { environmentId: box.environmentId, label: "Box" },
+        ]);
+        expect(yield* savedSequence).toBe(7);
+        expect(yield* a.relay.historyPage({ ...input, cursor: "cursor-1" })).toMatchObject({
+          nextCursor: "cursor-2",
+        });
+
+        // With Linked environments off, a copy is not served either.
+        yield* a.settings.updateSettings({ linkedEnvironmentsEnabled: false });
+        expect(yield* savedSequence).toBeNull();
+        expect(yield* a.relay.savedEnvironments).toEqual([]);
+        expect(yield* reasonOf(a.relay.historyPage({ ...input, cursor: "cursor-1" }))).toBe(
+          "disabled",
+        );
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

@@ -6,6 +6,7 @@ import {
   PEER_LINK_THREAD_ITEM_ROUTE,
   PEER_LINK_THREAD_STREAM_ROUTE,
   type PeerLinkError,
+  type PeerLinkName,
   type PeerLinkThreadHistoryInput,
   type PeerLinkThreadInput,
   type PeerLinkThreadItemInput,
@@ -28,6 +29,7 @@ import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+import * as PeerThreadCopies from "./PeerThreadCopies.ts";
 
 /**
  * The linked environment sends a heartbeat every 20 seconds, so a stream this quiet has lost its
@@ -35,10 +37,15 @@ import * as PeerLinks from "./PeerLinks.ts";
  */
 const SILENT_STREAM_TIMEOUT = Duration.seconds(75);
 
+/** How long saving a copy may hold up the run whose end it follows. */
+const CAPTURE_TIMEOUT = Duration.seconds(30);
+/** The most history pages one copy holds; a longer thread keeps its newest turns. */
+const CAPTURE_MAX_PAGES = 200;
+
 /**
- * Relays a linked environment's thread to a client of this environment, over the link this
- * environment already holds. The stream is the linked environment's own thread subscription,
- * passed on item by item; nothing is held here once the client stops listening.
+ * Relays a linked environment's thread to a client of this environment over the link it holds,
+ * item by item. A linked machine can be stopped or deleted, so `capture` also copies a thread
+ * here; a client reads that copy once the live read fails, without asking the machine.
  */
 export class PeerThreadRelay extends Context.Service<
   PeerThreadRelay,
@@ -55,6 +62,17 @@ export class PeerThreadRelay extends Context.Service<
     readonly item: (
       input: PeerLinkThreadItemInput,
     ) => Effect.Effect<OrchestrationV2GetTurnItemResult, PeerLinkThreadReadError>;
+    /**
+     * Copies the thread here as the linked environment serves it now: its snapshot and the pages
+     * before it. Never fails; a thread that cannot be read keeps the copy it had.
+     */
+    readonly capture: (input: PeerLinkThreadInput) => Effect.Effect<void>;
+    /** The copy `capture` last saved of the thread, without asking the linked environment. */
+    readonly saved: (
+      input: PeerLinkThreadInput,
+    ) => Effect.Effect<Option.Option<PeerThreadCopies.SavedSnapshot>>;
+    /** The environments a copy is held of that no unexpired link reaches any more. */
+    readonly savedEnvironments: Effect.Effect<ReadonlyArray<PeerLinkName>>;
   }
 >()("t3/peer/PeerThreadRelay") {}
 
@@ -122,6 +140,7 @@ const fromStatus = (status: number, code: string | undefined, label: string) => 
 const make = Effect.gen(function* () {
   const links = yield* PeerLinks.PeerLinks;
   const httpClient = yield* HttpClient.HttpClient;
+  const copies = yield* PeerThreadCopies.make;
 
   /**
    * Asks the linked environment for `route` of the thread. The response stays open until the
@@ -199,6 +218,8 @@ const make = Effect.gen(function* () {
       yield* links.recordOutcome(input.environmentId, {
         error: failure.reason === "thread_not_found" ? null : failure.message,
       });
+      // Deleted there on purpose: its copy goes too.
+      if (failure.reason === "thread_not_found") yield* copies.remove(input);
       return yield* failure;
     }
     yield* links.recordOutcome(input.environmentId, { error: null });
@@ -256,13 +277,79 @@ const make = Effect.gen(function* () {
       ),
     ).pipe(Stream.withSpan("PeerThreadRelay.subscribe"));
 
+  const livePage = (input: PeerLinkThreadHistoryInput) =>
+    readJson(
+      open(input, PEER_LINK_THREAD_HISTORY_ROUTE, { cursor: input.cursor }),
+      decodeHistoryPage,
+    );
+
+  const copyThread = Effect.fn("PeerThreadRelay.copyThread")(function* (
+    input: PeerLinkThreadInput,
+  ) {
+    const link = yield* links.get(input.environmentId);
+    if (Option.isNone(link)) return;
+    const first = yield* subscribe(input).pipe(
+      Stream.filter((item) => item.kind === "snapshot"),
+      Stream.runHead,
+    );
+    if (Option.isNone(first)) return;
+    const snapshot = first.value;
+    const pages: Array<{ cursor: string; page: OrchestrationV2ThreadHistoryPage }> = [];
+    let cursor = snapshot.hasMoreHistory === true ? (snapshot.historyCursor ?? null) : null;
+    while (cursor !== null && pages.length < CAPTURE_MAX_PAGES) {
+      // A copy cut short by a page that failed still opens; only its oldest turns are missing.
+      const page = yield* livePage({ ...input, cursor }).pipe(Effect.option);
+      if (Option.isNone(page)) break;
+      pages.push({ cursor, page: page.value });
+      const next = page.value.hasMoreHistory ? page.value.nextCursor : null;
+      cursor = next === cursor ? null : next;
+    }
+    yield* copies.save(input, { label: link.value.label, snapshot, pages });
+  });
+
+  const enabledOr =
+    <A>(fallback: A) =>
+    (effect: Effect.Effect<A>) =>
+      links.enabled.pipe(
+        Effect.flatMap((enabled) => (enabled ? effect : Effect.succeed(fallback))),
+      );
+
   return PeerThreadRelay.of({
     subscribe,
     historyPage: Effect.fn("PeerThreadRelay.historyPage")((input) =>
-      readJson(
-        open(input, PEER_LINK_THREAD_HISTORY_ROUTE, { cursor: input.cursor }),
-        decodeHistoryPage,
+      livePage(input).pipe(
+        Effect.catchIf(
+          // The beta off reads nothing; a thread deleted there has no copy left.
+          (error) => error.reason !== "disabled" && error.reason !== "thread_not_found",
+          (error) =>
+            copies.page(input, input.cursor).pipe(
+              Effect.flatMap(Effect.fromOption),
+              Effect.mapError(() => error),
+            ),
+        ),
       ),
+    ),
+    capture: Effect.fn("PeerThreadRelay.capture")((input) =>
+      copyThread(input).pipe(
+        Effect.timeoutOption(CAPTURE_TIMEOUT),
+        Effect.catchCause((cause) =>
+          Effect.logDebug("A linked thread was not copied here", { cause }),
+        ),
+        Effect.asVoid,
+      ),
+    ),
+    saved: Effect.fn("PeerThreadRelay.saved")((input) =>
+      copies.snapshot(input).pipe(enabledOr(Option.none())),
+    ),
+    savedEnvironments: Effect.all([
+      copies.environments,
+      links.names.pipe(Effect.orElseSucceed((): ReadonlyArray<PeerLinkName> => [])),
+    ]).pipe(
+      // A link that still works is named as a link, and reads the thread live.
+      Effect.map(([saved, linked]) =>
+        saved.filter((copy) => !linked.some((link) => link.environmentId === copy.environmentId)),
+      ),
+      enabledOr<ReadonlyArray<PeerLinkName>>([]),
     ),
     item: Effect.fn("PeerThreadRelay.item")((input) =>
       readJson(open(input, PEER_LINK_THREAD_ITEM_ROUTE, { item: input.itemId }), decodeItem),

@@ -7,10 +7,12 @@ import { BearerConnectionProfile } from "./connection/catalog.ts";
 import { BearerConnectionTarget, RelayConnectionTarget } from "./connection/model.ts";
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
 import type { RelayDiscoveredEnvironment } from "./relay/discovery.ts";
+import { resolveLinkedThreadOpen } from "./linkedThread.ts";
 import {
   ANOTHER_ADDRESS,
   linkableMachines,
   linkedEnvironmentNames,
+  readableEnvironmentLinks,
   linkRequestAnswerInput,
   linkRequestDisplay,
   linkRequestFailureMessage,
@@ -360,6 +362,44 @@ describe("linkedEnvironmentNames", () => {
         [unsaved, "Office box"],
       ]),
     );
+  });
+});
+
+describe("readableEnvironmentLinks", () => {
+  const via = EnvironmentId.make("env-owner");
+  const worker = EnvironmentId.make("env-worker");
+  const names = { links: [], saved: [{ environmentId: worker, label: "Worker" }] };
+  const linked = readableEnvironmentLinks(names).some((link) => link.environmentId === worker);
+
+  it("opens a thread whose machine is only held as saved copies, read-only through the holder", () => {
+    // The run's owner is the only environment this client is paired with.
+    expect(
+      resolveLinkedThreadOpen({
+        environmentId: worker,
+        viaEnvironmentId: via,
+        own: undefined,
+        linked,
+      }),
+    ).toBe("linked");
+    // A connection saved to the machine before it was deleted no longer answers.
+    expect(
+      resolveLinkedThreadOpen({
+        environmentId: worker,
+        viaEnvironmentId: via,
+        own: { connected: false },
+        linked,
+      }),
+    ).toBe("linked");
+  });
+
+  it("lists saved environments after the links, and none for an older environment", () => {
+    const box = { environmentId: EnvironmentId.make("env-box"), label: "Box" };
+    expect(readableEnvironmentLinks({ links: [box], saved: names.saved })).toEqual([
+      box,
+      ...names.saved,
+    ]);
+    expect(readableEnvironmentLinks({ links: [box] })).toEqual([box]);
+    expect(readableEnvironmentLinks(undefined)).toEqual([]);
   });
 });
 

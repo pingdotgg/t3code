@@ -3,6 +3,7 @@ import {
   linkableMachines,
   linkedEnvironmentNames,
   offersLinkedEnvironments,
+  readableEnvironmentLinks,
 } from "@t3tools/client-runtime/link-request";
 import { linkBackOffer, type LinkBackOffer } from "@t3tools/client-runtime/link-batch";
 import {
@@ -49,6 +50,25 @@ export function useLinkedEnvironments(
   environmentId: EnvironmentId | null,
   wanted?: EnvironmentId,
 ): ReadonlyMap<EnvironmentId, string> {
+  return useEnvironmentLinkNames(environmentId, wanted, false);
+}
+
+/**
+ * The machines whose threads can be read through `environmentId`: those it links to, and those
+ * it only holds saved copies of threads from. For opening a thread, never for starting work.
+ */
+export function useReadableLinkedEnvironments(
+  environmentId: EnvironmentId | null,
+  wanted?: EnvironmentId,
+): ReadonlyMap<EnvironmentId, string> {
+  return useEnvironmentLinkNames(environmentId, wanted, true);
+}
+
+function useEnvironmentLinkNames(
+  environmentId: EnvironmentId | null,
+  wanted: EnvironmentId | undefined,
+  readable: boolean,
+): ReadonlyMap<EnvironmentId, string> {
   const offered = useAtomValue(
     environmentId === null ? offersNoLinksAtom : offersLinkedEnvironmentsAtom(environmentId),
   );
@@ -65,8 +85,9 @@ export function useLinkedEnvironments(
     if (queried === null || wanted === undefined) return;
     peerLinkEnvironment.refreshNamesLacking(registry, queried, [wanted]);
   }, [registry, queried, wanted]);
+  const names = offered ? links.data : undefined;
   return linkedEnvironmentNames({
-    links: offered ? (links.data?.links ?? []) : [],
+    links: readable ? readableEnvironmentLinks(names) : (names?.links ?? []),
     environments: identities,
   });
 }

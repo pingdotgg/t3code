@@ -17,7 +17,7 @@ import { openLinkedThreadRead } from "../lib/sideChatPane";
 import type { LinkedThreadSurface } from "../linkedThreadSurface";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { useEnvironment } from "./environments";
-import { peerLinkEnvironment, useLinkedEnvironments } from "./peerLinks";
+import { peerLinkEnvironment, useReadableLinkedEnvironments } from "./peerLinks";
 import { useEnvironmentQuery } from "./query";
 import { useAtomCommand } from "./use-atom-command";
 
@@ -44,7 +44,7 @@ export function useLinkedThreadOpener(
   const viaEnvironmentId = panelRef.environmentId;
   const own = useEnvironment(thread?.environmentId ?? null);
   const connected = own?.connection.phase === "connected";
-  const links = useLinkedEnvironments(
+  const links = useReadableLinkedEnvironments(
     thread === undefined || connected ? null : viaEnvironmentId,
     thread?.environmentId,
   );

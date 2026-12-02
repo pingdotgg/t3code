@@ -8,6 +8,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import * as PeerThreadRelay from "../peer/PeerThreadRelay.ts";
 import * as WorkflowAgentLinks from "./WorkflowAgentLinks.ts";
 
 const isFailure = Schema.is(OrchestratorMcpFailure);
@@ -22,8 +23,10 @@ interface Call {
 /** The other environment, played by the test: each tool answers from a list, in order. */
 const peer = (answers: Record<string, ReadonlyArray<unknown>>, enabled = true) => {
   const calls: Array<Call> = [];
+  /** The threads copied here, in order. */
+  const captured: Array<string> = [];
   const left = new Map(Object.entries(answers).map(([tool, list]) => [tool, [...list]]));
-  const layer = Layer.merge(
+  const layer = Layer.mergeAll(
     Layer.succeed(
       PeerMcpClient.PeerMcpClient,
       PeerMcpClient.PeerMcpClient.of({
@@ -41,8 +44,11 @@ const peer = (answers: Record<string, ReadonlyArray<unknown>>, enabled = true) =
       }),
     ),
     Layer.mock(PeerLinks.PeerLinks)({ enabled: Effect.succeed(enabled) }),
+    Layer.mock(PeerThreadRelay.PeerThreadRelay)({
+      capture: (thread) => Effect.sync(() => void captured.push(thread.threadId)),
+    }),
   );
-  return { calls, layer };
+  return { calls, captured, layer };
 };
 
 const input = {
@@ -257,6 +263,8 @@ it.effect("waits in pieces, rides out a dropped route, and returns the output an
       output: { branch: "fix/1" },
     });
     assert.equal(there.calls.filter((call) => call.tool === "t3_thread_wait").length, 3);
+    // Copied here before the run hears the result and may delete the machine.
+    assert.deepStrictEqual(there.captured, ["thread-1"]);
   }),
 );
 

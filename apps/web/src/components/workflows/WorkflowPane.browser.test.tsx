@@ -41,7 +41,7 @@ vi.mock(import("../../state/query"), async (original) => {
 
 vi.mock(import("../../state/peerLinks"), async (original) => ({
   ...(await original()),
-  useLinkedEnvironments: ((id: EnvironmentId | null) =>
+  useReadableLinkedEnvironments: ((id: EnvironmentId | null) =>
     new Map(
       id === environmentId
         ? state.linked.map((link) => [EnvironmentId.make(link), "Build box"])

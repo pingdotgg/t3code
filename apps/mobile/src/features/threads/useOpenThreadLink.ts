@@ -2,7 +2,7 @@ import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
 import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 
 import { useEnvironments } from "../../state/environments";
-import { useLinkedEnvironments } from "../../state/peerLinks";
+import { useReadableLinkedEnvironments } from "../../state/peerLinks";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
 /**
@@ -12,7 +12,7 @@ import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThr
 export function useOpenThreadLink(viaEnvironmentId: EnvironmentId | null) {
   const openThread = useOpenLinkedThread();
   const openLinkedRead = useOpenLinkedThreadRead();
-  const linkedEnvironments = useLinkedEnvironments(viaEnvironmentId);
+  const linkedEnvironments = useReadableLinkedEnvironments(viaEnvironmentId);
   const { presentationById } = useEnvironments();
   return (thread: ScopedThreadRef, title: string | null = null) => {
     const label = linkedEnvironments.get(thread.environmentId);

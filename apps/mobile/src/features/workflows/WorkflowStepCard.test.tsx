@@ -1,10 +1,17 @@
 import { expect, it } from "@effect/vitest";
 import type { WorkflowBeat } from "@t3tools/client-runtime/workflows";
+import { EnvironmentId } from "@t3tools/contracts";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { vi } from "vite-plus/test";
 
-import { BeatCard } from "./WorkflowStepCard";
+import { BeatCard, useWorkflowThreadOpener } from "./WorkflowStepCard";
+
+const state = vi.hoisted(() => ({
+  readable: new Map<string, string>(),
+  presentationById: new Map<string, { connection: { phase: string } }>(),
+  openLinkedRead: vi.fn(),
+}));
 
 vi.mock("react-native", () => {
   const Container = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
@@ -18,9 +25,15 @@ vi.mock("../../components/ui/Dialog", () => ({ alert: () => undefined }));
 vi.mock("../../components/RelativeTime", () => ({
   RelativeTime: (props: { readonly timestamp: string }) => <time>{props.timestamp}</time>,
 }));
-vi.mock("../../state/environments", () => ({ useEnvironments: () => ({ environments: [] }) }));
-vi.mock("../../state/peerLinks", () => ({ useLinkedEnvironments: () => new Map() }));
-vi.mock("../threads/useOpenLinkedThread", () => ({ useOpenLinkedThreadRead: () => undefined }));
+vi.mock("../../state/environments", () => ({
+  useEnvironments: () => ({ environments: [], presentationById: state.presentationById }),
+}));
+vi.mock("../../state/peerLinks", () => ({
+  useReadableLinkedEnvironments: () => state.readable,
+}));
+vi.mock("../threads/useOpenLinkedThread", () => ({
+  useOpenLinkedThreadRead: () => state.openLinkedRead,
+}));
 
 const asked = (result: WorkflowBeat["result"]): WorkflowBeat => ({
   kind: "ask",
@@ -78,6 +91,51 @@ it("shows who answered a question and when", () => {
     // An answer kept before answers recorded this says nothing about it.
     card({ choice: "No" });
     expect(container.textContent).not.toContain("2026");
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("opens a step's saved transcript through the run's environment once its machine is gone", () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const owner = EnvironmentId.make("env-owner");
+  const openDirect = vi.fn();
+  let opener: (() => void) | null = null;
+  function Probe() {
+    opener = useWorkflowThreadOpener(
+      owner,
+      openDirect,
+    )({
+      environmentId: "env-worker",
+      threadId: "thread-step",
+    });
+    return null;
+  }
+  const open = () => {
+    act(() => root.render(<Probe />));
+    return opener;
+  };
+  try {
+    // The worker's link is gone and the server holds no copy: nothing opens.
+    expect(open()).toBeNull();
+    // The server kept the transcript, so the step opens read-only through it.
+    state.readable = new Map([["env-worker", "Worker"]]);
+    open()?.();
+    // A connection this phone saved to the deleted worker does not take the step instead.
+    state.presentationById = new Map([["env-worker", { connection: { phase: "disconnected" } }]]);
+    open()?.();
+    expect(openDirect).not.toHaveBeenCalled();
+    const linkedRead = [
+      { environmentId: "env-worker", threadId: "thread-step" },
+      { viaEnvironmentId: owner, label: "Worker" },
+    ];
+    expect(state.openLinkedRead.mock.calls.map(([thread, linked]) => [thread, linked])).toEqual([
+      linkedRead,
+      linkedRead,
+    ]);
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

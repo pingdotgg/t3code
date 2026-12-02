@@ -3,6 +3,7 @@ import {
   linkableMachines,
   linkedEnvironmentNames,
   offersLinkedEnvironments,
+  readableEnvironmentLinks,
 } from "@t3tools/client-runtime/link-request";
 import { createPeerLinkEnvironmentAtoms } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentId } from "@t3tools/contracts";
@@ -24,6 +25,25 @@ export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtom
 export function useLinkedEnvironments(
   environmentId: EnvironmentId | null,
   wanted: ReadonlyArray<EnvironmentId> = [],
+): ReadonlyMap<EnvironmentId, string> {
+  return useEnvironmentLinkNames(environmentId, wanted, false);
+}
+
+/**
+ * The machines whose threads can be read through `environmentId`: those it links to, and those
+ * it only holds saved copies of threads from. For opening a thread, never for starting work.
+ */
+export function useReadableLinkedEnvironments(
+  environmentId: EnvironmentId | null,
+  wanted: ReadonlyArray<EnvironmentId> = [],
+): ReadonlyMap<EnvironmentId, string> {
+  return useEnvironmentLinkNames(environmentId, wanted, true);
+}
+
+function useEnvironmentLinkNames(
+  environmentId: EnvironmentId | null,
+  wanted: ReadonlyArray<EnvironmentId>,
+  readable: boolean,
 ): ReadonlyMap<EnvironmentId, string> {
   const { environments } = useEnvironments();
   const offered = offersLinkedEnvironments(
@@ -49,10 +69,13 @@ export function useLinkedEnvironments(
   useEffect(() => {
     if (refreshKey !== "") refreshLacking();
   }, [refreshKey]);
-  return useMemo(
-    () => linkedEnvironmentNames({ links: offered ? (links.data?.links ?? []) : [], environments }),
-    [environments, links.data, offered],
-  );
+  return useMemo(() => {
+    const names = offered ? links.data : undefined;
+    return linkedEnvironmentNames({
+      links: readable ? readableEnvironmentLinks(names) : (names?.links ?? []),
+      environments,
+    });
+  }, [environments, links.data, offered, readable]);
 }
 
 /**

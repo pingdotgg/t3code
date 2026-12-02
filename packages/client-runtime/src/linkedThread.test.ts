@@ -165,6 +165,105 @@ it.effect("loads the turns before a snapshot's window once per request", () =>
   }).pipe(Effect.scoped),
 );
 
+it.effect.each(["expired", "unknown_link", "rejected"])(
+  "shows the saved copy when the link is %s, and still loads its earlier turns",
+  (reason) =>
+    Effect.gen(function* () {
+      const asked: string[] = [];
+      const page = (nextCursor: string | null): OrchestrationV2ThreadHistoryPage => ({
+        snapshotSequence: 3,
+        items: [],
+        nextCursor,
+        hasMoreHistory: nextCursor !== null,
+      });
+      let savedReads = 0;
+      const views = yield* Queue.unbounded<LinkedThreadView>();
+      yield* followLinkedThread({
+        items: Stream.fail(failure(reason)),
+        historyPage: (cursor) =>
+          Effect.sync(() => {
+            asked.push(cursor);
+            return page(cursor === "cursor-1" ? "cursor-2" : null);
+          }),
+        saved: Effect.sync(() => {
+          savedReads++;
+          return snapshot(3, "cursor-1");
+        }),
+      }).pipe(
+        Stream.runForEach((view) => Queue.offer(views, view)),
+        Effect.forkScoped,
+      );
+
+      // The copy stands where the thread would, with why the live read stopped beside it.
+      const shown = yield* Queue.take(views);
+      expect([titleOf(shown), shown.error, shown.thread.historyCursor]).toEqual([
+        v2Projection.thread.title,
+        failure(reason),
+        "cursor-1",
+      ]);
+      // No retry mends this failure, and the reader still pages back through the copy.
+      shown.loadEarlier();
+      expect((yield* Queue.take(views)).history).toEqual({ loading: true, failed: false });
+      const earlier = yield* Queue.take(views);
+      expect([earlier.history.loading, earlier.thread.historyCursor]).toEqual([false, "cursor-2"]);
+      earlier.loadEarlier();
+      expect((yield* Queue.take(views)).history.loading).toBe(true);
+      const oldest = yield* Queue.take(views);
+      expect([oldest.thread.historyCursor, oldest.error]).toEqual([null, failure(reason)]);
+      expect(asked).toEqual(["cursor-1", "cursor-2"]);
+      expect(savedReads).toBe(1);
+    }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "shows the saved copy of a stopped machine's thread, and its newer live thread once it answers",
+  () =>
+    Effect.gen(function* () {
+      const attempts = [
+        Stream.fail(failure("unreachable")),
+        Stream.fail(failure("unreachable")),
+        Stream.make(snapshot(9)).pipe(Stream.concat(Stream.never)),
+      ];
+      let opened = 0;
+      let savedReads = 0;
+      const views = yield* Queue.unbounded<LinkedThreadView>();
+      yield* followLinkedThread({
+        items: Stream.suspend(() => attempts[opened++]!),
+        historyPage: () => Effect.die("unused"),
+        saved: Effect.sync(() => {
+          savedReads++;
+          return snapshot(3);
+        }),
+      }).pipe(
+        Stream.runForEach((view) => Queue.offer(views, view)),
+        Effect.forkScoped,
+      );
+
+      const stopped = yield* Queue.take(views);
+      expect([stopped.thread.sequence, stopped.error]).toEqual([3, failure("unreachable")]);
+      yield* TestClock.adjust(LINKED_THREAD_RETRY_MS);
+      expect((yield* Queue.take(views)).thread.sequence).toBe(3);
+      yield* TestClock.adjust(LINKED_THREAD_RETRY_MS);
+      const back = yield* Queue.take(views);
+      expect([back.thread.sequence, back.error]).toEqual([9, null]);
+      // The copy found the first time is not fetched again on each retry.
+      expect(savedReads).toBe(1);
+    }).pipe(Effect.scoped),
+);
+
+it.effect("ends with the failure when no copy was saved, or the environment cannot say", () =>
+  Effect.gen(function* () {
+    for (const saved of [Effect.succeed(null), Effect.fail("unknown method")]) {
+      const ended = yield* followLinkedThread({
+        items: Stream.fail(failure("expired")),
+        historyPage: () => Effect.die("unused"),
+        saved,
+      }).pipe(Stream.runDrain, Effect.flip);
+      expect(ended).toEqual(failure("expired"));
+    }
+  }),
+);
+
 it.effect("brings back the turns a closed view had loaded when it opens again", () =>
   Effect.gen(function* () {
     const older = v2MessageRow("Older", 1);

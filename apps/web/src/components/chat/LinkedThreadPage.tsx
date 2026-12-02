@@ -6,7 +6,7 @@ import { useGT } from "gt-react";
 import { isElectron } from "~/env";
 import { linkedThreadSurface } from "../../linkedThreadSurface";
 import { useEnvironment } from "../../state/environments";
-import { useLinkedEnvironments } from "../../state/peerLinks";
+import { useReadableLinkedEnvironments } from "../../state/peerLinks";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { SidebarInset } from "../ui/sidebar";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../WorkspaceBreadcrumb";
@@ -28,9 +28,10 @@ export function LinkedThreadPage(props: {
   const gt = useGT();
   const own = useEnvironment(environmentId);
   const connected = own?.connection.phase === "connected";
-  const linkedLabel = useLinkedEnvironments(connected ? null : viaEnvironmentId, environmentId).get(
+  const linkedLabel = useReadableLinkedEnvironments(
+    connected ? null : viaEnvironmentId,
     environmentId,
-  );
+  ).get(environmentId);
   if (connected) {
     return (
       <Navigate

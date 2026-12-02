@@ -6,6 +6,7 @@ import {
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
+  ThreadId,
 } from "@t3tools/contracts";
 import {
   fileBasename,
@@ -22,6 +23,7 @@ import type * as Schema from "effect/Schema";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import * as PeerThreadRelay from "../peer/PeerThreadRelay.ts";
 import {
   type AgentResult,
   type AgentTurn,
@@ -57,6 +59,7 @@ type Service = WorkflowAgents["Service"];
 export const make = Effect.gen(function* () {
   const peers = yield* PeerMcpClient.PeerMcpClient;
   const links = yield* PeerLinks.PeerLinks;
+  const relay = yield* PeerThreadRelay.PeerThreadRelay;
 
   const callPeer = <S extends Schema.Decoder<unknown>>(
     environment: string,
@@ -252,7 +255,7 @@ export const make = Effect.gen(function* () {
     return { threadId: launched.threadId, turnId: launched.runId, environment };
   });
 
-  const result = Effect.fn("WorkflowAgentLinks.result")(function* (
+  const turnResult = Effect.fn("WorkflowAgentLinks.result")(function* (
     turn: AgentTurn,
     environment: string,
     options?: { readonly quiet?: Duration.Duration | undefined },
@@ -335,6 +338,17 @@ export const make = Effect.gen(function* () {
       yield* Effect.sleep("5 seconds");
     }
   });
+
+  // A run may delete the step's machine as soon as it has the result, so the thread is copied
+  // here first: its transcript then opens whether that machine is running, stopped or gone.
+  const result = (...args: Parameters<typeof turnResult>) => {
+    const [turn, environment] = args;
+    const keep = relay.capture({
+      environmentId: environment as EnvironmentId,
+      threadId: ThreadId.make(turn.threadId),
+    });
+    return turnResult(...args).pipe(Effect.tap(() => keep));
+  };
 
   const interrupt = (
     threadId: string,

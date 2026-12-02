@@ -5,7 +5,7 @@ import {
 import type { EnvironmentId } from "@t3tools/contracts";
 
 import { useConnectedEnvironmentIds, useEnvironment } from "../../state/environments";
-import { useLinkedEnvironments } from "../../state/peerLinks";
+import { useReadableLinkedEnvironments } from "../../state/peerLinks";
 
 /**
  * How this client opens an agent's thread on `environmentId` from a run on `viaEnvironmentId`:
@@ -17,7 +17,7 @@ export function useWorkflowThreadOpen(
 ): { readonly open: LinkedThreadOpen; readonly label: string | null } {
   const own = useEnvironment(environmentId);
   const connected = useConnectedEnvironmentIds().includes(environmentId);
-  const linkedLabel = useLinkedEnvironments(
+  const linkedLabel = useReadableLinkedEnvironments(
     connected || environmentId === viaEnvironmentId ? null : viaEnvironmentId,
     environmentId,
   ).get(environmentId);

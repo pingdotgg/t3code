@@ -271,18 +271,35 @@ export const keepLinkedThreadView = (
       };
 
 /**
- * Follows a linked environment's thread for as long as something consumes the result. The thread
- * is built from the same stream items and with the same reducer as a guest page's, and older
- * turns load through the same cursor. A linked environment that stops answering is asked again
- * after a wait, with what was read kept; any other failure ends the stream.
+ * Follows a linked environment's thread with the reducer and history cursor a guest page uses.
+ * An unreachable environment is asked again after a wait, with what was read kept. Any other
+ * failure ends the stream unless `saved` gives a copy, which stays open so its history loads.
  */
-export const followLinkedThread = <E, R, E2, R2>(source: {
+export const followLinkedThread = <E, R, E2, R2, E3 = never, R3 = never>(source: {
   readonly items: Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>;
   readonly historyPage: (cursor: string) => Effect.Effect<OrchestrationV2ThreadHistoryPage, E2, R2>;
+  /** The linking environment's saved copy of the thread, asked for once a live read fails. */
+  readonly saved?: Effect.Effect<OrchestrationV2ThreadStreamItem | null, E3, R3>;
   readonly previous?: LinkedThreadView | null;
-}): Stream.Stream<LinkedThreadView, E, R | R2> =>
+}): Stream.Stream<LinkedThreadView, E, R | R2 | R3> =>
   Stream.unwrap(
     Effect.gen(function* () {
+      // Asked for until one is found, then held: a wait between retries never fetches it again.
+      let savedCopy: OrchestrationV2ThreadStreamItem | null = null;
+      const readSaved = Effect.suspend(() =>
+        savedCopy !== null || source.saved === undefined
+          ? Effect.succeed(savedCopy)
+          : source.saved.pipe(
+              // An environment from before saved copies answers with an unknown method.
+              Effect.catchCause(() => Effect.succeed(null)),
+              Effect.tap((copy) =>
+                Effect.sync(() => {
+                  savedCopy = copy?.kind === "snapshot" ? copy : null;
+                }),
+              ),
+              Effect.map(() => savedCopy),
+            ),
+      );
       const requests = yield* Queue.unbounded<LinkedHistoryRequest | null>();
       let requested = false;
       let previous = source.previous ?? null;
@@ -364,20 +381,37 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
 
       const attempt = (): Stream.Stream<
         | { readonly kind: "item"; readonly item: OrchestrationV2ThreadStreamItem }
-        | { readonly kind: "unreachable"; readonly error: E },
+        | {
+            readonly kind: "stopped";
+            readonly error: E;
+            readonly saved: OrchestrationV2ThreadStreamItem | null;
+          },
         E,
-        R
+        R | R3
       > =>
         source.items.pipe(
           Stream.map((item) => ({ kind: "item" as const, item })),
           Stream.catch((error) =>
-            isLinkedThreadUnreachable(error)
-              ? Stream.make({ kind: "unreachable" as const, error }).pipe(
-                  Stream.concat(
-                    Stream.unwrap(Effect.sleep(LINKED_THREAD_RETRY_MS).pipe(Effect.map(attempt))),
-                  ),
-                )
-              : Stream.fail(error),
+            Stream.unwrap(
+              readSaved.pipe(
+                Effect.map((saved) => {
+                  const stopped = Stream.make({ kind: "stopped" as const, error, saved });
+                  if (isLinkedThreadUnreachable(error)) {
+                    return stopped.pipe(
+                      Stream.concat(
+                        Stream.unwrap(
+                          Effect.sleep(LINKED_THREAD_RETRY_MS).pipe(Effect.map(attempt)),
+                        ),
+                      ),
+                    );
+                  }
+                  // Staying open keeps the copy's earlier turns loadable after a failure no retry mends.
+                  return saved === null
+                    ? Stream.fail(error)
+                    : stopped.pipe(Stream.concat(Stream.never));
+                }),
+              ),
+            ),
           ),
         );
 
@@ -402,7 +436,18 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
       return Stream.merge(attempt(), earlier, { haltStrategy: "left" }).pipe(
         Stream.filterMap((update) => {
           if (update.kind === "item") return Result.succeed(onItem(update.item));
-          if (update.kind === "unreachable") return Result.succeed(show({ error: update.error }));
+          if (update.kind === "stopped") {
+            // Only where this stream has read nothing, and never over a newer thread kept from
+            // an earlier one: a copy is as old as the last run this environment followed.
+            if (
+              update.saved?.kind === "snapshot" &&
+              view.thread.projection === null &&
+              (previous?.thread.sequence ?? -1) <= update.saved.snapshotSequence
+            ) {
+              onItem(update.saved);
+            }
+            return Result.succeed(show({ error: update.error }));
+          }
           const { window, cursor } = update.request;
           if (snapshotWindow !== window || view.thread.historyCursor !== cursor) {
             return Result.failVoid;

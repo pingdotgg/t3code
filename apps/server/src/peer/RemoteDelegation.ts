@@ -52,6 +52,7 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import { forkParked } from "../serverActivation.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+import * as PeerThreadRelay from "./PeerThreadRelay.ts";
 
 /** How long one follow of a remote task waits on its thread there before checking again. */
 const FOLLOW_WAIT_MS = 10 * 60 * 1_000;
@@ -159,6 +160,7 @@ const make = Effect.gen(function* () {
   const followRetry = yield* FollowRetrySchedule;
   const forwarding = yield* PeerForwarding.PeerForwarding;
   const links = yield* PeerLinks.PeerLinks;
+  const relay = yield* PeerThreadRelay.PeerThreadRelay;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -841,6 +843,12 @@ const make = Effect.gen(function* () {
     const { thread, task } = yield* readTask(parentThreadId, taskId);
     if (task?.remoteChild === undefined) return true;
     const remote = task.remoteChild;
+    // The parent may delete the task's machine once it has the result, so the thread there is
+    // copied here before the result is reported.
+    const keepTranscript = relay.capture({
+      environmentId: remote.environmentId,
+      threadId: remote.threadId,
+    });
     const scope = followScope(
       { threadId: parentThreadId, providerInstanceId: thread.providerInstanceId },
       remote,
@@ -867,6 +875,7 @@ const make = Effect.gen(function* () {
             }),
           ),
         );
+        yield* keepTranscript;
         yield* complete(
           parentThreadId,
           taskId,
@@ -915,6 +924,7 @@ const make = Effect.gen(function* () {
     // thread there with none has nothing left to wait for.
     if (waited.runId === null) {
       const reply = yield* lastReply(scope, remote, null);
+      yield* keepTranscript;
       yield* complete(
         parentThreadId,
         taskId,
@@ -957,6 +967,7 @@ const make = Effect.gen(function* () {
       resultRun.status === "failed",
       resultRun.status === "completed",
     );
+    yield* keepTranscript;
     yield* complete(
       parentThreadId,
       taskId,

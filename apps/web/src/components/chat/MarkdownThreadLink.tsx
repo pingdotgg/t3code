@@ -16,7 +16,7 @@ import { useThreadRefs, useThreadShell } from "../../state/entities";
 import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../../state/environments";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { openLinkedThreadRead } from "../../lib/sideChatPane";
-import { useLinkedEnvironments } from "../../state/peerLinks";
+import { useReadableLinkedEnvironments } from "../../state/peerLinks";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
 import { ContextChip, ContextChipLabel } from "../ContextChip";
@@ -45,7 +45,7 @@ export function MarkdownThreadLink(props: {
   );
   const connected = useConnectedEnvironmentIds().includes(writtenRef.environmentId);
   // A thread on a machine this client is not connected to still reads through the one that links to it.
-  const linkedLabel = useLinkedEnvironments(
+  const linkedLabel = useReadableLinkedEnvironments(
     connected || writtenRef.environmentId === props.environmentId ? null : props.environmentId,
     writtenRef.environmentId,
   ).get(writtenRef.environmentId);

@@ -10,7 +10,7 @@ import { connectPairingUrl, reachesEnvironment } from "../connection/onboarding"
 import { linkedEnvironmentPrefillAtom } from "../features/connection/linkedEnvironmentPrefill";
 import { buildPairingUrl } from "../features/connection/pairing";
 import { useEnvironments } from "./environments";
-import { peerLinkEnvironment, useLinkedEnvironments } from "./peerLinks";
+import { peerLinkEnvironment, useReadableLinkedEnvironments } from "./peerLinks";
 import { useEnvironmentQuery } from "./query";
 import { useAtomCommand } from "./use-atom-command";
 
@@ -34,7 +34,7 @@ export function useLinkedThreadReach(
       ? [subagent.remoteChild.environmentId]
       : [],
   );
-  const links = useLinkedEnvironments(remote.length > 0 ? environmentId : null, remote);
+  const links = useReadableLinkedEnvironments(remote.length > 0 ? environmentId : null, remote);
   return { ownConnection, isLinked: (id: EnvironmentId) => links.has(id) };
 }
 

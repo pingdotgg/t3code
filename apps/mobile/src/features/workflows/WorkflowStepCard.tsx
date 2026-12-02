@@ -31,7 +31,7 @@ import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { cn } from "../../lib/cn";
 import { useEnvironments } from "../../state/environments";
-import { useLinkedEnvironments } from "../../state/peerLinks";
+import { useReadableLinkedEnvironments } from "../../state/peerLinks";
 import { useOpenLinkedThreadRead } from "../threads/useOpenLinkedThread";
 
 export function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
@@ -85,7 +85,7 @@ export function useWorkflowThreadOpener(
   options?: { readonly replace?: boolean },
 ) {
   const { presentationById } = useEnvironments();
-  const linkedEnvironments = useLinkedEnvironments(environmentId);
+  const linkedEnvironments = useReadableLinkedEnvironments(environmentId);
   const openLinkedRead = useOpenLinkedThreadRead();
   return (thread: NonNullable<WorkflowBeat["thread"]>): (() => void) | null => {
     const ref = scopeThreadRef(

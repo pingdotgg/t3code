@@ -123,7 +123,7 @@ import { useThreadShell } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
-import { useLinkedEnvironments } from "../../state/peerLinks";
+import { useReadableLinkedEnvironments } from "../../state/peerLinks";
 import { startShimmerSteps } from "./work-shimmer-steps";
 
 const SHIMMER_WIDTH = 72;
@@ -904,7 +904,7 @@ function ThreadReadWorkLogLink(props: {
   const gt = useGT();
   const open = useOpenLinkedThread();
   const openLinked = useOpenLinkedThreadRead();
-  const links = useLinkedEnvironments(
+  const links = useReadableLinkedEnvironments(
     props.checkLinked ? props.sourceEnvironmentId : null,
     props.checkLinked ? [props.target.environmentId] : [],
   );
