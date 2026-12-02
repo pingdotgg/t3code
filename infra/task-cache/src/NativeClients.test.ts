@@ -96,6 +96,22 @@ it.effect("serves a writer's multipart upload to readers with its digest", () =>
       headers: { "x-t3-digest": digest, "x-t3-build-ms": "540000" },
     });
     const { uploadId } = (yield* Effect.promise(() => created.json())) as { uploadId: string };
+    const oversized = yield* request(`/uploads/${encodeURIComponent(uploadId)}/1`, {
+      name: "julius",
+      method: "PUT",
+      body: "small",
+      headers: { "content-length": String(64 * 1024 * 1024 + 1) },
+    });
+    expect(oversized.status).toBe(413);
+    expect(bucket.uploads.get(uploadId)?.parts.size).toBe(0);
+    const mismatched = yield* request(`/uploads/${encodeURIComponent(uploadId)}/1`, {
+      name: "julius",
+      method: "PUT",
+      body: new Blob(["too long"]),
+      headers: { "content-length": "1" },
+    });
+    expect(mismatched.status).toBe(413);
+    expect(bucket.uploads.get(uploadId)?.parts.size).toBe(0);
     const parts = [];
     for (const [index, chunk] of ["native ", "client"].entries()) {
       const response = yield* request(`/uploads/${encodeURIComponent(uploadId)}/${index + 1}`, {
