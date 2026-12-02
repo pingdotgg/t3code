@@ -1,6 +1,4 @@
 /// <reference lib="dom" />
-import NodeFS from "node:fs";
-
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 import { expect } from "e2e";
 
@@ -139,11 +137,12 @@ test(
     );
     await app.screenshot("fork-merge-request-checkout");
     expect(draftWorktree).toBeTruthy();
-    const opened = NodeFS.realpathSync.native(draftWorktree ?? "");
-    const onTargetMain = opened === NodeFS.realpathSync.native(`${project}-local-main`);
-    const openedHead = onTargetMain
-      ? ""
-      : (await runPromise(run("git", ["rev-parse", "HEAD"], { cwd: opened }))).stdout.trim();
+    const inWorktree = async (cwd: string, ...args: string[]) =>
+      (await runPromise(run("git", args, { cwd }))).stdout.trim();
+    const opened = await inWorktree(draftWorktree ?? project, "rev-parse", "--show-toplevel");
+    const targetMain = await inWorktree(`${project}-local-main`, "rev-parse", "--show-toplevel");
+    const onTargetMain = opened === targetMain;
+    const openedHead = await inWorktree(opened, "rev-parse", "HEAD");
     expect(!onTargetMain && openedHead === head).toBe(true);
   },
 );
