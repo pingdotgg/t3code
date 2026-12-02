@@ -4553,7 +4553,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
-  it.effect("keeps a client stop when an agent watch start reads the host late", () =>
+  it.effect("keeps a client stop that lands just before an agent watch start registers", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const threadId = ThreadId.make("runtime-pull-request-watch-client-stop");
@@ -4573,51 +4573,50 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       });
       const key = { host: "github.com", repository: "pingdotgg/t3code", number: 7 };
       const url = "https://github.com/pingdotgg/t3code/pull/7";
-      const reading = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const service = yield* PullRequestWatchService.PullRequestWatchService.pipe(
-        Effect.provide(
-          PullRequestWatchService.layer.pipe(
-            Layer.provide(NodeCrypto.layerSecureRandom),
-            Layer.provide(
-              Layer.mock(PullRequestService.PullRequestService)({
-                addressedProject: () => Effect.undefined,
-                summary: (ref) =>
-                  Deferred.succeed(reading, undefined).pipe(
-                    Effect.andThen(Deferred.await(release)),
-                    Effect.as({
-                      ...ref,
-                      provider: SourceControlProviderKind.make("github"),
-                      url,
-                      title: "Watch",
-                      state: "open" as const,
-                      headBranch: "feature",
-                      baseBranch: "main",
-                      updatedAt: "2026-10-02T12:30:00Z",
-                    }),
-                  ),
-              }),
-            ),
-          ),
-        ),
-      );
-      const starting = yield* service
-        .setWatching({ threadId, target: { url }, watching: true })
-        .pipe(Effect.forkChild);
-      yield* Deferred.await(reading);
-      // The web, desktop and mobile clients dispatch watch changes directly.
-      for (const watching of [true, false]) {
-        yield* orchestrator.dispatch({
+      // The web, desktop and mobile clients dispatch watch changes directly. Theirs land after
+      // every read the agent's start makes and ahead of its own registration.
+      const clientStartAndStop = Effect.forEach([true, false], (watching) =>
+        orchestrator.dispatch({
           type: "thread.pull-request.watch",
           commandId: CommandId.make(`pr-watch-client-${watching}`),
           threadId,
           ...key,
           watching,
           ...(watching && { link: { url, source: "manual" as const } }),
-        });
-      }
-      yield* Deferred.succeed(release, undefined);
-      assert.isFalse((yield* Fiber.join(starting)).watching);
+        }),
+      );
+      const service = yield* PullRequestWatchService.PullRequestWatchService.pipe(
+        Effect.provide(
+          PullRequestWatchService.layer.pipe(
+            Layer.provide(NodeCrypto.layerSecureRandom),
+            Layer.provide(
+              Layer.succeed(Orchestrator.OrchestratorV2, {
+                ...orchestrator,
+                dispatch: (command) =>
+                  clientStartAndStop.pipe(Effect.andThen(orchestrator.dispatch(command))),
+              }),
+            ),
+            Layer.provide(
+              Layer.mock(PullRequestService.PullRequestService)({
+                addressedProject: () => Effect.undefined,
+                summary: (ref) =>
+                  Effect.succeed({
+                    ...ref,
+                    provider: SourceControlProviderKind.make("github"),
+                    url,
+                    title: "Watch",
+                    state: "open" as const,
+                    headBranch: "feature",
+                    baseBranch: "main",
+                    updatedAt: "2026-10-02T12:30:00Z",
+                  }),
+              }),
+            ),
+          ),
+        ),
+      );
+      const started = yield* service.setWatching({ threadId, target: { url }, watching: true });
+      assert.isFalse(started.watching);
       assert.isUndefined((yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch);
     }),
   );

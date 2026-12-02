@@ -176,18 +176,17 @@ const make = Effect.gen(function* () {
       checksPendingAtStart = read === undefined ? undefined : read.checksState === "pending";
       checksStateAtStart = read?.checksState ?? undefined;
     }
-    if (watching) {
-      const now = watchedLink(yield* requireThread(thread.id));
-      // Clients stop watches without this service; any stop moves the watch to `endedWatch`.
-      const ended = now?.watch === undefined ? now?.endedWatch?.startedAt : undefined;
-      const stoppedSince =
-        ended !== undefined &&
-        ended !== before?.endedWatch?.startedAt &&
-        (endedBy.get(`${callKey}\u0000${ended}`)?.call ?? Infinity) > call;
-      if (stoppedSince || (stoppedBy.get(callKey) ?? 0) > call) {
-        return { ...target, watching: now?.watch !== undefined, wasWatching };
-      }
+    if (watching && (stoppedBy.get(callKey) ?? 0) > call) {
+      const current = yield* requireThread(thread.id);
+      return { ...target, watching: watchedLink(current)?.watch !== undefined, wasWatching };
     }
+    // Clients stop watches without this service, so the engine refuses the start when the link
+    // was stopped since this call looked, unless by an earlier stop from this service.
+    const expectedEndedWatch =
+      before?.watch !== undefined &&
+      (endedBy.get(`${callKey}\u0000${before.watch.startedAt}`)?.call ?? Infinity) < call
+        ? before.watch.startedAt
+        : (before?.endedWatch?.startedAt ?? null);
     if (!watching && before?.watch !== undefined) {
       ending = `${callKey}\u0000${before.watch.startedAt}`;
       endedBy.set(ending, { call, through: Infinity });
@@ -204,6 +203,7 @@ const make = Effect.gen(function* () {
         watching,
         ...(watching ? { link: { url: target.url, source: "agent" as const } } : {}),
         ...(watching && input.until !== undefined && { until: input.until }),
+        ...(watching && { expectedEndedWatch }),
         ...(watching && checksPendingAtStart !== undefined
           ? { checksPending: checksPendingAtStart }
           : {}),
