@@ -713,10 +713,9 @@ export const make = Effect.fn("CourseService.make")(function* (stateDir: string)
               const laterUnits = (item.workedExampleUnits ?? []).filter(
                 ({ unit }) => course.position !== undefined && unit > course.position.unit,
               );
-              const methodNote =
-                !input.reveal && !input.skip && laterUnits.length
-                  ? `Units ${laterUnits.map(({ unit, title }) => `${unit} (${title})`).join(", ")} used by this set's worked examples come after the learner's position (unit ${course.position!.unit}). Before assigning a problem, name in one line which problems need a method from them, and teach that method first (briefly, from course_read) before the problem's card.`
-                  : "";
+              const methodNote = laterUnits.length
+                ? `Units ${laterUnits.map(({ unit, title }) => `${unit} (${title})`).join(", ")} used by this set's worked examples come after the learner's position (unit ${course.position!.unit}). Before assigning a problem, name in one line which problems need a method from them, and teach that method first (briefly, from course_read) before the problem's card.`
+                : "";
               return {
                 ...item,
                 ...(input.pset === undefined && input.unit === undefined

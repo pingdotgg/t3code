@@ -105,17 +105,15 @@ describe("CourseService", () => {
         assert.isTrue(plain.problemSets[0]!.note!.startsWith(before.problemSets[0]!.note!));
         const revealed = yield* service.problems({ courseId: course.id, pset: 1, reveal: true });
         assert.strictEqual(revealed.problemSets[0]?.solution, "Solution");
-        assert.notInclude(revealed.problemSets[0]?.note ?? "", "come after");
         assert.strictEqual(revealed.attribution, "MIT OpenCourseWare, Mechanics, CC BY-NC-SA 4.0");
         const skipped = yield* service.problems({ courseId: course.id, pset: 1, skip: true });
         assert.strictEqual(skipped.problemSets[0]?.solution, "Solution");
-        assert.notInclude(skipped.problemSets[0]?.note ?? "", "come after");
-        yield* service.update({ courseId: course.id, position: { unit: 2 } });
-        const caughtUp = yield* service.problems({ courseId: course.id, pset: 1 });
-        assert.notInclude(caughtUp.problemSets[0]?.note ?? "", "come after");
         assert.deepStrictEqual(skipped.problemSets[0]?.references, [reference]);
         assert.include(skipped.problemSets[0]?.note ?? "", "**Skipped, not graded.**");
         assert.notInclude(skipped.problemSets[0]?.note ?? "", "graded against");
+        yield* service.update({ courseId: course.id, position: { unit: 2 } });
+        const caughtUp = yield* service.problems({ courseId: course.id, pset: 1 });
+        assert.notInclude(caughtUp.problemSets[0]?.note ?? "", "come after");
       }),
     ),
   );

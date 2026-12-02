@@ -295,6 +295,9 @@ const handlers = {
               .pipe(Effect.mapError(fail));
         }
       }
+      // The prep thread reads the leads from course_problems, so they are saved before it starts.
+      if (solutionLeads.length > 0)
+        yield* service.update({ courseId: course.id, solutionLeads }).pipe(Effect.mapError(fail));
       const title = `Prep: ${course.title}`;
       const pendingSolutionPsets =
         input.solutionLeads !== undefined
@@ -372,7 +375,6 @@ const handlers = {
           .update({
             courseId: course.id,
             solutionSearchedAt: DateTime.formatIso(yield* DateTime.now),
-            solutionLeads,
           })
           .pipe(Effect.mapError(fail));
       return {
