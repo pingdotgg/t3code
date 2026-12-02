@@ -770,8 +770,12 @@ function isLegacyAntigravityWebSearchToolCall(
   ) {
     return false;
   }
+  // Fail closed when path evidence is present or unresolved (>256 locations, unknown content, dropped frames).
   if (
-    (Array.isArray(data.locations) && data.locations.length > 0) ||
+    (data.locations !== undefined &&
+      data.locations !== null &&
+      (!Array.isArray(data.locations) || data.locations.length > 0)) ||
+    changedPaths === "unknown" ||
     (Array.isArray(changedPaths) && changedPaths.length > 0)
   ) {
     return false;

@@ -1222,6 +1222,92 @@ describe("Antigravity tool results", () => {
     );
     expect(followUp.data.title).toBe("Searched");
   });
+
+  it("fails closed when path evidence is unknown on bare Searched or Searching calls", () => {
+    const manyLocations = normalizeAntigravityToolCall(
+      parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "local-grep-many-locations",
+          title: "Searched",
+          kind: "search",
+          status: "in_progress",
+          rawInput: { query: "TODO" },
+          locations: Array.from({ length: 257 }, (_, index) => ({
+            path: `src/file-${index}.ts`,
+          })),
+        },
+      }).toolCall,
+    );
+    expect(manyLocations.changedPaths).toBe("unknown");
+    expect(manyLocations.data.title).toBe("Searched");
+
+    const manyLocationsCompleted = normalizeAntigravityToolCall(
+      mergeToolCallState(
+        manyLocations,
+        parseToolUpdate({
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "local-grep-many-locations",
+            status: "completed",
+          },
+        }).toolCall,
+      ),
+    );
+    expect(manyLocationsCompleted.data.title).toBe("Searched");
+
+    const unknownContentPart = normalizeAntigravityToolCall(
+      parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: "local-grep-unknown-content",
+          title: "Searching",
+          kind: "search",
+          status: "completed",
+          rawInput: { query: "TODO" },
+          content: [{ type: "_t3_unknown", originalType: "_patch", raw: null }],
+        },
+      }).toolCall,
+    );
+    expect(unknownContentPart.changedPaths).toBe("unknown");
+    expect(unknownContentPart.title).toBe("Searched TODO");
+    expect(unknownContentPart.data.title).toBe("Searching");
+
+    const startedBare = normalizeAntigravityToolCall(
+      parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId: "local-grep-late-unknown-content",
+          title: "Searching",
+          kind: "search",
+          status: "in_progress",
+          rawInput: { query: "TODO" },
+        },
+      }).toolCall,
+    );
+    expect(startedBare.data.title).toBe("Web search");
+
+    const completedWithUnknownContent = normalizeAntigravityToolCall(
+      mergeToolCallState(
+        startedBare,
+        parseToolUpdate({
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "tool_call_update",
+            toolCallId: "local-grep-late-unknown-content",
+            status: "completed",
+            content: [{ type: "_t3_unknown", originalType: "_patch", raw: null }],
+          },
+        }).toolCall,
+      ),
+    );
+    expect(completedWithUnknownContent.title).toBe("Searching");
+    expect(completedWithUnknownContent.data.title).toBe("Searching");
+  });
 });
 
 describe("Antigravity served reads", () => {
