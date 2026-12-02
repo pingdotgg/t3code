@@ -1108,7 +1108,9 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
               onSave={(body) => void saveBody(body)}
               onCancel={() => {
                 flushSync(() => setBodyScope(null));
-                editDescriptionButtonRef.current?.focus({ preventScroll: true });
+                const button = editDescriptionButtonRef.current;
+                button?.focus({ preventScroll: true });
+                button?.scrollIntoView({ block: "nearest" });
               }}
             />
           ) : (
