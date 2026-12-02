@@ -178,6 +178,7 @@ const layerFor = (state: State, options: Options) => {
           ServerSettings.layerTest(),
           ThreadCommandExecutor.layer,
           Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+            checkCompatible: () => Effect.void,
             open: () =>
               Effect.succeed({
                 rollbackThread: (input: { readonly providerThread: unknown }) =>

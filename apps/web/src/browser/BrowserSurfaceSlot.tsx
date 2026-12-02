@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { observeResize } from "../lib/observeResize";
 import {
   acquireBrowserSurface,
+  browserSurfaceElementId,
   type BrowserSurfacePlacement,
   useBrowserSurfaceStore,
 } from "./browserSurfaceStore";
@@ -345,7 +346,14 @@ export function BrowserSurfaceSlot(props: {
 
   return (
     <>
-      <div ref={attachSurface} className={className} data-browser-surface-slot={tabId} />
+      <div
+        ref={attachSurface}
+        className={className}
+        data-browser-surface-slot={tabId}
+        // A modal sheet aria-hides the webview's fixed layer, so the slot adopts it in the
+        // accessibility tree; the webview cannot move into the sheet without losing its guest.
+        aria-owns={lifted !== null && visible ? browserSurfaceElementId(tabId) : undefined}
+      />
       {aboveWebview === undefined
         ? null
         : createPortal(

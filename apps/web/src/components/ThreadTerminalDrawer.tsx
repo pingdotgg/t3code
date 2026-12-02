@@ -430,14 +430,20 @@ export function terminalThemeFromApp(mountElement?: HTMLElement | null): Ghostty
   };
 }
 
-function terminalSelectionLineRange(position: { start: { y: number }; end: { y: number } }): {
+/** Rows of a selection that hold text, from `rowsText` (one line per row): blank rows dragged over add only newlines. */
+export function terminalSelectionLineRange(
+  startRow: number,
+  rowsText: string,
+): {
   lineStart: number;
   lineEnd: number;
 } {
-  const lineStart = position.start.y + 1;
+  const lines = rowsText.replace(/\r\n/g, "\n").split("\n");
+  const first = lines.findIndex((line) => line.length > 0);
+  const last = lines.findLastIndex((line) => line.length > 0);
   return {
-    lineStart,
-    lineEnd: Math.max(lineStart, position.end.y + 1),
+    lineStart: startRow + 1 + Math.max(0, first),
+    lineEnd: startRow + 1 + Math.max(0, last),
   };
 }
 
@@ -886,7 +892,10 @@ function TerminalSessionViewport({
         if (!selectionPosition || normalizedText.length === 0) {
           return null;
         }
-        const { lineStart, lineEnd } = terminalSelectionLineRange(selectionPosition);
+        const { lineStart, lineEnd } = terminalSelectionLineRange(
+          selectionPosition.start.y,
+          activeTerminal.getSelectionRows(),
+        );
         return {
           clipboardText: selectionText,
           selection: {
@@ -2117,8 +2126,12 @@ export default function ThreadTerminalDrawer({
                             }
                           : undefined
                       }
+                      onClick={(event) => {
+                        if (event.target === event.currentTarget)
+                          onActiveTerminalChange(terminalId);
+                      }}
                       className={cn(
-                        "group/tab flex h-7 shrink-0 items-center gap-1.75 rounded-control px-2.5 text-label",
+                        "group/tab flex h-7 shrink-0 cursor-pointer items-center gap-1.75 rounded-control px-2.5 text-label",
                         isActive
                           ? "text-strong-foreground"
                           : isOnScreen

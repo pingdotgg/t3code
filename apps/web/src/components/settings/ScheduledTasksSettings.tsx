@@ -421,7 +421,7 @@ function statusVariant(status: ScheduledTask["lastRunStatus"]) {
 }
 
 export function ScheduledTasksSettings(target: {
-  readonly environmentId?: EnvironmentId;
+  readonly environmentId?: EnvironmentId | undefined;
   readonly taskId?: ScheduledTaskId | undefined;
 }) {
   const gt = useGT();
@@ -1358,7 +1358,7 @@ function WebhookEndpointField({
           disabled={rotating || !canRotate}
           onClick={() => void rotateUrl()}
         >
-          <T>Rotate</T>
+          <T context="verb, replace the webhook URL">Rotate</T>
         </Button>
       </div>
       {note !== null ? <p className="text-meta text-muted-foreground">{note}</p> : null}

@@ -172,6 +172,7 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
       footerActionLabel={gt("Open file")}
       inputProps={{ ...FILE_PICKER_INPUT_PROPS, placeholder: gt("Search files…") }}
       mode="none"
+      items={items.map((item) => item.value)}
       onItemHighlighted={(value) => {
         setHighlightedItemValue(typeof value === "string" ? value : null);
       }}
@@ -189,7 +190,7 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
         isActionsOnly={false}
         keybindings={keybindings}
         onExecuteItem={(item) => {
-          if (item.kind !== "action") return;
+          if (item.kind !== "action" || result.isPending) return;
           props.setOpen(false);
           void item.run();
         }}

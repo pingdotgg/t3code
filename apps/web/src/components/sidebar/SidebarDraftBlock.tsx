@@ -275,7 +275,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
       >
         <div
           className={sidebarCardBodyClassName(shape)}
-          style={{ "--sidebar-card-height": `${cardHeight}px` } as CSSProperties}
+          style={{ "--sidebar-card-height": cardHeight } as CSSProperties}
         >
           <div className={sidebarCardLineClassName("top", shape)}>
             {/* Unclipped, unlike a thread card's: a draft's items all shrink or stay narrow, and a

@@ -49,7 +49,11 @@ export function ThreadChipHoverCard(props: {
         supportsMultiplePullRequests && shell && shell.pullRequests.length > 0 ? (
           <CardSection divided="top" padding="compact">
             <div className="pl-0.5 text-meta text-muted-foreground">
-              <ThreadPullRequestsMiniList pullRequests={shell.pullRequests} />
+              <ThreadPullRequestsMiniList
+                environmentId={shell.environmentId}
+                projectId={shell.projectId}
+                pullRequests={shell.pullRequests}
+              />
             </div>
           </CardSection>
         ) : null

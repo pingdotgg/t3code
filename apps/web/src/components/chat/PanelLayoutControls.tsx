@@ -1,7 +1,15 @@
-import { ListFilterIcon, Maximize2Icon, Minimize2Icon } from "lucide-react";
+import {
+  ListFilterIcon,
+  Maximize2Icon,
+  Minimize2Icon,
+  PanelBottomIcon,
+  PanelRightIcon,
+} from "lucide-react";
 import { useGT } from "gt-react";
 
-import { memo } from "react";
+import { memo, useRef } from "react";
+
+import { requestWorkspaceContentFocus } from "~/lib/workspaceFocus";
 
 import type { ThreadPanelPresentation } from "../../rightPanelLayout";
 import { Button } from "../ui/button";
@@ -19,6 +27,18 @@ export interface PanelLayoutControlsProps {
   onToggleThreadPanel: () => void;
   /** Shown instead of the toggle's label when there is no thread to detail. */
   disabledReason?: string | null;
+  /** The pane's top-right corner belongs to the workspace menu; these show only when handled. */
+  showTerminalControl?: boolean;
+  showRightPanelControl?: boolean;
+  terminalAvailable?: boolean;
+  terminalOpen?: boolean;
+  terminalShortcutLabel?: string | null;
+  rightPanelAvailable?: boolean;
+  rightPanelOpen?: boolean;
+  rightPanelShortcutLabel?: string | null;
+  rightPanelUnavailableLabel?: string;
+  onToggleTerminal?: () => void;
+  onToggleRightPanel?: () => void;
 }
 
 export const PanelLayoutControls = memo(function PanelLayoutControls({
@@ -29,8 +49,20 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   threadPanelShortcutLabel,
   onToggleThreadPanel,
   disabledReason = null,
+  showTerminalControl = true,
+  showRightPanelControl = true,
+  terminalAvailable = false,
+  terminalOpen = false,
+  terminalShortcutLabel = null,
+  rightPanelAvailable = false,
+  rightPanelOpen = false,
+  rightPanelShortcutLabel = null,
+  rightPanelUnavailableLabel,
+  onToggleTerminal,
+  onToggleRightPanel,
 }: PanelLayoutControlsProps) {
   const gt = useGT();
+  const closeFromPanelByPointer = useRef(false);
   const mobileSidebarSheetMounted = useMobileSidebarSheetMounted();
   if (mobileSidebarSheetMounted) return null;
   const threadPanelToggle = (
@@ -72,6 +104,69 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
     >
       {/* The workspace menu (pen ZVAPz) is the pane's only top-right control. */}
       {showThreadPanelControl ? threadPanelControl : null}
+      {showTerminalControl && onToggleTerminal ? (
+        <SharedTooltipTrigger
+          render={<span className="flex shrink-0" />}
+          label={
+            terminalAvailable
+              ? terminalShortcutLabel
+                ? gt("Toggle terminal drawer ({shortcut})", { shortcut: terminalShortcutLabel })
+                : gt("Toggle terminal drawer")
+              : gt("Terminal drawer is unavailable")
+          }
+          side="bottom"
+        >
+          <Toggle
+            className="shrink-0 [-webkit-app-region:no-drag]"
+            pressed={terminalOpen}
+            onPressedChange={onToggleTerminal}
+            aria-label={gt("Toggle terminal drawer")}
+            variant="ghost"
+            size="sm"
+            disabled={!terminalAvailable}
+          >
+            <PanelBottomIcon className="size-3.5" />
+          </Toggle>
+        </SharedTooltipTrigger>
+      ) : null}
+      {showRightPanelControl && onToggleRightPanel ? (
+        <SharedTooltipTrigger
+          render={<span className="flex shrink-0" />}
+          label={
+            rightPanelAvailable
+              ? rightPanelShortcutLabel
+                ? gt("Toggle right panel ({shortcut})", { shortcut: rightPanelShortcutLabel })
+                : gt("Toggle right panel")
+              : (rightPanelUnavailableLabel ?? gt("Right panel is unavailable"))
+          }
+          side="bottom"
+        >
+          <Toggle
+            className="shrink-0 [-webkit-app-region:no-drag]"
+            pressed={rightPanelOpen}
+            onPointerDown={() => {
+              // The press moves focus onto this button, so read where it was first.
+              closeFromPanelByPointer.current =
+                rightPanelOpen &&
+                document.activeElement?.closest('[data-workspace-area="panel"]') != null;
+            }}
+            onPressedChange={(_pressed, { event }) => {
+              const isPointerClick = event instanceof MouseEvent && event.detail > 0;
+              const shouldFocusChat = isPointerClick && closeFromPanelByPointer.current;
+              closeFromPanelByPointer.current = false;
+              onToggleRightPanel();
+              if (shouldFocusChat) requestWorkspaceContentFocus();
+            }}
+            aria-label={gt("Toggle right panel")}
+            data-right-panel-toggle
+            variant="ghost"
+            size="sm"
+            disabled={!rightPanelAvailable}
+          >
+            <PanelRightIcon className="size-3.5" />
+          </Toggle>
+        </SharedTooltipTrigger>
+      ) : null}
     </div>
   );
 });

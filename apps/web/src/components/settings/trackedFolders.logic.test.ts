@@ -58,12 +58,28 @@ describe("resolveTrackedFolderInput", () => {
       { path: `/srv/${"n".repeat(127)} ${"x".repeat(40)}`, name: "n".repeat(127) },
     ],
   ])("resolves %s", (_label, input, expected) => {
-    expect(resolveTrackedFolderInput(input)).toEqual(expected);
+    expect(resolveTrackedFolderInput({ platform: "linux", ...input })).toEqual(expected);
+  });
+
+  it("resolves dot segments of a typed path so the folder is not named ..", () => {
+    expect(
+      resolveTrackedFolderInput({
+        query: "/srv/repos/tools/..",
+        listedDirectoryPath: null,
+        exactEntryPath: null,
+        platform: "linux",
+      }),
+    ).toEqual({ path: "/srv/repos", name: "repos" });
   });
 
   it.each(["", "   ", "~/code/too", "relative/path"])("rejects %j without a listing", (query) => {
     expect(
-      resolveTrackedFolderInput({ query, listedDirectoryPath: null, exactEntryPath: null }),
+      resolveTrackedFolderInput({
+        query,
+        listedDirectoryPath: null,
+        exactEntryPath: null,
+        platform: "linux",
+      }),
     ).toBeNull();
   });
 });

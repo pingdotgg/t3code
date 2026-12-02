@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { msg, useGT, useMessages } from "gt-react";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { audioMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 
 import { Button } from "~/components/ui/button";
 import { MediaScrubber, useMediaPlayback } from "~/components/media/MediaTransport";
@@ -134,6 +135,15 @@ function useAudioSummary(src: string, duration: number): AudioSummary | null {
 export const AudioPreviewUnmountContext = createContext<((audio: HTMLAudioElement) => void) | null>(
   null,
 );
+
+/** Chromium has no AIFF demuxer, so a known audio extension does not make a file playable. */
+export function browserCanPlayAudio(file: { readonly name: string; readonly mimeType?: string }) {
+  const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase();
+  const type = mime?.startsWith("audio/")
+    ? mime
+    : audioMimeTypeFromExtension(file.name.slice(file.name.lastIndexOf(".")));
+  return type == null || document.createElement("audio").canPlayType(type) !== "";
+}
 
 type AudioPreviewProps = {
   readonly src: string;
