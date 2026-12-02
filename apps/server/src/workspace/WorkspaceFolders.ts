@@ -631,8 +631,9 @@ const make = Effect.gen(function* () {
                     allowNonZeroExit: true,
                   })
                   .pipe(
+                    // With `--quiet`, an unresolved HEAD exits 1; a broken repository exits 128.
                     Effect.map((result) =>
-                      result.exitCode === 0 ? folder : { ...folder, hasCommits: false },
+                      result.exitCode === 1 ? { ...folder, hasCommits: false } : folder,
                     ),
                     // Unknown: leave it to the worktree plan, which checks again.
                     Effect.orElseSucceed(() => folder),

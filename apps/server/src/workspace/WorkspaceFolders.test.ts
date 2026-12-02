@@ -486,9 +486,13 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
   );
   it.effect("marks a tracked repository that has no commit yet", () =>
     Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const workspaceRoot = yield* makeTempDir;
       const api = { name: "api", path: path.join(workspaceRoot, "api"), discovered: true };
+      // Git cannot read it, which says nothing about its commits.
+      const broken = { name: "broken", path: path.join(workspaceRoot, "broken"), discovered: true };
+      yield* fileSystem.makeDirectory(path.join(broken.path, ".git"), { recursive: true });
       const scratch = {
         name: "scratch",
         path: path.join(workspaceRoot, "scratch"),
@@ -502,6 +506,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         assert.deepEqual(yield* workspaceFolders.list({ projectId }), {
           folders: [
             { ...api, state: "git" },
+            { ...broken, state: "git" },
             { ...scratch, state: "git", hasCommits: false },
           ],
         });
