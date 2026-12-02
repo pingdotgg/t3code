@@ -37,7 +37,7 @@ import {
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "../../state/environments";
-import { useWorkflowEnvironmentIds } from "./useWorkflowEnvironmentIds";
+import { useWorkflowEnvironmentIds, useWorkflowsPending } from "./useWorkflowEnvironmentIds";
 import { PanelLayoutControls } from "../chat/PanelLayoutControls";
 import { PreviewPanelShell } from "../preview/PreviewPanelShell";
 import { Button } from "../ui/button";
@@ -84,14 +84,17 @@ export function WorkflowsPage() {
     workflowIds.includes(environment.environmentId),
   );
   const asked = search.env === undefined ? null : EnvironmentId.make(search.env);
+  const pending = useWorkflowsPending(asked);
   const turnedOff =
-    asked === null
+    !pending &&
+    (asked === null
       ? workflowIds.length === 0 && connectedIds.length > 0
-      : connectedIds.includes(asked) && !workflowIds.includes(asked);
+      : connectedIds.includes(asked) && !workflowIds.includes(asked));
   // An environment the address names is kept while it is away: its run and file mean nothing on
   // another server.
-  const environmentId =
-    asked !== null
+  const environmentId = pending
+    ? null
+    : asked !== null
       ? (connected.find((environment) => environment.environmentId === asked)?.environmentId ??
         null)
       : (connected.find((environment) => environment.environmentId === primaryEnvironmentId)
@@ -106,7 +109,7 @@ export function WorkflowsPage() {
   const pinned = environmentId ?? search.env;
   const env = pinned === undefined ? {} : { env: pinned };
   const away =
-    asked !== null && environmentId === null && !turnedOff
+    asked !== null && environmentId === null && !turnedOff && !pending
       ? (environments.find((environment) => environment.environmentId === asked)?.label ?? asked)
       : null;
   const run = search.run === undefined ? {} : { run: search.run };
@@ -373,6 +376,10 @@ export function WorkflowsPage() {
                 actions={fileActions}
               />
             </Suspense>
+          ) : pending ? (
+            <p className="p-6 text-sm text-muted-foreground" role="status">
+              {editing ? <T>Loading the workflow files…</T> : <T>Loading workflow runs…</T>}
+            </p>
           ) : away !== null ? (
             <WorkflowsEmpty
               title={gt`${{ name: away }} is not connected`}
