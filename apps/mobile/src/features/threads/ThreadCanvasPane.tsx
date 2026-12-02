@@ -1,7 +1,7 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { createCanvasBoardAtom, type CanvasIndexError } from "@t3tools/client-runtime/state/canvas";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import {
   CANVAS_FOLDER,
   CANVAS_INDEX_FILE,
@@ -24,7 +24,7 @@ import { SheetPane } from "../../components/ui/SheetPane";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { uuidv4 } from "../../lib/uuid";
-import { useAssetUrlState } from "../../state/assets";
+import { refreshAssetUrl, useAssetUrlState } from "../../state/assets";
 import { useEnvironmentPresentation } from "../../state/presentation";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentSession } from "../../state/session";
@@ -112,12 +112,13 @@ export function ThreadCanvasPane(props: {
         {state.kind === "ready" && viewportWidth > 0 ? (
           <CanvasWebBoard
             key={JSON.stringify([
-              reload,
               viewportWidth,
               locale,
               themeAppearance,
+              threadRef.environmentId,
+              threadRef.threadId,
+              cwd,
               state.frames,
-              addToChat !== undefined,
             ])}
             scheme={themeAppearance}
             viewportWidth={viewportWidth}
@@ -251,17 +252,29 @@ function CanvasWebBoard(props: {
   const [visible, setVisible] = useState<ReadonlyArray<number>>([]);
   const [failed, setFailed] = useState(false);
   const webView = useRef<WebView<object>>(null);
-  const source = {
+  const addToChatLabel = gt`Add to chat`;
+  const previewFailedLabel = gt`Unable to load file preview.`;
+  const addToChatEnabled = props.onAddToChat !== undefined;
+  const [source] = useState(() => ({
     html: canvasBoardDocument({
       frames: props.frames,
       viewportWidth: props.viewportWidth,
       secret,
       scheme: props.scheme,
-      addToChatLabel: props.onAddToChat ? gt`Add to chat` : null,
-      previewFailedLabel: gt`Unable to load file preview.`,
+      addToChatLabel,
+      previewFailedLabel,
     }),
     baseUrl: "about:blank",
-  };
+  }));
+  const frameResource = (index: number) => ({
+    _tag: "workspace-file" as const,
+    threadId: props.threadRef.threadId,
+    path: resolveWorkspaceFilePath(props.cwd, `${CANVAS_FOLDER}/${props.frames[index]!.file}`),
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- updates the mounted board without changing its document
+  useEffect(() => {
+    setCanvasAddToChatEnabled(webView.current, addToChatEnabled);
+  }, [addToChatEnabled]);
   const onMessage = (event: WebViewMessageEvent) => {
     let message: unknown;
     try {
@@ -284,16 +297,32 @@ function CanvasWebBoard(props: {
       Number.isInteger(value) &&
       value >= 0 &&
       value < props.frames.length;
-    if (message.kind === "visible" && Array.isArray(message.value)) {
+    if (message.kind === "ready") {
+      setCanvasAddToChatEnabled(webView.current, addToChatEnabled);
+    } else if (message.kind === "visible" && Array.isArray(message.value)) {
       setVisible([...new Set(message.value.filter(validIndex))].slice(0, MAX_LIVE_CANVAS_FRAMES));
     } else if (validIndex(message.value)) {
       const path = `${CANVAS_FOLDER}/${props.frames[message.value]!.file}`;
       if (message.kind === "open") props.onOpenFile(path);
       if (message.kind === "add") props.onAddToChat?.(path);
+      if (message.kind === "renew") {
+        void refreshAssetUrl(props.threadRef.environmentId, frameResource(message.value)).catch(
+          () => undefined,
+        );
+      }
     }
   };
   if (failed) {
-    return <CanvasMessage title={gt`Unable to load the canvas.`} onRetry={props.onRetry} />;
+    return (
+      <CanvasMessage
+        title={gt`Unable to load the canvas.`}
+        onRetry={() => {
+          setVisible([]);
+          setFailed(false);
+          props.onRetry();
+        }}
+      />
+    );
   }
   return (
     <>
@@ -323,41 +352,42 @@ function CanvasWebBoard(props: {
           index={index}
           webView={webView}
           revision={props.revision}
-          threadRef={props.threadRef}
-          path={resolveWorkspaceFilePath(
-            props.cwd,
-            `${CANVAS_FOLDER}/${props.frames[index]!.file}`,
-          )}
+          environmentId={props.threadRef.environmentId}
+          resource={frameResource(index)}
         />
       ))}
     </>
   );
 }
 
+function setCanvasAddToChatEnabled(view: WebView<object> | null, enabled: boolean) {
+  view?.injectJavaScript(`window.setCanvasAddToChatEnabled?.(${enabled}); true;`);
+}
+
 function CanvasFramePreview(props: {
   readonly index: number;
   readonly webView: RefObject<WebView<object> | null>;
   readonly revision: string;
-  readonly threadRef: ScopedThreadRef;
-  readonly path: string;
+  readonly environmentId: EnvironmentId;
+  readonly resource: Extract<AssetResource, { readonly _tag: "workspace-file" }>;
 }) {
-  const asset = useAssetUrlState(
-    props.threadRef.environmentId,
-    {
-      _tag: "workspace-file",
-      threadId: props.threadRef.threadId,
-      path: props.path,
-    },
-    props.revision,
-  );
+  const asset = useAssetUrlState(props.environmentId, props.resource, props.revision);
   const { index, webView } = props;
-  const url = asset._tag === "Success" ? asset.url : null;
-  const failed = asset._tag === "Failure";
+  const source =
+    asset._tag === "Success"
+      ? JSON.stringify({
+          url: asset.url,
+          revision: asset.fileRevision ?? props.revision,
+          expiresAt: asset.expiresAt,
+        })
+      : asset._tag === "Failure"
+        ? "null"
+        : undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sends the authorized asset URL to the board WebView
   useEffect(() => {
-    webView.current?.injectJavaScript(
-      `window.setCanvasPreview?.(${index}, ${JSON.stringify(url)}, ${failed}); true;`,
-    );
-  }, [index, url, failed, webView]);
+    if (source !== undefined) {
+      webView.current?.injectJavaScript(`window.setCanvasPreview?.(${index}, ${source}); true;`);
+    }
+  }, [index, source, webView]);
   return null;
 }

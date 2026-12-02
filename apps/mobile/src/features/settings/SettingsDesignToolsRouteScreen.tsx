@@ -13,7 +13,7 @@ import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime"
 import { isManagedSettingPath, type EnvironmentId, type McpServerConfig } from "@t3tools/contracts";
 import * as Equal from "effect/Equal";
 import { useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -33,12 +33,11 @@ import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-en
 export function SettingsDesignToolsRouteScreen() {
   const gt = useGT();
   const insets = useSafeAreaInsets();
-  const { selectedTargets } = useSettingsEnvironmentFilter();
-  const [selectedId, setSelectedId] = useState<EnvironmentId | null>(null);
-  const environment =
-    selectedId === null
-      ? selectedTargets[0]
-      : selectedTargets.find((entry) => entry.environmentId === selectedId);
+  const { selectedTargets, selectedProjectKey } = useSettingsEnvironmentFilter();
+  const firstId = selectedTargets[0]?.environmentId ?? null;
+  const [selectedId, setSelectedId] = useState<EnvironmentId | null>(firstId);
+  if (selectedId === null && firstId !== null) setSelectedId(firstId);
+  const environment = selectedTargets.find((entry) => entry.environmentId === selectedId);
 
   return (
     <SettingsScreen
@@ -73,6 +72,7 @@ export function SettingsDesignToolsRouteScreen() {
                 key={`${environment.environmentId}:${preset.name}`}
                 preset={preset}
                 environment={environment}
+                projectSelected={selectedProjectKey !== null}
               />
             ))}
             <PenDesignToolCard environment={environment.label} />
@@ -112,9 +112,11 @@ function PenDesignToolCard({ environment }: { readonly environment: string }) {
 function DesignToolCard({
   preset,
   environment,
+  projectSelected,
 }: {
   readonly preset: DesignToolPreset;
   readonly environment: SettingsTarget;
+  readonly projectSelected: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -127,24 +129,29 @@ function DesignToolCard({
     serverEnvironment.updateDesignTool.permissionAtom(environmentId, { patch: { mcpServers: {} } }),
   );
   const policy = serverConfig.managedPolicy;
-  const restriction =
-    policy && isManagedSettingPath(policy, `mcpServers.${name}`)
+  const restriction = projectSelected
+    ? gt`Environment-wide setting. Select All projects to change it.`
+    : policy && isManagedSettingPath(policy, `mcpServers.${name}`)
       ? gt`Managed by ${{ organization: policy.organization }}.`
       : !canWrite
         ? gt`This connection lacks permission to manage design tools.`
         : null;
+  const saveInFlight = useRef(false);
   const [saving, setSaving] = useState(false);
   const update = useAtomCommand(serverEnvironment.updateDesignTool, { reportFailure: true });
   const disabled = saving || restriction !== null;
 
   async function save(next: McpServerConfig | null) {
-    if (disabled || status === "custom") return;
+    if (disabled || status === "custom" || saveInFlight.current) return;
+    saveInFlight.current = true;
     setSaving(true);
     const result = await update({
       environmentId,
       input: { name, previous: saved ?? null, patch: { mcpServers: { [name]: next } } },
+    }).finally(() => {
+      saveInFlight.current = false;
+      setSaving(false);
     });
-    setSaving(false);
     if (isAtomCommandInterrupted(result)) return;
     if (result._tag === "Failure" || !Equal.equals(result.value.mcpServers[name] ?? null, next)) {
       Dialog.alert(gt`Could not save this design tool.`);
