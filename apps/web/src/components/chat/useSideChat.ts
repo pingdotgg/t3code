@@ -40,24 +40,45 @@ const UnconfirmedFork = Schema.fromJsonString(
 const decodeUnconfirmedFork = Schema.decodeOption(UnconfirmedFork);
 const encodeUnconfirmedFork = Schema.encodeSync(UnconfirmedFork);
 
+// Session storage outlives a reload; the in-memory copy covers storage that cannot be written.
+const unconfirmedForksInMemory = new Map<string, typeof UnconfirmedFork.Type>();
+
 function readUnconfirmedFork(threadRef: ScopedThreadRef) {
+  const key = unconfirmedForkKey(threadRef);
+  let stored: string | null = null;
   try {
-    const stored = window.sessionStorage.getItem(unconfirmedForkKey(threadRef));
-    return stored === null ? null : Option.getOrNull(decodeUnconfirmedFork(stored));
-  } catch {
-    return null;
-  }
+    stored = window.sessionStorage.getItem(key);
+  } catch {}
+  return (
+    (stored === null ? null : Option.getOrNull(decodeUnconfirmedFork(stored))) ??
+    unconfirmedForksInMemory.get(key) ??
+    null
+  );
 }
 
 function writeUnconfirmedFork(
   threadRef: ScopedThreadRef,
   fork: typeof UnconfirmedFork.Type | null,
 ) {
+  const key = unconfirmedForkKey(threadRef);
+  if (fork === null) unconfirmedForksInMemory.delete(key);
+  else unconfirmedForksInMemory.set(key, fork);
   try {
-    const key = unconfirmedForkKey(threadRef);
     if (fork === null) window.sessionStorage.removeItem(key);
     else window.sessionStorage.setItem(key, encodeUnconfirmedFork(fork));
   } catch {}
+}
+
+/** A stored fork whose side chat already got a run (say, from a duplicated tab) is not reused. */
+function readReusableFork(threadRef: ScopedThreadRef) {
+  const stored = readUnconfirmedFork(threadRef);
+  if (stored === null) return null;
+  const shell = readThreadShell(scopeThreadRef(threadRef.environmentId, stored.targetThreadId));
+  if (shell === null || (shell.latestRun === null && shell.latestUserMessageAt === null)) {
+    return stored;
+  }
+  writeUnconfirmedFork(threadRef, null);
+  return null;
 }
 
 export type SideChatMessage = Pick<
@@ -96,12 +117,19 @@ export function useSideChat(input: {
     const error = squashAtomCommandFailure(failure);
     input.onError(thrownErrorMessage(error, m) ?? fallback);
   };
-  const start = async (threadRef: ScopedThreadRef, message: SideChatMessage | undefined) => {
+  const start = async (
+    threadRef: ScopedThreadRef,
+    message: SideChatMessage | undefined,
+    reuseUnconfirmed = true,
+  ): Promise<boolean> => {
     const { runtimeMode, modelSelection } = input.readSettings();
-    const { targetThreadId, commandId } = readUnconfirmedFork(threadRef) ?? {
+    const reused = reuseUnconfirmed ? readReusableFork(threadRef) : null;
+    const { targetThreadId, commandId } = reused ?? {
       targetThreadId: newThreadId(),
       commandId: CommandId.make(randomUUID()),
     };
+    // Stored before sending so a reload while the fork is in flight still resends it.
+    writeUnconfirmedFork(threadRef, { targetThreadId, commandId });
     const fork = await forkSideChat({
       environmentId: threadRef.environmentId,
       input: {
@@ -112,10 +140,10 @@ export function useSideChat(input: {
         title: "Side chat",
       },
     });
-    writeUnconfirmedFork(
-      threadRef,
-      isAtomCommandOutcomeUnknown(fork) ? { targetThreadId, commandId } : null,
-    );
+    const outcomeUnknown =
+      fork._tag === "Failure" &&
+      (isAtomCommandOutcomeUnknown(fork) || isAtomCommandInterrupted(fork));
+    if (!outcomeUnknown) writeUnconfirmedFork(threadRef, null);
     if (fork._tag === "Failure") {
       reportFailure(fork, m(msg("Could not start a side chat.")));
       return false;
@@ -128,6 +156,8 @@ export function useSideChat(input: {
       });
     const targetRef = scopeThreadRef(threadRef.environmentId, targetThreadId);
     if (!(await waitForThreadShell(targetRef))) {
+      // The resent fork's side chat was deleted since; start a new one instead.
+      if (reused !== null) return start(threadRef, message, false);
       input.onError(m(msg("The side chat was created, but it did not reach this client.")));
       discard();
       return false;
