@@ -14,7 +14,7 @@ import type * as SqlError from "effect/sql/SqlError";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- a pure, synchronous retry-key hash; Digest would add a service.
 import * as NodeCrypto from "node:crypto";
 
-import { ownerLevel } from "../people/KinAccess.ts";
+import { isOwnerLevelSql, ownerLevel } from "../people/KinAccess.ts";
 import { validZone } from "../triggers/quietHold.ts";
 import { storedWorkHours } from "../triggers/quietHours.ts";
 import { dueWhenText, endOfDay, ownerZone, startOfDay } from "../work/recordRows.ts";
@@ -124,7 +124,7 @@ export const pageReaders = Effect.fn("KinPulse.pageReaders")(function* (
       p.work_hours_json AS hours, p.morning_json AS morning FROM kin_people p
     WHERE p.org_id = ${orgId} AND p.removed_at IS NULL
       AND ${only === undefined ? sql`1 = 1` : sql`p.person_id = ${only}`}
-      AND (p.access IN ('owner', 'co_owner') OR p.sees_clients = 1)
+      AND (${sql.literal(isOwnerLevelSql("p"))} OR p.sees_clients = 1)
       AND NOT EXISTS (SELECT 1 FROM kin_agents a WHERE a.org_id = p.org_id
         AND a.owner_person_id = p.person_id AND a.retired_at IS NULL)
     ORDER BY p.person_id`;

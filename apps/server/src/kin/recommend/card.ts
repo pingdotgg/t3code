@@ -14,7 +14,7 @@ import { KinConnections } from "../connections/ConnectionsService.ts";
 import { KinBudget } from "../lead/KinBudget.ts";
 import * as LeadProvision from "../lead/KinLeadProvision.ts";
 import { isOrgPaused } from "../lead/orgState.ts";
-import { accessSql } from "../people/KinAccess.ts";
+import { isOwnerLevelSql } from "../people/KinAccess.ts";
 import * as BankSenders from "../work/statements/bankSenders.ts";
 import type { RecommendPlan } from "../widgets/cardPlans.ts";
 import { DECLINE_QUIET_MS, onlyOwner, ruleContext, storedRows } from "./ledger.ts";
@@ -105,7 +105,7 @@ const subjectMoved = Effect.fn("KinRecommendCard.subjectMoved")(function* (
     }
     case "lead_access": {
       const [person] = yield* sql<{ name: string; ownerLevel: number }>`SELECT
-          p.display_name AS name, ${sql.literal(accessSql("p"))} IN ('owner', 'co_owner') AS "ownerLevel"
+          p.display_name AS name, ${sql.literal(isOwnerLevelSql("p"))} AS "ownerLevel"
         FROM kin_people p WHERE p.org_id = ${orgId} AND p.person_id = ${change.personId}`;
       const [agent] = yield* sql<{ name: string }>`SELECT name FROM kin_leads
         WHERE org_id = ${orgId} AND agent_id = ${change.agentId}`;

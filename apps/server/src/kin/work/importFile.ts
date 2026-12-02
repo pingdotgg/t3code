@@ -37,7 +37,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import { KinIdentity, type PersonIdentity } from "../chat/KinIdentity.ts";
-import { mayActAsOwner } from "../people/KinAccess.ts";
+import { requireOwnerLevel } from "../people/KinAccess.ts";
 import { sectionOnFor as sectionOn } from "../shell/KinShell.ts";
 import { DEALS_OFF } from "../shell/sections.ts";
 import { companyMoneyState } from "./companyProfile.ts";
@@ -1189,7 +1189,7 @@ const FILE_GONE = new KinChatError({
 const NOT_CHECKED = invalid("This isn't the file you checked. Check it again before importing.");
 
 /** The owner level, from the session; `guard` asks again inside the write's own transaction. */
-const ownerLevel = Effect.fn("KinImportFile.ownerLevel")(function* (
+const importer = Effect.fn("KinImportFile.ownerLevel")(function* (
   people: ReadonlyArray<PersonIdentity>,
   orgId: KinOrgId,
 ) {
@@ -1197,10 +1197,7 @@ const ownerLevel = Effect.fn("KinImportFile.ownerLevel")(function* (
   if (viewer.teammate) return yield* OWNERS_ONLY;
   const { owner } = yield* KinIdentity;
   const personId = viewer.person.personId;
-  const guard = mayActAsOwner(orgId, personId, owner).pipe(
-    workFailure,
-    Effect.flatMap((may) => (may ? Effect.void : Effect.fail(OWNERS_ONLY))),
-  );
+  const guard = requireOwnerLevel(orgId, personId, owner, OWNERS_ONLY).pipe(workFailure);
   return { personId, guard };
 });
 
@@ -1252,7 +1249,7 @@ export const check = Effect.fn("KinImportFile.check")(function* (
   people: ReadonlyArray<PersonIdentity>,
   input: KinImportCheckInput,
 ) {
-  const { personId } = yield* ownerLevel(people, input.orgId);
+  const { personId } = yield* importer(people, input.orgId);
   const { csv, batch, bytes, hash, ...file } = yield* fileOf(input.orgId, personId, input.file);
   const upload = file.upload ?? (yield* holdImportFile(input.orgId, personId, bytes, hash));
   const sample = (index: number) =>
@@ -1303,7 +1300,7 @@ export const apply = Effect.fn("KinImportFile.apply")(function* (
   people: ReadonlyArray<PersonIdentity>,
   input: KinImportApplyInput,
 ) {
-  const { personId, guard } = yield* ownerLevel(people, input.orgId);
+  const { personId, guard } = yield* importer(people, input.orgId);
   const { csv, batch, upload } = yield* fileOf(input.orgId, personId, input.file);
   if (batch !== input.batch) return yield* NOT_CHECKED;
   const resolved = yield* resolvedFor(
@@ -1346,7 +1343,7 @@ export const undo = Effect.fn("KinImportFile.undo")(function* (
   people: ReadonlyArray<PersonIdentity>,
   input: KinImportUndoInput,
 ) {
-  const { personId, guard } = yield* ownerLevel(people, input.orgId);
+  const { personId, guard } = yield* importer(people, input.orgId);
   const sql = yield* SqlClient.SqlClient;
   yield* sql.withTransaction(guard).pipe(workFailure);
   const done = yield* (yield* KinImport).undo(input.orgId, personId, input.batch, {
@@ -1397,7 +1394,7 @@ export const runs = Effect.fn("KinImportFile.runs")(function* (
   people: ReadonlyArray<PersonIdentity>,
   input: KinImportRunsInput,
 ) {
-  yield* ownerLevel(people, input.orgId);
+  yield* importer(people, input.orgId);
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{
     seq: number;

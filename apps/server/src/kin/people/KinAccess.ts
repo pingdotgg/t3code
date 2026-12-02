@@ -23,10 +23,13 @@ export const accessSql = (p: string) =>
     WHERE al.org_id = ${p}.org_id AND aa.owner_person_id = ${p}.person_id) THEN 'owner'
     ELSE 'member' END)`;
 
+/** SQL over a trusted row alias, for `sql.literal`: whether the row is owner-level. */
+export const isOwnerLevelSql = (p: string) => `${accessSql(p)} IN ('owner', 'co_owner')`;
+
 /** SQL over trusted column names, for `sql.literal`: `person` is an owner-level person of `org`. */
 export const ownerLevelSql = (org: string, person: string) =>
   `EXISTS (SELECT 1 FROM kin_people ol WHERE ol.org_id = ${org} AND ol.person_id = ${person}
-    AND ${accessSql("ol")} IN ('owner', 'co_owner'))`;
+    AND ${isOwnerLevelSql("ol")})`;
 
 const decodeAccess = Schema.decodeUnknownOption(KinPersonAccess);
 
@@ -218,6 +221,15 @@ export const mayActAsOwner = Effect.fn("KinAccess.mayActAsOwner")(function* (
   owner: { readonly personId: string },
 ) {
   return isOwnerHimself(owner, personId) || (yield* ownerLevel(orgId, personId));
+});
+
+export const requireOwnerLevel = Effect.fn("KinAccess.requireOwnerLevel")(function* (
+  orgId: KinOrgId,
+  personId: KinPersonId,
+  owner: { readonly personId: string },
+  refusal: KinChatError,
+) {
+  if (!(yield* mayActAsOwner(orgId, personId, owner))) return yield* refusal;
 });
 
 /**

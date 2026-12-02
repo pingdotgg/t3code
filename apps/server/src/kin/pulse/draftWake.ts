@@ -26,7 +26,7 @@ import * as KinEventQueue from "../lead/KinEventQueue.ts";
 import { CHIEF_OF_STAFF_DOMAIN, liveLead } from "../lead/orgLeads.ts";
 import * as Reach from "../lead/Reach.ts";
 import { directKey } from "../lead/LeadAccess.ts";
-import { ownerLevel } from "../people/KinAccess.ts";
+import { isOwnerLevelSql, ownerLevel } from "../people/KinAccess.ts";
 import { touchesOf } from "../work/touches.ts";
 import * as KinShell from "../shell/KinShell.ts";
 import { personQuietUntil, validZone } from "../triggers/quietHold.ts";
@@ -145,7 +145,7 @@ const stillDue = Effect.fnUntraced(function* (
         AND d.record_id = l.target AND d.register_id = 'deals'
         WHERE l.org_id = r.org_id AND l.record_id = r.record_id AND l.kind = 'record') AS deal,
       COALESCE(r.party_id, pr.party_id) IS NOT NULL AS client,
-      (p.sees_clients = 1 OR p.access IN ('owner', 'co_owner')) AS "seesClients",
+      (p.sees_clients = 1 OR ${sql.literal(isOwnerLevelSql("p"))}) AS "seesClients",
       -- A card a former holder's mailbox drew doesn't stand for theirs.
       EXISTS (SELECT 1 FROM kin_connection_asks k JOIN kin_connections c
           ON c.org_id = k.org_id AND c.connection_id = k.connection_id
@@ -221,7 +221,7 @@ const stillQuiet = Effect.fnUntraced(function* (
     standing: number;
     carded: number;
   }>`SELECT p.time_zone AS zone,
-      (p.sees_clients = 1 OR p.access IN ('owner', 'co_owner')) AS "seesClients",
+      (p.sees_clients = 1 OR ${sql.literal(isOwnerLevelSql("p"))}) AS "seesClients",
       EXISTS (SELECT 1 FROM kin_pulse_facts f WHERE f.org_id = r.org_id
         AND f.fact_key = ${factKey} AND f.subject_record_id = r.record_id
         AND f.cleared_at IS NULL) AS standing,
@@ -338,7 +338,7 @@ const stillPassed = Effect.fnUntraced(function* (
     asked: number;
     carded: number;
   }>`SELECT p.time_zone AS zone, m.date_at AS "dateAt",
-      (p.sees_clients = 1 OR p.access IN ('owner', 'co_owner')) AS "seesClients",
+      (p.sees_clients = 1 OR ${sql.literal(isOwnerLevelSql("p"))}) AS "seesClients",
       EXISTS (SELECT 1 FROM kin_records r WHERE r.org_id = m.org_id AND r.register_id = 'clients'
         AND r.record_id = COALESCE(m.party_id, pr.party_id) AND ${seenBy(sql, viewer)}) AS client,
       EXISTS (SELECT 1 FROM kin_pulse_facts f WHERE f.org_id = m.org_id
@@ -403,7 +403,7 @@ const stillUnplanned = Effect.fnUntraced(function* (
     declined: number;
     since: number;
   }>`SELECT p.time_zone AS zone,
-      (p.sees_clients = 1 OR p.access IN ('owner', 'co_owner')) AS "seesClients",
+      (p.sees_clients = 1 OR ${sql.literal(isOwnerLevelSql("p"))}) AS "seesClients",
       EXISTS (SELECT 1 FROM kin_pulse_facts f WHERE f.org_id = r.org_id
         AND f.fact_key = ${factKey} AND f.subject_record_id = r.record_id
         AND f.cleared_at IS NULL) AS standing,

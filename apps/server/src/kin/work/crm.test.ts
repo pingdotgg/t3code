@@ -4045,6 +4045,29 @@ it.effect(
     }).pipe(Effect.provide(layer)),
 );
 
+it.effect("Work refuses a save after a co-owner becomes a member", () =>
+  Effect.gen(function* () {
+    yield* seed;
+    const sql = yield* SqlClient.SqlClient;
+    const personId = KinPersonId.make("meera");
+    yield* sql`INSERT INTO kin_people (person_id, org_id, handle, display_name, created_at, access)
+      VALUES (${personId}, ${orgId}, 'meera', 'Meera', ${at}, 'co_owner')`;
+    const viewer = yield* OwnerWork.viewerOf([{ _tag: "person", orgId, personId }], orgId);
+    assert.isFalse(viewer.teammate);
+    yield* sql`UPDATE kin_people SET access = 'member' WHERE org_id = ${orgId} AND person_id = ${personId}`;
+
+    let wrote = false;
+    const result = yield* OwnerWork.asViewer(
+      viewer,
+      Effect.sync(() => {
+        wrote = true;
+      }),
+    ).pipe(Effect.result);
+    assert.deepEqual([result._tag, wrote], ["Failure", false]);
+    if (result._tag === "Failure") assert.strictEqual(result.failure, OwnerWork.ownerOnly);
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect(
   "a new client or prospect takes its first contact in the same save, for whoever may add both, or neither is made",
   () =>
