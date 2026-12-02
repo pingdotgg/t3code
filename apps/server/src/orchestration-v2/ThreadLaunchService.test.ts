@@ -3729,6 +3729,33 @@ it.effect(
   },
 );
 
+it.effect("an agent's launch from an Auto thread says the setup script was skipped and why", () => {
+  const harness = makeHarness();
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+    const launched = yield* launches.launch({
+      ...launchInput({
+        command: "launch:auto",
+        thread: "thread:auto",
+        message: "Start",
+        workspace: { type: "worktree", baseRef: "main", branch: "feature/auto" },
+      }),
+      runtimeMode: "auto",
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    yield* preparationSettled(launched.threadId);
+
+    const stage = (yield* tracker.get(launched.threadId))?.stages.find(
+      (candidate) => candidate.id === "setup-script",
+    );
+    assert.equal(harness.runSetup.mock.calls.length, 0);
+    // A bare "skipped" is what a project without a setup script records too.
+    assert.match(stage?.detail ?? "", /Full access/);
+  }).pipe(Effect.provide(harness.layer));
+});
+
 const concurrentTaskFolderUses = [
   "side chat",
   "side chat without a run",
