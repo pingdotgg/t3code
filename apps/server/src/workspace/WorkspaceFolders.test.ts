@@ -1,13 +1,17 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { ProjectId, type ProjectTrackedFolder } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
+import * as ServerConfig from "../config.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
 import * as WorkspaceFolders from "./WorkspaceFolders.ts";
 
@@ -43,7 +47,34 @@ const layerFor = (project?: {
       }),
     ),
     Layer.provideMerge(TaskFolderStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory))),
+    Layer.provideMerge(
+      GitVcsDriver.layer.pipe(
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-workspace-folders-" })),
+        Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
   );
+
+/** A real repository at `folder`, with one commit unless `unborn`. */
+const gitRepository = Effect.fnUntraced(function* (folder: string, unborn = false) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const git = yield* GitVcsDriver.GitVcsDriver;
+  const run = (...args: ReadonlyArray<string>) =>
+    git.execute({ operation: "workspace-folders-test", cwd: folder, args });
+  yield* fileSystem.makeDirectory(folder, { recursive: true });
+  yield* run("init", "-b", "main");
+  if (unborn) return;
+  yield* run(
+    "-c",
+    "user.name=Workspace folders",
+    "-c",
+    "user.email=workspace-folders@example.test",
+    "commit",
+    "--allow-empty",
+    "-m",
+    "initial",
+  );
+});
 
 // Resolved, so a symlinked temp directory does not show up as a second spelling of each path.
 const makeTempDir = Effect.gen(function* () {
@@ -51,6 +82,15 @@ const makeTempDir = Effect.gen(function* () {
   return yield* fileSystem.realPath(
     yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-workspace-folders-" }),
   );
+});
+
+it("matches reopened submodule sections by their decoded, case-sensitive names", () => {
+  const gitmodules = String.raw`
+[submodule.Legacy] path = stale
+[SUBMODULE "le\gacy"] path = real
+[submodule "Legacy"] path = another
+`;
+  assert.deepEqual(WorkspaceFolders.parseGitmodulesPaths(gitmodules), ["real", "another"]);
 });
 
 it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
@@ -61,11 +101,27 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       const tmp = yield* makeTempDir;
       const root = path.join(tmp, "wrapper");
       const outside = path.join(tmp, "outside");
+      // Labels are cut at 128 UTF-16 units; an emoji across the cut is left out whole.
+      const cut = `${"a".repeat(127)}🚀`;
+      const fits = `${"b".repeat(126)}🚀`;
+      const padded = `${" ".repeat(127)}🚀`;
       for (const folder of [
         ".git",
+        `${cut}/.git`,
+        `${fits}/.git`,
+        `${padded}/.git`,
         "api/.git",
         "web/.git",
+        "unrelated/.git",
         "sub/.git",
+        "libs/hash/.git",
+        "libs/semi/.git",
+        "libs/a#b/.git",
+        "libs/cont/.git",
+        "libs/inline/.git",
+        "extra/repo/.git",
+        "extra/joined/.git",
+        " notes",
         "notes",
         "src/svc/.git",
         "tree",
@@ -75,6 +131,9 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       ]) {
         yield* fileSystem.makeDirectory(path.join(root, folder), { recursive: true });
       }
+      if (!(yield* HostProcess.isWindows)) {
+        yield* fileSystem.makeDirectory(path.join(root, "trailing "), { recursive: true });
+      }
       yield* fileSystem.symlink(outside, path.join(root, "linked"));
       yield* fileSystem.symlink(root, path.join(root, "self"));
       // A worktree of `api`: its history is that repository's.
@@ -82,9 +141,31 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         path.join(root, "tree", ".git"),
         `gitdir: ${path.join(root, "api", ".git", "worktrees", "tree")}\n`,
       );
+      // Read as Git reads it: comments, quotes, escapes and keys outside `submodule` sections.
       yield* fileSystem.writeFileString(
         path.join(root, ".gitmodules"),
-        '[submodule "sub"]\n\tpath = sub\n\turl = https://example.test/sub.git\n',
+        [
+          "[include]",
+          "\tpath = extra/repo",
+          '[submodule "sub"]',
+          "\tpath = unrelated",
+          "\tpath = sub",
+          "\turl = https://example.test/sub.git",
+          '[submodule "hash"]',
+          "\tpath = libs/hash # pinned",
+          '[submodule "semi"]',
+          "\tpath = libs/semi ; pinned",
+          '[submodule "quoted"]',
+          '\tpath = "libs/a#b"',
+          '[submodule "cont"]',
+          "\tpath = libs/\\",
+          "cont",
+          '[submodule "inline"] path = libs/inline',
+          '[submodule "joined"]',
+          "\turl = https://example.test/joined.git\\",
+          "\tpath = extra/joined",
+          "",
+        ].join("\n"),
       );
       yield* fileSystem.writeFileString(
         path.join(root, "team.code-workspace"),
@@ -94,7 +175,10 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
             // Entries that lead nowhere take none of the room the real ones need.
             ${Array.from({ length: 130 }, (_, index) => `{ "path": "gone-${index}" },`).join("")}
             { "path": "api", "name": "API" },
+            { "path": " notes", "name": "Intended" },
+            { "path": "notes ", "name": "TrailingSpace" },
             { "path": "notes" },
+            { "path": "trailing /", "name": "TrailingSlash" },
             { "path": "../outside" },
             { "path": "gone" },
             { "path": "." },
@@ -115,16 +199,48 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
             source: "code-workspace",
           },
           {
+            path: path.join(root, " notes"),
+            name: "Intended",
+            isGitRepository: false,
+            source: "code-workspace",
+          },
+          {
             path: path.join(root, "notes"),
             name: "notes",
             isGitRepository: false,
             source: "code-workspace",
           },
           { path: outside, name: "outside", isGitRepository: true, source: "code-workspace" },
+          { path: path.join(root, padded), name: "🚀", isGitRepository: true, source: "child" },
+          {
+            path: path.join(root, cut),
+            name: "a".repeat(127),
+            isGitRepository: true,
+            source: "child",
+          },
+          { path: path.join(root, fits), name: fits, isGitRepository: true, source: "child" },
           // One level below a plain folder is looked into.
+          {
+            path: path.join(root, "extra", "joined"),
+            name: "joined",
+            isGitRepository: true,
+            source: "child",
+          },
+          {
+            path: path.join(root, "extra", "repo"),
+            name: "repo",
+            isGitRepository: true,
+            source: "child",
+          },
           {
             path: path.join(root, "src", "svc"),
             name: "svc",
+            isGitRepository: true,
+            source: "child",
+          },
+          {
+            path: path.join(root, "unrelated"),
+            name: "unrelated",
             isGitRepository: true,
             source: "child",
           },
@@ -282,7 +398,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       const shared = path.join(tmp, "shared");
       const worktree = path.join(tmp, "tree");
       // `lib` is checked out with a submodule of its own; `docs` was never initialized. A path
-      // listed twice is one submodule.
+      // listed twice is one submodule. Git reads config keys in any case, so `PATH` declares one.
       // `ext` is a symlink out of the repository, so what it leads to is no submodule of it.
       const gitmodules =
         '[submodule "lib"]\n\tpath = vendor/lib\n[submodule "docs"]\n\tpath = docs\n[submodule "again"]\n\tpath = vendor/lib\n[submodule "out"]\n\tpath = ext/x\n';
@@ -295,10 +411,10 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         yield* fileSystem.writeFileString(path.join(root, ".gitmodules"), gitmodules);
         yield* fileSystem.writeFileString(
           path.join(root, "vendor", "lib", ".gitmodules"),
-          '[submodule "deep"]\n\tpath = deep\n',
+          '[submodule "deep"]\n\tPATH = deep\n',
         );
       }
-      for (const directory of [inside.path, path.join(repository.path, ".git"), shared]) {
+      for (const directory of [inside.path, shared]) {
         yield* fileSystem.makeDirectory(directory, { recursive: true });
       }
       yield* fileSystem.symlink(shared, linked.path);
@@ -308,6 +424,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       yield* fileSystem.symlink(path.join(tmp, "elsewhere"), path.join(workspaceRoot, "ext"));
 
       yield* Effect.gen(function* () {
+        yield* gitRepository(repository.path);
         const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
         assert.deepEqual(yield* workspaceFolders.list({ projectId }), {
           folders: [
@@ -367,6 +484,36 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       );
     }),
   );
+  it.effect("marks a tracked repository that has no commit yet", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const workspaceRoot = yield* makeTempDir;
+      const api = { name: "api", path: path.join(workspaceRoot, "api"), discovered: true };
+      // Git cannot read it, which says nothing about its commits.
+      const broken = { name: "broken", path: path.join(workspaceRoot, "broken"), discovered: true };
+      yield* fileSystem.makeDirectory(path.join(broken.path, ".git"), { recursive: true });
+      const scratch = {
+        name: "scratch",
+        path: path.join(workspaceRoot, "scratch"),
+        discovered: true,
+      };
+
+      yield* Effect.gen(function* () {
+        yield* gitRepository(api.path);
+        yield* gitRepository(scratch.path, true);
+        const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
+        assert.deepEqual(yield* workspaceFolders.list({ projectId }), {
+          folders: [
+            { ...api, state: "git" },
+            { ...broken, state: "git" },
+            { ...scratch, state: "git", hasCommits: false },
+          ],
+        });
+      }).pipe(Effect.provide(layerFor({ workspaceRoot, trackedFolders: [] })));
+    }),
+  );
+
   it.effect("gives a task folder thread its worktrees, never the checkouts they came from", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -460,6 +607,47 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           { folders: [], extraRoots: [] },
         );
       }).pipe(Effect.provide(layerFor({ workspaceRoot: ctx, trackedFolders })));
+    }),
+  );
+  it.effect("gives a task folder thread the tracked repositories checked out in it later", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tmp = yield* makeTempDir;
+      const project = path.join(tmp, "project");
+      const taskRoot = path.join(tmp, "worktrees", "feature");
+      for (const name of ["web", "backend", "mobile"]) {
+        yield* fileSystem.makeDirectory(path.join(project, name, ".git"), { recursive: true });
+      }
+      yield* fileSystem.makeDirectory(path.join(taskRoot, "web"), { recursive: true });
+      yield* fileSystem.makeDirectory(path.join(taskRoot, "mobile"), { recursive: true });
+      // A linked worktree keeps `.git` as a file; `mobile` was never checked out.
+      yield* fileSystem.writeFileString(path.join(taskRoot, "web", ".git"), "gitdir: elsewhere\n");
+
+      yield* Effect.gen(function* () {
+        const taskFolders = yield* TaskFolderStore.TaskFolderStore;
+        const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
+        yield* taskFolders.put({
+          root: taskRoot,
+          projectId,
+          projectRoot: project,
+          anchor: project,
+          projectPath: taskRoot,
+          projectIsWorktree: true,
+          repositories: [],
+        });
+        assert.deepEqual(yield* workspaceFolders.forThread({ projectId, worktreePath: taskRoot }), {
+          folders: [
+            {
+              name: "web",
+              path: path.join(taskRoot, "web"),
+              isGitRepository: true,
+              repositoryPath: path.join(project, "web"),
+            },
+          ],
+          extraRoots: [],
+        });
+      }).pipe(Effect.provide(layerFor({ workspaceRoot: project, trackedFolders: [] })));
     }),
   );
 });

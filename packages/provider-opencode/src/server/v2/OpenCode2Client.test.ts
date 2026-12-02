@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Session } from "@opencode/client/effect";
+import { Session, SessionMessage } from "@opencode/client/effect";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -154,6 +154,37 @@ describe("OpenCode2Client message history", () => {
         recent:
           "metadata" in fields && "recent" in fields.metadata ? previous.id : (fields.recent ?? ""),
       });
+    }),
+  );
+
+  it.effect("decodes a native compaction read by id", () =>
+    Effect.gen(function* () {
+      const transport = Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.sync(() => {
+            assert.include(request.url, "/api/session/ses_repro/message/msg_repro089");
+            return HttpClientResponse.fromWeb(
+              request,
+              new Response(JSON.stringify({ data: compaction({ status: "completed" }) }), {
+                headers: { "content-type": "application/json" },
+              }),
+            );
+          }),
+        ),
+      );
+      const opencode = yield* OpenCode2Client.OpenCode2Client.pipe(
+        Effect.provide(OpenCode2Client.layer.pipe(Layer.provide(transport))),
+      );
+      const { client } = yield* opencode.connect({
+        baseUrl: "http://127.0.0.1:4096",
+        password: "test-password",
+      });
+      const message = yield* client.session.message.get({
+        sessionID: Session.ID.make("ses_repro"),
+        messageID: SessionMessage.ID.make("msg_repro089"),
+      });
+      assert.deepInclude(message, { type: "compaction", status: "completed", recent: "" });
     }),
   );
 
@@ -409,9 +440,21 @@ describe("OpenCode2Client usage limits", () => {
       assert.deepStrictEqual(first?.windows[3]?.providerIds, ["opencode", "console-custom"]);
       assert.deepStrictEqual(first?.windows[7]?.modelIds, []);
       assert.include(first?.windows[7]?.label ?? "", "Most used model");
-      assert.strictEqual(first?.credentialFingerprint, undefined);
+      // OpenCode reports no account email, so the workspace is what lets environments share a row.
+      assert.isString(first?.credentialFingerprint);
       workspace = "wrk_switched";
       const next = yield* api.usageLimits("/remote/project");
+      assert.notStrictEqual(next?.credentialFingerprint, first?.credentialFingerprint);
+      workspace = "wrk_remote";
+      const otherEnvironment = yield* opencode.connect({
+        baseUrl: "https://remote.example/prefix",
+        password: "remote-password",
+      });
+      assert.strictEqual(
+        (yield* otherEnvironment.usageLimits("/remote/project"))?.credentialFingerprint,
+        first?.credentialFingerprint,
+      );
+      workspace = "wrk_switched";
       assert.strictEqual(next?.externalUsage?.label, "wrk_switched");
       assert.strictEqual(next?.externalUsage?.url, "https://opencode.ai/console/wrk_switched");
       for (const url of [
@@ -495,8 +538,7 @@ describe("OpenCode2Client usage limits", () => {
         const result = yield* api.usageLimits("/remote");
         if (reason === undefined) assert.strictEqual(result, undefined);
         else assert.strictEqual(result?.unavailable?.reason, reason);
-        if ("data" in body && body.data === null)
-          assert.include(result?.unavailable?.message ?? "", "signed in");
+        if (reason === "unsupported") assert.strictEqual(result?.unavailable?.message, undefined);
         if ("message" in body)
           assert.include(result?.unavailable?.message ?? "", "OpenCode Console budgets");
       }
