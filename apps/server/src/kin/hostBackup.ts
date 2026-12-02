@@ -19,6 +19,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { dreamRetryPending } from "./dreaming/retryWindow.ts";
 import { ownerPrivateChat } from "./chat/ownerPrivateChat.ts";
 import * as Repository from "./chat/KinChatRepository.ts";
 import * as Chat from "./chat/KinChatService.ts";
@@ -272,6 +273,11 @@ export const checkDreamNotice = Effect.fn("KinHostBackup.checkDreamNotice")(func
     WHERE org_id = ${orgId} AND status IN ('failed', 'succeeded')
     ORDER BY owner_date DESC LIMIT ${DREAM_NIGHTS_NOTICE}`;
   const latest = runs[0];
+  if (
+    latest !== undefined &&
+    (yield* dreamRetryPending(orgId, latest, yield* Clock.currentTimeMillis))
+  )
+    return;
   const writeFailure =
     latest?.status === "failed" ? savedMemoryWriteFailure(latest.failure ?? "") : undefined;
   const failing =

@@ -898,6 +898,116 @@ it.live(
     ),
 );
 
+const retryNight = Date.parse("2026-11-10T03:00:00Z");
+
+it.effect.each([false, true])(
+  "drain retries the same failed night after two hours (previous failures: %s)",
+  (previousFailures) =>
+    TestClock.setTime(retryNight).pipe(
+      Effect.andThen(
+        fixture(({ behave, turns, notices }) =>
+          Effect.gen(function* () {
+            const sql = yield* SqlClient.SqlClient;
+            const runner = yield* DreamRunner.DreamRunner;
+            if (previousFailures)
+              for (const date of ["2026-11-08", "2026-11-09"])
+                yield* sql`INSERT INTO kin_dream_runs
+                  (org_id, owner_date, dream_id, full, status, branch, material_from, material_until, started_at, ended_at)
+                  VALUES (${orgId}, ${date}, ${date}, 0, 'failed', ${`dream/${date}`}, 0, 0, 0, 0)`;
+            yield* seedFires([["night", "dream_full", retryNight]]);
+            behave("failed-turn");
+            yield* runner.drain(orgId);
+            expect(yield* pending()).toEqual(["night"]);
+            expect(turns).toHaveLength(1);
+            expect((yield* runRow()).at(-1)).toMatchObject({
+              status: "failed",
+              endedAt: retryNight,
+            });
+            expect(notices).toEqual([]);
+
+            yield* TestClock.adjust("1 hour");
+            yield* runner.drain(orgId);
+            expect(yield* pending()).toEqual(["night"]);
+            expect(turns).toHaveLength(1);
+
+            behave("good");
+            yield* TestClock.adjust("1 hour");
+            yield* runner.drain(orgId);
+            expect(turns).toHaveLength(2);
+            const rows = yield* runRow();
+            expect(rows).toHaveLength(previousFailures ? 3 : 1);
+            expect(rows.at(-1)).toMatchObject({ status: "succeeded", failure: null });
+            expect(yield* pending()).toEqual([]);
+            expect(notices).toEqual([]);
+          }),
+        ),
+      ),
+    ),
+);
+
+it.effect("drain stops retries at 08:00 and counts three failed tries as one night", () =>
+  TestClock.setTime(retryNight).pipe(
+    Effect.andThen(
+      fixture(({ behave, turns, notices }) =>
+        Effect.gen(function* () {
+          const runner = yield* DreamRunner.DreamRunner;
+          yield* seedFires([["night", "dream_full", retryNight]]);
+          behave("failed-turn");
+          yield* runner.drain(orgId);
+          for (const tries of [2, 3]) {
+            yield* TestClock.adjust("2 hours");
+            yield* runner.drain(orgId);
+            expect(turns).toHaveLength(tries);
+            expect(yield* pending()).toEqual(["night"]);
+          }
+          yield* TestClock.adjust("1 hour");
+          yield* runner.drain(orgId);
+          expect(turns).toHaveLength(3);
+          expect(yield* pending()).toEqual([]);
+          const rows = yield* runRow();
+          expect(rows).toHaveLength(1);
+          expect(rows[0]).toMatchObject({ status: "failed" });
+          expect(notices).toEqual([]);
+        }),
+      ),
+    ),
+  ),
+);
+
+it.effect("a stale running night waits two hours from recovery before retrying", () =>
+  TestClock.setTime(retryNight).pipe(
+    Effect.andThen(
+      fixture(({ turns }) =>
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const runner = yield* DreamRunner.DreamRunner;
+          const due = retryNight - 60 * 60 * 1_000;
+          yield* seedFires([["night", "dream_full", due]]);
+          yield* sql`INSERT INTO kin_dream_runs
+            (org_id, owner_date, dream_id, full, status, branch, material_from, material_until, started_at)
+            VALUES (${orgId}, '2026-11-10', 'stale', 1, 'running', 'dream/2026-11-10', 0, ${due}, ${due})`;
+          yield* runner.drain(orgId);
+          expect(turns).toEqual([]);
+          expect(yield* pending()).toEqual(["night"]);
+          expect((yield* runRow())[0]).toMatchObject({
+            status: "failed",
+            endedAt: retryNight,
+            failure: "The server restarted during the dream",
+          });
+          yield* TestClock.adjust("1 hour");
+          yield* runner.drain(orgId);
+          expect(turns).toEqual([]);
+          yield* TestClock.adjust("1 hour");
+          yield* runner.drain(orgId);
+          expect(turns).toHaveLength(1);
+          expect((yield* runRow())[0]?.status).toBe("succeeded");
+          expect(yield* pending()).toEqual([]);
+        }),
+      ),
+    ),
+  ),
+);
+
 it.live.each(["paused", "over budget"] as const)(
   "drain leaves a due dream fire pending while the org is %s",
   (reason) =>
