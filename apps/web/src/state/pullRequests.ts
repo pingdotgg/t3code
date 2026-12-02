@@ -374,7 +374,13 @@ export function rememberPullRequestListAnswer(
   const key = listScopeKey(input);
   try {
     sweepLegacySnapshots(storage);
-    const scope = readListScope(storage, key);
+    const index = Option.getOrElse(
+      decodeListScopeIndex(storage.getItem(LIST_SCOPE_INDEX_KEY)),
+      () => [],
+    );
+    const kept = [key, ...index.filter((held) => held !== key)];
+    // Another tab may have written while this update was prepared.
+    const latestScope = readListScope(storage, key);
     // An answer for some projects replaces only their rows. A repository this environment no
     // longer owns stays covered until the environment that took it over answers; the next answer
     // for all of the environment's projects, which every cold start asks for, drops them.
@@ -382,25 +388,21 @@ export function rememberPullRequestListAnswer(
     const retained =
       assigned === undefined
         ? []
-        : (scope[target.environmentId]?.entries ?? []).filter(
+        : (latestScope[target.environmentId]?.entries ?? []).filter(
             (entry) => !assigned.has(entry.projectId),
           );
+    // The fresh rows come first, so retained rows only fill what is left of the page.
+    const entries = [...answer.entries, ...retained].slice(0, LIST_ANSWER_MAX_ENTRIES);
     const encoded = encodeListScope({
-      ...scope,
+      ...latestScope,
       [target.environmentId]: {
         ...answer,
-        // The fresh rows come first, so retained rows only fill what is left of the page.
-        entries: [...answer.entries, ...retained].slice(0, LIST_ANSWER_MAX_ENTRIES),
+        entries,
         errors: [],
         nextCursors: {},
       },
     });
     if (Option.isNone(encoded)) return;
-    const index = Option.getOrElse(
-      decodeListScopeIndex(storage.getItem(LIST_SCOPE_INDEX_KEY)),
-      () => [],
-    );
-    const kept = [key, ...index.filter((held) => held !== key)];
     for (const evicted of kept.slice(LIST_SCOPE_MAX_KEPT)) storage.removeItem(evicted);
     storage.setItem(key, encoded.value);
     storage.setItem(LIST_SCOPE_INDEX_KEY, JSON.stringify(kept.slice(0, LIST_SCOPE_MAX_KEPT)));

@@ -630,6 +630,32 @@ describe("pull request list answers across a reload", () => {
     expect(restored?.nextCursors).toEqual({});
   });
 
+  it("merges a concurrent environment answer before writing a scope", () => {
+    const storage = makeStorage();
+    const getItem = storage.getItem;
+    let concurrentWritePending = true;
+    storage.getItem = (key) => {
+      if (key === "t3.pullRequests.listScopes" && concurrentWritePending) {
+        concurrentWritePending = false;
+        rememberPullRequestListAnswer(
+          storage,
+          { environmentId: remote, input },
+          answer([listEntry(2, "2026-07-03T00:00:00Z")], "gitlab.com"),
+        );
+      }
+      return getItem(key);
+    };
+
+    rememberPullRequestListAnswer(storage, { environmentId: local, input }, answer([listEntry(1)]));
+
+    expect(
+      restorePullRequestList(storage, [
+        { environmentId: local, input },
+        { environmentId: remote, input },
+      ])?.entries.map((row) => row.number),
+    ).toEqual([2, 1]);
+  });
+
   it("falls back to a fresh read when the browser blocks storage", () => {
     vi.stubGlobal("window", {
       get localStorage(): Storage {
