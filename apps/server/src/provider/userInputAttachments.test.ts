@@ -802,6 +802,20 @@ describe("question answer paths", () => {
           parts: {
             "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
             "book.opf":
+              '<package><manifest><item id="a" href="departures.data" media-type="application/xhtml+xml"/><item id="b" href="arrivals" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>',
+            "departures.data":
+              '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Take the 07:15 ferry.</p></body></html>',
+            arrivals:
+              '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Meet at Pier 8.</p></body></html>',
+          },
+          expected: ["## Chapter 1\nTake the 07:15 ferry.\n\n## Chapter 2\nMeet at Pier 8."],
+          absent: ["Skipped document part"],
+        },
+        {
+          ext: "epub",
+          parts: {
+            "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
+            "book.opf":
               '<package><manifest><item id="schedule" href="schedule.csv" media-type="text/csv" fallback="data"/>' +
               '<item id="data" href="schedule.xml" media-type="application/vnd.example.schedule+xml" fallback="book"/>' +
               '<item id="book" href="schedule.dtb" media-type="application/x-dtbook+xml" fallback="text"/>' +
