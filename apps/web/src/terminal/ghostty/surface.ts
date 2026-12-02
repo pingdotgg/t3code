@@ -1,5 +1,5 @@
 import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
-import { isMacPlatform } from "../../lib/utils";
+import { isMacPlatform, isWindowsPlatform } from "../../lib/utils";
 import { SELECTION_MULTI_CLICK_INTERVAL_MS } from "../../lib/selectionActions";
 import { collectWrappedTerminalLinkLine, extractTerminalLinks } from "../../terminal-links";
 import {
@@ -373,7 +373,7 @@ export function applyTerminalCopyEvent(
   return { preventDefault: true, claimWriteFallback: true };
 }
 
-function isTerminalPasteShortcut(
+export function isTerminalPasteShortcut(
   event: Pick<KeyboardEvent, "altKey" | "code" | "ctrlKey" | "key" | "metaKey" | "shiftKey">,
   platform = navigator.platform,
 ) {
@@ -382,7 +382,11 @@ function isTerminalPasteShortcut(
     return event.shiftKey && !event.ctrlKey && !event.metaKey;
   }
   if (!keys.has("v")) return false;
-  return isMacPlatform(platform) ? event.metaKey : event.ctrlKey && event.shiftKey;
+  if (isMacPlatform(platform)) return event.metaKey;
+  if (!event.ctrlKey) return false;
+  // Windows terminals paste on plain Ctrl+V; Linux terminals send ^V, which vim and readline bind.
+  // AltGr reports Ctrl+Alt on Windows, so Alt keeps the key for the layout's character.
+  return event.shiftKey || (isWindowsPlatform(platform) && !event.altKey && !event.metaKey);
 }
 
 // X11/Wayland expects middle-click paste; macOS and Windows use it for autoscroll.

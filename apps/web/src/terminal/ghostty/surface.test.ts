@@ -13,6 +13,7 @@ import {
   clearPrimedTerminalCopyInput,
   isTerminalCompositionKey,
   isTerminalCopyShortcut,
+  isTerminalPasteShortcut,
   primeTerminalCopyInput,
   resolveTerminalMouseData,
   terminalLinkAtPositionWithRange,
@@ -510,6 +511,35 @@ describe("GhosttyTerminalSurface visibility", () => {
     if (first === "clipboard") paste(surface, "echo hi");
 
     expect(harness.onData.mock.calls).toEqual([["echo hi"]]);
+  });
+
+  // regression: #42686 Ctrl+V on a Windows client sent ^V to WSL and remote shells instead of pasting
+  it("pastes once on plain Ctrl+V on Windows and sends no ^V", async () => {
+    const harness = createHarness();
+    const read = Promise.resolve("echo hi");
+    vi.stubGlobal("navigator", { platform: "Win32", clipboard: { readText: () => read } });
+    const surface = await harness.create({ beforeKey: () => true });
+
+    const event = key(surface, "v", "KeyV", { ctrlKey: true });
+    paste(surface, "echo hi");
+    await read;
+    key(surface, "v", "KeyV", { ctrlKey: true }, "keyup");
+
+    // An unprevented keydown is what lets the browser fire the native paste.
+    expect(event.defaultPrevented).toBe(false);
+    expect(harness.onData.mock.calls).toEqual([["echo hi"]]);
+  });
+
+  it("sends ^V on plain Ctrl+V on Linux, where vim and readline bind it", async () => {
+    const harness = createHarness();
+    const readText = vi.fn(() => Promise.resolve("echo hi"));
+    vi.stubGlobal("navigator", { platform: "Linux x86_64", clipboard: { readText } });
+    const surface = await harness.create({ beforeKey: () => true });
+
+    key(surface, "v", "KeyV", { ctrlKey: true });
+
+    expect(readText).not.toHaveBeenCalled();
+    expect(harness.onData.mock.calls).toEqual([["\x16"]]);
   });
 
   it.each(["V keyup", "blur", "Meta keyup without V keyup"])(
@@ -1095,6 +1125,33 @@ describe("isTerminalCopyShortcut", () => {
   it("uses the produced character instead of the physical key position", () => {
     expect(isTerminalCopyShortcut(event({ key: "C", metaKey: true }), "MacIntel")).toBe(true);
     expect(isTerminalCopyShortcut(event({ key: "j", metaKey: true }), "MacIntel")).toBe(false);
+  });
+});
+
+describe("isTerminalPasteShortcut", () => {
+  const event = (overrides: Partial<Parameters<typeof isTerminalPasteShortcut>[0]> = {}) => ({
+    altKey: false,
+    code: "KeyV",
+    ctrlKey: true,
+    key: "v",
+    metaKey: false,
+    shiftKey: false,
+    ...overrides,
+  });
+
+  it("pastes on plain Ctrl+V only on Windows", () => {
+    expect(isTerminalPasteShortcut(event(), "Win32")).toBe(true);
+    expect(isTerminalPasteShortcut(event(), "Linux x86_64")).toBe(false);
+    expect(isTerminalPasteShortcut(event(), "MacIntel")).toBe(false);
+  });
+
+  it("keeps Ctrl+Shift+V as paste on Windows and Linux", () => {
+    expect(isTerminalPasteShortcut(event({ key: "V", shiftKey: true }), "Win32")).toBe(true);
+    expect(isTerminalPasteShortcut(event({ key: "V", shiftKey: true }), "Linux x86_64")).toBe(true);
+  });
+
+  it("leaves AltGr+V on Windows to the keyboard layout", () => {
+    expect(isTerminalPasteShortcut(event({ altKey: true }), "Win32")).toBe(false);
   });
 });
 
