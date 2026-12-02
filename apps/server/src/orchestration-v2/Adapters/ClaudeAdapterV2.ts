@@ -14966,10 +14966,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                         active?.nativeThreadId === context.nativeThreadId
                           ? runningClaudeTurnTokenUsage(active.requests).otherUsage
                           : undefined;
-                      resultLedgerUsage.set(message, {
-                        inputTokens: main.inputTokens + (other?.inputTokens ?? 0),
-                        outputTokens: main.outputTokens + (other?.outputTokens ?? 0),
-                      });
+                      // Without an anchor and no streamed helper usage, only the result counts.
+                      if (
+                        context.modelLedger !== undefined ||
+                        (other?.inputTokens ?? 0) + (other?.outputTokens ?? 0) > 0
+                      )
+                        resultLedgerUsage.set(message, {
+                          inputTokens: main.inputTokens + (other?.inputTokens ?? 0),
+                          outputTokens: main.outputTokens + (other?.outputTokens ?? 0),
+                        });
                     } else if (growth !== undefined) {
                       resultLedgerUsage.set(message, growth);
                     }
