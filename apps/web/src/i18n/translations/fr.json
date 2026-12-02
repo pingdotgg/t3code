@@ -22345,5 +22345,9 @@
   "9ed416604a3e6a5f": "L’historique de la conversation est conservé. Les fichiers restent dans leur dossier actuel.",
   "6837963e9a802a65": "Dossier actuel",
   "cf13d3cec58613fb": "Aucun projet",
-  "dbdefddd97dbdbac": "Déplacer le fil"
+  "dbdefddd97dbdbac": "Déplacer le fil",
+  "95f3a7ad59db26a2": [["title"], ", position ", ["position"], " sur ", ["count"], "."],
+  "c501b5e4aff07468": "Réorganisation annulée.",
+  "1dc2272a6a012cfd": "Utilisez les flèches haut et bas pour déplacer cette tâche.",
+  "640ef61ba6165793": ["Réordonner ", ["item"]]
 }

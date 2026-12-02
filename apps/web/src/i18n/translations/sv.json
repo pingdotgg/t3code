@@ -22100,5 +22100,9 @@
   "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
   "6837963e9a802a65": "Nuvarande mapp",
   "cf13d3cec58613fb": "Inget projekt",
-  "dbdefddd97dbdbac": "Flytta tråd"
+  "dbdefddd97dbdbac": "Flytta tråd",
+  "95f3a7ad59db26a2": [["title"], ", plats ", ["position"], " av ", ["count"], "."],
+  "c501b5e4aff07468": "Ändringen av ordningen avbröts.",
+  "1dc2272a6a012cfd": "Använd uppåt- och nedåtpilarna för att flytta den här uppgiften.",
+  "640ef61ba6165793": ["Ändra ordning på ", ["item"]]
 }

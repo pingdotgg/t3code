@@ -23844,5 +23844,9 @@
   "9ed416604a3e6a5f": "Historia rozmowy zostanie w wątku. Pliki pozostaną w bieżącym folderze.",
   "6837963e9a802a65": "Bieżący folder",
   "cf13d3cec58613fb": "Brak projektu",
-  "dbdefddd97dbdbac": "Przenieś wątek"
+  "dbdefddd97dbdbac": "Przenieś wątek",
+  "95f3a7ad59db26a2": [["title"], ", pozycja ", ["position"], " z ", ["count"], "."],
+  "c501b5e4aff07468": "Anulowano zmianę kolejności.",
+  "1dc2272a6a012cfd": "Użyj strzałek w górę i w dół, aby przenieść to zadanie.",
+  "640ef61ba6165793": ["Zmień pozycję: ", ["item"]]
 }

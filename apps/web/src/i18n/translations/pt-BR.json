@@ -22250,5 +22250,9 @@
   "9ed416604a3e6a5f": "O histórico da conversa é mantido. Os arquivos ficam na pasta atual.",
   "6837963e9a802a65": "Pasta atual",
   "cf13d3cec58613fb": "Nenhum projeto",
-  "dbdefddd97dbdbac": "Mover thread"
+  "dbdefddd97dbdbac": "Mover thread",
+  "95f3a7ad59db26a2": [["title"], ", posição ", ["position"], " de ", ["count"], "."],
+  "c501b5e4aff07468": "Reordenação cancelada.",
+  "1dc2272a6a012cfd": "Use as setas para cima e para baixo para mover esta tarefa.",
+  "640ef61ba6165793": ["Reordenar ", ["item"]]
 }

@@ -22304,5 +22304,9 @@
   "9ed416604a3e6a5f": "Der Gesprächsverlauf bleibt im Thread. Die Dateien bleiben in ihrem aktuellen Ordner.",
   "6837963e9a802a65": "Aktueller Ordner",
   "cf13d3cec58613fb": "Kein Projekt",
-  "dbdefddd97dbdbac": "Thread verschieben"
+  "dbdefddd97dbdbac": "Thread verschieben",
+  "95f3a7ad59db26a2": [["title"], ", Position ", ["position"], " von ", ["count"], "."],
+  "c501b5e4aff07468": "Neuordnung abgebrochen.",
+  "1dc2272a6a012cfd": "Verwende die Pfeiltasten nach oben und unten, um diese Aufgabe zu verschieben.",
+  "640ef61ba6165793": [["item"], " neu anordnen"]
 }
