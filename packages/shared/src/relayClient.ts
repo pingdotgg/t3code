@@ -506,8 +506,12 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
       ),
     );
     const contentLength = Option.getOrUndefined(Headers.get(response.headers, "content-length"));
+    const contentEncoding = Option.getOrUndefined(
+      Headers.get(response.headers, "content-encoding"),
+    );
     const parsedContentLength = contentLength === undefined ? undefined : Number(contentLength);
     const totalBytes =
+      (contentEncoding === undefined || contentEncoding.trim().toLowerCase() === "identity") &&
       parsedContentLength !== undefined &&
       Number.isSafeInteger(parsedContentLength) &&
       parsedContentLength > 0
