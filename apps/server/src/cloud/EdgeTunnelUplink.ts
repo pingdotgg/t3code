@@ -26,7 +26,11 @@ import {
 } from "@t3tools/shared/edgeMux";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 import * as Base64Url from "effect/encoding/Base64Url";
-import { WebSocket as UndiciWebSocket } from "undici";
+import { createRequire } from "node:module";
+import type * as Undici from "undici";
+
+// undici is external to the CLI bundle; Node single-executables load it from disk via createRequire.
+const requireUndici = createRequire(import.meta.url);
 
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "[::1]", "localhost"]);
 const HOP_BY_HOP_HEADERS = new Set([
@@ -271,6 +275,7 @@ const defaultWebSocketFactory: EdgeUplinkWebSocketFactory = (url, options) => {
       : typeof options.protocols === "string"
         ? [options.protocols]
         : [...options.protocols];
+  const { WebSocket: UndiciWebSocket } = requireUndici("undici") as typeof Undici;
   return new UndiciWebSocket(url, {
     ...(protocols ? { protocols } : {}),
     ...(options?.headers ? { headers: options.headers } : {}),
