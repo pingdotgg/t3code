@@ -130,6 +130,9 @@ describe("GitHubCredentials", () => {
       const picked = yield* credentials.get("github.com");
       expect(Redacted.value(picked.token)).toBe("token-for-work");
       expect(picked.account).toBe("work");
+      const hint = GitHubCredentials.credentialAccessHint(picked);
+      expect(hint).toContain("the gh account work for github.com");
+      expect(hint).not.toContain(Redacted.value(picked.token));
 
       yield* settings.update({
         sourceControlHosts: { github: { hosts: { "github.com": { enabled: false } } } },
