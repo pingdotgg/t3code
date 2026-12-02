@@ -1,4 +1,6 @@
 import * as NodeNet from "node:net";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- pipeline is what flushes a socket's pending writes before ending it.
+import * as NodeStream from "node:stream";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -17,6 +19,18 @@ export interface ReverseForwardGate {
   readonly port: number;
   readonly open: Effect.Effect<void>;
 }
+
+// pipeline ends each destination only after its pending writes flush, and destroys both on an
+// error or premature close; destroying on either side's close would drop a backpressured reply.
+export const relayBothWays = (client: NodeStream.Duplex, upstream: NodeStream.Duplex) => {
+  const destroyBoth = () => {
+    client.destroy();
+    upstream.destroy();
+  };
+  for (const stream of [client, upstream]) stream.on("error", destroyBoth);
+  NodeStream.pipeline(client, upstream, () => undefined);
+  NodeStream.pipeline(upstream, client, () => undefined);
+};
 
 /**
  * A loopback listener for ssh's -R target that refuses every connection until opened, then
@@ -38,17 +52,9 @@ export const make = Effect.fn("ReverseForwardGate.make")(function* (backendPort:
     }
     // Half-open both ways so a client that ends after its request still reads the reply.
     const upstream = NodeNet.connect({ host: "127.0.0.1", port: backendPort, allowHalfOpen: true });
-    const closeBoth = () => {
-      client.destroy();
-      upstream.destroy();
-    };
-    for (const socket of [client, upstream]) {
-      track(socket);
-      socket.on("error", closeBoth);
-      socket.on("close", closeBoth);
-    }
-    client.pipe(upstream);
-    upstream.pipe(client);
+    track(client);
+    track(upstream);
+    relayBothWays(client, upstream);
   };
   const server = yield* Effect.acquireRelease(
     Effect.callback<NodeNet.Server, ReverseForwardGateError>((resume) => {

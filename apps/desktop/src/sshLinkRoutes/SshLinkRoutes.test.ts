@@ -127,6 +127,7 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     readonly remoteListeners?: (remotePort: number) => string | null;
     readonly beforeWrite?: (data: string) => Effect.Effect<void, PlatformError.PlatformError>;
     readonly holdGateOpen?: Deferred.Deferred<void>;
+    readonly beforeLocalProbe?: () => Effect.Effect<void>;
   } = {},
 ) {
   const spawned: FakeChild[] = [];
@@ -229,17 +230,23 @@ const makeHarness = Effect.fn("makeHarness")(function* (
     Effect.suspend(() => {
       const port = Number(new URL(request.url).port);
       if (port !== MAIN_TUNNEL_PORT) Queue.offerUnsafe(localProbes, port);
+      const beforeProbe =
+        port === MAIN_TUNNEL_PORT ? Effect.void : (options.beforeLocalProbe?.() ?? Effect.void);
       const environmentId = port === MAIN_TUNNEL_PORT ? ENVIRONMENT_ID : answers.get(port);
-      return environmentId === undefined
-        ? Effect.fail(
-            new HttpClientError.HttpClientError({
-              reason: new HttpClientError.TransportError({
-                request,
-                description: `connect ECONNREFUSED 127.0.0.1:${port}`,
-              }),
-            }),
-          )
-        : Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({ environmentId })));
+      return beforeProbe.pipe(
+        Effect.andThen(() =>
+          environmentId === undefined
+            ? Effect.fail(
+                new HttpClientError.HttpClientError({
+                  reason: new HttpClientError.TransportError({
+                    request,
+                    description: `connect ECONNREFUSED 127.0.0.1:${port}`,
+                  }),
+                }),
+              )
+            : Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({ environmentId }))),
+        ),
+      );
     }),
   );
 
@@ -781,6 +788,54 @@ describe("SshLinkRoutes", () => {
           }),
         );
       }),
+  );
+
+  it.effect("revalidate leaves alone the attempt that replaced the one it was probing", () =>
+    Effect.gen(function* () {
+      let listeners: (remotePort: number) => string | null = loopbackListener;
+      let holdProbe: Deferred.Deferred<void> | undefined;
+      const probeStarted = yield* Deferred.make<void>();
+      const harness = yield* makeHarness({
+        remoteListeners: (port) => listeners(port),
+        beforeLocalProbe: () =>
+          holdProbe === undefined
+            ? Effect.void
+            : Deferred.succeed(probeStarted, undefined).pipe(
+                Effect.andThen(Deferred.await(holdProbe)),
+              ),
+      });
+      harness.answers.set(LOCAL_PORT, ENVIRONMENT_ID);
+      yield* withRoutes(harness, (routes) =>
+        Effect.gen(function* () {
+          yield* routes.ensure(bootstrapFor());
+          const first = yield* Queue.take(harness.spawns);
+          yield* whileTimePasses(awaitRoute(routes, (route) => route?.status === "ready"));
+
+          const releaseProbe = yield* Deferred.make<void>();
+          holdProbe = releaseProbe;
+          const revalidating = yield* routes.revalidate.pipe(Effect.forkChild);
+          yield* Deferred.await(probeStarted);
+          holdProbe = undefined;
+          yield* first.exit(255);
+          const replacement = yield* whileTimePasses(Queue.take(harness.spawns));
+          // The replacement's master socket is not up yet, so a check over it cannot succeed.
+          listeners = () => null;
+          yield* Deferred.succeed(releaseProbe, undefined);
+          yield* Fiber.join(revalidating);
+          assert.isFalse(yield* Deferred.isDone(replacement.killed));
+          assert.isFalse(
+            harness.logs.some(
+              ({ message }) => Array.isArray(message) && message[0] === "ssh.linkRoute.unverified",
+            ),
+          );
+
+          listeners = loopbackListener;
+          yield* whileTimePasses(awaitRoute(routes, (route) => route?.status === "ready"));
+          assert.isFalse(yield* Deferred.isDone(replacement.killed));
+          assert.equal(harness.spawned.length, 2);
+        }),
+      );
+    }),
   );
 
   it.effect("gives up with reason auth and retries only on the next ensure", () =>

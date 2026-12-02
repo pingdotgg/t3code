@@ -101,7 +101,7 @@ interface RouteRuntime {
   active: boolean;
   backingOff: boolean;
   remoteServerPort: number | undefined;
-  controlPath: string | undefined;
+  readyAttempt: { readonly controlPath: string } | undefined;
 }
 
 const stderrLines = (stderr: string) =>
@@ -225,7 +225,7 @@ const make = Effect.gen(function* () {
       active: false,
       backingOff: false,
       remoteServerPort: undefined,
-      controlPath: undefined,
+      readyAttempt: undefined,
     };
     runtimes.set(key, created);
     return created;
@@ -349,25 +349,22 @@ const make = Effect.gen(function* () {
     key: string,
     target: DesktopSshEnvironmentTarget,
     remotePort: number,
-    controlPath: string | undefined,
+    controlPath: string,
   ) {
-    const output =
-      controlPath === undefined
-        ? { stdout: null, cause: "no-connection" }
-        : yield* remoteListenersOutput(target, controlPath).pipe(
-            Effect.timeoutOrElse({
-              duration: LISTENER_CHECK_TIMEOUT,
-              orElse: () => Effect.succeed({ stdout: null, cause: "timeout" }),
-            }),
-            Effect.catch((error) =>
-              Effect.succeed({
-                stdout: null,
-                cause: "error",
-                error: error._tag,
-                code: error._tag === "PlatformError" ? error.reason._tag : null,
-              }),
-            ),
-          );
+    const output = yield* remoteListenersOutput(target, controlPath).pipe(
+      Effect.timeoutOrElse({
+        duration: LISTENER_CHECK_TIMEOUT,
+        orElse: () => Effect.succeed({ stdout: null, cause: "timeout" }),
+      }),
+      Effect.catch((error) =>
+        Effect.succeed({
+          stdout: null,
+          cause: "error",
+          error: error._tag,
+          code: error._tag === "PlatformError" ? error.reason._tag : null,
+        }),
+      ),
+    );
     const binds =
       output.stdout === null ? "unknown" : remoteListenerBinds(output.stdout, remotePort);
     if (binds === "private") return null;
@@ -423,16 +420,6 @@ const make = Effect.gen(function* () {
         .makeTempDirectoryScoped({ prefix: "t3-ssh-" })
         .pipe(Effect.tapError(logSetupFailure(input.key, "control-path")));
       const controlPath = path.join(controlDirectory, "m");
-      const runtime = runtimeFor(input.key);
-      yield* Effect.acquireRelease(
-        Effect.sync(() => {
-          runtime.controlPath = controlPath;
-        }),
-        () =>
-          Effect.sync(() => {
-            if (runtime.controlPath === controlPath) runtime.controlPath = undefined;
-          }),
-      );
       // The -R forward lands on this gate, which reaches the backend only once the remote
       // listener has been checked private; until then a GatewayPorts host could expose it.
       const gate = yield* reverseForwardGates
@@ -542,6 +529,17 @@ const make = Effect.gen(function* () {
       const startupFailure = yield* Effect.raceFirst(settled, Fiber.join(exited));
       if (startupFailure !== null) return startupFailure;
       yield* gate.open;
+      const runtime = runtimeFor(input.key);
+      const attempt = { controlPath };
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          runtime.readyAttempt = attempt;
+        }),
+        () =>
+          Effect.sync(() => {
+            if (runtime.readyAttempt === attempt) runtime.readyAttempt = undefined;
+          }),
+      );
       yield* input.onReady;
       yield* Effect.sleep(HEALTHY_AFTER).pipe(Effect.andThen(input.onHealthy), Effect.forkScoped);
       return yield* Fiber.join(exited);
@@ -689,13 +687,20 @@ const make = Effect.gen(function* () {
   const stopUnsafe = Effect.fn("SshLinkRoutes.stopUnsafe")(function* (
     key: string,
     generation: number,
+    attempt: RouteRuntime["readyAttempt"],
     reason: ListenerFailure,
   ) {
     const runtime = runtimeFor(key);
     yield* runtime.lock.withPermit(
       Effect.gen(function* () {
         const bootstrap = wanted.get(key);
-        if (runtime.generation !== generation || bootstrap === undefined) return;
+        if (
+          runtime.generation !== generation ||
+          runtime.readyAttempt !== attempt ||
+          bootstrap === undefined
+        ) {
+          return;
+        }
         yield* halt(runtime);
         const ports = yield* store.ports(key);
         yield* publishRoute(
@@ -709,6 +714,7 @@ const make = Effect.gen(function* () {
   const revalidateRoute = Effect.fn("SshLinkRoutes.revalidateRoute")(function* (key: string) {
     const runtime = runtimeFor(key);
     const generation = runtime.generation;
+    const attempt = runtime.readyAttempt;
     const route = (yield* SubscriptionRef.get(stateRef)).routes.find((entry) => entry.key === key);
     if (route?.status === "unavailable" && isFinalReason(route.reason)) return;
     const httpBaseUrl = wanted.get(key)?.httpBaseUrl;
@@ -718,14 +724,18 @@ const make = Effect.gen(function* () {
       (route?.status !== "ready" ||
         (httpBaseUrl !== undefined &&
           (yield* forwardServesEnvironment(route.localPort, httpBaseUrl))));
-    if (healthy && route?.status === "ready") {
+    if (healthy && route?.status === "ready" && attempt !== undefined) {
+      // A replacement attempt may have started during the probe; the supervisor owns that one.
+      if (runtime.readyAttempt !== attempt) return;
       const listenerFailure = yield* reverseForwardFailure(
         key,
         route.target,
         route.remotePort,
-        runtime.controlPath,
+        attempt.controlPath,
       );
-      if (listenerFailure !== null) return yield* stopUnsafe(key, generation, listenerFailure);
+      if (listenerFailure !== null) {
+        return yield* stopUnsafe(key, generation, attempt, listenerFailure);
+      }
     }
     yield* reconcile(
       key,

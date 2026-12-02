@@ -1,5 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeNet from "node:net";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- In-memory Node streams hold the relay's writes to model a backpressured socket.
+import * as NodeStream from "node:stream";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
@@ -57,6 +59,12 @@ const closed = (socket: NodeNet.Socket) =>
 const firstReply = (socket: NodeNet.Socket) =>
   Effect.callback<string>((resume) => {
     socket.once("data", (chunk) => resume(Effect.succeed(chunk.toString())));
+  });
+
+const streamClosed = (stream: NodeStream.Duplex) =>
+  Effect.callback<void>((resume) => {
+    if (stream.closed) return resume(Effect.void);
+    stream.once("close", () => resume(Effect.void));
   });
 
 const refusesConnection = (port: number) =>
@@ -123,6 +131,40 @@ describe("ReverseForwardGate", () => {
       client.end("request");
       assert.equal(yield* reply, "reply:request");
     }).pipe(Effect.scoped),
+  );
+
+  it.effect("finishes the reply's pending writes before ending a backpressured client", () =>
+    Effect.gen(function* () {
+      const reply = [Buffer.alloc(64 * 1024, 1), Buffer.alloc(64 * 1024, 2)];
+      const delivered: Buffer[] = [];
+      const pendingCallbacks: Array<() => void> = [];
+      let draining = false;
+      const client = new NodeStream.Duplex({
+        writableHighWaterMark: 1024 * 1024,
+        read: () => undefined,
+        write: (chunk: Buffer, _encoding, callback) => {
+          delivered.push(chunk);
+          if (draining) callback();
+          else pendingCallbacks.push(callback);
+        },
+      });
+      const upstream = new NodeStream.Duplex({
+        read: () => undefined,
+        write: (_chunk, _encoding, callback) => callback(),
+      });
+      ReverseForwardGate.relayBothWays(client, upstream);
+      client.push("request");
+      client.push(null);
+      for (const chunk of reply) upstream.push(chunk);
+      upstream.push(null);
+      yield* streamClosed(upstream);
+
+      draining = true;
+      for (const callback of pendingCallbacks.splice(0)) callback();
+      yield* streamClosed(client);
+      assert.equal(Buffer.concat(delivered).length, Buffer.concat(reply).length);
+      assert.isTrue(Buffer.concat(delivered).equals(Buffer.concat(reply)));
+    }),
   );
 
   it.live("closing its scope drops open relays and stops listening", () =>
