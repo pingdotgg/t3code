@@ -1,9 +1,12 @@
 /// <reference lib="dom" />
 import type { ReviewDiffPreviewInput } from "@t3tools/contracts";
 import { expect } from "e2e";
+import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Stream from "effect/Stream";
 
-import { runPromise, test, WEB } from "./t3.ts";
+import { T3_HOME } from "../e2e.config.ts";
+import { rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 declare global {
   interface Window {
@@ -28,6 +31,20 @@ test(
     const project = await t3.project(
       "demo",
       Object.fromEntries([...sizes].map(([path, count]) => [path, lines("Original", count)])),
+    );
+    await runPromise(
+      Effect.gen(function* () {
+        const client = yield* rpcClient(T3_HOME, app.baseUrl);
+        yield* client.subscribeServerConfig({}).pipe(
+          Stream.map((event) => ("config" in event ? event.config : event.payload)),
+          Stream.filter(
+            (config) =>
+              "providers" in config &&
+              config.providers.some(({ models }) => models?.some((m) => m.slug === "multi-turn")),
+          ),
+          Stream.runHead,
+        );
+      }).pipe(Effect.scoped, Effect.timeout("30 seconds")),
     );
     const thread = await t3.thread({
       project,
