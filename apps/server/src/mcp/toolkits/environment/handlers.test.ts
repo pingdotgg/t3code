@@ -348,3 +348,41 @@ it.effect("t3_mcp_server_update with projectId switches the environment's server
     ),
   );
 });
+
+it.effect("t3_mcp_server_update with projectId rejects oauth without url or command", () =>
+  Effect.gen(function* () {
+    const toolkit = yield* EnvironmentToolkit;
+    const result = yield* toolkit
+      .handle("t3_mcp_server_update", {
+        projectId,
+        name: "docs",
+        server: { oauth: { clientId: "docs-client" } },
+      })
+      .pipe(Stream.unwrap, Stream.runCollect);
+
+    expect(result.at(-1)?.result).toMatchObject({
+      code: "invalid_request",
+      message: "Give `command` or `url`, or only `enabled` to switch the environment's.",
+    });
+  }).pipe(
+    Effect.provide(
+      McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+        Layer.provideMerge(
+          layerEnvironment({
+            getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+            settings: {
+              ...DEFAULT_SERVER_SETTINGS,
+              mcpServers: {
+                docs: {
+                  enabled: true,
+                  transport: { type: "stdio", command: "docs-mcp", args: [], env: [] },
+                },
+              },
+            },
+            updateProjectMcpServer: () => Effect.die("must not save"),
+          }),
+        ),
+      ),
+    ),
+  ),
+);
