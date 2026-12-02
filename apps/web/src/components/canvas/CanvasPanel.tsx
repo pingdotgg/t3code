@@ -9,7 +9,7 @@ import {
 } from "@t3tools/shared/canvas";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { resolveWorkspaceFilePath } from "@t3tools/shared/path";
-import { T, useGT, useLocale, useMessages } from "gt-react";
+import { part, plural, T, useGT, useLocale, useMessages } from "gt-react";
 import {
   ArrowUpRight,
   LayoutGrid,
@@ -77,7 +77,7 @@ export default function CanvasPanel(props: CanvasPanelProps) {
   const reload = () => setRefreshRevision((revision) => revision + 1);
 
   if (!cwd) {
-    return <CanvasMessage title={gt("This thread has no working folder.")} />;
+    return <CanvasMessage title={gt`This thread has no working folder.`} />;
   }
   if (access.isPending || state.kind === "loading") {
     return (
@@ -92,11 +92,7 @@ export default function CanvasPanel(props: CanvasPanelProps) {
   }
   if (!access.canReadFiles || state.kind === "failure") {
     return (
-      <CanvasMessage
-        title={gt("Unable to load the canvas.")}
-        role="alert"
-        description={access.error}
-      >
+      <CanvasMessage title={gt`Unable to load the canvas.`} role="alert" description={access.error}>
         {access.canReadFiles ? (
           <Button type="button" variant="outline" size="sm" onClick={() => refresh()}>
             <T>Try again</T>
@@ -106,7 +102,7 @@ export default function CanvasPanel(props: CanvasPanelProps) {
     );
   }
   if (state.kind === "no-working-folder") {
-    return <CanvasMessage title={gt("This thread has no working folder.")} />;
+    return <CanvasMessage title={gt`This thread has no working folder.`} />;
   }
 
   const notices = (
@@ -114,10 +110,13 @@ export default function CanvasPanel(props: CanvasPanelProps) {
       {state.indexError && <CanvasIndexWarning error={state.indexError} />}
       {state.hiddenFrameCount > 0 && (
         <FileSurfaceNotice>
-          {gt(
-            "Showing the first {limit} frames. {count, plural, one {{count} frame is hidden.} other {{count} frames are hidden.}}",
-            { limit: MAX_CANVAS_FRAMES, count: state.hiddenFrameCount },
-          )}
+          {gt`Showing the first ${{ limit: MAX_CANVAS_FRAMES }} frames. ${plural(
+            { count: state.hiddenFrameCount },
+            {
+              one: part`${{ count: state.hiddenFrameCount }} frame is hidden.`,
+              other: part`${{ count: state.hiddenFrameCount }} frames are hidden.`,
+            },
+          )}`}
         </FileSurfaceNotice>
       )}
     </>
@@ -137,7 +136,7 @@ export default function CanvasPanel(props: CanvasPanelProps) {
     <>
       {notices}
       <CanvasMessage
-        title={gt("No canvas yet")}
+        title={gt`No canvas yet`}
         description={
           <T>
             Ask the agent to design something. A canvas is a board of HTML files in the{" "}
@@ -147,7 +146,7 @@ export default function CanvasPanel(props: CanvasPanelProps) {
       >
         <Button type="button" variant="outline" size="sm" onClick={reload}>
           <RefreshIcon />
-          {gt("Refresh")}
+          {gt`Refresh`}
         </Button>
       </CanvasMessage>
     </>
@@ -182,12 +181,10 @@ function CanvasIndexWarning({ error }: { readonly error: CanvasIndexError }) {
   const [expanded, setExpanded] = useState(true);
   const message =
     error === "invalid"
-      ? gt("{file} is invalid. Frames use the default layout.", { file: CANVAS_INDEX_FILE })
+      ? gt`${{ file: CANVAS_INDEX_FILE }} is invalid. Frames use the default layout.`
       : error === "truncated"
-        ? gt("{file} is too large. Frames use the default layout.", { file: CANVAS_INDEX_FILE })
-        : gt("{file} could not be read. Frames use the default layout.", {
-            file: CANVAS_INDEX_FILE,
-          });
+        ? gt`${{ file: CANVAS_INDEX_FILE }} is too large. Frames use the default layout.`
+        : gt`${{ file: CANVAS_INDEX_FILE }} could not be read. Frames use the default layout.`;
   return (
     <div className="flex shrink-0 items-start gap-1 px-2 text-warning-foreground">
       <SharedTooltipTrigger
@@ -197,7 +194,7 @@ function CanvasIndexWarning({ error }: { readonly error: CanvasIndexError }) {
             type="button"
             variant="ghost"
             size="icon-sm"
-            aria-label={expanded ? gt("Collapse canvas warning") : gt("Expand canvas warning")}
+            aria-label={expanded ? gt`Collapse canvas warning` : gt`Expand canvas warning`}
             aria-expanded={expanded}
             onClick={() => setExpanded(!expanded)}
           >
@@ -262,34 +259,31 @@ function CanvasBoardView(
   return (
     <>
       <div className={cn(FILE_SURFACE_SUBHEADER_CLASS, "gap-1 px-2")} data-surface-subheader>
-        <FileSurfaceAction label={gt("Refresh")} onPress={props.onRefresh}>
+        <FileSurfaceAction label={gt`Refresh`} onPress={props.onRefresh}>
           <RefreshIcon />
         </FileSurfaceAction>
         <div className="flex-1" />
-        <FileSurfaceAction
-          label={gt("Zoom out")}
-          onPress={() => controls.current?.zoomBy(1 / 1.25)}
-        >
+        <FileSurfaceAction label={gt`Zoom out`} onPress={() => controls.current?.zoomBy(1 / 1.25)}>
           <Minus className="size-3.5" />
         </FileSurfaceAction>
         <SharedTooltipTrigger
-          label={gt("Reset zoom to 100%")}
+          label={gt`Reset zoom to 100%`}
           render={
             <Button
               type="button"
               variant="ghost"
               size="sm"
-              aria-label={gt("Reset zoom to 100%")}
+              aria-label={gt`Reset zoom to 100%`}
               onClick={() => controls.current?.resetZoom()}
             >
               <span ref={zoomLabel} className="min-w-10 text-center tabular-nums" />
             </Button>
           }
         />
-        <FileSurfaceAction label={gt("Zoom in")} onPress={() => controls.current?.zoomBy(1.25)}>
+        <FileSurfaceAction label={gt`Zoom in`} onPress={() => controls.current?.zoomBy(1.25)}>
           <Plus className="size-3.5" />
         </FileSurfaceAction>
-        <FileSurfaceAction label={gt("Fit all frames")} onPress={() => controls.current?.fit()}>
+        <FileSurfaceAction label={gt`Fit all frames`} onPress={() => controls.current?.fit()}>
           <Maximize className="size-3.5" />
         </FileSurfaceAction>
       </div>
@@ -350,13 +344,13 @@ function CanvasFrameView(props: {
         </span>
         <div className="ms-auto flex shrink-0 items-center group-data-compact/board:opacity-0 group-data-compact/board:group-hover/header:opacity-100 group-data-compact/board:focus-within:opacity-100 @max-[8rem]:hidden">
           <FileSurfaceAction
-            label={gt("Open {name} in a file tab", { name: frame.name })}
+            label={gt`Open ${{ name: frame.name }} in a file tab`}
             onPress={() => props.onOpenFile(path)}
           >
             <ArrowUpRight className="size-3.5" />
           </FileSurfaceAction>
           <FileSurfaceAction
-            label={gt("Add to chat")}
+            label={gt`Add to chat`}
             onPress={() =>
               addFileMentionToChat(composerRef?.current, serializeComposerFileLink(path))
             }

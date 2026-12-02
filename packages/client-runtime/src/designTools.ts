@@ -33,8 +33,8 @@ export const DESIGN_TOOL_SEARCH_TERMS = [
 
 export const DESIGN_TOOL_STATUS = {
   missing: msg("Not added"),
-  enabled: msg("On", { $context: "design tool enabled" }),
-  disabled: msg("Off", { $context: "design tool disabled" }),
+  enabled: msg({ context: "design tool enabled" })`On`,
+  disabled: msg({ context: "design tool disabled" })`Off`,
   custom: msg("Configured by you"),
 } as const;
 
@@ -52,34 +52,22 @@ export function designToolDescription(
   environment: string,
   status: keyof typeof DESIGN_TOOL_STATUS,
 ) {
-  if (status === "custom") return msg("Environment: {environment}", { environment });
+  if (status === "custom") return msg`Environment: ${{ environment }}`;
   if (preset.name === "paper-hosted") {
-    return msg(
-      "Connect from {environment} to Paper’s hosted service. Paper Desktop can stay closed.",
-      { environment },
-    );
+    return msg`Connect from ${{ environment }} to Paper’s hosted service. Paper Desktop can stay closed.`;
   }
-  return msg("Keep {app} open with a design file on the machine for {environment}.", {
-    app: preset.app,
-    environment,
-  });
+  return msg`Keep ${{ app: preset.app }} open with a design file on the machine for ${{ environment }}.`;
 }
 
 export function designToolNextStep(preset: DesignToolPreset) {
   return preset.name === "paper-hosted"
     ? msg("Start a thread and ask the agent to use Paper. Sign in from the thread when prompted.")
-    : msg("Start a thread and ask the agent to use {app}.", { app: preset.app });
+    : msg`Start a thread and ask the agent to use ${{ app: preset.app }}.`;
 }
 
 export function penDesignToolInstructions(environment: string) {
   return {
-    setup: msg("In Pen on the machine for {environment}, open {menu} and turn on your agent.", {
-      environment,
-      menu: "Settings → MCP",
-    }),
-    nextStep: msg(
-      "With a {extension} file open in Pen, start a thread on {environment} and ask the agent to use Pen.",
-      { extension: ".pen", environment },
-    ),
+    setup: msg`In Pen on the machine for ${{ environment }}, open ${{ menu: "Settings → MCP" }} and turn on your agent.`,
+    nextStep: msg`With a ${{ extension: ".pen" }} file open in Pen, start a thread on ${{ environment }} and ask the agent to use Pen.`,
   };
 }

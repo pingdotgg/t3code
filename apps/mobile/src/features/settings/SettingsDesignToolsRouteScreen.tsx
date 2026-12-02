@@ -42,12 +42,12 @@ export function SettingsDesignToolsRouteScreen() {
 
   return (
     <SettingsScreen
-      title={gt("Design tools")}
+      title={gt`Design tools`}
       menus={
         selectedTargets.length > 1 || (environment === undefined && selectedTargets.length > 0)
           ? [
               {
-                title: gt("Environment"),
+                title: gt`Environment`,
                 icon: "desktopcomputer",
                 items: selectedTargets.map((entry) => ({
                   id: entry.environmentId,
@@ -79,7 +79,7 @@ export function SettingsDesignToolsRouteScreen() {
           </>
         ) : (
           <SettingsSection>
-            <ListRowLayout label={gt("Select a connected environment.")} />
+            <ListRowLayout label={gt`Select a connected environment.`} />
           </SettingsSection>
         )}
       </ScreenScrollView>
@@ -98,11 +98,11 @@ function PenDesignToolCard({ environment }: { readonly environment: string }) {
         description={`${m(setup)}\n${m(nextStep)}`}
       />
       <ListActionRow
-        label={gt("Docs")}
+        label={gt`Docs`}
         icon="arrow.up.right"
         onPress={async () => {
           if (!(await tryOpenExternalUrl(PEN_DESIGN_TOOL.docsUrl)))
-            Dialog.alert(gt("Could not open link"));
+            Dialog.alert(gt`Could not open link`);
         }}
       />
     </SettingsSection>
@@ -129,9 +129,9 @@ function DesignToolCard({
   const policy = serverConfig.managedPolicy;
   const restriction =
     policy && isManagedSettingPath(policy, `mcpServers.${name}`)
-      ? gt("Managed by {organization}.", { organization: policy.organization })
+      ? gt`Managed by ${{ organization: policy.organization }}.`
       : !canWrite
-        ? gt("This connection lacks permission to manage design tools.")
+        ? gt`This connection lacks permission to manage design tools.`
         : null;
   const [saving, setSaving] = useState(false);
   const update = useAtomCommand(serverEnvironment.updateDesignTool, { reportFailure: true });
@@ -147,7 +147,7 @@ function DesignToolCard({
     setSaving(false);
     if (isAtomCommandInterrupted(result)) return;
     if (result._tag === "Failure" || !Equal.equals(result.value.mcpServers[name] ?? null, next)) {
-      Dialog.alert(gt("Could not save this design tool."));
+      Dialog.alert(gt`Could not save this design tool.`);
     }
   }
 
@@ -183,7 +183,7 @@ function DesignToolCard({
             onValueChange={(enabled) => void save({ ...saved, enabled })}
           />
           <ListActionRow
-            label={gt("Remove")}
+            label={gt`Remove`}
             icon="trash"
             disabled={disabled}
             onPress={() => void save(null)}
@@ -194,7 +194,7 @@ function DesignToolCard({
           <ListRowLayout label={statusLabel} description={description} />
           {status === "missing" ? (
             <ListActionRow
-              label={gt("Add")}
+              label={gt`Add`}
               icon="plus"
               disabled={disabled}
               onPress={() => void save({ enabled: true, transport })}

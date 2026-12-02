@@ -52,8 +52,8 @@ export function DesignToolsSettingsPanel() {
             <PenDesignToolCard environment={environment.label} />
           </>
         ) : (
-          <SettingsSection title={gt("Design tools")} hideTitle>
-            <SettingsRow title={gt("Select a connected environment.")} />
+          <SettingsSection title={gt`Design tools`} hideTitle>
+            <SettingsRow title={gt`Select a connected environment.`} />
           </SettingsSection>
         )}
       </SettingsSearchTarget>
@@ -81,7 +81,7 @@ function PenDesignToolCard({ environment }: { readonly environment: string }) {
             variant="outline"
             render={<a href={PEN_DESIGN_TOOL.docsUrl} target="_blank" rel="noreferrer" />}
           >
-            {gt("Docs")}
+            {gt`Docs`}
           </Button>
         }
       />
@@ -113,11 +113,11 @@ function DesignToolCard({
   const policy = config.managedPolicy;
   const managed = policy && isManagedSettingPath(policy, `mcpServers.${name}`);
   const restriction = projectScoped
-    ? gt("Environment-wide setting. Select an environment to change it.")
+    ? gt`Environment-wide setting. Select an environment to change it.`
     : managed
-      ? gt("Managed by {organization}.", { organization: policy.organization })
+      ? gt`Managed by ${{ organization: policy.organization }}.`
       : !canWrite
-        ? gt("This connection lacks permission to manage design tools.")
+        ? gt`This connection lacks permission to manage design tools.`
         : null;
   const [saving, setSaving] = useState(false);
   const update = useAtomCommand(serverEnvironment.updateDesignTool, { reportFailure: true });
@@ -133,7 +133,7 @@ function DesignToolCard({
     setSaving(false);
     if (isAtomCommandInterrupted(result)) return;
     if (result._tag === "Failure" || !Equal.equals(result.value.mcpServers[name] ?? null, next)) {
-      toastManager.add({ type: "error", title: gt("Could not save this design tool.") });
+      toastManager.add({ type: "error", title: gt`Could not save this design tool.` });
     }
   }
 
@@ -167,13 +167,13 @@ function DesignToolCard({
                   <Switch
                     checked={saved.enabled}
                     disabled={disabled}
-                    aria-label={gt("Enable {tool}", { tool: title })}
+                    aria-label={gt`Enable ${{ tool: title }}`}
                     onCheckedChange={(enabled) => void save({ ...saved, enabled })}
                   />
                   <Button
                     size="xs"
                     variant="outline"
-                    aria-label={gt("Remove {tool}", { tool: title })}
+                    aria-label={gt`Remove ${{ tool: title }}`}
                     disabled={disabled}
                     onClick={() => void save(null)}
                   >
@@ -184,7 +184,7 @@ function DesignToolCard({
                 <Button
                   size="xs"
                   variant="outline"
-                  aria-label={gt("Add {tool}", { tool: title })}
+                  aria-label={gt`Add ${{ tool: title }}`}
                   disabled={disabled}
                   onClick={() => void save({ enabled: true, transport })}
                 >

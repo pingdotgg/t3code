@@ -11,16 +11,16 @@ export function addFileMentionToChat(
   if (!composer) {
     toastManager.add({
       type: "error",
-      title: m(msg("Unable to add to chat")),
-      description: m(msg("Open a chat for this project and try again.")),
+      title: m(msg`Unable to add to chat`),
+      description: m(msg`Open a chat for this project and try again.`),
     });
     return;
   }
   if (!composer.insertTextAtEnd(`${mention} `, { ensureLeadingBoundary: true })) {
     toastManager.add({
       type: "error",
-      title: m(msg("Unable to add to chat")),
-      description: m(msg("The chat isn't ready to accept input right now.")),
+      title: m(msg`Unable to add to chat`),
+      description: m(msg`The chat isn't ready to accept input right now.`),
     });
   }
 }

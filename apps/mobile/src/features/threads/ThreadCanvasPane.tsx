@@ -8,7 +8,7 @@ import {
   MAX_CANVAS_FRAMES,
   type CanvasFrame,
 } from "@t3tools/shared/canvas";
-import { useGT, useLocale, useMessages } from "gt-react-native";
+import { part, plural, useGT, useLocale, useMessages } from "gt-react-native";
 import { use, useEffect, useRef, useState, type RefObject } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
@@ -79,13 +79,13 @@ export function ThreadCanvasPane(props: {
 
   let content;
   if (cwd === null) {
-    content = <CanvasMessage title={gt("This thread has no working folder.")} />;
+    content = <CanvasMessage title={gt`This thread has no working folder.`} />;
   } else if (access.isPending || state.kind === "loading") {
-    content = <CanvasMessage title={gt("Loading canvas…")} loading />;
+    content = <CanvasMessage title={gt`Loading canvas…`} loading />;
   } else if (!access.canReadFiles || state.kind === "failure") {
     content = (
       <CanvasMessage
-        title={gt("Unable to load the canvas.")}
+        title={gt`Unable to load the canvas.`}
         description={access.error}
         onRetry={access.canReadFiles ? refreshBoard : undefined}
       />
@@ -100,10 +100,13 @@ export function ThreadCanvasPane(props: {
             accessibilityLiveRegion="polite"
             className="px-4 py-2 text-sm text-foreground-muted"
           >
-            {gt(
-              "Showing the first {limit} frames. {count, plural, one {{count} frame is hidden.} other {{count} frames are hidden.}}",
-              { limit: MAX_CANVAS_FRAMES, count: state.hiddenFrameCount },
-            )}
+            {gt`Showing the first ${{ limit: MAX_CANVAS_FRAMES }} frames. ${plural(
+              { count: state.hiddenFrameCount },
+              {
+                one: part`${{ count: state.hiddenFrameCount }} frame is hidden.`,
+                other: part`${{ count: state.hiddenFrameCount }} frames are hidden.`,
+              },
+            )}`}
           </Text>
         ) : null}
         {state.kind === "ready" && viewportWidth > 0 ? (
@@ -133,11 +136,8 @@ export function ThreadCanvasPane(props: {
           />
         ) : state.kind === "empty" ? (
           <CanvasMessage
-            title={gt("No canvas yet")}
-            description={gt(
-              "Ask the agent to design something. A canvas is a board of HTML files in the {folder} folder in this thread's working folder.",
-              { folder: CANVAS_FOLDER },
-            )}
+            title={gt`No canvas yet`}
+            description={gt`Ask the agent to design something. A canvas is a board of HTML files in the ${{ folder: CANVAS_FOLDER }} folder in this thread's working folder.`}
           />
         ) : null}
       </>
@@ -147,12 +147,12 @@ export function ThreadCanvasPane(props: {
   return (
     <SheetPane>
       <AppBar
-        title={gt("Canvas", { $context: "design canvas panel" })}
+        title={gt({ context: "design canvas panel" })`Canvas`}
         actions={
           cwd !== null && access.canReadFiles
             ? [
                 {
-                  accessibilityLabel: gt("Refresh canvas"),
+                  accessibilityLabel: gt`Refresh canvas`,
                   icon: "arrow.clockwise",
                   onPress: refreshBoard,
                 },
@@ -198,7 +198,7 @@ function CanvasMessage(props: {
         </Text>
       ) : null}
       {props.onRetry ? (
-        <Button label={gt("Try again")} size="compact" onPress={props.onRetry} />
+        <Button label={gt`Try again`} size="compact" onPress={props.onRetry} />
       ) : null}
     </ScreenScrollView>
   );
@@ -209,12 +209,10 @@ function CanvasWarning(props: { readonly error: CanvasIndexError }) {
   const [expanded, setExpanded] = useState(false);
   const label =
     props.error === "invalid"
-      ? gt("{file} is invalid. Frames use the default layout.", { file: CANVAS_INDEX_FILE })
+      ? gt`${{ file: CANVAS_INDEX_FILE }} is invalid. Frames use the default layout.`
       : props.error === "truncated"
-        ? gt("{file} is too large. Frames use the default layout.", { file: CANVAS_INDEX_FILE })
-        : gt("{file} could not be read. Frames use the default layout.", {
-            file: CANVAS_INDEX_FILE,
-          });
+        ? gt`${{ file: CANVAS_INDEX_FILE }} is too large. Frames use the default layout.`
+        : gt`${{ file: CANVAS_INDEX_FILE }} could not be read. Frames use the default layout.`;
   return (
     <View className="flex-row items-center border-b border-border px-2">
       <Pressable
@@ -259,8 +257,8 @@ function CanvasWebBoard(props: {
       viewportWidth: props.viewportWidth,
       secret,
       scheme: props.scheme,
-      addToChatLabel: props.onAddToChat ? gt("Add to chat") : null,
-      previewFailedLabel: gt("Unable to load file preview."),
+      addToChatLabel: props.onAddToChat ? gt`Add to chat` : null,
+      previewFailedLabel: gt`Unable to load file preview.`,
     }),
     baseUrl: "about:blank",
   };
@@ -295,7 +293,7 @@ function CanvasWebBoard(props: {
     }
   };
   if (failed) {
-    return <CanvasMessage title={gt("Unable to load the canvas.")} onRetry={props.onRetry} />;
+    return <CanvasMessage title={gt`Unable to load the canvas.`} onRetry={props.onRetry} />;
   }
   return (
     <>
