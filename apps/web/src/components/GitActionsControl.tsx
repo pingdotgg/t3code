@@ -1061,8 +1061,8 @@ function CheckoutGitActionsControl({
     useDiffPanelSessionStore((state) => state.ignoreWhitespace) ?? ignoreWhitespaceSetting;
   const { canReadFiles } = useFilesystemReadAccess(activeEnvironmentId, messages);
   // Same input and workspace revision as the Diff panel's branch query, so both read one
-  // cached result. Status totals and changed files are this reader's own revision because edits, pulls and
-  // resets outside a turn leave the mutation id as is.
+  // cached result. Status totals and changed files are this reader's own revision because edits,
+  // pulls and resets outside a turn leave the mutation id as is.
   const changesStatusRevision = gitStatusForActions
     ? JSON.stringify([
         workingTreeStatusRevision(gitStatusForActions),

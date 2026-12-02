@@ -1,37 +1,14 @@
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Stream from "effect/Stream";
 
-import { T3_HOME } from "../e2e.config.ts";
-import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+import { runPromise, test, WEB } from "./t3.ts";
 
 test(
   "Changes updates its breakdown when an edit moves from code to docs",
   WEB,
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("demo", { "app.ts": "export {};\n" });
-    await runPromise(
-      Effect.gen(function* () {
-        const client = yield* rpcClient(T3_HOME, app.baseUrl!);
-        yield* client.subscribeServerConfig({}).pipe(
-          Stream.filter((event) => {
-            const providers =
-              event.type === "snapshot"
-                ? event.config.providers
-                : event.type === "providerStatuses"
-                  ? event.payload.providers
-                  : [];
-            return providers.some(
-              (provider) =>
-                provider.instanceId === "devReplay" &&
-                provider.models?.some((model) => model.slug === "multi-turn"),
-            );
-          }),
-          Stream.runHead,
-        );
-      }).pipe(Effect.scoped),
-    );
     const thread = await t3.thread({ project, title: "Review changes", messages: ["Start"] });
     const write = (file: string, contents: string) =>
       runPromise(
