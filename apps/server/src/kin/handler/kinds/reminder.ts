@@ -57,7 +57,6 @@ import {
 } from "../../triggers/deferrals.ts";
 
 import { admit } from "../admit.ts";
-import { staleness } from "../stale.ts";
 
 interface Run {
   readonly state: string;
@@ -194,9 +193,7 @@ export const makeDeferralReads = Effect.gen(function* () {
   return { readRun, readCommitted, cardChat, recordSetAside, skipSetAside };
 });
 
-export const makeReminder = Effect.fn("KinHandler.makeReminder")(function* (
-  isPermanent: (error: unknown) => boolean,
-) {
+export const makeReminder = Effect.fn("KinHandler.makeReminder")(function* () {
   const sql = yield* SqlClient.SqlClient;
   const cache = yield* MemoryCache.MemoryCache;
   const chat = yield* Chat.KinChatService;
@@ -579,9 +576,5 @@ export const makeReminder = Effect.fn("KinHandler.makeReminder")(function* (
     failureMessage: "Kin deferral fire processing failed",
     matches: (payload: KinTriggerFired["payload"]) =>
       payload.kind === "time" && payload.subject.type === "deferral",
-    terminal: (error: unknown, lateByMs: number) =>
-      isPermanent(error) || lateByMs > staleness.reminder.giveUpAfterFailureMs,
-    retryDeadline: (fire: KinTriggerFired) =>
-      Date.parse(fire.dueAt) + staleness.reminder.giveUpAfterFailureMs + 1,
   };
 });

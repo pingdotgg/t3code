@@ -56,13 +56,18 @@ const PendingRequest = Schema.Struct({
   after: Schema.optional(KinTriggerFireId),
 });
 
+const tapFire = (sql: SqlClient.SqlClient, inbox: Statement.Fragment) =>
+  sql`${inbox}.fire_id = (json_extract(${inbox}.payload_json, '$.payload.triggerId') || ':now:' || ${inbox}.received_at)
+    AND json_extract(${inbox}.payload_json, '$.payload.subject.type') = 'scheduled_task'`;
+
 /**
  * A pending fire whose timer retiring an agent held (`Retirement.retire`): it stays in the inbox,
- * unconsumed and unread, until the restore lifts the hold. `inbox` names the inbox row's table.
+ * unconsumed and unread until restore. Legacy Run now taps bypass this hold.
  */
-export const retirementHeld = (sql: SqlClient.SqlClient, inbox: Statement.Fragment) =>
-  sql`EXISTS (SELECT 1 FROM kin_retirement_holds h WHERE h.org_id = ${inbox}.org_id
-    AND h.kind = 'trigger' AND h.target_id = json_extract(${inbox}.payload_json, '$.payload.triggerId'))`;
+const retirementHeld = (sql: SqlClient.SqlClient, inbox: Statement.Fragment) =>
+  sql`CASE WHEN NOT json_valid(${inbox}.payload_json) THEN 0
+    WHEN ${tapFire(sql, inbox)} THEN 0 ELSE EXISTS (SELECT 1 FROM kin_retirement_holds h WHERE h.org_id = ${inbox}.org_id
+    AND h.kind = 'trigger' AND h.target_id = json_extract(${inbox}.payload_json, '$.payload.triggerId')) END`;
 
 /** In a consumer's write: the fire is still pending and no retirement holds it. */
 export const fireOpen = (sql: SqlClient.SqlClient, orgId: KinOrgId, fireId: KinTriggerFireId) =>
@@ -70,6 +75,32 @@ export const fireOpen = (sql: SqlClient.SqlClient, orgId: KinOrgId, fireId: KinT
     AND i.consumed_at IS NULL AND NOT ${retirementHeld(sql, sql`i`)}`.pipe(
     Effect.map((rows) => rows.length > 0),
   );
+
+export const listPendingHandlerRows = Effect.fn("KinTriggerInbox.listPendingHandlerRows")(
+  (
+    sql: SqlClient.SqlClient,
+    orgId: KinOrgId,
+    now: number,
+    limit: number,
+    after: KinTriggerFireId | undefined,
+  ) =>
+    sql<{ payload: string; fireId: KinTriggerFireId; receivedAt: number; attempts: number }>`
+      SELECT i.payload_json AS payload, i.fire_id AS "fireId",
+        i.received_at AS "receivedAt", i.attempts FROM kin_trigger_inbox i
+      WHERE i.org_id = ${orgId} AND i.consumed_at IS NULL
+        AND (i.retry_at IS NULL OR i.retry_at <= ${now})
+        AND CASE WHEN json_valid(i.payload_json)
+          THEN COALESCE(json_extract(i.payload_json, '$.payload.subject.type') IN ('deferral', 'scheduled_task'), 1)
+          ELSE 1 END
+        AND NOT ${retirementHeld(sql, sql`i`)}
+        ${
+          after === undefined
+            ? sql``
+            : sql`AND (i.received_at, i.fire_id) > (
+          SELECT received_at, fire_id FROM kin_trigger_inbox WHERE org_id = ${orgId} AND fire_id = ${after})`
+        }
+      ORDER BY i.received_at, i.fire_id LIMIT ${limit}`.pipe(NodeSqliteClient.readOnly),
+);
 
 const InboxRow = Schema.Struct({ payload: Schema.fromJsonString(KinTriggerFired) });
 const decodeInboxRow = Schema.decodeUnknownEffect(InboxRow);
@@ -130,7 +161,7 @@ const make = Effect.gen(function* () {
                     AND d.item_id = json_extract(payload_json, '$.payload.subject.itemId'))`
               : routines === "native_scheduled_task"
                 ? sql`AND json_extract(payload_json, '$.payload.subject.type') = 'scheduled_task'
-                  AND fire_id <> (json_extract(payload_json, '$.payload.triggerId') || ':now:' || received_at)
+                  AND NOT (${tapFire(sql, sql`kin_trigger_inbox`)})
                   AND (json_extract(payload_json, '$.payload.triggerId') LIKE 'native:%'
                     OR EXISTS (SELECT 1 FROM kin_schedules s
                       WHERE s.org_id = kin_trigger_inbox.org_id

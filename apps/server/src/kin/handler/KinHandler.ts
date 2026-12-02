@@ -1,5 +1,4 @@
 import { KinOrgId, KinTriggerFired, type KinTriggerFireId } from "@t3tools/contracts";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -11,9 +10,10 @@ import { PersistenceDecodeError } from "../../persistence/Errors.ts";
 import * as Scheduler from "../../scheduling/Scheduler.ts";
 import { MINUTE_MS } from "../durations.ts";
 import * as MemoryCache from "../memory/MemoryCache.ts";
-import { fireOpen, retirementHeld } from "../triggers/KinTriggerInbox.ts";
+import { fireOpen, listPendingHandlerRows } from "../triggers/KinTriggerInbox.ts";
 import { makeReminder } from "./kinds/reminder.ts";
 import { makeTask } from "./kinds/task.ts";
+import { GIVE_UP_MS } from "./stale.ts";
 
 export class KinHandlerError extends Schema.TaggedError<KinHandlerError>()("KinHandlerError", {
   orgId: KinOrgId,
@@ -43,116 +43,121 @@ const isPermanent = (error: unknown) => {
 const RETRY_FIRST_MS = MINUTE_MS;
 const RETRY_MAX_MS = 15 * MINUTE_MS;
 
-interface Pending {
-  readonly payload: string;
-  readonly fireId: KinTriggerFireId;
-  readonly receivedAt: number;
-  readonly attempts: number;
+type FireError = { readonly _tag: string };
+type Act = Effect.Effect<typeof Outcome.Type | undefined, FireError>;
+
+interface Kind {
+  readonly matches: (payload: KinTriggerFired["payload"]) => boolean;
+  readonly prepare: (
+    fire: KinTriggerFired,
+    now: number,
+  ) => Effect.Effect<Act | undefined, FireError>;
+  readonly failureMessage: string;
+  readonly stage?: (orgId: KinOrgId) => Effect.Effect<void, FireError>;
+  readonly giveUp?: (
+    fire: KinTriggerFired,
+    now: number,
+    permanent: boolean,
+  ) => Effect.Effect<void, FireError>;
+  readonly checkAgainAt?: (fire: KinTriggerFired) => number;
 }
 
-type TaskKind = Effect.Success<typeof makeTask>;
-type Prepare = ReturnType<(Effect.Success<ReturnType<typeof makeReminder>> | TaskKind)["prepare"]>;
-type PrepareError = Effect.Error<Prepare>;
-type ActError = Effect.Error<NonNullable<Effect.Success<Prepare>>>;
-type Act = Effect.Effect<typeof Outcome.Type | undefined, ActError>;
+const fireWarning = (fireId: KinTriggerFireId) =>
+  Effect.logWarning("Kin handler could not process fire", { fireId });
 
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const ticks = yield* Scheduler.Scheduler;
-  const kinds: ReadonlyArray<{
-    readonly matches: (payload: KinTriggerFired["payload"]) => boolean;
-    readonly stage?: TaskKind["stage"];
-    readonly prepare: (
-      fire: KinTriggerFired,
-      now: number,
-    ) => Effect.Effect<Act | undefined, PrepareError>;
-    readonly failureMessage: string;
-    readonly terminal: (error: unknown, lateByMs: number) => boolean;
-    readonly retryDeadline: (fire: KinTriggerFired) => number;
-  }> = [yield* makeReminder(isPermanent), yield* makeTask];
+  const kinds: ReadonlyArray<Kind> = [yield* makeReminder(), yield* makeTask];
   const drain = Effect.fn("KinHandler.drain")(
     function* (orgId: KinOrgId) {
       const now = yield* Clock.currentTimeMillis;
       for (const kind of kinds) if (kind.stage !== undefined) yield* kind.stage(orgId);
       let remaining = 100;
-      let after: Pending | undefined;
+      let after: KinTriggerFireId | undefined;
       while (remaining > 0) {
-        const fires: ReadonlyArray<Pending> = yield* sql<Pending>`
-          SELECT i.payload_json AS payload, i.fire_id AS "fireId",
-            i.received_at AS "receivedAt", i.attempts FROM kin_trigger_inbox i
-          WHERE i.org_id = ${orgId} AND i.consumed_at IS NULL
-            AND (i.retry_at IS NULL OR i.retry_at <= ${now})
-            AND NOT ${retirementHeld(sql, sql`i`)}
-            ${after === undefined ? sql`` : sql`AND (i.received_at, i.fire_id) > (${after.receivedAt}, ${after.fireId})`}
-          ORDER BY i.received_at, i.fire_id LIMIT ${remaining}`.pipe(NodeSqliteClient.readOnly);
+        const fires = yield* listPendingHandlerRows(sql, orgId, now, remaining, after);
         if (fires.length === 0) break;
-        after = fires.at(-1);
+        after = fires.at(-1)?.fireId;
         const decoded = yield* Effect.forEach(fires, (row) =>
-          decodeFire(row.payload).pipe(Effect.map((fire) => ({ row, fire }))),
+          decodeFire(row.payload).pipe(
+            Effect.filterOrFail(
+              (fire) => fire.orgId === orgId && fire.fireId === row.fireId,
+              () => undefined,
+            ),
+            Effect.map((fire) => [{ row, fire }]),
+            Effect.catch(() => fireWarning(row.fireId).pipe(Effect.as([]))),
+          ),
         );
-        for (const { row, fire } of decoded.toSorted(
-          (a, b) =>
-            a.row.receivedAt - b.row.receivedAt ||
-            Date.parse(a.fire.dueAt) - Date.parse(b.fire.dueAt),
-        )) {
-          if (fire.orgId !== orgId || fire.fireId !== row.fireId) continue;
+        for (const { row, fire } of decoded
+          .flat()
+          .sort(
+            (a, b) =>
+              a.row.receivedAt - b.row.receivedAt ||
+              Date.parse(a.fire.dueAt) - Date.parse(b.fire.dueAt),
+          )) {
           const payload = fire.payload;
           const kind = kinds.find(({ matches }) => matches(payload));
           if (kind === undefined) continue;
           const prepared = yield* Effect.result(kind.prepare(fire, now));
-          const act:
-            | Effect.Effect<typeof Outcome.Type | undefined, ActError | PrepareError>
-            | undefined =
+          const act: Act | undefined =
             prepared._tag === "Success" ? prepared.success : Effect.fail(prepared.failure);
           if (act === undefined) continue;
-          const attempted = yield* sql.withTransaction(
-            Effect.gen(function* () {
-              if (!(yield* fireOpen(sql, orgId, row.fireId))) return false;
-              const [current] = yield* sql<{ attempts: number; retryAt: number | null }>`
+          const attempted = yield* sql
+            .withTransaction(
+              Effect.gen(function* () {
+                if (!(yield* fireOpen(sql, orgId, row.fireId))) return false;
+                const [current] = yield* sql<{ attempts: number; retryAt: number | null }>`
                 SELECT attempts, retry_at AS "retryAt" FROM kin_trigger_inbox
                 WHERE org_id = ${orgId} AND fire_id = ${row.fireId}`;
-              if (
-                current?.attempts !== row.attempts ||
-                (current.retryAt !== null && current.retryAt > now)
-              )
-                return false;
-              // Roll back a failed act before recording its retry in the enclosing transaction.
-              const acted = yield* sql.withTransaction(act).pipe(Effect.result);
-              if (acted._tag === "Success") {
-                if (acted.success === undefined) return false;
-                yield* sql`UPDATE kin_trigger_inbox SET outcome_json = ${yield* encodeOutcome(acted.success)},
+                if (
+                  current?.attempts !== row.attempts ||
+                  (current.retryAt !== null && current.retryAt > now)
+                )
+                  return false;
+                // Roll back a failed act before recording its retry in the enclosing transaction.
+                const acted = yield* sql.withTransaction(act).pipe(Effect.result);
+                if (acted._tag === "Success") {
+                  if (acted.success === undefined) return false;
+                  yield* sql`UPDATE kin_trigger_inbox SET outcome_json = ${yield* encodeOutcome(acted.success)},
                   consumed_at = ${now}, retry_at = NULL
                   WHERE org_id = ${orgId} AND fire_id = ${row.fireId}`;
-                return true;
-              }
-              const attempts = row.attempts + 1;
-              const dueAt = Date.parse(fire.dueAt);
-              const terminal = kind.terminal(acted.failure, now - dueAt);
-              const logger = terminal || attempts === 1 ? Effect.logWarning : Effect.logDebug;
-              yield* logger(kind.failureMessage, {
-                orgId,
-                fireId: row.fireId,
-                cause: acted.failure,
-                failures: attempts,
-                disposition: terminal ? "consumed" : "retry",
-              });
-              const deadline = kind.retryDeadline(fire);
-              const retryAt = Math.min(
-                now + Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** (attempts - 1)),
-                deadline > now ? deadline : Infinity,
-              );
-              const outcome = terminal
-                ? yield* encodeOutcome({
-                    outcome: "failed",
-                    reason: isPermanent(acted.failure) ? "invalid data" : "time passed",
-                  })
-                : null;
-              yield* sql`UPDATE kin_trigger_inbox SET outcome_json = ${outcome}, attempts = ${attempts},
+                  return true;
+                }
+                const attempts = row.attempts + 1;
+                const dueAt = Date.parse(fire.dueAt);
+                const permanent = isPermanent(acted.failure);
+                const terminal = permanent || now - dueAt > GIVE_UP_MS;
+                if (terminal && kind.giveUp !== undefined) yield* kind.giveUp(fire, now, permanent);
+                const logger = terminal || attempts === 1 ? Effect.logWarning : Effect.logDebug;
+                yield* logger(kind.failureMessage, {
+                  orgId,
+                  fireId: row.fireId,
+                  cause: acted.failure,
+                  failures: attempts,
+                  disposition: terminal ? "consumed" : "retry",
+                });
+                const deadline = Math.min(
+                  dueAt + GIVE_UP_MS + 1,
+                  kind.checkAgainAt?.(fire) ?? Infinity,
+                );
+                const retryAt = Math.min(
+                  now + Math.min(RETRY_MAX_MS, RETRY_FIRST_MS * 2 ** (attempts - 1)),
+                  deadline > now ? deadline : Infinity,
+                );
+                const outcome = terminal
+                  ? yield* encodeOutcome({
+                      outcome: "failed",
+                      reason: permanent ? "invalid data" : "time passed",
+                    })
+                  : null;
+                yield* sql`UPDATE kin_trigger_inbox SET outcome_json = ${outcome}, attempts = ${attempts},
                 consumed_at = ${terminal ? now : null}, retry_at = ${terminal ? null : retryAt}
                 WHERE org_id = ${orgId} AND fire_id = ${row.fireId}`;
-              return true;
-            }),
-          );
+                return true;
+              }),
+            )
+            .pipe(Effect.catch(() => fireWarning(row.fireId).pipe(Effect.as(false))));
           if (attempted) remaining--;
         }
       }

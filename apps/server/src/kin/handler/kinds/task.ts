@@ -116,6 +116,47 @@ export const makeTask = Effect.gen(function* () {
   const budget = yield* KinBudget.KinBudget;
   const deliveries = yield* LeadDelivery.KinLeadDelivery;
   const cards = yield* LeadDelivery.makeCardWriter;
+  const clearTap = Effect.fn("KinHandler.clearTaskTap")(function* (
+    orgId: KinOrgId,
+    itemId: KinMemoryItemId,
+    at: number,
+  ) {
+    yield* sql`UPDATE kin_scheduled_tasks SET run_now_at = NULL
+      WHERE org_id = ${orgId} AND item_id = ${itemId} AND run_now_at = ${at}`;
+  });
+  const clearReplacedTap = Effect.fn("KinHandler.clearReplacedTaskTap")(function* (
+    orgId: KinOrgId,
+    itemId: KinMemoryItemId,
+    at: number,
+  ) {
+    yield* clearTap(orgId, itemId, at);
+    return { outcome: "skipped", reason: "the task now has a native schedule." } as const;
+  });
+  const giveUp = Effect.fn("KinHandler.giveUpTask")(function* (
+    fire: KinTriggerFired,
+    now: number,
+    permanent: boolean,
+  ) {
+    const { orgId, payload } = fire;
+    if (payload.kind !== "time" || payload.subject.type !== "scheduled_task") return;
+    const { itemId } = payload.subject;
+    if (isTaskTap(fire)) yield* clearTap(orgId, itemId, Date.parse(fire.dueAt));
+    const ownerLead = yield* liveLead(sql, orgId, { prefer: CHIEF_OF_STAFF_DOMAIN });
+    if (ownerLead === undefined) return;
+    const [card] = yield* sql<{ title: string | null }>`SELECT
+      CASE WHEN json_valid(state_json) THEN json_extract(state_json, '$.title') END AS title
+      FROM kin_widgets WHERE org_id = ${orgId} AND widget_id = ${scheduledTaskWidgetId(orgId, itemId)}`;
+    const title = typeof card?.title === "string" ? card.title : itemId;
+    yield* notice(
+      orgId,
+      ownerLead.ownerChatId,
+      fire.fireId,
+      permanent
+        ? taskFallback(ownerLead.name, title)
+        : `Skipped "${title}": ${staleness.task.reason}`,
+      now,
+    ).pipe(Effect.provideService(Repository.KinChatRepository, repo));
+  });
   const prepare = Effect.fn("KinHandler.prepareTask")(function* (
     fire: KinTriggerFired,
     now: number,
@@ -123,14 +164,17 @@ export const makeTask = Effect.gen(function* () {
     const { orgId, payload } = fire;
     if (payload.kind !== "time" || payload.subject.type !== "scheduled_task") return;
     const { itemId } = payload.subject;
-    if (
-      payload.triggerId === `native:${itemId}` ||
-      (yield* KinSchedules.readSchedule(sql, orgId, itemId)) !== undefined
-    )
-      return;
     const runId = fire.fireId;
     const dueAt = Date.parse(fire.dueAt);
-    const manual = runId === taskTapId(itemId, dueAt);
+    const manual = isTaskTap(fire);
+    if (payload.triggerId === `native:${itemId}`) return;
+    if ((yield* KinSchedules.readSchedule(sql, orgId, itemId)) !== undefined)
+      return manual
+        ? Effect.gen(function* () {
+            if ((yield* KinSchedules.readSchedule(sql, orgId, itemId)) !== undefined)
+              return yield* clearReplacedTap(orgId, itemId, dueAt);
+          })
+        : undefined;
     const stale = !manual && now - dueAt > staleness.task.skipAfterMs;
     const item = yield* memory.readItemQuietly(orgId, itemId, "triggers").pipe(
       Effect.map((found) => found.head),
@@ -150,7 +194,8 @@ export const makeTask = Effect.gen(function* () {
       Effect.provideService(SqlClient.SqlClient, sql),
     );
     return Effect.gen(function* () {
-      if ((yield* KinSchedules.readSchedule(sql, orgId, itemId)) !== undefined) return;
+      if ((yield* KinSchedules.readSchedule(sql, orgId, itemId)) !== undefined)
+        return manual ? yield* clearReplacedTap(orgId, itemId, dueAt) : undefined;
       const result = yield* Effect.gen(function* () {
         const row = yield* readScheduledTask(sql, orgId, itemId);
         const widget = yield* repo.getWidget({
@@ -209,14 +254,14 @@ export const makeTask = Effect.gen(function* () {
             ).pipe(Effect.provideService(Repository.KinChatRepository, repo));
           return { outcome: "skipped", reason: why } as const;
         });
-        if (admission !== undefined) return yield* skip(admission);
+        if (admission !== undefined || lead === undefined)
+          return yield* skip(admission ?? "there is no agent to run it.");
         if (stale) {
           yield* recordSkips(orgId, "scheduled", [
             { ref: fire.fireId, reason: "time_passed", at: dueAt },
           ]).pipe(Effect.provideService(SqlClient.SqlClient, sql));
           return yield* skip(staleness.task.reason);
         }
-        if (lead === undefined) return yield* skip("there is no agent to run it.");
         const dedupeKey = `scheduled:${runId}`;
         const eventId = KinEventId.make(`scheduled_${hex(`${orgId.length}:${orgId}${dedupeKey}`)}`);
         const event = yield* decodeEvent({
@@ -247,16 +292,14 @@ export const makeTask = Effect.gen(function* () {
             type: "scheduled_task",
             state: running,
           },
-          fallbackBody: `${lead.name} couldn't finish "${item.title}" this time.`,
+          fallbackBody: taskFallback(lead.name, item.title),
           deadlineAt: now + LeadDelivery.DELIVERY_DEADLINE_MS.scheduled_task,
         });
         yield* settleCard(running.lastRun);
 
         return { outcome: "queued" } as const;
       });
-      if (manual)
-        yield* sql`UPDATE kin_scheduled_tasks SET run_now_at = NULL
-          WHERE org_id = ${orgId} AND item_id = ${itemId} AND run_now_at = ${dueAt}`;
+      if (manual) yield* clearTap(orgId, itemId, dueAt);
       return result;
     });
   });
@@ -267,17 +310,20 @@ export const makeTask = Effect.gen(function* () {
     matches: (payload: KinTriggerFired["payload"]) =>
       payload.kind === "time" && payload.subject.type === "scheduled_task",
     failureMessage: "Kin scheduled run failed",
-    terminal: (_error: unknown, _lateByMs: number) => false,
-    retryDeadline: (fire: KinTriggerFired) =>
-      fire.payload.kind === "time" &&
-      fire.payload.subject.type === "scheduled_task" &&
-      fire.fireId === taskTapId(fire.payload.subject.itemId, Date.parse(fire.dueAt))
-        ? Infinity
-        : Date.parse(fire.dueAt) + staleness.task.skipAfterMs + 1,
+    giveUp,
+    checkAgainAt: (fire: KinTriggerFired) =>
+      isTaskTap(fire) ? Infinity : Date.parse(fire.dueAt) + staleness.task.skipAfterMs + 1,
   };
 });
 
 const taskTapId = (itemId: string, at: number) => `${scheduledTaskTriggerId(itemId)}:now:${at}`;
+
+const taskFallback = (name: string, title: string) =>
+  `${name} couldn't finish "${title}" this time.`;
+const isTaskTap = (fire: KinTriggerFired) =>
+  fire.payload.kind === "time" &&
+  fire.payload.subject.type === "scheduled_task" &&
+  fire.fireId === taskTapId(fire.payload.subject.itemId, Date.parse(fire.dueAt));
 
 const stageTaskTaps = Effect.fn("KinHandler.stageTaskTaps")(function* (orgId: KinOrgId) {
   const sql = yield* SqlClient.SqlClient;
@@ -285,9 +331,7 @@ const stageTaskTaps = Effect.fn("KinHandler.stageTaskTaps")(function* (orgId: Ki
     itemId: string;
     at: number;
   }>`SELECT item_id AS "itemId", run_now_at AS at
-    FROM kin_scheduled_tasks t WHERE t.org_id = ${orgId} AND run_now_at IS NOT NULL
-      AND NOT EXISTS (SELECT 1 FROM kin_schedules s
-        WHERE s.org_id = t.org_id AND s.schedule_id = t.item_id)
+    FROM kin_scheduled_tasks WHERE org_id = ${orgId} AND run_now_at IS NOT NULL
     ORDER BY run_now_at, item_id LIMIT 100`;
   for (const { itemId, at } of taps) {
     const fire = {
