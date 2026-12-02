@@ -778,6 +778,15 @@ describe("findSearchTokenRanges", () => {
     expect(findSearchTokenRanges("Open handlers.ts", ".ts")).toEqual([{ start: 13, end: 16 }]);
   });
 
+  it("highlights SHA prefixes but not ignored SHA substrings", () => {
+    const sha = "7dead52bb8";
+    const text = `dead ${sha}`;
+    expect(messageMatcher("dead")(sha)).toBeNull();
+    expect(findSearchTokenRanges(text, "dead")).toEqual([{ start: 0, end: 4 }]);
+    expect(messageMatcher("7dead")(sha)).not.toBeNull();
+    expect(findSearchTokenRanges(text, "7dead")).toEqual([{ start: 5, end: 10 }]);
+  });
+
   it("highlights a query in double quotes only where its words are together", () => {
     expect(
       findSearchTokenRanges("files, then the Missing osprey  files", '"missing osprey files"'),
