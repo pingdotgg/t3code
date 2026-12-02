@@ -248,8 +248,9 @@ it("shows only curated Codey review preflight failures", () => {
         cause: { _tag: "CodeyReviewRejection", reason, message: "untrusted provider text" },
       },
     }).message;
-  assert.match(failure("usage"), /Use \/review/);
+  assert.match(failure("usage"), /Use \/review.*--commit.*40-character SHA/);
   assert.match(failure("base-unsupported"), /Update Codey/);
+  assert.match(failure("commit-unsupported"), /Update Codey.*--commit/);
   assert.match(failure("unknown"), /could not start/);
   assert.isFalse(/untrusted provider text/.test(failure("unknown")));
 });

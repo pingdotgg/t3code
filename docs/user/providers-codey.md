@@ -35,3 +35,8 @@ Send `/review <local-branch>` to review only committed changes from the merge ba
 local branch to the current commit. Use a Codey build that includes
 [local base branch review](https://github.com/yaoshining/codey/pull/66).
 Branch review does not fetch or include pending workspace changes.
+
+Send `/review --commit <full 40-character SHA>` to review a single local non-merge commit.
+Codey compares it with its parent, or with the empty tree for a root commit. This requires a
+[Codey build with single-commit review in Auto](https://github.com/yaoshining/codey/pull/71).
+Older Codey builds show an update prompt when you submit the command.

@@ -311,7 +311,7 @@ describe("detectComposerTrigger", () => {
     (text) => expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
 
-  it.each(["/model spark", "/review feature/base"])(
+  it.each(["/model spark", "/review feature/base", `/review --commit ${"a".repeat(40)}`])(
     "does not keep a slash completion active after the arguments in %j",
     (text) => {
       const trigger = detectComposerTrigger(text, text.length);
