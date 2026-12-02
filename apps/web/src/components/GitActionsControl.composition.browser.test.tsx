@@ -19,7 +19,10 @@ const publish = vi.hoisted(() => ({ run: vi.fn() }));
 const commit = vi.hoisted(() => ({
   status: undefined as VcsStatusResult | undefined,
   run: vi.fn(),
+  openInEditor: vi.fn(),
 }));
+
+vi.mock("~/editorPreferences", () => ({ useOpenInPreferredEditor: () => commit.openInEditor }));
 
 vi.mock("~/state/session", async (importOriginal) => ({
   ...(await importOriginal<typeof import("~/state/session")>()),
@@ -187,6 +190,39 @@ it("does not show a dismissed attempt's failure after reopening", async () => {
   await page.getByRole("button", { name: "Next" }).click();
   await expect.element(page.getByRole("textbox", { name: "Repository" })).toBeVisible();
   expect(page.getByRole("alert").query()).toBeNull();
+});
+
+it("opens a literal tilde folder from the commit dialog", async () => {
+  setup();
+  commit.status = {
+    isRepo: true,
+    hasPrimaryRemote: false,
+    isDefaultRef: false,
+    refName: "feature/test",
+    hasWorkingTreeChanges: true,
+    workingTree: {
+      rootPath: "/home/alex/repo",
+      files: [{ path: "~/notes.txt", insertions: 1, deletions: 0 }],
+      insertions: 1,
+      deletions: 0,
+    },
+    hasUpstream: false,
+    aheadCount: 0,
+    behindCount: 0,
+    pr: null,
+  };
+  commit.openInEditor.mockReset().mockResolvedValue(AsyncResult.success("cursor"));
+  await using _screen = await render(
+    <GitActionsControl
+      threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
+      target={{ key: "repo", cwd: "/home/alex/repo/frontend", name: "Repo" }}
+      showChanges={false}
+    />,
+  );
+  await page.getByRole("button", { name: "Git action options" }).click();
+  await page.getByRole("menuitem", { name: "Commit", exact: true }).click();
+  await page.getByRole("button", { name: "Open ~/notes.txt in editor", exact: true }).click();
+  expect(commit.openInEditor).toHaveBeenCalledExactlyOnceWith("/home/alex/repo/~/notes.txt");
 });
 
 it("keeps edits to a retry selection when branch status arrives after the failure", async () => {
