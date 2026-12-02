@@ -988,6 +988,64 @@ describe("mobile composer drafts", () => {
         expect.objectContaining({ kind: "image", attachmentId: "photo" }),
       ]);
     });
+
+    it("keeps the selected chip and the attachment cap when only an image survives duplicates", async () => {
+      const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
+      onTestFinished(() => outboxLoad.mockRestore());
+      const cleanup = Promise.withResolvers<void>();
+      composerAttachmentCleanupMocks.remove.mockImplementationOnce(async () => {
+        cleanup.resolve();
+      });
+      const key = "environment-1:duplicate-file-with-image-draft";
+      appendComposerDraftAttachments(key, [notes, video], options);
+      const before = getComposerDraftSnapshot(key);
+      const notesChip = "[notes.txt](t3-context://v1/file/notes)";
+      const start = before.text.indexOf(notesChip);
+      const insertion = captureComposerDraftInsertion(key, {
+        start,
+        end: start + notesChip.length,
+      });
+      expect(
+        appendComposerDraftAttachments(key, [{ ...video, id: "clip-again" }, image], {
+          ...options,
+          insertion,
+          maxAttachments: 2,
+        }),
+      ).toBe(1);
+      expect(getComposerDraftSnapshot(key)).toEqual(before);
+      await cleanup.promise;
+      expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledExactlyOnceWith(image.fileUri);
+    });
+
+    it("attaches images when the context records are full", async () => {
+      const outboxLoad = vi.spyOn(threadOutboxManager, "load").mockResolvedValue(true);
+      onTestFinished(() => outboxLoad.mockRestore());
+      const cleanup = Promise.withResolvers<void>();
+      composerAttachmentCleanupMocks.remove.mockImplementationOnce(async () => {
+        cleanup.resolve();
+      });
+      const key = "environment-1:full-context-image-draft";
+      const records = Array.from({ length: 200 }, (_, index) => ({
+        version: 1 as const,
+        contextId: `ctx-${index}` as never,
+        kind: "skill" as const,
+        label: "Skill",
+        name: "skill",
+      }));
+      const text = records
+        .map((record) => `[Skill](t3-context://v1/skill/${record.contextId})`)
+        .join(" ");
+      appAtomRegistry.set(composerDraftsAtom, {
+        [key]: { text, context: { version: 1, records }, attachments: [] },
+      });
+      expect(appendComposerDraftAttachments(key, [notes, image], options)).toBe(1);
+      const draft = getComposerDraftSnapshot(key);
+      expect(draft.text).toBe(text);
+      expect(draft.context?.records).toHaveLength(200);
+      expect(draft.attachments).toEqual([image]);
+      await cleanup.promise;
+      expect(composerAttachmentCleanupMocks.remove).toHaveBeenCalledExactlyOnceWith(notes.fileUri);
+    });
   });
 
   it.each(["attachment", "context", "imported context"])(
