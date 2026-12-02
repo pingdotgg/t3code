@@ -456,6 +456,7 @@ function PullRequestCodeTab({
   revealRequest = null,
   revealUrl,
   onRevealSettled,
+  environmentConnected = true,
 }: {
   scrollerRef: (node: HTMLDivElement | null) => void;
   environmentId: EnvironmentId;
@@ -477,6 +478,7 @@ function PullRequestCodeTab({
   revealUrl?: string | undefined;
   onRevealSettled?: ((revealUrl: string) => void) | undefined;
   revealRequest?: { readonly path: string; readonly nonce: number } | null;
+  environmentConnected?: boolean;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -691,6 +693,10 @@ function PullRequestCodeTab({
 
   const codeViewReveal = useCodeViewFileReveal();
   const answeredRevealNonce = useRef<number | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a reveal whose file load failed while disconnected expands again once the environment reconnects
+  useEffect(() => {
+    if (environmentConnected) codeViewReveal.flush();
+  }, [environmentConnected, codeViewReveal]);
 
   const loadDiffFiles = codeViewReveal.loadDiffFiles(
     createPullRequestDiffFileContentsLoader(getDiffFileContents, {

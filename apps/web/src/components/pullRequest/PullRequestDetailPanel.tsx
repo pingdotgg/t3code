@@ -2371,6 +2371,7 @@ export function PullRequestDetailPanel({
                     revealRequest={codeRevealRequest}
                     revealUrl={tab === "code" ? revealUrl : undefined}
                     onRevealSettled={settleReveal}
+                    environmentConnected={environmentConnected}
                   />
                 </Suspense>
               </div>
