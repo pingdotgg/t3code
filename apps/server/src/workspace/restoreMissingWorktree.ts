@@ -238,7 +238,7 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
     }
     const exists = yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true));
     const leftover = exists && (yield* isLeftoverFolder(worktreePath));
-    const setupOwed = exists && checkoutsAwaitingSetup.has(worktreePath);
+    const setupOwed = exists && !leftover && checkoutsAwaitingSetup.has(worktreePath);
     if ((exists && !leftover && !setupOwed) || !(yield* isManagedWorktreePath(worktreePath)))
       return;
     const project = yield* projects.getById(thread.projectId).pipe(
