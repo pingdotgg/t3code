@@ -1,16 +1,24 @@
+import { ProviderInstanceId } from "@t3tools/contracts";
 import { expect } from "e2e";
+import * as Effect from "effect/Effect";
 
-import { test, WEB } from "./t3.ts";
+import { T3_HOME } from "../e2e.config.ts";
+import { rpcClient, runPromise, test, WEB } from "./t3.ts";
 
 test(
   "Thread actions keep focus when the find shortcut is pressed",
   WEB,
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("keyboard");
-    await t3.open();
-    await browser.locator("[data-chat-provider-model-picker-label]").first().tap();
-    await screen.getByRole("option", /Multi turn/).waitFor();
-    await browser.keyboard.press("Escape");
+    await runPromise(
+      Effect.gen(function* () {
+        const client = yield* rpcClient(T3_HOME, app.baseUrl);
+        yield* client["server.refreshProviders"]({
+          instanceId: ProviderInstanceId.make("devReplay"),
+          fresh: true,
+        });
+      }).pipe(Effect.scoped),
+    );
 
     const thread = await t3.thread({ project, title: "Shortcut check", messages: ["Start"] });
     await t3.open(thread);
