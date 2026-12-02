@@ -151,9 +151,9 @@ export function ThreadMarkdownImageView(props: {
         <MediaActionsMenu media={mediaActions}>
           <Pressable
             accessibilityRole="imagebutton"
-            accessibilityLabel={props.alt ?? gt("Markdown image")}
+            accessibilityLabel={props.alt ?? gt`Markdown image`}
             accessibilityHint={
-              mediaActions.actions.length > 0 ? gt("Touch and hold for media actions") : undefined
+              mediaActions.actions.length > 0 ? gt`Touch and hold for media actions` : undefined
             }
             className="items-center justify-center rounded-[10px] bg-md-code-bg"
             style={frameStyle}
@@ -161,8 +161,8 @@ export function ThreadMarkdownImageView(props: {
             {failed ? (
               <Text className="px-3 text-center text-xs text-foreground-muted">
                 {props.unavailableDetail
-                  ? gt("Image unavailable. {detail}", { detail: props.unavailableDetail })
-                  : gt("Image unavailable")}
+                  ? gt`Image unavailable. ${{ detail: props.unavailableDetail }}`
+                  : gt`Image unavailable`}
               </Text>
             ) : (
               <AppActivityIndicator />
@@ -175,16 +175,16 @@ export function ThreadMarkdownImageView(props: {
             <ZoomableImagePressable
               key={props.sourceKey}
               accessibilityRole="imagebutton"
-              accessibilityLabel={props.alt ?? gt("Markdown image")}
+              accessibilityLabel={props.alt ?? gt`Markdown image`}
               accessibilityHint={
-                mediaActions.actions.length > 0 ? gt("Touch and hold for media actions") : undefined
+                mediaActions.actions.length > 0 ? gt`Touch and hold for media actions` : undefined
               }
               onPress={() =>
                 props.onPressPreview(
                   withGallery({
                     kind: "image",
                     uri: props.uri!,
-                    name: props.actionsSource?.name ?? props.alt ?? gt("Image"),
+                    name: props.actionsSource?.name ?? props.alt ?? gt`Image`,
                     sourceIdentifier,
                     actionsSource: props.actionsSource,
                   }),
@@ -322,7 +322,7 @@ export function ThreadMarkdownImage(props: {
       unavailable={assetUrl._tag === "Failure"}
       unavailableDetail={
         assetUrl._tag === "Failure" && assetUrl.reason === "missing-file-access"
-          ? gt("This connection cannot read host files. Pair again with a new link to view it.")
+          ? gt`This connection cannot read host files. Pair again with a new link to view it.`
           : undefined
       }
       knownSize={assetUrl._tag === "Success" ? assetUrl.imageDimensions : undefined}

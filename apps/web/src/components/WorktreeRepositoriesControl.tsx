@@ -89,9 +89,7 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
           "min-w-0 flex-initial justify-start",
           selection.needsChoice && "text-warning-foreground dark:text-warning-foreground",
         )}
-        aria-label={gt("Repositories in the new worktree: {selection}", {
-          selection: selection.label,
-        })}
+        aria-label={gt`Repositories in the new worktree: ${{ selection: selection.label }}`}
         data-composer-context-control
       >
         <FolderGitIcon className="size-3 shrink-0" aria-hidden />
@@ -103,15 +101,15 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
             autoFocus
             value={filter}
             onChange={(event) => setFilter(event.currentTarget.value)}
-            placeholder={gt("Filter repositories")}
-            aria-label={gt("Filter repositories")}
+            placeholder={gt`Filter repositories`}
+            aria-label={gt`Filter repositories`}
           />
         ) : null}
         <MenuGroup>
           <MenuGroupLabel>
             {selection.needsChoice
-              ? gt("Choose the repositories this thread works on")
-              : gt("Each gets its own worktree on the thread's branch")}
+              ? gt`Choose the repositories this thread works on`
+              : gt`Each gets its own worktree on the thread's branch`}
           </MenuGroupLabel>
           {visible.length === 0 ? (
             <MenuItem disabled>
@@ -158,8 +156,8 @@ export const WorktreeRepositoriesControl = memo(function WorktreeRepositoriesCon
                 onChange={(event) =>
                   setWorktreeBaseBranch(props.project, event.currentTarget.value.trim())
                 }
-                placeholder={gt("Each repository's default branch")}
-                aria-label={gt("Base branch")}
+                placeholder={gt`Each repository's default branch`}
+                aria-label={gt`Base branch`}
               />
             </MenuGroup>
           </>
