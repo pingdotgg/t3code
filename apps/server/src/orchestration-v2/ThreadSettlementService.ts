@@ -57,6 +57,15 @@ export interface SettlementPullRequest {
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
 const SETTLE_SCRIPT_SLOT_TIMEOUT = "5 minutes";
+const AUTOMATIC_SETTLEMENT_COMMAND_PREFIX = "server:auto-settle:";
+
+export function automaticSettlementCommandId(threadId: ThreadId, uuid: string): CommandId {
+  return CommandId.make(`${AUTOMATIC_SETTLEMENT_COMMAND_PREFIX}${threadId}:${uuid}`);
+}
+
+export function isAutomaticSettlementCommandId(commandId: CommandId | null): boolean {
+  return commandId !== null && commandId.startsWith(AUTOMATIC_SETTLEMENT_COMMAND_PREFIX);
+}
 
 function toMillis(value: DateTime.Utc | null | undefined): number | null {
   return value == null ? null : DateTime.toEpochMillis(value);
@@ -400,7 +409,7 @@ export const make = Effect.gen(function* () {
           const uuid = yield* random.uuidV4();
           yield* orchestrator.dispatch({
             type: "thread.auto-settle",
-            commandId: CommandId.make(`server:auto-settle:${thread.id}:${uuid}`),
+            commandId: automaticSettlementCommandId(thread.id, uuid),
             threadId: thread.id,
             snapshotAt: thread.updatedAt,
           });
@@ -426,7 +435,7 @@ export const make = Effect.gen(function* () {
         const uuid = yield* random.uuidV4();
         yield* orchestrator.dispatch({
           type: "thread.auto-settle",
-          commandId: CommandId.make(`server:auto-settle:${thread.id}:${uuid}`),
+          commandId: automaticSettlementCommandId(thread.id, uuid),
           threadId: thread.id,
           snapshotAt: thread.updatedAt,
           settledAt,
