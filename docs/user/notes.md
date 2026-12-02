@@ -109,8 +109,8 @@ On web and desktop, hover over a note chip in a sent message to see the **As sen
 preview. Choose **Open note** to see the current note. In thread details, the **Notes** group
 shows a count and lets you open each linked note, separately from **Issues**.
 
-On your phone, you can see note chips on sent messages. The Notes page, hover previews, and
-settle Undo are available on web and desktop.
+On your phone, you can see note chips on sent messages. The Notes page and hover previews are
+available on web and desktop.
 
 ## Finish linked notes when you settle a thread
 
@@ -125,8 +125,10 @@ shown as your shortcut followed by **to undo**, or as **Undo** when no key is as
 also press `⌘Z` on macOS or `Ctrl+Z` on Windows and Linux by default. Undo un-settles the
 thread first, then restores each counted note to its previous state, such as **In progress**.
 Only notes the app could read as open within about two seconds before settling count toward the
-notice and can be restored. Settling from your phone or an agent still marks the notes done
-and offers no Undo.
+notice and can be restored.
+
+Settling from your phone also shows Undo for about five seconds, but it only un-settles the
+thread; the notes stay done. Settling through an agent marks the notes done and offers no Undo.
 
 ## Choose the notes folder
 
