@@ -430,7 +430,12 @@ function applySync(
         );
         return command === undefined
           ? link
-          : { ...link, snapshot: command.snapshot, stack: command.stack };
+          : {
+              ...link,
+              snapshot: command.snapshot,
+              stack: command.stack,
+              ...(command.url === undefined ? {} : { url: command.url }),
+            };
       }),
     })),
   };
@@ -864,6 +869,52 @@ describe("PullRequestSyncReactor", () => {
 
         assert.strictEqual((yield* Ref.get(fixture.summaryCalls)).length, 2);
         assert.strictEqual((yield* Ref.get(fixture.stackCalls)).length, 1);
+        assert.strictEqual((yield* Ref.get(fixture.syncCommands)).length, 1);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+  it.effect("syncs the host html_url when the stored link dropped a server subpath", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW));
+      const supplied = "https://git.example.test/org/repo/pulls/9";
+      const htmlUrl = "https://git.example.test/gitea/org/repo/pulls/9";
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot([
+          makeThread("one", {
+            pullRequests: [
+              makeLink(
+                9,
+                { title: "Ship it", updatedAt: NOW, syncedAt: NOW },
+                {
+                  host: "git.example.test",
+                  repository: "org/repo",
+                  url: supplied,
+                },
+              ),
+            ],
+          }),
+        ]),
+        summary: (input) =>
+          Effect.succeed(
+            makeSummary(input, {
+              provider: SourceControlProviderKind.make("forgejo"),
+              title: "Ship it",
+              url: htmlUrl,
+              updatedAt: NOW,
+            }),
+          ),
+      });
+
+      yield* Effect.gen(function* () {
+        const reactor = yield* startAndSweep(fixture);
+        const firstSweep = yield* Ref.get(fixture.syncCommands);
+        assert.strictEqual(firstSweep.length, 1);
+        assert.strictEqual(firstSweep[0]?.url, htmlUrl);
+        yield* Ref.update(fixture.snapshots, (snapshot) => applySync(snapshot, firstSweep));
+
+        yield* sweepAgain(fixture, reactor);
+
         assert.strictEqual((yield* Ref.get(fixture.syncCommands)).length, 1);
       }).pipe(Effect.provide(fixture.layer));
     }),

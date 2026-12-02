@@ -16,6 +16,7 @@ import {
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import { threadIssueKeysEqual } from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
+import { applyPullRequestLinkSync } from "./applyPullRequestLinkSync.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
   normalizeThreadPullRequestKey,
@@ -931,6 +932,23 @@ function isLiveRun(run: OrchestrationV2Run): boolean {
 
 function hasLiveRun(projection: Pick<OrchestrationV2ThreadProjection, "runs">): boolean {
   return projection.runs.some(isLiveRun);
+}
+
+/** Drop an absent optional url so the key source matches exactOptionalPropertyTypes. */
+function threadPullRequestKeySource(command: {
+  readonly host: string;
+  readonly repository: string;
+  readonly number: number;
+  readonly url?: string | undefined;
+}) {
+  return command.url === undefined
+    ? { host: command.host, repository: command.repository, number: command.number }
+    : {
+        host: command.host,
+        repository: command.repository,
+        number: command.number,
+        url: command.url,
+      };
 }
 
 function withPullRequestWatch(
@@ -5544,7 +5562,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.pull-request.link":
         case "thread.pull-request.unlink":
         case "thread.pull-request-link.sync": {
-          const key = normalizeThreadPullRequestKey(command);
+          const key = normalizeThreadPullRequestKey(threadPullRequestKeySource(command));
           const links = threadPullRequestsOf(thread);
           const existing = links.find((link) => threadPullRequestKeysEqual(link, key));
           let pullRequests = links;
@@ -5634,11 +5652,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : links.filter((link) => link !== existing);
           } else {
             if (!existing) return thread;
-            pullRequests = links.map((link) =>
-              link === existing
-                ? { ...link, snapshot: command.snapshot, stack: command.stack }
-                : link,
-            );
+            pullRequests = [
+              ...applyPullRequestLinkSync(links, existing, {
+                ...(command.url === undefined ? {} : { url: command.url }),
+                snapshot: command.snapshot,
+                stack: command.stack,
+              }),
+            ];
           }
           return {
             ...thread,
@@ -5887,7 +5907,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       if (updatedThread === thread) return;
       const link = threadPullRequestsOf(updatedThread).find((candidate) =>
-        threadPullRequestKeysEqual(candidate, normalizeThreadPullRequestKey(command)),
+        threadPullRequestKeysEqual(
+          candidate,
+          normalizeThreadPullRequestKey(threadPullRequestKeySource(command)),
+        ),
       );
       if (link === undefined) return;
       yield* emit(

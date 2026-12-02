@@ -36,6 +36,7 @@ import * as Stream from "effect/Stream";
 
 import * as GitManager from "../git/GitManager.ts";
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
+import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -535,14 +536,17 @@ export const make = Effect.gen(function* () {
       hostFields: SnapshotFields,
       fetchedStack: { readonly stack: ThreadPullRequestStack | null } | null,
       provider: PullRequestSummary["provider"],
+      hostUrl: string,
     ) {
       const { thread, link } = entry;
       const fields = withKnownMergeability(link.snapshot, hostFields, provider);
       const nextStack = fetchedStack === null ? link.stack : fetchedStack.stack;
+      const urlChanged = canonicalizeGitCafePullRequestUrl(link.url) !== hostUrl;
       const changed =
         link.snapshot === null ||
         !snapshotFieldsEqual(link.snapshot, fields) ||
-        !stacksEqual(link.stack, nextStack);
+        !stacksEqual(link.stack, nextStack) ||
+        urlChanged;
       // Persist siblings before terminal snapshots trigger settlement; settled threads get snapshots without new links.
       for (const layer of isUnsettled(thread) ? (fetchedStack?.stack?.layers ?? []) : []) {
         const layerKey = {
@@ -584,6 +588,7 @@ export const make = Effect.gen(function* () {
           number: link.number,
           snapshot: { ...fields, syncedAt: nowIso },
           stack: nextStack,
+          ...(urlChanged ? { url: hostUrl } : {}),
         });
       }
     }, Effect.withSpan("PullRequestSyncReactor.syncEntry"));
@@ -692,7 +697,13 @@ export const make = Effect.gen(function* () {
       yield* Effect.forEach(
         entries,
         (entry) =>
-          syncEntry(entry, fields, fetchedStack, summary.provider).pipe(
+          syncEntry(
+            entry,
+            fields,
+            fetchedStack,
+            summary.provider,
+            canonicalizeGitCafePullRequestUrl(summary.url),
+          ).pipe(
             persistence.withPermits(1),
             Effect.catchCause((cause) => {
               if (!Cause.hasInterruptsOnly(cause)) retryStacks.add(key);
