@@ -239,7 +239,7 @@ const make = Effect.gen(function* () {
   const link: SpeechModelStore["Service"]["link"] = Effect.fn("SpeechModelStore.link")(
     function* (models, source) {
       const root = path.resolve(
-        yield* expandHomePath(source.trim()).pipe(
+        yield* expandHomePath(source).pipe(
           Effect.provideService(Path.Path, path),
           Effect.provideService(HostProcess.HomeDirectory, home),
         ),

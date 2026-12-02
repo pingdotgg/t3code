@@ -220,7 +220,8 @@ it.effect("links a verified model file from another folder and never deletes it"
     const h = yield* harness;
     const path = yield* Path.Path;
     const elsewhere = yield* h.fs.makeTempDirectoryScoped({ prefix: "speech-other-app-" });
-    const nested = path.join(elsewhere, "hub", "snapshots");
+    const spaced = path.join(elsewhere, "models ");
+    const nested = path.join(spaced, "hub", "snapshots");
     yield* h.fs.makeDirectory(nested, { recursive: true });
     const impostor = path.join(elsewhere, "same-size.gguf");
     const existing = path.join(nested, "renamed-by-the-other-app.gguf");
@@ -230,7 +231,7 @@ it.effect("links a verified model file from another folder and never deletes it"
     expect(yield* h.store.link([h.model], impostor)).toEqual([]);
     expect(yield* h.store.linkedFrom(h.model)).toBeUndefined();
 
-    expect(yield* h.store.link([h.model], elsewhere)).toEqual([h.model.id]);
+    expect(yield* h.store.link([h.model], spaced)).toEqual([h.model.id]);
     expect(yield* h.store.linkedFrom(h.model)).toBe(existing);
     expect(yield* h.store.installedPath(h.model)).toBe(h.stale);
     expect(h.requests).toHaveLength(0);

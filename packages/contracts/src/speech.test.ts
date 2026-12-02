@@ -1,7 +1,11 @@
 import * as Schema from "effect/Schema";
 import { expect, it } from "vite-plus/test";
 
-import { EnvironmentSpeechModel, EnvironmentSpeechStatus } from "./speech.ts";
+import {
+  EnvironmentSpeechModel,
+  EnvironmentSpeechModelLinkRequest,
+  EnvironmentSpeechStatus,
+} from "./speech.ts";
 
 const decodeStatus = Schema.decodeUnknownSync(EnvironmentSpeechStatus);
 const encodeStatus = Schema.encodeSync(EnvironmentSpeechStatus);
@@ -93,5 +97,17 @@ it.each([
         benchmark: { ...model.benchmark, secondsPer30s },
       }),
     ).toThrow();
+  }
+});
+
+it("preserves literal whitespace in model link paths while rejecting blank strings", () => {
+  const decodeLink = Schema.decodeUnknownSync(EnvironmentSpeechModelLinkRequest);
+  const encodeLink = Schema.encodeSync(EnvironmentSpeechModelLinkRequest);
+  for (const path of ["/tmp/models ", " /tmp/models "]) {
+    expect(decodeLink({ path })).toEqual({ path });
+    expect(encodeLink({ path })).toEqual({ path });
+  }
+  for (const path of ["", "   "]) {
+    expect(() => decodeLink({ path })).toThrow();
   }
 });
