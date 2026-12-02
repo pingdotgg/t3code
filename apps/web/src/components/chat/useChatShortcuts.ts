@@ -147,7 +147,8 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     const isBlockedByOpenLayer =
       command === "rightPanel.close" ||
       command === "rightPanel.toggle" ||
-      command === "terminal.toggle";
+      command === "terminal.toggle" ||
+      (command === "thread.stop" && event.key === "Escape");
     if (isBlockedByOpenLayer && document.querySelector(OPEN_LAYER) !== null) return;
     const run =
       input.commands[command] ??
