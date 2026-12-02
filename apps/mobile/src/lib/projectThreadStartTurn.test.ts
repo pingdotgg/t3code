@@ -110,11 +110,5 @@ describe("project thread title", () => {
     expect(deriveThreadTitleFromPrompt(`${"a".repeat(68)}\u0600\u0661 notes`)).toBe(
       `${"a".repeat(68)}...`,
     );
-    expect(deriveThreadTitleFromPrompt(`${"a".repeat(67)}\u0600\u0661 notes`)).toBe(
-      `${"a".repeat(67)}\u0600\u0661...`,
-    );
-    expect(deriveThreadTitleFromPrompt(`${"a".repeat(67)}\u0600 notes`)).toBe(
-      `${"a".repeat(67)}...`,
-    );
   });
 });

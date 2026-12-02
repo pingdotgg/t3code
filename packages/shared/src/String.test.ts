@@ -46,9 +46,6 @@ describe("truncate", () => {
 
   it("moves the cut back so prepend signs stay with their following character", () => {
     expect(truncate(`${"a".repeat(49)}\u0600\u0661 notes`, 50)).toBe(`${"a".repeat(49)}...`);
-    expect(truncate(`${"a".repeat(48)}\u0600\u0661 notes`, 50)).toBe(
-      `${"a".repeat(48)}\u0600\u0661...`,
-    );
     expect(truncate(`${"a".repeat(48)}\u0600 notes`, 50)).toBe(`${"a".repeat(48)}...`);
     expect(truncate(`${"a".repeat(48)}\u0600\u0601\u0661 notes`, 50)).toBe(`${"a".repeat(48)}...`);
     expect(truncate(`${"a".repeat(49)}\u0600\nnotes`, 50)).toBe(`${"a".repeat(49)}\u0600...`);

@@ -7,6 +7,7 @@ const PREPEND =
 const CONTROL = /^(?:[\p{Cc}\p{Zl}\p{Zp}\p{Cf}]|(?=\p{Cn})\p{Default_Ignorable_Code_Point})$/u;
 const ZWJ = "\u200d";
 
+/** Trims a cut prefix, also dropping trailing Prepend characters that would join `next` (UAX #29 GB9b). */
 export function trimCutPrefix(prefix: string, next: string): string {
   const trimmed = prefix.trimEnd();
   const after = trimmed.length < prefix.length ? prefix.slice(trimmed.length) : next;
