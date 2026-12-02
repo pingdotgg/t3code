@@ -296,6 +296,18 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["/home/dev/app/run.sh: line 3: foo: command not found", "/home/dev/app/run.sh"],
+    ["PHP Warning:  x in /home/dev/app/index.php on line 12", "/home/dev/app/index.php"],
+    ['syntax error at /home/dev/app/job.pl line 7, near "}"', "/home/dev/app/job.pl"],
+  ])("opens the path at the line the words after it name in %s", (line, path) => {
+    const start = line.indexOf(path);
+    const row = /line (\d+)/.exec(line)?.[1];
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: `${path}:${row}`, start, end: start + path.length },
+    ]);
+  });
+
   it("keeps the position a quoted traceback path already carries", () => {
     expect(extractTerminalLinks('  File "/home/dev/app/x.py:5", line 12')).toEqual([
       { kind: "path", text: "/home/dev/app/x.py:5", start: 8, end: 28 },
