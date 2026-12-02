@@ -20,6 +20,7 @@ import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { extractTerminalLinks } from "../terminal-links";
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../test/render";
 import ThreadTerminalDrawer from "./ThreadTerminalDrawer";
 
@@ -259,21 +260,26 @@ function Drawer(props: {
   cwd?: string;
   onCloseTerminal: (terminalId: string, threadRef?: ScopedThreadRef) => void;
   keybindings?: ResolvedKeybindingsConfig;
+  terminalIds?: string[];
+  activeTerminalId?: string;
+  onActiveTerminalChange?: (terminalId: string) => void;
 }) {
+  const terminalIds = props.terminalIds ?? ["term-1"];
+  const activeTerminalId = props.activeTerminalId ?? "term-1";
   return (
     <ThreadTerminalDrawer
       threadRef={props.threadRef}
       threadId={props.threadRef.threadId}
       cwd={props.cwd ?? "/repo"}
       height={240}
-      terminalIds={["term-1"]}
-      activeTerminalId="term-1"
-      terminalGroups={[{ id: "group-1", terminalIds: ["term-1"] }]}
+      terminalIds={terminalIds}
+      activeTerminalId={activeTerminalId}
+      terminalGroups={[{ id: "group-1", terminalIds }]}
       activeTerminalGroupId="group-1"
       onSplitTerminal={() => {}}
       onSplitTerminalVertical={() => {}}
       onNewTerminal={() => {}}
-      onActiveTerminalChange={() => {}}
+      onActiveTerminalChange={props.onActiveTerminalChange ?? (() => {})}
       onCloseTerminal={props.onCloseTerminal}
       onHeightChange={() => {}}
       onAddTerminalContext={() => {}}
@@ -336,6 +342,26 @@ it("drops input until the shell runs instead of failing a write for every key", 
     { threadId: original.threadId, data: "ready" },
     { threadId: original.threadId, data: "\u000c" },
   ]);
+});
+
+it("switches terminals from a click anywhere on an inactive terminal tab", async () => {
+  const { original } = setup();
+  const onActiveTerminalChange = vi.fn();
+  await using screen = await render(
+    <Drawer
+      threadRef={original}
+      onCloseTerminal={() => {}}
+      terminalIds={["term-1", "term-2"]}
+      activeTerminalId="term-2"
+      onActiveTerminalChange={onActiveTerminalChange}
+    />,
+  );
+  const label = screen.getByRole("button", { name: "Terminal 1", exact: true }).element();
+  const tab = label.parentElement!;
+  const { width, height } = tab.getBoundingClientRect();
+  await userEvent.click(tab, { position: { x: width - 3, y: height / 2 } });
+  await userEvent.click(tab, { position: { x: width / 2, y: 1 } });
+  expect(onActiveTerminalChange.mock.calls).toEqual([["term-1"], ["term-1"]]);
 });
 
 it("closes an exited terminal on its own thread after navigating to one reusing its ID", async () => {

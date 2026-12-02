@@ -14181,7 +14181,8 @@ it.layer(Layer.fresh(layerSharedApplicationDataPlaneTest))("thread opens", (it) 
         yield* TestClock.adjust("1 minute");
         yield* visit({ opened: true, searchQuery: "Uploadthing docs" });
         assert.deepEqual(yield* opens, {
-          openedAt: start,
+          openedAt: start + 60_000,
+          scoredAt: start,
           score: 1,
           picks: [
             { query: "uploadthing docs", at: start + 60_000 },
