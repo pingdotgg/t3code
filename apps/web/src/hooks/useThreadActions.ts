@@ -5,7 +5,11 @@ import {
   scopeThreadRef,
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  executeAtomQuery,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { canSnooze, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import {
@@ -13,8 +17,11 @@ import {
   AuthSourceControlWriteScope,
   EnvironmentAuthorizationError,
   EnvironmentId,
+  type IssueRef,
+  type IssueState,
   type ScopedThreadRef,
   ThreadId,
+  type ThreadIssueLink,
   sessionGrantsScope,
 } from "@t3tools/contracts";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
@@ -25,11 +32,13 @@ import { msg } from "gt-react";
 import { useRouter } from "@tanstack/react-router";
 
 import { getFallbackThreadIdAfterDelete, pinOrderKeyBetween } from "../components/Sidebar.logic";
+import { settleWithin } from "../components/issue/noteSelection.logic";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { environmentSession, readEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentServerConfigsAtom } from "../state/server";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { issueEnvironment } from "../state/issues";
 import { orchestrationEnvironment } from "../state/orchestration";
 import { projectEnvironment } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
@@ -64,6 +73,35 @@ import { showThreadUndoNotice } from "./showThreadUndoNotice";
 import { useAtomCommand } from "../state/use-atom-command";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
+
+const LINKED_NOTE_READ_DEADLINE_MS = 2_000;
+
+async function readOpenLinkedNotes(
+  environmentId: EnvironmentId,
+  links: readonly ThreadIssueLink[],
+) {
+  const changed: Array<{ ref: IssueRef; previousState: IssueState } | undefined> = [];
+  const controller = new AbortController();
+  await settleWithin(
+    () =>
+      Promise.allSettled(
+        links.map(async ({ projectId, tracker, host, scope, key }, index) => {
+          const ref = { projectId, tracker, host, scope, key };
+          const result = await executeAtomQuery(
+            appAtomRegistry,
+            issueEnvironment.detail({ environmentId, input: ref }),
+            { refresh: true, reportFailure: false, signal: controller.signal },
+          );
+          if (result._tag === "Success" && result.value.state.category === "open") {
+            changed[index] = { ref, previousState: result.value.state };
+          }
+        }),
+      ),
+    LINKED_NOTE_READ_DEADLINE_MS,
+  );
+  controller.abort();
+  return changed.filter((note) => note !== undefined);
+}
 
 export class ThreadArchiveBlockedError extends Schema.TaggedError<ThreadArchiveBlockedError>()(
   "ThreadArchiveBlockedError",
@@ -315,6 +353,7 @@ export function useThreadActions() {
     { reportFailure: false },
     threadTriagePermitted,
   );
+  const setIssueState = useAtomCommand(issueEnvironment.setState, { reportFailure: false });
   const unsettleThreadMutation = useOrchestrationCommand(
     threadEnvironment.unsettle,
     { reportFailure: false },
@@ -858,6 +897,14 @@ export function useThreadActions() {
       );
     }
     const resolved = resolveThreadTarget(target);
+    const links = (resolved?.thread.issues ?? []).filter((link) => link.tracker === "notes");
+    const changed =
+      links.length > 0 &&
+      threadTriagePermitted(target.environmentId) &&
+      appAtomRegistry.get(environmentServerConfigsAtom).get(target.environmentId)?.environment
+        .capabilities.issues === true
+        ? await readOpenLinkedNotes(target.environmentId, links)
+        : [];
     const nowIso = new Date().toISOString();
     const wokeAt = resolved ? threadWokeAt(resolved.thread, { now: nowIso }) : null;
     const undoPlan = ThreadUndo.planThreadUndo("settle", resolved?.thread);
@@ -880,7 +927,20 @@ export function useThreadActions() {
     showThreadUndoNotice({
       action: "Settled",
       claim: action,
-      undo: () => runUndoPlan(target, undoPlan),
+      notesMarkedDone: changed.length,
+      undo: async () => {
+        const undone = await runUndoPlan(target, undoPlan);
+        if (undone._tag !== "Success" || changed.length === 0) return undone;
+        const restored = await Promise.all(
+          changed.map(({ ref, previousState }) =>
+            setIssueState({
+              environmentId: target.environmentId,
+              input: { ...ref, state: previousState.name },
+            }),
+          ),
+        );
+        return restored.find((result) => result._tag === "Failure") ?? undone;
+      },
       failureTitle: m(msg("Failed to undo settle")),
     });
     return result;
