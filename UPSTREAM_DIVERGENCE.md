@@ -54,7 +54,8 @@ won); per the mobile policy it was not restored.
 ### Migration numbering (offset +4 continues)
 
 Upstream's 089 `ShellThreadReadIndexes` … 125 `WorkflowRunReferenceLookup` (37 new) run at fork ids
-**93–129**. The ledger tests (`reconcileMigrationLedger.test.ts`) list through 129.
+**93–129**. The ledger tests (`reconcileMigrationLedger.test.ts`) list through 129. Upstream's new
+migration tests (094, 095, 096, 100, 102, 103, 116, 120) run at fork ids.
 
 ### Resolutions worth knowing
 
@@ -69,7 +70,8 @@ Upstream's 089 `ShellThreadReadIndexes` … 125 `WorkflowRunReferenceLookup` (37
 - **Auth:** the fork's 2FA gate, CLI-session exemption, client-IP alerts and stream closing on a
   lapsed second factor sit on upstream's DPoP-renewed pairing sessions. `SessionStore.awaitInvalidation`
   takes either a bare id (upstream callers, revocation only) or the verified session (fork, also ends
-  on a lapsed factor); the preview stream and device hub pass the session.
+  on a lapsed factor); the preview stream, device hub and upstream's new preview tunnel pass the
+  session.
 - **Orchestrator / projection store:** keep-alive, restart-request and imported-history rules kept on
   top of upstream's changes; `ProjectionStore` now needs a `Digest` service, so the fork's test layers
   provide `NodeCrypto.layerDigest`.

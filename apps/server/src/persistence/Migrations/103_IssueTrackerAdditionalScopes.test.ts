@@ -7,13 +7,15 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as IssueTrackerBindings from "../IssueTrackerBindings.ts";
 import { runMigrations } from "../Migrations.ts";
 
+// Fork: ids run +4 from upstream 062 on (fork-only 63..65 and 033); see Migrations.ts.
+
 it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
   "103_IssueTrackerAdditionalScopes",
   (it) => {
     it.effect("keeps a one-team binding and saves and replaces extra teams", () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        yield* runMigrations({ toMigrationInclusive: 102 });
+        yield* runMigrations({ toMigrationInclusive: 106 });
         yield* sql`INSERT INTO issue_tracker_bindings VALUES ('web', 'linear', 'ENG', '2026-11-21')`;
         yield* runMigrations();
         const bindings = yield* IssueTrackerBindings.IssueTrackerBindingsRepository.pipe(

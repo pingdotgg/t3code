@@ -5,6 +5,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { runMigrations } from "../Migrations.ts";
 
+// Fork: ids run +4 from upstream 062 on (fork-only 63..65 and 033); see Migrations.ts.
+
 const ordinalsOf = (threadId: string) => `
   SELECT json_extract(payload_json, '$.messageId') AS message_id, MIN(ordinal) AS ordinal
   FROM orchestration_v2_projection_turn_items
@@ -38,13 +40,13 @@ const insertTurnItem = (
 it.effect("migrates over a message whose payload is not JSON, and takes one after it", () =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    yield* runMigrations({ toMigrationInclusive: 93 });
+    yield* runMigrations({ toMigrationInclusive: 97 });
     yield* insertTurnItem("bad-1", "thread-a", 1, "assistant_message", "{not json");
     yield* insertTurnItem("ok-1", "thread-a", 2, "user_message", '{"messageId":"m1"}');
 
     assert.deepEqual(
-      (yield* runMigrations({ toMigrationInclusive: 94 })).map(([id]) => id),
-      [94],
+      (yield* runMigrations({ toMigrationInclusive: 98 })).map(([id]) => id),
+      [98],
     );
     yield* insertTurnItem("bad-2", "thread-a", 3, "user_message", "{not json");
     yield* insertTurnItem("ok-2", "thread-a", 4, "assistant_message", '{"messageId":"m1"}');
