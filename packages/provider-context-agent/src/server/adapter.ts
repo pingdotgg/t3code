@@ -1,0 +1,208 @@
+/**
+ * context-agent's orchestration adapter: the engine runs `context-agent acp`
+ * on stdio through the shared ACP runtime, while the app's own HTTP API keeps
+ * the model list and applies the thread's model selection per session.
+ *
+ * @module provider-context-agent/server/adapter
+ */
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/nodeRuntime";
+import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
+import type { ModelSelection } from "@t3tools/contracts";
+import { ContextAgentSettings } from "../settings.ts";
+import type * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import type * as FileSystem from "effect/FileSystem";
+import type * as Path from "effect/Path";
+import type * as Scope from "effect/Scope";
+import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as EffectAcpErrors from "effect-acp/errors";
+import * as HttpClient from "effect/http/HttpClient";
+
+import type * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import type * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import {
+  ProviderAdapterDriverCreateError,
+  type ProviderAdapterDriver,
+  type ProviderAdapterDriverCreateInput,
+} from "@t3tools/provider-core/server/adapterDriver";
+import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import { makeAcpNativeLoggerFactory } from "@t3tools/provider-acp/server/nativeLogging";
+import {
+  AcpProviderCapabilitiesV2,
+  makeAcpAdapterV2,
+  type AcpAdapterV2Flavor,
+  type AcpAdapterV2RuntimeInput,
+} from "@t3tools/provider-acp/server/adapter";
+
+import {
+  CONTEXT_AGENT_DEFAULT_MODEL_SLUG,
+  CONTEXT_AGENT_DRIVER_KIND,
+  CONTEXT_AGENT_EFFORT_CONFIG_ID,
+  makeContextAgentAcpRuntime,
+} from "./acpSupport.ts";
+import {
+  postContextAgentSessionModel,
+  type ContextAgentEngineCatalog,
+  type ContextAgentSessionModel,
+} from "./status.ts";
+
+export { CONTEXT_AGENT_DRIVER_KIND } from "./acpSupport.ts";
+
+const DEFAULT_CONTEXT_AGENT_SETTINGS = Schema.decodeSync(ContextAgentSettings)({});
+
+export interface ContextAgentAdapterV2Options {
+  readonly instanceId: Parameters<typeof makeAcpAdapterV2>[0]["instanceId"];
+  readonly settings: ContextAgentSettings;
+  readonly environment: NodeJS.ProcessEnv;
+  readonly selfInvocation: SelfInvocation;
+  /** The engine's catalog, as the status probe last saw it, keyed by T3 slug. */
+  readonly engineCatalog: () => Effect.Effect<ContextAgentEngineCatalog>;
+  readonly httpClient: HttpClient.HttpClient;
+  readonly nativeLogging?: Parameters<typeof makeAcpAdapterV2>[0]["nativeLogging"];
+}
+
+const postModelSelection = Effect.fn("contextAgent.postModelSelection")(function* (
+  options: ContextAgentAdapterV2Options,
+  sessionId: string,
+  selection: ContextAgentSessionModel,
+): Effect.fn.Return<void, EffectAcpErrors.AcpError> {
+  yield* postContextAgentSessionModel(
+    options.httpClient,
+    options.settings.appUrl,
+    sessionId,
+    selection,
+  ).pipe(
+    Effect.mapError(
+      (cause) =>
+        new EffectAcpErrors.AcpRequestError({
+          code: -32603,
+          errorMessage: "The context-agent app did not accept the model selection.",
+          cause,
+        }),
+    ),
+  );
+});
+
+/**
+ * Posts the thread's model selection to the engine session. A slug the engine
+ * does not list (and "default") posts `null`, so the session follows the
+ * model the app itself has selected.
+ */
+const applyContextAgentModelSelection = Effect.fn("applyContextAgentModelSelection")(function* (
+  options: ContextAgentAdapterV2Options,
+  sessionId: string,
+  modelSelection: ModelSelection,
+): Effect.fn.Return<string | undefined, EffectAcpErrors.AcpError> {
+  const requested = modelSelection.model.trim();
+  const isDefault = requested.length === 0 || requested === CONTEXT_AGENT_DEFAULT_MODEL_SLUG;
+  const entry = isDefault ? undefined : (yield* options.engineCatalog()).get(requested);
+  if (entry === undefined) {
+    yield* postModelSelection(options, sessionId, { model: null });
+    return undefined;
+  }
+  const requestedEffort = getModelSelectionStringOptionValue(
+    modelSelection,
+    CONTEXT_AGENT_EFFORT_CONFIG_ID,
+  );
+  const effort =
+    requestedEffort === undefined || requestedEffort.length === 0
+      ? entry.defaultReasoningEffort
+      : requestedEffort;
+  yield* postModelSelection(options, sessionId, {
+    model: {
+      provider: entry.provider,
+      model: entry.model,
+      ...(effort === undefined ? {} : { reasoningEffort: effort }),
+      ...(entry.account === undefined ? {} : { account: entry.account }),
+    },
+  });
+  return entry.model;
+});
+
+function makeContextAgentAcpAdapterFlavor(
+  options: ContextAgentAdapterV2Options,
+): AcpAdapterV2Flavor {
+  return {
+    driver: CONTEXT_AGENT_DRIVER_KIND,
+    runtimeHarness: "context-agent",
+    capabilities: AcpProviderCapabilitiesV2,
+    makeRuntime: ({ runtimePolicy: _runtimePolicy, processEnvironment, ...input }) =>
+      makeContextAgentAcpRuntime({
+        ...input,
+        contextAgentSettings: options.settings,
+        environment: { ...options.environment, ...processEnvironment },
+      }),
+    applyModelSelection: ({ startResult, modelSelection }) =>
+      applyContextAgentModelSelection(options, startResult.sessionId, modelSelection),
+  };
+}
+
+export const makeContextAgentAdapterV2 = Effect.fn("makeContextAgentAdapterV2")(function* (
+  options: ContextAgentAdapterV2Options,
+) {
+  return yield* makeAcpAdapterV2({
+    instanceId: options.instanceId,
+    flavor: makeContextAgentAcpAdapterFlavor(options),
+    selfInvocation: options.selfInvocation,
+    ...(options.nativeLogging === undefined ? {} : { nativeLogging: options.nativeLogging }),
+  });
+});
+
+export type ContextAgentAdapterV2DriverEnv =
+  | ChildProcessSpawner.ChildProcessSpawner
+  | SecureRandom.SecureRandom
+  | FileSystem.FileSystem
+  | IdAllocator.IdAllocatorV2
+  | Path.Path
+  | McpProviderSessions.McpProviderSessions
+  | ProviderEventLoggers.ProviderEventLoggers
+  | ProviderHost.ProviderHost;
+
+export const makeContextAgentAdapterV2Driver = (options: {
+  readonly settings: ContextAgentSettings;
+  readonly httpClient: HttpClient.HttpClient;
+  readonly engineCatalog: () => Effect.Effect<ContextAgentEngineCatalog>;
+}): ProviderAdapterDriver<ContextAgentSettings, ContextAgentAdapterV2DriverEnv> => ({
+  driverKind: CONTEXT_AGENT_DRIVER_KIND,
+  configSchema: ContextAgentSettings,
+  defaultConfig: (): ContextAgentSettings => DEFAULT_CONTEXT_AGENT_SETTINGS,
+  create: Effect.fn("ContextAgentAdapterV2Driver.create")(
+    function* (input: ProviderAdapterDriverCreateInput<ContextAgentSettings>) {
+      const hostEnvironment = yield* HostProcess.Environment;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const providerEventLoggers = yield* ProviderEventLoggers.ProviderEventLoggers;
+      const makeNativeLogger = yield* makeAcpNativeLoggerFactory();
+      return yield* makeContextAgentAdapterV2({
+        instanceId: input.instanceId,
+        settings: { ...input.config, enabled: input.enabled },
+        environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
+        selfInvocation,
+        httpClient: options.httpClient,
+        engineCatalog: options.engineCatalog,
+        nativeLogging: (threadId) =>
+          makeNativeLogger({
+            nativeEventLogger: providerEventLoggers.native,
+            provider: CONTEXT_AGENT_DRIVER_KIND,
+            threadId,
+          }),
+      });
+    },
+    (effect, input) =>
+      effect.pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProviderAdapterDriverCreateError({
+              driver: CONTEXT_AGENT_DRIVER_KIND,
+              instanceId: input.instanceId,
+              detail: "Failed to create the context-agent ACP adapter.",
+              cause,
+            }),
+        ),
+      ),
+  ),
+});
