@@ -43,4 +43,11 @@ describe("truncate", () => {
   ] as const)("moves the cut back %s", (_boundary, emoji, offset) => {
     expect(truncate(`Title ${emoji} notes`, 6 + offset)).toBe("Title...");
   });
+
+  it("moves the cut back so prepend signs stay with their following character", () => {
+    expect(truncate(`${"a".repeat(49)}\u0600\u0661 notes`, 50)).toBe(`${"a".repeat(49)}...`);
+    expect(truncate(`${"a".repeat(48)}\u0600 notes`, 50)).toBe(`${"a".repeat(48)}...`);
+    expect(truncate(`${"a".repeat(48)}\u0600\u0601\u0661 notes`, 50)).toBe(`${"a".repeat(48)}...`);
+    expect(truncate(`${"a".repeat(49)}\u0600\nnotes`, 50)).toBe(`${"a".repeat(49)}\u0600...`);
+  });
 });
