@@ -46,11 +46,16 @@ interface RateLimitEntry {
  * When a limited host takes requests again, in words an agent acts on. Without the time agents
  * retried the same refused call two to six times.
  */
-export function rateLimitResumeText(retryAt: number | undefined): string {
+export function rateLimitResumeText(
+  retryAt: number | undefined,
+  now = DateTime.toEpochMillis(DateTime.nowUnsafe()),
+): string {
   if (retryAt === undefined || !Number.isFinite(retryAt)) {
     return "Retrying before the limit resets fails the same way.";
   }
-  const at = DateTime.formatIso(DateTime.makeUnsafe(Math.ceil(retryAt / 1_000) * 1_000));
+  // An error read after its limit reset names now, not a time already gone.
+  const resumeAt = Math.max(retryAt, now);
+  const at = DateTime.formatIso(DateTime.makeUnsafe(Math.ceil(resumeAt / 1_000) * 1_000));
   return `Requests resume at ${at.slice(11, 19)} UTC (${at.slice(0, 10)}); retrying sooner fails the same way.`;
 }
 

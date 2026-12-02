@@ -533,7 +533,7 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
       graphql: () =>
         new Response(encodeJson({ message: "API rate limit exceeded" }), {
           status: 403,
-          headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "123" },
+          headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "4070929591" },
         }),
     });
     return Effect.gen(function* () {
@@ -551,8 +551,8 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
       const error = yield* Fiber.join(limited);
       assert.include(error.detail, "rate limit exceeded");
       // The agent learns when to come back, not only that it must.
-      assert.include(error.detail, "Requests resume at 00:02:03 UTC (1970-01-01)");
-      assert.propertyVal(error.cause, "retryAt", 123_000);
+      assert.include(error.detail, "Requests resume at 05:46:31 UTC (2099-01-01)");
+      assert.propertyVal(error.cause, "retryAt", 4_070_929_591_000);
     }).pipe(Effect.provide(layer));
   });
 });

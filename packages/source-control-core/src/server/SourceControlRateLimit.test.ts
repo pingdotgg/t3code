@@ -28,14 +28,21 @@ it.effect("a paused request says when requests resume", () =>
     yield* TestClock.setTime(1_000);
     const limits = yield* SourceControlRateLimit.SourceControlRateLimit;
     const lease = yield* limits.check(github);
-    yield* limits.recordRateLimit({ ...github, lease, retryAt: 19_590_500 });
+    yield* limits.recordRateLimit({ ...github, lease, retryAt: 4_070_929_590_500 });
     const error = yield* limits.check(github).pipe(Effect.flip);
     assert.strictEqual(
       error.detail,
-      "github requests to github.com are paused until the rate limit resets. Requests resume at 05:26:31 UTC (1970-01-01); retrying sooner fails the same way.",
+      "github requests to github.com are paused until the rate limit resets. Requests resume at 05:46:31 UTC (2099-01-01); retrying sooner fails the same way.",
     );
   }).pipe(Effect.provide(SourceControlRateLimit.layer)),
 );
+
+it("a resume time already past names now", () => {
+  assert.strictEqual(
+    SourceControlRateLimit.rateLimitResumeText(1_000, 19_590_500),
+    "Requests resume at 05:26:31 UTC (1970-01-01); retrying sooner fails the same way.",
+  );
+});
 
 it("parses Retry-After seconds and HTTP dates", () => {
   assert.equal(SourceControlRateLimit.retryAtFromHeader("120", 1_000), 121_000);
