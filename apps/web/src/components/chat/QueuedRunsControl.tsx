@@ -349,7 +349,11 @@ export function QueuedRunsControl({
                         }}
                       >
                         <ArrowUpIcon />
-                        <T>Send now</T>
+                        {workflow?.promoteSkipsCompaction ? (
+                          <T>Skip compaction & send</T>
+                        ) : (
+                          <T>Send now</T>
+                        )}
                       </Button>
                     </SharedTooltipTrigger>
                   </>

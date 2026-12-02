@@ -523,3 +523,25 @@ it("shares the hover tooltip between Remove and Edit and keeps it when Edit is d
   expect(page.getByText("Edit in the composer").element()).toBeVisible();
   expect(page.getByText("Remove from queue").query()).toBeNull();
 });
+
+it("labels the promote button Skip compaction & send while a compaction is active", async () => {
+  setup();
+  state.workflow = {
+    activeRun: { id: "run:compact" },
+    canPromoteToSteer: true,
+    promoteSkipsCompaction: true,
+    queuedRuns: [
+      {
+        run: { id: "run:queued", userMessageId: "message:queued" },
+        text: "Follow up",
+        attachments: [],
+      },
+    ],
+  };
+  await using screen = await renderQueue();
+
+  const button = screen.getByRole("button", { name: "Skip compaction & send", exact: true });
+  await expect.element(button).toBeVisible();
+  await button.click();
+  expect(state.commandCalls).toBe(1);
+});
