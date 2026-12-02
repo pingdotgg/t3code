@@ -60,6 +60,8 @@ async function imageData(archive: JSZip, path: string | null): Promise<string> {
 }
 let markupBytes = 0;
 const odfNotes: string[] = [];
+// Impress saves a slide number field in a slide shape as the placeholder "<number>".
+let odfSlide = 0;
 function reserveMarkup(size: number) {
   markupBytes += size;
   if (markupBytes > 16 * 1024 * 1024) throw new PreviewError({ code: "rendered-too-large" });
@@ -104,10 +106,20 @@ function odfStyleMarks(styles: Map<string, XmlNode>, family: "text" | "paragraph
       "fo:font-style",
       "style:text-underline-style",
       "style:text-line-through-style",
+      "style:text-position",
     ])
       found[key] ??= properties[key]?.trim();
     style = styles.get(`common\n${family}\n${style.attrs["style:parent-style-name"] ?? ""}`);
   }
+  // Writer saves raised and lowered text as "super", "sub" or a signed percentage; "0%" is baseline.
+  const position = found["style:text-position"];
+  const raised = position?.startsWith("super")
+    ? 1
+    : position?.startsWith("sub")
+      ? -1
+      : Math.sign(parseFloat(position ?? "") || 0);
+  const script: "sup" | "sub" | null | undefined =
+    position === undefined ? undefined : raised > 0 ? "sup" : raised < 0 ? "sub" : null;
   const on = (key: string) => !!found[key] && found[key] !== "none" && found[key] !== "normal";
   const marks = [
     ...(/^(?:bold|[6-9]00)$/.test(found["fo:font-weight"] ?? "") ? ["strong"] : []),
@@ -117,6 +129,7 @@ function odfStyleMarks(styles: Map<string, XmlNode>, family: "text" | "paragraph
   ];
   return {
     marks,
+    script,
     normalWeight: /^(?:normal|400)$/.test(found["fo:font-weight"] ?? ""),
     normalStyle: found["fo:font-style"] === "normal",
   };
@@ -142,15 +155,25 @@ async function odfHtml(
   inOrderedList = false,
   listEnds = new Map<string, number>(),
   hidden = false,
+  // Wraps text rather than the span, so an explicit baseline inside raised text can reset it.
+  script: "sup" | "sub" | null = null,
 ): Promise<string> {
+  const slideNumber = node.name === "text:page-number" && odfSlide && text(node) === "<number>";
   if (
     hidden &&
-    ["#text", "text:s", "text:tab", "text:line-break", "text:note", "draw:image"].includes(
-      node.name,
-    )
+    (slideNumber ||
+      ["#text", "text:s", "text:tab", "text:line-break", "text:note", "draw:image"].includes(
+        node.name,
+      ))
   )
     return "";
-  if (node.name === "#text") return pipe(text(node), escape, boundedMarkup);
+  if (node.name === "#text" || slideNumber)
+    return pipe(
+      slideNumber ? String(odfSlide) : text(node),
+      escape,
+      (value) => (script && value ? `<${script}>${value}</${script}>` : value),
+      boundedMarkup,
+    );
   if (node.name === "text:s" || node.name === "text:tab")
     return boundedMarkup(
       `<span data-odf-whitespace>${node.name === "text:tab" ? "&#9;" : " ".repeat(repeat(node.attrs["text:c"], 100))}</span>`,
@@ -258,6 +281,12 @@ async function odfHtml(
               !!level.attrs["style:num-format"],
           )
       : undefined;
+  const style =
+    node.name === "text:span" || paragraph
+      ? odfStyleMarks(listStyles, paragraph ? "paragraph" : "text", node.attrs["text:style-name"])
+      : undefined;
+  // A paragraph in a frame inside raised text sits at its own style's position.
+  const childScript = style?.script !== undefined ? style.script : paragraph ? null : script;
   for (const child of node.children)
     children += await odfHtml(
       child,
@@ -269,6 +298,7 @@ async function odfHtml(
       numberingLevel !== undefined,
       listEnds,
       childHidden,
+      childScript,
     );
   if (paragraph && childHidden && !children) return "";
   const tags: Record<string, string> = {
@@ -287,15 +317,15 @@ async function odfHtml(
   const tag =
     Number.isSafeInteger(level) && level >= 1 ? `h${Math.min(level, 6)}` : tags[node.name];
   if (!tag || (tag === "span" && childHidden)) return children;
-  const { marks, normalWeight, normalStyle } =
-    node.name === "text:span" || node.name === "text:p"
-      ? odfStyleMarks(
-          listStyles,
-          node.name === "text:p" ? "paragraph" : "text",
-          node.attrs["text:style-name"],
-        )
-      : { marks: [], normalWeight: false, normalStyle: false };
-  const content = marks.reduceRight((html, mark) => `<${mark}>${html}</${mark}>`, children);
+  const { marks, normalWeight, normalStyle } = style ?? {
+    marks: [],
+    normalWeight: false,
+    normalStyle: false,
+  };
+  // Writer's heading styles are bold; a <strong> inside an already bold heading would render heavier.
+  const content = marks
+    .filter((mark) => mark !== "strong" || node.name !== "text:h")
+    .reduceRight((html, mark) => `<${mark}>${html}</${mark}>`, children);
   const count =
     tag === "tr"
       ? repeat(node.attrs["table:number-rows-repeated"], TABLE_PREVIEW_MAX_ROWS)
@@ -435,10 +465,14 @@ export async function openDocument(
           for (const cell of row.children.filter((child) =>
             ["table:table-cell", "table:covered-table-cell"].includes(child.name),
           )) {
+            const display = odsCellText(cell);
             const value =
-              cell.name === "table:covered-table-cell"
+              cell.name === "table:covered-table-cell" ||
+              // An empty display paragraph is how Calc stores a value its number format hides.
+              (!display &&
+                cell.children.some((child) => child.name === "text:p" && !child.children.length))
                 ? ""
-                : odsCellText(cell) ||
+                : display ||
                   cell.attrs["office:value"] ||
                   cell.attrs["office:date-value"] ||
                   cell.attrs["office:time-value"] ||
@@ -508,33 +542,31 @@ export async function openDocument(
   const pages = kind === "odp" ? find(root, "draw:page") : find(root, "office:text");
   if (!pages.length || pages.length > 500) throw new PreviewError({ code: "odf-page-count" });
   const listStyles = new Map<string, XmlNode>();
-  if (find(root, "text:list").length || kind === "odt") {
-    // Named styles live in styles.xml; it only decides numbering and hidden text, so a bad part loses both.
-    let named: XmlNode[] = [];
-    const styles = await archive.file("styles.xml")?.async("uint8array");
-    try {
-      if (styles?.length)
-        named = find(parseXml(officeXmlDecoder(styles).decode(styles)), "office:styles");
-    } catch (cause) {
-      if (!isPreviewError(cause) && !(cause instanceof RangeError)) throw cause;
-    }
-    for (const style of [...named, root].flatMap((part) =>
-      find(part, "text:list-style", "office:body"),
-    ))
-      if (style.attrs["style:name"]) listStyles.set(style.attrs["style:name"], style);
-    if (kind === "odt")
-      for (const [prefix, part] of [
-        ...named.map((part) => ["common", part] as const),
-        ["auto", root] as const,
-      ])
-        for (const style of find(part, "style:style", "office:body")) {
-          const family = style.attrs["style:family"];
-          if ((family === "text" || family === "paragraph") && style.attrs["style:name"])
-            listStyles.set(`${prefix}\n${family}\n${style.attrs["style:name"]}`, style);
-        }
+  // Named styles live in styles.xml; it only decides numbering, marks and hidden text, so a bad part loses them.
+  let named: XmlNode[] = [];
+  const styles = await archive.file("styles.xml")?.async("uint8array");
+  try {
+    if (styles?.length)
+      named = find(parseXml(officeXmlDecoder(styles).decode(styles)), "office:styles");
+  } catch (cause) {
+    if (!isPreviewError(cause) && !(cause instanceof RangeError)) throw cause;
   }
+  for (const style of [...named, root].flatMap((part) =>
+    find(part, "text:list-style", "office:body"),
+  ))
+    if (style.attrs["style:name"]) listStyles.set(style.attrs["style:name"], style);
+  for (const [prefix, part] of [
+    ...named.map((part) => ["common", part] as const),
+    ["auto", root] as const,
+  ])
+    for (const style of find(part, "style:style", "office:body")) {
+      const family = style.attrs["style:family"];
+      if ((family === "text" || family === "paragraph") && style.attrs["style:name"])
+        listStyles.set(`${prefix}\n${family}\n${style.attrs["style:name"]}`, style);
+    }
   const rendered = [];
   for (const page of pages) {
+    odfSlide = kind === "odp" ? rendered.length + 1 : 0;
     const html = await odfHtml(page, archive, listStyles);
     rendered.push({
       title: page.attrs["draw:name"]?.trim() ? page.attrs["draw:name"] : undefined,
@@ -985,6 +1017,10 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       } else if (word === "chftn" && !hidden())
         html += `<sup>${noteDepth === undefined ? ++noteCount : noteCount}</sup>`;
       else if (!hidden() && word === "page") finishPage();
+      // \pagebb starts the paragraph on a new page; the first paragraph has no page to leave,
+      // and inside a footnote html holds the note, not the page.
+      else if (!hidden() && word === "pagebb" && arg !== 0 && html && noteDepth === undefined)
+        finishPage();
       else if (word === "cell" || word === "nestcell") emit("\t", state.skip);
       else if (word === "nestrow" && (!state.skip || state.nestedTableProperties)) {
         html += "<br>";
