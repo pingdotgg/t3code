@@ -180,7 +180,10 @@ function setup(failedBaseRef: string | null) {
       branchBaseRefByThreadKey: {},
       gitRepositoryPathByThreadKey: {},
     });
-    useDiffPanelSessionStore.setState({ collapsedFileKeysByScopeKey: {} });
+    useDiffPanelSessionStore.setState({
+      collapsedFileKeysByScopeKey: {},
+      knownFileKeysByScopeKey: {},
+    });
     useRightPanelStore.setState({ byThreadKey: {}, threadPanelVisibilityByThreadKey: {} });
     useComposerDraftStore.setState({
       draftsByThreadKey: {},

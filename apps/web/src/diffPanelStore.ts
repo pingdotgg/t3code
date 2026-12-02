@@ -11,6 +11,7 @@ import {
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
+import { withNewFilesFolded } from "./lib/diffCollapse";
 import { resolveStorage } from "./lib/storage";
 
 export interface ToolCallDiffTarget {
@@ -244,6 +245,8 @@ export const useDiffPanelStore = create<DiffPanelStoreState>()(
 
 interface DiffPanelSessionStoreState {
   collapsedFileKeysByScopeKey: Record<string, ReadonlySet<string>>;
+  // The files the default folded when the user last changed a fold.
+  knownFileKeysByScopeKey: Record<string, ReadonlySet<string>>;
   updateCollapsedFileKeys: (
     scopeKey: string,
     defaults: ReadonlySet<string>,
@@ -258,13 +261,19 @@ interface DiffPanelSessionStoreState {
 // changing reload defaults.
 export const useDiffPanelSessionStore = create<DiffPanelSessionStoreState>()((set) => ({
   collapsedFileKeysByScopeKey: {},
+  knownFileKeysByScopeKey: {},
   updateCollapsedFileKeys: (scopeKey, defaults, update) =>
     set((state) => {
-      const current = state.collapsedFileKeysByScopeKey[scopeKey] ?? defaults;
+      const current = withNewFilesFolded(
+        state.collapsedFileKeysByScopeKey[scopeKey],
+        state.knownFileKeysByScopeKey[scopeKey],
+        defaults,
+      );
       const next = update(current);
       if (next === current) return state;
       return {
         collapsedFileKeysByScopeKey: { ...state.collapsedFileKeysByScopeKey, [scopeKey]: next },
+        knownFileKeysByScopeKey: { ...state.knownFileKeysByScopeKey, [scopeKey]: defaults },
       };
     }),
   ignoreWhitespace: null,
