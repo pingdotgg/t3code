@@ -16,7 +16,7 @@ function ComposerNoteImage({ note, name }: { note: NoteChipRef; name: string }) 
     <ComposerNoteImageTile
       name={name}
       src={asset._tag === "Success" ? asset.url : null}
-      noteTitle={noteTitleText(note.title)}
+      noteTitle={noteTitleText(note.title, note.key)}
     />
   );
 }

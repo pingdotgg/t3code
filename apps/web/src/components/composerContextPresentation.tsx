@@ -253,9 +253,10 @@ function ContextChip(props: {
 
 function NoteContextChip(props: {
   title: string;
+  noteKey: string;
   detailsMode: ContextPresentationCapability["details"];
 }) {
-  const label = useNoteTitleText()(props.title);
+  const label = useNoteTitleText()(props.title, props.noteKey);
   return (
     <ContextChip
       icon={<NotebookPenIcon />}
@@ -685,6 +686,7 @@ const composerContextPresentationRegistry = createContextPresentationRegistry<
         entry.kind === NOTE_CONTEXT_KIND ? (
           <NoteContextChip
             title={entry.record.title}
+            noteKey={entry.record.key}
             detailsMode={definition.capabilities.details}
           />
         ) : (

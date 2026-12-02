@@ -66,6 +66,7 @@ const otherScope = { ...linkedNote, scope: "acme/other", projectId: ProjectId.ma
 const reference = noteContextReference(noteRef);
 const copyMarkdown = formatInlineContextReference(reference);
 const preview = {
+  key: noteRef.key,
   title,
   state: { category: "open", name: "In progress" },
   repository,

@@ -112,9 +112,9 @@ export function noteContextId(ref: NoteChipRef): ComposerContextId {
 const GENERATED_NOTE_KEY = /^\d{4}-\d{2}-\d{2}-[0-9a-z]{8}$/u;
 
 /** The notes tracker titles a note with no title by its key, which is an id, not a name. */
-export function isUntitledNote(title: string): boolean {
+export function isUntitledNote(title: string, key: string): boolean {
   const trimmed = title.trim();
-  return trimmed === "" || GENERATED_NOTE_KEY.test(trimmed);
+  return trimmed === "" || (trimmed === key.trim() && GENERATED_NOTE_KEY.test(trimmed));
 }
 
 export function noteContextLabel(title: string, key: string): string {

@@ -7,6 +7,7 @@ export interface NotePreviewImage {
 }
 
 export interface NotePreviewData {
+  readonly key: string;
   readonly title: string;
   readonly state: IssueState | null;
   readonly repository: string | null;

@@ -30,6 +30,7 @@ export function composerNotePreview(
   previewUrls: ReadonlyMap<string, string | null>,
 ): NotePreviewData {
   return {
+    key: ref.key,
     title: detail?.title ?? ref.title,
     state: detail ? noteIssueState(detail.state.name) : null,
     repository: detail?.repository ?? null,

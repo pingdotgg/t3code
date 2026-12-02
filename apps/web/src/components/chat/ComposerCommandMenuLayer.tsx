@@ -54,6 +54,12 @@ export function ComposerCommandMenuLayer(props: {
   useLayoutEffect(() => {
     if (!anchor) return;
 
+    let topInset = 24;
+    const measureTopInset = () => {
+      topInset = clearTopBar ? workspaceTopBarHeightPx() : 24;
+    };
+    measureTopInset();
+
     const updatePosition = () => {
       const form = anchor.closest<HTMLElement>('[data-chat-composer-form="true"]');
       const mainSurface = form?.querySelector<HTMLElement>(
@@ -74,7 +80,6 @@ export function ComposerCommandMenuLayer(props: {
       const composerOverlap = rootFontSizePx + 1;
       const spaceAbove = rect.top + composerOverlap;
       const bottom = window.innerHeight - spaceAbove;
-      const topInset = clearTopBar ? workspaceTopBarHeightPx() : 24;
       const floorHeight = Math.max(96, spaceAbove - topInset);
       const maxHeight = canOverflowTop ? floorHeight : Math.min(floorHeight, window.innerHeight);
       const next = {
@@ -89,8 +94,13 @@ export function ComposerCommandMenuLayer(props: {
       );
     };
 
+    const onResize = () => {
+      measureTopInset();
+      updatePosition();
+    };
+
     updatePosition();
-    window.addEventListener("resize", updatePosition);
+    window.addEventListener("resize", onResize);
     window.addEventListener("scroll", updatePosition, true);
 
     const observed: Element[] = [anchor];
@@ -101,7 +111,7 @@ export function ComposerCommandMenuLayer(props: {
 
     return () => {
       stopObserving();
-      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("resize", onResize);
       window.removeEventListener("scroll", updatePosition, true);
     };
   }, [anchor, canOverflowTop, clearTopBar]);

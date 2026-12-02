@@ -224,14 +224,18 @@ describe("noteContextReference", () => {
 
 describe("isUntitledNote", () => {
   it.each([
-    { title: "", expected: true },
-    { title: "   ", expected: true },
-    { title: "2026-12-01-ab12cd34", expected: true },
-    { title: "Plan the onboarding rework", expected: false },
-    { title: "release-checklist", expected: false },
-    { title: "2026-12-01 standup", expected: false },
-  ])("returns $expected for $title", ({ title, expected }) => {
-    expect(isUntitledNote(title)).toBe(expected);
+    { title: "", key: "2026-12-01-ab12cd34", expected: true },
+    { title: "   ", key: "release-checklist", expected: true },
+    { title: "2026-12-01-ab12cd34", key: "2026-12-01-ab12cd34", expected: true },
+    { title: " 2026-12-01-ab12cd34 ", key: "2026-12-01-ab12cd34", expected: true },
+    { title: "2026-12-01-planning", key: "2026-12-01-ab12cd34", expected: false },
+    { title: "2026-12-01-ab12cd34", key: "2026-12-01-planning", expected: false },
+    { title: "2026-12-01-weekly-planning", key: "2026-12-01-weekly-planning", expected: false },
+    { title: "release-checklist", key: "release-checklist", expected: false },
+    { title: "Plan the onboarding rework", key: "2026-12-01-ab12cd34", expected: false },
+    { title: "2026-12-01 standup", key: "2026-12-01-ab12cd34", expected: false },
+  ])("returns $expected for title $title with key $key", ({ title, key, expected }) => {
+    expect(isUntitledNote(title, key)).toBe(expected);
   });
 });
 

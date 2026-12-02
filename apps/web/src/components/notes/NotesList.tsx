@@ -313,7 +313,13 @@ const NotesListRow = memo(function NotesListRow({
   const rowRef = useRef<HTMLLIElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the row the address bar names into view
   useEffect(() => {
-    if (selected) rowRef.current?.scrollIntoView({ block: "center" });
+    const row = rowRef.current;
+    if (!selected || !row) return;
+    const rowRect = row.getBoundingClientRect();
+    const listRect = row.closest("[data-note-list]")?.getBoundingClientRect();
+    const top = Math.max(listRect?.top ?? 0, 0);
+    const bottom = Math.min(listRect?.bottom ?? window.innerHeight, window.innerHeight);
+    if (rowRect.top < top || rowRect.bottom > bottom) row.scrollIntoView({ block: "center" });
   }, [selected]);
   return (
     <li
@@ -334,7 +340,9 @@ const NotesListRow = memo(function NotesListRow({
                 <Button
                   size="icon-xs"
                   variant="ghost-muted"
-                  aria-label={gt("Mark done: {title}", { title: noteTitleText(note.title) })}
+                  aria-label={gt("Mark done: {title}", {
+                    title: noteTitleText(note.title, note.key),
+                  })}
                   disabled={!markable}
                   onClick={(event) =>
                     onStateChange(note, NOTE_DONE_STATE, event.currentTarget.closest("li"))
@@ -378,7 +386,7 @@ const NotesListRow = memo(function NotesListRow({
             done && "text-muted-foreground line-through",
           )}
         >
-          <NoteTitleText title={note.title} />
+          <NoteTitleText title={note.title} noteKey={note.key} />
         </span>
         {images > 0 || threadTitle !== undefined ? (
           <span
@@ -425,7 +433,7 @@ const NotesListRow = memo(function NotesListRow({
         >
           <Checkbox
             variant="contrast"
-            aria-label={gt("Select {title}", { title: noteTitleText(note.title) })}
+            aria-label={gt("Select {title}", { title: noteTitleText(note.title, note.key) })}
             checked={checked}
             disabled={changing || selectionBusy}
             onCheckedChange={() => onToggle(chip)}
@@ -964,7 +972,7 @@ function NotesGroupedList({
   );
   return (
     <>
-      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={listRef} data-note-list className="min-h-0 flex-1 overflow-y-auto">
         {notice}
         {groups.length > 0 ? content : null}
       </div>

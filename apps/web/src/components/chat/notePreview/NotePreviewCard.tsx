@@ -72,7 +72,7 @@ export function NotePreviewCard({
           className="mt-0.5 size-4 shrink-0 text-(--context-chip-note)"
         />
         <p className="line-clamp-2 text-sm leading-snug font-medium wrap-anywhere text-foreground">
-          <NoteTitleText title={note.title} />
+          <NoteTitleText title={note.title} noteKey={note.key} />
         </p>
       </div>
       {state !== null || repository !== null ? (

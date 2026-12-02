@@ -72,6 +72,12 @@ describe("ComposerContextReferenceChip", () => {
     expect(html).toContain('data-slot="context-chip-label">Untitled note</span>');
     expect(html).not.toContain("2026-06-12-a1b2c3d4");
   });
+
+  it("keeps a user title shaped like a generated id when the key differs", () => {
+    const html = renderNoteChip("2026-06-12-planning", "2026-06-12-a1b2c3d4");
+    expect(html).toContain('data-slot="context-chip-label">2026-06-12-planning</span>');
+    expect(html).not.toContain("Untitled note");
+  });
 });
 
 describe("composerContextRecordsFromDraft", () => {

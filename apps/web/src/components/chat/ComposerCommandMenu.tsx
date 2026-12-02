@@ -337,7 +337,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
               {formatProviderSkillDisplayName(isSlashSkill)}
             </>
           ) : props.item.type === "note" ? (
-            <NoteTitleText title={props.item.label} />
+            <NoteTitleText title={props.item.label} noteKey={props.item.note.key} />
           ) : (
             props.item.label
           )}

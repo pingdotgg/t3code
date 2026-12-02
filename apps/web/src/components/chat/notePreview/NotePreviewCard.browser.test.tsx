@@ -21,6 +21,7 @@ const REPOSITORY = "acme/widgets";
 const PIXEL = "data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw==";
 const UNREADABLE_IMAGE = "data:image/png,unreadable";
 const NOTE = {
+  key: "release-notes",
   title: TITLE,
   state: { category: "open", name: "In progress" },
   repository: REPOSITORY,

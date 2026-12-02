@@ -6,7 +6,8 @@ const DIALOG = '[role="dialog"], [role="alertdialog"]';
 /**
  * The picker is portaled out of the composer, so the composer cannot see focus or clicks leave
  * it: this closes it on a pointer-down or focus outside it and the paperclip, and on Escape
- * pressed in the composer.
+ * pressed in the composer. The editor is refocused only after a Tab out of the picker, so a
+ * popup that takes focus (the paperclip menu) keeps it.
  */
 export function useNotePickerDismiss({
   open,
@@ -22,14 +23,19 @@ export function useNotePickerDismiss({
     if (!open) return;
     const isOutside = (target: EventTarget | null) =>
       target instanceof Element && target.closest(INSIDE_PICKER_OR_TRIGGER) === null;
+    let leftByTab = false;
     const onPointerDown = (event: PointerEvent) => {
+      leftByTab = false;
       if (isOutside(event.target)) dismiss(false);
     };
     const onFocusIn = (event: FocusEvent) => {
       if (!isOutside(event.target)) return;
-      dismiss(!(event.target instanceof Element && event.target.closest(DIALOG) !== null));
+      dismiss(
+        leftByTab && !(event.target instanceof Element && event.target.closest(DIALOG) !== null),
+      );
     };
     const onKeyDown = (event: KeyboardEvent) => {
+      leftByTab = event.key === "Tab";
       if (event.key !== "Escape" || event.isComposing) return;
       if (!isOutside(event.target) || !(event.target instanceof Node)) return;
       if (!composerFormRef.current?.contains(event.target)) return;

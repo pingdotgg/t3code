@@ -343,7 +343,10 @@ function UserMessageNoteChip(props: {
 }) {
   const m = useMessages();
   const noteTitleText = useNoteTitleText();
-  const label = noteTitleText(props.notePreview?.title ?? props.label);
+  const label = noteTitleText(
+    props.notePreview?.title ?? props.label,
+    props.notePreview?.key ?? props.sentNote?.key ?? "",
+  );
   const kindLabel = m(msg("Note"));
   const chip = (
     <ContextChip

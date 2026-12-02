@@ -425,6 +425,35 @@ describe("NotesPage list", () => {
     await expect.element(screen.getByRole("article")).toHaveTextContent(shipRelease.key);
   });
 
+  it("leaves the list where it is when a clicked row is already fully visible", async () => {
+    const many = Array.from({ length: 40 }, (_, index) =>
+      note(
+        `2026-12-01-note${String(index).padStart(4, "0")}`,
+        `Filler note ${index}`,
+        new Date(NOW.getTime() - index * 60_000),
+      ),
+    );
+    await using notes = await setup();
+    notes.show(notesPage(many));
+    await using _screen = await notes.render();
+
+    const scroller = document.scrollingElement!;
+    scroller.scrollTop = 200;
+    const scrollTop = scroller.scrollTop;
+    expect(scrollTop).toBeGreaterThan(0);
+    const nearTop = [...document.querySelectorAll<HTMLElement>("[data-note-row]")].find(
+      (row) => row.getBoundingClientRect().top >= 8,
+    )!;
+
+    const button = [...nearTop.querySelectorAll("button")].find((candidate) =>
+      candidate.textContent?.startsWith("Filler note"),
+    )!;
+    await act(() => button.click());
+    await vi.waitFor(() => expect(button.getAttribute("aria-current")).toBe("true"));
+
+    expect(scroller.scrollTop).toBe(scrollTop);
+  });
+
   it("hands a named note the list does not show to the pane, which says it is gone", async () => {
     await using notes = await setup({ environmentId, projectId, key: "2026-12-01-gone" });
     notes.show(notesPage([callBank]));

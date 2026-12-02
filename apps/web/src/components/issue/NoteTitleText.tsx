@@ -3,14 +3,14 @@ import type { ReactNode } from "react";
 
 import { isUntitledNote } from "~/lib/noteContext";
 
-export function useNoteTitleText(): (title: string) => string {
+export function useNoteTitleText(): (title: string, key: string) => string {
   const gt = useGT();
-  return (title) => (isUntitledNote(title) ? gt("Untitled note") : title);
+  return (title, key) => (isUntitledNote(title, key) ? gt("Untitled note") : title);
 }
 
-export function NoteTitleText({ title }: { title: string }): ReactNode {
+export function NoteTitleText({ title, noteKey }: { title: string; noteKey: string }): ReactNode {
   const gt = useGT();
-  return isUntitledNote(title) ? (
+  return isUntitledNote(title, noteKey) ? (
     <span className="text-secondary-label">{gt("Untitled note")}</span>
   ) : (
     title

@@ -599,7 +599,9 @@ function NoteEditor({
   };
 
   const noteTitleText = useNoteTitleText();
-  const showsGeneratedTitle = snapshot.draft.title === detail.title && isUntitledNote(detail.title);
+  const showsGeneratedTitle =
+    isUntitledNote(detail.title, detail.key) &&
+    (snapshot.draft.title === detail.title || snapshot.draft.title.trim() === "");
   const editedLabel = formatRelativeTimeLabel(detail.updatedAt, now.getTime(), messages);
   const statusLabel =
     snapshot.status === "saving"
@@ -612,7 +614,7 @@ function NoteEditor({
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto">
         <article
-          aria-label={noteTitleText(snapshot.draft.title.trim() || detail.title)}
+          aria-label={noteTitleText(snapshot.draft.title.trim() || detail.title, detail.key)}
           className="mx-auto flex w-full max-w-(--chat-content-max-width) flex-col gap-3 px-6 py-6"
         >
           <fieldset
@@ -625,7 +627,7 @@ function NoteEditor({
             <NoteTitleField
               value={showsGeneratedTitle ? "" : snapshot.draft.title}
               untitled={showsGeneratedTitle}
-              invalid={snapshot.titleInvalid}
+              invalid={snapshot.titleInvalid && !showsGeneratedTitle}
               onChange={(title) => autosave.edit({ title })}
               onSubmit={autosave.flush}
             />

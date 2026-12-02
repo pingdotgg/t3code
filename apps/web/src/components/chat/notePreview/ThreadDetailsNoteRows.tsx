@@ -56,7 +56,7 @@ function LinkedNoteRow({
         className={cn("size-4 shrink-0", state?.toneClassName ?? "text-muted-foreground")}
       />
       <span className="min-w-0 flex-1 truncate">
-        <NoteTitleText title={detail?.title ?? link.title} />
+        <NoteTitleText title={detail?.title ?? link.title} noteKey={link.key} />
       </span>
       {state && (
         <span className="max-w-1/2 truncate text-end text-xs text-muted-foreground">

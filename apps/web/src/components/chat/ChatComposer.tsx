@@ -2910,7 +2910,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     addComposerDraftNoteContexts(attachmentDraftTarget, notes);
   });
   const closeNotePicker = useStableCallback(() => {
-    const pickerFocus = document.activeElement;
+    const focused = document.activeElement;
+    // A focus move out of the picker has already landed elsewhere (the paperclip menu).
+    const pickerFocus = focused?.closest("[data-composer-drawer-layer]") ? focused : null;
     setNotePickerTargetKey(null);
     setIsComposerFocused(true);
     window.requestAnimationFrame(() => {

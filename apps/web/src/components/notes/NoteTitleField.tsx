@@ -18,7 +18,7 @@ export function NoteTitleField(props: {
   const gt = useGT();
   const noteTitleText = useNoteTitleText();
   const placeholder = props.untitled
-    ? noteTitleText("")
+    ? noteTitleText("", "")
     : gt("Title", { $context: "placeholder for a note's title" });
   const errorId = useId();
   return (

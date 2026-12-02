@@ -290,6 +290,37 @@ it("keeps the picker below the top bar in a new-thread draft on a short window",
   );
 });
 
+it("measures the top bar when the picker opens and on resize, not on every scroll", async () => {
+  await page.viewport(1280, 360);
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  using setup = setupThread("paperclip-measure-once", true, false, true);
+  using _notes = answerRpc(WS_METHODS.issuesList, () =>
+    Effect.succeed({
+      entries: [checklist],
+      errors: [],
+      viewers: {},
+      trackers: [],
+      nextCursors: {},
+    }),
+  );
+  await setup.router.load();
+  await using _screen = await render(<AppRoot router={setup.router} />, {
+    // AppRoot supplies the chat route and its connection.
+    router: false,
+  });
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await act(() => expect(dispatchAttachNote(editor.element())).toBe(false));
+  await expect.element(page.getByPlaceholder("Search notes")).toHaveFocus();
+
+  using probes = vi.spyOn(document.body, "append");
+  await act(() => {
+    window.dispatchEvent(new Event("scroll"));
+    window.dispatchEvent(new Event("scroll"));
+  });
+  expect(probes).not.toHaveBeenCalled();
+});
+
 it("replaces the @ menu, returns focus on Escape, and gives quick capture its own focus", async () => {
   await page.viewport(1280, 800);
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
@@ -451,6 +482,28 @@ it("closes the picker and returns focus to the editor when Shift+Tab leaves its 
   await expect.element(search).not.toBeInTheDocument();
   await expect.element(editor).toHaveFocus();
   expect(drawerLayers()).toHaveLength(0);
+});
+
+it("keeps focus inside the paperclip menu opened while the picker is open", async () => {
+  await using view = await renderThreadWithNotes("picker-paperclip-menu", [checklist]);
+  const { editor, search } = view;
+  await userEvent.click(editor);
+  await act(() => expect(dispatchAttachNote(editor.element())).toBe(false));
+  await expect.element(search).toHaveFocus();
+
+  await userEvent.click(page.getByRole("button", { name: "Attach files or a note" }));
+  const menu = page.getByRole("menu");
+  await expect.element(menu).toBeVisible();
+  await expect.element(search).not.toBeInTheDocument();
+  await expect.poll(() => menu.element().contains(document.activeElement)).toBe(true);
+
+  const highlighted = () => menu.element().querySelector("[data-highlighted]")?.textContent;
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.poll(highlighted).toContain("Files…");
+  await userEvent.keyboard("{ArrowDown}");
+  await expect.poll(highlighted).toContain("Note…");
+  expect(menu.element().contains(document.activeElement)).toBe(true);
+  expect(editor.element()).not.toBe(document.activeElement);
 });
 
 it("closes the picker on Escape pressed in the editor", async () => {
