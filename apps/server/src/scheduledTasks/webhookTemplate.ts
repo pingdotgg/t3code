@@ -35,14 +35,9 @@ export function redactQuery(query: string): string {
       const separator = part.indexOf("=");
       if (separator === -1) return part;
       const name = part.slice(0, separator);
-      let isCredential: boolean;
-      try {
-        isCredential = CREDENTIAL_NAME.test(decodeURIComponent(name.replaceAll("+", " ")));
-      } catch {
-        const decoded = parseParams(name).keys().next().value ?? name;
-        isCredential = CREDENTIAL_NAME.test(decoded) || CREDENTIAL_NAME.test(name);
-      }
-      return isCredential ? `${name}=${REDACTED}` : part;
+      // Decode as the parser behind named placeholders does: it keeps malformed escapes literal.
+      const decoded = parseParams(name).keys().next().value ?? name;
+      return CREDENTIAL_NAME.test(decoded) ? `${name}=${REDACTED}` : part;
     })
     .join("&");
 }

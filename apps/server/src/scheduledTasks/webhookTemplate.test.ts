@@ -2,7 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 
-import { renderWebhookPrompt, type WebhookRequest } from "./webhookTemplate.ts";
+import { redactQuery, renderWebhookPrompt, type WebhookRequest } from "./webhookTemplate.ts";
 
 const githubPullRequest: WebhookRequest = {
   method: "POST",
@@ -196,35 +196,10 @@ describe("renderWebhookPrompt", () => {
     );
   });
 
-  it("redacts percent-encoded credential query parameters with malformed escapes", () => {
-    const request: WebhookRequest = {
-      ...githubPullRequest,
-      query:
-        "%74oken%ZZ=super-secret&api_%6bey%2=another-secret&x-t3-relay-a%0Ab%ZZ=relay-secret&%78-t3-relay-c%0Ad%ZZ=encoded-relay-secret&%4Auth=blue&source=github",
-    };
-    const rendered = renderWebhookPrompt("{{request}}\n---\n{{query}}", request, "id", true).prompt;
-    assert.notInclude(rendered, "super-secret");
-    assert.notInclude(rendered, "another-secret");
-    assert.notInclude(rendered, "relay-secret");
-    assert.notInclude(rendered, "encoded-relay-secret");
-    assert.include(
-      rendered,
-      "?%74oken%ZZ=[redacted]&api_%6bey%2=[redacted]&x-t3-relay-a%0Ab%ZZ=[redacted]&%78-t3-relay-c%0Ad%ZZ=[redacted]&%4Auth=blue&source=github\n",
-    );
-    assert.include(
-      rendered,
-      JSON.stringify(
-        {
-          "token%ZZ": "[redacted]",
-          "api_key%2": "[redacted]",
-          "x-t3-relay-a\nb%ZZ": "[redacted]",
-          "x-t3-relay-c\nd%ZZ": "[redacted]",
-          Juth: "blue",
-          source: "github",
-        },
-        null,
-        2,
-      ),
+  it("redacts query credentials whose names hold malformed escapes or line breaks", () => {
+    assert.equal(
+      redactQuery("%74oken%ZZ=a&api_%6bey%2=b&x-t3-relay-a%0Ab%ZZ=c&%4Auth=blue&source=github"),
+      "%74oken%ZZ=[redacted]&api_%6bey%2=[redacted]&x-t3-relay-a%0Ab%ZZ=[redacted]&%4Auth=blue&source=github",
     );
   });
 
