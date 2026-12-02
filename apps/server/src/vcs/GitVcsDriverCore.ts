@@ -7171,7 +7171,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         return { headCommit, moved: false, onTarget: false };
       }
 
-      // Git's relative paths use the physical cwd, even when the project uses a symlink.
       const lockFailed = (cause: unknown) =>
         new GitCommandError({
           operation: "GitVcsDriver.refreshCheckedOutBranch.lockIndex",
@@ -7180,6 +7179,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           detail: "Git index is locked by another command.",
           cause,
         });
+      // Git's relative paths use the physical cwd, even when the project uses a symlink.
       const indexPath = path.resolve(
         yield* fileSystem.realPath(input.cwd).pipe(Effect.mapError(lockFailed)),
         yield* runGitStdout("GitVcsDriver.refreshCheckedOutBranch.indexPath", input.cwd, [
