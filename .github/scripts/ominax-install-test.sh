@@ -68,8 +68,8 @@ wait_for_server() {
 if [ "$os" = Linux ]; then
   # Azure runner DNS stopped resolving *.ubuntu.com on 2026-11-11 (REL-68).
   sudo resolvectl dns eth0 1.1.1.1 8.8.8.8
-  sudo apt-get update -q >/dev/null
-  sudo apt-get install -y -q xvfb imagemagick >/dev/null
+  # Box VM images have these; skipping apt keeps an Ubuntu mirror outage from failing the test (REL-95).
+  dpkg -s xvfb imagemagick >/dev/null 2>&1 || { sudo apt-get update -q >/dev/null && sudo apt-get install -y -q xvfb imagemagick >/dev/null; }
   Xvfb :99 -screen 0 1440x900x24 >/dev/null 2>&1 &
   export DISPLAY=:99
 fi
