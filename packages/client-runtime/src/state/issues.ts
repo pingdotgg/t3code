@@ -341,13 +341,19 @@ export function createIssueEnvironmentAtoms<R, E>(
     staleTimeMs: 60_000,
   });
   const candidates: typeof candidateQuery = (
-    { environmentId, input: { projectId, tracker, host, scope } },
+    { environmentId, input: { projectId, tracker, host, scope, query } },
     mountScope,
   ) =>
     candidateQuery(
       {
         environmentId,
-        input: { projectId, tracker, ...(host === undefined ? {} : { host }), scope },
+        input: {
+          projectId,
+          tracker,
+          ...(host === undefined ? {} : { host }),
+          scope,
+          ...(query === undefined ? {} : { query }),
+        },
       },
       mountScope,
     );

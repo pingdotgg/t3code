@@ -8,7 +8,7 @@ import {
   type FilesystemBrowseEntry,
   IssueTrackerKind,
   type IssueCandidates,
-  type IssueScopeRef,
+  type IssueCandidatesInput,
   type IssueListInput,
   type IssueListResult,
   ORCHESTRATION_V2_WS_METHODS,
@@ -271,7 +271,7 @@ it.effect("keeps complete review metadata visible while a refresh is held", () =
 
 it.effect("reuses issue picker candidates within the same repository and project", () =>
   Effect.gen(function* () {
-    const reads: IssueScopeRef[] = [];
+    const reads: IssueCandidatesInput[] = [];
     const answer: IssueCandidates = {
       labels: [{ name: "bug", description: "Something went wrong", color: "f00" }],
       assignees: [],
@@ -279,7 +279,7 @@ it.effect("reuses issue picker candidates within the same repository and project
     };
     const rpcSession = {
       client: {
-        [WS_METHODS.issuesCandidates]: (input: IssueScopeRef) =>
+        [WS_METHODS.issuesCandidates]: (input: IssueCandidatesInput) =>
           Effect.sync(() => {
             reads.push(input);
             return answer;
@@ -315,6 +315,19 @@ it.effect("reuses issue picker candidates within the same repository and project
       yield* readEnvironmentQuery(registry, candidates({ environmentId, input: listScope })),
     ).toEqual(answer);
     expect(reads).toEqual([input]);
+
+    const search = { ...input, query: "someone outside the first page" };
+    const otherSearch = { ...input, query: "another assignee" };
+    for (const target of [
+      { ...first, query: search.query },
+      { ...second, query: search.query },
+      otherSearch,
+    ]) {
+      expect(
+        yield* readEnvironmentQuery(registry, candidates({ environmentId, input: target })),
+      ).toEqual(answer);
+    }
+    expect(reads).toEqual([input, search, otherSearch]);
 
     const otherTargets = [
       { environmentId, input: { ...input, projectId: ProjectId.make("another") } },
