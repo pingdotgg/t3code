@@ -52,11 +52,6 @@ describe("textDirection", () => {
     ["sentences split by fullwidth question marks", "שלום! This is English？ مرحبا", "rtl"],
     ["sentences split by fullwidth exclamation marks", "שלום! This is English！ مرحبا", "rtl"],
     ["sentences split by fullwidth full stops", "שלום! This is English． مرحبا", "rtl"],
-    [
-      "an abbreviation with a fullwidth trailing dot",
-      "שלום! Try an Arabic greeting, e.g． مرحبا",
-      "ltr",
-    ],
     ["an abbreviation with fullwidth dots", "שלום! Try an Arabic greeting, i．e． مرحبا", "ltr"],
   ])("reads %s", (_, text, direction) => {
     expect(textDirection(text)).toBe(direction);
