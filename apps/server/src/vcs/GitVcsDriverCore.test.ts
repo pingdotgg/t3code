@@ -7800,7 +7800,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
-    it.effect("removes its branch when cancelled while the branch hooks run", () =>
+    it.effect.each([
+      { name: "removes its branch", movedByAnotherWriter: false },
+      { name: "keeps a branch another writer moved", movedByAnotherWriter: true },
+    ])("$name when cancelled while the branch hooks run", ({ movedByAnotherWriter }) =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
         const { initialBranch } = yield* initRepoWithCommit(cwd);
@@ -7837,10 +7840,17 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           `require('node:net').connect(${address.port}, '127.0.0.1').resume();`,
         );
         const hookPath = path.join(cwd, ".git/hooks/reference-transaction");
+        const deletionMarker = path.join(cwd, ".git/branch-deleted-with-hooks");
+        // Records a hooked deletion, so a rollback that runs the hooks fails the test.
         yield* fs.writeFileString(
           hookPath,
-          // Deleting from packed-refs also reports a zero old value, so this would gate the cleanup too.
-          `#!/bin/sh\n[ "$1" = committed ] || exit 0\ngrep -q "^0* [0-9a-f]* refs/heads/t3/early$" || exit 0\nexec "${process.execPath.replaceAll("\\", "/")}" "${gate.replaceAll("\\", "/")}"\n`,
+          `#!/bin/sh
+[ "$1" = committed ] || exit 0
+updates=$(cat)
+printf '%s\\n' "$updates" | grep -q "^[0-9a-f]* 0* refs/heads/t3/early$" && : > "${deletionMarker.replaceAll("\\", "/")}"
+printf '%s\\n' "$updates" | grep -q "^0* [0-9a-f]*[1-9a-f][0-9a-f]* refs/heads/t3/early$" || exit 0
+exec "${process.execPath.replaceAll("\\", "/")}" "${gate.replaceAll("\\", "/")}"
+`,
         );
         yield* fs.chmod(hookPath, 0o755);
         const worktreePath = path.join(yield* makeTmpDir("git-worktrees-"), "early");
@@ -7854,10 +7864,21 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           })
           .pipe(Effect.forkChild);
         yield* Effect.promise(() => connected.promise);
+        const movedTo = movedByAnotherWriter
+          ? yield* git(cwd, ["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "other writer"])
+          : null;
+        // Without an old value the hook would see this move as another creation.
+        if (movedTo !== null) {
+          yield* git(cwd, ["update-ref", "refs/heads/t3/early", movedTo, "HEAD"]);
+        }
         yield* Fiber.interrupt(cancelled);
 
-        assert.equal(yield* git(cwd, ["branch", "--list", "t3/early"]), "");
+        assert.equal(
+          yield* git(cwd, ["for-each-ref", "--format=%(objectname)", "refs/heads/t3/early"]),
+          movedTo ?? "",
+        );
         assert.isFalse(yield* fs.exists(worktreePath));
+        assert.isFalse(yield* fs.exists(deletionMarker));
       }),
     );
 
