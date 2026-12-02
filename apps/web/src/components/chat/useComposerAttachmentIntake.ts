@@ -23,7 +23,12 @@ import {
 } from "../../composerDraftStore";
 import { type ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
 import type { PendingUserInputProgress } from "../../pendingUserInput";
-import type { ComposerAttachmentInsertion } from "../composerAttachmentInsertion";
+import type {
+  ComposerAttachmentInsertion,
+  ComposerImageHistoryAttachment,
+} from "../composerAttachmentInsertion";
+import { toRetainedComposerImage } from "../../composer-image-history";
+import { releaseThreadUndoShortcut } from "../../hooks/showThreadUndoNotice";
 import { type PendingUserInput } from "../../session-logic";
 import { changeQuestionAttachmentPreparation } from "../../questionAttachments";
 import {
@@ -76,6 +81,8 @@ export function useComposerAttachmentIntake(input: {
   readonly projectSelectionRequired: boolean;
   readonly questionAttachmentTarget: DraftId | null;
   readonly attachmentTargetKey: string;
+  readonly isAttachmentTargetActive?: () => boolean;
+  readonly readDraftImages?: () => ReadonlyArray<ComposerImageAttachment>;
   readonly fileStagingLimit: number | null;
   readonly promptRef: ChatComposerProps["promptRef"];
   readonly composerImagesRef: ChatComposerProps["composerImagesRef"];
@@ -91,11 +98,15 @@ export function useComposerAttachmentIntake(input: {
     readonly addedIds: ReadonlyArray<string>;
     readonly committedIds: ReadonlyArray<string>;
   };
-  readonly removeComposerImageFromDraft: (imageId: string) => void;
+  readonly removeComposerImageFromDraft: (
+    imageId: string,
+    options?: { readonly recordHistory?: boolean },
+  ) => void;
   readonly insertAttachmentReferences: (
     references: ReadonlyArray<ComposerContextReference>,
     selection?: { start: number; end: number },
     pendingInsertion?: ComposerAttachmentInsertion,
+    imageHistory?: ComposerImageHistoryAttachment,
   ) => boolean;
 }) {
   const {
@@ -108,6 +119,8 @@ export function useComposerAttachmentIntake(input: {
     projectSelectionRequired,
     questionAttachmentTarget,
     attachmentTargetKey,
+    isAttachmentTargetActive,
+    readDraftImages,
     fileStagingLimit,
     promptRef,
     composerImagesRef,
@@ -250,6 +263,7 @@ export function useComposerAttachmentIntake(input: {
           storedFiles.map(fileContextReference),
           options?.selection,
         );
+        releaseThreadUndoShortcut();
       }
       if (options?.source?._tag === "pasted-text" && storedFiles.length > 0) {
         const attached = storedFiles[0]!;
@@ -369,15 +383,38 @@ export function useComposerAttachmentIntake(input: {
     for (const image of nextImages) {
       if (!storedImageIds.has(image.id)) URL.revokeObjectURL(image.previewUrl);
     }
-    if (storedImages.length > 0 && imageAttachmentsGetChips && !movedThread) {
-      insertedAny =
-        joinPreparedImagesToDraft(() =>
+    if (storedImages.length > 0 && !movedThread) {
+      const draftImages = readDraftImages ? readDraftImages() : composerImagesRef.current;
+      const indexById = new Map(draftImages.map((image, index) => [image.id, index]));
+      const imageHistory: ComposerImageHistoryAttachment = {
+        targetKey: attachmentTargetKey,
+        images: storedImages.map((image, fallbackIndex) =>
+          toRetainedComposerImage(image, indexById.get(image.id) ?? fallbackIndex),
+        ),
+      };
+      if (imageAttachmentsGetChips && !questionAttachmentTarget) {
+        const inserted = joinPreparedImagesToDraft(() =>
           insertAttachmentReferences(
             storedImages.map(imageContextReference),
             undefined,
             pendingInsertion,
+            imageHistory,
           ),
-        ) || insertedAny;
+        );
+        if (inserted) {
+          insertedAny = true;
+          releaseThreadUndoShortcut();
+        }
+      } else if (
+        (isAttachmentTargetActive ? isAttachmentTargetActive() : true) &&
+        composerEditorRef.current?.recordImageHistory({
+          kind: "add",
+          targetKey: attachmentTargetKey,
+          images: imageHistory.images,
+        })
+      ) {
+        releaseThreadUndoShortcut();
+      }
     }
     // Only failures are reported here. Success must not pass `null`: by
     // now other work (a failed send, an overlapping paste) may have set a
@@ -417,11 +454,15 @@ export function useComposerAttachmentIntake(input: {
       return;
     }
     const image = composerImagesRef.current.find((candidate) => candidate.id === imageId);
+    const removeWithHistory = () => {
+      removeComposerImageFromDraft(imageId, { recordHistory: true });
+      releaseThreadUndoShortcut();
+    };
     const referenced = collectInlineContextIds(promptRef.current).includes(
       image ? imageContextReference(image).contextId : "",
     );
     if (!referenced) {
-      removeComposerImageFromDraft(imageId);
+      removeWithHistory();
       return;
     }
     const confirmation = requestConfirmDialog(
@@ -438,11 +479,11 @@ It is referenced in your text; removing it also removes every reference.`,
       { variant: "destructive" },
     );
     if (!confirmation) {
-      removeComposerImageFromDraft(imageId);
+      removeWithHistory();
       return;
     }
     void confirmation.then((confirmed) => {
-      if (confirmed) removeComposerImageFromDraft(imageId);
+      if (confirmed) removeWithHistory();
     });
   };
 

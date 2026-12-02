@@ -11114,6 +11114,7 @@
     ["limit"],
     " adjuntos."
   ],
+  "178b0b28711226e3": ["No se pudo restaurar ", ["names"], ": ya hay una imagen idéntica adjunta."],
   "d9f5bf8eeef91a04": [
     "¿Quitar ",
     ["name"],

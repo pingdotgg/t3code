@@ -11243,6 +11243,10 @@
     ["limit"],
     " Anhängen erreicht."
   ],
+  "178b0b28711226e3": [
+    ["names"],
+    " konnte nicht wiederhergestellt werden: Ein identisches Bild ist bereits angehängt."
+  ],
   "d9f5bf8eeef91a04": [
     ["name"],
     " aus der Nachricht entfernen?\nEs wird in deinem Text referenziert; beim Entfernen werden auch alle Referenzen entfernt."
