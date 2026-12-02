@@ -6,6 +6,7 @@ import type {
   DesktopPreviewRecordingInputEvent,
   PreviewAnnotationPayload,
   PreviewAnnotationRect,
+  PreviewForwardedShortcut,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
@@ -962,6 +963,52 @@ describe("PreviewManager", () => {
           ["preview:thumb-press", "up", 5, 5, 4],
         ]);
       }),
+    ),
+  );
+
+  effectIt.effect.each([
+    [null, "sidebar.toggle"],
+    ["shift+İ", "rightPanel.toggle"],
+    ["shift+'", "rightPanel.toggle"],
+  ] as const)("forwards Turkish Q Shift+i with competing shortcut %s", ([competing, expected]) =>
+    withManager(
+      (manager) =>
+        Effect.gen(function* () {
+          const preview = makeFaviconWebContents();
+          const send = vi.fn();
+          Object.assign(preview.webContents, {
+            hostWebContents: { isDestroyed: () => false, send },
+          });
+          fromId.mockReturnValue(preview.webContents);
+          yield* manager.createTab("tab_dotted_i");
+          yield* manager.registerWebview("tab_dotted_i", 42);
+          const shortcuts: PreviewForwardedShortcut[] = [
+            { shortcut: parseKeybindingShortcut("shift+i")!, command: "sidebar.toggle" },
+          ];
+          if (competing) {
+            shortcuts.push({
+              shortcut: parseKeybindingShortcut(competing)!,
+              command: "rightPanel.toggle",
+            });
+          }
+          yield* manager.setForwardedShortcuts(shortcuts);
+          const preventDefault = vi.fn();
+          preview.listeners.get("before-input-event")!(
+            { preventDefault } as never,
+            {
+              type: "keyDown",
+              key: "İ",
+              code: "Quote",
+              shift: true,
+              alt: false,
+              control: false,
+              meta: false,
+            } as never,
+          );
+          expect(send).toHaveBeenCalledExactlyOnceWith("desktop:menu-action", expected);
+          expect(preventDefault).toHaveBeenCalledOnce();
+        }),
+      "linux",
     ),
   );
 
