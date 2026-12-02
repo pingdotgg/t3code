@@ -6620,7 +6620,7 @@
   "c6fa2905d56a750c": "Enregistré",
   "b82535dd2c80303a": "État : {state}",
   "13c3dc97f2ff2183": "Modifiée {time}",
-  "7c78a433458a24ec": "La dernière modification n’a pas été enregistrée",
+  "d614e45a7210fe37": "La dernière modification n’a pas été enregistrée. Vérifiez qu’il est possible d’écrire dans le dossier des notes, puis réessayez.",
   "889b218a00d9a042": "Cette note n’existe plus",
   "37a74541de282a04": "Elle a été supprimée ou déplacée hors du dossier des notes.",
   "05385af216ab6232": "Retour aux notes",

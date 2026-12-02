@@ -6619,7 +6619,7 @@
   "c6fa2905d56a750c": "Salvo",
   "b82535dd2c80303a": "Estado: {state}",
   "13c3dc97f2ff2183": "Editada {time}",
-  "7c78a433458a24ec": "A última alteração não foi salva",
+  "d614e45a7210fe37": "A última alteração não foi salva. Verifique se é possível gravar na pasta de notas e tente novamente.",
   "889b218a00d9a042": "Esta nota não existe mais",
   "37a74541de282a04": "Ela foi excluída ou movida para fora da pasta de notas.",
   "05385af216ab6232": "Voltar às notas",

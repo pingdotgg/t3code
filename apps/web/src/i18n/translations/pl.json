@@ -6621,7 +6621,7 @@
   "c6fa2905d56a750c": "Zapisane",
   "b82535dd2c80303a": "Stan: {state}",
   "13c3dc97f2ff2183": "Edytowano {time}",
-  "7c78a433458a24ec": "Ostatnia zmiana nie została zapisana",
+  "d614e45a7210fe37": "Ostatnia zmiana nie została zapisana. Sprawdź, czy można zapisywać w folderze notatek, a następnie spróbuj ponownie.",
   "889b218a00d9a042": "Tej notatki już nie ma",
   "37a74541de282a04": "Została usunięta lub przeniesiona poza folder notatek.",
   "05385af216ab6232": "Wróć do notatek",

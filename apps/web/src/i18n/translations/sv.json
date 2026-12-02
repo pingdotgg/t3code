@@ -6620,7 +6620,7 @@
   "c6fa2905d56a750c": "Sparat",
   "b82535dd2c80303a": "Status: {state}",
   "13c3dc97f2ff2183": "Redigerad {time}",
-  "7c78a433458a24ec": "Den senaste ändringen sparades inte",
+  "d614e45a7210fe37": "Den senaste ändringen sparades inte. Kontrollera att det går att skriva till anteckningsmappen och försök sedan igen.",
   "889b218a00d9a042": "Den här anteckningen finns inte längre",
   "37a74541de282a04": "Den togs bort eller flyttades ut ur anteckningsmappen.",
   "05385af216ab6232": "Tillbaka till anteckningar",

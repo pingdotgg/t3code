@@ -6620,7 +6620,7 @@
   "c6fa2905d56a750c": "Gespeichert",
   "b82535dd2c80303a": "Status: {state}",
   "13c3dc97f2ff2183": "Bearbeitet {time}",
-  "7c78a433458a24ec": "Die letzte Änderung wurde nicht gespeichert",
+  "d614e45a7210fe37": "Die letzte Änderung wurde nicht gespeichert. Prüfe, ob in den Notizordner geschrieben werden kann, und versuche es dann erneut.",
   "889b218a00d9a042": "Diese Notiz ist weg",
   "37a74541de282a04": "Sie wurde gelöscht oder aus dem Notizordner verschoben.",
   "05385af216ab6232": "Zurück zu den Notizen",

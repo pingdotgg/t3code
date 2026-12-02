@@ -6621,7 +6621,7 @@
   "c6fa2905d56a750c": "Saved",
   "b82535dd2c80303a": "State: {state}",
   "13c3dc97f2ff2183": "Edited {time}",
-  "7c78a433458a24ec": "The last change was not saved",
+  "d614e45a7210fe37": "The last change was not saved. Check that the notes folder can be written, then try again.",
   "889b218a00d9a042": "This note is gone",
   "37a74541de282a04": "It was deleted or moved out of the notes folder.",
   "05385af216ab6232": "Back to notes",
