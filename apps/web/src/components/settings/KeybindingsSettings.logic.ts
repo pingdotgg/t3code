@@ -13,7 +13,7 @@ import {
   parseKeybindingWhenExpression,
   US_SHIFTED_TO_UNSHIFTED_KEYS,
 } from "@t3tools/shared/keybindings";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 import {
@@ -154,8 +154,8 @@ export function parseWhenExpressionDraft(
 }
 
 export const KEYBINDING_SOURCE_LABELS = {
-  Custom: msg("Custom", { $context: "keybinding source badge" }),
-  Project: msg("Project", { $context: "keybinding source badge" }),
+  Custom: msg({ context: "keybinding source badge" })`Custom`,
+  Project: msg({ context: "keybinding source badge" })`Project`,
 };
 
 function sourceForBinding(binding: ResolvedKeybindingRule): KeybindingSource {
@@ -255,7 +255,7 @@ export function keybindingConflictLabels(
 
 export interface KeybindingGroup {
   readonly id: string;
-  readonly title: string;
+  readonly title: string | Msg;
   readonly rows: ReadonlyArray<KeybindingRow>;
 }
 
@@ -286,10 +286,10 @@ const KEYBINDING_GROUPS = [
 ] as const;
 const OTHER_KEYBINDING_GROUP = {
   id: "other",
-  title: msg("Other", { $context: "keybinding group" }),
+  title: msg({ context: "keybinding group" })`Other`,
 } as const;
 
-function keybindingGroupFor(command: KeybindingCommand): { id: string; title: string } {
+function keybindingGroupFor(command: KeybindingCommand): { id: string; title: string | Msg } {
   const prefix = String(command).split(".")[0] ?? "";
   return (
     KEYBINDING_GROUPS.find((group) => (group.prefixes as ReadonlyArray<string>).includes(prefix)) ??
@@ -554,14 +554,12 @@ export function commandLabel(command: KeybindingCommand, resolve: MessageResolve
   if (label) return resolve(label);
   const raw = String(command);
   const threadJump = /^thread\.jump\.(\d)$/.exec(raw);
-  if (threadJump) return resolve(msg("Jump to thread {n}", { n: threadJump[1] }));
+  if (threadJump) return resolve(msg`Jump to thread ${{ n: threadJump[1] }}`);
   const modelJump = /^modelPicker\.jump\.(\d)$/.exec(raw);
-  if (modelJump) return resolve(msg("Pick model {n}", { n: modelJump[1] }));
+  if (modelJump) return resolve(msg`Pick model ${{ n: modelJump[1] }}`);
   if (raw.startsWith("script.") && raw.endsWith(".run")) {
     return resolve(
-      msg("Run script: {name}", {
-        name: titleCaseCommandSegment(raw.slice("script.".length, -".run".length)),
-      }),
+      msg`Run script: ${{ name: titleCaseCommandSegment(raw.slice("script.".length, -".run".length)) }}`,
     );
   }
   return raw.split(".").map(titleCaseCommandSegment).join(": ");

@@ -40,7 +40,7 @@ export function MarkdownDetails({
   const summary =
     isValidElement<{ children?: ReactNode }>(summaryNode) && summaryNode.props.children
       ? summaryNode.props.children
-      : gt("Details", { $context: "fallback title of a collapsible section" });
+      : gt({ context: "fallback title of a collapsible section" })`Details`;
   const content = childNodes.filter((_, index) => index !== summaryIndex);
 
   // Most details stay closed: mount Base UI on hover or focus, before the first click.

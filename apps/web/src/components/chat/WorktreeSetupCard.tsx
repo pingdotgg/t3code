@@ -404,7 +404,7 @@ export function WorktreeSetupCard({
 
   if (collapsed) {
     return (
-      <section aria-label={gt("Worktree setup")} data-worktree-setup-phase={snapshot.phase}>
+      <section aria-label={gt`Worktree setup`} data-worktree-setup-phase={snapshot.phase}>
         <CollapsedSummaryRow
           snapshot={snapshot}
           totalElapsed={totalElapsed}
@@ -450,7 +450,7 @@ export function WorktreeSetupCard({
   ) : null;
   return (
     <section
-      aria-label={gt("Worktree setup")}
+      aria-label={gt`Worktree setup`}
       data-worktree-setup-phase={snapshot.phase}
       className={cn("overflow-hidden rounded-card", embedded ? "surface-card" : "surface-panel")}
     >
@@ -486,9 +486,7 @@ export function WorktreeSetupCard({
                 }
               >
                 <span className="block truncate">
-                  {snapshot.setupScript?.command ??
-                    snapshot.setupScript?.name ??
-                    gt("Setup script")}
+                  {snapshot.setupScript?.command ?? snapshot.setupScript?.name ?? gt`Setup script`}
                 </span>
               </DetailRow>
             </div>
@@ -502,7 +500,7 @@ export function WorktreeSetupCard({
         {snapshot.phase === "failed" && (snapshot.error || failedStage) ? (
           <p className="text-meta text-error-foreground">
             {failedStage
-              ? gt("{stage} failed", { stage: worktreeSetupStageLabel(failedStage.id, m) })
+              ? gt`${{ stage: worktreeSetupStageLabel(failedStage.id, m) }} failed`
               : null}
             {failedStage && (snapshot.error ?? failedStage.detail) ? ": " : null}
             {snapshot.error ?? failedStage?.detail}

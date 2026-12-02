@@ -32,11 +32,11 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   return (
     <ComposerRequestCard.Root
       role="region"
-      aria-label={gt("Approval from {title}", { title: entry.title })}
+      aria-label={gt`Approval from ${{ title: entry.title }}`}
     >
       <ComposerRequestCard.Header
         icon={<ShieldIcon />}
-        title={gt("Approval needed from {title}", { title: entry.title })}
+        title={gt`Approval needed from ${{ title: entry.title }}`}
       />
       <ComposerRequestCard.Well>
         {approval.pushHooks ? (
@@ -90,7 +90,7 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
               setError(
                 failure instanceof Error
                   ? failure.message
-                  : gt("Failed to submit approval decision."),
+                  : gt`Failed to submit approval decision.`,
               );
             }
             setResponding(false);

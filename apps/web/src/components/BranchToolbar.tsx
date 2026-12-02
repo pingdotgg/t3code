@@ -11,7 +11,7 @@ import { readLocalApi } from "../localApi";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { m as resolveMessage } from "../i18n/messages";
 import {
   ChevronDownIcon,
@@ -209,10 +209,14 @@ function PreviousWorktreeMeta({
     changedFiles === null
       ? null
       : changedFiles === 0
-        ? gt("no changes")
-        : gt("{count, plural, one {{count} file changed} other {{count} files changed}}", {
-            count: changedFiles,
-          }),
+        ? gt`no changes`
+        : gt`${plural(
+            { count: changedFiles },
+            {
+              one: gtPart`${{ count: changedFiles }} file changed`,
+              other: gtPart`${{ count: changedFiles }} files changed`,
+            },
+          )}`,
   ].filter((part): part is string => Boolean(part));
   return parts.length > 0 ? (
     <span className="flex shrink-0 flex-col items-end gap-0.5 text-meta text-dim-foreground">
@@ -309,8 +313,8 @@ const WorkspaceMenu = memo(function WorkspaceMenu({
               className={branch ? "min-w-0 max-w-full" : envModeLocked ? "ps-2 pe-0.5" : "ps-2"}
               aria-label={
                 branch
-                  ? gt("Branch and workspace: {branch}", { branch: branch.label })
-                  : gt("Workspace: {workspace}", { workspace: workspaceLabel })
+                  ? gt`Branch and workspace: ${{ branch: branch.label }}`
+                  : gt`Workspace: ${{ workspace: workspaceLabel }}`
               }
               onContextMenu={branch?.onContextMenu}
               data-composer-context-control
@@ -406,7 +410,7 @@ const WorkspaceMenu = memo(function WorkspaceMenu({
                       className="size-4 shrink-0 text-muted-foreground"
                       aria-hidden="true"
                     />
-                    <span className="shrink-0">{autoEnvironmentLabel ?? gt("Auto balance")}</span>
+                    <span className="shrink-0">{autoEnvironmentLabel ?? gt`Auto balance`}</span>
                     <span className="min-w-0 truncate text-meta text-dim-foreground">
                       <T>Least busy machine</T>
                     </span>
@@ -471,8 +475,8 @@ const WorkspaceMenu = memo(function WorkspaceMenu({
                 <span className="shrink-0">{resolveEnvModeLabel("worktree", m)}</span>
                 <span className="min-w-0 truncate text-meta text-dim-foreground">
                   {forceNewWorktree
-                    ? gt("Each model starts in its own worktree.")
-                    : gt("Starts in a fresh worktree.")}
+                    ? gt`Each model starts in its own worktree.`
+                    : gt`Starts in a fresh worktree.`}
                 </span>
               </span>
             </MenuRadioItem>
@@ -502,8 +506,8 @@ const WorkspaceMenu = memo(function WorkspaceMenu({
             <MenuGroup>
               <MenuGroupLabel>
                 {inWorktree && !activeWorktreePath
-                  ? gt("Base ref", { $context: "git ref a new worktree starts from" })
-                  : gt("Branch", { $context: "git branch" })}
+                  ? gt({ context: "git ref a new worktree starts from" })`Base ref`
+                  : gt({ context: "git branch" })`Branch`}
               </MenuGroupLabel>
             </MenuGroup>
             <div
@@ -556,7 +560,7 @@ const MachineMenu = memo(function MachineMenu({
   const tooltip = (
     <TooltipPopup>
       {environmentUnavailable
-        ? gt("{environment} (offline)", { environment: environmentLabel })
+        ? gt`${{ environment: environmentLabel }} (offline)`
         : environmentLabel}
     </TooltipPopup>
   );
@@ -571,7 +575,7 @@ const MachineMenu = memo(function MachineMenu({
                 "inline-flex h-7 min-w-0 max-w-[48%] flex-initial items-center justify-start gap-1 rounded-md border border-transparent ps-2 pe-1.75 text-meta text-dim-foreground sm:h-6",
                 environmentUnavailable && "text-warning-foreground",
               )}
-              aria-label={gt("Run on: {environment}", { environment: environmentLabel })}
+              aria-label={gt`Run on: ${{ environment: environmentLabel }}`}
               data-composer-context-control
             />
           }
@@ -602,7 +606,7 @@ const MachineMenu = memo(function MachineMenu({
                 "min-w-0 max-w-full",
                 environmentUnavailable && "text-warning-foreground",
               )}
-              aria-label={gt("Run on: {environment}", { environment: environmentLabel })}
+              aria-label={gt`Run on: ${{ environment: environmentLabel }}`}
               data-composer-context-control
               data-composer-shortcut="composer.host"
             />
@@ -677,7 +681,7 @@ const MachineMenu = memo(function MachineMenu({
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <ScaleIcon className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                  <span className="shrink-0">{autoEnvironmentLabel ?? gt("Auto balance")}</span>
+                  <span className="shrink-0">{autoEnvironmentLabel ?? gt`Auto balance`}</span>
                   <span className="min-w-0 truncate text-meta text-dim-foreground">
                     <T>Least busy machine</T>
                   </span>
@@ -839,7 +843,7 @@ const RunContextSelector = memo(function RunContextSelector({
       label={
         isPanel
           ? forceNewWorktree
-            ? gt("Each model starts in its own worktree.")
+            ? gt`Each model starts in its own worktree.`
             : (workspacePath ?? workspaceLabel)
           : workspaceLabel
       }
@@ -850,7 +854,7 @@ const RunContextSelector = memo(function RunContextSelector({
   const environmentIcon = (
     <SharedTooltipTrigger
       render={<span className="inline-flex shrink-0" />}
-      label={autoEnvironmentLabel ?? activeEnvironment?.label ?? gt("Run on")}
+      label={autoEnvironmentLabel ?? activeEnvironment?.label ?? gt`Run on`}
     >
       {autoEnvironmentLabel ? (
         <ScaleIcon
@@ -886,7 +890,7 @@ const RunContextSelector = memo(function RunContextSelector({
       <ComposerContextLabel displayMode={displayMode}>
         {autoEnvironmentLabel ??
           (isPanel || showEnvironmentIndicator
-            ? (activeEnvironment?.label ?? gt("Run on"))
+            ? (activeEnvironment?.label ?? gt`Run on`)
             : workspaceLabel)}
       </ComposerContextLabel>
     </>
@@ -903,11 +907,11 @@ const RunContextSelector = memo(function RunContextSelector({
         onContextMenu={handleContextMenu}
         aria-label={
           isPanel
-            ? gt("Run context: {context}", {
+            ? gt`Run context: ${{
                 context: [autoEnvironmentLabel ?? activeEnvironment?.label, workspaceLabel]
                   .filter(Boolean)
                   .join(", "),
-              })
+              }}`
             : undefined
         }
         data-composer-context-control
@@ -932,11 +936,11 @@ const RunContextSelector = memo(function RunContextSelector({
         }
         aria-label={
           isPanel
-            ? gt("Run context: {context}", {
+            ? gt`Run context: ${{
                 context: [autoEnvironmentLabel ?? activeEnvironment?.label, workspaceLabel]
                   .filter(Boolean)
                   .join(", "),
-              })
+              }}`
             : undefined
         }
         data-composer-context-control
@@ -964,7 +968,7 @@ const RunContextSelector = memo(function RunContextSelector({
       >
         {isPanel && workspacePath ? (
           <MenuGroup>
-            <MenuGroupLabel>{activeEnvironment?.label ?? gt("Environment")}</MenuGroupLabel>
+            <MenuGroupLabel>{activeEnvironment?.label ?? gt`Environment`}</MenuGroupLabel>
             <div className="px-2 py-1 text-caption text-muted-foreground break-all">
               {workspacePath}
             </div>
@@ -997,7 +1001,7 @@ const RunContextSelector = memo(function RunContextSelector({
                     <span className="flex min-w-0 items-center gap-1.5">
                       <ScaleIcon className="size-3" aria-hidden="true" />
                       <span className="min-w-0 truncate">
-                        {autoEnvironmentLabel ?? gt("Auto balance")}
+                        {autoEnvironmentLabel ?? gt`Auto balance`}
                       </span>
                     </span>
                   </MenuRadioItem>
@@ -1491,9 +1495,7 @@ export const BranchToolbar = memo(function BranchToolbar({
             {plainProjectBaseBranch === ""
               ? m(msg("Each repository starts from its own default branch"))
               : m(
-                  msg("Repositories start from {branch} where they have it", {
-                    branch: plainProjectBaseBranch,
-                  }),
+                  msg`Repositories start from ${{ branch: plainProjectBaseBranch }} where they have it`,
                 )}
           </span>
         ) : null

@@ -5,7 +5,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import type { OfficePreviewKind } from "@t3tools/shared/filePreview";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { lazy, Suspense, useContext, useEffect, useRef, useState } from "react";
 import { m } from "~/i18n/messages";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -217,7 +217,7 @@ function ExtendedOfficeViewer(props: {
           <T>No preview for this file</T>
         </p>
         <p className="max-w-sm text-meta leading-relaxed text-muted-foreground">
-          {gt("{error} Save it or open it in another app.", { error })}
+          {gt`${{ error }} Save it or open it in another app.`}
         </p>
       </div>
     );
@@ -255,22 +255,34 @@ function ExtendedOfficeViewer(props: {
   const navigation = workbook ? "sheet" : (previewDocument?.navigation ?? "slide");
   const documentCount = previewDocument?.pages.length ?? 0;
   const sheetName = (index: number) =>
-    workbook?.sheets[index]?.name ?? gt("Sheet {number}", { number: String(index + 1) });
+    workbook?.sheets[index]?.name ?? gt`Sheet ${{ number: String(index + 1) }}`;
   const pageTitle = (index: number) =>
-    previewDocument?.pages[index]?.title ?? gt("Page {number}", { number: String(index + 1) });
+    previewDocument?.pages[index]?.title ?? gt`Page ${{ number: String(index + 1) }}`;
   const documentDetails =
     navigation === "slide"
-      ? gt("{count, plural, one {{count} slide} other {{count} slides}}", { count: documentCount })
-      : gt("{count, plural, one {{count} page} other {{count} pages}}", { count: documentCount });
+      ? gt`${plural(
+          { count: documentCount },
+          {
+            one: part`${{ count: documentCount }} slide`,
+            other: part`${{ count: documentCount }} slides`,
+          },
+        )}`
+      : gt`${plural(
+          { count: documentCount },
+          {
+            one: part`${{ count: documentCount }} page`,
+            other: part`${{ count: documentCount }} pages`,
+          },
+        )}`;
   const previousLabel = {
-    sheet: gt("Previous sheet"),
-    page: gt("Previous page"),
-    slide: gt("Previous slide"),
+    sheet: gt`Previous sheet`,
+    page: gt`Previous page`,
+    slide: gt`Previous slide`,
   }[navigation];
   const nextLabel = {
-    sheet: gt("Next sheet"),
-    page: gt("Next page"),
-    slide: gt("Next slide"),
+    sheet: gt`Next sheet`,
+    page: gt`Next page`,
+    slide: gt`Next slide`,
   }[navigation];
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -292,7 +304,7 @@ function ExtendedOfficeViewer(props: {
                 }}
               >
                 <SelectTrigger
-                  aria-label={gt("Sheet", { $context: "noun, spreadsheet sheet picker" })}
+                  aria-label={gt({ context: "noun, spreadsheet sheet picker" })`Sheet`}
                   size="xs"
                 >
                   <SelectValue>{sheet ? sheetName(page) : undefined}</SelectValue>
@@ -309,8 +321,8 @@ function ExtendedOfficeViewer(props: {
           ) : (
             <span className="flex-1 text-center tabular-nums" aria-live="polite">
               {navigation === "slide"
-                ? gt("Slide {page} of {count}", { page: String(page + 1), count: String(count) })
-                : gt("Page {page} of {count}", { page: String(page + 1), count: String(count) })}
+                ? gt`Slide ${{ page: String(page + 1) }} of ${{ count: String(count) }}`
+                : gt`Page ${{ page: String(page + 1) }} of ${{ count: String(count) }}`}
             </span>
           )}
           <FileSurfaceAction
@@ -329,21 +341,27 @@ function ExtendedOfficeViewer(props: {
         >
           <Tooltip>
             <TooltipTrigger render={<span tabIndex={0} />}>
-              {gt("{count, plural, one {{formatted} row} other {{formatted} rows}}", {
-                count: sheet.rowCount,
-                formatted: sheet.rowCount.toLocaleString(),
-              })}
+              {gt`${plural(
+                { count: sheet.rowCount },
+                {
+                  one: part`${{ formatted: sheet.rowCount.toLocaleString() }} row`,
+                  other: part`${{ formatted: sheet.rowCount.toLocaleString() }} rows`,
+                },
+              )}`}
             </TooltipTrigger>
             <TooltipPopup>
               <span className="block">
-                {gt("{count, plural, one {{formatted} column} other {{formatted} columns}}", {
-                  count: sheet.columns,
-                  formatted: sheet.columns.toLocaleString(),
-                })}
+                {gt`${plural(
+                  { count: sheet.columns },
+                  {
+                    one: part`${{ formatted: sheet.columns.toLocaleString() }} column`,
+                    other: part`${{ formatted: sheet.columns.toLocaleString() }} columns`,
+                  },
+                )}`}
               </span>
               {fileSize !== undefined ? (
                 <span className="block">
-                  {fileSize === 0 ? gt("0 bytes") : formatAttachmentSize(fileSize, messages)}
+                  {fileSize === 0 ? gt`0 bytes` : formatAttachmentSize(fileSize, messages)}
                 </span>
               ) : null}
             </TooltipPopup>
@@ -365,9 +383,9 @@ function ExtendedOfficeViewer(props: {
                   <TooltipPopup>
                     {fileSize !== undefined
                       ? fileSize === 0
-                        ? gt("0 bytes")
+                        ? gt`0 bytes`
                         : formatAttachmentSize(fileSize, messages)
-                      : gt("Size unavailable")}
+                      : gt`Size unavailable`}
                   </TooltipPopup>
                 </Tooltip>
               }
@@ -379,13 +397,9 @@ function ExtendedOfficeViewer(props: {
           <FileSurfaceNotice>
             {sheet.truncated
               ? props.kind === "ods"
-                ? gt(
-                    "Cell values only. Charts, images, and formatting are not shown. Limited to 500 rows and 50 columns.",
-                  )
-                : gt(
-                    "Cell values only. Charts, images, and formatting are not shown. Preview limited to 250,000 rows, 1,024 columns, and bounded cell text.",
-                  )
-              : gt("Cell values only. Charts, images, and formatting are not shown.")}
+                ? gt`Cell values only. Charts, images, and formatting are not shown. Limited to 500 rows and 50 columns.`
+                : gt`Cell values only. Charts, images, and formatting are not shown. Preview limited to 250,000 rows, 1,024 columns, and bounded cell text.`
+              : gt`Cell values only. Charts, images, and formatting are not shown.`}
           </FileSurfaceNotice>
           {sheet.rowCount === 0 ? (
             <p className="p-6 text-meta text-muted-foreground">

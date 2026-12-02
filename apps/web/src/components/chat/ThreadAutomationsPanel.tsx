@@ -101,7 +101,7 @@ export function ThreadAutomationsPanel(props: {
     });
     setBusyTaskId(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      reportFailure(gt("Could not update automation"), squashAtomCommandFailure(result));
+      reportFailure(gt`Could not update automation`, squashAtomCommandFailure(result));
     }
   };
 
@@ -118,13 +118,13 @@ export function ThreadAutomationsPanel(props: {
     });
     setBusyTaskId(null);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      reportFailure(gt("Could not run automation"), squashAtomCommandFailure(result));
+      reportFailure(gt`Could not run automation`, squashAtomCommandFailure(result));
     }
   };
 
   return (
     <ThreadDetailsSection
-      title={gt("Automations")}
+      title={gt`Automations`}
       summary={
         boundTasks.length ? (
           nextRun ? (
@@ -135,13 +135,13 @@ export function ThreadAutomationsPanel(props: {
             boundTasks.length
           )
         ) : (
-          gt("None scheduled", { $context: "automations" })
+          gt({ context: "automations" })`None scheduled`
         )
       }
       action={
         <ThreadDetailsControl
           part="icon"
-          aria-label={gt("Manage scheduled tasks")}
+          aria-label={gt`Manage scheduled tasks`}
           onClick={() =>
             void navigate({
               to: "/settings/scheduled-tasks",
@@ -178,9 +178,9 @@ export function ThreadAutomationsPanel(props: {
                   <span className="truncate text-caption text-muted-foreground">
                     {task.blockedByPolicy ??
                       (!task.enabled
-                        ? gt("Paused", { $context: "automation state" })
+                        ? gt({ context: "automation state" })`Paused`
                         : task.lastRunStatus === "running"
-                          ? gt("Running", { $context: "automation state" })
+                          ? gt({ context: "automation state" })`Running`
                           : scheduleLabel(
                               task.schedule,
                               timestampFormat,
@@ -194,7 +194,7 @@ export function ThreadAutomationsPanel(props: {
               {task.schedule.type !== "webhook" ? (
                 <ThreadDetailsControl
                   part="icon"
-                  aria-label={gt("Run {title} now", { title: task.title })}
+                  aria-label={gt`Run ${{ title: task.title }} now`}
                   disabled={!canOperate || busyTaskId !== null || task.lastRunStatus === "running"}
                   onClick={() => void runNow(task)}
                 >
@@ -207,8 +207,8 @@ export function ThreadAutomationsPanel(props: {
                 disabled={!canOperate || busyTaskId !== null}
                 aria-label={
                   task.enabled
-                    ? gt("Pause {title}", { title: task.title })
-                    : gt("Resume {title}", { title: task.title })
+                    ? gt`Pause ${{ title: task.title }}`
+                    : gt`Resume ${{ title: task.title }}`
                 }
                 onCheckedChange={(enabled) => void toggleEnabled(task, enabled)}
               />
@@ -223,7 +223,7 @@ export function ThreadAutomationsPanel(props: {
                 }
               >
                 <PencilIcon />
-                <MenuItemLabel>{gt("Edit {title}", { title: task.title })}</MenuItemLabel>
+                <MenuItemLabel>{gt`Edit ${{ title: task.title }}`}</MenuItemLabel>
               </MenuItem>
               {task.schedule.type !== "webhook" ? (
                 <MenuItem
@@ -231,7 +231,7 @@ export function ThreadAutomationsPanel(props: {
                   onClick={() => void runNow(task)}
                 >
                   <PlayIcon />
-                  <MenuItemLabel>{gt("Run {title} now", { title: task.title })}</MenuItemLabel>
+                  <MenuItemLabel>{gt`Run ${{ title: task.title }} now`}</MenuItemLabel>
                 </MenuItem>
               ) : null}
               <MenuCheckboxItem
@@ -240,8 +240,8 @@ export function ThreadAutomationsPanel(props: {
                 disabled={!canOperate || busyTaskId !== null}
                 aria-label={
                   task.enabled
-                    ? gt("Pause {title}", { title: task.title })
-                    : gt("Resume {title}", { title: task.title })
+                    ? gt`Pause ${{ title: task.title }}`
+                    : gt`Resume ${{ title: task.title }}`
                 }
                 onCheckedChange={(enabled) => void toggleEnabled(task, enabled)}
               >

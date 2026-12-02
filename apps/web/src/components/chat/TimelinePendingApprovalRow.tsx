@@ -4,7 +4,7 @@ import {
   PUSH_HOOKS_APPROVAL_LABEL,
   PUSH_HOOKS_APPROVAL_QUESTION,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { FileDiffIcon, FileMinusIcon, FilePlusIcon, ShieldIcon } from "lucide-react";
 import { memo, use, useState } from "react";
 import { type PendingApproval } from "../../session-logic";
@@ -40,10 +40,10 @@ function ApprovalFileDiff({ file }: { file: NonNullable<PendingApproval["files"]
       ) : (
         <span className="text-muted-foreground">
           {detail.isPending
-            ? gt("Loading diff…")
+            ? gt`Loading diff…`
             : detail.error
-              ? gt("Could not load diff.")
-              : gt("Diff is unavailable.")}
+              ? gt`Could not load diff.`
+              : gt`Diff is unavailable.`}
         </span>
       )}
     </div>
@@ -54,7 +54,7 @@ const APPROVAL_PRESENTATION = {
   command: {
     icon: "terminal",
     label: msg("Command approval"),
-    detailLabel: msg("Command", { $context: "noun, shell command awaiting approval" }),
+    detailLabel: msg({ context: "noun, shell command awaiting approval" })`Command`,
   },
   "file-change": {
     icon: "square-pen",
@@ -74,7 +74,7 @@ const APPROVAL_PRESENTATION = {
   },
 } satisfies Record<
   PendingApproval["requestKind"],
-  { icon: WorkEntryIconName; label: string; detailLabel: string }
+  { icon: WorkEntryIconName; label: string; detailLabel: string | Msg }
 >;
 
 function ApprovalDiffLines({ diff }: { diff: string }) {
@@ -157,7 +157,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
           <span className="text-muted-foreground wrap-anywhere">{approval.appName}</span>
         ) : null}
         {files.length > 0 ? (
-          <ul aria-label={gt("Files to change")} className="max-h-40 overflow-y-auto">
+          <ul aria-label={gt`Files to change`} className="max-h-40 overflow-y-auto">
             {files.map((file) => (
               <li
                 key={`${file.operation ?? ""}:${file.path}`}
@@ -198,7 +198,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
         ) : null}
         {diffOpen ? (
           <div
-            aria-label={gt("Proposed diff")}
+            aria-label={gt`Proposed diff`}
             className="max-h-60 overflow-auto font-mono text-caption"
             tabIndex={0}
           >
@@ -225,7 +225,7 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
                       aria-pressed={diffOpen}
                       onClick={() => setDiffRequestId(diffOpen ? null : approval.requestId)}
                     >
-                      {diffOpen ? gt("Hide diff") : gt("Review diff")}
+                      {diffOpen ? gt`Hide diff` : gt`Review diff`}
                     </InlineButton>
                   ) : null}
                 </>

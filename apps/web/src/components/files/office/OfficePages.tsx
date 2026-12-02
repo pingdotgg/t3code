@@ -182,8 +182,8 @@ function OfficePage(props: {
         role="group"
         aria-label={
           kind === "slide"
-            ? gt("Slide {number}", { number: String(index + 1) })
-            : gt("Page {number}", { number: String(index + 1) })
+            ? gt`Slide ${{ number: String(index + 1) }}`
+            : gt`Page ${{ number: String(index + 1) }}`
         }
         className="relative shrink-0 shadow-md"
         style={{
