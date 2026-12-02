@@ -2338,8 +2338,9 @@ it("does not carry the copied indicator to another file", async () => {
   await using screen = await render(filePreview("alpha.txt"));
   using _write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
 
-  await screen.getByRole("button", { name: "Copy contents" }).click();
-  await expect.element(screen.getByRole("button", { name: "Copied" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "More file actions" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Copy contents" }));
+  await expect.element(page.getByRole("menuitem", { name: "Copied" })).toBeVisible();
 
   state.file = {
     relativePath: "beta.txt",
@@ -2349,6 +2350,6 @@ it("does not carry the copied indicator to another file", async () => {
   };
   await screen.rerender(filePreview("beta.txt"));
   // Check immediately: polling assertions can wait out useCopyToClipboard's 2s reset timer.
-  expect(screen.getByRole("button", { name: "Copied" }).query()).toBeNull();
-  await expect.element(screen.getByRole("button", { name: "Copy contents" })).toBeVisible();
+  expect(page.getByRole("menuitem", { name: "Copied" }).query()).toBeNull();
+  await expect.element(page.getByRole("menuitem", { name: "Copy contents" })).toBeVisible();
 });
