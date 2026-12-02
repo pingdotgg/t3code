@@ -272,12 +272,13 @@ class T3WorkspaceNavigationView(
   @Composable
   private fun railResources(): Resources {
     val configuration = LocalConfiguration.current
-    return remember(configuration, locale) {
-      if (locale.isEmpty()) {
+    val languageTag = locale
+    return remember(configuration, languageTag) {
+      if (languageTag.isEmpty()) {
         context.resources
       } else {
         val localized = Configuration(configuration).apply {
-          setLocale(Locale.forLanguageTag(locale))
+          setLocale(Locale.forLanguageTag(languageTag))
         }
         context.createConfigurationContext(localized).resources
       }
