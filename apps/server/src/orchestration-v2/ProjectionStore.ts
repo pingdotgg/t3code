@@ -9795,7 +9795,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         targetThreadRows.map((row) => [ThreadId.make(row.thread_id), row] as const),
       );
       const requestedIds = new Set(targetThreadIds);
-      let sourceRows = targetThreadRows;
+      let sourceRows: ReadonlyArray<ShellThreadRow> = targetThreadRows;
       while (sourceRows.length > 0) {
         const sourceIds = shellForkSourceIds(sourceRows).filter((id) => !requestedIds.has(id));
         if (sourceIds.length === 0) break;
