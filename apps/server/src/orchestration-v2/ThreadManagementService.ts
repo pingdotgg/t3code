@@ -15,6 +15,7 @@ import {
   isDelegatedAppThread,
   isListedThreadLineage,
   isOrchestrationV2WorkActive,
+  latestProviderTurnForAttempt,
   MessageId,
   OrchestrationV2StopWorkflowError,
   type OrchestrationV2StopWorkflowInput,
@@ -65,6 +66,7 @@ import * as Stream from "effect/Stream";
 
 import { makeAccountRouting } from "./accountRouting.ts";
 import { makeLocalRunRefusal } from "./cloudOnlyHost.ts";
+import { steerArrivesTooLate } from "./CommandPolicy.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -857,6 +859,33 @@ const make = Effect.gen(function* () {
     }
   };
 
+  // A steer joins the turn running on its account. One that reaches its run after the turn ended
+  // starts a new turn in the orchestrator, as does a restart of a run that failed on a spent account.
+  const startsTurn = Effect.fn("orchestrationV2.threadManagement.startsTurn")(function* (
+    command: Extract<OrchestrationV2ServerCommand, { readonly type: "message.dispatch" }>,
+  ) {
+    const mode = command.dispatchMode;
+    if (mode.type === "queue_after_active" || mode.type === "start_immediately") return true;
+    if (mode.type === "defer_start") return false;
+    const { runs } = yield* orchestrator.getThreadRecords(command.threadId, ["runs"], {
+      runIds: [mode.targetRunId],
+    });
+    const target = runs.find((run) => run.id === mode.targetRunId);
+    if (target === undefined || target.activeAttemptId === null) {
+      return steerArrivesTooLate(mode.type, target, undefined);
+    }
+    const { providerTurns } = yield* orchestrator.getThreadRecords(
+      command.threadId,
+      ["providerTurns"],
+      { providerTurnAttemptIds: [target.activeAttemptId] },
+    );
+    const turn = latestProviderTurnForAttempt(
+      providerTurns.filter((candidate) => candidate.nodeId === target.rootNodeId),
+      target.activeAttemptId,
+    );
+    return steerArrivesTooLate(mode.type, target, turn);
+  });
+
   // A replayed command keeps the account its first attempt was accepted with.
   const routeCommandAccount = Effect.fn("orchestrationV2.threadManagement.routeCommandAccount")(
     function* (command: OrchestrationV2ServerCommand) {
@@ -870,15 +899,23 @@ const make = Effect.gen(function* () {
           return { ...command, modelSelection };
         }
         case "message.dispatch": {
-          if (command.modelSelection === undefined || (yield* hasReceipt(command.commandId)))
+          if (
+            (command.modelSelection === undefined && !(yield* startsTurn(command))) ||
+            (yield* hasReceipt(command.commandId))
+          )
             return command;
           const { thread } = yield* orchestrator.getThreadRecords(command.threadId, []);
+          // Wakes, scheduled checks and agents' messages name no selection; they still leave a
+          // spent account, or they fail on it at once, again on every wake until it resets.
           const modelSelection = yield* routeAccount({
             projectId: thread.projectId,
-            selection: command.modelSelection,
+            selection: command.modelSelection ?? thread.modelSelection,
             current: thread.modelSelection.instanceId,
           });
-          return { ...command, modelSelection };
+          return command.modelSelection === undefined &&
+            modelSelection.instanceId === thread.modelSelection.instanceId
+            ? command
+            : { ...command, modelSelection };
         }
         case "delegated_task.request": {
           if (yield* hasReceipt(command.commandId)) return command;

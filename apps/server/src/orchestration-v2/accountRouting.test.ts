@@ -59,6 +59,23 @@ const provider = (
   ...overrides,
 });
 
+/** An account whose weekly window, days from its reset, has `usedPercent` used. */
+const weekly = (instanceId: string, usedPercent: number) =>
+  provider(instanceId, null, {
+    usageLimits: {
+      checkedAt: "2026-09-03T11:55:00.000Z",
+      windows: [
+        {
+          id: "seven_day",
+          kind: "weekly",
+          label: "Weekly",
+          usedPercent,
+          resetsAt: "2026-09-07T12:00:00.000Z",
+        },
+      ],
+    },
+  });
+
 const selection = (instanceId: string) => ({
   instanceId: ProviderInstanceId.make(instanceId),
   model: "claude-opus",
@@ -176,6 +193,47 @@ describe("routeSelection", () => {
     });
     expect(
       route("claudeAgent", [provider("claudeAgent", 100), probeFailed, apiKey], {
+        current: "claudeAgent",
+      }),
+    ).toBe("claude_work");
+  });
+
+  it("moves a thread off an account down to its last few percent before a turn fails on it", () => {
+    expect(
+      route(
+        "claudeAgent",
+        [weekly("claudeAgent", 98), weekly("claude_work", 60), weekly("claude_home", 30)],
+        { current: "claudeAgent" },
+      ),
+    ).toBe("claude_home");
+  });
+
+  it("keeps a thread on its low account while every other account is as low or spent", () => {
+    expect(
+      route(
+        "claudeAgent",
+        [weekly("claudeAgent", 97), weekly("claude_work", 99), provider("claude_home", 100)],
+        { current: "claudeAgent" },
+      ),
+    ).toBe("claudeAgent");
+  });
+
+  it("moves a low thread only to an account with clearly more room, so it does not flap", () => {
+    expect(
+      route("claudeAgent", [weekly("claudeAgent", 96), weekly("claude_work", 93)], {
+        current: "claudeAgent",
+      }),
+    ).toBe("claudeAgent");
+    expect(
+      route("claudeAgent", [weekly("claudeAgent", 96), weekly("claude_work", 89)], {
+        current: "claudeAgent",
+      }),
+    ).toBe("claude_work");
+  });
+
+  it("moves a spent thread to a low account rather than leave it on the spent one", () => {
+    expect(
+      route("claudeAgent", [provider("claudeAgent", 100), weekly("claude_work", 98)], {
         current: "claudeAgent",
       }),
     ).toBe("claude_work");

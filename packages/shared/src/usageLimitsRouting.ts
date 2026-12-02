@@ -217,6 +217,42 @@ export function hasKnownRoom(
   return headroomTier(accountHeadroom(driver, limits, now)) === 0;
 }
 
+/**
+ * At or below this much room, counting what refills within the horizon, one long turn can run an
+ * account out and fail in its middle, so a chat moves at its next turn instead.
+ */
+const LOW_ROOM_PERCENT = 5;
+
+/** Whether an account has room left, but so little that a chat should move before its next turn. */
+export function isAccountLow(
+  driver: ServerProvider["driver"],
+  limits: ServerProviderUsageLimits | undefined,
+  now: number,
+): boolean {
+  const headroom = accountHeadroom(driver, limits, now);
+  return (
+    headroom !== null &&
+    headroom.remainingPercent > 0 &&
+    headroom.remainingPercent <= LOW_ROOM_PERCENT
+  );
+}
+
+/**
+ * A chat leaves a low account only for one with at least this much room, so the account it moves to
+ * is not low again after a turn or two and the chat does not move every turn.
+ */
+const MOVE_TARGET_ROOM_PERCENT = 2 * LOW_ROOM_PERCENT;
+
+/** Whether an account is known to have clearly more room than a low one, enough to move a chat to. */
+export function hasRoomToMoveTo(
+  driver: ServerProvider["driver"],
+  limits: ServerProviderUsageLimits | undefined,
+  now: number,
+): boolean {
+  const headroom = accountHeadroom(driver, limits, now);
+  return headroom !== null && headroom.remainingPercent >= MOVE_TARGET_ROOM_PERCENT;
+}
+
 /** Known room first, then unknown, then known to be spent: a spent account fails its first turn. */
 const headroomTier = (headroom: AccountHeadroom | null) =>
   headroom === null ? 1 : headroom.remainingPercent > 0 ? 0 : 2;
