@@ -1,0 +1,56 @@
+import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { Story } from "@effect/ui/testing";
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+
+import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
+import { ComposerMessage, ComposerNoDeps } from "./Composer.ts";
+import { DismissedProviderStatuses } from "./composer/composerState.ts";
+import type { ProviderStatusNotice } from "./composer/composerSchemas.ts";
+
+const props = {
+  threadId: ThreadId.make("thread-1"),
+  environmentId: memoryEnvironmentId,
+  cwd: "/workspace/codething-mvp",
+  isRunning: false,
+  isSending: false,
+  provider: ProviderInstanceId.make("codex"),
+  model: "gpt-5",
+  interactionMode: "default",
+  modelOptions: [],
+  sendsDirectly: true,
+  projectId: ProjectId.make("proj-1"),
+} as const;
+
+const notice: ProviderStatusNotice = {
+  key: "local:codex:unauthenticated",
+  instanceId: ProviderInstanceId.make("codex"),
+  providerName: "Codex",
+  kind: "unauthenticated",
+  version: "1.0.0",
+  variant: "warning",
+  status: "unauthenticated",
+  message: "Sign in to Codex",
+  hasSetup: false,
+};
+
+it.effect("dismissing a provider notice writes the session's dismissals, not module state", () =>
+  Effect.gen(function* () {
+    const s = Story.start(ComposerNoDeps, props).shared(DismissedProviderStatuses, [
+      "local:claude:broken",
+    ]);
+    // The draft load `init` starts is not what this covers.
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.send(ComposerMessage.ReceivedProviderStatus({ notice })).send(
+      ComposerMessage.DismissedProviderStatus({ key: notice.key }),
+    );
+    const set = s.current.pending.find(
+      (pending) => pending.command.name === "DismissedProviderStatuses.set",
+    );
+    assert.deepStrictEqual(set?.command.args, { value: ["local:claude:broken", notice.key] });
+
+    // The dismissals live in the shared Atom, so a new composer has no copy of its own to drift.
+    const next = Story.start(ComposerNoDeps, props);
+    assert.notProperty(next.current.model, "dismissedProviderStatus");
+  }),
+);

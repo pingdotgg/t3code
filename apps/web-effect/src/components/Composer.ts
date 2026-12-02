@@ -150,6 +150,7 @@ import {
   ComposerMessage,
   ComposerModel,
   ComposerProps,
+  DismissedProviderStatuses,
   type VoiceSetupModel,
 } from "./composer/composerState.ts";
 import { LiveTranscript, VoicePill, VoiceSetupDialog } from "./composer/ComposerVoice.ts";
@@ -767,9 +768,6 @@ class RunProjectCloneAction extends Command.Service<RunProjectCloneAction>()(
     }),
   );
 }
-
-// apps/web keeps a provider status dismissal for the session, so another thread cannot bring it back.
-const dismissedProviderStatusKeys = new Set<string>();
 
 class DisconnectServer extends Command.Service<DisconnectServer>()("t3/ComposerDisconnectServer", {
   args: { environmentId: EnvironmentId },
@@ -1598,7 +1596,10 @@ const ComposerDef = Html.component({
   model: ComposerModel,
   message: ComposerMessage,
   events: ComposerEvents,
-  reads: { i18n: { owner: I18n, optional: true } },
+  reads: {
+    i18n: { owner: I18n, optional: true },
+    dismissedProviderStatus: DismissedProviderStatuses,
+  },
   queries: {
     pullRequests: {
       query: ListMentionablePullRequests,
@@ -2273,7 +2274,6 @@ export const ComposerNoDeps = ComposerDef.make({
       recoveryPending: false,
       providerStatus: null,
       providerRefreshing: false,
-      dismissedProviderStatus: [...dismissedProviderStatusKeys],
       projectClone: null,
       replacing: null,
     }).run(LoadComposerState.make({ draftKey: key }));
@@ -2914,10 +2914,8 @@ export const ComposerNoDeps = ComposerDef.make({
           );
     },
     CompletedRefreshProviderStatus: ($) => $.evolve({ providerRefreshing: false }),
-    DismissedProviderStatus: ($, { key }) => {
-      dismissedProviderStatusKeys.add(key);
-      return $.evolve({ dismissedProviderStatus: (list) => [...list, key] });
-    },
+    DismissedProviderStatus: ($, { key }) =>
+      $.run(DismissedProviderStatuses.set([...$.reads.dismissedProviderStatus, key])),
     PressedOpenProviderSetup: ($) =>
       $.run(
         Router.push(
@@ -3324,6 +3322,7 @@ export const ComposerNoDeps = ComposerDef.make({
             h,
             composerBannerItems(h, {
               model,
+              dismissedProviderStatus: h.reads.dismissedProviderStatus,
               onThread: props.threadId !== undefined,
               disconnecting: h.isRunning(DisconnectServer),
               m,

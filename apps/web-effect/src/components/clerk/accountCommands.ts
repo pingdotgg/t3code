@@ -3,6 +3,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import * as DesktopHost from "../../services/DesktopHost.ts";
 import * as T3Connect from "../../services/T3Connect.ts";
 import { MarkedTextSchema, RelayAccountTag } from "../cloud/t3ConnectCommands.ts";
 
@@ -58,13 +59,12 @@ export class CreateT3ChatLinkRequest extends Command.Service<CreateT3ChatLinkReq
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const connect = yield* T3Connect.T3Connect;
+      const host = yield* DesktopHost.DesktopHost;
       return () =>
         connect.createT3ChatLinkRequest.pipe(
-          Effect.tap((url) =>
-            Effect.sync(() => {
-              window.open(url, "_blank", "noopener,noreferrer");
-            }),
-          ),
+          // As apps/web: the desktop opens it in the browser. A page's popup after an awaited request
+          // is blocked, so on the web the page shows the returned link to open instead.
+          Effect.tap((url) => host.openExternal(url).pipe(Effect.ignore)),
           Effect.map((url) => ({ url, error: null, traceId: null })),
           Effect.catchTags({
             T3ConnectRequestError: (error) =>

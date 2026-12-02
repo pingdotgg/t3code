@@ -1,6 +1,7 @@
 import { Command, Component, Router, Subscription } from "@effect/ui";
 import { Html, HtmlSubscription } from "@effect/ui/html";
 import * as Effect from "effect/Effect";
+import { AtomRegistry } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
@@ -1266,6 +1267,8 @@ export const App = Html.component({
       }),
   })
   .pipe(
+    // One registry for the app, so components that read a shared Atom see the same value.
+    Component.provide(AtomRegistry.layer),
     Component.provide(CheckAuth.layer),
     Component.provide(OpenWelcomeOnFirstRun.layer),
     Component.provide(CreateThread.layer),

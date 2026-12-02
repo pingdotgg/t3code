@@ -11,6 +11,7 @@ import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing";
 import { Locator, TestHost } from "@effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { AtomRegistry } from "effect/reactivity";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -224,6 +225,7 @@ it.effect("a preview annotation's Send cites it in the draft and sends its recor
         Router.memory({ routes: AppRoute, url: "/" }),
         SnapShots.layerUnavailable,
         PortForwards.layerUnavailable,
+        AtomRegistry.layer,
       ).pipe(Layer.provideMerge(TestHost.layer())),
     ),
   );

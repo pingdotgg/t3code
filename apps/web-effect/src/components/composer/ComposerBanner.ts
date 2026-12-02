@@ -416,6 +416,8 @@ export const composerBannerItems = (
   h: H,
   input: {
     readonly model: ComposerModel;
+    /** Provider status keys dismissed this session, from `DismissedProviderStatuses`. */
+    readonly dismissedProviderStatus: ReadonlyArray<string>;
     /** The server update banner only shows on a started thread, as in apps/web. */
     readonly onThread: boolean;
     /** A disconnect is on its way, so its action is disabled. */
@@ -550,7 +552,7 @@ export const composerBannerItems = (
   if (model.projectClone !== null) items.push(projectCloneItem(h, model.projectClone, m));
   if (
     model.providerStatus !== null &&
-    !model.dismissedProviderStatus.includes(model.providerStatus.key)
+    !input.dismissedProviderStatus.includes(model.providerStatus.key)
   ) {
     items.push(providerStatusItem(h, model, model.providerStatus, m));
   }

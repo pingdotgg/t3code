@@ -13,6 +13,7 @@ import { HtmlLocator, HtmlPlay } from "@effect/ui/html/testing";
 import { Locator, TestHost } from "@effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { AtomRegistry } from "effect/reactivity";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -186,6 +187,7 @@ it.effect("composer inserts @ and # mentions, and sends model options and thread
         Router.memory({ routes: AppRoute, url: "/threads/thread-1" }),
         SnapShots.layerUnavailable,
         PortForwards.layerUnavailable,
+        AtomRegistry.layer,
       ).pipe(Layer.provideMerge(TestHost.layer())),
     ),
   );
@@ -202,6 +204,7 @@ const composerLayers = (voice: ComposerApi.ComposerApiMemoryOptions) =>
     Router.memory({ routes: AppRoute, url: "/threads/thread-1" }),
     SnapShots.layerUnavailable,
     PortForwards.layerUnavailable,
+    AtomRegistry.layer,
   ).pipe(Layer.provideMerge(TestHost.layer()));
 
 const threadComposerProps = {
@@ -314,6 +317,7 @@ it.effect("composer fits images to the provider's byte limit before uploading th
         Router.memory({ routes: AppRoute, url: "/threads/thread-1" }),
         SnapShots.layerUnavailable,
         PortForwards.layerUnavailable,
+        AtomRegistry.layer,
       ).pipe(Layer.provideMerge(TestHost.layer())),
     ),
   ),
@@ -387,6 +391,7 @@ it.effect("new thread starts one worktree thread per chosen model and opens the 
         Router.memory({ routes: AppRoute, url: "/new" }),
         SnapShots.layerUnavailable,
         PortForwards.layerUnavailable,
+        AtomRegistry.layer,
       ).pipe(Layer.provideMerge(TestHost.layer())),
     ),
   );
@@ -470,6 +475,7 @@ it.effect("composer banners follow the environment's connection and server updat
           Router.memory({ routes: AppRoute, url: "/threads/thread-1" }),
           SnapShots.layerUnavailable,
           PortForwards.layerUnavailable,
+          AtomRegistry.layer,
         ).pipe(Layer.provideMerge(TestHost.layer())),
       ),
     );

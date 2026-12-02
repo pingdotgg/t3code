@@ -11,7 +11,8 @@ import {
   ThreadId,
   VoiceMicrophoneEntry,
 } from "@t3tools/contracts";
-import { UiSchema } from "@effect/ui";
+import { UiAtom, UiSchema } from "@effect/ui";
+import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
 import { ProjectFileEntry, ProviderModelOption, UploadedAttachment } from "../../model.ts";
@@ -241,8 +242,6 @@ export const ComposerModel = Schema.Struct({
   recoveryPending: Schema.Boolean,
   providerStatus: Schema.NullOr(ProviderStatusNotice),
   providerRefreshing: Schema.Boolean,
-  /** Provider status keys dismissed this session, as apps/web keeps them. */
-  dismissedProviderStatus: Schema.Array(Schema.String),
   projectClone: Schema.NullOr(ProjectCloneNotice),
   /** A replacement being edited, with the draft it set aside. */
   replacing: Schema.NullOr(Schema.Struct({ id: Schema.String, previousDraft: Schema.String })),
@@ -484,3 +483,12 @@ export const ComposerEvents = UiSchema.TaggedEnum({
   RequestedOpenFile: { path: Schema.String },
 });
 export type ComposerEvents = typeof ComposerEvents.Type;
+
+/**
+ * Provider status keys dismissed this session. apps/web keeps a dismissal for the session, so every
+ * composer reads the same Atom and another thread cannot bring a dismissed notice back.
+ */
+export const DismissedProviderStatuses = UiAtom.share(
+  Atom.make<ReadonlyArray<string>>([]).pipe(Atom.keepAlive),
+  { name: "DismissedProviderStatuses", schema: Schema.Array(Schema.String) },
+);

@@ -9,6 +9,7 @@ import { createElement, MessageSquare, Server, Smartphone, type IconNode } from 
 
 import { DEFAULT_LOCALE, messagesFor } from "../../i18n/messages.ts";
 import * as CloudAuth from "../../services/CloudAuth.ts";
+import type * as DesktopHost from "../../services/DesktopHost.ts";
 import type * as T3Connect from "../../services/T3Connect.ts";
 
 // apps/web/src/components/clerk/T3ConnectAccountPages.tsx: the account pages Clerk's user profile
@@ -28,7 +29,7 @@ const PAGES: ReadonlyArray<{
 ];
 
 /** What the pages' own queries and commands read from the app. */
-type AccountPageServices = CloudAuth.CloudAuth | T3Connect.T3Connect;
+type AccountPageServices = CloudAuth.CloudAuth | DesktopHost.DesktopHost | T3Connect.T3Connect;
 
 /** The account pages as Clerk custom pages, for its user profile modal and user button. */
 export const t3ConnectAccountCustomPages = Effect.fn("t3ConnectAccountCustomPages")(function* (

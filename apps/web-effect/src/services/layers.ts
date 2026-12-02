@@ -1,4 +1,5 @@
 import * as Layer from "effect/Layer";
+import { AtomRegistry } from "effect/reactivity";
 
 import * as ThreadApi from "./ThreadApi.ts";
 import * as ComposerApi from "./ComposerApi.ts";
@@ -123,6 +124,8 @@ export const makeMemory = (
     UpdateEverything.layerFor(UpdateFleet.layerEmpty, DesktopHost.layerUnavailable),
     RelayClientInstall.layer,
     T3Rpc.layerUnavailable,
+    // App provides its own; tests that mount a part of it get one here.
+    AtomRegistry.layer,
   ).pipe(
     Layer.provideMerge(
       EnvironmentServices.makeMemory(seeds, sidebarApi).pipe(
