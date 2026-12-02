@@ -7,6 +7,7 @@ import type {
   WorktreeSetupSnapshot,
 } from "@t3tools/contracts";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
+import { useGT } from "gt-react";
 import { useState } from "react";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useEnvironmentQuery } from "../../state/query";
@@ -16,6 +17,7 @@ import { vcsEnvironment } from "../../state/vcs";
 import { useTerminalUiStateStore } from "../../terminalUiStateStore";
 import type { Thread } from "../../types";
 import { focusTerminal } from "../../lib/terminalFocus";
+import { toastManager } from "../ui/toast";
 import { resolveVisibleWorktreeSetup, resolveWorktreeSetupProgress } from "../ChatView.logic";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 
@@ -47,6 +49,7 @@ export function useWorktreeSetup(input: {
     sendQueuesBehindSetup,
     followUpSent,
   } = input;
+  const gt = useGT();
   const cancelWorktreeSetup = useAtomCommand(vcsEnvironment.cancelWorktreeSetup, {
     reportFailure: false,
   });
@@ -139,6 +142,12 @@ export function useWorktreeSetup(input: {
       environmentId: target.environmentId,
       input: { threadId: worktreeSetup.threadId },
     });
+    if (result._tag === "Success" && !result.value.cancelled) {
+      toastManager.add({
+        type: "info",
+        title: gt`Setup can no longer be cancelled because the agent has started.`,
+      });
+    }
     return result._tag === "Success" && result.value.cancelled;
   });
   const retryPreparation = useStableCallback((runId: RunId) => {
