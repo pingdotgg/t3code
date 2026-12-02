@@ -46,6 +46,7 @@ import { Atom } from "effect/reactivity";
 import { environmentThreadDetails, threadEnvironment } from "./threads";
 import {
   buildPendingUserInputAnswers,
+  buildPendingUserInputNotes,
   setPendingUserInputCustomAnswer,
   togglePendingUserInputOptionSelection,
   type PendingUserInputDraftAnswer,
@@ -412,12 +413,17 @@ export function useSelectedThreadRequests() {
     }
     userInputResponsesInFlight.current.add(responseKey);
     setRespondingUserInputId(activePendingUserInput.requestId);
+    const notes = buildPendingUserInputNotes(
+      activePendingUserInput.questions,
+      activePendingUserInputDrafts,
+    );
     const result = await respondToUserInput({
       environmentId: selectedThreadShell.environmentId,
       input: {
         threadId: selectedThreadShell.id,
         requestId: activePendingUserInput.requestId,
         answers: activePendingUserInputAnswers,
+        ...(Object.keys(notes).length > 0 ? { notesByQuestionId: notes } : {}),
         ...(attachmentsByQuestionId.size > 0
           ? { attachmentsByQuestionId: Object.fromEntries(attachmentsByQuestionId) }
           : {}),

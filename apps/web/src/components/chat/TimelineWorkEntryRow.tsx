@@ -2,6 +2,7 @@ import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
 import {
   getQuestionAnswerPreview,
+  getQuestionAnswerNote,
   getQuestionAnswerText,
   getQuestionTextPreview,
   hasQuestionAnswer,
@@ -860,6 +861,7 @@ function QuestionAnswerHistory({
           answer.answers[questionId],
           questions?.find((question) => question.id === questionId),
         );
+        const note = getQuestionAnswerNote(answer, questionId);
         return (
           <div key={questionId} className="space-y-1">
             {answer.questionTextById?.[questionId] ? (
@@ -869,6 +871,9 @@ function QuestionAnswerHistory({
             ) : null}
             {answerText ? (
               <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{answerText}</p>
+            ) : null}
+            {note ? (
+              <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{note}</p>
             ) : null}
             <div className="flex flex-wrap gap-2">
               {(answer.attachmentsByQuestionId[questionId] ?? []).map((attachment) => {
