@@ -22,11 +22,11 @@ const FIRST_SCREEN_BYTES = 16 * 1024;
 function firstScreen(text: string, delimiter: "," | "\t" | null, complete: boolean) {
   if (!text || text.includes("\0")) return [];
   const rows = delimiter
-    ? parseDelimitedPreview(text.replace(/^[\r\n]+/, ""), delimiter, {
+    ? // The worker's index also starts the table at the first nonempty record.
+      parseDelimitedPreview(text.replace(/^\uFEFF?[\r\n]+/, ""), delimiter, {
         maxRows: PREVIEW_PAGE_ROWS * 2 + 1,
         maxColumns: LARGE_TEXT_MAX_COLUMNS + 1,
         maxCellLength: FIRST_SCREEN_BYTES,
-        stripBom: false,
         inputComplete: complete,
       }).rows
     : text
@@ -209,8 +209,7 @@ export default function LargeTextViewer(props: {
       scheduleWorker();
     } else if (props.text !== undefined) {
       paintFirstScreen(
-        // Like the worker's UTF-8 decoder, consume the BOM on this in-memory path.
-        props.text.slice(0, FIRST_SCREEN_BYTES).replace(/^\uFEFF/, ""),
+        props.text.slice(0, FIRST_SCREEN_BYTES),
         !props.truncated && props.text.length <= FIRST_SCREEN_BYTES,
       );
       scheduleWorker();
