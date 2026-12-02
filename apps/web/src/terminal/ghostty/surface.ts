@@ -658,7 +658,7 @@ export class GhosttyTerminalSurface {
   private pasteShortcutToken = 0;
   // Chromium can deliver native paste after the clipboard read resolves.
   // Suppress its duplicate only for the current shortcut gesture.
-  private pasteShortcutGesture: { code: string; readText: string } | null = null;
+  private pasteShortcutGesture: { code: string; readText: string; rawKey: string } | null = null;
   private copyShortcutToken = 0;
   private clearSelectionAfterCopy = false;
   private primedCopySelection = "";
@@ -1244,13 +1244,13 @@ export class GhosttyTerminalSurface {
       return;
     }
     if (isTerminalPasteShortcut(event)) {
-      const gesture = { code: event.code, readText: "" };
-      this.pasteShortcutGesture = gesture;
       // Ctrl+V with no clipboard text stays ^V; agent CLIs read pasted images from the host clipboard.
-      const emptyClipboardKey =
+      const rawKey =
         event.ctrlKey && !event.shiftKey && !isMacPlatform(navigator.platform)
           ? this.core.encodeKey(event)
           : "";
+      const gesture = { code: event.code, readText: "", rawKey };
+      this.pasteShortcutGesture = gesture;
       const clipboard = navigator.clipboard;
       if (typeof clipboard?.readText === "function") {
         // Keep native paste available if the read is denied. The token drops
@@ -1261,7 +1261,7 @@ export class GhosttyTerminalSurface {
             if (this.disposed || this.pasteShortcutToken !== token) return;
             this.pasteShortcutToken += 1;
             if (text.length === 0) {
-              if (emptyClipboardKey.length > 0) this.options.onData(emptyClipboardKey);
+              this.sendPasteShortcutRawKey(gesture);
               return;
             }
             if (this.pasteShortcutGesture === gesture) gesture.readText = text;
@@ -1374,11 +1374,21 @@ export class GhosttyTerminalSurface {
     }
   };
 
+  private sendPasteShortcutRawKey(gesture: { rawKey: string }): void {
+    if (gesture.rawKey.length === 0) return;
+    this.options.onData(gesture.rawKey);
+    gesture.rawKey = "";
+  }
+
   private readonly onPaste = (event: ClipboardEvent) => {
     // Default textarea insertion would bypass bracketed-paste encoding through onInput.
     event.preventDefault();
     const data = event.clipboardData?.getData("text/plain") ?? "";
-    if (data.length === 0) return;
+    if (data.length === 0) {
+      // Covers a denied or unavailable clipboard read.
+      if (this.pasteShortcutGesture) this.sendPasteShortcutRawKey(this.pasteShortcutGesture);
+      return;
+    }
     const readText = this.pasteShortcutGesture?.readText;
     // Native paste may normalize the clipboard's CRLF line endings to LF.
     if (
