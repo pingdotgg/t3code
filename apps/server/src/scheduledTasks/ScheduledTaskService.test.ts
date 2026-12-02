@@ -426,7 +426,10 @@ it.effect.each([
   { status: "failed", error: "Weekly usage limit reached", heldWarning: true },
   { status: "interrupted", error: "The run was stopped.", heldWarning: false },
   { status: "cancelled", error: "The run was cancelled.", heldWarning: false },
-] as const)("a run that ends $status after its message was accepted records it", (outcome) =>
+  { status: "completed", error: null, heldWarning: true },
+  // Promoted to steer the active run: its own run is cancelled, its message joins run:1.
+  { status: "cancelled", error: null, heldWarning: true, messageRunId: "run:1" },
+] as const)("an accepted run that ends $status (held: $heldWarning) records it", (outcome) =>
   Effect.gen(function* () {
     const projectId = ProjectId.make("project:test");
     const ended = yield* Deferred.make<void>();
@@ -449,7 +452,12 @@ it.effect.each([
                       { id: "run:1", status: "completed", userMessageId: "message:earlier" },
                       { ...run, userMessageId },
                     ],
-                    messages: [{ id: userMessageId, runId: "run:2" }],
+                    messages: [
+                      {
+                        id: userMessageId,
+                        runId: "messageRunId" in outcome ? outcome.messageRunId : "run:2",
+                      },
+                    ],
                     turnItems: [
                       {
                         type: "error",

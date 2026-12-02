@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   applyPullRequestFilterChange,
+  boundPullRequestFilters,
+  combinePullRequestFilters,
   parsePullRequestQuery,
   pullRequestMenuFilters,
 } from "./pullRequestQuery.ts";
@@ -288,5 +290,40 @@ describe("changing a menu filter after typing its qualifier", () => {
       draft: "hide",
       labels: [["wip"]],
     });
+  });
+});
+
+describe("combining the menu filters with a typed query", () => {
+  it("applies typed and picked labels together while typed qualifiers win", () => {
+    expect(
+      combinePullRequestFilters(
+        { labels: [["docs"]], excludedLabels: ["wip"], author: "bob" },
+        parsePullRequestQuery("label:bug -label:stale author:alice").filters,
+      ),
+    ).toEqual({
+      labels: [["docs"], ["bug"]],
+      excludedLabels: ["wip", "stale"],
+      author: "alice",
+    });
+    expect(combinePullRequestFilters({ draft: "hide" }, {})).toEqual({ draft: "hide" });
+  });
+
+  it("drops a picked label group the search already holds, ignoring case and order", () => {
+    expect(
+      combinePullRequestFilters(
+        { labels: [["Bug"], ["docs", "wip"]], excludedLabels: ["Stale"] },
+        { labels: [["bug"], ["wip", "DOCS"], ["ui"]], excludedLabels: ["stale"] },
+      ),
+    ).toEqual({ labels: [["Bug"], ["docs", "wip"], ["ui"]], excludedLabels: ["Stale"] });
+  });
+
+  it("keeps every distinct group for local filtering and cuts only the request", () => {
+    const picked = Array.from({ length: 9 }, (_, index) => [`picked${index}`]);
+    const combined = combinePullRequestFilters(
+      { labels: picked },
+      { labels: [["typed0"], ["typed1"]] },
+    );
+    expect(combined.labels).toEqual([...picked, ["typed0"], ["typed1"]]);
+    expect(boundPullRequestFilters(combined).labels).toEqual([...picked, ["typed0"]]);
   });
 });

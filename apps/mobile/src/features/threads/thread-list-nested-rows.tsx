@@ -6,7 +6,7 @@ import {
   resolveThreadNestingSignal,
   type ThreadNestingSignal,
 } from "@t3tools/client-runtime/state/thread-nesting";
-import { useGT, useMessages } from "gt-react-native";
+import { part, plural, useGT, useMessages } from "gt-react-native";
 import { memo } from "react";
 import { Platform, Pressable, View } from "react-native";
 
@@ -58,13 +58,13 @@ function useSignalDescription(signal: ThreadNestingSignal | null): string | unde
   const gt = useGT();
   switch (signal) {
     case "approval":
-      return gt("A subagent is waiting for approval.");
+      return gt`A subagent is waiting for approval.`;
     case "input":
-      return gt("A subagent is waiting for your answer.");
+      return gt`A subagent is waiting for your answer.`;
     case "failed":
-      return gt("A subagent failed.");
+      return gt`A subagent failed.`;
     case "working":
-      return gt("A subagent is working.");
+      return gt`A subagent is working.`;
     case null:
       return undefined;
   }
@@ -87,14 +87,18 @@ export function ThreadListNestedToggle(props: {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={gt("{count, plural, one {{count} subagent} other {{count} subagents}}", {
-        count: nested.total,
-      })}
+      accessibilityLabel={gt`${plural(
+        { count: nested.total },
+        {
+          one: part`${{ count: nested.total }} subagent`,
+          other: part`${{ count: nested.total }} subagents`,
+        },
+      )}`}
       {...(signalDescription === undefined
         ? {}
         : { accessibilityValue: { text: signalDescription } })}
       accessibilityHint={
-        nested.expanded ? gt("Hides the subagent threads.") : gt("Shows the subagent threads.")
+        nested.expanded ? gt`Hides the subagent threads.` : gt`Shows the subagent threads.`
       }
       accessibilityState={{ expanded: nested.expanded }}
       hitSlop={10}
@@ -209,7 +213,7 @@ export const ThreadListNestedThreadRow = memo(function ThreadListNestedThreadRow
         selected ? "bg-thread-selected" : sidebarPane ? "bg-drawer" : "bg-screen",
       )}
       accessibilityRole="button"
-      accessibilityLabel={gt("Subagent: {title}, {status}", { title: thread.title, status })}
+      accessibilityLabel={gt`Subagent: ${{ title: thread.title }}, ${{ status }}`}
       accessibilityState={{ selected }}
       onPress={open}
     >
@@ -286,10 +290,13 @@ export const ThreadListNestedMoreRow = memo(function ThreadListNestedMoreRow(pro
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={gt(
-        "{count, plural, one {Show {count} more subagent thread} other {Show {count} more subagent threads}}",
+      accessibilityLabel={gt`${plural(
         { count: props.hiddenCount },
-      )}
+        {
+          one: part`Show ${{ count: props.hiddenCount }} more subagent thread`,
+          other: part`Show ${{ count: props.hiddenCount }} more subagent threads`,
+        },
+      )}`}
       onPress={() => props.onShowAll(props.groupKey)}
       className={sidebarPane ? undefined : "bg-screen"}
       style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
@@ -306,7 +313,7 @@ export const ThreadListNestedMoreRow = memo(function ThreadListNestedMoreRow(pro
               sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted",
             )}
           >
-            {gt("Show {count} more", { count: props.hiddenCount })}
+            {gt`Show ${{ count: props.hiddenCount }} more`}
           </Text>
         </View>
       </View>
@@ -331,7 +338,7 @@ export const ThreadListNestedSettledRow = memo(function ThreadListNestedSettledR
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={gt("Settled subagents ({count})", { count: props.count })}
+      accessibilityLabel={gt`Settled subagents (${{ count: props.count }})`}
       accessibilityState={{ expanded: props.expanded }}
       onPress={() => setThreadListNestedExpanded(props.groupKey, !props.expanded)}
       className={sidebarPane ? undefined : "bg-screen"}
@@ -350,7 +357,7 @@ export const ThreadListNestedSettledRow = memo(function ThreadListNestedSettledR
               sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted",
             )}
           >
-            {gt("Settled ({count})", { count: props.count, $context: "group of subagents" })}
+            {gt({ context: "group of subagents" })`Settled (${{ count: props.count }})`}
           </Text>
         </View>
       </View>

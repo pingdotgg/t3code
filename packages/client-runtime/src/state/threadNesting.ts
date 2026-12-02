@@ -1,7 +1,6 @@
 import type { OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, type M, type Msg } from "gt-i18n";
 
 import type { EnvironmentThreadShell, ThreadRuntimeSummary } from "./models.ts";
 import { effectiveSnoozed } from "./threadSettled.ts";
@@ -534,18 +533,18 @@ export function reuseEqualThreadNestingDisplay<T>(
   return previous;
 }
 
-const SUBTHREAD_RUN_LABEL: Record<ThreadRuntimeSummary["status"], string> = {
-  idle: msg("Idle", { $context: "subagent run status" }),
-  preparing: msg("Preparing", { $context: "subagent run status" }),
-  queued: msg("Queued", { $context: "subagent run status" }),
-  starting: msg("Starting", { $context: "subagent run status" }),
-  running: msg("Working", { $context: "subagent run status" }),
-  waiting: msg("Waiting", { $context: "subagent run status" }),
-  completed: msg("Completed", { $context: "subagent run status" }),
-  interrupted: msg("Interrupted", { $context: "subagent run status" }),
-  failed: msg("Failed", { $context: "subagent run status" }),
-  cancelled: msg("Cancelled", { $context: "subagent run status" }),
-  rolled_back: msg("Rolled back", { $context: "subagent run status" }),
+const SUBTHREAD_RUN_LABEL: Record<ThreadRuntimeSummary["status"], string | Msg> = {
+  idle: msg({ context: "subagent run status" })`Idle`,
+  preparing: msg({ context: "subagent run status" })`Preparing`,
+  queued: msg({ context: "subagent run status" })`Queued`,
+  starting: msg({ context: "subagent run status" })`Starting`,
+  running: msg({ context: "subagent run status" })`Working`,
+  waiting: msg({ context: "subagent run status" })`Waiting`,
+  completed: msg({ context: "subagent run status" })`Completed`,
+  interrupted: msg({ context: "subagent run status" })`Interrupted`,
+  failed: msg({ context: "subagent run status" })`Failed`,
+  cancelled: msg({ context: "subagent run status" })`Cancelled`,
+  rolled_back: msg({ context: "subagent run status" })`Rolled back`,
 };
 
 /** A nested subagent keeps its run's result visible after the user reads, settles or parks it. */
@@ -564,7 +563,7 @@ export function resolveSubthreadStatusLabel(
   > &
     Pick<ThreadNestingThread, "subagentRunning">,
   now: string,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   const runtimeStatus = thread.runtime?.status;
   const runStatus =
@@ -576,22 +575,20 @@ export function resolveSubthreadStatusLabel(
           : "idle"
         : (runtimeStatus ?? thread.latestRun?.status ?? "idle");
   const execution = thread.hasPendingApprovals
-    ? resolve(msg("Pending approval"))
+    ? resolve(msg`Pending approval`)
     : thread.hasPendingUserInput
-      ? resolve(msg("Awaiting input"))
+      ? resolve(msg`Awaiting input`)
       : (runStatus === "idle" || runStatus === "completed") &&
           backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks)
         ? resolve(SUBTHREAD_RUN_LABEL.waiting)
         : resolve(SUBTHREAD_RUN_LABEL[runStatus]);
   const lifecycle =
     thread.archivedAt !== null
-      ? resolve(msg("Archived", { $context: "thread lifecycle state" }))
+      ? resolve(msg({ context: "thread lifecycle state" })`Archived`)
       : effectiveSnoozed(thread, { now })
-        ? resolve(msg("Snoozed", { $context: "thread lifecycle state" }))
+        ? resolve(msg({ context: "thread lifecycle state" })`Snoozed`)
         : thread.settledOverride === "settled"
-          ? resolve(msg("Settled", { $context: "thread lifecycle state" }))
+          ? resolve(msg({ context: "thread lifecycle state" })`Settled`)
           : null;
-  return lifecycle === null
-    ? execution
-    : resolve(msg("{status} · {lifecycle}", { status: execution, lifecycle }));
+  return lifecycle === null ? execution : resolve(msg`${{ status: execution }} · ${{ lifecycle }}`);
 }

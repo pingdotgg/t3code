@@ -57,7 +57,7 @@ export const environmentReleaseCheckAtom = Atom.family((environmentId: Environme
             orElse: () =>
               Effect.fail(
                 new EnvironmentUpdateCheckError({
-                  message: m(msg("Checking for updates timed out. Try again.")),
+                  message: m(msg`Checking for updates timed out. Try again.`),
                 }),
               ),
           }),

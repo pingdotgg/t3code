@@ -14,7 +14,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-nesting";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { ChevronDownIcon, ChevronRightIcon, CornerDownRightIcon } from "lucide-react";
 import {
   memo,
@@ -63,13 +63,17 @@ function useNestedSummaryLabel(summary: ThreadNestingSummary): string {
   const gt = useGT();
   const { approval, input, failed, working } = summary.counts;
   return [
-    gt("{count, plural, one {{count} subagent} other {{count} subagents}}", {
-      count: summary.total,
-    }),
-    approval > 0 ? gt("{count} awaiting approval", { count: approval }) : null,
-    input > 0 ? gt("{count} awaiting input", { count: input }) : null,
-    failed > 0 ? gt("{count} failed", { count: failed }) : null,
-    working > 0 ? gt("{count} working", { count: working }) : null,
+    gt`${plural(
+      { count: summary.total },
+      {
+        one: part`${{ count: summary.total }} subagent`,
+        other: part`${{ count: summary.total }} subagents`,
+      },
+    )}`,
+    approval > 0 ? gt`${{ count: approval }} awaiting approval` : null,
+    input > 0 ? gt`${{ count: input }} awaiting input` : null,
+    failed > 0 ? gt`${{ count: failed }} failed` : null,
+    working > 0 ? gt`${{ count: working }} working` : null,
   ]
     .filter((part) => part !== null)
     .join(", ");
@@ -121,7 +125,7 @@ function NestedToggle(props: { threadKey: string; summary: ThreadNestingSummary 
             type="button"
             data-testid="sidebar-nested-toggle"
             aria-expanded={expanded}
-            aria-label={expanded ? gt("Hide {label}", { label }) : gt("Show {label}", { label })}
+            aria-label={expanded ? gt`Hide ${{ label }}` : gt`Show ${{ label }}`}
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => {
               event.preventDefault();
@@ -175,7 +179,7 @@ function NestedThreadList(props: { node: SidebarNestingNode; parentRef: ScopedTh
   return (
     <ul
       role="group"
-      aria-label={gt("Subagents")}
+      aria-label={gt`Subagents`}
       data-testid="sidebar-nested-list"
       // Nested rows belong to their parent's row: a press here must not drag,
       // open, or show the menu of the parent.
