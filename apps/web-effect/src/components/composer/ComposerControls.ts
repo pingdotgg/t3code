@@ -174,6 +174,15 @@ export const TrackHighlightedDescription = Mount.makeStream(
             }),
           );
           const dismiss = () => Queue.offerUnsafe(queue, DescriptionMessage.DismissedDescription());
+          // Results that arrive after focus left the prompt and the menu open no tooltip.
+          const active = node.ownerDocument.activeElement;
+          const ownFocus =
+            active !== null &&
+            (list?.contains(active) === true ||
+              (active.closest("[data-composer-prompt]") !== null &&
+                active.closest('[data-workspace-area="composer"]') ===
+                  node.closest('[data-workspace-area="composer"]')));
+          if (!ownFocus) dismiss();
           const onScroll = () => {
             if (list?.scrollTop !== highlightScrollTop) dismiss();
           };
@@ -1176,7 +1185,18 @@ const PickerPermissionsMenu = (
             options.m(RUNTIME_MODE_CONFIG[options.mode].label),
             LucideIcon(h, ChevronUp, { size: 12 }),
           ),
-        Menu.Popup(h, menu).children(PermissionsSection(h, menu, options)),
+        Menu.Popup(h, menu)
+          // apps/web: Tab out of the last footer control closes the menu onto its trigger, so focus
+          // stays in the picker instead of leaving it and closing it.
+          .on(
+            "keydown",
+            (p) =>
+              p.key === "Tab" && !p.shift && !p.alt && !p.ctrl && !p.meta
+                ? ComposerMessage.ToggledPickerPermissions({ open: false })
+                : undefined,
+            { preventDefault: true },
+          )
+          .children(PermissionsSection(h, menu, options)),
       ),
   });
 

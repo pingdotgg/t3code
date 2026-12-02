@@ -165,6 +165,8 @@ export const ComposerModel = Schema.Struct({
   annotations: Schema.Array(CitedContextRecord),
   /** A preview annotation asked to send once its files finish uploading. */
   sendAfterUpload: Schema.Boolean,
+  /** A restored stash took the Enter still held down; its repeats must not reach the prompt. */
+  holdingRestoreKey: Schema.Boolean,
   /**
    * apps/web's citation comment editor: the quote at `start` in the draft, the comment being
    * written, and the spaces a fresh Cite added, which Cancel takes out with the quote.
@@ -347,6 +349,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   PressedStashShortcut: {},
   PressedStashShortcutBehindModal: {},
   RestoredStash: { id: Schema.String },
+  RepeatedRestoreKey: {},
+  ReleasedRestoreKey: {},
   DeletedStash: { id: Schema.String },
   StoredStash: { entries: Schema.Array(StashEntry) },
   CompletedLoadComposerState: {

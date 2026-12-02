@@ -513,3 +513,14 @@ it.effect("Mod+S leaves the draft alone while a dialog or context menu is open (
     yield* expectDraft(play, "");
   }).pipe(Effect.provide(composerLayers({}))),
 );
+
+it.effect("Mod+S typed in a field outside the composer leaves the draft alone (#46955)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("Draft in composer"));
+
+    yield* play.keydown("document", "s", { meta: true, editable: true });
+    yield* play.expectIgnored();
+    yield* expectDraft(play, "Draft in composer");
+  }).pipe(Effect.provide(composerLayers({}))),
+);

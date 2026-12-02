@@ -2204,6 +2204,7 @@ export const ComposerNoDeps = ComposerDef.make({
       threadMentions: [],
       annotations: [],
       sendAfterUpload: false,
+      holdingRestoreKey: false,
       citationComment: null,
       citationAnchor: null,
       panel: "none",
@@ -2534,9 +2535,16 @@ export const ComposerNoDeps = ComposerDef.make({
         );
       }
       return writeDraft($, entry.text, entry.text.length, { placeCaret: true })
-        .evolve({ attachments: entry.attachments, previews: {}, panel: "none" })
+        .evolve({
+          attachments: entry.attachments,
+          previews: {},
+          panel: "none",
+          holdingRestoreKey: true,
+        })
         .run(...commands, RemoveStash.make({ id }));
     },
+    RepeatedRestoreKey: ($) => $.model,
+    ReleasedRestoreKey: ($) => $.evolve({ holdingRestoreKey: false }),
     DeletedStash: ($, { id }) => $.run(RemoveStash.make({ id })),
     StoredStash: ($, { entries }) => $.evolve({ stash: entries }),
     PressedVoice: ($) => toggleVoice($),
@@ -3074,6 +3082,16 @@ export const ComposerNoDeps = ComposerDef.make({
         if (command === "composer.stash" && press.modal) {
           return ComposerMessage.PressedStashShortcutBehindModal();
         }
+        // apps/web: Mod+S typed in a field outside the composer and its popups is not a stash.
+        if (
+          command === "composer.stash" &&
+          press.editable &&
+          !focused &&
+          model.panel === "none" &&
+          !activeElementMatches('[data-workspace-area="composer"]')
+        ) {
+          return undefined;
+        }
         return command === "composer.dictation"
           ? ComposerMessage.PressedDictationKey({
               code: press.code || press.key,
@@ -3091,6 +3109,12 @@ export const ComposerNoDeps = ComposerDef.make({
       },
       { preventDefault: true },
     ),
+    model.holdingRestoreKey &&
+      HtmlSubscription.onDocument("keyup", (release) =>
+        release.key === "Enter" ? ComposerMessage.ReleasedRestoreKey() : undefined,
+      ),
+    model.holdingRestoreKey &&
+      HtmlSubscription.onWindow("blur", () => ComposerMessage.ReleasedRestoreKey()),
     model.voicePress !== null &&
       HtmlSubscription.onDocument("keyup", (release) =>
         ComposerMessage.ReleasedDictationKey({
@@ -3154,6 +3178,10 @@ export const ComposerNoDeps = ComposerDef.make({
 
     const keydown = (p: Html.KeyPayload): ComposerMessage | undefined => {
       if (p.composing) return undefined;
+      // apps/web: an Enter held on a stash entry keeps repeating into the restored prompt.
+      if (model.holdingRestoreKey && p.key === "Enter" && p.repeat) {
+        return ComposerMessage.RepeatedRestoreKey();
+      }
       const modKey = p.meta || p.ctrl;
       if (menuOpen && menu.items.length > 0) {
         if (p.key === "ArrowDown" || p.key === "ArrowUp") {
