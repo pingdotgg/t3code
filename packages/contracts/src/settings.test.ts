@@ -555,3 +555,10 @@ describe("server model preferences", () => {
     expect(decodeServerSettingsPatch(input)).toEqual(input);
   });
 });
+
+it("server settings decode botRunReportsEnabled defaulting to false", () => {
+  const decoded = decodeServerSettings({});
+  expect(decoded.botRunReportsEnabled).toBe(false);
+  const patched = decodeServerSettingsPatch({ botRunReportsEnabled: true });
+  expect(patched.botRunReportsEnabled).toBe(true);
+});

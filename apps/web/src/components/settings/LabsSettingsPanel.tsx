@@ -25,6 +25,7 @@ export function LabsSettingsPanel() {
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <LinkedEnvironmentsRow />
         <WorkflowsRow />
+        <BotRunReportsRow />
         <PromptSuggestionsRow />
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
@@ -147,6 +148,31 @@ function GuestLinksRow() {
           checked={settings.guestSharingEnabled}
           onCheckedChange={(checked) => updateSettings({ guestSharingEnabled: Boolean(checked) })}
           aria-label={gt("Guest links")}
+        />
+      }
+    />
+  );
+}
+
+function BotRunReportsRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("bot-run-reports")}
+      settingKeys={["botRunReportsEnabled"]}
+      description={gt(
+        "Keep a structured report of every bot, scheduled task and workflow run on this server, with quiet nothing-new runs and a way to resume the exact run that needs you. Reports show on the Bots page.",
+      )}
+      control={
+        <ScopedSwitch
+          settingKeys={["botRunReportsEnabled"]}
+          checked={settings.botRunReportsEnabled}
+          onCheckedChange={(checked) => updateSettings({ botRunReportsEnabled: Boolean(checked) })}
+          aria-label={gt("Bot run reports")}
         />
       }
     />
