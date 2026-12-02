@@ -19,3 +19,11 @@ For updates, rerun Codey's installer with the release or revision you want, then
 If Codey returns unrelated results when searching again for `link_pull_request` or `watch_pull_request`, update to a revision that includes [Codey's already-loaded tool search fix](https://github.com/yaoshining/codey/pull/53). Older versions can leave a tool out of search results even while it is still callable.
 
 Codey **Auto** sessions intentionally run without T3 MCP tools. In modes with T3 MCP, a delegated child can link a PR, but watching must be started from a top-level thread.
+
+## Plan in Codey Auto
+
+In **Settings → Providers → Codey**, turn on **Enable Plan for new Auto chats**. The server must run macOS with Seatbelt and a Codey build that includes [native Auto Plan](https://github.com/yaoshining/codey/pull/69). This applies to new Codey chats using **Auto**. Existing chats keep their original mode and history, and Plan-enabled chats can still resume after you turn the setting off.
+
+- Send `/plan` or `/plan <task>` to start. Follow-up messages stay in read-only Plan.
+- Send `/plan cancel` to discard the draft and stay in Plan.
+- Send `/plan execute` once you have a plan. In the question card, choose **Return to Auto** to leave Plan or **Stay in Plan** to keep planning. Confirming never starts execution. Send a separate message when you want Codey to act.

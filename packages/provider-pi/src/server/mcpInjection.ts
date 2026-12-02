@@ -111,6 +111,7 @@ const CODEY_RESERVED_ARGS = new Set([
   "--codex-speed-capabilities",
   "--custom-provider-catalog",
   "--pi-version",
+  "--native-auto-plan",
   "--agent-dir",
   "--session-dir",
 ]);

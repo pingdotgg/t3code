@@ -58,6 +58,8 @@ const platform = Effect.runSync(HostProcess.Platform);
 const native = platform === "darwin";
 const verifyReview = native && fixture === "--review";
 const verifyQuestions = native && fixture === "--questions";
+const verifyPlan = fixture === "--plan";
+if (verifyPlan) NodeAssert.ok(native, "The Plan fixture requires macOS Seatbelt.");
 const requests: Array<Record<string, unknown>> = [];
 const destinations: Array<{ path: string | undefined; authorization: string | undefined }> = [];
 const server = NodeHttp.createServer(async (req, res) => {
@@ -78,6 +80,14 @@ const server = NodeHttp.createServer(async (req, res) => {
     (message: { role: string }) => message.role === "user",
   );
   const taskPrompt = JSON.stringify(body.messages[lastUser]).includes("CODEY_TASKS");
+  if (JSON.stringify(body.messages[lastUser]).includes("CODEY_PLAN_DRAFT")) {
+    const names = (body.tools ?? []).map(
+      (tool: { function: { name: string } }) => tool.function.name,
+    );
+    NodeAssert.ok(
+      !names.some((name: string) => ["write", "edit", "bash", "https_read"].includes(name)),
+    );
+  }
   const questionPrompt = JSON.stringify(body.messages[lastUser]).includes("CODEY_QUESTION");
   const taskCount = body.messages
     .slice(lastUser + 1)
@@ -192,7 +202,10 @@ const server = NodeHttp.createServer(async (req, res) => {
     res.end("data: [DONE]\n\n");
     return;
   }
-  send({ role: "assistant", content: slow ? "CANCEL_STARTED" : "Y3_CODEY_STREAM_OK" }, null);
+  const marker = JSON.stringify(body.messages[lastUser]).includes("CODEY_PLAN_DRAFT")
+    ? "Y3_CODEY_STREAM_OK Read the project, then verify the result."
+    : "Y3_CODEY_STREAM_OK";
+  send({ role: "assistant", content: slow ? "CANCEL_STARTED" : marker }, null);
   if (!slow) {
     send({}, "stop");
     res.end("data: [DONE]\n\n");
@@ -313,6 +326,11 @@ const program = Effect.gen(function* () {
   NodeAssert.equal(requests.length, 0);
 
   const opening = { threadId, providerSessionId, modelSelection: selection, runtimePolicy: policy };
+  let lastPlanRequestId:
+    | Parameters<
+        ProviderAdapter.ProviderAdapterV2SessionRuntime["respondToRuntimeRequest"]
+      >[0]["requestId"]
+    | undefined;
   const turn = Effect.fnUntraced(function* (
     runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
     providerThread: OrchestrationV2ProviderThread,
@@ -321,7 +339,11 @@ const program = Effect.gen(function* () {
     cancel = false,
     expectApproval = false,
     turnPolicy: Parameters<typeof runtime.startTurn>[0]["runtimePolicy"] = policy,
+    planAnswer?: "Return to Auto" | "Stay in Plan" | "Stop",
   ) {
+    const before = requests.length;
+    const planConfirmation = planAnswer !== undefined;
+    let answeredPlan = false;
     let providerTurnId: Parameters<typeof runtime.interruptTurn>[0]["providerTurnId"] | undefined;
     let visible = false;
     const reviewEvents: string[] = [];
@@ -366,6 +388,10 @@ const program = Effect.gen(function* () {
             visible = true;
           }
           if (event.type === "runtime_request.updated") {
+            if (planConfirmation) {
+              NodeAssert.equal(event.runtimeRequest.kind, "user_input");
+              return true;
+            }
             if (questionFixture && event.runtimeRequest.kind === "user_input") {
               if (event.runtimeRequest.status === "pending") {
                 NodeAssert.equal(questionId, undefined);
@@ -441,7 +467,50 @@ const program = Effect.gen(function* () {
                   }),
             });
           }
+          if (
+            planConfirmation &&
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "user_input_request" &&
+            event.turnItem.status === "waiting"
+          ) {
+            const { requestId, questions } = event.turnItem;
+            const [question] = questions ?? [];
+            NodeAssert.ok(question);
+            NodeAssert.equal(question.allowCustomAnswer, false);
+            NodeAssert.deepEqual(
+              question.options.map(({ value }) => value),
+              ["Return to Auto", "Stay in Plan"],
+            );
+            NodeAssert.equal(requests.length, before);
+            const approval = yield* runtime
+              .respondToRuntimeRequest({ requestId, decision: "accept" })
+              .pipe(Effect.result);
+            NodeAssert.equal(approval._tag, "Failure");
+            const answer = { requestId, answers: { [question.id]: planAnswer } };
+            if (lastPlanRequestId !== undefined) {
+              const stale = yield* runtime
+                .respondToRuntimeRequest({ ...answer, requestId: lastPlanRequestId })
+                .pipe(Effect.result);
+              NodeAssert.equal(stale._tag, "Failure");
+            }
+            lastPlanRequestId = requestId;
+            if (planAnswer === "Stop") {
+              NodeAssert.ok(providerTurnId);
+              yield* runtime.interruptTurn({ providerTurnId, providerThread });
+            } else {
+              yield* runtime.respondToRuntimeRequest(answer);
+            }
+            const duplicate = yield* runtime.respondToRuntimeRequest(answer).pipe(Effect.result);
+            NodeAssert.equal(duplicate._tag, "Failure");
+            answeredPlan = true;
+          }
           if (event.type !== "turn.terminal") return true;
+          if (planConfirmation) {
+            NodeAssert.ok(answeredPlan);
+            NodeAssert.equal(requests.length, before);
+            NodeAssert.equal(event.status, planAnswer === "Stop" ? "interrupted" : "completed");
+            return false;
+          }
           if (questionFixture) {
             NodeAssert.ok(questionSettled);
             if (text.includes("cancel")) {
@@ -631,6 +700,96 @@ const program = Effect.gen(function* () {
   );
   const sessionPath = saved.nativeThreadRef?.nativeId;
   NodeAssert.ok(sessionPath);
+  if (verifyPlan) {
+    const optedIn = yield* CodeyDriver.create({
+      ...driverOptions,
+      config: { ...CodeyDriver.defaultConfig(), binaryPath: codey, nativeAutoPlan: true },
+    });
+    const oldWithoutPlan = yield* CodeyDriver.create({
+      ...driverOptions,
+      config: {
+        ...CodeyDriver.defaultConfig(),
+        binaryPath: process.env.CODEY_VERIFY_LEGACY_BINARY ?? stockPi,
+        nativeAutoPlan: true,
+      },
+    });
+    const unsupported = yield* Effect.scoped(
+      oldWithoutPlan.orchestrationAdapter.openSession(opening),
+    ).pipe(Effect.result);
+    NodeAssert.equal(unsupported._tag, "Failure");
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const legacy = yield* optedIn.orchestrationAdapter.openSession({
+          ...opening,
+          initialNativeThreadId: sessionPath,
+        });
+        const restored = yield* legacy.resumeThread({ providerThread: saved });
+        NodeAssert.equal(restored.nativeThreadRef?.nativeId, sessionPath);
+        yield* turn(legacy, restored, 101, "CODEY_LEGACY_WITH_SETTING");
+      }),
+    );
+    const planThread = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* optedIn.orchestrationAdapter.openSession(opening);
+        const thread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection: selection,
+          runtimePolicy: policy,
+        });
+        NodeAssert.match(
+          thread.nativeThreadRef?.nativeId ?? "",
+          /\/sandbox-rpc-auto\/plan-v1\/[a-f0-9]{64}\/[^/]+[.]jsonl$/,
+        );
+        yield* turn(runtime, thread, 102, "/plan CODEY_PLAN_DRAFT");
+        yield* turn(runtime, thread, 103, "/plan execute", false, false, policy, "Stay in Plan");
+        yield* turn(runtime, thread, 104, "/plan execute", false, false, policy, "Stop");
+        return thread;
+      }),
+    );
+    const planPath = planThread.nativeThreadRef?.nativeId;
+    NodeAssert.ok(planPath);
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* instance.orchestrationAdapter.openSession({
+          ...opening,
+          initialNativeThreadId: planPath,
+        });
+        const thread = yield* runtime.resumeThread({ providerThread: planThread });
+        yield* turn(runtime, thread, 105, "CODEY_PLAN_DRAFT after reconnect");
+        yield* turn(
+          runtime,
+          thread,
+          105,
+          "/plan   execute",
+          false,
+          false,
+          policy,
+          "Return to Auto",
+        );
+      }),
+    );
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const runtime = yield* instance.orchestrationAdapter.openSession({
+          ...opening,
+          initialNativeThreadId: planPath,
+        });
+        const thread = yield* runtime.resumeThread({ providerThread: planThread });
+        yield* turn(runtime, thread, 107, "CODEY_AFTER_PLAN");
+        const sent = requests.at(-1);
+        NodeAssert.ok(sent && Array.isArray(sent.tools));
+        const names = (sent.tools as Array<{ function: { name: string } }>).map(
+          (tool) => tool.function.name,
+        );
+        NodeAssert.ok(names.includes("write"));
+        NodeAssert.ok(!names.includes("https_read"));
+        NodeAssert.match(JSON.stringify(sent.messages), /Read the project, then verify the result/);
+      }),
+    );
+    console.log(
+      "PASS: native Auto Plan opt-in, legacy resume, answer card cancellation and confirmation, persisted read-only mode and handoff with no automatic inference.",
+    );
+  }
   const other = yield* Effect.scoped(
     instance.orchestrationAdapter.openSession({
       ...opening,
