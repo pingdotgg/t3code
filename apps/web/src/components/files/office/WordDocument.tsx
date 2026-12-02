@@ -1,6 +1,6 @@
 /* oxlint-disable react/no-array-index-key -- Text spans retain their order within an immutable page. */
 /* oxlint-disable react/no-unstable-nested-components -- These callbacks return overlays, and are invoked as render functions. */
-import { msg } from "gt-react";
+import { msg, plural, part } from "gt-react";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { m } from "~/i18n/messages";
 import { FileSurfaceLoading, selectRenderedContentOnSelectAll } from "../fileSurfaceChrome";
@@ -85,11 +85,15 @@ export default function WordDocument(props: {
         setOpened({ pages: first.pages, paint, engine });
         onDetails(
           first.loading
-            ? m(msg("{count}+ pages", { count: String(first.pages.length) }))
+            ? m(msg`${{ count: String(first.pages.length) }}+ pages`)
             : m(
-                msg("{count, plural, one {{count} page} other {{count} pages}}", {
-                  count: first.pages.length,
-                }),
+                msg`${plural(
+                  { count: first.pages.length },
+                  {
+                    one: part`${{ count: first.pages.length }} page`,
+                    other: part`${{ count: first.pages.length }} pages`,
+                  },
+                )}`,
               ),
         );
         if (!first.loading) return;
@@ -101,9 +105,13 @@ export default function WordDocument(props: {
           setOpened({ pages: step.pages, paint, engine });
           onDetails(
             m(
-              msg("{count, plural, one {{count} page} other {{count} pages}}", {
-                count: step.pages.length,
-              }),
+              msg`${plural(
+                { count: step.pages.length },
+                {
+                  one: part`${{ count: step.pages.length }} page`,
+                  other: part`${{ count: step.pages.length }} pages`,
+                },
+              )}`,
             ),
           );
           break;

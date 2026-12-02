@@ -426,7 +426,10 @@ it.effect.each([
   { status: "failed", error: "Weekly usage limit reached", heldWarning: true },
   { status: "interrupted", error: "The run was stopped.", heldWarning: false },
   { status: "cancelled", error: "The run was cancelled.", heldWarning: false },
-] as const)("a run that ends $status after its message was accepted records it", (outcome) =>
+  { status: "completed", error: null, heldWarning: true },
+  // Promoted to steer the active run: its own run is cancelled, its message joins run:1.
+  { status: "cancelled", error: null, heldWarning: true, messageRunId: "run:1" },
+] as const)("an accepted run that ends $status (held: $heldWarning) records it", (outcome) =>
   Effect.gen(function* () {
     const projectId = ProjectId.make("project:test");
     const ended = yield* Deferred.make<void>();
@@ -449,7 +452,12 @@ it.effect.each([
                       { id: "run:1", status: "completed", userMessageId: "message:earlier" },
                       { ...run, userMessageId },
                     ],
-                    messages: [{ id: userMessageId, runId: "run:2" }],
+                    messages: [
+                      {
+                        id: userMessageId,
+                        runId: "messageRunId" in outcome ? outcome.messageRunId : "run:2",
+                      },
+                    ],
                     turnItems: [
                       {
                         type: "error",
@@ -1278,4 +1286,52 @@ it.effect("a run interrupted right after it reserves the task does not block the
       assert.equal(yield* Ref.get(launches), 1);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect(
+  "a non-Git project's worktree task runs at the root unless it selects tracked repositories",
+  () =>
+    Effect.gen(function* () {
+      const strategies = yield* Ref.make<Array<unknown>>([]);
+      const layer = ScheduledTaskService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ManagedPolicy.layerTest(),
+            Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+              isNonGitProject: () => Effect.succeed(true),
+              launch: (input) =>
+                Ref.update(strategies, (all) => [...all, input.workspaceStrategy]).pipe(
+                  Effect.as({ threadId: ThreadId.make("thread:legacy"), resumed: false } as never),
+                ),
+            }),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+              namedProjectsRoot: "/projects",
+              isScratchProject: () => Effect.succeed(false),
+            }),
+            NodeCrypto.layer,
+            Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+          ),
+        ),
+      );
+      const sql = yield* SqlClient.SqlClient;
+      const now = "2026-11-16T00:00:00.000Z";
+      yield* insertRow(sql, { id: "task:legacy", next: null, enabled: 1, status: "never" }, now);
+      yield* sql`UPDATE scheduled_tasks SET workspace_strategy_json = ${'{"type":"worktree","baseRef":"main","startFromOrigin":true}'} WHERE task_id = ${"task:legacy"}`;
+      const tracked = {
+        type: "worktree",
+        baseRef: "main",
+        startFromOrigin: true,
+        repositories: [{ path: "/work/api" }],
+      };
+      yield* insertRow(sql, { id: "task:tracked", next: null, enabled: 1, status: "never" }, now);
+      yield* sql`UPDATE scheduled_tasks SET workspace_strategy_json = ${JSON.stringify(tracked)} WHERE task_id = ${"task:tracked"}`;
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* service.runNow({ id: ScheduledTaskId.make("task:legacy") });
+        yield* service.runNow({ id: ScheduledTaskId.make("task:tracked") });
+        assert.deepEqual(yield* Ref.get(strategies), [{ type: "root" }, tracked]);
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

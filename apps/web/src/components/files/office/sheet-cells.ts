@@ -7,6 +7,11 @@ import {
   type Selection,
 } from "@betteroffice/xlsx/headless";
 
+/** Signed numeric display text can bypass TSV formula escaping for a known numeric cell. */
+export function isSignedNumberDisplay(text: string): boolean {
+  return /^[-+][\d\s.,%\p{Sc}]+(?:e[-+]\d+)?$/iu.test(text);
+}
+
 /** The sheet's last cell, zero-based: row 1,048,576 in column XFD. */
 export const lastCell = { row: 1048575, col: 16383 };
 
@@ -161,12 +166,14 @@ export function parseSpans(spans: readonly string[], axis: "rows" | "columns"): 
 
 /**
  * Moves a selection's focus off hidden rows and columns, on in the direction it moved, as Excel's arrow keys skip
- * them. A move that would leave the sheet stays where it started.
+ * them. A move that would leave the sheet stays where it started, and a single cell that lands in a merged cell
+ * selects its first cell unless that cell is hidden.
  */
 export function skipHidden(
   from: CellAddr,
   selection: Selection,
   hidden: { readonly rows: readonly Span[]; readonly columns: readonly Span[] },
+  merges: readonly CellRange[],
 ): Selection {
   const focus = {
     row: clear(from.row, selection.focus.row, hidden.rows, lastCell.row),
@@ -175,7 +182,15 @@ export function skipHidden(
 
   if (focus.row === selection.focus.row && focus.col === selection.focus.col) return selection;
 
-  if (collapsed(selection)) return selectionAt(focus);
+  if (collapsed(selection)) {
+    const merge = merges.find((candidate) => contains(candidate, focus));
+    const visible =
+      merge &&
+      !hidden.rows.some((span) => merge.top >= span.start && merge.top <= span.end) &&
+      !hidden.columns.some((span) => merge.left >= span.start && merge.left <= span.end);
+
+    return selectionAt(visible ? { row: merge.top, col: merge.left } : focus);
+  }
 
   return { anchor: selection.anchor, focus };
 }
