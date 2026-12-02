@@ -66,10 +66,16 @@ describe("Sidebar", () => {
     rail.dispatchEvent(new PointerEvent("pointerup", { ...pointer, clientX: left + 40 }));
     expect(onResize).toHaveBeenCalledTimes(1);
 
+    rail.style.cursor = "crosshair";
     dragTo(left + 80);
+    expect(rail.style.cursor).toBe("col-resize");
     await userEvent.click(
       screen.container.querySelector<HTMLElement>('[data-slot="sidebar-trigger"]')!,
     );
+    expect(rail.style.cursor).toBe("crosshair");
+    expect(
+      document.body.dispatchEvent(new Event("selectstart", { bubbles: true, cancelable: true })),
+    ).toBe(true);
     rail.dispatchEvent(new PointerEvent("pointerup", { ...pointer, clientX: left + 80 }));
 
     expect(onResize).toHaveBeenCalledTimes(1);
@@ -196,7 +202,12 @@ describe("Sidebar", () => {
         pointerType: "mouse",
         clientX: 255,
       };
+      rail.style.cursor = "crosshair";
+      const startSelection = () =>
+        sidebar.dispatchEvent(new Event("selectstart", { bubbles: true, cancelable: true }));
       rail.dispatchEvent(new PointerEvent("pointerdown", pointer));
+      expect(rail.style.cursor).toBe("col-resize");
+      expect(startSelection()).toBe(false);
       rail.dispatchEvent(new PointerEvent("pointermove", { ...pointer, clientX: 0 }));
       await vi.waitFor(() =>
         expect(
@@ -205,6 +216,8 @@ describe("Sidebar", () => {
       );
       if (eventType === "blur") window.dispatchEvent(new Event("blur"));
       else rail.dispatchEvent(new PointerEvent(eventType, { ...pointer, clientX: 0 }));
+      expect(rail.style.cursor).toBe("crosshair");
+      expect(startSelection()).toBe(true);
       rail.dispatchEvent(new PointerEvent("pointerup", { ...pointer, clientX: 0 }));
       expect(sidebar.dataset.state).toBe("expanded");
       expect(onResize).not.toHaveBeenCalled();
