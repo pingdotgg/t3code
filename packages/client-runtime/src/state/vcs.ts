@@ -263,6 +263,29 @@ function cachedVcsRefsChanges(
   );
 }
 
+// A background fetch moves refs without any client command, so lists already open reload on it.
+const reloadRefsWhenRevisionMoves =
+  (cwd: string) =>
+  <E, R>(statuses: Stream.Stream<VcsStatusResult, E, R>) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const registry = yield* AtomRegistry.AtomRegistry;
+        const { environmentId } = (yield* EnvironmentSupervisor.EnvironmentSupervisor).target;
+        let started = false;
+        let seen: number | undefined;
+        return statuses.pipe(
+          Stream.tap((status) => {
+            const previous = seen;
+            seen = status.refsRevision ?? previous;
+            // A status cached before any poll has no revision, so the first one can follow a fetch.
+            const moved = started && seen !== previous;
+            started = true;
+            return moved ? invalidateCachedVcsRefs(registry, { environmentId, cwd }) : Effect.void;
+          }),
+        );
+      }),
+    );
+
 export function createVcsEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | Persistence.EnvironmentCacheStore | R, E>,
 ) {
@@ -353,6 +376,7 @@ export function createVcsEnvironmentAtoms<R, E>(
               return [next, [next]] as const;
             },
           ),
+          reloadRefsWhenRevisionMoves(input.cwd),
         ),
     }),
     pull: createEnvironmentRpcCommand(runtime, {

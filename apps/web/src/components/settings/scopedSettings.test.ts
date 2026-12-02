@@ -501,6 +501,32 @@ describe("scoped settings writes", () => {
     ).toEqual([]);
   });
 
+  it("turns off project worktree cleanup without inheriting custom rules from the environment", () => {
+    const customEnvironment = environment("Server", {
+      settings: {
+        worktreeCleanup: {
+          mode: "custom",
+          rules: {
+            worktreeKeepWhen: "uncommitted-changes",
+            worktreeAfterDays: 7,
+            worktreeSettledAfterDays: 3,
+            worktreeOnMerge: true,
+            worktreeOnDelete: true,
+            worktreeUnchanged: true,
+          },
+        },
+        projectSettingsOverrides: {},
+      },
+    });
+    const plan = planScopedSettingsPatch(project, [customEnvironment], {
+      worktreeCleanup: { mode: "off" },
+    });
+    expect(plan.serverWrites).toHaveLength(1);
+    expect(plan.serverWrites[0]?.patch).toEqual({
+      projectSettingsOverrides: { [projectId]: { worktreeCleanup: { mode: "off" } } },
+    });
+  });
+
   // regression: #11541 device settings were written to the wrong scope
   it("scopes agent device access to projects while keeping hub and hosts environment-wide", () => {
     const plan = planScopedSettingsPatch(project, [laptop, server], {
