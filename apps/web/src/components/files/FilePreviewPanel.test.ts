@@ -1115,6 +1115,17 @@ Third}`;
     expect(result.sheets[2]).toMatchObject({ rowCount: 500, columns: 1, truncated: true });
   });
 
+  it("keeps an ODS cell blank when its number format hides the value", async () => {
+    // Calc writes an empty display paragraph for a cell formatted to show nothing, such as ";;;".
+    const archive = new JSZip().file(
+      "content.xml",
+      `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><office:body><office:spreadsheet><table:table table:name="Values"><table:table-row><table:table-cell office:value-type="float" office:value="12345"><text:p/></table:table-cell><table:table-cell office:value-type="float" office:value="7"><text:p>7</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>`,
+    );
+    const result = await openDocument(archive, "ods");
+    if (result.type !== "ods") throw new Error("Expected workbook");
+    expect(result.sheets[0]!.rows).toEqual([["", "7"]]);
+  });
+
   it.each([1, 500])("ignores styled ODS filler after %s populated rows", async (count) => {
     const archive = new JSZip().file(
       "content.xml",
