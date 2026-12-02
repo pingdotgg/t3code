@@ -1021,15 +1021,16 @@ function* paragraphs(node: XmlNode): Generator<TextPart, void> {
     } else if (["p", "h"].includes(child.name) || /^h[1-6]$/.test(child.name)) {
       yield THEMATIC_BREAK;
       const style = all(child, "pStyle", ["pPrChange", "txbxContent"]).next().value;
+      const xhtmlHeading = /^h[1-6]$/.test(child.name);
       const level =
         child.name === "h"
           ? Number(child.attrs["outline-level"]) || 1
-          : /^h[1-6]$/.test(child.name)
+          : xhtmlHeading
             ? Number(child.name[1])
             : (child.wordOutlineHeadingLevel ??
               style?.wordOutlineHeadingLevel ??
               (Number(style?.attrs.val?.match(/^Heading([1-6])$/i)?.[1]) || 0));
-      if (level) yield `${"#".repeat(Math.min(6, level))} `;
+      if (level && (!xhtmlHeading || child.hasText)) yield `${"#".repeat(Math.min(6, level))} `;
       yield* text(child);
       yield "\n";
     } else if (
