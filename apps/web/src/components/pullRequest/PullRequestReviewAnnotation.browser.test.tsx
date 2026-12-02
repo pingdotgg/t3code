@@ -151,3 +151,46 @@ it("renders the outdated label in the UI language", async () => {
 
   await expect.element(screen.getByText("Veraltet", { exact: true })).toBeVisible();
 });
+
+it("returns focus to the edited comment button when cancelling a review comment edit", async () => {
+  const multiCommentThread: PullRequestReviewThread = {
+    ...thread,
+    comments: [
+      ...thread.comments,
+      {
+        id: "second",
+        author: { login: "author", name: null, avatarUrl: null },
+        body: "Updated the name.",
+        createdAt: "2026-09-01T00:01:00Z",
+        url: null,
+      },
+    ],
+  };
+  await using screen = await render(
+    <ReviewThreadCard
+      thread={multiCommentThread}
+      workspaceRoot="/workspace"
+      canReply={false}
+      canResolve={false}
+      canReact={false}
+      environmentId={EnvironmentId.make("environment")}
+      reference={{ projectId: ProjectId.make("project"), repository: "owner/repo", number: 1 }}
+      completionScope={null}
+      pending={false}
+      onReply={async () => true}
+      onLoadMore={async () => null}
+      canEditComment={() => true}
+      onEditComment={async () => false}
+      onToggleResolved={() => {}}
+      onReacted={() => {}}
+    />,
+  );
+  const secondEdit = screen.getByRole("button", { name: "Edit comment" }).nth(1);
+  await act(() => (secondEdit.element() as HTMLElement).focus());
+  await userEvent.keyboard("{Enter}");
+  const editor = screen.getByRole("textbox", { name: "Edit comment" });
+  await expect.element(editor).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(editor).not.toBeInTheDocument();
+  await expect.element(secondEdit).toHaveFocus();
+});

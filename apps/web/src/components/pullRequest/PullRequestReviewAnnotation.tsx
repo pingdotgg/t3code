@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { T, useGT, plural, part } from "gt-react";
 import { type ReactNode, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 
 import { RelativeTime } from "~/components/RelativeTime";
@@ -243,6 +244,11 @@ export function ReviewThreadCard({
   const [savingEdit, setSavingEdit] = useState(false);
   const sendingRef = useRef(false);
   const replyRef = useRef<HTMLTextAreaElement>(null);
+  const editButtonRefs = useRef(new Map<string, HTMLButtonElement>());
+  const cancelEdit = (commentId: string) => {
+    flushSync(() => setEditingId(null));
+    editButtonRefs.current.get(commentId)?.focus({ preventScroll: true });
+  };
   const [loadedPage, setLoadedPage] = useState<
     (PullRequestThreadCommentsResult & { readonly threadId: string }) | null
   >(null);
@@ -412,7 +418,7 @@ export function ReviewThreadCard({
                     label={gt`Edit comment`}
                     saving={savingEdit}
                     onSave={(body) => void saveEdit(comment.id, body)}
-                    onCancel={() => setEditingId(null)}
+                    onCancel={() => cancelEdit(comment.id)}
                   />
                 ) : (
                   <div className="mt-1 flex items-start gap-1">
@@ -424,6 +430,10 @@ export function ReviewThreadCard({
                     />
                     {canEditComment(comment) ? (
                       <PullRequestEditButton
+                        ref={(element) => {
+                          if (element) editButtonRefs.current.set(comment.id, element);
+                          else editButtonRefs.current.delete(comment.id);
+                        }}
                         aria-label={gt`Edit comment`}
                         onClick={() => setEditingId(comment.id)}
                       />

@@ -27,6 +27,7 @@ import { msg, T, useGT, useMessages, Var, plural, part, select } from "gt-react"
 
 import { m } from "~/i18n/messages";
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 
 import { useOpenLink } from "~/browser/useOpenLink";
 import { cn } from "~/lib/utils";
@@ -263,6 +264,11 @@ function ConversationCard({
   const canReact = reactions.canReact(event);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
+  const editButtonRef = useRef<HTMLButtonElement>(null);
+  const cancelEdit = () => {
+    flushSync(() => setEditing(false));
+    editButtonRef.current?.focus({ preventScroll: true });
+  };
   const updateComment = useAtomCommand(pullRequestEnvironment.updateComment, {
     reportFailure: false,
   });
@@ -334,7 +340,11 @@ function ConversationCard({
             </PullRequestMetaLine>
           </div>
           {editable !== null && !editing ? (
-            <PullRequestEditButton aria-label={gt`Edit comment`} onClick={() => setEditing(true)} />
+            <PullRequestEditButton
+              ref={editButtonRef}
+              aria-label={gt`Edit comment`}
+              onClick={() => setEditing(true)}
+            />
           ) : null}
           {resolveButton}
           {event.body && event.comment && !reply ? (
@@ -365,7 +375,7 @@ function ConversationCard({
             label={gt`Edit comment`}
             saving={saving}
             onSave={(body) => void save(body)}
-            onCancel={() => setEditing(false)}
+            onCancel={cancelEdit}
           />
         </div>
       ) : event.body ? (

@@ -19,7 +19,7 @@ vi.mock(import("~/browser/useOpenLink"), () => ({
   },
 }));
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import "../../index.css";
 import { PullRequestTimelineTab } from "./PullRequestTimelineTab";
 
@@ -298,4 +298,48 @@ it("opens activity host links through the link-target setting", async () => {
   expect(linkState.openLink).toHaveBeenLastCalledWith(commentUrl, {
     event: expect.objectContaining({ metaKey: false, ctrlKey: false }),
   });
+});
+
+it("returns focus to Edit comment when cancelling a comment edit", async () => {
+  const editableDetail: PullRequestDetailView = {
+    ...detail,
+    commits: [],
+    comments: [
+      {
+        id: "comment",
+        kind: "issue-comment",
+        author: detail.author,
+        body: "Needs a test.",
+        createdAt: "2026-10-01T00:00:00Z",
+        url: `${detail.url}#issuecomment-1`,
+        path: null,
+        reviewState: null,
+      },
+    ],
+    commentCount: 1,
+    capabilities: { ...detail.capabilities, edit: { changeRequest: false, comment: true } },
+  };
+  await using screen = await render(
+    <div style={{ height: 600 }}>
+      <PullRequestTimelineTab
+        scrollerRef={() => {}}
+        detail={editableDetail}
+        environmentId={EnvironmentId.make("environment")}
+        reference={editableDetail}
+        order="oldest"
+        onOpenCommit={() => {}}
+        onRefresh={() => {}}
+      />
+    </div>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: /1 comment/ }));
+  const edit = screen.getByRole("button", { name: "Edit comment" });
+  await expect.element(edit).toBeInTheDocument();
+  await act(() => (edit.element() as HTMLElement).focus());
+  await userEvent.keyboard("{Enter}");
+  const editor = screen.getByRole("textbox", { name: "Edit comment" });
+  await expect.element(editor).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(editor).not.toBeInTheDocument();
+  await expect.element(edit).toHaveFocus();
 });
