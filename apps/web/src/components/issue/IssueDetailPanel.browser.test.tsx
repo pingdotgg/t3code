@@ -72,7 +72,10 @@ vi.mock(import("~/state/use-atom-command"), async (original) => {
         : actual.useAtomCommand(command, options)) as typeof actual.useAtomCommand,
   };
 });
-vi.mock(import("./IssueThreadLinks"), () => ({ IssueThreadLinks: (() => null) as never }));
+vi.mock(import("~/state/session"), async (original) => ({
+  ...(await original()),
+  useEnvironmentScope: () => true,
+}));
 vi.mock(import("~/state/issues"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const actual = await original();
@@ -267,6 +270,37 @@ describe("IssueDetailPanel", () => {
     );
   });
 
+  it("keeps an expanded comment expanded after switching to another tab and back", async () => {
+    setComments([
+      {
+        id: "long",
+        author: null,
+        body: Array.from({ length: 40 }, (_, index) => `Log line ${index + 1}`).join("\n\n"),
+        createdAt: "2026-01-02T00:00:00.000Z",
+        url: `${url}#issuecomment-long`,
+      },
+    ]);
+    const threadRef = { environmentId: "env-1", threadId: "thread-1" } as never;
+    const issueTab = (
+      <IssueDetailPanel
+        key="issue-tab"
+        environmentId={"env-1" as never}
+        reference={reference}
+        threadRef={threadRef}
+      />
+    );
+    await using screen = await render(issueTab);
+    await screen.getByRole("button", { name: "Show full comment" }).click();
+    await expect.element(screen.getByRole("button", { name: "Show less" })).toBeInTheDocument();
+
+    await screen.rerender(<div>Another tab</div>);
+    await screen.rerender(issueTab);
+
+    await expect
+      .element(screen.getByRole("button", { name: "Show less" }))
+      .toHaveAttribute("aria-expanded", "true");
+  });
+
   it("keeps an unsent draft and its audience across issues until it posts", async () => {
     state.comment.mockClear();
     state.comment.mockResolvedValueOnce(AsyncResult.failure(Cause.fail("Try again")));
@@ -305,5 +339,22 @@ describe("IssueDetailPanel", () => {
     expect(state.comment).toHaveBeenLastCalledWith(
       expect.objectContaining({ input: expect.objectContaining({ body, audience: "public" }) }),
     );
+  });
+
+  it("returns focus to Link to thread when Escape closes the thread picker", async () => {
+    setComments([]);
+    await using screen = await render(
+      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+    );
+    const linkButton = screen.getByRole("button", { name: "Link to thread" });
+    await act(() => (linkButton.element() as HTMLElement).focus());
+
+    await userEvent.keyboard("{Enter}");
+    const search = page.getByPlaceholder("Search threads or projects...");
+    await expect.element(search).toHaveFocus();
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(search).not.toBeInTheDocument();
+    await expect.element(linkButton).toHaveFocus();
   });
 });

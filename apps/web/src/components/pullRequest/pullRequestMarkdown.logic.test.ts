@@ -5,6 +5,7 @@ import { wordsHast } from "~/markdown/wordsHast";
 import {
   pullRequestCommentPreview,
   pullRequestMarkdownExtensions,
+  splitPullRequestBody,
 } from "./pullRequestMarkdown.logic";
 
 function links(markdown: string) {
@@ -37,6 +38,24 @@ function links(markdown: string) {
   visit(tree);
   return found;
 }
+
+describe("splitPullRequestBody", () => {
+  it.each([
+    ["caret-prefixed", "^release notes"],
+    ["nonbreaking-space", "\u00a0"],
+  ])("keeps a %s reference link across lifted video", (_kind, label) => {
+    const video = "https://example.com/demo.mp4";
+    const href = "https://example.com/notes";
+    const body = `[Release notes][${label}]\n\n${video}\n\n[${label}]: ${href}`;
+    const expectedLinks = [["Release notes", href, undefined]];
+    expect(links(body).filter(([text]) => text === "Release notes")).toEqual(expectedLinks);
+
+    const segments = splitPullRequestBody(body);
+    expect(segments.map((segment) => segment.kind)).toEqual(["markdown", "attachment", "markdown"]);
+    const first = segments[0];
+    expect(first?.kind === "markdown" ? links(first.text) : []).toEqual(expectedLinks);
+  });
+});
 
 describe("pullRequestMarkdownExtensions", () => {
   it("links the host's references in prose and leaves links and code alone", () => {

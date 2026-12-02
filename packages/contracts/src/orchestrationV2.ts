@@ -544,6 +544,23 @@ const OrchestrationV2LastTitleRegeneration = Schema.Struct({
   completedAt: Schema.DateTimeUtc,
 });
 
+export const WORKSPACE_MISSING_ERROR_CODE = "t3_workspace_missing";
+
+const MISSING_WORKSPACE_MESSAGE_PREFIX =
+  "This thread's workspace folder no longer exists or is not a directory: ";
+const LEGACY_MISSING_WORKSPACE_MESSAGE_SUFFIX =
+  ". Restore the folder at this path before retrying.";
+
+export const missingWorkspaceMessage = (cwd: string) => MISSING_WORKSPACE_MESSAGE_PREFIX + cwd;
+
+export function missingWorkspacePath(message: string | null | undefined): string | undefined {
+  if (!message?.startsWith(MISSING_WORKSPACE_MESSAGE_PREFIX)) return undefined;
+  const cwd = message.slice(MISSING_WORKSPACE_MESSAGE_PREFIX.length);
+  return cwd.endsWith(LEGACY_MISSING_WORKSPACE_MESSAGE_SUFFIX)
+    ? cwd.slice(0, -LEGACY_MISSING_WORKSPACE_MESSAGE_SUFFIX.length)
+    : cwd;
+}
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -3993,6 +4010,15 @@ const OrchestrationV2InternalCommand = Schema.Union([
     guestMessageId: GuestMessageId,
     text: Schema.String,
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.workspace.move"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    projectId: ProjectId,
+    worktreePath: Schema.NullOr(TrimmedNonEmptyString),
+    expectedProjectId: ProjectId,
+    expectedWorktreePath: Schema.NullOr(TrimmedNonEmptyString),
   }),
   /** Moves a thread to a project rooted at the folder it already works in, so its cwd never changes. */
   Schema.Struct({
