@@ -12,13 +12,15 @@ const appListeners = new Set<() => void>();
 // before evaluating the UI bundle.
 startLaunchConnections();
 
-// Yield one macrotask so launch I/O dispatches before App's module graph evaluates; no artificial
-// delay so the splash never stalls.
+// Yield one macrotask so launch I/O dispatches before App's module graph evaluates, and one more
+// after evaluation so completed descriptor checks can open the WebSocket before React mounts.
 setTimeout(() => {
   markPerfProbe("ui-modules-start");
   app = createElement((require("./App") as AppModule).default);
   markPerfProbe("modules-evaluated");
-  for (const notify of appListeners) notify();
+  setTimeout(() => {
+    for (const notify of appListeners) notify();
+  }, 0);
 }, 0);
 
 /**
