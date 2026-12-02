@@ -1,3 +1,4 @@
+import "../index.css";
 import {
   EnvironmentId,
   SourceControlProviderKind,
@@ -121,10 +122,10 @@ it("keeps the submitted provider in the publish summary", async () => {
     />
   );
   await using screen = await render(ui());
-  await page.getByRole("radio", { name: "GitLab", exact: true }).click();
-  await page.getByRole("button", { name: "Next", exact: true }).click();
-  await page.getByRole("textbox", { name: "Repository" }).fill("demo/new-repository");
-  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  await page.getByRole("button", { name: "GitLab", exact: true }).click();
+  await page.getByPlaceholder("owner").fill("demo");
+  await page.getByRole("textbox", { name: "Repository" }).fill("new-repository");
+  await page.getByRole("button", { name: /^Publish/ }).click();
   expect(publish.run).toHaveBeenCalledWith(expect.objectContaining({ provider: "gitlab" }));
   offeredProviders = { gitlab: false };
   await screen.rerender(ui());
@@ -172,9 +173,9 @@ it("does not show a dismissed attempt's failure after reopening", async () => {
     );
   }
   await using _screen = await render(<Harness />);
-  await page.getByRole("button", { name: "Next" }).click();
-  await page.getByRole("textbox", { name: "Repository" }).fill("octo/repo");
-  await page.getByRole("button", { name: "Publish", exact: true }).click();
+  await page.getByPlaceholder("owner").fill("octo");
+  await page.getByRole("textbox", { name: "Repository" }).fill("repo");
+  await page.getByRole("button", { name: /^Publish/ }).click();
   expect(publish.run).toHaveBeenCalledOnce();
 
   await userEvent.keyboard("{Escape}");
@@ -185,7 +186,6 @@ it("does not show a dismissed attempt's failure after reopening", async () => {
   });
 
   await page.getByRole("button", { name: "Reopen" }).click();
-  await page.getByRole("button", { name: "Next" }).click();
   await expect.element(page.getByRole("textbox", { name: "Repository" })).toBeVisible();
   expect(page.getByRole("alert").query()).toBeNull();
 });
@@ -236,7 +236,7 @@ it("keeps edits to a retry selection when branch status arrives after the failur
   const openCommit = async () => {
     await page.getByRole("button", { name: "Git action options" }).click();
     // The menu item shows how many files it commits.
-    await page.getByRole("menuitem", { name: /^Commit\d/ }).click();
+    await page.getByRole("menuitem", { name: /^Commit\s*\d/ }).click();
   };
   await openCommit();
   await page.getByRole("checkbox", { name: "Include later.txt", exact: true }).click();
