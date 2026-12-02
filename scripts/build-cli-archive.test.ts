@@ -5,11 +5,26 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { awaitCliNotarization, signMacArchiveContents } from "./build-cli-archive.ts";
+import {
+  awaitCliNotarization,
+  CliArchiveVersion,
+  signMacArchiveContents,
+} from "./build-cli-archive.ts";
+
+const isCliArchiveVersion = Schema.is(CliArchiveVersion);
+
+it("accepts strict semver versions and rejects path traversal", () => {
+  assert.equal(isCliArchiveVersion("0.1.10"), true);
+  assert.equal(isCliArchiveVersion("0.1.10-nightly.20261112.4603"), true);
+  assert.equal(isCliArchiveVersion("1.2.3-rc.1+build.7"), true);
+  assert.equal(isCliArchiveVersion("../../../../outside"), false);
+  assert.equal(isCliArchiveVersion("1.2.3/../../outside"), false);
+});
 
 const signedEnv = {
   T3CODE_CLI_MAC_SIGN_IDENTITY: "Developer ID Application: Test (TEAM)",
