@@ -235,6 +235,8 @@ describe("resolveTranscriptCommit", () => {
     ["Hello", "世界", "Hello世界"],
     ["Hello", "𝟚", "Hello 𝟚"],
     ["你好", "世界", "你好世界"],
+    ["café", "fermé", "café fermé"],
+    ["Nghe\u0323\u0302", "An", "Nghe\u0323\u0302 An"],
   ])(
     "preserves script boundaries with an autodetected language: %s + %s",
     (text, spoken, expected) => {
@@ -251,6 +253,8 @@ describe("resolveTranscriptCommit", () => {
     ["a supplementary letter", "𞤀", 2, "𞤦", "ff-Adlm", "𞤀 𞤦"],
     ["a trailing combining mark", "नमस्ते", 6, "दुनिया", "hi-IN", "नमस्ते दुनिया"],
     ["a non-ASCII word after the caret", "Änderungen", 0, "Weitere", "de_DE", "Weitere Änderungen"],
+    ["an accented word after the caret in auto", "école", 0, "une", "auto", "une école"],
+    ["a decomposed transcript in auto", "ouvert", 0, "ferme\u0301", "auto", "ferme\u0301 ouvert"],
     ["spaceless Japanese", "修正キャッシュ", 7, "テストも", "ja-JP", "修正キャッシュテストも"],
     ["spaceless Thai", "โลก", 0, "สวัสดี", "th-TH", "สวัสดีโลก"],
     ["spaceless Mandarin after the caret", "你好", 2, "世界", "cmn-Hans-CN", "你好世界"],

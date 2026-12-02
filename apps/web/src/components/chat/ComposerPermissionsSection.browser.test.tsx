@@ -222,54 +222,54 @@ it("opens permissions directly from the context strip and applies a supported mo
   await expect.element(trigger).toHaveFocus();
 });
 
+const instanceId = ProviderInstanceId.make("codex");
+const entries = deriveProviderInstanceEntries([
+  {
+    instanceId,
+    driver: ProviderDriverKind.make("codex"),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    models: [{ slug: "model-a", name: "Model A", isCustom: false, capabilities: {} }],
+    slashCommands: [],
+    skills: [],
+  },
+]);
+const modelOptions = new Map(entries.map((entry) => [entry.instanceId, entry.models]));
+
+function Picker() {
+  const [mode, setMode] = useState<RuntimeMode>("full-access");
+  return (
+    <ProviderModelPicker
+      environmentId={null}
+      activeInstanceId={instanceId}
+      model="model-a"
+      lockedProvider={null}
+      instanceEntries={entries}
+      modelOptionsByInstance={modelOptions}
+      triggerAriaLabel="Choose model"
+      onInstanceModelChange={() => {}}
+      effortColumn={
+        <button type="button" role="radio" aria-checked="true" data-effort-row data-effort-level>
+          Medium
+        </button>
+      }
+      footer={
+        <ComposerPickerFooter
+          traits={null}
+          runtimeMode={mode}
+          runtimeModeOptions={options}
+          onRuntimeModeChange={setMode}
+        />
+      }
+    />
+  );
+}
+
 it("closes the nested Permissions menu when composer.effort moves focus to effort", async () => {
-  const instanceId = ProviderInstanceId.make("codex");
-  const entries = deriveProviderInstanceEntries([
-    {
-      instanceId,
-      driver: ProviderDriverKind.make("codex"),
-      enabled: true,
-      installed: true,
-      version: null,
-      status: "ready",
-      auth: { status: "authenticated" },
-      checkedAt: "2026-01-01T00:00:00.000Z",
-      models: [{ slug: "model-a", name: "Model A", isCustom: false, capabilities: {} }],
-      slashCommands: [],
-      skills: [],
-    },
-  ]);
-  const modelOptions = new Map(entries.map((entry) => [entry.instanceId, entry.models]));
-
-  function Picker() {
-    const [mode, setMode] = useState<RuntimeMode>("full-access");
-    return (
-      <ProviderModelPicker
-        environmentId={null}
-        activeInstanceId={instanceId}
-        model="model-a"
-        lockedProvider={null}
-        instanceEntries={entries}
-        modelOptionsByInstance={modelOptions}
-        triggerAriaLabel="Choose model"
-        onInstanceModelChange={() => {}}
-        effortColumn={
-          <button type="button" role="radio" aria-checked="true" data-effort-row data-effort-level>
-            Medium
-          </button>
-        }
-        footer={
-          <ComposerPickerFooter
-            traits={null}
-            runtimeMode={mode}
-            runtimeModeOptions={options}
-            onRuntimeModeChange={setMode}
-          />
-        }
-      />
-    );
-  }
-
   await using screen = await render(<Picker />);
   const trigger = screen.getByRole("button", { name: "Choose model" });
   await userEvent.click(trigger);
@@ -289,4 +289,18 @@ it("closes the nested Permissions menu when composer.effort moves focus to effor
 
   await expect.element(fullAccess).not.toBeInTheDocument();
   await expect.element(page.getByRole("radio", { name: "Medium" })).toHaveFocus();
+});
+
+it("closes the nested Permissions menu on Tab and returns focus to its trigger", async () => {
+  await using screen = await render(<Picker />);
+  await userEvent.click(screen.getByRole("button", { name: "Choose model" }));
+  const permissionsTrigger = page.getByRole("button", { name: "Permissions: Full access" });
+  await userEvent.click(permissionsTrigger);
+  const fullAccess = page.getByRole("menuitemradio", { name: "Full access" });
+  await expect.element(fullAccess).toHaveFocus();
+
+  await userEvent.tab();
+
+  await expect.element(fullAccess).not.toBeInTheDocument();
+  await expect.element(permissionsTrigger).toHaveFocus();
 });

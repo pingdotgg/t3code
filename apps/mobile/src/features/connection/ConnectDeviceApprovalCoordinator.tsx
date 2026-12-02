@@ -1,4 +1,4 @@
-import { msg } from "gt-react-native";
+import { msg, plural, part } from "gt-react-native";
 import { unseenConnectDevices } from "@t3tools/client-runtime/connect-device-notices";
 import {
   AuthAccessWriteScope,
@@ -98,19 +98,19 @@ const newDeviceNotices = createApprovalPromptQueue<NewDeviceNotice>((notice, ans
     if (unseen.length === 0) return answer("done");
     const [firstDevice = ""] = unseen.map(({ client: device }) => describeConnectDevice(device));
     Dialog.alert(
-      m(msg("New device signed in to {environment}", { environment: current.label })),
+      m(msg`New device signed in to ${{ environment: current.label }}`),
       unseen.length === 1
         ? m(
-            msg(
-              "{device} connected through {product}. If this was not you, remove it in Settings → Access in T3 Code on that computer.",
-              { device: firstDevice, product: "T3 Connect" },
-            ),
+            msg`${{ device: firstDevice }} connected through ${{ product: "T3 Connect" }}. If this was not you, remove it in Settings → Access in T3 Code on that computer.`,
           )
         : m(
-            msg(
-              "{count, plural, one {{count} device} other {{count} devices}} connected through {product}. If this was not you, remove them in Settings → Access in T3 Code on that computer.",
-              { count: unseen.length, product: "T3 Connect" },
-            ),
+            msg`${plural(
+              { count: unseen.length },
+              {
+                one: part`${{ count: unseen.length }} device`,
+                other: part`${{ count: unseen.length }} devices`,
+              },
+            )} connected through ${{ product: "T3 Connect" }}. If this was not you, remove them in Settings → Access in T3 Code on that computer.`,
           ),
       [
         {
