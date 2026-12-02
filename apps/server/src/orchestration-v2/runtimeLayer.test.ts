@@ -94,6 +94,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as PullRequestWatchReactor from "./PullRequestWatchReactor.ts";
 import { PULL_REQUEST_WATCH_WAKE_LIMIT } from "./pullRequestWatch.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import { layerNoTaskFolders } from "./ProviderTurnStartService.testkit.ts";
@@ -4549,6 +4550,67 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       yield* worker.drain();
       assert.deepEqual((yield* orchestrator.getThreadShell(threadId))?.issues, []);
       assert.deepEqual((yield* orchestrator.getThreadProjection(threadId)).thread.issues, []);
+    }),
+  );
+
+  it.effect("keeps a watch stopped when its initial host read finishes late", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = ThreadId.make("runtime-pull-request-watch-stopped-before-ready");
+      const projectId = ProjectId.make("pr-watch-project");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("pr-watch-create-stopped-before-ready"),
+        threadId,
+        projectId,
+        title: "Watch",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const url = "https://github.com/pingdotgg/t3code/pull/7";
+      const reading = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const service = yield* PullRequestWatchService.PullRequestWatchService.pipe(
+        Effect.provide(
+          PullRequestWatchService.layer.pipe(
+            Layer.provide(NodeCrypto.layerSecureRandom),
+            Layer.provide(
+              Layer.mock(PullRequestService.PullRequestService)({
+                addressedProject: () => Effect.undefined,
+                summary: (ref) =>
+                  Deferred.succeed(reading, undefined).pipe(
+                    Effect.andThen(Deferred.await(release)),
+                    Effect.as({
+                      ...ref,
+                      provider: SourceControlProviderKind.make("github"),
+                      url,
+                      title: "Watch",
+                      state: "open" as const,
+                      headBranch: "feature",
+                      baseBranch: "main",
+                      updatedAt: "2026-10-02T12:30:00Z",
+                    }),
+                  ),
+              }),
+            ),
+          ),
+        ),
+      );
+      const watch = (watching: boolean) =>
+        service.setWatching({ threadId, target: { url }, watching });
+      const starting = yield* watch(true).pipe(Effect.forkChild);
+      yield* Deferred.await(reading);
+      yield* watch(false);
+      yield* Deferred.succeed(release, undefined);
+      yield* Fiber.join(starting);
+
+      const thread = yield* orchestrator.getThreadShell(threadId);
+      assert.isFalse(thread?.pullRequests?.some((link) => link.watch !== undefined) ?? false);
     }),
   );
 
