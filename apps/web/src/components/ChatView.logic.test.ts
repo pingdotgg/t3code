@@ -865,6 +865,12 @@ describe("worktree setup visibility", () => {
       failed,
     );
   });
+
+  it("drops a held running setup once the server confirms it has none", () => {
+    const expired = { ...base, sequence: 7 };
+    expect(holdWorktreeSetupSnapshot({ snapshot: expired, released: false }, null)).toBeNull();
+    expect(holdWorktreeSetupSnapshot(null, { ...base, sequence: 0 })?.snapshot.sequence).toBe(0);
+  });
 });
 
 describe("waitForRevertedMessage", () => {

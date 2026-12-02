@@ -297,6 +297,12 @@ describe("commandDisplayText with shell option terminators", () => {
   });
 });
 
+describe("commandDisplayText with trailing shell separators", () => {
+  it.each(["bash -c 'echo hi'&", "bash -c 'echo hi';"])("keeps the wrapper in %s", (input) => {
+    expect(commandDisplayText(input)).toBe(input);
+  });
+});
+
 describe("commandDisplayText with redacted Codex commands", () => {
   // Codex replaces secrets in command text before sending it
   // (codex-rs/secrets/src/sanitizer.rs). Usually the quoting survives.
