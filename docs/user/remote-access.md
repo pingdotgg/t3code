@@ -40,7 +40,7 @@ Join both devices to a tailnet with [MagicDNS and HTTPS certificates](https://ta
 
 On web and desktop with 2+ connected machines, enable **Settings → Environments → Load balancing** (per client) to auto-select a host for new threads in shared projects. Set each machine to **Prefer**, **Normal**, **Less often**, or **Manual only**.
 
-Turn on **Move threads off overloaded machines** to have this client move the heaviest idle thread off a machine that runs short on memory or CPU, to the linked machine with the most room. One thread moves per overload. With it off, the overload warning offers **Move** next to each idle heavy thread instead.
+Turn on **Move threads off overloaded machines** to have this client move the heaviest idle thread off a machine that runs short on memory or CPU, to the linked machine with the most room. One thread moves per overload, and only to a machine this client is also connected to, so it can see that machine has room. With it off, the overload warning offers **Move** next to each idle heavy thread instead.
 
 ## Desktop-managed SSH
 

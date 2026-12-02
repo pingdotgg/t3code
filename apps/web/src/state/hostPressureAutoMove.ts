@@ -82,6 +82,8 @@ export function startHostPressureAutoMove(): void {
       const pressure = config.hostPressure;
       if (pressure === undefined || !severe(pressure)) continue;
       const stamps = overloadStamps(environmentId, pressure);
+      // Older servers do not stamp overloads, so one move per overload cannot be kept there.
+      if (stamps.length === 0) continue;
       // A kind joining a handled overload joins its stamps, so it stays handled after the first
       // kind recovers.
       if (handled(stamps)) {
