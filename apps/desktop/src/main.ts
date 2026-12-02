@@ -34,6 +34,7 @@ import * as ElectronTheme from "./electron/ElectronTheme.ts";
 import * as ElectronUpdater from "./electron/ElectronUpdater.ts";
 import * as ElectronWindow from "./electron/ElectronWindow.ts";
 import * as DesktopApp from "./app/DesktopApp.ts";
+import * as DesktopAccessibility from "./app/DesktopAccessibility.ts";
 import * as DesktopAppActivation from "./app/DesktopAppActivation.ts";
 import * as DesktopWebLinks from "./app/DesktopWebLinks.ts";
 import * as DesktopAppIdentity from "./app/DesktopAppIdentity.ts";
@@ -90,6 +91,12 @@ if (process.argv.includes("--version")) {
   }
   Electron.app.exit(0);
 }
+
+DesktopAccessibility.enableRendererAccessibility({
+  argv: process.argv,
+  environment: process.env,
+  appendSwitch: (switchName) => Electron.app.commandLine.appendSwitch(switchName),
+});
 
 const layerDesktopEnvironment = Layer.unwrap(
   Effect.gen(function* () {
