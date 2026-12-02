@@ -1,7 +1,13 @@
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { FilesystemBrowseError, FilesystemGetMetadataInput } from "./filesystem.ts";
+import {
+  FilesystemBrowseError,
+  FilesystemBrowseInput,
+  FilesystemGetMetadataInput,
+} from "./filesystem.ts";
+
+const decodeFilesystemBrowseInput = Schema.decodeUnknownSync(FilesystemBrowseInput);
 
 describe("FilesystemGetMetadataInput", () => {
   it("accepts nested paths up to 4096 characters and rejects longer paths", () => {
@@ -10,6 +16,31 @@ describe("FilesystemGetMetadataInput", () => {
     const maxLen = `/${"a".repeat(4095)}`;
     expect(decode({ paths: [deep, maxLen] })).toEqual({ paths: [deep, maxLen] });
     expect(() => decode({ paths: [`/${"a".repeat(4096)}`] })).toThrow();
+  });
+});
+
+describe("FilesystemBrowseInput", () => {
+  it("accepts deep paths up to 4096 characters and rejects longer ones", () => {
+    const deepPath = `/${["a".repeat(180), "b".repeat(180), "c".repeat(180)].join("/")}/`;
+    expect(deepPath.length).toBeGreaterThan(512);
+    expect(decodeFilesystemBrowseInput({ partialPath: deepPath, cwd: deepPath })).toEqual({
+      partialPath: deepPath,
+      cwd: deepPath,
+    });
+
+    const maxPath = `/${"x".repeat(4095)}`;
+    expect(maxPath).toHaveLength(4096);
+    expect(decodeFilesystemBrowseInput({ partialPath: maxPath, cwd: maxPath })).toEqual({
+      partialPath: maxPath,
+      cwd: maxPath,
+    });
+
+    const overMaxPath = `/${"x".repeat(4096)}`;
+    expect(overMaxPath).toHaveLength(4097);
+    expect(() => decodeFilesystemBrowseInput({ partialPath: overMaxPath })).toThrow();
+    expect(() =>
+      decodeFilesystemBrowseInput({ partialPath: "./child", cwd: overMaxPath }),
+    ).toThrow();
   });
 });
 
