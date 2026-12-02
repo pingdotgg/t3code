@@ -4146,6 +4146,13 @@ describe("watched numbers", () => {
           feed: { source: SOURCE, every: "day", at: "08:00" },
           base: "invented",
         })}, 0, NULL, 0, 0)`;
+      yield* sql`INSERT INTO scheduled_tasks (task_id, title, prompt, enabled, schedule_json,
+          project_id, workspace_strategy_json, model_selection_json, runtime_mode,
+          interaction_mode, created_by, creation_source, created_at, updated_at, last_run_status,
+          run_count)
+        VALUES ('task-feed', 'Invented feed', ${SOURCE}, 1,
+          '{"type":"fixed_time","timeOfDay":"08:00"}', 'project', '{}', '{}', 'approval-required',
+          'plan', 'system', 'server', ${stamp}, ${stamp}, 'never', 0)`;
       yield* sql`INSERT INTO kin_schedules (task_id, org_id, schedule_id, agent_id, chat_id,
           source_event, said_by, audience, content_sha256, inbox_thread_id, created_at, updated_at)
         VALUES ('task-feed', ${orgId}, 'feed-invented', ${finance}, ${`chat-${finance}`},
