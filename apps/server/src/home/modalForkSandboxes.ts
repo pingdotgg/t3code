@@ -45,6 +45,8 @@ export const makeModalForkSandboxes = (platform: ModalPlatform): ForkSandboxes =
     terminate: boxes.terminate,
     list: (tags) => boxes.list(platform.app, platform.environment, tags),
     accountRunning: null,
+    // Modal bills max(request, use), so a copy's reservation already follows its use.
+    sizing: null,
     directoryImages: { save: boxes.saveDirectory, mount: boxes.mountImage },
   };
 };

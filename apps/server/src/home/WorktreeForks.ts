@@ -85,6 +85,7 @@ import {
   writeJob,
 } from "./worktreeForkJobs.ts";
 import { placeOutputs, refusedPath } from "./worktreeForkPaths.ts";
+import { type CopySizes, makeCopySizes } from "./worktreeForkSizes.ts";
 
 /** Time a copy keeps beyond its job's timeout for applying, services and outputs. */
 const SETUP_MS = 20 * 60_000;
@@ -209,6 +210,7 @@ const ROOM_WAIT = Duration.minutes(30);
 /** A call to this host's own disk or sandbox platform that is logged or swallowed, never matched on. */
 class ForkHostCallError extends Schema.TaggedError<ForkHostCallError>()("ForkHostCallError", {
   operation: Schema.Literals([
+    "read usage",
     "save batch",
     "copy outputs back",
     "list sandboxes",
@@ -258,6 +260,8 @@ interface Lane {
   readonly othersRunning: Effect.Effect<number, ForkHostCallError> | null;
   readonly bases: Bases;
   readonly cache: Effect.Success<ReturnType<typeof makeUploadCache>>;
+  /** Where each copy is billed for its own size; null where every copy has one size. */
+  readonly sizes: CopySizes | null;
 }
 
 interface CopyJob {
@@ -547,6 +551,13 @@ export const make = Effect.fn("WorktreeForks.make")(function* (
             ),
       bases: yield* makeBases(host, platform, sandboxes, hostTag, live),
       cache: yield* makeUploadCache(platform, sandboxes, stateDir, memoryRoot),
+      sizes:
+        sandboxes.sizing === null
+          ? null
+          : makeCopySizes(
+              NodePath.join(stateDir, "worktree-forks", `copy-sizes.${platform.kind}.json`),
+              sandboxes.sizing,
+            ),
     });
   }
   const defaultLane = lanes.get(host.platforms[0].kind)!;
@@ -912,6 +923,24 @@ export const make = Effect.fn("WorktreeForks.make")(function* (
     return { exitCode: exitCode.value, timedOut: false, durationMs, ...outputs } satisfies Exited;
   });
 
+  /** Off the job's path: the copy's samples outlive it, and a failed read only skips one lesson. */
+  const learnSize = (job: CopyJob, sandboxId: string, exited: Exited) => {
+    const { sizes, sandboxes } = job.lane;
+    if (sizes === null || sandboxes.sizing === null) return Effect.void;
+    if (exited.timedOut)
+      return Effect.sync(() => sizes.observe(job.command, null, exited.exitCode));
+    const { usage } = sandboxes.sizing;
+    return Effect.tryPromise({
+      try: () => usage(sandboxId),
+      catch: (cause) => new ForkHostCallError({ operation: "read usage", cause }),
+    }).pipe(
+      Effect.tap((used) => Effect.sync(() => sizes.observe(job.command, used, exited.exitCode))),
+      Effect.ignore,
+      Effect.forkIn(scope),
+      Effect.asVoid,
+    );
+  };
+
   /** One copy: waits for a slot, prepares, announces the start, runs. Its sandbox always ends. */
   const runJob = Effect.fn("WorktreeForks.runJob")(function* (
     job: CopyJob,
@@ -957,6 +986,7 @@ export const make = Effect.fn("WorktreeForks.make")(function* (
                 setupMs: commandAt - setupAt,
                 commandMs: exited.durationMs,
               });
+              yield* learnSize(job, prepared.sandboxId, exited);
               return exited;
             }),
           ),
@@ -1033,8 +1063,12 @@ export const make = Effect.fn("WorktreeForks.make")(function* (
         yield* Effect.logWarning("worktree fork job refused", { cwd: request.cwd, message });
         return { _tag: "Refused", message } satisfies ExecOutcome;
       }
-      const size = sizeOf(request.size);
-      if (size === undefined) return yield* new NotStarted({ reason: unknownSize(request.size) });
+      const asked = sizeOf(request.size);
+      if (asked === undefined) return yield* new NotStarted({ reason: unknownSize(request.size) });
+      const size =
+        request.size === undefined && lane.sizes !== null
+          ? lane.sizes.sizeFor(request.command, asked)
+          : asked;
       const checkout = yield* inspect(request.cwd);
       const refused = [
         ...(request.inputs ?? []).map((path) =>

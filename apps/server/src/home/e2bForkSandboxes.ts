@@ -6,12 +6,18 @@ import * as NodeStream from "node:stream";
 import * as NodeStreamPromises from "node:stream/promises";
 import type * as NodeStreamWeb from "node:stream/web";
 
-import { CommandExitError, E2B, SandboxNotFoundError, type Sandbox } from "e2b";
+import { CommandExitError, E2B, SandboxNotFoundError, Template, type Sandbox } from "e2b";
 
 import { uploadFile } from "../environmentControl/E2bProvisionRuntime.ts";
 import { captureDisk, e2bBusy } from "../environmentControl/ForkMachines.ts";
 import { shellQuote } from "./forkExecProtocol.ts";
-import { type E2bPlatform, type ForkSandboxes, SandboxesBusy } from "./worktreeForksConfig.ts";
+import {
+  type CopyFit,
+  type E2bPlatform,
+  type ForkSandboxes,
+  type SandboxSize,
+  SandboxesBusy,
+} from "./worktreeForksConfig.ts";
 
 /** What a sandbox's login shell would otherwise reset: the template's tools, for root. */
 const GUEST_PATH =
@@ -27,6 +33,37 @@ const SNAPSHOT_PREFIX = "t3-fork-base-";
 
 /** A copy booted from a disk snapshot comes up with swap off; the template's swapfile is still there. */
 const SWAP_SCRIPT = `grep -q '^/swapfile ' /proc/swaps || /sbin/swapon /swapfile`;
+
+/**
+ * The least a copy of a resizable base has. A base keeps the memory of the copy it was saved from,
+ * and none of its copies can have less, so bases are built at this and copies grow from it.
+ */
+const FLOOR: CopyFit = { cpu: 2, memoryMiB: 8192 };
+/** E2B sizes memory in steps of 128 MiB above the image's own. */
+const MEMORY_STEP_MIB = 128;
+/**
+ * E2B's template builder runs usermod in the default user's login shell, and the common tools'
+ * profile once left the sbin directories off its PATH, so no template could be built from a base.
+ */
+const SBIN_PATH_SCRIPT = String.raw`f=/home/user/.profile.d-common-tools.sh
+[ ! -f "$f" ] || sed -i 's#/usr/local/bin:/usr/bin:/bin"#/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"#' "$f"`;
+
+/** E2B's answer for a size an image cannot take: it is fixed, or its range does not hold it. */
+const refusedSize = (error: unknown) =>
+  error instanceof Error && /\b400\b[\s\S]*(cpuCount|memoryMB|resizable)/i.test(error.message);
+
+/** What `Sandbox.create` asks for a copy of `size` on a template resizable up to `ceiling`. */
+export const sizeOptions = (size: SandboxSize, ceiling: CopyFit, forImage: boolean) =>
+  forImage
+    ? // A fixed image refuses the floor's memory, so its base gets converted.
+      { cpuCount: ceiling.cpu, memoryMB: FLOOR.memoryMiB }
+    : {
+        cpuCount: Math.min(ceiling.cpu, Math.max(1, size.cpu)),
+        memoryMB: Math.min(
+          ceiling.memoryMiB,
+          Math.max(FLOOR.memoryMiB, Math.ceil(size.memoryMiB / MEMORY_STEP_MIB) * MEMORY_STEP_MIB),
+        ),
+      };
 
 /** `team/name:tag` and `name:tag` and a bare id compare as the same snapshot. */
 const bare = (id: string) =>
@@ -45,7 +82,9 @@ export const commandOf = (
 
 /**
  * Copies on E2B. Every exec runs as root, as on Modal, with the environment set by `env` itself
- * because a login shell resets PATH. A copy's size is its template's.
+ * because a login shell resets PATH. A copy's size is its template's unless the platform is
+ * resizable; then each copy asks for its own, and a base built from a fixed image is saved as a
+ * resizable template, so every later base and copy can be sized.
  */
 export const makeE2bForkSandboxes = (platform: E2bPlatform, hostTag: string): ForkSandboxes => {
   const e2b = new E2B({ apiKey: platform.apiKey });
@@ -55,6 +94,10 @@ export const makeE2bForkSandboxes = (platform: E2bPlatform, hostTag: string): Fo
     .slice(0, 20)}-`;
   const known = new Map<string, Sandbox>();
   const fresh = new Map<string, number>();
+  const { resizable } = platform;
+  /** Images that refused a size, and the copies booted from one, whose saved disk must be converted. */
+  const fixedImages = new Set<string>();
+  const fromFixed = new Set<string>();
 
   const box = async (sandboxId: string) => {
     const connected =
@@ -110,15 +153,29 @@ export const makeE2bForkSandboxes = (platform: E2bPlatform, hostTag: string): Fo
     (await e2b.Sandbox.createSnapshot(sandboxId, { name, requestTimeoutMs: timeoutMs })).snapshotId;
 
   return {
-    createCopy: async ({ imageId, lifetimeMs, tags }) => {
-      const sandbox = await e2b.Sandbox.create(imageId, {
-        timeoutMs: lifetimeMs,
-        metadata: { ...tags },
-        requestTimeoutMs: TRANSFER_TIMEOUT_MS,
-      }).catch((error: unknown) => {
-        throw e2bBusy(error) ? new SandboxesBusy({ cause: error }) : error;
-      });
+    createCopy: async ({ imageId, size, lifetimeMs, tags, forImage = false }) => {
+      const start = (sized: { readonly cpuCount?: number; readonly memoryMB?: number }) =>
+        e2b.Sandbox.create(imageId, {
+          timeoutMs: lifetimeMs,
+          metadata: { ...tags },
+          requestTimeoutMs: TRANSFER_TIMEOUT_MS,
+          ...sized,
+        });
+      const sized =
+        resizable === null || fixedImages.has(imageId)
+          ? null
+          : sizeOptions(size, resizable, forImage);
+      const sandbox = await (sized === null ? start({}) : start(sized))
+        .catch((error: unknown) => {
+          if (sized === null || !refusedSize(error)) throw error;
+          fixedImages.add(imageId);
+          return start({});
+        })
+        .catch((error: unknown) => {
+          throw e2bBusy(error) ? new SandboxesBusy({ cause: error }) : error;
+        });
       known.set(sandbox.sandboxId, sandbox);
+      if (resizable !== null && fixedImages.has(imageId)) fromFixed.add(sandbox.sandboxId);
       await ensureSwap(sandbox);
       return sandbox.sandboxId;
     },
@@ -160,11 +217,28 @@ export const makeE2bForkSandboxes = (platform: E2bPlatform, hostTag: string): Fo
     },
     saveDisk: async (sandboxId, _ttlMs, timeoutMs = 300_000) => {
       const name = `${prefix}${NodeCrypto.randomUUID().slice(0, 12)}`;
+      const convert = resizable !== null && fromFixed.has(sandboxId);
+      if (convert)
+        await run(await box(sandboxId), ["sh", "-c", SBIN_PATH_SCRIPT], {
+          timeoutMs: STEP_TIMEOUT_MS,
+        });
       // Marked before the call too: the sweep may list a snapshot E2B is still taking.
       fresh.set(name, Date.now());
       const snapshotId = await takeSnapshot(sandboxId, name, timeoutMs);
       fresh.set(bare(snapshotId), Date.now());
-      return snapshotId;
+      if (!convert) return snapshotId;
+      // A base left fixed still serves every copy at full size; a failed build must not cost it.
+      const converted = await Template.build(Template().fromTemplate(snapshotId), `${name}-r`, {
+        apiKey: platform.apiKey,
+        cpuCount: FLOOR.cpu,
+        maxCpuCount: resizable.cpu,
+        memoryMB: FLOOR.memoryMiB,
+        maxMemoryMB: resizable.memoryMiB,
+      }).catch(() => null);
+      if (converted === null) return snapshotId;
+      // The template keeps its own copy of the disk, so the snapshot can go.
+      await e2b.Sandbox.deleteSnapshot(snapshotId).catch(() => undefined);
+      return converted.templateId;
     },
     // False is E2B's answer for a snapshot already gone. One a sandbox still runs from is refused,
     // and pruneImages deletes it once that sandbox has ended.
@@ -186,6 +260,7 @@ export const makeE2bForkSandboxes = (platform: E2bPlatform, hostTag: string): Fo
     },
     terminate: async (sandboxId) => {
       known.delete(sandboxId);
+      fromFixed.delete(sandboxId);
       try {
         await e2b.Sandbox.kill(sandboxId);
       } catch (error) {
@@ -210,6 +285,28 @@ export const makeE2bForkSandboxes = (platform: E2bPlatform, hostTag: string): Fo
         for (const sandbox of await listed.nextItems()) found.push({ ...sandbox.metadata });
       return found;
     },
+    sizing:
+      resizable === null
+        ? null
+        : {
+            floor: FLOOR,
+            ceiling: resizable,
+            // Kept after the copy ends, one sample every 5 seconds.
+            usage: async (sandboxId) => {
+              const samples = await e2b.Sandbox.getMetrics(sandboxId);
+              const last = samples.at(-1);
+              return {
+                samples: samples.length,
+                cpu: last?.cpuCount ?? 0,
+                memoryMiB: (last?.memTotal ?? 0) / 2 ** 20,
+                peakCpu: Math.max(
+                  0,
+                  ...samples.map((each) => (each.cpuUsedPct / 100) * each.cpuCount),
+                ),
+                peakMemoryMiB: Math.max(0, ...samples.map((each) => each.memUsed)) / 2 ** 20,
+              };
+            },
+          },
     directoryImages: null,
   };
 };

@@ -125,7 +125,10 @@ it.effect("the platforms are those configured, the one `platform` picks first", 
     expect(yield* platformsOf({ modal })).toMatchObject([
       { kind: "modal", imageId: "im-template" },
     ]);
-    expect(yield* platformsOf({ e2b })).toEqual([{ kind: "e2b", ...e2b }]);
+    expect(yield* platformsOf({ e2b })).toEqual([{ kind: "e2b", ...e2b, resizable: null }]);
+    expect(yield* platformsOf({ e2b: { ...e2b, resizable: { cpu: 8, memoryGiB: 16 } } })).toEqual([
+      { kind: "e2b", ...e2b, resizable: { cpu: 8, memoryMiB: 16384 } },
+    ]);
     expect(yield* kinds({ modal, e2b, platform: "e2b" })).toEqual(["e2b", "modal"]);
     expect(yield* kinds({ modal, e2b, platform: "modal" })).toEqual(["modal", "e2b"]);
     expect(yield* kinds({ e2b, platform: "e2b" })).toEqual(["e2b"]);

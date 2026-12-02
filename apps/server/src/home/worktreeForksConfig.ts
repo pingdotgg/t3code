@@ -53,6 +53,11 @@ const WorktreeForksFile = Schema.Struct({
       apiKey: TrimmedNonEmptyString,
       /** What a repository's first base is built from, as `imageId` is on Modal. */
       templateId: TrimmedNonEmptyString,
+      /**
+       * The most a copy may have once the team has resizable templates. E2B bills a copy's whole
+       * size, so each copy then gets what its command used before, and an unseen one its size.
+       */
+      resizable: Schema.optional(Schema.Struct({ cpu: Bounded(64), memoryGiB: Bounded(512) })),
     }),
   ),
   /** The default backend when both are configured; with one, that one. A job may name the other. */
@@ -158,6 +163,19 @@ export interface E2bPlatform {
   readonly kind: "e2b";
   readonly apiKey: string;
   readonly templateId: string;
+  readonly resizable: CopyFit | null;
+}
+
+export interface CopyFit {
+  readonly cpu: number;
+  readonly memoryMiB: number;
+}
+
+/** What one copy had and the most it used, from its platform's samples while it ran. */
+export interface CopyUsage extends CopyFit {
+  readonly samples: number;
+  readonly peakCpu: number;
+  readonly peakMemoryMiB: number;
 }
 
 export type ForkPlatform = ModalPlatform | E2bPlatform;
@@ -235,12 +253,16 @@ export interface ForkExecResult {
  * fake. Sandboxes and images are the platform's ids.
  */
 export interface ForkSandboxes {
-  /** A throwaway sandbox booted from `imageId`. A platform with fixed sizes accepts any `size`. */
+  /**
+   * A throwaway sandbox booted from `imageId`. A platform with fixed sizes accepts any `size`. A
+   * copy `forImage` builds a base, so it keeps the image's own memory, the least its copies can have.
+   */
   readonly createCopy: (input: {
     readonly imageId: string;
     readonly size: SandboxSize;
     readonly lifetimeMs: number;
     readonly tags: Readonly<Record<string, string>>;
+    readonly forImage?: boolean;
   }) => Promise<string>;
   /** Runs `argv` as root; a non-zero exit is a result, not a failure. */
   readonly exec: (
@@ -283,6 +305,15 @@ export interface ForkSandboxes {
    * copies share one running-sandbox limit with the rest of the account; null where they share none.
    */
   readonly accountRunning: (() => Promise<ReadonlyArray<Readonly<Record<string, string>>>>) | null;
+  /**
+   * Where a copy is billed for the size it asks for: the range it may ask within, and what one
+   * used. Null where every copy has one size.
+   */
+  readonly sizing: {
+    readonly floor: CopyFit;
+    readonly ceiling: CopyFit;
+    readonly usage: (sandboxId: string) => Promise<CopyUsage>;
+  } | null;
   /** Images of one directory, shown in other sandboxes; null where the platform has none. */
   readonly directoryImages: {
     readonly save: (sandboxId: string, path: string, ttlMs: number) => Promise<string>;
@@ -350,7 +381,17 @@ const platformsOf = (file: typeof WorktreeForksFile.Type): WorktreeForksHost["pl
         ]),
     ...(e2b === undefined
       ? []
-      : [{ kind: "e2b" as const, apiKey: e2b.apiKey, templateId: e2b.templateId }]),
+      : [
+          {
+            kind: "e2b" as const,
+            apiKey: e2b.apiKey,
+            templateId: e2b.templateId,
+            resizable:
+              e2b.resizable === undefined
+                ? null
+                : { cpu: e2b.resizable.cpu, memoryMiB: e2b.resizable.memoryGiB * 1024 },
+          },
+        ]),
   ];
   const [only, other] = configured;
   if (only === undefined) throw new Error("Configure modal or e2b");

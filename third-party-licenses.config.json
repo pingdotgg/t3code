@@ -847,6 +847,36 @@
       }
     },
     {
+      "name": "@bufbuild/protobuf",
+      "version": "2.17.0",
+      "generatedNotices": [
+        {
+          "licenseId": "Apache-2.0",
+          "copyrights": ["Copyright 2021-2026 Buf Technologies, Inc."]
+        },
+        {
+          "licenseId": "BSD-3-Clause",
+          "copyrights": ["Copyright 2008 Google Inc. All rights reserved."]
+        }
+      ]
+    },
+    {
+      "name": "@connectrpc/connect",
+      "version": "2.3.0",
+      "generatedNotice": {
+        "licenseId": "Apache-2.0",
+        "copyrights": ["Copyright 2021-2026 The Connect Authors"]
+      }
+    },
+    {
+      "name": "@connectrpc/connect-web",
+      "version": "2.3.0",
+      "generatedNotice": {
+        "licenseId": "Apache-2.0",
+        "copyrights": ["Copyright 2021-2026 The Connect Authors"]
+      }
+    },
+    {
       "name": "@connectrpc/connect-node",
       "version": "2.2.0",
       "sourceUrl": "https://github.com/connectrpc/connect-es/tree/main/packages/connect-node",
