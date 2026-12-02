@@ -649,10 +649,6 @@ interface ComposerDraftStoreState {
   clearDraftThread: (threadRef: ComposerThreadTarget) => void;
   setStickyModelSelection: (modelSelection: ModelSelection | null | undefined) => void;
   setPrompt: (threadRef: ComposerThreadTarget, prompt: string) => void;
-  restoreStashDraft: (
-    target: ComposerThreadTarget,
-    restored: Pick<ComposerThreadDraftState, "prompt" | "files" | "images" | "replyTo">,
-  ) => void;
   setTerminalContexts: (threadRef: ComposerThreadTarget, contexts: TerminalContextDraft[]) => void;
   setModelSelection: (
     threadRef: ComposerThreadTarget,
@@ -3353,30 +3349,6 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               nextDraftsByThreadKey[threadKey] = nextDraft;
             }
             return { draftsByThreadKey: nextDraftsByThreadKey };
-          });
-        },
-        restoreStashDraft: (target, restored) => {
-          const threadKey = resolveComposerDraftKey(get(), target);
-          if (!threadKey) return;
-          set((state) => {
-            const existing = state.draftsByThreadKey[threadKey];
-            if (
-              existing?.prompt === restored.prompt &&
-              existing.files === restored.files &&
-              existing.images === restored.images &&
-              existing.replyTo === restored.replyTo
-            ) {
-              return state;
-            }
-            const nextDraft = { ...(existing ?? createEmptyThreadDraft()), ...restored };
-            const draftsByThreadKey = { ...state.draftsByThreadKey };
-            if (shouldRemoveDraft(nextDraft)) {
-              if (!existing) return state;
-              delete draftsByThreadKey[threadKey];
-            } else {
-              draftsByThreadKey[threadKey] = nextDraft;
-            }
-            return { draftsByThreadKey };
           });
         },
         setTerminalContexts: (threadRef, contexts) => {

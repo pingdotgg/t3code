@@ -34,8 +34,6 @@ import { collapseExpandedComposerCursor } from "../../composer-logic";
 import { collectComposerPromptInlineTokens } from "../../composer-editor-mentions";
 import { compressImageForStash } from "../../lib/imageCompression";
 import {
-  collectInlineContextIds,
-  ensureInlineContextReferences,
   formatInlineContextReference,
   removeInlineContextReference,
 } from "~/lib/composerContextReferences";
@@ -44,7 +42,6 @@ import { isContextMenuOpen } from "../../contextMenuFallback";
 import { pendingDraftWork } from "./pendingDraftWork";
 import { countPreparingComposerImages } from "./preparingComposerImages";
 import {
-  fileContextReference,
   isResponseContextRecord,
   previewAnnotationContextRecord,
   reviewCommentContextRecord,
@@ -86,155 +83,6 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 const OPEN_MODAL_DIALOG_SELECTOR =
   ':is([data-slot="dialog-popup"], [data-slot="alert-dialog-popup"], [data-slot="command-dialog-popup"], [data-slot="sidebar"][data-mobile="true"]):is([data-open],[data-ending-style])';
 const OPEN_SHEET_SELECTOR = '[data-slot="sheet-popup"]:is([data-open],[data-ending-style])';
-
-function planStashRestore(
-  draft: ComposerThreadDraftState | null,
-  entry: PromptStashEntry,
-  prompt: string,
-  expiredAttachmentIds: ReadonlySet<string>,
-  reservedSlots: { preparingImages: number; threadImports: number },
-) {
-  const currentFiles = draft?.files ?? [];
-  const currentImages = draft?.images ?? [];
-  let remaining = remainingComposerAttachmentSlots(
-    currentFiles.length + currentImages.length + reservedSlots.preparingImages,
-    reservedSlots.threadImports,
-  );
-
-  const filesByKey = new Map(currentFiles.map((file) => [composerFileDedupKey(file), file]));
-  const fileIds = new Set(currentFiles.map((file) => file.id));
-  const reattachMarkers = currentFiles.filter(composerFileNeedsReattach);
-  const usedMarkers = new Set<string>();
-  const replacements = new Map<string, ComposerFileAttachment>();
-  const restoredFiles: ComposerFileAttachment[] = [];
-  const unusedUploads: PersistedComposerFileAttachment[] = [];
-  const expiredFileNames: string[] = [];
-  const unrestoredFileNames: string[] = [];
-  const stashedFiles = entry.files ?? [];
-
-  for (const file of stashedFiles) {
-    const expired = expiredAttachmentIds.has(file.attachmentId);
-    const key = composerFileDedupKey(file);
-    const match =
-      filesByKey.get(key) ??
-      reattachMarkers.find(
-        (candidate) =>
-          !usedMarkers.has(candidate.id) && composerFileMatchesReattachMarker(candidate, file),
-      );
-    if (
-      fileIds.has(file.id) ||
-      (match && (!reattachMarkers.includes(match) || usedMarkers.has(match.id)))
-    ) {
-      if (!expired) unusedUploads.push(file);
-      continue;
-    }
-    if (expired) expiredFileNames.push(file.name);
-    if (match) {
-      usedMarkers.add(match.id);
-      if (expired) {
-        filesByKey.set(key, match);
-        continue;
-      }
-    }
-
-    const restored: ComposerFileAttachment = {
-      type: "file",
-      id: file.id,
-      name: file.name,
-      mimeType: file.mimeType,
-      sizeBytes: file.sizeBytes,
-      file: null,
-      ...(file.source ? { source: file.source } : {}),
-      ...(expired
-        ? {}
-        : { uploadedAttachmentId: file.attachmentId, uploadEnvironmentId: file.environmentId }),
-    };
-    fileIds.add(file.id);
-    filesByKey.set(key, restored);
-    if (match) {
-      replacements.set(match.id, restored);
-    } else if (remaining > 0) {
-      remaining -= 1;
-      restoredFiles.push(restored);
-    } else {
-      unrestoredFileNames.push(file.name);
-      if (!expired) unusedUploads.push(file);
-    }
-  }
-
-  const files =
-    replacements.size || restoredFiles.length
-      ? [...currentFiles.map((file) => replacements.get(file.id) ?? file), ...restoredFiles]
-      : currentFiles;
-  if (replacements.size) {
-    const promptContextIds = new Set(collectInlineContextIds(prompt));
-    const fileReferences = new Map<string, string>();
-    for (const [id, replacement] of replacements) {
-      const markerContextId = toKindScopedComposerContextId("file", id);
-      if (!promptContextIds.has(markerContextId)) continue;
-      const reference = fileContextReference(replacement);
-      prompt = removeInlineContextReference(prompt, reference.contextId).prompt;
-      fileReferences.set(markerContextId, formatInlineContextReference(reference));
-    }
-    prompt = replaceComposerContextReferences(
-      prompt,
-      (reference) => fileReferences.get(reference.contextId) ?? reference.source,
-    );
-  }
-  const keptFileIds = new Set(files.map((file) => file.id));
-  for (const file of stashedFiles) {
-    if (!keptFileIds.has(file.id)) {
-      prompt = removeInlineContextReference(
-        prompt,
-        toKindScopedComposerContextId("file", file.id),
-      ).prompt;
-    }
-  }
-  if (restoredFiles.length || replacements.size) {
-    prompt = ensureInlineContextReferences(
-      prompt,
-      [...restoredFiles, ...replacements.values()].map(fileContextReference),
-    );
-  }
-
-  const imageIds = new Set(currentImages.map((image) => image.id));
-  const imageKeys = new Set(currentImages.map(composerImageDedupKey));
-  const restoredImages = [];
-  const unrestoredImageNames: string[] = [];
-  for (const image of hydrateImagesFromPersisted(entry.attachments)) {
-    const key = composerImageDedupKey(image);
-    if (imageIds.has(image.id) || imageKeys.has(key)) continue;
-    imageKeys.add(key);
-    if (remaining === 0) {
-      unrestoredImageNames.push(image.name);
-      continue;
-    }
-    remaining -= 1;
-    imageIds.add(image.id);
-    restoredImages.push(image);
-  }
-  for (const image of entry.attachments) {
-    if (!imageIds.has(image.id)) {
-      prompt = removeInlineContextReference(
-        prompt,
-        toKindScopedComposerContextId("image", image.id),
-      ).prompt;
-    }
-  }
-
-  const keptUploadIds = new Set(files.map((file) => file.uploadedAttachmentId));
-  return {
-    draft: {
-      prompt,
-      files,
-      images: restoredImages.length ? [...currentImages, ...restoredImages] : currentImages,
-    },
-    unusedUploads: unusedUploads.filter((file) => !keptUploadIds.has(file.attachmentId)),
-    unrestoredFileNames,
-    expiredFileNames,
-    unrestoredImageNames,
-  };
-}
 
 export interface QueuedMessageStashMove {
   readonly unstash: () => void;
@@ -315,7 +163,8 @@ export function useComposerStash(input: {
   const getComposerDraft = useComposerDraftStore((store) => store.getComposerDraft);
   const setComposerDraftPrompt = useComposerDraftStore((store) => store.setPrompt);
   const setComposerDraftReplyTo = useComposerDraftStore((store) => store.setReplyTo);
-  const restoreStashDraft = useComposerDraftStore((store) => store.restoreStashDraft);
+  const addComposerDraftImages = useComposerDraftStore((store) => store.addImages);
+  const addComposerDraftFiles = useComposerDraftStore((store) => store.addFiles);
   const removeComposerDraftPreviewAnnotation = useComposerDraftStore(
     (store) => store.removePreviewAnnotation,
   );
@@ -435,16 +284,17 @@ export function useComposerStash(input: {
     const rewrittenContextIds = entry.records
       ? importContextRecords(entry.records, null, composerDraftTarget)
       : new Map<string, string>();
-    const currentDraft = getComposerDraft(composerDraftTarget);
+    // A reply only makes sense in the thread that holds the response, and one already pending wins.
     const stashedReply = entry.records?.find(isResponseContextRecord);
-    const replyTo =
-      currentDraft?.replyTo ??
-      (stashedReply &&
+    if (
+      stashedReply &&
+      !getComposerDraft(composerDraftTarget)?.replyTo &&
       typeof composerDraftTarget !== "string" &&
       stashedReply.citation.threadId === composerDraftTarget.threadId &&
       stashedReply.citation.environmentId === composerDraftTarget.environmentId
-        ? stashedReply
-        : null);
+    ) {
+      setComposerDraftReplyTo(composerDraftTarget, stashedReply);
+    }
     const restoredPrompt = replaceComposerContextReferences(entry.prompt, (reference) => {
       const contextId = rewrittenContextIds.get(reference.contextId);
       return contextId
@@ -462,34 +312,195 @@ export function useComposerStash(input: {
         : currentPrompt.trim().length
           ? `${currentPrompt.replace(/\s+$/, "")}\n\n${restoredPrompt}`
           : restoredPrompt;
-    const {
-      draft: restoredDraft,
-      unusedUploads,
-      unrestoredFileNames,
-      expiredFileNames,
-      unrestoredImageNames,
-    } = planStashRestore(currentDraft, entry, nextPrompt, expiredAttachmentIds, {
-      preparingImages: countPreparingComposerImages(attachmentTargetKey),
-      threadImports:
-        pendingThreadImportsRef.current.get(composerTargetKey(composerDraftTarget)) ?? 0,
-    });
-    const finalPrompt = restoredDraft.prompt;
-    const promptChanged = finalPrompt !== currentPrompt;
-    if (promptChanged) promptRef.current = finalPrompt;
-    restoreStashDraft(composerDraftTarget, { ...restoredDraft, replyTo });
+    let promptChanged = nextPrompt !== currentPrompt;
     if (promptChanged) {
-      setComposerCursor(collapseExpandedComposerCursor(finalPrompt, finalPrompt.length));
+      promptRef.current = nextPrompt;
+      setComposerDraftPrompt(composerDraftTarget, nextPrompt);
+      setComposerCursor(collapseExpandedComposerCursor(nextPrompt, nextPrompt.length));
       setComposerTrigger(null);
     }
 
-    // A non-durable take can resurrect the stash entry after a reload.
-    if (durable) {
-      for (const file of unusedUploads) {
-        releasePersistedAttachmentUpload({
+    let unrestoredFileNames: string[] = [];
+    const expiredFileNames: string[] = [];
+    const stashedFiles = entry.files ?? [];
+    if (stashedFiles.length > 0) {
+      // The composer's attachment refs lag a render behind the store, so an
+      // overlapping restore would plan against files the store already holds.
+      const draftNow = getComposerDraft(composerDraftTarget);
+      const composerFilesNow = draftNow?.files ?? [];
+      const existingFileIds = new Set(composerFilesNow.map((file) => file.id));
+      const retainedUploadIds = new Set(
+        composerFilesNow.flatMap((file) =>
+          file.uploadedAttachmentId ? [file.uploadedAttachmentId] : [],
+        ),
+      );
+      const existingFileKeys = new Set(composerFilesNow.map(composerFileDedupKey));
+      const reattachMarkers = composerFilesNow.filter(composerFileNeedsReattach);
+      const restoredMarkerIds = new Set<string>();
+      const duplicateFiles: PersistedComposerFileAttachment[] = [];
+      const markerReplacements: ComposerFileAttachment[] = [];
+      const appendedFiles: ComposerFileAttachment[] = [];
+      const unrestoredFileIds: string[] = [];
+      for (const file of stashedFiles) {
+        const expired = expiredAttachmentIds.has(file.attachmentId);
+        const key = composerFileDedupKey(file);
+        const restored: ComposerFileAttachment = {
+          type: "file",
           id: file.id,
-          environmentId,
-          attachmentId: file.attachmentId,
+          name: file.name,
+          mimeType: file.mimeType,
+          sizeBytes: file.sizeBytes,
+          file: null,
+          ...(file.source ? { source: file.source } : {}),
+          ...(expired
+            ? {}
+            : { uploadedAttachmentId: file.attachmentId, uploadEnvironmentId: environmentId }),
+        };
+        if (existingFileIds.has(file.id)) {
+          if (!expired && !retainedUploadIds.has(file.attachmentId)) {
+            duplicateFiles.push(file);
+          }
+          continue;
+        }
+        const reattachMarker = reattachMarkers.find(
+          (marker) =>
+            !restoredMarkerIds.has(marker.id) && composerFileMatchesReattachMarker(marker, file),
+        );
+        if (reattachMarker) {
+          restoredMarkerIds.add(reattachMarker.id);
+          existingFileKeys.add(key);
+          if (expired) {
+            expiredFileNames.push(file.name);
+            unrestoredFileIds.push(file.id);
+          } else {
+            existingFileIds.add(file.id);
+            retainedUploadIds.add(file.attachmentId);
+            markerReplacements.push(restored);
+          }
+          continue;
+        }
+        if (existingFileKeys.has(key)) {
+          if (!expired && !retainedUploadIds.has(file.attachmentId)) {
+            duplicateFiles.push(file);
+          }
+          unrestoredFileIds.push(file.id);
+          continue;
+        }
+        existingFileIds.add(file.id);
+        existingFileKeys.add(key);
+        if (expired) {
+          expiredFileNames.push(file.name);
+        } else {
+          retainedUploadIds.add(file.attachmentId);
+        }
+        appendedFiles.push(restored);
+      }
+      const capacity = remainingComposerAttachmentSlots(
+        (draftNow?.images.length ?? 0) +
+          composerFilesNow.length +
+          countPreparingComposerImages(attachmentTargetKey),
+        pendingThreadImportsRef.current.get(composerTargetKey(composerDraftTarget)) ?? 0,
+      );
+      const filesToAppend = appendedFiles.slice(0, capacity);
+      const skippedFiles = appendedFiles.slice(capacity);
+      unrestoredFileNames = skippedFiles.map((file) => file.name);
+      // A chip for a file that did not come back would stay in the prompt as an unresolved chip.
+      let chipFreePrompt = promptRef.current;
+      for (const id of [...unrestoredFileIds, ...skippedFiles.map((file) => file.id)]) {
+        chipFreePrompt = removeInlineContextReference(
+          chipFreePrompt,
+          toKindScopedComposerContextId("file", id),
+        ).prompt;
+      }
+      if (chipFreePrompt !== promptRef.current) {
+        promptRef.current = chipFreePrompt;
+        setComposerDraftPrompt(composerDraftTarget, chipFreePrompt);
+        setComposerCursor(collapseExpandedComposerCursor(chipFreePrompt, chipFreePrompt.length));
+        promptChanged = true;
+      }
+      // A non-durable take can resurrect the stash entry after a reload;
+      // deleting these uploads would leave it pointing at nothing.
+      if (durable) {
+        for (const file of duplicateFiles) {
+          releasePersistedAttachmentUpload({
+            id: file.id,
+            environmentId,
+            attachmentId: file.attachmentId,
+          });
+        }
+        for (const file of skippedFiles) {
+          if (file.uploadedAttachmentId) {
+            releasePersistedAttachmentUpload({
+              id: file.id,
+              environmentId,
+              attachmentId: file.uploadedAttachmentId,
+            });
+          }
+        }
+      }
+      const restoredFiles = [...markerReplacements, ...filesToAppend];
+      if (restoredFiles.length > 0) {
+        addComposerDraftFiles(composerDraftTarget, restoredFiles, { appendReference: true });
+        const restoredFilePrompt = getComposerDraft(composerDraftTarget)?.prompt;
+        if (restoredFilePrompt !== undefined && restoredFilePrompt !== promptRef.current) {
+          promptRef.current = restoredFilePrompt;
+          setComposerCursor(
+            collapseExpandedComposerCursor(restoredFilePrompt, restoredFilePrompt.length),
+          );
+          setComposerTrigger(null);
+          promptChanged = true;
+        }
+      }
+    }
+
+    let unrestoredImageNames: string[] = [];
+    if (entry.attachments.length > 0) {
+      // The store, not the composer's refs: a paste that just finished is already in the store
+      // and no longer counted as preparing, and files restored above are already in it too.
+      const attachmentDraft = getComposerDraft(composerDraftTarget) ?? { images: [], files: [] };
+      const existingIds = new Set(attachmentDraft.images.map((image) => image.id));
+      // Filter on the draft store's dedupe key, against the draft and earlier stashed images
+      // alike. Counting a duplicate against capacity would burn a slot the store then refuses
+      // to fill, pushing a genuinely unique image into the overflow list for nothing.
+      const existingDedupKeys = new Set(attachmentDraft.images.map(composerImageDedupKey));
+      const capacity = remainingComposerAttachmentSlots(
+        attachmentDraft.images.length +
+          attachmentDraft.files.length +
+          countPreparingComposerImages(attachmentTargetKey),
+        pendingThreadImportsRef.current.get(composerTargetKey(composerDraftTarget)) ?? 0,
+      );
+      const pending = hydrateImagesFromPersisted(entry.attachments).filter((image) => {
+        const key = composerImageDedupKey(image);
+        if (existingIds.has(image.id) || existingDedupKeys.has(key)) return false;
+        existingDedupKeys.add(key);
+        return true;
+      });
+      const skippedImages = pending.slice(capacity);
+      const restoredImages = pending.slice(0, capacity);
+      if (restoredImages.length > 0) {
+        addComposerDraftImages(composerDraftTarget, restoredImages, {
+          onCapacityExceeded: (image) => skippedImages.push(image),
         });
+      }
+      unrestoredImageNames = skippedImages.map((image) => image.name);
+      // A chip for an image that did not come back (over capacity, a duplicate, or
+      // unreadable) would stay in the prompt as an unresolved chip.
+      const draftImageIds = new Set(
+        (getComposerDraft(composerDraftTarget)?.images ?? []).map((image) => image.id),
+      );
+      let chipFreePrompt = promptRef.current;
+      for (const attachment of entry.attachments) {
+        if (draftImageIds.has(attachment.id)) continue;
+        chipFreePrompt = removeInlineContextReference(
+          chipFreePrompt,
+          toKindScopedComposerContextId("image", attachment.id),
+        ).prompt;
+      }
+      if (chipFreePrompt !== promptRef.current) {
+        promptRef.current = chipFreePrompt;
+        setComposerDraftPrompt(composerDraftTarget, chipFreePrompt);
+        setComposerCursor(collapseExpandedComposerCursor(chipFreePrompt, chipFreePrompt.length));
+        promptChanged = true;
       }
     }
 

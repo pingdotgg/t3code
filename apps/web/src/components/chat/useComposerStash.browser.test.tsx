@@ -4,7 +4,6 @@ import {
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -923,12 +922,11 @@ it("leaves the composer draft alone on Mod+S while a file editor outside the com
 });
 
 const fileCases = [
-  { state: "attached", marker: false, expired: false, expectedId: "held-report" },
-  { state: "expired", marker: true, expired: true, expectedId: "held-report" },
-  { state: "reattached", marker: true, expired: false, expectedId: "stashed-report" },
+  { state: "attached", expired: false },
+  { state: "waiting to be reattached", expired: true },
 ];
 
-it.each(fileCases)("keeps one chip for a $state file", async ({ marker, expired, expectedId }) => {
+it.each(fileCases)("leaves no dead chip when the file is $state", async ({ expired }) => {
   const target = DraftId.make("stash-restore-duplicate-file");
   using _draft = {
     [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
@@ -946,7 +944,7 @@ it.each(fileCases)("keeps one chip for a $state file", async ({ marker, expired,
     name: "report.pdf",
     mimeType: "application/pdf",
     sizeBytes: 4,
-    file: marker ? null : new File(["%PDF"], "report.pdf", { type: "application/pdf" }),
+    file: expired ? null : new File(["%PDF"], "report.pdf", { type: "application/pdf" }),
   };
   useComposerDraftStore.getState().addFiles(target, [held], { appendReference: true });
   usePromptStashStore.getState().stashEntry({
@@ -990,31 +988,23 @@ it.each(fileCases)("keeps one chip for a $state file", async ({ marker, expired,
     expect(usePromptStashStore.getState().entries).toEqual([]);
   });
   const draft = useComposerDraftStore.getState().getComposerDraft(target)!;
-  expect(draft.files.map((file) => file.id)).toEqual([expectedId]);
-  expect(collectComposerContextReferences(draft.prompt)).toMatchObject([
-    { contextId: `file_${expectedId}`, start: 0 },
-  ]);
+  const chipIds = collectInlineContextIds(draft.prompt);
+  const fileIds = new Set(draft.files.map((file) => `file_${file.id}`));
+  expect(chipIds.filter((id) => !fileIds.has(id))).toEqual([]);
 });
 
 const attachmentLimitCases = [
-  { state: "attached images", preparing: 0, staleRefs: false, mixedStash: false },
+  { state: "attached images", preparing: 0, staleRefs: false },
   {
     state: "a just-finished paste the composer has yet to see and one still preparing",
     preparing: 1,
     staleRefs: true,
-    mixedStash: false,
-  },
-  {
-    state: "files, reserved slots, and duplicate images",
-    preparing: 1,
-    staleRefs: true,
-    mixedStash: true,
   },
 ];
 
 it.each(attachmentLimitCases)(
-  "restores only the images that fit beside $state",
-  async ({ preparing, staleRefs, mixedStash }) => {
+  "restores the prompt without a broken image chip when $state fill the attachment limit",
+  async ({ preparing, staleRefs }) => {
     const target = DraftId.make("stash-restore-overflow-image");
     const store = useComposerDraftStore.getState();
     using _draft = {
@@ -1034,13 +1024,10 @@ it.each(attachmentLimitCases)(
       dataUrl:
         "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
     };
-    const pendingImports = mixedStash ? 1 : 0;
-    const heldCount =
-      PROVIDER_SEND_TURN_MAX_ATTACHMENTS - preparing - pendingImports - (mixedStash ? 3 : 0);
     store.addImages(
       target,
       hydrateImagesFromPersisted(
-        Array.from({ length: heldCount }, (_, index) => ({
+        Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS - preparing }, (_, index) => ({
           ...image,
           id: `held-image-${index}`,
           name: `held-image-${index}.png`,
@@ -1062,46 +1049,19 @@ it.each(attachmentLimitCases)(
     using _preparing = {
       [Symbol.dispose]: () => removePreparingComposerImages(target, preparingIds),
     };
-    const images = mixedStash
-      ? [
-          image,
-          { ...image, id: "duplicate-screenshot" },
-          { ...image, id: "another-screenshot", name: "another.png" },
-        ]
-      : [image];
-    const input = queuedEditInput(target, { current: "" });
-    if (pendingImports) input.pendingThreadImportsRef.current.set(target, pendingImports);
     usePromptStashStore.getState().stashEntry({
       id: "stash-with-overflow-image",
       createdAt: "2026-01-01T00:00:00.000Z",
-      prompt: `Review ${images
-        .map((attachment) =>
-          formatInlineContextReference({
-            kind: "image",
-            contextId: `image_${attachment.id}`,
-            label: attachment.name,
-          }),
-        )
-        .join(" ")} please`,
-      attachments: images,
-      ...(mixedStash
-        ? {
-            files: [
-              {
-                id: "stashed-report",
-                name: "report.pdf",
-                mimeType: "application/pdf",
-                sizeBytes: 4,
-                attachmentId: "uploaded-report",
-                environmentId: input.environmentId,
-              },
-            ],
-          }
-        : {}),
+      prompt: `Review ${formatInlineContextReference({
+        kind: "image",
+        contextId: `image_${image.id}`,
+        label: image.name,
+      })} please`,
+      attachments: [image],
       droppedImageNames: [],
     });
-    const stashInput: StashInput = {
-      ...input,
+    const input: StashInput = {
+      ...queuedEditInput(target, { current: "" }),
       readAttachmentDraft: () => {
         const draft = store.getComposerDraft(target)!;
         return staleRefs ? { ...draft, images: draft.images.slice(0, -1) } : draft;
@@ -1109,7 +1069,7 @@ it.each(attachmentLimitCases)(
     };
     await using screen = await render(
       <ToastProvider timeout={0}>
-        <RestoreHarness input={stashInput} />
+        <RestoreHarness input={input} />
       </ToastProvider>,
     );
 
@@ -1120,23 +1080,85 @@ it.each(attachmentLimitCases)(
       expect(usePromptStashStore.getState().entries).toEqual([]);
     });
     const draft = store.getComposerDraft(target)!;
-    if (mixedStash) {
-      expect(draft.images.slice(heldCount).map(({ id }) => id)).toEqual([
-        "stashed-screenshot",
-        "another-screenshot",
-      ]);
-      expect(collectInlineContextIds(draft.prompt)).toEqual([
-        "image_stashed-screenshot",
-        "image_another-screenshot",
-        "file_stashed-report",
-      ]);
-    } else {
-      expect(draft.images).toHaveLength(heldCount);
-      expect(collectInlineContextIds(draft.prompt)).toEqual([]);
-      expect(draft.prompt).toBe("Review please");
-    }
+    expect(draft.images).toHaveLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS - preparing);
+    expect(collectInlineContextIds(draft.prompt)).toEqual([]);
+    expect(draft.prompt).toBe("Review please");
   },
 );
+
+it("restores a unique stashed image after a duplicate one at the attachment limit", async () => {
+  const target = DraftId.make("stash-restore-duplicate-image-at-limit");
+  const store = useComposerDraftStore.getState();
+  using _draft = {
+    [Symbol.dispose]: () => store.clearComposerContent(target),
+  };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  const image = {
+    id: "stashed-screenshot",
+    name: "screenshot.png",
+    mimeType: "image/png",
+    sizeBytes: 68,
+    dataUrl:
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+  };
+  const heldCount = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - 2;
+  store.addImages(
+    target,
+    hydrateImagesFromPersisted(
+      Array.from({ length: heldCount }, (_, index) => ({
+        ...image,
+        id: `held-image-${index}`,
+        name: `held-image-${index}.png`,
+      })),
+    ),
+  );
+  const images = [
+    image,
+    { ...image, id: "duplicate-screenshot" },
+    { ...image, id: "another-screenshot", name: "another.png" },
+  ];
+  usePromptStashStore.getState().stashEntry({
+    id: "stash-with-duplicate-image",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    prompt: `Review ${images
+      .map((attachment) =>
+        formatInlineContextReference({
+          kind: "image",
+          contextId: `image_${attachment.id}`,
+          label: attachment.name,
+        }),
+      )
+      .join(" ")} please`,
+    attachments: images,
+    droppedImageNames: [],
+  });
+  await using screen = await render(
+    <ToastProvider timeout={0}>
+      <RestoreHarness input={queuedEditInput(target, { current: "" })} />
+    </ToastProvider>,
+  );
+
+  await act(() => {
+    screen.container.querySelector("button")!.click();
+  });
+  await vi.waitFor(() => {
+    expect(usePromptStashStore.getState().entries).toEqual([]);
+  });
+  const draft = store.getComposerDraft(target)!;
+  expect(draft.images.slice(heldCount).map(({ id }) => id)).toEqual([
+    "stashed-screenshot",
+    "another-screenshot",
+  ]);
+  expect(collectInlineContextIds(draft.prompt)).toEqual([
+    "image_stashed-screenshot",
+    "image_another-screenshot",
+  ]);
+});
 
 it("leaves a preparing image its attachment slot when restoring a stashed file", async () => {
   const target = DraftId.make("stash-restore-file-beside-preparing-image");
