@@ -303,6 +303,28 @@ describe("captureFavicon", () => {
     expect(executeJavaScriptInIsolatedWorld).toHaveBeenCalledTimes(2);
   });
 
+  it("decodes percent-escaped base64 inline images like the unescaped form", async () => {
+    const { webContents, executeJavaScriptInIsolatedWorld } = makeWebContents();
+    const base64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+
+    for (const payload of [base64, encodeURIComponent(base64)]) {
+      expect(
+        await captureFavicon({
+          webContents,
+          pageUrl: "https://example.com/page",
+          candidates: [`data:image/png;base64,${payload}`],
+          signal: new AbortController().signal,
+        }),
+      ).toEqual({ kind: "captured", dataUrl: PNG });
+    }
+
+    const [plain, escaped] = executeJavaScriptInIsolatedWorld.mock.calls.map(
+      ([, scripts]) => scripts[0]?.code,
+    );
+    expect(escaped).toBe(plain);
+  });
+
   it("tries the next candidate after an ordinary rejection", async () => {
     const { webContents, fetch } = makeWebContents({
       fetch: async (url) =>
