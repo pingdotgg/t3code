@@ -244,7 +244,7 @@ const usageSummaryStream = (key: EnvironmentId, days: number, fresh: boolean) =>
         Stream.map((summary) => UsageMessage.LoadedSummary({ key, summary, window })),
         Stream.prepend([UsageMessage.StartedSummary({ key })]),
         Stream.catch((error) =>
-          Stream.make(UsageMessage.FailedSummary({ key, message: usageErrorText(error) })),
+          Stream.make(UsageMessage.FailedSummary({ key, message: usageErrorText(error), window })),
         ),
         // apps/web's query stops waiting here even when a slow source still reports refreshing.
         Stream.concat(Stream.make(UsageMessage.SettledSummary({ key }))),
@@ -582,13 +582,22 @@ const UsageViewBase = Html.component({
             },
           }),
         }),
-      FailedSummary: ($, { key, message }) =>
-        $.evolve({
+      FailedSummary: ($, { key, message, window }) => {
+        // A failed refresh keeps its figures; a failed new period drops the previous one's.
+        const samePeriod =
+          $.model.window?.sinceDay === window.sinceDay &&
+          $.model.window.resolution === window.resolution;
+        return $.evolve({
           answers: (answers) => ({
             ...answers,
-            [key]: { summary: answers[key]?.summary ?? null, loading: false, error: message },
+            [key]: {
+              summary: samePeriod ? (answers[key]?.summary ?? null) : null,
+              loading: false,
+              error: message,
+            },
           }),
-        }),
+        });
+      },
       StartedSummary: ($, { key }) => {
         const answer = $.model.answers[key];
         return answer === undefined || answer.loading

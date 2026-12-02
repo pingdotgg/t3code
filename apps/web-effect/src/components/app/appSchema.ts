@@ -148,6 +148,8 @@ export const AppMessage = UiSchema.TaggedEnum({
   FailedStream: { message: Schema.String },
   ReceivedUnlistedThread: { thread: UnlistedThread },
   SelectedThread: { thread: ScopedThreadRef },
+  /** A response fork of `source` finished; it opens only while `source` is still on screen. */
+  CreatedFork: { source: ScopedThreadRef, thread: ScopedThreadRef },
   /** A sidebar or palette project row: a group's representative, or a lone project. */
   RequestedCreateThread: { project: ScopedProjectRef },
   RequestedLaunchThread: {

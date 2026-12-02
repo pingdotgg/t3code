@@ -534,6 +534,7 @@ export const SidebarUpdatePill = Html.component({
         if (!$.model.confirming) return $.model;
         const locale = $.reads.i18n.locale;
         const everything = everythingOf($.model, messagesFor(locale));
+        if (!everything.plan.hasUpdates && everything.localUpdateVersion === null) return $.model;
         return $.evolve({ confirming: false }).run(
           StartUpdateEverything.make({
             locale,
@@ -577,18 +578,7 @@ export const SidebarUpdatePill = Html.component({
       const { state, pending } = model;
       const everything = everythingOf(model, m);
       const { runsEverything } = everything;
-      if (!isElectron && !runsEverything && model.run === null) return h.span.class("hidden");
-      const appStatus = iconStatusOf(state, pending);
-      const status: IconStatus =
-        appStatus === "checking" || appStatus === "downloading"
-          ? appStatus
-          : model.run !== null
-            ? model.run.localVersion !== null && everything.action === "install"
-              ? "downloaded"
-              : "everything"
-            : runsEverything
-              ? "everything"
-              : appStatus;
+      // An open confirmation outlives the control, so a refresh that drops every update keeps it.
       const dialog = UpdateEverythingDialog(h, {
         key: "update-everything",
         open: model.confirming,
@@ -601,6 +591,20 @@ export const SidebarUpdatePill = Html.component({
         onConfirm: SidebarUpdatePillMessage.PressedConfirmEverything(),
         onClose: SidebarUpdatePillMessage.PressedCancelEverything(),
       });
+      if (!isElectron && !runsEverything && model.run === null) {
+        return h.span.class("contents").children(dialog);
+      }
+      const appStatus = iconStatusOf(state, pending);
+      const status: IconStatus =
+        appStatus === "checking" || appStatus === "downloading"
+          ? appStatus
+          : model.run !== null
+            ? model.run.localVersion !== null && everything.action === "install"
+              ? "downloaded"
+              : "everything"
+            : runsEverything
+              ? "everything"
+              : appStatus;
       if (model.run !== null) {
         return h.div
           .class("ml-auto flex min-w-8 flex-1")

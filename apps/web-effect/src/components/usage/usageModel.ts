@@ -200,7 +200,7 @@ export const UsageMessage = UiSchema.TaggedEnum({
   SucceededFetchEnvironment: { environment: UsageEnvironment },
   StartedSummary: { key: EnvironmentId },
   LoadedSummary: { key: EnvironmentId, summary: UsageSummary, window: UsageSummaryInput },
-  FailedSummary: { key: EnvironmentId, message: Schema.String },
+  FailedSummary: { key: EnvironmentId, message: Schema.String, window: UsageSummaryInput },
   SettledSummary: { key: EnvironmentId },
   LoadedLimits: { key: EnvironmentId, source: LimitSource, now: Schema.NullOr(Schema.Number) },
   FailedLimits: { key: EnvironmentId, message: Schema.String, now: Schema.Number },

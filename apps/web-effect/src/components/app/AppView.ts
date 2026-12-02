@@ -542,6 +542,14 @@ export function AppView(h: AppH, model: AppModel) {
                             threadId: event.threadId,
                           },
                         });
+                      case "CreatedFork":
+                        return AppMessage.CreatedFork({
+                          source: shownThread,
+                          thread: {
+                            environmentId: shownThread.environmentId,
+                            threadId: event.threadId,
+                          },
+                        });
                     }
                   },
                 }),

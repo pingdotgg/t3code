@@ -19,6 +19,7 @@ import {
   isParentThreadRelationship,
   orderWebThreadLineageRows,
   resolveMergeBackTargetThreadId,
+  selectLatestSubagentsByChildThread,
   threadRelationshipRowStatus,
 } from "@t3tools/client-runtime/state/thread-relationships";
 import {
@@ -177,11 +178,7 @@ export function deriveThreadRelations(
       agent.childThreadId !== null && agent.title ? [[agent.childThreadId, agent.title]] : [],
     ),
   );
-  const subagentsByChild = new Map(
-    projection.subagents.flatMap((agent) =>
-      agent.childThreadId === null ? [] : [[agent.childThreadId, agent] as const],
-    ),
-  );
+  const subagentsByChild = selectLatestSubagentsByChildThread(projection.subagents);
   const workflowGroups = new Map(
     deriveWorkflowGroups(projectedSubagentsToRuntime(projection.subagents)).map((group) => [
       group.workflow.id,

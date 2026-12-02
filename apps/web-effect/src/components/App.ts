@@ -461,6 +461,17 @@ export const App = Html.component({
           lastActiveThread: thread,
           ...(narrowViewport() ? { sidebarOpen: false } : {}),
         }).run(Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop)),
+      // A slow fork must not pull the user out of the chat they opened meanwhile.
+      CreatedFork: ($, { source, thread }) => {
+        const active = activeThreadOf($.model);
+        return active === null || !sameThreadRef(active, source)
+          ? $.model
+          : $.evolve({
+              error: null,
+              lastActiveThread: thread,
+              ...(narrowViewport() ? { sidebarOpen: false } : {}),
+            }).run(Router.push(AppRoute, threadRoute(thread)).pipe(Command.asNoop));
+      },
       RequestedCreateThread: ($, { project: group }) => {
         // In a group spanning machines, a new thread starts on the open thread's machine when
         // the group has a member there, as apps/web's folder button does.

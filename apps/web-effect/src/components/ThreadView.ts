@@ -278,6 +278,8 @@ export const ThreadViewEvents = UiSchema.TaggedEnum({
   RequestedDeleteThread: {},
   RequestedOpenProjectSettings: {},
   RequestedOpenThread: { threadId: ThreadId },
+  /** A response fork finished; it opens only while this thread is still the one on screen. */
+  CreatedFork: { threadId: ThreadId },
   HandledPanelReopen: {},
   /** The right panel's pull request actions, routed as the pull request page's. */
   RequestedLaunchThread: { project: ScopedProjectRef, prompt: Schema.String },
@@ -1216,8 +1218,7 @@ const ThreadViewBase = Html.component({
           }),
         );
       },
-      SucceededForkFromRun: ($, { threadId }) =>
-        $.emit(ThreadViewEvents.RequestedOpenThread({ threadId })),
+      SucceededForkFromRun: ($, { threadId }) => $.emit(ThreadViewEvents.CreatedFork({ threadId })),
       RequestedRewind: ($, { checkpointId, scopeId, restoreFiles, text }) =>
         $.evolve({ actionError: null }).run(
           RewindThread.make({

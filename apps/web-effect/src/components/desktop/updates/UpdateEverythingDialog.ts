@@ -65,6 +65,8 @@ export function UpdateEverythingDialog<M>(h: Html.H<M>, options: UpdateEverythin
   const disabledReason = options.disabledReason ?? null;
   const busy = options.busy === true;
   const running = options.running;
+  const hasNothingToUpdate = options.title === undefined && updating.length === 0;
+  const hasBody = notes.length > 0 || updating.length > 0 || skipped.length > 0;
   const description = [
     options.version !== null ? `T3 Code ${options.version}` : null,
     options.providerCount > 0
@@ -87,89 +89,99 @@ export function UpdateEverythingDialog<M>(h: Html.H<M>, options: UpdateEverythin
           Dialog.Header(h).children(
             Dialog.Title(h, dialog).children(
               options.title ??
-                m(
-                  msg`${plural({ count: updating.length }, { one: gtPart`Update ${{ count: updating.length }} machine?`, other: gtPart`Update ${{ count: updating.length }} machines?` })}`,
-                ),
+                (updating.length === 0
+                  ? options.checking === true
+                    ? m(msg("Checking for updates…"))
+                    : skipped.length > 0
+                      ? m(msg("Nothing to update"))
+                      : m(msg("Up to date"))
+                  : m(
+                      msg`${plural({ count: updating.length }, { one: gtPart`Update ${{ count: updating.length }} machine?`, other: gtPart`Update ${{ count: updating.length }} machines?` })}`,
+                    )),
             ),
-            description === "" ? null : Dialog.Description(h, dialog).children(description),
+            hasNothingToUpdate || description === ""
+              ? null
+              : Dialog.Description(h, dialog).children(description),
           ),
-          Dialog.Panel(h).children(
-            notes.map((note) =>
-              h.p.key(note).class("text-muted-foreground text-sm").children(note),
-            ),
-            h.div
-              .attr("role", "table")
-              .class(
-                "grid grid-cols-[minmax(4rem,max-content)_max-content_minmax(min-content,1fr)] gap-x-4 text-sm",
-              )
-              .children(
+          hasBody &&
+            Dialog.Panel(h).children(
+              notes.map((note) =>
+                h.p.key(note).class("text-muted-foreground text-sm").children(note),
+              ),
+              updating.length > 0 &&
                 h.div
-                  .attr("role", "row")
+                  .attr("role", "table")
                   .class(
-                    "col-span-full grid grid-cols-subgrid border-b pb-1.5 text-muted-foreground text-xs",
+                    "grid grid-cols-[minmax(4rem,max-content)_max-content_minmax(min-content,1fr)] gap-x-4 text-sm",
                   )
                   .children(
-                    h.span.attr("role", "columnheader").children(m(msg("Machine"))),
-                    h.span.attr("role", "columnheader").children("T3 Code"),
-                    h.span.attr("role", "columnheader").children(m(msg("Providers"))),
-                  ),
-                updating.map((row) =>
-                  h.div
-                    .key(row.environmentId ?? "this-app")
-                    .attr("role", "row")
-                    .attr("data-update-row", row.label)
-                    .class(
-                      "col-span-full grid grid-cols-subgrid border-b border-border/50 py-1.5 last:border-b-0",
-                    )
-                    .children(
-                      h.span
-                        .attr("role", "cell")
-                        .class("max-w-32 min-w-0 truncate")
-                        .attr("title", row.label)
-                        .children(row.label),
-                      h.span
-                        .attr("role", "cell")
-                        .children(
-                          row.app !== null ? m(APP_LABELS[row.app]) : null,
-                          row.app === "this-app"
-                            ? h.span
-                                .class("block text-muted-foreground text-xs")
-                                .children(m(msg("restarts last")))
-                            : null,
-                        ),
-                      h.span.attr("role", "cell").children(row.providers.join(", ")),
-                    ),
-                ),
-              ),
-            skipped.length === 0
-              ? null
-              : h.details.class("text-xs").children(
-                  h.summary
-                    .class("cursor-pointer text-muted-foreground hover:text-foreground")
-                    .children(
-                      m(
-                        msg`${plural({ count: skipped.length }, { one: gtPart`${{ count: skipped.length }} skipped`, other: gtPart`${{ count: skipped.length }} skipped` })}`,
+                    h.div
+                      .attr("role", "row")
+                      .class(
+                        "col-span-full grid grid-cols-subgrid border-b pb-1.5 text-muted-foreground text-xs",
+                      )
+                      .children(
+                        h.span.attr("role", "columnheader").children(m(msg("Machine"))),
+                        h.span.attr("role", "columnheader").children("T3 Code"),
+                        h.span.attr("role", "columnheader").children(m(msg("Providers"))),
                       ),
+                    updating.map((row) =>
+                      h.div
+                        .key(row.environmentId ?? "this-app")
+                        .attr("role", "row")
+                        .attr("data-update-row", row.label)
+                        .class(
+                          "col-span-full grid grid-cols-subgrid border-b border-border/50 py-1.5 last:border-b-0",
+                        )
+                        .children(
+                          h.span
+                            .attr("role", "cell")
+                            .class("max-w-32 min-w-0 truncate")
+                            .attr("title", row.label)
+                            .children(row.label),
+                          h.span
+                            .attr("role", "cell")
+                            .children(
+                              row.app !== null ? m(APP_LABELS[row.app]) : null,
+                              row.app === "this-app"
+                                ? h.span
+                                    .class("block text-muted-foreground text-xs")
+                                    .children(m(msg("restarts last")))
+                                : null,
+                            ),
+                          h.span.attr("role", "cell").children(row.providers.join(", ")),
+                        ),
                     ),
-                  h.div
-                    .class(
-                      "grid grid-cols-[minmax(0,max-content)_1fr] gap-x-3 gap-y-0.5 pt-1.5 ps-4.5 text-muted-foreground",
-                    )
-                    .children(
-                      skipped.flatMap((row) => [
-                        h.span
-                          .key(`${row.environmentId ?? "this-app"}:label`)
-                          .class("max-w-32 min-w-0 truncate")
-                          .children(row.label),
-                        h.span
-                          .key(`${row.environmentId ?? "this-app"}:reason`)
-                          .attr("data-skip-reason", row.label)
-                          .class("wrap-anywhere")
-                          .children(row.skipped ?? ""),
-                      ]),
-                    ),
-                ),
-          ),
+                  ),
+              skipped.length === 0
+                ? null
+                : h.details.class("text-xs").children(
+                    h.summary
+                      .class("cursor-pointer text-muted-foreground hover:text-foreground")
+                      .children(
+                        m(
+                          msg`${plural({ count: skipped.length }, { one: gtPart`${{ count: skipped.length }} skipped`, other: gtPart`${{ count: skipped.length }} skipped` })}`,
+                        ),
+                      ),
+                    h.div
+                      .class(
+                        "grid grid-cols-[minmax(0,max-content)_1fr] gap-x-3 gap-y-0.5 pt-1.5 ps-4.5 text-muted-foreground",
+                      )
+                      .children(
+                        skipped.flatMap((row) => [
+                          h.span
+                            .key(`${row.environmentId ?? "this-app"}:label`)
+                            .class("max-w-32 min-w-0 truncate")
+                            .children(row.label),
+                          h.span
+                            .key(`${row.environmentId ?? "this-app"}:reason`)
+                            .attr("data-skip-reason", row.label)
+                            .class("wrap-anywhere")
+                            .children(row.skipped ?? ""),
+                        ]),
+                      ),
+                  ),
+            ),
           Dialog.Footer(h).children(
             disabledReason !== null
               ? h.p
@@ -186,7 +198,7 @@ export function UpdateEverythingDialog<M>(h: Html.H<M>, options: UpdateEverythin
               m(msg("Cancel")),
             ),
             Button(h, {
-              disabled: disabledReason !== null || busy,
+              disabled: disabledReason !== null || busy || hasNothingToUpdate,
               onPress: options.onConfirm,
             }).children(
               options.confirmLabel ?? m(msg({ context: "verb, confirms the update" })`Update`),
