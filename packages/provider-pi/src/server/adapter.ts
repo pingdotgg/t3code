@@ -4291,29 +4291,36 @@ Trust lets Codey load this worktree's project settings, extensions, skills, prom
                 ? /^\/plan(?:\s+([\s\S]*))?$/.exec(userText)
                 : null;
             const promptText = planCommand?.[1] === "execute" ? "/plan execute" : userText;
-            const currentReview =
+            const isReviewCommand = /^\/review(?:\s|$)/.test(userText);
+            const nativeReview =
               !continuation &&
               lane === "native" &&
-              turnInput.message.text.trim() === "/review" &&
+              isReviewCommand &&
               turnInput.message.attachments.length === 0;
             if (
               auto &&
               (turnInput.message.attachments.length > 0 ||
-                (!currentReview && !planCommand && /^\s*[/!@]/.test(turnInput.message.text)))
+                (!nativeReview && !planCommand && /^\s*[/!@]/.test(turnInput.message.text)))
             )
               return yield* protocolError(
-                turnInput.message.text.trim() === "/review" &&
-                  turnInput.message.attachments.length === 0
+                isReviewCommand && turnInput.message.attachments.length === 0
                   ? "Review in Codey Auto requires the native macOS sandbox; use Supervised or start a native Auto session."
                   : /^\/plan(?:\s|$)/.test(userText) && !planEnabled
                     ? "Enable Plan for new Auto chats in Codey settings, then start a new chat."
                     : "Codey Auto accepts text and supported commands without attachments.",
               );
-            if (currentReview) {
+            if (nativeReview) {
+              const review = /^\/review(?:[ \t]+(\S+))?$/.exec(userText);
+              if (review === null)
+                return yield* protocolError("Use /review [local-branch] with a local branch name.");
               const liveState = yield* request({ type: "get_state" }, 2_000);
-              if (recordNumber(liveState, "codeyCurrentReviewVersion") !== 1) {
+              const hasBase = review[1] !== undefined;
+              const version = hasBase ? "codeyBaseReviewVersion" : "codeyCurrentReviewVersion";
+              if (recordNumber(liveState, version) !== 1) {
                 return yield* protocolError(
-                  "This Codey version cannot review current changes in Auto. Update Codey or use Supervised.",
+                  hasBase
+                    ? "This Codey version cannot review a local base branch in Auto. Update Codey to use /review <local-branch>."
+                    : "This Codey version cannot review current changes in Auto. Update Codey or use Supervised.",
                 );
               }
             }
@@ -4416,11 +4423,7 @@ Trust lets Codey load this worktree's project settings, extensions, skills, prom
                     kind: "turn_start",
                     record: {
                       type: "prompt",
-                      message: currentReview
-                        ? "/review"
-                        : planCommand
-                          ? promptText
-                          : payload.message,
+                      message: nativeReview ? userText : planCommand ? promptText : payload.message,
                       streamingBehavior: "steer",
                       ...(payload.images.length === 0 ? {} : { images: payload.images }),
                     },

@@ -311,12 +311,14 @@ describe("detectComposerTrigger", () => {
     (text) => expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
 
-  it("does not keep a subcommand trigger active after /model arguments", () => {
-    const text = "/model spark";
-    const trigger = detectComposerTrigger(text, text.length);
+  it.each(["/model spark", "/review feature/base"])(
+    "does not keep a slash completion active after the arguments in %j",
+    (text) => {
+      const trigger = detectComposerTrigger(text, text.length);
 
-    expect(trigger).toBeNull();
-  });
+      expect(trigger).toBeNull();
+    },
+  );
 
   it.each([
     "It costs $5",

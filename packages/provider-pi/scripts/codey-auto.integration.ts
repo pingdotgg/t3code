@@ -23,6 +23,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -230,24 +231,38 @@ const piDir = NodePath.join(home, ".pi", "agent");
 for (const dir of [workspace, codeyDir, piDir]) await NodeFSP.mkdir(dir, { recursive: true });
 if (verifyReview) {
   const git = (...args: string[]) => NodeChildProcess.execFileSync("git", args, { cwd: workspace });
-  git("init", "-q");
+  const commit = () =>
+    git(
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@example.invalid",
+      "-c",
+      "commit.gpgsign=false",
+      "-c",
+      "core.hooksPath=/dev/null",
+      "commit",
+      "-qm",
+      "fixture",
+    );
+  git("init", "-q", "-b", "feature/base");
   const file = NodePath.join(workspace, "review-fixture.txt");
   await NodeFSP.writeFile(file, "before review\n");
   git("add", "review-fixture.txt");
-  git(
-    "-c",
-    "user.name=Fixture",
-    "-c",
-    "user.email=fixture@example.invalid",
-    "-c",
-    "commit.gpgsign=false",
-    "-c",
-    "core.hooksPath=/dev/null",
-    "commit",
-    "-qm",
-    "fixture",
-  );
-  await NodeFSP.writeFile(file, "after review\n");
+  commit();
+  git("switch", "-qc", "fixture-topic");
+  await NodeFSP.writeFile(file, "topic committed review\n");
+  git("add", "review-fixture.txt");
+  commit();
+  git("switch", "-q", "feature/base");
+  await NodeFSP.writeFile(file, "base branch only\n");
+  git("add", "review-fixture.txt");
+  commit();
+  git("switch", "-q", "fixture-topic");
+  await NodeFSP.writeFile(file, "staged fixture\n");
+  git("add", "review-fixture.txt");
+  await NodeFSP.writeFile(file, "unstaged fixture\n");
+  await NodeFSP.writeFile(NodePath.join(workspace, "untracked-review.txt"), "untracked fixture\n");
 }
 const piModels = modelConfig("pi-only");
 await NodeFSP.writeFile(NodePath.join(codeyDir, "models.json"), modelConfig("codey-only"));
@@ -340,6 +355,7 @@ const program = Effect.gen(function* () {
     expectApproval = false,
     turnPolicy: Parameters<typeof runtime.startTurn>[0]["runtimePolicy"] = policy,
     planAnswer?: "Return to Auto" | "Stay in Plan" | "Stop",
+    expectStartError?: RegExp,
   ) {
     const before = requests.length;
     const planConfirmation = planAnswer !== undefined;
@@ -347,6 +363,12 @@ const program = Effect.gen(function* () {
     let providerTurnId: Parameters<typeof runtime.interruptTurn>[0]["providerTurnId"] | undefined;
     let visible = false;
     const reviewEvents: string[] = [];
+    const reviewScope =
+      text === "/review"
+        ? "current changes"
+        : text === "/review feature/base"
+          ? "commits since merge base with feature/base"
+          : undefined;
     let approvalId: Parameters<typeof runtime.respondToRuntimeRequest>[0]["requestId"] | undefined;
     let approvalSettled = false;
     const questionFixture = text.includes("CODEY_QUESTION");
@@ -360,7 +382,7 @@ const program = Effect.gen(function* () {
           NodeAssert.equal(event.driver, "codey");
           if (event.type === "provider_turn.updated") providerTurnId = event.providerTurn.id;
           if (
-            text === "/review" &&
+            reviewScope !== undefined &&
             event.type === "turn_item.updated" &&
             event.turnItem.type === "system_notice"
           ) {
@@ -382,7 +404,7 @@ const program = Effect.gen(function* () {
               NodeAssert.ok(providerTurnId);
               yield* runtime.interruptTurn({ providerTurnId, providerThread });
             }
-            if (text === "/review" && !event.message.streaming) {
+            if (reviewScope !== undefined && !event.message.streaming) {
               reviewEvents.push("assistant findings");
             }
             visible = true;
@@ -525,9 +547,9 @@ const program = Effect.gen(function* () {
             return false;
           }
           NodeAssert.ok(visible);
-          if (text === "/review") {
+          if (reviewScope !== undefined) {
             NodeAssert.deepEqual(reviewEvents, [
-              ">> Code review started: current changes <<",
+              `>> Code review started: ${reviewScope} <<`,
               "assistant findings",
               "<< Code review finished >>",
             ]);
@@ -552,7 +574,7 @@ const program = Effect.gen(function* () {
     );
     const now = yield* DateTime.now;
     const runId = RunId.make(`codey-run-${ordinal}`);
-    yield* runtime.startTurn({
+    const start = runtime.startTurn({
       appThread: {
         id: threadId,
         title: "Dottie - Native Codey",
@@ -593,6 +615,15 @@ const program = Effect.gen(function* () {
       modelSelection: selection,
       runtimePolicy: turnPolicy,
     });
+    if (expectStartError !== undefined) {
+      const rejected = yield* start.pipe(Effect.exit);
+      NodeAssert.equal(rejected._tag, "Failure");
+      NodeAssert.match(Cause.pretty(rejected.cause), expectStartError);
+      NodeAssert.equal(requests.length, before);
+      yield* Fiber.interrupt(events);
+      return;
+    }
+    yield* start;
     yield* Fiber.join(events);
   });
   if (verifyCatalog) {
@@ -679,13 +710,58 @@ const program = Effect.gen(function* () {
       );
       yield* turn(runtime, thread, 1, "CODEY_FIRST");
       if (verifyReview) {
+        const index = NodePath.join(workspace, ".git", "index");
+        const before = yield* Effect.tryPromise(() => NodeFSP.readFile(index));
         const count = requests.length;
+        const reviewInput = (request: Record<string, unknown> | undefined) => {
+          NodeAssert.ok(request);
+          NodeAssert.ok(
+            !request.tools || (Array.isArray(request.tools) && request.tools.length === 0),
+          );
+          const messages = JSON.stringify(request.messages);
+          NodeAssert.doesNotMatch(messages, /CODEY_FIRST/);
+          return messages;
+        };
         yield* turn(runtime, thread, 2, "/review");
         NodeAssert.equal(requests.length, count + 1);
-        const review = requests.at(-1);
-        NodeAssert.ok(!review?.tools || (Array.isArray(review.tools) && review.tools.length === 0));
-        NodeAssert.match(JSON.stringify(review?.messages), /after review/);
-        NodeAssert.doesNotMatch(JSON.stringify(review?.messages), /CODEY_FIRST/);
+        const current = reviewInput(requests.at(-1));
+        NodeAssert.match(current, /staged fixture/);
+        NodeAssert.match(current, /unstaged fixture/);
+        NodeAssert.match(current, /untracked fixture/);
+        yield* turn(runtime, thread, 21, "/review feature/base");
+        NodeAssert.equal(requests.length, count + 2);
+        const committed = reviewInput(requests.at(-1));
+        NodeAssert.match(committed, /before review/);
+        NodeAssert.match(committed, /topic committed review/);
+        NodeAssert.doesNotMatch(committed, /base branch only|staged fixture|untracked fixture/);
+        yield* turn(
+          runtime,
+          thread,
+          22,
+          "/review feature/base extra",
+          false,
+          false,
+          policy,
+          undefined,
+          /Use \/review/,
+        );
+        const after = yield* Effect.tryPromise(() => NodeFSP.readFile(index));
+        NodeAssert.deepEqual(after, before);
+        NodeAssert.equal(
+          yield* Effect.tryPromise(() =>
+            NodeFSP.readFile(NodePath.join(workspace, "review-fixture.txt"), "utf8"),
+          ),
+          "unstaged fixture\n",
+        );
+        NodeAssert.equal(
+          yield* Effect.tryPromise(() =>
+            NodeFSP.readFile(NodePath.join(workspace, "untracked-review.txt"), "utf8"),
+          ),
+          "untracked fixture\n",
+        );
+        console.log(
+          "PASS both review scopes use the native sandbox, request no tools and preserve the worktree and index.",
+        );
       }
       if (verifyTasks && native) yield* turn(runtime, thread, 2, "CODEY_TASKS");
       if (verifyQuestions) {
