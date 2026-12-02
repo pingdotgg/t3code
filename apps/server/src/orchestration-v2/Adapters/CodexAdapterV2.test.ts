@@ -10596,6 +10596,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     "retry notification",
     "empty explanation",
     "missing explanation",
+    "explanation overlaps a credential label",
+    "explanation includes Content Too Large",
+    "new completion explanation",
+    "completion changes retryability",
+    "completion clears retryability",
+    "different completion code",
+    "missing completion code",
+    "long explanation",
   ] as const)(
     "shows the misalignment explanation when Codex stops a turn for safety (%s)",
     (source) =>
@@ -10604,7 +10612,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           const nativeThreadId = "native-misalignment-stop";
           const nativeTurnId = "turn-misalignment-stop";
           const detailedExplanation = "Synthetic review explanation for the stopped conversation.";
-          const explanation = `${detailedExplanation} api_key=synthetic-review-secret`;
+          const explanation =
+            source === "explanation overlaps a credential label"
+              ? "Authorization"
+              : source === "explanation includes Content Too Large"
+                ? "The review mentioned Content Too Large in its explanation."
+                : source === "long explanation"
+                  ? "x".repeat(5000)
+                  : `${detailedExplanation} api_key=synthetic-review-secret`;
           const message =
             "This request was blocked by our safety systems. Reason: Synthetic reason.";
           const error = {
@@ -10613,7 +10628,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 ? ""
                 : source === "explanation already in message"
                   ? explanation
-                  : message,
+                  : source === "explanation overlaps a credential label"
+                    ? "Stopped. Authorization: synthetic-private-marker"
+                    : source === "completion clears retryability"
+                      ? "Content Too Large"
+                      : message,
             codexErrorInfo: "misalignmentPolicyViolation",
             additionalDetails:
               source === "explanation already in additional details"
@@ -10640,7 +10659,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                         params: {
                           threadId: nativeThreadId,
                           turnId: nativeTurnId,
-                          willRetry: source === "retry notification",
+                          willRetry:
+                            source === "retry notification" ||
+                            source === "completion changes retryability",
                           error:
                             source === "failed completion after a bare notification" ||
                             source === "completion after long notification"
@@ -10661,13 +10682,29 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                     turn: {
                       ...makeCodexReplayTurn({ id: nativeTurnId, status: "failed" }),
                       error:
-                        source === "notification followed by different completion message"
+                        source === "notification followed by different completion message" ||
+                        source === "completion changes retryability" ||
+                        source === "completion clears retryability"
                           ? {
                               ...error,
-                              message: "The safety review stopped this turn.",
+                              message:
+                                source === "completion changes retryability"
+                                  ? "Content Too Large"
+                                  : "The safety review stopped this turn.",
                               misalignment: null,
                             }
-                          : error,
+                          : source === "new completion explanation"
+                            ? {
+                                ...error,
+                                misalignment: {
+                                  detailedExplanation: "Updated completion explanation.",
+                                },
+                              }
+                            : source === "different completion code"
+                              ? { ...error, codexErrorInfo: "other", misalignment: null }
+                              : source === "missing completion code"
+                                ? { ...error, codexErrorInfo: null, misalignment: null }
+                                : error,
                     },
                   },
                 },
@@ -10688,17 +10725,54 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           const terminal = harness.terminalEvents()[0];
           assert.equal(terminal?.status, "failed");
           if (terminal?.status !== "failed") return;
-          const expectedCount =
-            source === "empty explanation" || source === "missing explanation" ? 0 : 1;
+          const expectedMessage =
+            source === "empty explanation" ||
+            source === "missing explanation" ||
+            source === "different completion code" ||
+            source === "missing completion code"
+              ? message
+              : source === "new completion explanation"
+                ? "Updated completion explanation."
+                : source === "long explanation"
+                  ? `${"x".repeat(4095)}…`
+                  : explanation.replace("synthetic-review-secret", "[REDACTED]");
+          assert.equal(terminal.failure.message, expectedMessage);
           assert.equal(
-            terminal.failure.message.split(detailedExplanation).length - 1,
-            expectedCount,
+            terminal.failure.code,
+            source === "different completion code" ? "other" : "misalignmentPolicyViolation",
           );
-          assert.equal(terminal.failure.code, "misalignmentPolicyViolation");
           assert.equal(terminal.failure.class, "provider_error");
+          assert.equal(
+            terminal.failure.retryable,
+            source === "completion changes retryability"
+              ? false
+              : source === "retry notification"
+                ? true
+                : null,
+          );
           assert.notInclude(terminal.failure.message, "synthetic-review-secret");
+          assert.notInclude(terminal.failure.message, "synthetic-private-marker");
           assert.isAtMost(terminal.failure.message.length, 4096);
-          if (expectedCount === 0) assert.equal(terminal.failure.message, message);
+          if (source === "retry notification" || source === "completion changes retryability") {
+            const runningRetry = harness.events.find(
+              (event) =>
+                event.type === "turn_item.updated" &&
+                event.turnItem.type === "error" &&
+                event.turnItem.status === "running",
+            );
+            assert.equal(runningRetry?.type, "turn_item.updated");
+            if (
+              runningRetry?.type !== "turn_item.updated" ||
+              runningRetry.turnItem.type !== "error"
+            ) {
+              return;
+            }
+            assert.equal(
+              runningRetry.turnItem.failure.message,
+              explanation.replace("synthetic-review-secret", "[REDACTED]"),
+            );
+            assert.equal(runningRetry.turnItem.failure.retryable, true);
+          }
         }).pipe(
           Effect.provide(
             Layer.mergeAll(
