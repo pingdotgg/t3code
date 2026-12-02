@@ -355,10 +355,20 @@ export function PullRequestsPage() {
     regrown: ReadonlyArray<string>;
     /** The turn refreshes a continuation was read under; a later turn makes its cursors stale. */
     turn: string;
-  }>({ key: filterKey, size: PAGE_SIZE, cursors: null, regrown: [], turn: turnRefreshToken });
+    /** Reads that failed before this page, kept as they were asked so Retry can repeat them. */
+    failed: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>>;
+  }>({
+    key: filterKey,
+    size: PAGE_SIZE,
+    cursors: null,
+    regrown: [],
+    turn: turnRefreshToken,
+    failed: [],
+  });
   const pageSize = page.key === filterKey ? page.size : PAGE_SIZE;
   const sentCursors = page.key === filterKey ? page.cursors : null;
   const sentRegrown = page.key === filterKey ? page.regrown : [];
+  const sentFailed = page.key === filterKey ? page.failed : [];
 
   if (page.key !== filterKey) {
     setPage({
@@ -367,6 +377,7 @@ export function PullRequestsPage() {
       cursors: null,
       regrown: [],
       turn: turnRefreshToken,
+      failed: [],
     });
   }
 
@@ -393,7 +404,12 @@ export function PullRequestsPage() {
         },
       ];
     });
-  const listTargets = listTargetsFor(environmentQueries);
+  const pagedTargets = listTargetsFor(environmentQueries);
+  const pagedKeys = new Set(pagedTargets.map((target) => JSON.stringify(target)));
+  const listTargets = [
+    ...pagedTargets,
+    ...sentFailed.filter((target) => !pagedKeys.has(JSON.stringify(target))),
+  ];
   const listQuery = usePullRequestHostList(listTargets);
 
   /**
@@ -671,20 +687,14 @@ export function PullRequestsPage() {
   const canContinue = !showingCarried && Object.keys(nextCursors).length > 0;
   const loadMore = () => {
     if (canContinue) {
-      // An environment whose continuation failed is asked for that page again, so it stays retryable.
-      const cursors = { ...nextCursors };
-      for (const environmentId of listQuery.failed) {
-        const failedCursors = sentCursors?.[environmentId];
-        if (failedCursors !== undefined && cursors[environmentId] === undefined) {
-          cursors[environmentId] = failedCursors;
-        }
-      }
       setPage({
         key: filterKey,
         size: regrown.length === 0 ? pageSize : Math.min(pageSize + PAGE_SIZE, MAX_PAGE_SIZE),
-        cursors,
+        cursors: nextCursors,
         regrown,
         turn: turnRefreshToken,
+        // A failed read has no next cursor; keeping it listed keeps its Retry and its later rows.
+        failed: listQuery.failed,
       });
       return;
     }
@@ -694,6 +704,7 @@ export function PullRequestsPage() {
       cursors: null,
       regrown: [],
       turn: turnRefreshToken,
+      failed: [],
     });
   };
 
@@ -709,6 +720,7 @@ export function PullRequestsPage() {
       ),
       cursors: null,
       turn: turnRefreshToken,
+      failed: [],
     };
   };
   // Every list read refetches itself when a turn completes, but a continuation would refetch only
