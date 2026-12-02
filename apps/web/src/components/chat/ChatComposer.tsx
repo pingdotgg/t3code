@@ -146,6 +146,7 @@ import { ComposerBanner } from "./ComposerBanner";
 import { ComposerSurface } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
+import { useJarvisTellBannerItem } from "../jarvis/jarvisTellBanner";
 import {
   attachmentsToReleaseOnUploadCapabilityLoss,
   composerOtherFilesForPresentation,
@@ -3115,12 +3116,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         },
       ]
     : [];
+  const jarvisTellBanner = useJarvisTellBannerItem(composerDraftTarget);
+  const composerBannerItems = [...props.bannerItems, ...replyBannerItems];
+  if (jarvisTellBanner) composerBannerItems.push(jarvisTellBanner);
   const bannerItems: readonly ComposerBannerStackItem[] =
     runtimeModeCeilingDenial === undefined || activePendingProgress
-      ? [...props.bannerItems, ...replyBannerItems]
+      ? composerBannerItems
       : [
-          ...props.bannerItems,
-          ...replyBannerItems,
+          ...composerBannerItems,
           {
             id: "managed-runtime-mode",
             variant: "warning",
