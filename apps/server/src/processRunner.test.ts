@@ -5,6 +5,7 @@ import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -624,17 +625,8 @@ describe("ProcessRunner.layer", () => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const tmpdir = yield* fs.makeTempDirectoryScoped();
-        const previous = process.env.TMPDIR;
-        yield* Effect.acquireRelease(
-          Effect.sync(() => {
-            process.env.TMPDIR = tmpdir;
-          }),
-          () =>
-            Effect.sync(() => {
-              if (previous === undefined) delete process.env.TMPDIR;
-              else process.env.TMPDIR = previous;
-            }),
-        );
+        vi.stubEnv("TMPDIR", tmpdir);
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
         const runner = Context.get(
           yield* Layer.build(ProcessRunner.layer.pipe(Layer.provide(ProcessLauncher.layerServer))),
           ProcessRunner.ProcessRunner,
