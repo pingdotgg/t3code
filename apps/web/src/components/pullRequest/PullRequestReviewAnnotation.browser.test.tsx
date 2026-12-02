@@ -155,4 +155,7 @@ it("renders the outdated label in the UI language", async () => {
   );
 
   await expect.element(screen.getByText("Veraltet", { exact: true })).toBeVisible();
+  // A message with context and a plural, both from the layer's own catalog entries.
+  await expect.element(screen.getByPlaceholder("Antworten…", { exact: true })).toBeVisible();
+  await expect.element(screen.getByRole("button", { name: "Offen, 1 Kommentar" })).toBeVisible();
 });
