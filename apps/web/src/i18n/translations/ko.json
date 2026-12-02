@@ -6087,6 +6087,7 @@
   "fc18975e50af8dca": "다음 페이지를 불러오지 못했습니다.",
   "283ada62d3847554": "{count, plural, other {프로젝트 {count}개}}",
   "7cae1b414ae74c6b": "지금은 이 트래커를 읽을 수 없습니다.",
+  "5dd4f4419aa3444e": "{environment} · {project}: {message}",
   "beea95f3311c84c0": "이슈 탐색 경로",
   "c0926cae8b3e947a": "먼저 이슈를 선택하세요",
   "86798f07ba2d7f4d": "이슈 검색",

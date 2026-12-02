@@ -1,4 +1,9 @@
-import { EnvironmentId, ProjectId, type IssueListResult } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  IssueTrackerKind,
+  ProjectId,
+  type IssueListResult,
+} from "@t3tools/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -86,7 +91,7 @@ describe("IssuesPage project errors", () => {
     const healthy: IssueListResult = {
       trackers: [
         {
-          tracker: "github",
+          tracker: IssueTrackerKind.make("github"),
           host: "github.com",
           projectCount: 1,
           capabilities: null,
