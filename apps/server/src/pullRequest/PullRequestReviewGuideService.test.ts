@@ -592,13 +592,17 @@ it.layer(layerBase, { excludeTestServices: true })("PullRequestReviewGuideServic
                           : // Git killed mid-checkout keeps the lock it took while registering.
                             execute.pipe(
                               Effect.andThen(
-                                git(repositories.workspace, [
-                                  "worktree",
-                                  "lock",
-                                  "--reason",
-                                  "initializing",
-                                  String(call.args.at(-2)),
-                                ]),
+                                driver.execute({
+                                  operation: "test.git",
+                                  cwd: repositories.workspace,
+                                  args: [
+                                    "worktree",
+                                    "lock",
+                                    "--reason",
+                                    "initializing",
+                                    String(call.args.at(-2)),
+                                  ],
+                                }),
                               ),
                             );
                     return started.pipe(
