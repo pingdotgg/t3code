@@ -551,7 +551,8 @@ const onlyCheckedAtChanged = (
   next.every((provider, index) => {
     const base = held[index];
     if (base === undefined || base.instanceId !== provider.instanceId) return false;
-    if (Date.parse(provider.checkedAt) - Date.parse(base.checkedAt) >= CHECKED_AT_ONLY_REFRESH_MS) {
+    const elapsed = Date.parse(provider.checkedAt) - Date.parse(base.checkedAt);
+    if (!(elapsed >= 0 && elapsed < CHECKED_AT_ONLY_REFRESH_MS)) {
       return false;
     }
     return (

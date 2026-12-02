@@ -432,8 +432,21 @@ export function applyServerProviderDeltas(
     const models = delta.models ?? base?.models;
     const slashCommands = delta.slashCommands ?? base?.slashCommands;
     const skills = delta.skills ?? base?.skills;
+    // Models taken from `base` keep the table their indexes point into.
+    const capabilityTable =
+      delta.models === undefined ? base?.capabilityTable : delta.capabilityTable;
     // A list this reader never held cannot be rebuilt; drop the provider like an unreadable one.
-    return models && slashCommands && skills ? [{ ...delta, models, slashCommands, skills }] : [];
+    return models && slashCommands && skills
+      ? [
+          {
+            ...delta,
+            models,
+            slashCommands,
+            skills,
+            ...(capabilityTable === undefined ? {} : { capabilityTable }),
+          },
+        ]
+      : [];
   });
 }
 

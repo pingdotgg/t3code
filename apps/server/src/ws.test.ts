@@ -1784,6 +1784,17 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
     );
     yield* server.write(0, { _tag: "Ack", requestId: lightRequest });
 
+    // A backward checkedAt change is emitted immediately instead of being suppressed.
+    yield* Queue.offer(providerChanges, [{ ...heavy, checkedAt: "2026-10-25T00:09:00.000Z" }]);
+    yield* Queue.take(pulled);
+    yield* TestClock.adjust("1 second");
+    const backward = (yield* Queue.take(responses)) as ServerConfigStreamEvent;
+    if (backward.type !== "providerStatusDeltas") {
+      return yield* Effect.die("Expected provider deltas");
+    }
+    assert.equal(backward.payload.providers[0]?.checkedAt, "2026-10-25T00:09:00.000Z");
+    yield* server.write(0, { _tag: "Ack", requestId: lightRequest });
+
     // A changed description changes the digest, so the client loads the lists again.
     yield* Queue.offer(providerChanges, [
       {
