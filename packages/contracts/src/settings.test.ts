@@ -55,6 +55,25 @@ it("drops theme defaults from a client's settings patch", () => {
   ).toEqual({ newWorktreesStartFromOrigin: false });
 });
 
+describe("decision cards setting", () => {
+  it("defaults decisionCardsEnabled to false and accepts patches", () => {
+    expect(decodeClientSettings({}).decisionCardsEnabled).toBe(false);
+    expect(decodeClientSettingsPatch({ decisionCardsEnabled: true })).toEqual({
+      decisionCardsEnabled: true,
+    });
+  });
+});
+
+describe("bot memory markdown editor setting", () => {
+  it("defaults botMemoryMarkdownEditorEnabled to false and accepts patches", () => {
+    const decoded = decodeClientSettings({});
+    expect(decoded.botMemoryMarkdownEditorEnabled).toBe(false);
+    expect(decodeClientSettingsPatch({ botMemoryMarkdownEditorEnabled: true })).toEqual({
+      botMemoryMarkdownEditorEnabled: true,
+    });
+  });
+});
+
 describe("storage cleanup settings", () => {
   it("keeps cleanup disabled for existing installations", () => {
     expect(decodeServerSettings({}).worktreeCleanup).toBeNull();
@@ -342,6 +361,16 @@ describe("ClientSettings notifications", () => {
   });
 });
 
+describe("ClientSettings bot exceptions inbox", () => {
+  it("requires opt-in when existing settings omit it", () => {
+    expect(decodeClientSettings({}).botExceptionsInboxEnabled).toBe(false);
+    expect(decodeClientSettingsPatch({})).not.toHaveProperty("botExceptionsInboxEnabled");
+    expect(
+      decodeClientSettings({ botExceptionsInboxEnabled: true }).botExceptionsInboxEnabled,
+    ).toBe(true);
+  });
+});
+
 describe("ClientSettings quit confirmation", () => {
   it.each([
     [true, "hold"],
@@ -563,5 +592,37 @@ describe("server model preferences", () => {
     const input = { favorites: [], providerModelPreferences: {} };
     expect(encodeServerSettings(decodeServerSettings(input))).toMatchObject(input);
     expect(decodeServerSettingsPatch(input)).toEqual(input);
+  });
+});
+
+it("server settings decode botRunReportsEnabled defaulting to false", () => {
+  const decoded = decodeServerSettings({});
+  expect(decoded.botRunReportsEnabled).toBe(false);
+  const patched = decodeServerSettingsPatch({ botRunReportsEnabled: true });
+  expect(patched.botRunReportsEnabled).toBe(true);
+});
+
+describe("scheduled task quick-add setting", () => {
+  it("defaults off for existing installations", () => {
+    expect(decodeClientSettings({}).scheduledTaskQuickAddEnabled).toBe(false);
+  });
+
+  it("accepts a boolean patch", () => {
+    expect(
+      decodeClientSettingsPatch({ scheduledTaskQuickAddEnabled: true })
+        .scheduledTaskQuickAddEnabled,
+    ).toBe(true);
+  });
+});
+
+describe("in-flight panel setting", () => {
+  it("defaults off for existing installations", () => {
+    expect(decodeClientSettings({}).inFlightPanelEnabled).toBe(false);
+  });
+
+  it("accepts a boolean patch", () => {
+    expect(decodeClientSettingsPatch({ inFlightPanelEnabled: true }).inFlightPanelEnabled).toBe(
+      true,
+    );
   });
 });

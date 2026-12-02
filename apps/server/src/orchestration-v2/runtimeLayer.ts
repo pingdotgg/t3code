@@ -2,6 +2,7 @@ import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
+import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
@@ -37,9 +38,11 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as BotStore from "../bots/BotStore.ts";
 import * as MemoryProvenanceService from "../bots/MemoryProvenanceService.ts";
 import * as BotService from "../bots/BotService.ts";
+import * as UnattendedBudgetService from "../bots/UnattendedBudgetService.ts";
 import * as BotImportService from "../bots/import/BotImportService.ts";
 import * as PipelineService from "../bots/PipelineService.ts";
 import * as PipelineStore from "../bots/PipelineStore.ts";
+import * as RunReportService from "../bots/RunReportService.ts";
 import * as TeamService from "../bots/TeamService.ts";
 import * as TeamStore from "../bots/TeamStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -72,6 +75,7 @@ import * as ThreadLaunchService from "./ThreadLaunchService.ts";
 import * as ThreadForkService from "./ThreadForkService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as DowntimeRecoveryService from "../bots/DowntimeRecoveryService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
@@ -352,11 +356,67 @@ const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
 const layerSecretRequestsProvided = SecretRequests.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
 );
+// One shared budget-ledger instance: exported for the runtime and visible to
+// the bot hook, which reads it optionally so tests without it stay unchanged.
+const layerUnattendedBudgetProvided = UnattendedBudgetService.layer;
 const layerBotHookProvided = BotService.botHookLayer.pipe(
   Layer.provide(
-    Layer.mergeAll(layerBotStoreProvided, layerTeamStoreProvided, layerOrchestratorProvided),
+    Layer.mergeAll(
+      layerBotStoreProvided,
+      layerTeamStoreProvided,
+      layerOrchestratorProvided,
+      layerUnattendedBudgetProvided,
+    ),
   ),
 );
+// The recovery hook feeds the ledger service; only a deliberate resume reaches back
+// into the scheduled-task service, and that requirement sits on the resume effect
+// itself, so the layer graph stays acyclic.
+const layerDowntimeRecoveryProvided = DowntimeRecoveryService.layer;
+const layerRecoveryHookProvided = Layer.unwrap(
+  Effect.gen(function* () {
+    const service = yield* DowntimeRecoveryService.DowntimeRecoveryService;
+    // Recording is best-effort: a ledger hiccup must never break the scheduler.
+    return Layer.succeed(ScheduledTaskService.ScheduledTaskRecoveryHook, {
+      onMissedOccurrence: Effect.fn("ScheduledTaskRecoveryHook.onMissedOccurrence")((input) =>
+        service.recordMissedOccurrence(input).pipe(Effect.ignore),
+      ),
+      onInterruptedOnRestart: Effect.fn("ScheduledTaskRecoveryHook.onInterruptedOnRestart")(
+        (input) => service.recordInterruptedOnRestart(input).pipe(Effect.ignore),
+      ),
+    });
+  }),
+).pipe(Layer.provide(layerDowntimeRecoveryProvided));
+const layerRunReportServiceProvided = RunReportService.layer.pipe(
+  Layer.provide(Layer.mergeAll(layerWorkflowsProvided)),
+);
+// The hook publishes through the report service; the service never depends on
+// scheduled tasks, so there is no layer cycle. A disabled feature rejects the
+// publish, which the hook swallows as a no-op.
+const layerScheduledTaskRunReportHookProvided = Layer.unwrap(
+  Effect.gen(function* () {
+    const reports = yield* RunReportService.RunReportService;
+    const onTaskRunFinished: ScheduledTaskService.ScheduledTaskRunReportHookShape["onTaskRunFinished"] =
+      (input) =>
+        reports
+          .publish({
+            dedupeKey: input.dedupeKey,
+            sourceKind: "scheduled_task",
+            sourceId: input.task.id,
+            title: input.task.title,
+            outcome: input.outcome,
+            summary: input.summary,
+            projectId: input.task.projectId,
+            scheduledTaskId: input.task.id,
+            ...(input.task.botId === undefined ? {} : { botId: input.task.botId }),
+            ...(input.threadId === null ? {} : { threadId: input.threadId }),
+            evidence: input.evidence,
+          })
+          .pipe(Effect.asVoid, Effect.ignore);
+    return Layer.succeed(ScheduledTaskService.ScheduledTaskRunReportHook, { onTaskRunFinished });
+  }),
+).pipe(Layer.provide(layerRunReportServiceProvided));
+
 const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -365,6 +425,8 @@ const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
       layerManagedProjectFoldersProvided,
       layerSecretRequestsProvided,
       layerBotHookProvided,
+      layerRecoveryHookProvided,
+      layerScheduledTaskRunReportHookProvided,
     ),
   ),
 );
@@ -505,7 +567,10 @@ export const layerProduction = Layer.mergeAll(
   layerTeamServiceProvided,
   layerPipelineServiceProvided,
   layerBotServiceProvided,
+  layerRunReportServiceProvided,
   layerBotImportProvided,
+  layerUnattendedBudgetProvided,
+  layerDowntimeRecoveryProvided,
   layerWorkflowsProvided,
   layerScratchThreadPromotionProvided,
   layerSecretRequestsProvided,

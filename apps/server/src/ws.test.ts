@@ -136,8 +136,10 @@ import * as ReviewService from "./review/ReviewService.ts";
 import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as BotService from "./bots/BotService.ts";
 import * as MemoryProvenanceService from "./bots/MemoryProvenanceService.ts";
+import * as RunReportService from "./bots/RunReportService.ts";
 import * as BotImportService from "./bots/import/BotImportService.ts";
 import * as PipelineService from "./bots/PipelineService.ts";
+import * as DowntimeRecoveryService from "./bots/DowntimeRecoveryService.ts";
 import * as TeamService from "./bots/TeamService.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
@@ -896,9 +898,20 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(ReviewService.ReviewService)({}),
   Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
   Layer.mock(BotService.BotService)({}),
+  Layer.effect(
+    RunReportService.RunReportService,
+    Effect.map(
+      PubSub.unbounded<import("@t3tools/contracts").BotRunReport>(),
+      (notifications) =>
+        ({
+          notifications,
+        }) as unknown as RunReportService.RunReportService["Service"],
+    ),
+  ),
   Layer.mock(BotImportService.BotImportService)({}),
   Layer.mock(TeamService.TeamService)({}),
   Layer.mock(PipelineService.PipelineService)({}),
+  Layer.mock(DowntimeRecoveryService.DowntimeRecoveryService)({}),
   Workflows.layerDisabled,
   Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
   Layer.mock(SecretRequests.SecretRequests)({}),

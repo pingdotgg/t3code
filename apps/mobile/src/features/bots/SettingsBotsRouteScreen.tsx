@@ -1,6 +1,8 @@
 import { msg, T, useGT } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
+import { AsyncResult } from "effect/reactivity";
+import { mobilePreferencesAtom } from "../../state/preferences";
 import {
   BOT_AVATAR_COLORS,
   BOT_AVATAR_SHAPES,
@@ -75,6 +77,7 @@ import {
   scheduledTaskDefaultModel,
 } from "../settings/scheduledTaskDraft";
 import { BotAvatarView } from "./BotAvatarView";
+import { BotMemoryMarkdownField } from "./BotMemoryMarkdownField";
 import { EnvironmentTeamsPipelines } from "./EnvironmentTeamsPipelines";
 
 const APPROVAL_MODES: ReadonlyArray<{
@@ -1063,6 +1066,9 @@ export function SettingsBotRouteScreen({ route }: StaticScreenProps<BotRoutePara
   const [skillBusy, setSkillBusy] = useState(false);
   const soulBytes = new TextEncoder().encode(form?.soul ?? "").length;
   const memoryBytes = new TextEncoder().encode(form?.memory ?? "").length;
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const memoryEditorEnabled =
+    AsyncResult.isSuccess(preferences) && preferences.value.botMemoryMarkdownEditorEnabled === true;
   const automationCount =
     botId === null ? 0 : (tasks.data?.tasks.filter((task) => task.botId === botId).length ?? 0);
 
@@ -1487,14 +1493,24 @@ export function SettingsBotRouteScreen({ route }: StaticScreenProps<BotRoutePara
                 </Text>
               }
             >
-              <FormField
-                label={gt("MEMORY.md")}
-                value={form.memory ?? ""}
-                placeholder={gt("Facts and lessons this bot keeps between runs.")}
-                multiline
-                disabled={!canOperate || saving}
-                onChange={(memory) => set({ memory })}
-              />
+              {memoryEditorEnabled ? (
+                <BotMemoryMarkdownField
+                  label={gt("MEMORY.md")}
+                  value={form.memory ?? ""}
+                  placeholder={gt("Facts and lessons this bot keeps between runs.")}
+                  disabled={!canOperate || saving}
+                  onChange={(memory) => set({ memory })}
+                />
+              ) : (
+                <FormField
+                  label={gt("MEMORY.md")}
+                  value={form.memory ?? ""}
+                  placeholder={gt("Facts and lessons this bot keeps between runs.")}
+                  multiline
+                  disabled={!canOperate || saving}
+                  onChange={(memory) => set({ memory })}
+                />
+              )}
               <Pressable
                 accessibilityRole="button"
                 disabled={!canOperate || saving || (form.memory ?? "").length === 0}

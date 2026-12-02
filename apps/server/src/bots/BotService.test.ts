@@ -13,6 +13,7 @@ import {
   TeamId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -28,6 +29,13 @@ import * as ServerConfig from "../config.ts";
 import * as ScheduledTasks from "../scheduledTasks/ScheduledTaskService.ts";
 import * as BotStore from "./BotStore.ts";
 import * as BotService from "./BotService.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import { layer as budgetLayer, UnattendedBudgetService } from "./UnattendedBudgetService.ts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  DEFAULT_UNATTENDED_WORK_PROFILE,
+  type UnattendedWorkProfile,
+} from "@t3tools/contracts";
 import * as PipelineStore from "./PipelineStore.ts";
 import * as TeamStore from "./TeamStore.ts";
 
@@ -392,4 +400,288 @@ it.effect("refuses to delete a bot a team or pipeline still uses", () =>
       expect(listed.bots.map((bot) => bot.id)).not.toContain("free-bot");
     }),
   ),
+);
+
+const unattendedOn = (over: Partial<UnattendedWorkProfile> = {}): UnattendedWorkProfile => ({
+  ...DEFAULT_UNATTENDED_WORK_PROFILE,
+  enabled: true,
+  ...over,
+});
+
+const settingsMock = (enabled: boolean) =>
+  Layer.mock(ServerSettings.ServerSettingsService)({
+    getSettings: Effect.succeed({
+      ...DEFAULT_SERVER_SETTINGS,
+      botUnattendedProfileEnabled: enabled,
+    }),
+  });
+
+/** withService plus a settings mock, so the unattended feature flag can be turned on. */
+const withServiceAndSettings = <A, E>(
+  enabled: boolean,
+  seen: Harness,
+  body: Effect.Effect<
+    A,
+    E,
+    | BotService.BotService
+    | BotStore.BotStore
+    | TeamStore.TeamStore
+    | PipelineStore.PipelineStore
+    | FileSystem.FileSystem
+    | Path.Path
+    | Scope.Scope
+  >,
+) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "simplycode-botsvc-" });
+    const botStoreLayer = BotStore.layer.pipe(
+      Layer.provideMerge(
+        ServerConfig.layerTest(process.cwd(), baseDir).pipe(Layer.provideMerge(NodeServices.layer)),
+      ),
+    );
+    const teamStoreLayer = TeamStore.layer.pipe(
+      Layer.provideMerge(
+        ServerConfig.layerTest(process.cwd(), baseDir).pipe(Layer.provideMerge(NodeServices.layer)),
+      ),
+    );
+    const pipelineStoreLayer = PipelineStore.layer.pipe(
+      Layer.provideMerge(
+        ServerConfig.layerTest(process.cwd(), baseDir).pipe(Layer.provideMerge(NodeServices.layer)),
+      ),
+    );
+    const scheduledTasksMock = Layer.mock(ScheduledTasks.ScheduledTaskService)({
+      list: () => Effect.succeed({ tasks: [] }),
+    });
+    const threadLaunchMock = Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+      launch: (input) =>
+        Effect.sync(() => {
+          seen.launches.push({
+            commandId: input.commandId,
+            text: input.initialMessage?.text ?? "",
+            runtimeMode: input.runtimeMode,
+            title: input.title,
+            workspaceConfined: input.workspaceConfined,
+          });
+          return { threadId: `thread-${++launchSequence}` } as never;
+        }),
+    });
+    const orchestratorMock = Layer.mock(Orchestrator.OrchestratorV2)({
+      dispatch: () => Effect.succeed(undefined as never),
+    });
+    const projectStoreMock = Layer.mock(ProjectStore.ProjectStoreV2)({
+      get: (projectId) => Effect.succeedSome({ id: projectId } as never),
+    });
+    const serviceLayer = BotService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          botStoreLayer,
+          teamStoreLayer,
+          pipelineStoreLayer,
+          scheduledTasksMock,
+          threadLaunchMock,
+          orchestratorMock,
+          projectStoreMock,
+          settingsMock(enabled),
+        ),
+      ),
+    );
+    return yield* body.pipe(
+      Effect.provide(
+        Layer.mergeAll(serviceLayer, botStoreLayer, teamStoreLayer, pipelineStoreLayer),
+      ),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
+
+it.effect(
+  "with the feature on, an active unattended profile rejects Full access and persists otherwise",
+  () =>
+    withServiceAndSettings(
+      true,
+      harness(),
+      Effect.gen(function* () {
+        const service = yield* BotService.BotService;
+        const rejected = yield* service
+          .upsert(
+            upsertInput({
+              name: "Full Bot",
+              approvalMode: "full",
+              unattendedProfile: unattendedOn(),
+            }),
+          )
+          .pipe(Effect.result);
+        expect(rejected._tag).toBe("Failure");
+        if (rejected._tag === "Failure") {
+          expect(String(rejected.failure)).toContain("Full access");
+        }
+
+        const created = yield* service.upsert(
+          upsertInput({ name: "Ask Bot", approvalMode: "ask", unattendedProfile: unattendedOn() }),
+        );
+        expect(created.bot.unattendedProfile?.enabled).toBe(true);
+        expect(created.bot.unattendedProfile?.integrationAccess).toBe("read_only");
+
+        // An update that omits the profile keeps the stored one, and still
+        // cannot switch the bot to Full access.
+        const rejectedUpdate = yield* service
+          .upsert(upsertInput({ id: created.bot.id, approvalMode: "full" }))
+          .pipe(Effect.result);
+        expect(rejectedUpdate._tag).toBe("Failure");
+        const still = yield* service.get({ id: created.bot.id });
+        expect(still.bot.approvalMode).toBe("ask");
+        expect(still.bot.unattendedProfile?.enabled).toBe(true);
+      }),
+    ),
+);
+
+it.effect("with the feature off, Full access saves exactly as before", () =>
+  withServiceAndSettings(
+    false,
+    harness(),
+    Effect.gen(function* () {
+      const service = yield* BotService.BotService;
+      const created = yield* service.upsert(
+        upsertInput({ name: "Full Bot", approvalMode: "full", unattendedProfile: unattendedOn() }),
+      );
+      expect(created.bot.approvalMode).toBe("full");
+    }),
+  ),
+);
+
+it.effect("the hook confines unattended bots and blocks them when the budget is exhausted", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "simplycode-botsvc-" });
+    const configLayer = ServerConfig.layerTest(process.cwd(), baseDir).pipe(
+      Layer.provideMerge(NodeServices.layer),
+    );
+    const botStoreLayer = BotStore.layer.pipe(Layer.provideMerge(configLayer));
+    const teamStoreLayer = TeamStore.layer.pipe(Layer.provideMerge(configLayer));
+    const orchestratorMock = Layer.mock(Orchestrator.OrchestratorV2)({
+      dispatch: () => Effect.succeed(undefined as never),
+    });
+    const budgetTestLayer = budgetLayer.pipe(Layer.provideMerge(configLayer));
+    const hookLayer = BotService.botHookLayer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          botStoreLayer,
+          teamStoreLayer,
+          orchestratorMock,
+          budgetTestLayer,
+          settingsMock(true),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const store = yield* BotStore.BotStore;
+      const budget = yield* UnattendedBudgetService;
+      yield* store.write({
+        ...profileFixture("bot-one"),
+        approvalMode: "ask",
+        unattendedProfile: unattendedOn({ maxRunsPerDay: 1, maxConcurrentRuns: 10 }),
+      });
+      const hook = yield* ScheduledTasks.ScheduledTaskBotHook;
+      const task = taskWith("task-a", "bot-one");
+
+      expect(yield* hook.workspaceConfined(task)).toBe(true);
+      expect(yield* hook.blocked(task)).toBeUndefined();
+
+      // One recorded start inside the window exhausts a one-run daily budget.
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      yield* budget.recordRunStarted({ botId: "bot-one" as never, runKey: "run-1", nowMs });
+      const reason = yield* hook.blocked(task);
+      expect(reason).toContain("at most 1 run");
+
+      const prompt = yield* hook.prompt(task, "Do the rounds.", {
+        freshContext: true,
+        launching: true,
+      });
+      expect(prompt).toContain("unattended under a work profile");
+      expect(prompt).toContain("read-only");
+    }).pipe(
+      Effect.provide(Layer.mergeAll(hookLayer, botStoreLayer, budgetTestLayer)),
+      Effect.scoped,
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("the hook leaves bots without the feature untouched", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "simplycode-botsvc-" });
+    const configLayer = ServerConfig.layerTest(process.cwd(), baseDir).pipe(
+      Layer.provideMerge(NodeServices.layer),
+    );
+    const botStoreLayer = BotStore.layer.pipe(Layer.provideMerge(configLayer));
+    const teamStoreLayer = TeamStore.layer.pipe(Layer.provideMerge(configLayer));
+    const orchestratorMock = Layer.mock(Orchestrator.OrchestratorV2)({
+      dispatch: () => Effect.succeed(undefined as never),
+    });
+    const hookLayer = BotService.botHookLayer.pipe(
+      Layer.provide(Layer.mergeAll(botStoreLayer, teamStoreLayer, orchestratorMock)),
+    );
+    yield* Effect.gen(function* () {
+      const store = yield* BotStore.BotStore;
+      // No settings service in this graph at all: the guardrails stay off.
+      yield* store.write({
+        ...profileFixture("bot-one"),
+        approvalMode: "full",
+        unattendedProfile: unattendedOn(),
+      });
+      const hook = yield* ScheduledTasks.ScheduledTaskBotHook;
+      const task = taskWith("task-a", "bot-one");
+      expect(yield* hook.blocked(task)).toBeUndefined();
+      expect(yield* hook.workspaceConfined(task)).toBe(true);
+    }).pipe(Effect.provide(Layer.mergeAll(hookLayer, botStoreLayer)), Effect.scoped);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("afterLaunch reserves a concurrency slot that onRunFinished releases", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "simplycode-botsvc-" });
+    const configLayer = ServerConfig.layerTest(process.cwd(), baseDir).pipe(
+      Layer.provideMerge(NodeServices.layer),
+    );
+    const botStoreLayer = BotStore.layer.pipe(Layer.provideMerge(configLayer));
+    const teamStoreLayer = TeamStore.layer.pipe(Layer.provideMerge(configLayer));
+    const orchestratorMock = Layer.mock(Orchestrator.OrchestratorV2)({
+      dispatch: () => Effect.succeed(undefined as never),
+    });
+    const budgetTestLayer = budgetLayer.pipe(Layer.provideMerge(configLayer));
+    const hookLayer = BotService.botHookLayer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          botStoreLayer,
+          teamStoreLayer,
+          orchestratorMock,
+          budgetTestLayer,
+          settingsMock(true),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const store = yield* BotStore.BotStore;
+      yield* store.write({
+        ...profileFixture("bot-one"),
+        approvalMode: "ask",
+        unattendedProfile: unattendedOn({ maxConcurrentRuns: 1, maxRunsPerDay: 10 }),
+      });
+      const hook = yield* ScheduledTasks.ScheduledTaskBotHook;
+      const task = taskWith("task-a", "bot-one");
+      const threadId = ThreadId.make("thread-1");
+
+      expect(yield* hook.blocked(task)).toBeUndefined();
+      yield* hook.afterLaunch(task, threadId);
+      const whileActive = yield* hook.blocked(task);
+      expect(whileActive).toContain("at most 1 at once");
+
+      expect(hook.onRunFinished).toBeDefined();
+      yield* hook.onRunFinished!(task, threadId);
+      expect(yield* hook.blocked(task)).toBeUndefined();
+    }).pipe(
+      Effect.provide(Layer.mergeAll(hookLayer, botStoreLayer, budgetTestLayer)),
+      Effect.scoped,
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

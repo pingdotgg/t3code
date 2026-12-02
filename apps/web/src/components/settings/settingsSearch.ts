@@ -514,6 +514,30 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta folders project tree classic sidebar")],
   },
   {
+    id: "decision-cards",
+    title: msg("Decision cards"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta labs decision cards approvals choices assistant messages")],
+  },
+  {
+    id: "bot-memory-markdown-editor",
+    title: msg("Markdown memory editor"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta labs bot memory markdown editor blocks preview source memory.md")],
+  },
+  {
+    id: "scheduled-task-quick-add",
+    title: msg("Scheduled task quick add"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta natural language quick add schedule english romanian cron automation")],
+  },
+  {
+    id: "in-flight-panel",
+    title: msg("In-flight panel"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta in-flight active running waiting needs you bots workflows monitor")],
+  },
+  {
     id: "boring-sidebar-multiline",
     title: msg("Two-line folder rows"),
     to: "/settings/labs",
@@ -579,6 +603,46 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/labs",
     scope: "environment",
     searchTerms: [msg("beta bot memory proposal review accept provenance soul")],
+  },
+  {
+    id: "bot-exceptions-inbox",
+    title: msg("Bot exceptions inbox"),
+    to: "/settings/labs",
+    searchTerms: [msg("beta bots inbox exceptions questions failures deliveries approve resume")],
+  },
+  {
+    id: "bot-unattended-profile",
+    title: msg("Unattended work profile"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [
+      msg("beta bot unattended guardrails read only least privilege budget run limits concurrency"),
+    ],
+  },
+  {
+    id: "bot-downtime-recovery",
+    title: msg("Downtime recovery"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [
+      msg("beta downtime recovery missed scheduled tasks server offline restart resume catch up"),
+    ],
+  },
+  {
+    id: "bot-verification-evidence",
+    title: msg("Verification with evidence"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [
+      msg("beta verification evidence checker deterministic tests verified unconfirmed pipeline"),
+    ],
+  },
+  {
+    id: "bot-run-reports",
+    title: msg("Bot run reports"),
+    to: "/settings/labs",
+    scope: "environment",
+    searchTerms: [msg("beta bot run reports outcome scheduled task workflow notification resume")],
   },
   {
     id: "prompt-suggestions-beta",

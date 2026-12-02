@@ -8,7 +8,10 @@ vi.mock("../../env", () => ({
   isElectron: true,
 }));
 vi.mock("./useBotsEnvironment", () => ({
-  useBotsEnvironment: () => ({ connected: [], environmentId: null }),
+  useBotsEnvironment: () => ({
+    connected: [{ environmentId: "env-1", label: "Local" }],
+    environmentId: "env-1",
+  }),
 }));
 vi.mock("../../state/query", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../state/query")>()),
@@ -31,6 +34,23 @@ describe("BotsPage", () => {
     });
   });
 
+  it("does not render the exceptions inbox while the lab is off", async () => {
+    await using _screen = await render(<BotsPage />);
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("No bots yet");
+    });
+    expect(document.body.textContent).not.toContain("Exceptions inbox");
+  });
+
+  it("does not render run reports when botRunReportsEnabled is off", async () => {
+    await using _screen = await render(<BotsPage />);
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("No bots yet");
+    });
+    expect(document.querySelector("[data-testid='bot-run-reports-panel']")).toBeNull();
+    expect(document.body.textContent).not.toContain("Run reports");
+  });
+
   it("does not render the bot profile panel by default", async () => {
     await using _screen = await render(<BotsPage />);
     await vi.waitFor(() => {
@@ -43,5 +63,13 @@ describe("BotsPage", () => {
     await using screen = await render(<BotsPage />);
     await expect.element(screen.getByText("No bots yet")).toBeVisible();
     expect(document.body.textContent).not.toContain("Memory proposals");
+  });
+
+  it("does not render the in-flight panel when the setting is off by default", async () => {
+    await using _screen = await render(<BotsPage />);
+    await vi.waitFor(() => {
+      expect(document.body.textContent).toContain("No bots yet");
+    });
+    expect(document.body.textContent).not.toContain("In-flight");
   });
 });
