@@ -1072,7 +1072,7 @@ describe("buildThreadFeed", () => {
     ]);
   });
 
-  it("folds trailing blank replies and treats subagent items as real work", () => {
+  it("drops blank replies and treats subagent items as real work", () => {
     const subagent: OrchestrationV2TurnItem = {
       ...base("item-subagent", "2026-06-20T00:00:02.000Z", 2),
       type: "subagent",
@@ -1084,44 +1084,35 @@ describe("buildThreadFeed", () => {
       prompt: "Review the diff",
       result: "Approved",
     };
-    const feed = buildThreadFeed([
-      projected(userMessage(), 0),
-      projected(
-        {
-          ...assistantMessage("2026-06-20T00:00:01.500Z"),
-          id: TurnItemId.make("item-plan"),
-          messageId: MessageId.make("message-plan"),
-          text: "Round 2 scope covers the fold guard in client-runtime, the web and mobile timeline mappers, and the ACP closing-segment narration filter before we open the pull request for review.",
-        },
-        1,
-      ),
-      projected(subagent, 2),
-      projected(
-        {
-          ...assistantMessage("2026-06-20T00:00:03.000Z"),
-          id: TurnItemId.make("item-final"),
-          messageId: MessageId.make("message-final"),
-          text: "Both reviewers approved. No changes needed.",
-        },
-        3,
-      ),
-      projected(
-        {
-          ...assistantMessage("2026-06-20T00:00:04.000Z"),
-          id: TurnItemId.make("item-blank"),
-          messageId: MessageId.make("message-blank"),
-          text: "   ",
-        },
-        4,
-      ),
-    ]);
+    const reply = (id: string, updatedAt: string, text: string) => ({
+      ...assistantMessage(updatedAt),
+      id: TurnItemId.make(`item-${id}`),
+      messageId: MessageId.make(`message-${id}`),
+      text,
+    });
+    // Long enough to be kept when nothing but housekeeping follows it.
+    const plan = reply(
+      "plan",
+      "2026-06-20T00:00:01.500Z",
+      "Round 2 scope covers the fold guard in client-runtime, the web and mobile timeline mappers, and the ACP closing-segment narration filter. Both reviewers get the same brief before we open the pull request.",
+    );
+    const presentedIds = (...work: OrchestrationV2TurnItem[]) =>
+      deriveThreadFeedPresentation(
+        buildThreadFeed(
+          [
+            userMessage(),
+            plan,
+            ...work,
+            reply("final", "2026-06-20T00:00:03.000Z", "Both reviewers approved."),
+            reply("blank", "2026-06-20T00:00:04.000Z", "   "),
+          ].map((item, index) => projected(item, index)),
+        ),
+        null,
+        new Set(),
+      ).map((entry) => entry.id);
 
-    const presented = deriveThreadFeedPresentation(feed, null, new Set());
-    expect(presented.map((entry) => entry.id)).toEqual([
-      "message-user",
-      "run-fold:run-1",
-      "message-final",
-    ]);
+    expect(presentedIds()).toEqual(["message-user", "message-plan", "message-final"]);
+    expect(presentedIds(subagent)).toEqual(["message-user", "run-fold:run-1", "message-final"]);
   });
 
   it("keeps a substantive reply visible before a trailing watch_pull_request wrap-up", () => {

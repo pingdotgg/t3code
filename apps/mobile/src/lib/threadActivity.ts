@@ -1311,7 +1311,7 @@ function feedEntryToTurnFoldReplyEntries(entry: ThreadFeedEntry): TurnFoldReplyE
       return { kind: "other" };
     });
   }
-  if (entry.type === "html-render" || entry.type === "mcp-app") {
+  if (entry.type === "html-render" || entry.type === "mcp-app" || entry.type === "sent-message") {
     return [{ kind: "tool" }];
   }
   return [{ kind: "other" }];

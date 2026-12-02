@@ -1176,7 +1176,7 @@ function timelineEntryToTurnFoldReplyEntry(entry: TimelineEntry): TurnFoldReplyE
       return { kind: "tool" };
     }
   }
-  if (entry.kind === "html-render" || entry.kind === "mcp-app") {
+  if (entry.kind === "html-render" || entry.kind === "mcp-app" || entry.kind === "sent-message") {
     return { kind: "tool" };
   }
   return { kind: "other" };
@@ -1279,12 +1279,12 @@ function turnGroupIsStreaming(group: TurnGroup): boolean {
 function deriveFoldRetainedAssistantEntryIds(
   timelineEntries: ReadonlyArray<TimelineEntry>,
 ): ReadonlySet<string> {
-  // Embedded results never fold, but they are work between two replies.
+  // Result cards never fold, but they are work between two replies.
   const { groupsByRunId } = groupTimelineEntriesByTurn(
     timelineEntries,
     (entry, runlessKey, responseKey) =>
       timelineEntryFoldRunId(entry, runlessKey) ??
-      (entry.kind === "html-render" || entry.kind === "mcp-app"
+      (entry.kind === "html-render" || entry.kind === "mcp-app" || entry.kind === "sent-message"
         ? (entry.runId ?? responseKey)
         : null),
   );

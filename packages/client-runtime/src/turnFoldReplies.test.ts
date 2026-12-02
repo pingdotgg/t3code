@@ -44,137 +44,72 @@ describe("turnFoldReplies", () => {
     expect([...selectRetainedTurnFoldAssistantIds(noisySteer)]).toEqual([]);
   });
 
-  it("keeps an overshadowed substantive answer before a thin wrap-up", () => {
-    const trailingWatch: TurnFoldReplyEntry[] = [
-      {
-        kind: "assistant",
-        id: "summary",
-        text: "Closed #25391, #24213, and #16016 as fixed, plus #16252 since it no longer occurs, each with a reason comment; #25623 was already closed, and #25632 is now updated with main merged in at 0a511f7.",
-      },
-      { kind: "tool", toolName: "mcp__t3-code__watch_pull_request" },
-      { kind: "assistant", id: "note", text: "The watch is on." },
-      {
-        kind: "assistant",
-        id: "wrap",
-        text: "Watching #25632. I'll continue when Sol's review arrives.",
-      },
+  describe("a short sign-off after an answer", () => {
+    const answer = {
+      kind: "assistant",
+      id: "answer",
+      text: "Closed #25391, #24213, and #16016 as fixed, plus #16252 since it no longer occurs, each with a reason comment; #25623 was already closed, and #25632 is now updated with main merged in at 0a511f7.",
+    } as const;
+    const watch = { kind: "tool", toolName: "mcp__t3-code__watch_pull_request" } as const;
+    const retained = (...entries: TurnFoldReplyEntry[]) => [
+      ...selectRetainedTurnFoldAssistantIds([
+        ...entries,
+        { kind: "assistant", id: "final", text: "Watching #25632." },
+      ]),
     ];
-    expect([...selectRetainedTurnFoldAssistantIds(trailingWatch)]).toEqual(["summary"]);
-  });
 
-  it("does not unfold explicit commentary, WIP narration, or drafts before a full final answer", () => {
-    const explicitCommentary: TurnFoldReplyEntry[] = [
-      {
-        kind: "assistant",
-        id: "c1",
-        phase: "commentary",
-        text: "### Draft findings\n\n- Finding 1 with lots of detail about the build failure and rollback steps.\n- Finding 2 covering memory usage.",
-      },
-      { kind: "tool" },
-      { kind: "assistant", id: "final", text: "Done." },
-    ];
-    expect([...selectRetainedTurnFoldAssistantIds(explicitCommentary)]).toEqual([]);
+    it("keeps the answer when only housekeeping separates them", () => {
+      expect(retained(answer, watch)).toEqual(["answer"]);
+      expect(retained(answer, { kind: "reasoning" }, { kind: "other" })).toEqual(["answer"]);
+      expect(
+        retained(answer, watch, { kind: "assistant", id: "note", text: "The watch is on." }),
+      ).toEqual(["answer"]);
+      expect(
+        retained({ ...answer, text: `Let me know if you want changes. ${answer.text}` }, watch),
+      ).toEqual(["answer"]);
+      // A long structured reply is an answer even when it opens like a progress note.
+      expect(
+        retained(
+          {
+            ...answer,
+            text: `I'm reviewing the diff. Findings:\n\n- **Finding 1:** ${answer.text}\n- **Finding 2:** ${answer.text}`,
+          },
+          watch,
+        ),
+      ).toEqual(["answer"]);
+    });
 
-    const fullFinal: TurnFoldReplyEntry[] = [
-      {
-        kind: "assistant",
-        id: "draft",
-        text: "### Draft review\n\n" + "Detailed draft findings. ".repeat(20),
-      },
-      { kind: "tool" },
-      {
-        kind: "assistant",
-        id: "final",
-        text: "### Final review\n\n" + "Complete final review covering every finding. ".repeat(20),
-      },
-    ];
-    expect([...selectRetainedTurnFoldAssistantIds(fullFinal)]).toEqual([]);
+    it("leaves the answer folded when the sign-off is not what hid it", () => {
+      const cases: Record<string, TurnFoldReplyEntry[]> = {
+        "real work ran in between": [answer, { kind: "tool" }],
+        "a delegation ran in between": [
+          answer,
+          { kind: "tool", toolName: "mcp__t3-code__delegate_task" },
+        ],
+        "too many housekeeping tools ran in between": [answer, watch, watch, watch, watch, watch],
+        "the provider tagged it as commentary": [{ ...answer, phase: "commentary" }, watch],
+        "it is a progress note": [
+          {
+            ...answer,
+            text: `Let me check the changed files, run the unit tests, and read the logs. ${answer.text}`,
+          },
+          watch,
+        ],
+        "it is not much longer than the sign-off": [{ ...answer, text: "Pushed the fix." }, watch],
+      };
+      for (const [name, entries] of Object.entries(cases)) {
+        expect(retained(...entries), name).toEqual([]);
+      }
+    });
 
-    const narrationOnly: TurnFoldReplyEntry[] = [
-      {
-        kind: "assistant",
-        id: "n1",
-        text: "Let me check the changed files, run the unit tests, inspect the logs, and verify whether any leftover build artifacts remain in the worktree before wrapping up.",
-      },
-      { kind: "tool" },
-      { kind: "assistant", id: "final", text: "All tests pass." },
-    ];
-    expect([...selectRetainedTurnFoldAssistantIds(narrationOnly)]).toEqual([]);
-
-    const midWorkReviewTriage: TurnFoldReplyEntry[] = [
-      {
-        kind: "assistant",
-        id: "triage",
-        text: "Opus scored round 2 at 8.5/10. Taking both findings:\n\n- **Mobile web:** keep the collapsed controls row.\n- **Focus:** return focus to the effort chip after closing.",
-      },
-      { kind: "tool" },
-      {
-        kind: "assistant",
-        id: "final",
-        text: "Both fixes are in and checks pass. Waiting on round 3.",
-      },
-    ];
-    expect([...selectRetainedTurnFoldAssistantIds(midWorkReviewTriage)]).toEqual([]);
-
-    const planBeforeDelegation: TurnFoldReplyEntry[] = [
-      {
-        kind: "assistant",
-        id: "plan",
-        text: "Round 2 scope covers the fold guard in client-runtime, the web and mobile timeline mappers, and the ACP closing-segment narration filter before we open the pull request for review.",
-      },
-      { kind: "tool", toolName: "mcp__t3-code__delegate_task" },
-      { kind: "tool", toolName: "mcp__t3-code__delegate_task" },
-      { kind: "assistant", id: "final", text: "Both reviewers approved. No changes needed." },
-    ];
-    expect([...selectRetainedTurnFoldAssistantIds(planBeforeDelegation)]).toEqual([]);
-
-    const planBeforeSubagent: TurnFoldReplyEntry[] = [
-      {
-        kind: "assistant",
-        id: "plan",
-        text: "Round 2 scope covers the fold guard in client-runtime, the web and mobile timeline mappers, and the ACP closing-segment narration filter before we open the pull request for review.",
-      },
-      { kind: "tool" },
-      { kind: "tool" },
-      { kind: "assistant", id: "final", text: "Both reviewers approved. No changes needed." },
-    ];
-    expect([...selectRetainedTurnFoldAssistantIds(planBeforeSubagent)]).toEqual([]);
-
-    const gerundNarrationBeforeWatch: TurnFoldReplyEntry[] = [
-      {
-        kind: "assistant",
-        id: "n2",
-        text: "I'm checking the review bots, required checks, and branch merge state across the open pull request before starting the watcher so nothing gets missed while CI finishes running.",
-      },
-      { kind: "tool", toolName: "mcp__t3-code__watch_pull_request" },
-      { kind: "assistant", id: "final", text: "Watching the PR." },
-    ];
-    expect([...selectRetainedTurnFoldAssistantIds(gerundNarrationBeforeWatch)]).toEqual([]);
-
-    const closingLetMeKnow: TurnFoldReplyEntry[] = [
-      {
-        kind: "assistant",
-        id: "closing",
-        text: "Let me know if you want changes to the fold rules. Closed #25391, #24213, and #16016 as fixed, plus #16252 since it no longer occurs, and updated #25632 with main merged in at 0a511f7.",
-      },
-      { kind: "tool", toolName: "mcp__t3-code__link_pull_requests" },
-      { kind: "assistant", id: "final", text: "Watching #25632." },
-    ];
-    expect([...selectRetainedTurnFoldAssistantIds(closingLetMeKnow)]).toEqual(["closing"]);
-
-    const longReviewStartingWithLooking: TurnFoldReplyEntry[] = [
-      {
-        kind: "assistant",
-        id: "review",
-        text:
-          "Looking at the diff, here are the findings:\n\n- **Finding 1:** The narration guard dropped long structured reviews that open with a gerund.\n- **Finding 2:** " +
-          "Detailed explanation of the affected call paths across web and mobile. ".repeat(5),
-      },
-      { kind: "tool", toolName: "mcp__t3-code__t3_background_wait" },
-      { kind: "assistant", id: "final", text: "Waiting on the last check." },
-    ];
-    expect([...selectRetainedTurnFoldAssistantIds(longReviewStartingWithLooking)]).toEqual([
-      "review",
-    ]);
+    it("keeps nothing extra when the last reply is a full answer", () => {
+      expect([
+        ...selectRetainedTurnFoldAssistantIds([
+          answer,
+          watch,
+          { kind: "assistant", id: "final", text: `### Final review\n\n${answer.text}` },
+        ]),
+      ]).toEqual([]);
+    });
   });
 });

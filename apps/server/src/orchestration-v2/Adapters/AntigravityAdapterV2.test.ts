@@ -4696,7 +4696,7 @@ describe("AntigravityAdapterV2 Stop-hook continuations", () => {
     "does not promote short pre-reasoning narration to final_answer before a much longer reply",
     () =>
       Effect.gen(function* () {
-        const narration = "Checking the updated render metrics before wrapping up.";
+        const narration = "I'm checking the updated render metrics before wrapping up.";
         const { startTurn, throughTerminal } = yield* openSessionWithRunningCommand(
           {},
           undefined,

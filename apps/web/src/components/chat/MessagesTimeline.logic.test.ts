@@ -3122,6 +3122,7 @@ describe("v2 run and attempt history", () => {
         runId,
         label: "Ran tool",
         tone: "tool",
+        itemType: toolName === undefined ? "command_execution" : "dynamic_tool",
         ...(toolName === undefined
           ? {}
           : {
@@ -3141,8 +3142,9 @@ describe("v2 run and attempt history", () => {
       }).map((row) => row.id);
     const summary =
       "Closed #25391, #24213, and #16016 as fixed, plus #16252 since it no longer occurs, each with a reason comment; #25623 was already closed, and #25632 is now updated with main merged in at 0a511f7.";
+    // Long enough to be kept when nothing but housekeeping follows it.
     const plan =
-      "Round 2 scope covers the fold guard in client-runtime, the web and mobile timeline mappers, and the ACP closing-segment narration filter before we open the pull request for review.";
+      "Round 2 scope covers the fold guard in client-runtime, the web and mobile timeline mappers, and the ACP closing-segment narration filter. Both reviewers get the same brief before we open the pull request.";
 
     it("drops a settled blank reply once its run has a real one", () => {
       expect(
@@ -3179,7 +3181,14 @@ describe("v2 run and attempt history", () => {
       expect(rowIds(entries, "zen")).toEqual(["user-1", "assistant-summary", "assistant-final"]);
     });
 
-    it("counts subagents and embedded results as real work, also when tools are hidden", () => {
+    it("counts subagents, result cards, and hidden tools as real work", () => {
+      const turn = (...work: TimelineEntry[]) => [
+        message("user-1", "user", "Review the diff", 0),
+        message("assistant-plan", "assistant", plan, 2),
+        ...work,
+        message("assistant-final", "assistant", "Both reviewers approved.", 8),
+      ];
+      expect(rowIds(turn())).toContain("assistant-plan");
       const subagent = {
         id: "subagent-1",
         kind: "event",
@@ -3193,16 +3202,17 @@ describe("v2 run and attempt history", () => {
         runId,
         render: { title: "Dashboard", html: "<p>ok</p>" },
       } as never;
-      for (const work of [subagent, render, tool("work-1", 5)]) {
-        const entries = [
-          message("user-1", "user", "Review the diff", 0),
-          message("assistant-plan", "assistant", plan, 2),
-          work,
-          message("assistant-final", "assistant", "Both reviewers approved.", 8),
-        ];
-        expect(rowIds(entries)).not.toContain("assistant-plan");
-        expect(rowIds(entries, "zen")).not.toContain("assistant-plan");
-        expect(rowIds(entries, "hideAll")).not.toContain("assistant-plan");
+      const sent: TimelineEntry = {
+        id: "sent-1",
+        kind: "sent-message",
+        createdAt: at(5),
+        runId,
+        text: "Posted the update.",
+      };
+      for (const work of [subagent, render, sent, tool("work-1", 5)]) {
+        expect(rowIds(turn(work))).not.toContain("assistant-plan");
+        expect(rowIds(turn(work), "zen")).not.toContain("assistant-plan");
+        expect(rowIds(turn(work), "hideAll")).not.toContain("assistant-plan");
       }
     });
   });
