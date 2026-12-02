@@ -155,6 +155,31 @@ describe("codexRateLimitsToLimits", () => {
     ]);
   });
 
+  it("pins redemption to the banked reset whose expiry it shows", () => {
+    const credit = (id: string, expiresAt: number) => ({
+      id,
+      expiresAt,
+      grantedAt: 1_784_000_000,
+      resetType: "codexRateLimits" as const,
+      status: "available" as const,
+    });
+    const resetCredits = codexRateLimitsToLimits({
+      checkedAt,
+      snapshot: { primary: { usedPercent: 100, windowDurationMins: 300 } },
+      resetCredits: {
+        availableCount: 3,
+        credits: [
+          credit("expires_in_10_days", 1_785_240_000),
+          credit("expires_in_4_hours", 1_784_398_400),
+          credit("expires_in_23_days", 1_786_363_200),
+        ],
+      },
+    }).resetCredits;
+
+    expect(resetCredits?.nextExpiresAt).toBe("2026-07-18T18:13:20.000Z");
+    expect(resetCredits?.nextCreditId).toBe("expires_in_4_hours");
+  });
+
   it.each([undefined, null, {}])(
     "supports legacy reads with no bucket map: %j",
     (rateLimitsByLimitId) => {
