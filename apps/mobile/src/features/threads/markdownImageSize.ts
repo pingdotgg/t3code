@@ -26,8 +26,7 @@ export function resolveSvgImageSize(props: Readonly<Record<string, unknown>>) {
       value,
     );
     if (!match) return NaN;
-    const factor = SVG_ABSOLUTE_UNIT_TO_PX[(match[2] ?? "").toLowerCase()] ?? NaN;
-    return Number.parseFloat(match[1]!) * factor;
+    return Number.parseFloat(match[1]!) * SVG_ABSOLUTE_UNIT_TO_PX[(match[2] ?? "").toLowerCase()]!;
   };
   const width = dimension(props.width);
   const height = dimension(props.height);

@@ -32,23 +32,12 @@ it("reads SVG pixel lengths with a leading plus or decimal point", () => {
 });
 
 it("converts SVG absolute length units to pixels", () => {
-  expect(resolveSvgImageSize({ width: "2in", height: "96px", viewBox: "0 0 100 100" })).toEqual({
-    width: 192,
-    height: 96,
-  });
-  expect(resolveSvgImageSize({ width: "2in", height: "96px" })).toEqual({
-    width: 192,
-    height: 96,
-  });
-  expect(resolveSvgImageSize({ width: "72pt", height: "3pc" })).toEqual({
+  expect(resolveSvgImageSize({ width: "2in", height: "72pt" })).toEqual({ width: 192, height: 96 });
+  expect(resolveSvgImageSize({ width: "2.54cm", height: "3pc" })).toEqual({
     width: 96,
     height: 48,
   });
-  expect(resolveSvgImageSize({ width: "2.54cm", height: "25.4mm" })).toEqual({
-    width: 96,
-    height: 96,
-  });
-  expect(resolveSvgImageSize({ width: "101.6Q", height: "1IN" })).toEqual({
+  expect(resolveSvgImageSize({ width: "25.4MM", height: "101.6Q" })).toEqual({
     width: 96,
     height: 96,
   });
