@@ -135,7 +135,7 @@ describe("cloudProviderEntries", () => {
     ).toEqual([
       {
         instanceId: "cursor",
-        displayName: "Cursor",
+        displayName: "Grok Build",
         pickerReady: true,
         models: ["default", "gpt-5.5"],
       },
