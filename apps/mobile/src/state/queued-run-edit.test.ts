@@ -14,6 +14,7 @@ import {
   ProviderInstanceId,
   RunId,
   type ChatAttachment,
+  type ComposerContextRecord,
   type OrchestrationMessageContext,
 } from "@t3tools/contracts";
 
@@ -66,6 +67,14 @@ const image = (id: string): ChatAttachment => ({
   sizeBytes: 10,
 });
 
+const file = (id: string): ChatAttachment => ({
+  type: "file",
+  id: ChatAttachmentId.make(id),
+  name: `${id}.txt`,
+  mimeType: "text/plain",
+  sizeBytes: 10,
+});
+
 function edit(attachments: ReadonlyArray<ChatAttachment>): QueuedRunEdit {
   return {
     runId: RunId.make("run-1"),
@@ -75,20 +84,21 @@ function edit(attachments: ReadonlyArray<ChatAttachment>): QueuedRunEdit {
   };
 }
 
-function context(attachmentIds: ReadonlyArray<string>): OrchestrationMessageContext {
-  return {
+function record(attachment: ChatAttachment, index: number): ComposerContextRecord {
+  const binding = {
     version: 1,
-    records: attachmentIds.map((attachmentId, index) => ({
-      version: 1,
-      kind: "image",
-      contextId: ComposerContextId.make(`ctx-${index}`),
-      label: `${attachmentId}.png`,
-      attachmentId,
-      name: `${attachmentId}.png`,
-      mimeType: "image/png",
-      sizeBytes: 10,
-    })),
-  };
+    contextId: ComposerContextId.make(`ctx-${index}`),
+    label: attachment.name,
+    attachmentId: attachment.id,
+    name: attachment.name,
+    mimeType: attachment.mimeType,
+    sizeBytes: attachment.sizeBytes,
+  } as const;
+  return attachment.type === "image" ? { ...binding, kind: "image" } : { ...binding, kind: "file" };
+}
+
+function context(attachmentIds: ReadonlyArray<string>): OrchestrationMessageContext {
+  return { version: 1, records: attachmentIds.map((id, index) => record(image(id), index)) };
 }
 
 describe("resolveQueuedEditPayload", () => {
@@ -126,6 +136,28 @@ describe("resolveQueuedEditPayload", () => {
 
     expect(payload.attachments.map((attachment) => attachment.id)).toEqual(["kept"]);
     expect(payload.context?.records).toEqual([expect.objectContaining({ attachmentId: "kept" })]);
+  });
+
+  it("drops a server file whose chip left the text, and keeps an image as a draft does", () => {
+    const attachments = [file("gone"), file("kept"), image("photo"), file("unchipped")];
+    const records = attachments.map(record);
+    const [gone, kept, photo] = records;
+    const payload = resolveQueuedEditPayload({
+      edit: {
+        ...edit(attachments),
+        originalText: [gone!, kept!, photo!].map(formatComposerContextReference).join(" "),
+        context: { version: 1, records },
+      },
+      draftContext: { version: 1, records: [kept!] },
+      draftAttachments: [],
+      uploaded: [],
+    });
+
+    expect(payload.attachments.map((attachment) => attachment.id)).toEqual([
+      "kept",
+      "photo",
+      "unchipped",
+    ]);
   });
 });
 

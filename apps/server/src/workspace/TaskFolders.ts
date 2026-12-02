@@ -74,7 +74,37 @@ export interface TaskFolderPlan {
   readonly repositories: ReadonlyArray<ProjectTrackedFolder>;
   /** Every tracked Git folder. None is linked into a plain project folder: a link is the original. */
   readonly trackedRepositories: ReadonlyArray<string>;
+  /** The project's own `worktreeLayout.create` makes the checkouts, whichever were selected. */
+  readonly laysOutFolder: boolean;
 }
+
+/**
+ * Refuses a plan for a plain project folder that leaves out every tracked repository, so an
+ * agent's worktree does not start as a folder with none of them. A project that is a repository
+ * always gets its own worktree, and one with a layout command makes its own checkouts.
+ */
+export const requireSomeRepository = (
+  plan: TaskFolderPlan | null,
+): Effect.Effect<void, TaskFolderError> => {
+  if (
+    plan === null ||
+    plan.projectIsRepository ||
+    plan.laysOutFolder ||
+    plan.repositories.length > 0 ||
+    plan.trackedRepositories.length === 0
+  )
+    return Effect.void;
+  const tracked = plan.trackedRepositories.length;
+  return Effect.fail(
+    new TaskFolderError({
+      operation: "plan",
+      detail:
+        tracked > TASK_FOLDER_DEFAULT_REPOSITORIES_MAX
+          ? `The project tracks ${tracked} repositories, more than the ${TASK_FOLDER_DEFAULT_REPOSITORIES_MAX} a worktree gets by default, so the worktree would hold none of them.`
+          : "None of the project's repositories can get a worktree, so the worktree would hold none of them.",
+    }),
+  );
+};
 
 interface TaskFolderRemoval {
   readonly removed: ReadonlyArray<string>;
@@ -612,13 +642,10 @@ const make = Effect.gen(function* () {
     const tracked = classified.filter(
       (folder) => folder.git && !folder.submodule && folder.path !== projectRoot,
     );
+    const layout = yield* worktreeLayout(projectRoot);
     // A project that lays its own thread folder out gets one even with nothing else to check out.
     // An explicit choice still goes through the checks below, so it is refused, not dropped.
-    if (
-      tracked.length === 0 &&
-      (input.repositories ?? []).length === 0 &&
-      (yield* worktreeLayout(projectRoot)) === null
-    )
+    if (tracked.length === 0 && (input.repositories ?? []).length === 0 && layout === null)
       return null;
     // A repository on another Windows drive has no place in the folder; only choosing it fails.
     const { anchor, unreachable } = layoutAnchor(
@@ -670,6 +697,7 @@ const make = Effect.gen(function* () {
       anchor,
       repositories: repositories.map(({ name, path: folderPath }) => ({ name, path: folderPath })),
       trackedRepositories: reachable.map((folder) => folder.path),
+      laysOutFolder: layout?.create !== undefined,
     };
   });
 

@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - Tests kill the server or its helper and watch commands through a FIFO.
 import { isWindowsCommandNotFound } from "@t3tools/provider-core/server/snapshotProbe";
 import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
@@ -316,8 +317,16 @@ describe("ProcessRunner.layer", () => {
       Effect.gen(function* () {
         const runner = yield* ProcessRunner.ProcessRunner;
         const result = yield* runner.run({ command: "sh", args: ["-c", "echo $PPID"] });
+        const helper = expectHelperPid(result.stdout);
 
-        expectHelperPid(result.stdout);
+        // A helper that inherits the server's stdout or stderr shares that file, and a stalled
+        // reader then blocks the server's own writes, so the helper must open its own.
+        for (const fd of [1, 2]) {
+          const own = NodeFS.readlinkSync(`/proc/${process.pid}/fd/${fd}`);
+          // Output discarded to /dev/null matches the helper's own /dev/null, so there is no signal.
+          if (own !== "/dev/null")
+            expect(NodeFS.readlinkSync(`/proc/${helper}/fd/${fd}`)).not.toBe(own);
+        }
       }).pipe(Effect.provide(layerLaunched.pipe(Layer.provide(NodeServices.layer)))),
   );
 
@@ -451,12 +460,17 @@ describe("ProcessRunner.layer", () => {
         launcher.disconnect();
         // The helper outlives its commands, so its exit means they are gone.
         yield* exited;
-        const state = yield* fs.readFileString(`/proc/${descendant}/stat`).pipe(
-          Effect.map((stat) => stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0]),
+        // The descendant can still be exiting when the helper is gone, but the kernel keeps
+        // the SIGKILL in its shared pending set until it is reaped.
+        const killed = yield* fs.readFileString(`/proc/${descendant}/status`).pipe(
+          Effect.map((status) => {
+            const pending = /^ShdPnd:\s*([0-9a-f]+)$/m.exec(status)?.[1] ?? "0";
+            return (BigInt(`0x${pending}`) & (1n << 8n)) !== 0n ? "killed" : "alive";
+          }),
           Effect.orElseSucceed(() => "gone"),
         );
 
-        expect(["gone", "Z"]).toContain(state);
+        expect(["gone", "killed"]).toContain(killed);
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
