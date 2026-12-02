@@ -16,7 +16,9 @@ export function LabServantHerdRow(props: {
   const gt = useGT();
   const { canRead, read } = useLabServantRead(props.environmentId, true);
   const [diagnostics, setDiagnostics] = useState<LabServantHerdDiagnostics | null>(null);
-  const fetchHerd = useEffectEvent((target: string) => read({ _tag: "herd", target }));
+  const fetchHerd = useEffectEvent((target: string) =>
+    read({ _tag: "herd", environmentId: target }),
+  );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- asks Herd on the server for this site's diagnostics
   useEffect(() => {

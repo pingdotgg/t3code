@@ -116,3 +116,18 @@ export function missingKeys(template: string, actual: string): string[] {
   const have = parseEnv(actual);
   return Object.keys(parseEnv(template)).filter((key) => !(key in have));
 }
+
+/** Normalizes a checkout's APP_URL for display and opening; rejects non-HTTP(S) values. */
+export function normalizeSiteUrl(raw: string | undefined): string | null {
+  const trimmed = raw?.trim();
+  if (trimmed === undefined || trimmed === "") return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    return parsed.pathname === "/" && parsed.search === "" && parsed.hash === ""
+      ? parsed.origin
+      : parsed.href;
+  } catch {
+    return null;
+  }
+}

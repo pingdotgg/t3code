@@ -24,6 +24,8 @@ export function LabServantBrowserActions({
   canAct,
   finderAvailable,
   act,
+  onClientOpenSite,
+  onClientLogin,
   compact = false,
 }: {
   readonly target: string;
@@ -34,18 +36,34 @@ export function LabServantBrowserActions({
   readonly canAct: boolean;
   readonly finderAvailable: boolean;
   readonly act: (action: LabServantAction) => void;
+  readonly onClientOpenSite?: () => void;
+  readonly onClientLogin?: () => void;
   readonly compact?: boolean;
 }) {
   const gt = useGT();
-  const baseState: ItemState = !canAct ? "permission" : finderAvailable ? null : "unavailable";
+  const clientOpen = !finderAvailable && onClientOpenSite !== undefined;
+  const clientLogin = !finderAvailable && onClientLogin !== undefined;
+  const openState: ItemState = clientOpen
+    ? null
+    : !canAct
+      ? "permission"
+      : finderAvailable
+        ? null
+        : "unavailable";
+  const loginBaseState: ItemState = !canAct
+    ? "permission"
+    : finderAvailable || clientLogin
+      ? null
+      : "unavailable";
   const loginState: ItemState =
-    baseState ??
+    loginBaseState ??
     (ready ? null : target === LABSERVANT_SOURCE_TARGET ? "sourceNotReady" : "notReady");
-  const browserName = browser === "default" ? null : LABSERVANT_BROWSER_NAMES[browser];
+  const browserName =
+    !finderAvailable || browser === "default" ? null : LABSERVANT_BROWSER_NAMES[browser];
   const openSite =
     browserName === null ? gt("Open site") : gt("Open in {browser}", { browser: browserName });
   const logIn = gt("Log in");
-  const launch = (login: boolean) => act({ _tag: "openInBrowser", target, login });
+  const launch = (login: boolean) => act({ _tag: "openInBrowser", environmentId: target, login });
 
   return (
     <>
@@ -53,7 +71,7 @@ export function LabServantBrowserActions({
         <LaunchButton
           size={compact ? "icon-xs" : "xs"}
           variant={compact ? "ghost-muted" : "default"}
-          state={baseState}
+          state={openState}
           {...(compact
             ? {
                 label:
@@ -63,7 +81,7 @@ export function LabServantBrowserActions({
                 tooltip: openSite,
               }
             : {})}
-          onClick={() => launch(false)}
+          onClick={() => (clientOpen ? onClientOpenSite() : launch(false))}
         >
           <ExternalLinkIcon />
           {compact ? null : openSite}
@@ -75,7 +93,7 @@ export function LabServantBrowserActions({
           variant={compact ? "ghost-muted" : "outline"}
           state={loginState}
           {...(compact ? { label: gt("Log in to {name}", { name }), tooltip: logIn } : {})}
-          onClick={() => launch(true)}
+          onClick={() => (clientLogin ? onClientLogin() : launch(true))}
         >
           <LogInIcon />
           {compact ? null : logIn}

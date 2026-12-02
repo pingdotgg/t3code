@@ -223,7 +223,7 @@ export function useLabServantPaletteItems(input: {
             run: () =>
               runInThread(gt("Could not open the site"), {
                 _tag: "openInBrowser",
-                target,
+                environmentId: target,
                 login: false,
               }),
           },
@@ -239,7 +239,7 @@ export function useLabServantPaletteItems(input: {
             run: async () => {
               const result = await act({
                 environmentId: threadEnvironmentId,
-                input: { _tag: "loginLink", target },
+                input: { _tag: "loginLink", environmentId: target },
               });
               reportLabServantFailure(gt("Could not create a login link"), result);
               if (result._tag === "Success" && result.value._tag === "url") {

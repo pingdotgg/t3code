@@ -246,7 +246,7 @@ export type LabServantConfigured = typeof LabServantConfigured.Type;
 export const LabServantSourceState = Schema.Struct({
   path: Schema.String,
   ready: Schema.Boolean,
-  siteUrl: Schema.NullOr(Schema.String),
+  siteUrl: Schema.NullOr(Schema.String).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   git: Schema.optionalKey(LabServantGitSummary),
   health: Schema.optionalKey(LabServantHealthSummary),
 });
@@ -412,10 +412,10 @@ export const LabServantAction = Schema.Union([
     target: LabServantTarget,
     file: Schema.String.check(Schema.isMaxLength(500)),
   }),
-  Schema.TaggedStruct("loginLink", { target: LabServantTarget }),
+  Schema.TaggedStruct("loginLink", { environmentId: LabServantTarget }),
   Schema.TaggedStruct("openOnHost", { target: LabServantTarget, app: LabServantHostApp }),
   /** Opens a checkout's site, or a signed login page, in the preferred browser on the host. */
-  Schema.TaggedStruct("openInBrowser", { target: LabServantTarget, login: Schema.Boolean }),
+  Schema.TaggedStruct("openInBrowser", { environmentId: LabServantTarget, login: Schema.Boolean }),
   Schema.TaggedStruct("source.update", {}),
   Schema.TaggedStruct("health.refresh", { environmentId: Schema.optionalKey(environmentId) }),
   Schema.TaggedStruct("job.stop", { jobId: Schema.String }),
@@ -485,7 +485,7 @@ export const LabServantQuery = Schema.Union([
   Schema.TaggedStruct("envDrift", { target: LabServantTarget }),
   Schema.TaggedStruct("toggles", { target: LabServantTarget }),
   Schema.TaggedStruct("composerScripts", { target: LabServantTarget }),
-  Schema.TaggedStruct("herd", { target: LabServantTarget }),
+  Schema.TaggedStruct("herd", { environmentId: LabServantTarget }),
   Schema.TaggedStruct("importCandidates", {
     paths: Schema.optionalKey(Schema.Array(Schema.String.check(Schema.isMaxLength(1024)))),
   }),

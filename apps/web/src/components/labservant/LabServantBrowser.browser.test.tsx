@@ -4,10 +4,12 @@ import {
   EnvironmentId,
   LABSERVANT_SOURCE_TARGET,
   type LabServantAction,
+  type LabServantActionResult,
   type LabServantEnabledSnapshot,
   type LabServantQuery,
   ThreadId,
 } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -17,9 +19,10 @@ import "../../index.css";
 import type { ScopedSettingsPatch } from "../settings/scopedSettings";
 
 const state = vi.hoisted(() => ({
-  act: vi.fn<(action: LabServantAction) => Promise<null>>(),
+  act: vi.fn<(action: LabServantAction) => Promise<LabServantActionResult | null>>(),
   read: vi.fn<(query: LabServantQuery) => Promise<unknown>>(),
   update: vi.fn<(patch: ScopedSettingsPatch) => void>(),
+  openUrlInPreview: vi.fn<(input: { readonly url: string }) => Promise<unknown>>(),
   snapshot: null as LabServantEnabledSnapshot | null,
 }));
 
@@ -60,6 +63,10 @@ vi.mock(import("./environment/useLabServantCommands"), async (original) => ({
 vi.mock(import("../settings/useScopedSettings"), async (original) => ({
   ...(await original()),
   useUpdateScopedSettings: () => state.update,
+}));
+vi.mock(import("../../browser/openFileInPreview"), async (original) => ({
+  ...(await original()),
+  openUrlInPreview: ((input: { readonly url: string }) => state.openUrlInPreview(input)) as never,
 }));
 vi.mock(import("../settings/settingsLayout"), async (original) => ({
   ...(await original()),
@@ -130,13 +137,13 @@ it("opens the selected environment's site and login page in the configured brows
   await userEvent.click(screen.getByRole("button", { name: "Open in Chrome" }));
   expect(state.act).toHaveBeenLastCalledWith({
     _tag: "openInBrowser",
-    target: "ghent",
+    environmentId: "ghent",
     login: false,
   });
   await userEvent.click(screen.getByRole("button", { name: "Log in", exact: true }));
   expect(state.act).toHaveBeenLastCalledWith({
     _tag: "openInBrowser",
-    target: "ghent",
+    environmentId: "ghent",
     login: true,
   });
 });
@@ -159,13 +166,13 @@ it("opens the source checkout's site and login page from both sidebar row and de
   await userEvent.click(list.getByRole("button", { name: "Open Source checkout in Chrome" }));
   expect(state.act).toHaveBeenLastCalledWith({
     _tag: "openInBrowser",
-    target: LABSERVANT_SOURCE_TARGET,
+    environmentId: LABSERVANT_SOURCE_TARGET,
     login: false,
   });
   await userEvent.click(list.getByRole("button", { name: "Log in to Source checkout" }));
   expect(state.act).toHaveBeenLastCalledWith({
     _tag: "openInBrowser",
-    target: LABSERVANT_SOURCE_TARGET,
+    environmentId: LABSERVANT_SOURCE_TARGET,
     login: true,
   });
 
@@ -173,13 +180,13 @@ it("opens the source checkout's site and login page from both sidebar row and de
   await userEvent.click(detail.getByRole("button", { name: "Open in Chrome" }));
   expect(state.act).toHaveBeenLastCalledWith({
     _tag: "openInBrowser",
-    target: LABSERVANT_SOURCE_TARGET,
+    environmentId: LABSERVANT_SOURCE_TARGET,
     login: false,
   });
   await userEvent.click(detail.getByRole("button", { name: "Log in", exact: true }));
   expect(state.act).toHaveBeenLastCalledWith({
     _tag: "openInBrowser",
-    target: LABSERVANT_SOURCE_TARGET,
+    environmentId: LABSERVANT_SOURCE_TARGET,
     login: true,
   });
   await userEvent.click(detail.getByRole("button", { name: "Update source" }));
@@ -217,7 +224,7 @@ it("launches a ready environment from its row without selecting it", async () =>
   await userEvent.click(open);
   expect(state.act).toHaveBeenNthCalledWith(1, {
     _tag: "openInBrowser",
-    target: "kyoto",
+    environmentId: "kyoto",
     login: false,
   });
   await userEvent.tab();
@@ -225,7 +232,7 @@ it("launches a ready environment from its row without selecting it", async () =>
   await userEvent.keyboard("{Enter}");
   expect(state.act).toHaveBeenNthCalledWith(2, {
     _tag: "openInBrowser",
-    target: "kyoto",
+    environmentId: "kyoto",
     login: true,
   });
   await expect.element(selectGhent).toHaveAttribute("aria-current", "true");
@@ -284,7 +291,7 @@ it("shows inline Health fixes, omits Node Unknown in Herd, shows Logs error badg
   // Health tab renders inline action buttons and Herd omits "Node Unknown".
   await expect.element(screen.getByText("Herd site PHP 8.4 · HTTPS")).toBeVisible();
   expect(page.getByText(/Node Unknown/i).query()).toBeNull();
-  expect(state.read).toHaveBeenCalledWith({ _tag: "herd", target: "ghent" });
+  expect(state.read).toHaveBeenCalledWith({ _tag: "herd", environmentId: "ghent" });
 
   await userEvent.click(screen.getByRole("button", { name: "Run migrations" }));
   expect(state.act).toHaveBeenLastCalledWith({
@@ -378,4 +385,98 @@ it("saves the browser selected in LabServant preferences", async () => {
   await userEvent.click(browser);
   await userEvent.click(page.getByRole("option", { name: "Google Chrome" }));
   expect(state.update).toHaveBeenCalledWith({ labservant: { browser: "chrome" } });
+});
+
+it("opens a signed login page in built-in preview for a selected checkout different from the thread's own", async () => {
+  const signedUrl = "https://labservant.kyoto.test/login?signature=abc123";
+  state.act.mockReset().mockResolvedValue({ _tag: "url", url: signedUrl });
+  state.read.mockReset().mockResolvedValue(null);
+  state.openUrlInPreview.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  const snapshot = makeSnapshot();
+  const ghent = snapshot.environments[0]!;
+  const kyoto = {
+    ...ghent,
+    id: "kyoto",
+    name: "labservant.kyoto",
+    path: "/work/labservant.kyoto",
+    siteUrl: "https://labservant.kyoto.test",
+  };
+  state.snapshot = { ...snapshot, environments: [ghent, kyoto] };
+  const threadRef = scopeThreadRef(serverId, ThreadId.make("chat-ghent-preview-login"));
+  await using screen = await render(
+    <div className="w-[900px]">
+      <LabServantPanel
+        threadRef={threadRef}
+        workspaceRoot={ghent.path}
+        visible
+        onOpenTerminal={null}
+      />
+    </div>,
+  );
+  const list = screen.getByRole("navigation", { name: "LabServant environments" });
+  await userEvent.click(list.getByRole("button", { name: /ready kyoto/i }));
+  const detail = screen.getByRole("region", { name: "labservant.kyoto" });
+  await userEvent.click(detail.getByRole("button", { name: "Preview login" }));
+
+  expect(state.act).toHaveBeenLastCalledWith({
+    _tag: "loginLink",
+    environmentId: "kyoto",
+  });
+  await expect
+    .poll(() => state.openUrlInPreview.mock.calls.at(-1)?.[0])
+    .toMatchObject({ threadRef, url: signedUrl });
+});
+
+it("uses client-side site open and signed login with an 'Open site' label on Linux", async () => {
+  const signedUrl = "https://labservant.ghent.test/login?signature=linux123";
+  state.act.mockReset().mockResolvedValue({ _tag: "url", url: signedUrl });
+  state.read.mockReset().mockResolvedValue(null);
+  state.openUrlInPreview.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  const base = makeSnapshot();
+  state.snapshot = {
+    ...base,
+    capabilities: {
+      ...base.capabilities,
+      platform: "linux",
+      herd: false,
+      tablePlus: false,
+      finder: false,
+    },
+  };
+  const threadRef = scopeThreadRef(serverId, ThreadId.make("chat-linux-launch"));
+  await using screen = await render(
+    <div className="w-[900px]">
+      <LabServantPanel
+        threadRef={threadRef}
+        workspaceRoot="/work/labservant.ghent"
+        visible
+        onOpenTerminal={null}
+      />
+    </div>,
+  );
+
+  const list = screen.getByRole("navigation", { name: "LabServant environments" });
+  expect(list.getByRole("button", { name: "Open labservant.ghent in Chrome" }).query()).toBeNull();
+  await userEvent.click(list.getByRole("button", { name: "Open labservant.ghent site" }));
+  await expect
+    .poll(() => state.openUrlInPreview.mock.calls.at(-1)?.[0])
+    .toMatchObject({ threadRef, url: "https://labservant.ghent.test" });
+
+  const detail = screen.getByRole("region", { name: "labservant.ghent" });
+  expect(detail.getByRole("button", { name: "Open in Chrome" }).query()).toBeNull();
+  const openSite = detail.getByRole("button", { name: "Open site", exact: true });
+  await expect.element(openSite).toBeVisible();
+  await expect.element(openSite).not.toHaveAttribute("aria-disabled", "true");
+
+  const logIn = detail.getByRole("button", { name: "Log in", exact: true });
+  await expect.element(logIn).not.toHaveAttribute("aria-disabled", "true");
+  await userEvent.click(logIn);
+
+  expect(state.act).toHaveBeenLastCalledWith({
+    _tag: "loginLink",
+    environmentId: "ghent",
+  });
+  await expect
+    .poll(() => state.openUrlInPreview.mock.calls.at(-1)?.[0])
+    .toMatchObject({ threadRef, url: signedUrl });
 });

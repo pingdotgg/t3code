@@ -15,6 +15,7 @@ export interface Observation {
   readonly git?: LabServantGitSummary;
   readonly health?: LabServantHealthSummary;
   readonly dev?: LabServantDevSummary;
+  readonly siteUrl?: string | null;
 }
 
 /**

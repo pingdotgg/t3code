@@ -636,17 +636,17 @@ describe("LabServantMaintenance", () => {
         expect(changed.status).toBe("done");
         expect(calls("artisan tests:changed").at(-1)?.argv).toContain("--env=testing");
 
-        expect(yield* act({ _tag: "loginLink", target: env.id })).toEqual({
+        expect(yield* act({ _tag: "loginLink", environmentId: env.id })).toEqual({
           _tag: "url",
           url: "https://amsterdam.test/login/signed?signature=abc",
         });
-        expect(yield* act({ _tag: "loginLink", target: "source" })).toEqual({
+        expect(yield* act({ _tag: "loginLink", environmentId: "source" })).toEqual({
           _tag: "url",
           url: "https://amsterdam.test/login/signed?signature=abc",
         });
         expect(calls("artisan labservant:login:signed").at(-1)?.cwd).toBe(sourcePath);
         controls.loginOutput = "Something else\n";
-        expect(yield* refusalOf(act({ _tag: "loginLink", target: env.id }))).toContain(
+        expect(yield* refusalOf(act({ _tag: "loginLink", environmentId: env.id }))).toContain(
           "LabServantCommandError",
         );
       }),

@@ -1,3 +1,4 @@
+import { LABSERVANT_SOURCE_TARGET } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -93,10 +94,15 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const refreshHealth = (target: string) =>
-    health
-      .check(target)
-      .pipe(Effect.flatMap((summary) => observations.set(target, { health: summary })));
+  const refreshHealth = Effect.fn("LabServantMonitor.refreshHealth")(function* (target: string) {
+    const summary = yield* health.check(target);
+    if (target === LABSERVANT_SOURCE_TARGET) {
+      const siteUrl = yield* health.sourceSiteUrl;
+      yield* observations.set(target, { health: summary, siteUrl });
+    } else {
+      yield* observations.set(target, { health: summary });
+    }
+  });
 
   const refreshAllHealth = readyTargets.pipe(
     Effect.flatMap((targets) =>

@@ -3,6 +3,7 @@ import {
   EnvironmentId,
   LABSERVANT_SOURCE_TARGET,
   type LabServantAction,
+  type LabServantActionResult,
   type LabServantBrowser,
   type LabServantEnabledSnapshot,
   type ScopedThreadRef,
@@ -11,9 +12,12 @@ import { Link } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { ArrowLeftIcon, PlusIcon, SlidersHorizontalIcon } from "lucide-react";
 
+import { openUrlInPreview } from "../../browser/openFileInPreview";
 import { cn } from "../../lib/utils";
 import { useServerConfigs } from "../../state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
+import { previewEnvironment } from "../../state/preview";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { LabServantLogo } from "../Icons";
 import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
@@ -42,7 +46,7 @@ import { useLabServantPanelStore } from "./labservantPanelStore";
 import { LabServantPreferences } from "./LabServantPreferences";
 import { useLabServantEnvironmentIds, useLabServantSnapshot } from "./labservantState";
 import { labservantTargetFor } from "./labservantState.logic";
-import { LabServantEmpty } from "./labservantUi";
+import { LabServantEmpty, openLabServantUrl } from "./labservantUi";
 
 const LISTS = [
   {
@@ -291,7 +295,7 @@ function LabServantBody({
   readonly snapshot: LabServantEnabledSnapshot;
   readonly browser: LabServantBrowser;
   readonly canAct: boolean;
-  readonly act: (action: LabServantAction) => void;
+  readonly act: (action: LabServantAction) => Promise<LabServantActionResult | null>;
   readonly search: LabServantSearch;
   readonly env: { readonly env?: string };
   readonly select: (next: LabServantSearch) => void;
@@ -299,6 +303,16 @@ function LabServantBody({
 }) {
   const gt = useGT();
   const resolve = useMessages();
+  const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
+  const openUrl = async (url: string) => {
+    const result = await openUrlInPreview({ threadRef: thread.threadRef, url, openPreview });
+    if (result._tag === "Success") return;
+    openLabServantUrl(url);
+  };
+  const openClientLogin = async (target: string) => {
+    const result = await act({ _tag: "loginLink", environmentId: target });
+    if (result?._tag === "url") void openUrl(result.url);
+  };
   const jobsList = search.view === "jobs";
   const environments = sortLabServantEnvironments(snapshot.environments);
   const jobs = sortLabServantJobs(snapshot.jobs);
@@ -498,6 +512,12 @@ function LabServantBody({
                             canAct={canAct}
                             finderAvailable={snapshot.capabilities.finder}
                             act={act}
+                            onClientOpenSite={() => {
+                              if (snapshot.source.siteUrl !== null) {
+                                void openUrl(snapshot.source.siteUrl);
+                              }
+                            }}
+                            onClientLogin={() => void openClientLogin(LABSERVANT_SOURCE_TARGET)}
                             compact
                           />
                         ) : null
@@ -539,6 +559,10 @@ function LabServantBody({
                               canAct={canAct}
                               finderAvailable={snapshot.capabilities.finder}
                               act={act}
+                              onClientOpenSite={() => {
+                                if (environment.siteUrl !== null) void openUrl(environment.siteUrl);
+                              }}
+                              onClientLogin={() => void openClientLogin(environment.id)}
                               compact
                             />
                           ) : null

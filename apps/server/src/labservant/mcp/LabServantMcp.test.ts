@@ -195,7 +195,7 @@ const makeFacade = Effect.fn("test.makeFacade")(function* () {
         if (action._tag === "loginLink")
           return {
             _tag: "url" as const,
-            url: `https://${action.target}.test/login/signed?signature=abc`,
+            url: `https://${action.environmentId}.test/login/signed?signature=abc`,
           };
         if (action._tag === "openInBrowser" || action._tag === "openOnHost")
           return { _tag: "done" as const };
@@ -410,14 +410,14 @@ describe("labservant MCP tools", () => {
         ),
       ).toMatchObject({ failed: false, result: { _tag: "done" } });
       expect(yield* Ref.get(harness.acted)).toEqual([
-        { _tag: "openInBrowser", target: "id-ghent", login: false },
-        { _tag: "openInBrowser", target: "id-ghent", login: true },
-        { _tag: "openInBrowser", target: "source", login: false },
-        { _tag: "openInBrowser", target: "source", login: true },
-        { _tag: "loginLink", target: "source" },
-        { _tag: "openInBrowser", target: "source", login: false },
-        { _tag: "openInBrowser", target: "source", login: true },
-        { _tag: "loginLink", target: "source" },
+        { _tag: "openInBrowser", environmentId: "id-ghent", login: false },
+        { _tag: "openInBrowser", environmentId: "id-ghent", login: true },
+        { _tag: "openInBrowser", environmentId: "source", login: false },
+        { _tag: "openInBrowser", environmentId: "source", login: true },
+        { _tag: "loginLink", environmentId: "source" },
+        { _tag: "openInBrowser", environmentId: "source", login: false },
+        { _tag: "openInBrowser", environmentId: "source", login: true },
+        { _tag: "loginLink", environmentId: "source" },
         { _tag: "openOnHost", target: "source", app: "finder" },
       ]);
     }).pipe(Effect.provide(McpProviderSessions.layer)),

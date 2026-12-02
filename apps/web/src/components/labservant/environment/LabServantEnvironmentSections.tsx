@@ -19,6 +19,7 @@ import {
   DatabaseIcon,
   DownloadIcon,
   FolderOpenIcon,
+  KeyRoundIcon,
   PanelRightOpenIcon,
   PlayIcon,
   RotateCwIcon,
@@ -31,7 +32,6 @@ import { openUrlInPreview } from "../../../browser/openFileInPreview";
 import { useOpenInPreferredEditor } from "../../../editorPreferences";
 import { m } from "../../../i18n/messages";
 import { cn } from "../../../lib/utils";
-import { readLocalApi } from "../../../localApi";
 import { useServerConfigs } from "../../../state/entities";
 import { previewEnvironment } from "../../../state/preview";
 import { serverEnvironment } from "../../../state/server";
@@ -44,6 +44,7 @@ import { toastManager } from "../../ui/toast";
 import { LabServantBrowserActions, LaunchButton } from "../LabServantBrowserActions";
 import { labservantPaneTabs } from "../labservantPage.logic";
 import { useLabServantSnapshot } from "../labservantState";
+import { openLabServantUrl } from "../labservantUi";
 import { type LabServantDialog, LabServantDialogs } from "./LabServantDialogs";
 import {
   labservantActionState,
@@ -210,10 +211,14 @@ function EnvironmentSections(props: {
       if (result._tag === "Success") return;
     }
     // A browser that failed to open falls back to the system one.
-    await readLocalApi()?.shell.openExternal(url);
+    openLabServantUrl(url);
   };
   const openSite = () => {
     if (view.siteUrl !== null) void openUrl(view.siteUrl);
+  };
+  const openLoginLink = async () => {
+    const result = await act({ _tag: "loginLink", environmentId: view.target });
+    if (result?._tag === "url") void openUrl(result.url);
   };
   const openEditor = async () => {
     const result = await openInEditor(view.path);
@@ -330,6 +335,7 @@ function EnvironmentSections(props: {
           onOpenEditor={() => void openEditor()}
           onOpenTerminal={() => thread?.openTerminal?.()}
           onOpenPreview={openSite}
+          onOpenPreviewLogin={() => void openLoginLink()}
           devOutputOpen={devOutputOpen}
           onDevOutputOpenChange={setDevOutputOpen}
         />
@@ -401,6 +407,7 @@ function TargetHeader(props: {
   readonly onOpenEditor: () => void;
   readonly onOpenTerminal: () => void;
   readonly onOpenPreview: () => void;
+  readonly onOpenPreviewLogin: () => void;
   readonly devOutputOpen: boolean;
   readonly onDevOutputOpenChange: (open: boolean) => void;
 }) {
@@ -461,6 +468,8 @@ function TargetHeader(props: {
             canAct={props.canAct}
             finderAvailable={props.capabilities.finder}
             act={props.act}
+            onClientOpenSite={props.onOpenPreview}
+            onClientLogin={props.onOpenPreviewLogin}
           />
           <LaunchButton
             size="xs"
@@ -483,6 +492,8 @@ function TargetHeader(props: {
             canAct={props.canAct}
             finderAvailable={props.capabilities.finder}
             act={props.act}
+            onClientOpenSite={props.onOpenPreview}
+            onClientLogin={props.onOpenPreviewLogin}
           />
           {props.devRunning ? (
             <>
@@ -568,16 +579,31 @@ function TargetHeader(props: {
             <T context="button, open terminal in checkout">Terminal</T>
           </LaunchButton>
         ) : null}
-        {view.siteUrl !== null && props.canOpenPreview ? (
-          <LaunchButton
-            size="xs"
-            variant="ghost-muted"
-            state={labservantActionState("openSite", context)}
-            onClick={props.onOpenPreview}
-          >
-            <PanelRightOpenIcon />
-            <T context="button, open site in built-in browser preview">Preview</T>
-          </LaunchButton>
+        {props.canOpenPreview ? (
+          <>
+            {view.siteUrl !== null ? (
+              <LaunchButton
+                size="xs"
+                variant="ghost-muted"
+                state={labservantActionState("openSite", context)}
+                onClick={props.onOpenPreview}
+              >
+                <PanelRightOpenIcon />
+                <T context="button, open site in built-in browser preview">Preview</T>
+              </LaunchButton>
+            ) : null}
+            <LaunchButton
+              size="xs"
+              variant="ghost-muted"
+              state={labservantActionState("loginLink", context)}
+              onClick={props.onOpenPreviewLogin}
+            >
+              <KeyRoundIcon />
+              <T context="button, open signed login link in built-in browser preview">
+                Preview login
+              </T>
+            </LaunchButton>
+          </>
         ) : null}
       </div>
       {env === null && !view.ready ? (

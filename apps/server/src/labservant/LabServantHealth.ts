@@ -17,7 +17,7 @@ import * as LabServantExec from "./LabServantExec.ts";
 import * as LabServantLogs from "./LabServantLogs.ts";
 import * as LabServantMysql from "./LabServantMysql.ts";
 import * as LabServantSettings from "./LabServantSettings.ts";
-import { missingKeys, parseEnv } from "./lib/envfile.ts";
+import { missingKeys, normalizeSiteUrl, parseEnv } from "./lib/envfile.ts";
 
 /**
  * Cheap checks of whether a checkout is usable, without booting Laravel, plus Herd
@@ -30,6 +30,8 @@ export class LabServantHealth extends Context.Service<
     /** `target` is an environment id or `"source"`. */
     readonly check: (target: string) => Effect.Effect<LabServantHealthSummary, LabServantError>;
     readonly herd: (target: string) => Effect.Effect<LabServantHerdDiagnostics, LabServantError>;
+    /** Live normalized `APP_URL` from the source checkout's `.env`, or `null` when absent/invalid. */
+    readonly sourceSiteUrl: Effect.Effect<string | null>;
   }
 >()("t3/labservant/LabServantHealth") {}
 
@@ -286,7 +288,14 @@ const make = Effect.gen(function* () {
     } satisfies LabServantHerdDiagnostics;
   });
 
-  return LabServantHealth.of({ check, herd });
+  const sourceSiteUrl = core.context.pipe(
+    Effect.flatMap(({ sourcePath }) => readOr(path.join(sourcePath, ".env"), "")),
+    Effect.map((text) => normalizeSiteUrl(parseEnv(text).APP_URL)),
+    Effect.orElseSucceed(() => null),
+    Effect.withSpan("LabServantHealth.sourceSiteUrl"),
+  );
+
+  return LabServantHealth.of({ check, herd, sourceSiteUrl });
 });
 
 export const layer = Layer.effect(LabServantHealth, make);

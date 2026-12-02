@@ -494,7 +494,9 @@ export const layer = McpToolAccess.toLayer(
       ),
       login_link: McpToolAccess.reads(({ environment }) =>
         targetOf(environment).pipe(
-          Effect.flatMap(({ caller, target }) => act(caller, { _tag: "loginLink", target })),
+          Effect.flatMap(({ caller, target }) =>
+            act(caller, { _tag: "loginLink", environmentId: target }),
+          ),
           Effect.flatMap(expectResult("url")),
           Effect.map(({ url }) => ({ url })),
         ),
@@ -506,7 +508,7 @@ export const layer = McpToolAccess.toLayer(
             act(
               caller,
               inBrowser
-                ? { _tag: "openInBrowser", target, login: app === "login" }
+                ? { _tag: "openInBrowser", environmentId: target, login: app === "login" }
                 : { _tag: "openOnHost", target, app },
             ),
           ),
