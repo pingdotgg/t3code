@@ -41,6 +41,7 @@ import { isSecureRelayUrl, normalizeSecureRelayUrl } from "@t3tools/shared/relay
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Base64Url from "effect/encoding/Base64Url";
 import * as Hex from "effect/encoding/Hex";
 import * as Signature from "effect/crypto/Signature";
 import * as Jwk from "effect/jose/Jwk";
@@ -360,6 +361,21 @@ function validateRelayConfigPayload(
   return field === null
     ? Effect.void
     : Effect.fail(new CloudLinkRelayConfigInvalidError({ field }));
+}
+
+const decodeLinkChallengeClaims = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ sub: Schema.optional(Schema.String) })),
+);
+
+// The relay signs its link challenge for the CLI token's account (`sub`). The relay still
+// verifies the challenge; this unverified read only lets the server refuse a relink early.
+function linkChallengeUserId(challenge: string): string | null {
+  const payload = challenge.split(".")[1];
+  if (!payload) return null;
+  const decoded = Base64Url.decodeString(payload);
+  if (decoded._tag !== "Success") return null;
+  const sub = Option.getOrUndefined(decodeLinkChallengeClaims(decoded.success))?.sub;
+  return sub ? sub : null;
 }
 
 function normalizePemForSignedPayload(value: string): string {
@@ -891,6 +907,12 @@ const make = Effect.gen(function* () {
         },
         schema: RelayEnvironmentLinkChallengeResponse,
       });
+      // Linking moves the environment to the token's account on the relay, so refuse an
+      // account mismatch before that request, not after it.
+      const challengeUserId = linkChallengeUserId(challenge.challenge);
+      if (challengeUserId !== null) {
+        yield* validateLinkedCloudUser(challengeUserId);
+      }
       const proof = yield* makeCloudLinkProof({
         challenge: challenge.challenge,
         relayIssuer: relayUrl,
