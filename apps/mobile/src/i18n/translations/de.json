@@ -904,6 +904,8 @@
   "7b40332712128cb9": "Worktree",
   "a61622d82b10ffb3": "Remote",
   "547a3a91cd5fb1ea": "Standard",
+  "ea01e5add73df554": ["Projekt zu ", ["title"], " hinzufügen"],
+  "52fe31800606ec22": "Zu einem anderen Rechner hinzufügen",
   "ffc88aef160ace4a": "Branch konnte nicht gewechselt werden",
   "1492ec5f1b946150": "Der Branch konnte nicht ausgecheckt werden.",
   "53bd5713144c647c": "Basis-Branch",
@@ -1019,6 +1021,11 @@
   "773b27e0db18f18e": "Vorhandenes Projekt hinzufügen",
   "ba013365eeb16a3c": "Einen Ordner öffnen oder ein Repository klonen",
   "b7dc7d87177ab427": "Das Projekt wurde erstellt, ist aber noch nicht auf diesem Gerät angekommen. Es erscheint in der Projektliste, sobald die Verbindung aufgeholt hat.",
+  "5df76f87e1b48461": [
+    "Dein Entwurf konnte nicht nach ",
+    ["title"],
+    " verschoben werden. Er ist noch dort, wo du ihn gelassen hast. Versuche es erneut."
+  ],
   "d3f64b38320167b5": "Projekt existiert bereits",
   "cbb42841a3261502": [["title"], " ist noch archiviert. Versuch es später erneut."],
   "7fbd7ddab3647afc": [["app"], " Zugriff auf ", ["owner"], " geben"],
@@ -11204,6 +11211,7 @@
   "94085cbbb38a0351": "Bereich verbreitern",
   "d80ba0b64baf79e6": "Bereich verschmälern",
   "8451b629b604f32b": [["width"], " Punkte breit"],
+  "c6ce3a822d36de40": "Entwurf nicht verschoben",
   "f5e7433b460e2114": "Projekt nicht hinzugefügt",
   "3b89afbe41e33667": "Ordnerpfad",
   "d9d9a3d7a0cf8739": ["PR #", ["number"]],

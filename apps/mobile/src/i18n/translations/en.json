@@ -885,6 +885,8 @@
   "7b40332712128cb9": "worktree",
   "a61622d82b10ffb3": "remote",
   "547a3a91cd5fb1ea": "default",
+  "ea01e5add73df554": ["Add project to ", ["title"]],
+  "52fe31800606ec22": "Add to another machine",
   "ffc88aef160ace4a": "Could not switch branch",
   "1492ec5f1b946150": "The branch could not be checked out.",
   "53bd5713144c647c": "Base branch",
@@ -991,6 +993,11 @@
   "773b27e0db18f18e": "Add existing project",
   "ba013365eeb16a3c": "Open a folder or clone a repository",
   "b7dc7d87177ab427": "The project was created but has not reached this device yet. It will appear in the project list once the connection catches up.",
+  "5df76f87e1b48461": [
+    "Your draft could not be moved to ",
+    ["title"],
+    ". It is still where you left it. Try again."
+  ],
   "d3f64b38320167b5": "Project already exists",
   "cbb42841a3261502": [["title"], " is still archived. Try again later."],
   "7fbd7ddab3647afc": ["Give ", ["app"], " access to ", ["owner"]],
@@ -10983,6 +10990,7 @@
   "94085cbbb38a0351": "Make pane wider",
   "d80ba0b64baf79e6": "Make pane narrower",
   "8451b629b604f32b": [["width"], " points wide"],
+  "c6ce3a822d36de40": "Draft not moved",
   "f5e7433b460e2114": "Project not added",
   "3b89afbe41e33667": "Folder path",
   "d9d9a3d7a0cf8739": ["PR #", ["number"]],

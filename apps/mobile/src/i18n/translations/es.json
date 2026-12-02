@@ -890,6 +890,8 @@
   "7b40332712128cb9": "worktree",
   "a61622d82b10ffb3": "remota",
   "547a3a91cd5fb1ea": "predeterminada",
+  "ea01e5add73df554": ["Añadir proyecto a ", ["title"]],
+  "52fe31800606ec22": "Añadir a otra máquina",
   "ffc88aef160ace4a": "No se pudo cambiar de rama",
   "1492ec5f1b946150": "No se pudo hacer checkout de la rama.",
   "53bd5713144c647c": "Rama base",
@@ -1002,6 +1004,11 @@
   "773b27e0db18f18e": "Añadir proyecto existente",
   "ba013365eeb16a3c": "Abre una carpeta o clona un repositorio",
   "b7dc7d87177ab427": "El proyecto se creó, pero aún no ha llegado a este dispositivo. Aparecerá en la lista de proyectos cuando la conexión se ponga al día.",
+  "5df76f87e1b48461": [
+    "No se pudo mover tu borrador a ",
+    ["title"],
+    ". Sigue donde lo dejaste. Inténtalo de nuevo."
+  ],
   "d3f64b38320167b5": "El proyecto ya existe",
   "cbb42841a3261502": [["title"], " sigue archivado. Inténtalo más tarde."],
   "7fbd7ddab3647afc": ["Dar acceso a ", ["app"], " a ", ["owner"]],
@@ -11175,6 +11182,7 @@
   "94085cbbb38a0351": "Ensanchar panel",
   "d80ba0b64baf79e6": "Estrechar panel",
   "8451b629b604f32b": [["width"], " puntos de ancho"],
+  "c6ce3a822d36de40": "Borrador no movido",
   "f5e7433b460e2114": "No se añadió el proyecto",
   "3b89afbe41e33667": "Ruta de la carpeta",
   "d9d9a3d7a0cf8739": ["PR #", ["number"]],

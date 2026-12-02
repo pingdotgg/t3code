@@ -958,6 +958,8 @@
   "7b40332712128cb9": "worktree",
   "a61622d82b10ffb3": "zdalna",
   "547a3a91cd5fb1ea": "domyślna",
+  "ea01e5add73df554": ["Dodaj projekt do ", ["title"]],
+  "52fe31800606ec22": "Dodaj do innej maszyny",
   "ffc88aef160ace4a": "Nie udało się przełączyć gałęzi",
   "1492ec5f1b946150": "Nie udało się wykonać checkout gałęzi.",
   "53bd5713144c647c": "Gałąź bazowa",
@@ -1070,6 +1072,11 @@
   "773b27e0db18f18e": "Dodaj istniejący projekt",
   "ba013365eeb16a3c": "Otwórz folder albo sklonuj repozytorium",
   "b7dc7d87177ab427": "Projekt został utworzony, ale jeszcze nie dotarł na to urządzenie. Pojawi się na liście projektów, gdy połączenie nadgoni.",
+  "5df76f87e1b48461": [
+    "Nie udało się przenieść szkicu do ",
+    ["title"],
+    ". Nadal jest tam, gdzie go zostawiono. Spróbuj ponownie."
+  ],
   "d3f64b38320167b5": "Projekt już istnieje",
   "cbb42841a3261502": [["title"], " jest nadal zarchiwizowany. Spróbuj ponownie później."],
   "7fbd7ddab3647afc": ["Daj ", ["app"], " dostęp do ", ["owner"]],
@@ -12123,6 +12130,7 @@
   "94085cbbb38a0351": "Poszerz panel",
   "d80ba0b64baf79e6": "Zwęż panel",
   "8451b629b604f32b": ["Szerokość: ", ["width"], " pkt"],
+  "c6ce3a822d36de40": "Szkic nie został przeniesiony",
   "f5e7433b460e2114": "Projekt nie został dodany",
   "3b89afbe41e33667": "Ścieżka folderu",
   "d9d9a3d7a0cf8739": ["PR #", ["number"]],
