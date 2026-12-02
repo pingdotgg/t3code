@@ -56,7 +56,6 @@ import {
   settlePullRequestOverrides,
   comparePullRequestsByRecency,
   largestPullRequestReadCount,
-  samePullRequestListCursors,
 } from "./pullRequestList.logic";
 import {
   pullRequestListPreferences,
@@ -382,10 +381,15 @@ export function PullRequestsPage() {
     });
   }
 
-  const listTargetsFor = (queries: typeof environmentQueries) =>
+  const listTargetsFor = (
+    queries: typeof environmentQueries,
+    pageCursors = sentCursors,
+    pageRegrown = sentRegrown,
+    size = pageSize,
+  ) =>
     queries.flatMap(({ environmentId, projectIds }) => {
-      const cursors = sentCursors?.[environmentId];
-      if (sentCursors !== null && cursors === undefined && !sentRegrown.includes(environmentId)) {
+      const cursors = pageCursors?.[environmentId];
+      if (pageCursors !== null && cursors === undefined && !pageRegrown.includes(environmentId)) {
         return [];
       }
       return [
@@ -394,7 +398,7 @@ export function PullRequestsPage() {
           input: {
             state: search.state,
             involvement: search.involvement,
-            limit: pageSize,
+            limit: size,
             ...(scopedProjectId ? { projectId: scopedProjectId } : {}),
             ...(projectIds ? { projectIds } : {}),
             ...(search.host ? { host: search.host } : {}),
@@ -687,17 +691,20 @@ export function PullRequestsPage() {
   );
   const canContinue = !showingCarried && Object.keys(nextCursors).length > 0;
   const loadMore = () => {
-    const continuedSize =
-      regrown.length === 0 ? pageSize : Math.min(pageSize + PAGE_SIZE, MAX_PAGE_SIZE);
-    if (
-      canContinue &&
-      continuedSize === pageSize &&
-      samePullRequestListCursors(nextCursors, sentCursors)
-    ) {
-      listQuery.refresh(listTargets);
-      return;
-    }
     if (canContinue) {
+      const continuedSize =
+        regrown.length === 0 ? pageSize : Math.min(pageSize + PAGE_SIZE, MAX_PAGE_SIZE);
+      // A continuation or failed read the next page repeats unchanged would answer from cache.
+      const nextKeys = new Set(
+        [
+          ...listTargetsFor(environmentQueries, nextCursors, regrown, continuedSize).filter(
+            (target) => target.input.cursors !== undefined,
+          ),
+          ...listQuery.failed,
+        ].map((target) => JSON.stringify(target)),
+      );
+      const repeated = listTargets.filter((target) => nextKeys.has(JSON.stringify(target)));
+      if (repeated.length > 0) listQuery.refresh(repeated);
       setPage({
         key: filterKey,
         size: continuedSize,
