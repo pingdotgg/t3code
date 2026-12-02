@@ -14,6 +14,7 @@ import {
   resolveDraftEnvModeAfterBranchChange,
   resolveEffectiveEnvMode,
   resolveBranchToolbarPrBranch,
+  resolveBranchToolbarValue,
   resolveConfirmedSelectedRef,
   resolveDefaultWorktreeBaseBranch,
   resolveLocalCheckoutBranchMismatch,
@@ -71,6 +72,25 @@ describe("resolveBranchToolbarPrBranch", () => {
         resolvedActiveBranch: "feature/next",
       }),
     ).toBeNull();
+  });
+});
+
+describe("resolveBranchToolbarValue", () => {
+  it.each([
+    ["the checkout's branch", "local", null, "feature", "feature"],
+    ["no branch on a detached HEAD", "local", null, null, null],
+    ["the thread's branch until status loads", "local", null, undefined, "main"],
+    ["no branch on a detached worktree", "worktree", "/repo-wt", null, null],
+    ["the new worktree's base, not the checkout's", "worktree", null, null, "main"],
+  ] as const)("shows %s", (_label, envMode, activeWorktreePath, currentGitBranch, expected) => {
+    expect(
+      resolveBranchToolbarValue({
+        envMode,
+        activeWorktreePath,
+        activeThreadBranch: "main",
+        currentGitBranch,
+      }),
+    ).toBe(expected);
   });
 });
 
@@ -166,6 +186,12 @@ describe("deriveLocalBranchNameFromRemoteRef", () => {
   it("supports remote names that contain slashes", () => {
     expect(deriveLocalBranchNameFromRemoteRef("my-org/upstream/feature/demo")).toBe(
       "upstream/feature/demo",
+    );
+  });
+
+  it("strips the whole remote name when it is known", () => {
+    expect(deriveLocalBranchNameFromRemoteRef("team/origin/feature", "team/origin")).toBe(
+      "feature",
     );
   });
 });
@@ -437,6 +463,9 @@ describe("sanitizeNewRefName", () => {
   it("preserves whitespace that git accepts", () => {
     expect(sanitizeNewRefName("new\u00a0branch")).toBe("new\u00a0branch");
     expect(sanitizeNewRefName("new\u2009branch")).toBe("new\u2009branch");
+    expect(sanitizeNewRefName("\u00a0topic\u3000")).toBe("\u00a0topic\u3000");
+    expect(sanitizeNewRefName(" \t\u3000topic\u00a0\n ")).toBe("\u3000topic\u00a0");
+    expect(sanitizeNewRefName("\u3000")).toBe("\u3000");
   });
 
   it("does not collapse dashes the user typed", () => {
