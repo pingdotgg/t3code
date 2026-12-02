@@ -30,7 +30,8 @@ import * as DesktopEnvironment from "./DesktopEnvironment.ts";
 declare const __T3CODE_BUILD_RELAY_URL__: string | undefined;
 
 const OPENCONNECT_CLIENT_ID = "t3code-desktop";
-const OPENCONNECT_SCOPE = "openid profile email offline_access";
+const OPENCONNECT_SCOPE =
+  "openid profile email offline_access environment:connect environment:status";
 const OPENCONNECT_AUTH_FILE_NAME = "openconnect-auth.enc";
 const TOKEN_REFRESH_SKEW_MS = 60_000;
 const OAUTH_HTTP_TIMEOUT = Duration.seconds(30);

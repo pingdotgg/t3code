@@ -381,13 +381,11 @@ const isFilesystemBrowseError = Schema.is(FilesystemBrowseError);
 
 function isMissingBrowsePathError(failure: unknown, error: string | null): boolean {
   if (error === null) return false;
-  if (isFilesystemBrowseError(failure)) {
-    return (
-      failure.failure === "read_directory_failed" &&
-      (failure.pathMissing === true || failure.pathMissing === undefined)
-    );
-  }
-  return error.startsWith("Failed to browse filesystem path");
+  return (
+    isFilesystemBrowseError(failure) &&
+    failure.failure === "read_directory_failed" &&
+    failure.pathMissing === true
+  );
 }
 
 function FolderStep({

@@ -65,6 +65,10 @@ export const REGISTERED_PUBLIC_CLIENT_IDS = new Set([
   "mncode-cli",
 ]);
 export const MOBILE_CLIENT_IDS = new Set(["t3-mobile", "mncode-mobile", "t3code-mobile"]);
+
+export function isRegisteredPublicClientId(clientId: unknown): clientId is string {
+  return typeof clientId === "string" && REGISTERED_PUBLIC_CLIENT_IDS.has(clientId);
+}
 const SUPPORTED_OAUTH_SCOPES = new Set([
   "openid",
   "profile",
@@ -1121,6 +1125,10 @@ export class AuthCore {
         readonly label?: string;
         readonly clientId?: string;
       };
+      const clientId = body.clientId ?? "t3-web";
+      if (!isRegisteredPublicClientId(clientId)) {
+        return Response.json({ error: "invalid_client" }, { status: 400 });
+      }
       const ticket = await verifyEd25519Jwt<{
         readonly sub: string;
         readonly challenge: string;
@@ -1238,10 +1246,6 @@ export class AuthCore {
       } catch {
         return Response.json({ error: "invalid_dpop" }, { status: 401 });
       }
-      const clientId = body.clientId ?? "t3-web";
-      if (!REGISTERED_PUBLIC_CLIENT_IDS.has(clientId)) {
-        return Response.json({ error: "invalid_client" }, { status: 400 });
-      }
       const session = await this.issueSessionBundle({
         userId: ticket.sub,
         clientId,
@@ -1311,6 +1315,10 @@ export class AuthCore {
         readonly credential: Record<string, unknown>;
         readonly clientId?: string;
       };
+      const clientId = body.clientId ?? "t3-web";
+      if (!isRegisteredPublicClientId(clientId)) {
+        return Response.json({ error: "invalid_client" }, { status: 400 });
+      }
       const ticket = await verifyEd25519Jwt<{
         readonly challenge: string;
         readonly expectedUv: "preferred" | "required";
@@ -1391,10 +1399,6 @@ export class AuthCore {
       } catch {
         return Response.json({ error: "invalid_dpop" }, { status: 401 });
       }
-      const clientId = body.clientId ?? "t3-web";
-      if (!REGISTERED_PUBLIC_CLIENT_IDS.has(clientId)) {
-        return Response.json({ error: "invalid_client" }, { status: 400 });
-      }
       const session = await this.issueSessionBundle({
         userId: indexRow.user_id,
         clientId,
@@ -1418,6 +1422,10 @@ export class AuthCore {
         readonly recoveryCode: string;
         readonly clientId?: string;
       };
+      const clientId = body.clientId ?? "t3-web";
+      if (!isRegisteredPublicClientId(clientId)) {
+        return Response.json({ error: "invalid_client" }, { status: 400 });
+      }
       const db = indexDbPrimary(this.env);
       const emailRow = await db
         .prepare(`SELECT user_id FROM users_by_email WHERE email_hash = ?`)
@@ -1435,10 +1443,6 @@ export class AuthCore {
       }
       const { ok } = (await consumeRes.json()) as { readonly ok: boolean };
       if (!ok) return Response.json({ error: "invalid_recovery_code" }, { status: 401 });
-      const clientId = body.clientId ?? "t3-web";
-      if (!REGISTERED_PUBLIC_CLIENT_IDS.has(clientId)) {
-        return Response.json({ error: "invalid_client" }, { status: 400 });
-      }
       const session = await this.issueSessionBundle({
         userId: emailRow.user_id,
         clientId,

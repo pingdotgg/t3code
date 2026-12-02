@@ -644,7 +644,8 @@ describe("DesktopAuth", () => {
                       token_type: "Bearer",
                       expires_in: 300,
                       refresh_token: "oc_rt_1",
-                      scope: "openid profile email offline_access",
+                      scope:
+                        "openid profile email offline_access environment:connect environment:status",
                       user: {
                         id: "usr_123",
                         email: "marcus@example.com",
@@ -665,7 +666,8 @@ describe("DesktopAuth", () => {
                       token_type: "Bearer",
                       expires_in: 600,
                       refresh_token: "oc_rt_2",
-                      scope: "openid profile email offline_access",
+                      scope:
+                        "openid profile email offline_access environment:connect environment:status",
                     }),
                   );
                 }
@@ -699,7 +701,7 @@ describe("DesktopAuth", () => {
           assert.equal(authorizeUrl.searchParams.get("code_challenge_method"), "S256");
           assert.equal(
             authorizeUrl.searchParams.get("scope"),
-            "openid profile email offline_access",
+            "openid profile email offline_access environment:connect environment:status",
           );
           assert.equal(authorizeUrl.searchParams.get("provider"), "github");
           const stateParam = authorizeUrl.searchParams.get("state")!;

@@ -40,12 +40,13 @@ import {
   CLOUD_ENDPOINT_RUNTIME_CONFIG,
   CLOUD_LINK_REVOKED,
   CLOUD_LINKED_USER_ID,
+  decodeRuntimeConfig,
   isAgentActivityPublishingEnabledValue,
   PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
   RELAY_URL_SECRET,
 } from "../cloud/config.ts";
-import { relayUrlConfig } from "../cloud/publicConfig.ts";
+import { cloudCliOAuthStrategyConfig, relayUrlConfig } from "../cloud/publicConfig.ts";
 import * as RelayTracing from "../cloud/relayTracing.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -577,7 +578,17 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
   readonly installRelayClient?: boolean;
 }) {
   const publishOnly = options.publishOnly ?? false;
-  if (!publishOnly) {
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  const storedRuntimeConfig = yield* secrets.get(CLOUD_ENDPOINT_RUNTIME_CONFIG);
+  const decodedRuntimeConfig = Option.flatMap(storedRuntimeConfig, (bytes) =>
+    decodeRuntimeConfig(bytesToString(bytes)),
+  );
+  const oauthStrategy = yield* cloudCliOAuthStrategyConfig;
+  // OpenConnect connects over edge_ws natively without cloudflared unless a stored/explicit runtime config requests cloudflare_tunnel.
+  const requiresCloudflared = Option.isSome(decodedRuntimeConfig)
+    ? decodedRuntimeConfig.value.providerKind === "cloudflare_tunnel"
+    : oauthStrategy._tag !== "OpenConnectDiscovery";
+  if (!publishOnly && requiresCloudflared) {
     const relayClient = yield* RelayClient.RelayClient;
     const installed = yield* acquireRelayClientForLink(
       relayClient,
@@ -604,7 +615,6 @@ const linkEnvironmentForConnect = Effect.fn("cloud.cli.link_environment")(functi
     yield* Console.log("Replacing the link OpenConnect revoked.");
   }
   if (publishOnly) {
-    const secrets = yield* ServerSecretStore.ServerSecretStore;
     yield* secrets.set(PUBLISH_AGENT_ACTIVITY_SECRET, stringToBytes("true"));
   }
   return { identity } as const;

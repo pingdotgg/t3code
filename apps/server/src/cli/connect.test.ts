@@ -357,5 +357,49 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
         Effect.provide(Layer.fresh(TestConsole.layer)),
       ),
     );
+
+    it.effect("skips cloudflared preflight/install when linking against OpenConnect", () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({
+          prefix: "t3-connect-openconnect-skip-test-",
+        });
+        yield* fs.makeDirectory(`${baseDir}/userdata/secrets`, { recursive: true });
+        yield* fs.writeFileString(
+          `${baseDir}/userdata/secrets/cloud-cli-oauth-token.bin`,
+          JSON.stringify({
+            accessToken: "access",
+            refreshToken: "refresh",
+            expiresAtEpochMs: 4_102_444_800_000,
+            identity: "user@example.com",
+          }),
+        );
+
+        yield* Command.runWith(makeCli({ cloudEnabled: true }), { version: "0.0.0" })([
+          "connect",
+          "link",
+          "--headless",
+          "--base-dir",
+          baseDir,
+        ]).pipe(
+          Effect.provide(
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({
+                env: { T3CODE_CLOUDFLARED_PATH: `${baseDir}/missing/cloudflared` },
+              }),
+            ),
+          ),
+        );
+
+        const printed = (yield* TestConsole.logLines).join("\n");
+        assert.include(printed, "✓ Authorized as user@example.com");
+        assert.notInclude(printed, "Relay client ready");
+        assert.notInclude(printed, "OpenConnect setup cancelled");
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(HostProcess.Environment, {}),
+        Effect.provide(Layer.fresh(TestConsole.layer)),
+      ),
+    );
   },
 );

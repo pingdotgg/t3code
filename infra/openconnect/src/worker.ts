@@ -123,8 +123,8 @@ export function createOpenConnectFetchHandler(options?: {
           return new Response("Forbidden origin", { status: 403 });
         }
       }
-      // Read-replica-accelerated D1 lookup for wildcard routing.
-      const db = indexDbRead(env);
+      // Primary D1 lookup so link/unlink transitions are immediately linearizable.
+      const db = indexDbPrimary(env);
       const row = await db
         .prepare(`SELECT environment_id FROM endpoints_by_key WHERE endpoint_key = ?`)
         .bind(endpointKey)
@@ -229,14 +229,16 @@ export function createOpenConnectFetchHandler(options?: {
       }
       const requestedScopes = [...new Set(rawScope.split(/\s+/u).filter(Boolean))];
       const principalScopes = new Set(principal.scope);
+      const hasInteractiveOpenId = principalScopes.has("openid");
       const hasValidScopes =
         requestedScopes.length > 0 &&
-        requestedScopes.every(
-          (s) =>
-            DPOP_EXCHANGE_SCOPES.has(s) &&
-            principalScopes.has(s) &&
-            (s !== "mobile:registration" || MOBILE_CLIENT_IDS.has(clientId)),
-        );
+        requestedScopes.every((s) => {
+          if (!DPOP_EXCHANGE_SCOPES.has(s)) return false;
+          if (s === "mobile:registration") {
+            return MOBILE_CLIENT_IDS.has(clientId) && principalScopes.has(s);
+          }
+          return principalScopes.has(s) || hasInteractiveOpenId;
+        });
       if (!hasValidScopes) {
         return withHeaders(Response.json({ error: "invalid_scope" }, { status: 403 }), cors);
       }
@@ -650,6 +652,20 @@ export function createOpenConnectFetchHandler(options?: {
           )
           .run();
       } else {
+        if (priorLink?.endpointProviderKind === "t3_relay" && priorLink.endpointKey) {
+          const edgeStub = getEnvEdgeStub(env, verifiedProof.environmentId, hint);
+          await edgeStub.fetch("https://edge.internal/internal/unlink-account", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              [INTERNAL_HEADER]: "1",
+            },
+            body: JSON.stringify({
+              userId: principal.userId,
+              environmentPublicKey: priorLink.environmentPublicKey,
+            }),
+          });
+        }
         await db
           .prepare(`DELETE FROM endpoints_by_key WHERE environment_id = ? AND user_id = ?`)
           .bind(verifiedProof.environmentId, principal.userId)

@@ -5,7 +5,7 @@ import * as NodeSqlite from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "@effect/vitest";
 import * as Base64Url from "effect/encoding/Base64Url";
 
-import { sha256Base64Url, signEd25519Jwt } from "./crypto.ts";
+import { sha256Base64Url, sha256Hex, signEd25519Jwt } from "./crypto.ts";
 import {
   EnvironmentEdgeCore,
   EnvironmentEdgeDO,
@@ -1216,5 +1216,446 @@ describe("OpenConnect Security & Property Invariants (OC-01..05, AASA)", () => {
       env,
     );
     expect(stubRes.status).toBe(404);
+  });
+
+  it("exchanges openid-only desktop bearer sessions for environment:connect environment:status while keeping narrow status-only and mobile:registration bounds", async () => {
+    const { env, auth, handler } = await createPropertyHarness();
+    const userId = "usr_desktop_compat";
+    await env.USER_VAULT.get(env.USER_VAULT.idFromName(userId)).fetch(
+      "https://vault.internal/internal/profile/ensure",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          userId,
+          email: "desktop@example.com",
+          displayName: "Desktop",
+          avatarUrl: null,
+        }),
+      },
+    );
+
+    const desktopBearer = await auth.issueSessionBundle({
+      userId,
+      clientId: "t3code-desktop",
+      scopes: ["openid", "profile", "email", "offline_access"],
+    });
+    const kp = await makeDpopKeyPair();
+    const dpopUrl = "https://relay.example.com/v1/client/dpop-token";
+
+    // Interactive desktop openid bearer exchanges for environment:connect environment:status
+    const exchangeRes = await handler(
+      new Request(dpopUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          dpop: await makeDpopHeader(kp, "POST", dpopUrl),
+        },
+        body: new URLSearchParams({
+          subject_token: desktopBearer.body.access_token,
+          client_id: "t3code-desktop",
+          scope: "environment:connect environment:status",
+        }).toString(),
+      }),
+      env,
+    );
+    expect(exchangeRes.status).toBe(200);
+    const exchanged = (await exchangeRes.json()) as { access_token: string; scope: string };
+    expect(exchanged.scope).toBe("environment:connect environment:status");
+
+    // Desktop openid bearer still cannot request mobile:registration
+    const mobileScopeDenied = await handler(
+      new Request(dpopUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          dpop: await makeDpopHeader(kp, "POST", dpopUrl),
+        },
+        body: new URLSearchParams({
+          subject_token: desktopBearer.body.access_token,
+          client_id: "t3code-desktop",
+          scope: "mobile:registration",
+        }).toString(),
+      }),
+      env,
+    );
+    expect(mobileScopeDenied.status).toBe(403);
+    expect(await mobileScopeDenied.json()).toEqual({ error: "invalid_scope" });
+
+    // Even a mobile client with openid-only bearer (no mobile:registration) cannot mint mobile:registration
+    const mobileOpenIdOnly = await auth.issueSessionBundle({
+      userId,
+      clientId: "mncode-mobile",
+      scopes: ["openid", "profile"],
+    });
+    const mobileMissingScope = await handler(
+      new Request(dpopUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          dpop: await makeDpopHeader(kp, "POST", dpopUrl),
+        },
+        body: new URLSearchParams({
+          subject_token: mobileOpenIdOnly.body.access_token,
+          client_id: "mncode-mobile",
+          scope: "mobile:registration",
+        }).toString(),
+      }),
+      env,
+    );
+    expect(mobileMissingScope.status).toBe(403);
+    expect(await mobileMissingScope.json()).toEqual({ error: "invalid_scope" });
+
+    // Narrow status-only bearer (lacking openid) cannot escalate to environment:connect
+    const statusOnlyBearer = await auth.mintAccessToken({
+      userId,
+      clientId: "t3-web",
+      scopes: ["environment:status"],
+    });
+    const bearerEscalateDenied = await handler(
+      new Request(dpopUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          dpop: await makeDpopHeader(kp, "POST", dpopUrl),
+        },
+        body: new URLSearchParams({
+          subject_token: statusOnlyBearer.token,
+          client_id: "t3-web",
+          scope: "environment:connect",
+        }).toString(),
+      }),
+      env,
+    );
+    expect(bearerEscalateDenied.status).toBe(403);
+    expect(await bearerEscalateDenied.json()).toEqual({ error: "invalid_scope" });
+
+    // Narrow status-only DPoP token still fails 403 on management routes
+    const statusOnlyDpop = await auth.mintAccessToken({
+      userId,
+      clientId: "t3code-desktop",
+      scopes: ["environment:status"],
+      dpopThumbprint: await makeDpopThumbprint(kp),
+    });
+    const envListUrl = "https://relay.example.com/v1/environments";
+    const statusOnlyDenied = await handler(
+      new Request(envListUrl, {
+        headers: {
+          authorization: `DPoP ${statusOnlyDpop.token}`,
+          dpop: await makeDpopHeader(kp, "GET", envListUrl, statusOnlyDpop.token),
+        },
+      }),
+      env,
+    );
+    expect(statusOnlyDenied.status).toBe(403);
+    expect(await statusOnlyDenied.json()).toEqual({ error: "invalid_scope" });
+  });
+
+  it("rejects invalid clientId on signup and recovery with 400 invalid_client without consuming invite tokens or recovery codes", async () => {
+    const { env, indexDb } = await createPropertyHarness();
+    const inviteEnv: OpenConnectEnv = {
+      ...env,
+      OPENCONNECT_SIGNUP_MODE: "invite_only",
+    };
+    const handler = createOpenConnectFetchHandler({
+      webAuthn: {
+        verifyRegistration: async () => ({
+          credentialId: "cred_client_check_1",
+          publicKeyJson: JSON.stringify({ kty: "EC", crv: "P-256", x: "x", y: "y" }),
+          counter: 0,
+          transports: ["internal"],
+          aaguid: null,
+        }),
+        verifyAssertion: async () => ({ ok: true, newCounter: 1 }),
+      },
+    });
+
+    const inviteCode = "inv-secret-code-123";
+    const inviteHash = await sha256Hex(inviteCode);
+    await indexDb
+      .prepare(
+        `INSERT INTO bootstrap_tokens (token_hash, kind, used_by_user_id, used_at, expires_at, created_at)
+         VALUES (?, 'invite', NULL, NULL, ?, ?)`,
+      )
+      .bind(inviteHash, TEST_NOW_SEC + 3600, TEST_NOW_ISO)
+      .run();
+
+    const optRes = await handler(
+      new Request("https://relay.example.com/v1/auth/passkey/signup/options", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "https://app.example.com" },
+        body: JSON.stringify({
+          email: "invitee@example.com",
+          displayName: "Invitee",
+          inviteCode,
+        }),
+      }),
+      inviteEnv,
+    );
+    expect(optRes.status).toBe(200);
+    const { signupTicket } = (await optRes.json()) as { signupTicket: string };
+
+    // Invalid clientId must fail 400 without consuming the invite token or signup challenge
+    const badSignupRes = await handler(
+      new Request("https://relay.example.com/v1/auth/passkey/signup/verify", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "https://app.example.com" },
+        body: JSON.stringify({
+          signupTicket,
+          credential: { id: "cred_client_check_1", response: {} },
+          clientId: "untrusted-client",
+        }),
+      }),
+      inviteEnv,
+    );
+    expect(badSignupRes.status).toBe(400);
+    expect(await badSignupRes.json()).toEqual({ error: "invalid_client" });
+
+    const tokenAfterBadSignup = await indexDb
+      .prepare(`SELECT used_at FROM bootstrap_tokens WHERE token_hash = ?`)
+      .bind(inviteHash)
+      .first<{ used_at: string | null }>();
+    expect(tokenAfterBadSignup?.used_at).toBeNull();
+
+    // Retry with valid clientId succeeds using the exact same signupTicket and invite token
+    const goodSignupRes = await handler(
+      new Request("https://relay.example.com/v1/auth/passkey/signup/verify", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "https://app.example.com" },
+        body: JSON.stringify({
+          signupTicket,
+          credential: { id: "cred_client_check_1", response: {} },
+          clientId: "t3code-desktop",
+        }),
+      }),
+      inviteEnv,
+    );
+    expect(goodSignupRes.status).toBe(201);
+    const signedUp = (await goodSignupRes.json()) as { recovery_codes: string[] };
+    expect(signedUp.recovery_codes.length).toBeGreaterThan(0);
+
+    const tokenAfterGoodSignup = await indexDb
+      .prepare(`SELECT used_at FROM bootstrap_tokens WHERE token_hash = ?`)
+      .bind(inviteHash)
+      .first<{ used_at: string | null }>();
+    expect(tokenAfterGoodSignup?.used_at).toBeTruthy();
+
+    // Invalid clientId on recovery/verify must fail 400 without consuming the recovery code
+    const recoveryCode = signedUp.recovery_codes[0]!;
+    const badRecoveryRes = await handler(
+      new Request("https://relay.example.com/v1/auth/recovery/verify", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          email: "invitee@example.com",
+          recoveryCode,
+          clientId: "untrusted-client",
+        }),
+      }),
+      inviteEnv,
+    );
+    expect(badRecoveryRes.status).toBe(400);
+    expect(await badRecoveryRes.json()).toEqual({ error: "invalid_client" });
+
+    // Retry with valid clientId succeeds using the same recovery code
+    const goodRecoveryRes = await handler(
+      new Request("https://relay.example.com/v1/auth/recovery/verify", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          email: "invitee@example.com",
+          recoveryCode,
+          clientId: "t3-web",
+        }),
+      }),
+      inviteEnv,
+    );
+    expect(goodRecoveryRes.status).toBe(200);
+  });
+
+  it("revokes old edge uplink registration and deletes endpoints_by_key when replacing a managed link with publish-only", async () => {
+    const { env, auth, handler, edges, indexDb } = await createPropertyHarness();
+    const userId = "usr_downgrade";
+    await env.USER_VAULT.get(env.USER_VAULT.idFromName(userId)).fetch(
+      "https://vault.internal/internal/profile/ensure",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          userId,
+          email: "downgrade@example.com",
+          displayName: "Downgrade",
+          avatarUrl: null,
+        }),
+      },
+    );
+    const kp = await makeDpopKeyPair();
+    const sess = await auth.issueSessionBundle({
+      userId,
+      clientId: "t3-web",
+      scopes: ["openid", "environment:connect", "environment:status"],
+      dpopThumbprint: await makeDpopThumbprint(kp),
+    });
+    const envKeys = await makeEd25519Pair();
+    const chalUrl = "https://relay.example.com/v1/client/environment-link-challenges";
+    const linkUrl = "https://relay.example.com/v1/client/environment-links";
+
+    const managedChal = (await (
+      await handler(
+        new Request(chalUrl, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `DPoP ${sess.body.access_token}`,
+            dpop: await makeDpopHeader(kp, "POST", chalUrl, sess.body.access_token),
+          },
+          body: JSON.stringify({
+            notificationsEnabled: true,
+            liveActivitiesEnabled: false,
+            managedTunnelsEnabled: true,
+          }),
+        }),
+        env,
+      )
+    ).json()) as { challenge: string };
+    const managedProof = await signEd25519Jwt({
+      privateKeyPem: envKeys.privateKeyPem,
+      typ: "t3-env-link+jwt",
+      payload: {
+        iss: "t3-env:env-downgrade",
+        aud: "https://relay.example.com",
+        sub: "env-downgrade",
+        jti: Base64Url.encode(crypto.getRandomValues(new Uint8Array(12))),
+        iat: TEST_NOW_SEC,
+        exp: TEST_NOW_SEC + 300,
+        challenge: managedChal.challenge,
+        environmentId: "env-downgrade",
+        environmentPublicKey: envKeys.publicKeyPem,
+        descriptor: { environmentId: "env-downgrade", label: "DowngradeBox" },
+        scopes: ["agent_activity_notifications", "managed_tunnels"],
+      },
+    });
+    const managedRes = await handler(
+      new Request(linkUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `DPoP ${sess.body.access_token}`,
+          dpop: await makeDpopHeader(kp, "POST", linkUrl, sess.body.access_token),
+        },
+        body: JSON.stringify({
+          proof: managedProof,
+          notificationsEnabled: true,
+          liveActivitiesEnabled: false,
+          managedTunnelsEnabled: true,
+          holdWebhooksWhileOffline: true,
+        }),
+      }),
+      env,
+    );
+    expect(managedRes.status).toBe(200);
+    const managedJson = (await managedRes.json()) as {
+      endpoint: { httpBaseUrl: string };
+      endpointRuntime: { connectorToken: string };
+    };
+    const endpointKey = new URL(managedJson.endpoint.httpBaseUrl).hostname.split(".")[0]!;
+    const edge = edges.get("env-downgrade")!;
+    const uplink = new FakeWebSocket();
+    edge.core.attachUplink(uplink as unknown as WebSocket);
+    await edge.core.holdWebhook({
+      id: "hook-before-downgrade",
+      endpointKey,
+      method: "POST",
+      pathWithSearch: "/api/hooks/h1/tok",
+      headers: {},
+      bodyBase64: "e30=",
+      nowMs: TEST_NOW_MS,
+    });
+    expect(
+      (await edge.core.verifyEnvironmentCredential(managedJson.endpointRuntime.connectorToken))
+        ?.environmentId,
+    ).toBe("env-downgrade");
+    edge.edgeCalls.length = 0;
+
+    // Replace managed link with publish-only link
+    const manualChal = (await (
+      await handler(
+        new Request(chalUrl, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `DPoP ${sess.body.access_token}`,
+            dpop: await makeDpopHeader(kp, "POST", chalUrl, sess.body.access_token),
+          },
+          body: JSON.stringify({
+            notificationsEnabled: true,
+            liveActivitiesEnabled: false,
+            managedTunnelsEnabled: false,
+          }),
+        }),
+        env,
+      )
+    ).json()) as { challenge: string };
+    const manualProof = await signEd25519Jwt({
+      privateKeyPem: envKeys.privateKeyPem,
+      typ: "t3-env-link+jwt",
+      payload: {
+        iss: "t3-env:env-downgrade",
+        aud: "https://relay.example.com",
+        sub: "env-downgrade",
+        jti: Base64Url.encode(crypto.getRandomValues(new Uint8Array(12))),
+        iat: TEST_NOW_SEC,
+        exp: TEST_NOW_SEC + 300,
+        challenge: manualChal.challenge,
+        environmentId: "env-downgrade",
+        environmentPublicKey: envKeys.publicKeyPem,
+        descriptor: { environmentId: "env-downgrade", label: "DowngradeBox" },
+        scopes: ["agent_activity_notifications"],
+        endpoint: {
+          httpBaseUrl: "https://downgrade.tailnet.ts.net/",
+          wsBaseUrl: "wss://downgrade.tailnet.ts.net/ws",
+        },
+      },
+    });
+    const manualRes = await handler(
+      new Request(linkUrl, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `DPoP ${sess.body.access_token}`,
+          dpop: await makeDpopHeader(kp, "POST", linkUrl, sess.body.access_token),
+        },
+        body: JSON.stringify({
+          proof: manualProof,
+          notificationsEnabled: true,
+          liveActivitiesEnabled: false,
+          managedTunnelsEnabled: false,
+        }),
+      }),
+      env,
+    );
+    expect(manualRes.status).toBe(200);
+    const manualJson = (await manualRes.json()) as {
+      endpoint: { providerKind: string };
+      endpointRuntime: unknown;
+    };
+    expect(manualJson.endpoint.providerKind).toBe("manual");
+    expect(manualJson.endpointRuntime).toBeNull();
+
+    // Old edge registration is revoked, uplink closed, held hooks cleared, and endpoints_by_key deleted
+    expect(edge.edgeCalls).toContain("/internal/unlink-account");
+    expect(uplink.closed).toBe(true);
+    expect(uplink.closeCode).toBe(4403);
+    expect(
+      await edge.core.verifyEnvironmentCredential(managedJson.endpointRuntime.connectorToken),
+    ).toBeNull();
+    expect(Number(edge.sql.exec(`SELECT COUNT(*) AS cnt FROM held_hooks`).toArray()[0]?.cnt)).toBe(
+      0,
+    );
+    const d1RowAfter = await indexDb
+      .prepare(`SELECT environment_id FROM endpoints_by_key WHERE endpoint_key = ?`)
+      .bind(endpointKey)
+      .first<{ environment_id: string }>();
+    expect(d1RowAfter).toBeNull();
   });
 });
