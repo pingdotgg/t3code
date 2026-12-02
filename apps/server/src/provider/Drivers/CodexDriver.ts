@@ -34,7 +34,7 @@ import {
   probeCodexUsageLimits,
   withCodexAppServerClient,
 } from "../CodexProvider.ts";
-import { resolveCodexLaunchArgs } from "../codexLaunchArgs.ts";
+import { consumeCodexLaunchArgsOverride, resolveCodexLaunchArgs } from "../codexLaunchArgs.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import { applyCodexModelCatalog } from "../codexModelCatalog.ts";
@@ -189,11 +189,10 @@ export const CodexDriver: ProviderDriver<
     const installation = yield* CodexInstallation.CodexInstallation;
     const modelCatalog = yield* ModelCatalog.ModelCatalog;
     const currentCatalog = modelCatalog.current(DRIVER_KIND);
-    const mergedEnvironment = yield* mergeProviderInstanceEnvironment(
-      environment,
-      yield* HostProcess.Environment,
+    const { launchArgs, environment: processEnv } = consumeCodexLaunchArgsOverride(
+      config.launchArgs,
+      yield* mergeProviderInstanceEnvironment(environment, yield* HostProcess.Environment),
     );
-    const { T3CODE_CODEX_LAUNCH_ARGS, ...processEnv } = mergedEnvironment;
     const environmentHome = processEnv.CODEX_HOME;
     const homeConfig =
       !config.homePath.trim() && environmentHome?.trim()
@@ -224,11 +223,7 @@ export const CodexDriver: ProviderDriver<
       enabled,
       binaryPath: expandHomePath(config.binaryPath, yield* HostProcess.HomeDirectory),
       homePath: homeLayout.effectiveHomePath ?? "",
-      launchArgs: codexHomeLaunchArgs(
-        pathService,
-        homeLayout,
-        resolveCodexLaunchArgs(config.launchArgs, { T3CODE_CODEX_LAUNCH_ARGS }),
-      ),
+      launchArgs: codexHomeLaunchArgs(pathService, homeLayout, launchArgs),
     } satisfies CodexSettings;
     const resolveInstallation = yield* makeCachedProviderMaintenanceResolution(
       resolveProviderMaintenanceCapabilitiesEffect(

@@ -11,6 +11,22 @@ export const resolveCodexLaunchArgs = (
   return override?.trim() ? override : (launchArgs ?? "");
 };
 
+// Settings composed from the override must not meet it again downstream, where it would discard
+// arguments added after resolution. Copy only when present: the host env can carry a live PATH.
+export const consumeCodexLaunchArgsOverride = (
+  launchArgs: string | undefined,
+  environment: NodeJS.ProcessEnv,
+) => {
+  if (!(T3CODE_CODEX_LAUNCH_ARGS_ENV in environment)) {
+    return { launchArgs: resolveCodexLaunchArgs(launchArgs, {}), environment };
+  }
+  const { [T3CODE_CODEX_LAUNCH_ARGS_ENV]: override, ...rest } = environment;
+  return {
+    launchArgs: resolveCodexLaunchArgs(launchArgs, { [T3CODE_CODEX_LAUNCH_ARGS_ENV]: override }),
+    environment: rest,
+  };
+};
+
 const codexLaunchArgv = (launchArgs?: string): ReadonlyArray<string> => tokenizeCliArgs(launchArgs);
 
 export const codexUsesStrictConfig = (launchArgs?: string) =>
