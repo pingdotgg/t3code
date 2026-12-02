@@ -112,7 +112,6 @@ describe("the Kin web app's settings", () => {
           "word-wrap",
         ],
         "/settings/connections": [
-          "linked-environments",
           "local-environment",
           "remote-environments",
         ],
@@ -126,9 +125,6 @@ describe("the Kin web app's settings", () => {
         ],
         "/settings/keybindings": [
           "keybindings",
-        ],
-        "/settings/labs": [
-          "linked-environments-beta",
         ],
         "/settings/maintenance": [
           "background-activity",
