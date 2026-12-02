@@ -66,6 +66,7 @@ const LAUNCHER_SHORTCUT_BLOCKING_LAYERS = [
   '[data-slot="autocomplete-popup"]',
 ]
   .map((selector) => `${selector}:is([data-open],[data-ending-style])`)
+  .concat('[data-context-menu="true"]')
   .join(",");
 
 /** The surfaces a launcher offers, in its order, with their letter and one-line hint. */

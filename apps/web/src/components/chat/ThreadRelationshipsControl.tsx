@@ -26,6 +26,7 @@ import {
   threadRelationshipRowStatus,
   orderWebThreadLineageRows,
   resolveMergeBackTargetThreadId,
+  selectLatestSubagentsByChildThread,
   type ThreadRelationshipEdge,
   type ThreadRelationshipWalkRow,
 } from "@t3tools/client-runtime/state/thread-relationships";
@@ -182,11 +183,18 @@ const isFinishedAgentStatus = (status: string | null | undefined) =>
 function ThreadLineageGroup<Row extends LineageRow>(props: {
   readonly label: string | null;
   readonly rows: ReadonlyArray<Row>;
+  readonly expanded?: boolean;
+  readonly onExpandedChange?: ((expanded: boolean) => void) | undefined;
   readonly children: (rows: ReadonlyArray<Row>) => ReactNode;
 }) {
   const gt = useGT();
   const listId = useId();
-  const [expanded, setExpanded] = useState(false);
+  const [uncontrolledExpanded, setUncontrolledExpanded] = useState(false);
+  const expanded = props.onExpandedChange ? (props.expanded ?? false) : uncontrolledExpanded;
+  const setExpanded = (next: boolean) => {
+    if (props.onExpandedChange) props.onExpandedChange(next);
+    else setUncontrolledExpanded(next);
+  };
   const [visibleCount, setVisibleCount] = useState(THREAD_LINEAGE_INITIAL_COUNT);
   const { visibleRows, hiddenCount } = resolveThreadLineageWindow(props.rows, visibleCount);
   const failedCount = props.rows.filter((row) => {
@@ -305,13 +313,15 @@ function LineageSubagentTooltip({
     props.childThread ?? family.data?.threads.find((thread) => thread.id === childRef.threadId);
   const selection = props.origin === "app_owned" ? child?.modelSelection : undefined;
   const providerInstanceId = selection?.instanceId ?? props.providerInstanceId;
+  const provider = props.providers?.find((provider) => provider.instanceId === providerInstanceId);
   return (
     <SubagentTooltipContent
       {...props}
       model={selection?.model ?? props.model}
       providerInstanceId={providerInstanceId}
       modelSelection={selection ?? props.modelSelection}
-      provider={props.providers?.find((provider) => provider.instanceId === providerInstanceId)}
+      provider={provider}
+      driver={provider?.driver ?? props.driver}
       childThread={child}
     />
   );
@@ -635,6 +645,9 @@ function useThreadLineage(props: {
   const mergeErrorToastId = useRef<string | null>(null);
   const detachErrorToastId = useRef<string | null>(null);
   const [stoppingId, setStoppingId] = useState<string | null>(null);
+  const [expandedPreviousKey, setExpandedPreviousKey] = useState<string | null>(null);
+  const threadScopeKey = scopedThreadKey(ref);
+  const previousExpanded = expandedPreviousKey === threadScopeKey;
   // Derive graphs after hooks to preserve their compiler cache.
   const providers = providersByEnvironment.get(props.environmentId);
   const derivedProviderEntries = deriveProviderInstanceEntries(providers ?? []);
@@ -653,10 +666,9 @@ function useThreadLineage(props: {
   const runtimeSubagents = projectedSubagentsToRuntime(projected);
   const byId = new Map(runtimeSubagents.map((agent) => [agent.id, agent]));
   const subagentsByThreadId = new Map(
-    projected
-      .filter((subagent) => subagent.childThreadId !== null)
-      .map((subagent) => [
-        subagent.childThreadId,
+    [...selectLatestSubagentsByChildThread(projected).entries()].map(
+      ([childThreadId, subagent]) => [
+        childThreadId,
         {
           ...byId.get(subagent.id)!,
           id: subagent.id,
@@ -669,7 +681,8 @@ function useThreadLineage(props: {
           origin: subagent.origin,
           modelSelection: subagent.modelSelection,
         },
-      ]),
+      ],
+    ),
   );
   const workflowGroupsById = new Map(
     deriveWorkflowGroups(runtimeSubagents, m).map((group) => [group.workflow.id, group]),
@@ -748,6 +761,29 @@ function useThreadLineage(props: {
     if (edge.kind !== "subagent" || isParent) return "related";
     return isFinishedAgentStatus(edge.status) ? "previous" : "active";
   });
+  const liveShellIds = new Set(relationshipShells.map((thread) => thread.id));
+  const hasOmittedAppOwnedChild = (rows: ReadonlyArray<ThreadRelationshipWalkRow>) =>
+    rows.some(({ threadId, edge }) => {
+      if (edge.kind !== "subagent" || isParentThreadRelationship(edge, props.threadId)) {
+        return false;
+      }
+      const subagent = subagentsByThreadId.get(threadId);
+      return subagent?.origin === "app_owned" && !liveShellIds.has(threadId);
+    });
+  // Idle children are omitted from the shell. Load the family once an omitted child row is visible
+  // (typically when Previous agents is expanded).
+  const family = useEnvironmentQuery(
+    props.showLineage &&
+      (hasOmittedAppOwnedChild(active) || (previousExpanded && hasOmittedAppOwnedChild(previous)))
+      ? orchestrationEnvironment.threadFamily({
+          environmentId: props.environmentId,
+          input: { threadId: props.threadId },
+        })
+      : null,
+  );
+  const familyShellById = new Map(
+    (family.data?.threads ?? []).map((thread) => [thread.id, thread]),
+  );
   const reopened = useReopenedRemoteTasks(ref);
   const { remoteActive = [], remotePrevious = [] } = groupBy(
     (projection?.subagents ?? [])
@@ -767,7 +803,12 @@ function useThreadLineage(props: {
   }> = [
     { id: "related", label: null, rows: related },
     { id: "active", label: null, rows: [...active, ...remoteActive] },
-    { id: "previous", label: gt("Previous agents"), rows: [...previous, ...remotePrevious] },
+    {
+      id: "previous",
+      label: gt("Previous agents"),
+      rows: [...previous, ...remotePrevious],
+      expanded: previousExpanded,
+    },
   ];
   const unlinkedRunningCount =
     projection?.subagents.filter(
@@ -996,6 +1037,11 @@ export function ThreadRelationshipsPanel(props: {
 
   const renderRelationshipRow = ({ threadId, edge }: ThreadRelationshipWalkRow) => {
     const node = graph.nodes.get(threadId);
+    // The family read is fresher than an archived snapshot's copy of an omitted child.
+    const childThread =
+      (liveShellIds.has(threadId) ? node?.thread : familyShellById.get(threadId)) ??
+      node?.thread ??
+      null;
     const isSubagent = edge.kind === "subagent";
     const isMergeTarget = threadId === mergeTargetThreadId;
     const isParent = isParentThreadRelationship(edge, props.threadId);
@@ -1014,7 +1060,7 @@ export function ThreadRelationshipsPanel(props: {
     const projectedAgent = isSubagent && !isParent ? subagentsByThreadId.get(threadId) : undefined;
     const workflowGroup =
       projectedAgent === undefined ? undefined : workflowGroupsById.get(projectedAgent.id);
-    const agent = workflowGroup ? projectedAgent : currentSubagent(projectedAgent, node?.thread);
+    const agent = workflowGroup ? projectedAgent : currentSubagent(projectedAgent, childThread);
     const failed = rowStatus === "failed" || rowStatus === "error";
     // A child agent shows its state; parents, forks and transfers are named on the second line.
     const childAgent = isSubagent && !isParent;
@@ -1038,14 +1084,14 @@ export function ThreadRelationshipsPanel(props: {
         (Object.hasOwn(resolvedThreadTitles, threadId)
           ? resolvedThreadTitles[threadId]
           : undefined) ??
-        node?.thread?.title ??
+        childThread?.title ??
         agent?.title ??
         threadId,
       isSubagent,
     });
-    const childSelection = agent?.origin === "app_owned" ? node?.thread?.modelSelection : undefined;
+    const childSelection = agent?.origin === "app_owned" ? childThread?.modelSelection : undefined;
     const providerInstanceId =
-      childSelection?.instanceId ?? agent?.providerInstanceId ?? node?.thread?.providerInstanceId;
+      childSelection?.instanceId ?? agent?.providerInstanceId ?? childThread?.providerInstanceId;
     const provider = providers?.find((entry) => entry.instanceId === providerInstanceId);
     const providerDriver = provider?.driver ?? agent?.driver;
     const providerEntry = providerEntries.find((entry) => entry.instanceId === providerInstanceId);
@@ -1057,7 +1103,7 @@ export function ThreadRelationshipsPanel(props: {
     const trailingVisibilityClass = (workflowGroup ? canStopWorkflow : canStop)
       ? "group-hover:opacity-0 group-focus-within:opacity-0 pointer-coarse:opacity-0 [@media(hover:none)]:opacity-0"
       : "";
-    const project = projects.find((project) => project.id === node?.thread?.projectId);
+    const project = projects.find((project) => project.id === childThread?.projectId);
     const isSideChat = node?.thread?.lineage.sideChat === true && !isParent;
     const relationship = isSideChat ? gt("Side chat") : relationshipLabel(edge, props.threadId, m);
     const hint = relationshipHint(edge, props.threadId, isSideChat, m);
@@ -1081,7 +1127,7 @@ export function ThreadRelationshipsPanel(props: {
         result={agent.result}
         progress={agent.progress}
         parentThread={currentThread ?? undefined}
-        childThread={node?.thread ?? undefined}
+        childThread={childThread ?? undefined}
         parentProject={currentProject}
         childProject={project}
       />
@@ -1364,15 +1410,20 @@ export function ThreadRelationshipsPanel(props: {
           {groups
             .filter((group) => group.id !== "previous")
             .map((group) => (
-              <ThreadLineageGroup key={`${scopedThreadKey(ref)}:${group.id}`} {...group}>
+              <ThreadLineageGroup key={`${threadScopeKey}:${group.id}`} {...group}>
                 {(visibleRows) => visibleRows.map((row) => renderLineageRow(row))}
               </ThreadLineageGroup>
             ))}
           {groups
             .filter((group) => group.id === "previous" && group.rows.length > 0)
             .map((group) => (
-              <div key={`${scopedThreadKey(ref)}:${group.id}`} className="not-first:mt-1.5">
-                <ThreadLineageGroup {...group}>
+              <div key={`${threadScopeKey}:${group.id}`} className="not-first:mt-1.5">
+                <ThreadLineageGroup
+                  {...group}
+                  onExpandedChange={(expanded) =>
+                    setExpandedPreviousKey(expanded ? threadScopeKey : null)
+                  }
+                >
                   {(visibleRows) => visibleRows.map((row) => renderLineageRow(row))}
                 </ThreadLineageGroup>
               </div>

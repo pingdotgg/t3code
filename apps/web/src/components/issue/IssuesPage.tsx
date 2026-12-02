@@ -53,6 +53,10 @@ import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { IssueDetailPanel } from "~/components/issue/IssueDetailPanel";
 import { IssueRow, type IssueRowTarget } from "~/components/issue/IssueRow";
 import {
+  issuePanelReference,
+  useIssueIntentPrefetch,
+} from "~/components/issue/useIssueIntentPrefetch";
+import {
   issueListPreferences,
   writeIssueListPreferences,
   type IssueListPreferences,
@@ -96,6 +100,8 @@ import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
 import { useLayoutPane, useLayoutPaneFocusedRef } from "~/layout/layoutPaneContext";
 import { useLayoutPageLocation } from "~/layout/pageNavigation";
 import { isModalDialogOpen } from "~/lib/modalDialog";
+import { isRightPanelShortcutBlockedByContextMenu } from "~/shortcuts/rightPanelShortcuts";
+import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "~/components/chat/composerFocusRedirect";
 import { observeResize } from "~/lib/observeResize";
 import { isTerminalFocused } from "~/lib/terminalFocus";
 import { cn } from "~/lib/utils";
@@ -457,6 +463,15 @@ export function IssuesPage() {
         : clearedSelection,
     );
 
+  const { prefetch: prefetchEntry, reads: intentReads } = useIssueIntentPrefetch((target) =>
+    groups.some((group) =>
+      group.rows.some(
+        (row) =>
+          row.environmentId === target.environmentId &&
+          issueEntryKey(row) === issueEntryKey(target),
+      ),
+    ),
+  );
   const selectEntry = useStableCallback(
     (entry: Omit<IssueRowTarget, "host"> & { readonly host?: string }) => {
       if (rightPanelRef === null) return;
@@ -586,6 +601,10 @@ export function IssuesPage() {
     const command = resolveShortcutCommand(event, keybindings, {
       context: { ...getShortcutContext(), rightPanelOpen: rightPanelState.isOpen },
     });
+    if (isRightPanelShortcutBlockedByContextMenu(command)) return;
+    const isCloseOrToggle = command === "rightPanel.close" || command === "rightPanel.toggle";
+    if (isCloseOrToggle && document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)
+      return;
     if (command === "rightPanel.close" || command === "tab.close")
       closeActiveSurfaceFromShortcut(event);
     if (command === "rightPanel.toggle") toggleRightPanelFromShortcut(event);
@@ -746,6 +765,7 @@ export function IssuesPage() {
                   ? { environmentLabel: environmentLabels.get(row.environmentId) }
                   : {})}
                 onSelect={selectEntry}
+                onIntent={prefetchEntry}
               />
             </div>
           ),
@@ -861,6 +881,7 @@ export function IssuesPage() {
     >
       <div ref={observeSplitRow} className="relative flex min-h-0 flex-1">
         {presence.present ? openPanelControls : null}
+        {intentReads}
         <WorkItemListColumn
           area="issues"
           title={gt("Issues", { $context: "sidebar link to the list of issues" })}
@@ -1018,13 +1039,13 @@ export function IssuesPage() {
                   key={`${panelEnvironmentId}:${renderedSurface.id}`}
                   environmentId={panelEnvironmentId}
                   listEntry={panelListEntry}
-                  reference={{
+                  reference={issuePanelReference({
                     projectId: renderedSurface.projectId as ProjectId,
                     tracker: renderedSurface.tracker as IssueTrackerKind,
-                    ...(renderedSurface.host ? { host: renderedSurface.host } : {}),
+                    host: renderedSurface.host,
                     scope: renderedSurface.scope,
                     key: renderedSurface.key,
-                  }}
+                  })}
                   onBack={tooNarrowToSplit ? toggleRightPanel : undefined}
                   onSelectPullRequest={(reference) => {
                     useRightPanelStore.getState().openPullRequest(rightPanelRef, {

@@ -890,6 +890,7 @@ export function BranchToolbarBranchSelector({
   const branchPr = resolveDisplayedThreadPr({
     threadBranch: branchPrBranch,
     gitStatus: branchStatusQuery.data,
+    pullRequests: serverThread?.pullRequests,
   });
   const openPrLink = useOpenPrLink(threadRef);
   const linkedIssues = serverThread?.issues ?? [];

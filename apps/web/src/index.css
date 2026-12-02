@@ -2,6 +2,13 @@
 @layer theme, base, clerk, components, utilities;
 @import "tailwindcss";
 
+/* Resizing changes this value every frame. Only width consumers opt into inheriting it. */
+@property --resizable-width {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 /* Light, black chrome (html.black-chrome) renders [data-chrome-scope] surfaces
    dark inside the light appearance. The chrome selectors sit in :where() so
    the variants keep their original specificity against theme overrides. */
@@ -5679,6 +5686,17 @@ body {
   --chat-lane-inset-start: initial;
   --chat-lane-inset-end: initial;
   --chat-timeline-gutter: initial;
+}
+
+/* A no-drag scroll strip already covers its own visible box. Resetting its
+   descendants stops Electron 44 from inheriting or collecting unclipped no-drag
+   rects for scrolled tabs over adjacent drag regions. */
+.drag-region [data-drag-region-clipped-no-drag] {
+  -webkit-app-region: no-drag;
+}
+
+.drag-region [data-drag-region-clipped-no-drag] * {
+  -webkit-app-region: initial;
 }
 
 /* Keep parent scrollbar styles off iframe owners to avoid WebKit resize loops: https://webkit.org/b/324485 */

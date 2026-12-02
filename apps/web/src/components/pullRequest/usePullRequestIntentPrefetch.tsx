@@ -1,13 +1,12 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
-import { useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useImperativeHandle, useRef, type Ref } from "react";
 
+import { useIntentTarget } from "~/hooks/useIntentTarget";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
 
 import { pullRequestPanelReference } from "./usePullRequestDetail";
-
-const INTENT_DELAY_MS = 150;
 
 interface PullRequestIntentTarget {
   readonly environmentId: EnvironmentId;
@@ -28,17 +27,11 @@ type IntentTargetSetter = (target: PullRequestIntentTarget | null) => void;
 export function usePullRequestIntentPrefetch(
   isListed: (target: PullRequestIntentTarget) => boolean,
 ) {
-  const setTarget = useRef<IntentTargetSetter | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const setIntent = useRef<IntentTargetSetter | null>(null);
   const prefetch = useStableCallback((next: PullRequestIntentTarget | null) => {
-    clearTimeout(timer.current);
-    if (next === null) {
-      setTarget.current?.(null);
-      return;
-    }
-    timer.current = setTimeout(() => setTarget.current?.(next), INTENT_DELAY_MS);
+    setIntent.current?.(next);
   });
-  return { prefetch, reads: <PullRequestIntentReads ref={setTarget} isListed={isListed} /> };
+  return { prefetch, reads: <PullRequestIntentReads ref={setIntent} isListed={isListed} /> };
 }
 
 function PullRequestIntentReads({
@@ -48,13 +41,10 @@ function PullRequestIntentReads({
   ref: Ref<IntentTargetSetter>;
   isListed: (target: PullRequestIntentTarget) => boolean;
 }) {
-  const [target, setTarget] = useState<PullRequestIntentTarget | null>(null);
-  useImperativeHandle(ref, () => setTarget, []);
-  // A removed row fires no leave event.
-  const listed = target !== null && isListed(target);
-  if (target !== null && !listed) setTarget(null);
+  const [target, setIntent] = useIntentTarget(isListed);
+  useImperativeHandle(ref, () => setIntent, [setIntent]);
   const reference =
-    target === null || !listed
+    target === null
       ? null
       : pullRequestPanelReference({ ...target, host: target.host.toLowerCase() });
   useEnvironmentQuery(
