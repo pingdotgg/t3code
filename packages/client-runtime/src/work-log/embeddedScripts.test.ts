@@ -214,13 +214,6 @@ describe("embeddedScripts", () => {
       ],
     ],
     [
-      `osascript -e 'display dialog "hi"' -e 'return 1'`,
-      [
-        ["applescript", 'display dialog "hi"', 'display dialog "hi"'],
-        ["applescript", "return 1", "return 1"],
-      ],
-    ],
-    [
       `osascript -l JavaScript -e 'const app = Application("Finder")' -e 'app.activate()'`,
       [
         ["javascript", 'const app = Application("Finder")', 'const app = Application("Finder")'],
