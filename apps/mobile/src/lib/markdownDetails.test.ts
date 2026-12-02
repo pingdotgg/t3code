@@ -6,7 +6,7 @@ import {
   markdownReferenceDefinitions,
   withReferenceDefinitions,
 } from "./markdownDocument";
-import { parseMarkdown } from "react-native-enriched-markdown/src/web/parseMarkdown";
+import { parseEnrichedMarkdown as parseMarkdown } from "./parseEnrichedMarkdown.test-support";
 
 type NativeNode = Awaited<ReturnType<typeof parseMarkdown>>;
 
@@ -44,6 +44,22 @@ describe("splitMarkdownDetails", () => {
         sourceOffset: 15,
       },
       { kind: "markdown", markdown: "\n\nAfter.", sourceOffset: 87 },
+    ]);
+  });
+
+  it("splits a fold after a leading byte-order mark at its source offsets", () => {
+    const markdown =
+      "\uFEFFShort answer.\n\n<details>\n<summary>Long details</summary>\n\nA long paragraph.\n\n</details>\n\nAfter.";
+    expect(splitMarkdownDetails(markdown)).toEqual([
+      { kind: "markdown", markdown: "\uFEFFShort answer.\n\n", sourceOffset: 0 },
+      {
+        kind: "details",
+        summary: "Long details",
+        body: "\n\nA long paragraph.\n\n",
+        open: false,
+        sourceOffset: 16,
+      },
+      { kind: "markdown", markdown: "\n\nAfter.", sourceOffset: 88 },
     ]);
   });
 
@@ -107,6 +123,17 @@ describe("splitMarkdownDetails", () => {
 });
 
 describe("withReferenceDefinitions", () => {
+  it.each([
+    [
+      "\uFEFF[docs]: https://example.com/guide\n\n[other]: https://example.com/other",
+      ["[docs]: https://example.com/guide", "[other]: https://example.com/other"],
+    ],
+    ["intro\n\n\uFEFF[docs]: https://example.com/guide", []],
+    ["\uFEFF\uFEFF[docs]: https://example.com/guide", []],
+  ])("extracts complete reference definitions after BOM in %j", (markdown, expected) => {
+    expect(markdownReferenceDefinitions(markdown)).toEqual(expected);
+  });
+
   it("resolves a fragment's references from the whole reply, its own definitions first", async () => {
     const fold = "\n\n<details><summary>A</summary>a</details>\n\n";
     for (const [reply, pick, expected] of [
