@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react";
-import type { OrchestrationMessageContext } from "@t3tools/contracts";
+import { type OrchestrationMessageContext, ReviewCommentContextRecord } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
 import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
@@ -307,6 +309,29 @@ function extractReviewCommentBody(rawBody: string): {
   };
 }
 
+/** A stored "12 to 18" range label in the UI language, as the web chip shows it. */
+export function reviewCommentRangeText(rangeLabel: string, resolve: MessageResolver): string {
+  const range = /^([+-]?L?\d+) to ([+-]?L?\d+)$/u.exec(rangeLabel);
+  return range === null
+    ? rangeLabel
+    : resolve(
+        msg({
+          context: "a range of lines in a file or diff",
+        })`${{ start: range[1]! }} to ${{ end: range[2]! }}`,
+      );
+}
+
+/** A review comment chip's stored "app.ts +3 to +5" label with its range in the UI language. */
+export function reviewCommentChipLabel(
+  label: string,
+  rangeLabel: string,
+  resolve: MessageResolver,
+): string {
+  return label.endsWith(` ${rangeLabel}`)
+    ? `${label.slice(0, -rangeLabel.length)}${reviewCommentRangeText(rangeLabel, resolve)}`
+    : label;
+}
+
 function parseReviewInlineComment(
   rawAttributes: string,
   rawBody: string,
@@ -316,8 +341,8 @@ function parseReviewInlineComment(
   const attributes = readReviewCommentAttributes(rawAttributes);
   const startIndex = readNonNegativeInteger(attributes.startIndex);
   const endIndex = readNonNegativeInteger(attributes.endIndex);
-  const filePath = attributes.filePath?.trim();
-  const sectionId = attributes.sectionId?.trim();
+  const filePath = attributes.filePath;
+  const sectionId = attributes.sectionId;
   if (!filePath || !sectionId || startIndex === null || endIndex === null) {
     return null;
   }
@@ -328,12 +353,13 @@ function parseReviewInlineComment(
     sectionId,
     sectionTitle:
       attributes.sectionTitle?.trim() ||
-      resolve(msg("Review", { $context: "review comment section" })),
+      resolve(msg({ context: "review comment section" })`Review`),
     filePath,
     startIndex: Math.min(startIndex, endIndex),
     endIndex: Math.max(startIndex, endIndex),
-    rangeLabel:
-      attributes.rangeLabel?.trim() || resolve(msg("line", { $context: "review comment range" })),
+    rangeLabel: attributes.rangeLabel?.trim()
+      ? reviewCommentRangeText(attributes.rangeLabel.trim(), resolve)
+      : resolve(msg({ context: "review comment range" })`line`),
     text: body.text,
     diff: body.contents,
     fenceLanguage: body.language,
@@ -365,6 +391,17 @@ export function formatReviewCommentContext(target: ReviewCommentTarget, comment:
     fence,
     "</review_comment>",
   ].join("\n");
+}
+
+const isReviewCommentContextRecord = Schema.is(ReviewCommentContextRecord);
+
+/** Parses only the generated block, so markup in the note cannot end it or open its fence. */
+export function reviewCommentComposerDraft(target: ReviewCommentTarget, comment: string) {
+  const draft = upgradeLegacyContextMessage(formatReviewCommentContext(target, ""));
+  const record = { ...draft.records[0], text: comment.trim() };
+  return isReviewCommentContextRecord(record)
+    ? { text: draft.text, records: [record] }
+    : upgradeLegacyContextMessage(formatReviewCommentContext(target, comment));
 }
 
 export function parseReviewInlineComments(
@@ -417,7 +454,7 @@ export function parseReviewInlineComments(
       filePath: record.filePath,
       startIndex: record.startIndex,
       endIndex: record.endIndex,
-      rangeLabel: record.rangeLabel,
+      rangeLabel: reviewCommentRangeText(record.rangeLabel, resolve),
       text: record.text,
       diff: record.diff,
       ...(record.fenceLanguage !== undefined ? { fenceLanguage: record.fenceLanguage } : {}),

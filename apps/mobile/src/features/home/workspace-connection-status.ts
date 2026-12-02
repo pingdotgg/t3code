@@ -1,4 +1,4 @@
-import { msg } from "gt-react-native";
+import { msg, plural, part } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
@@ -29,17 +29,18 @@ function workspaceConnectionStatusLabel(state: WorkspaceState, resolve: MessageR
   }
   if (state.connectingEnvironments.length === 1) {
     return resolve(
-      msg("Reconnecting to {environment}", {
-        environment: state.connectingEnvironments[0]!.environmentLabel,
-      }),
+      msg`Reconnecting to ${{ environment: state.connectingEnvironments[0]!.environmentLabel }}`,
     );
   }
   if (state.connectingEnvironments.length > 1) {
     return resolve(
-      msg(
-        "{count, plural, one {Reconnecting {count} environment} other {Reconnecting {count} environments}}",
+      msg`${plural(
         { count: state.connectingEnvironments.length },
-      ),
+        {
+          one: part`Reconnecting ${{ count: state.connectingEnvironments.length }} environment`,
+          other: part`Reconnecting ${{ count: state.connectingEnvironments.length }} environments`,
+        },
+      )}`,
     );
   }
   const connectionError = runtimeConnectionErrorText(state, resolve);

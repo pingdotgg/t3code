@@ -4,12 +4,13 @@ import {
   PUSH_HOOKS_APPROVAL_LABEL,
   PUSH_HOOKS_APPROVAL_QUESTION,
 } from "@t3tools/client-runtime/state/thread-requests";
-import { msg, T, useMessages } from "gt-react";
+import { msg, T, useMessages, type Msg } from "gt-react";
 import { ShieldIcon } from "lucide-react";
 import { memo, use } from "react";
 import { type PendingApproval } from "../../session-logic";
 import { InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { ApprovalText } from "./ApprovalText";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
 import { PushHooksApprovalDetails } from "./PushHooksApprovalDetails";
 import { ToolActivityIconView, type WorkEntryIconName } from "./TimelineToolActivityIcon";
@@ -20,7 +21,7 @@ const APPROVAL_PRESENTATION = {
   command: {
     icon: "terminal",
     label: msg("Command approval"),
-    detailLabel: msg("Command", { $context: "noun, shell command awaiting approval" }),
+    detailLabel: msg({ context: "noun, shell command awaiting approval" })`Command`,
   },
   "file-change": {
     icon: "square-pen",
@@ -40,7 +41,7 @@ const APPROVAL_PRESENTATION = {
   },
 } satisfies Record<
   PendingApproval["requestKind"],
-  { icon: WorkEntryIconName; label: string; detailLabel: string }
+  { icon: WorkEntryIconName; label: string; detailLabel: string | Msg }
 >;
 
 export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalRow({
@@ -75,14 +76,10 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
             {m(PUSH_HOOKS_APPROVAL_QUESTION)}
           </span>
         ) : (
-          <code
-            aria-label={m(presentation.detailLabel)}
-            className="block max-h-40 min-w-0 overflow-auto whitespace-pre-wrap font-mono text-xs leading-5 text-foreground select-text! wrap-anywhere [scrollbar-width:thin] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
-            data-approval-detail="complete"
-            tabIndex={0}
-          >
-            {approval.detail || m(presentation.label)}
-          </code>
+          <ApprovalText
+            text={approval.detail || m(presentation.label)}
+            label={m(presentation.detailLabel)}
+          />
         )
       }
     >

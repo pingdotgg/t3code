@@ -104,6 +104,12 @@ it("searches displayed prose and file-chip labels without hidden paths", () => {
     "label main.ts · L3:C2",
   ]);
   expect(assistantSegments("[label](src/main.ts#L3C2)")).toEqual(["label"]);
+  expect(
+    assistantSegments(
+      "[![a](https://example.com/a.png)](src/index.ts) [![b](https://example.com/b.png)](lib/index.ts)",
+      "/workspace/repo",
+    ),
+  ).toEqual(["index.ts · repo/src index.ts · repo/lib"]);
   for (const text of [
     "[a](/repo/app/(a)/page.tsx) and [b](/repo/app/(b)/page.tsx)",
     String.raw`[a](/repo/app/\(a\)/page.tsx) and [b](/repo/app/\(b\)/page.tsx)`,
@@ -141,6 +147,17 @@ it("searches displayed prose and file-chip labels without hidden paths", () => {
   ).toEqual(["a page.tsx · repo/a<b &c and b page.tsx · repo/d<e &f"]);
 });
 
+it("indexes the folders of angle-bracket file links that end in a literal space", () => {
+  const encoded = assistantSegments("[first](/tmp/one/a.ts%20) and [second](/tmp/two/a.ts%20)");
+  expect(encoded).toEqual(["first a.ts  · tmp/one and second a.ts  · tmp/two"]);
+  expect(assistantSegments("[first](</tmp/one/a.ts >) and [second](</tmp/two/a.ts >)")).toEqual(
+    encoded,
+  );
+  expect(assistantSegments("[a](</tmp/one/a&percnt;.ts >) and [b](/tmp/two/a%25.ts%2520)")).toEqual(
+    ["a a%.ts  and b a%.ts%20"],
+  );
+});
+
 it("keeps fence paths literal and indexes file-chip labels in user messages", () => {
   expect(assistantSegments("```text\n/tmp/file.ts:42\n```")).toEqual(["/tmp/file.ts:42\n"]);
   expect(
@@ -149,6 +166,12 @@ it("keeps fence paths literal and indexes file-chip labels in user messages", ()
 });
 
 it.each([
+  {
+    source: "assistant",
+    cwd: undefined,
+    text: "**已返回总部工作。**据美联社报道 and ~~删除。~~后续",
+    expected: ["已返回总部工作。据美联社报道 and 删除。后续"],
+  },
   {
     source: "user",
     cwd: "/workspace/repo",
@@ -233,6 +256,10 @@ it("indexes insight bodies without hidden fences and keeps user and plan text li
   expect(assistantSegments(`\`\`\`text\n${text}\n\`\`\``)?.join("\n")).toContain("★ Insight");
 });
 
+it("does not index the hidden marker of an alert written with CR-only line endings", () => {
+  expect(assistantSegments("> [!NOTE]\r> hi")).toEqual(["hi"]);
+});
+
 it("keeps insight line breaks for backticked openers on their own line, not in prose", () => {
   expect(assistantSegments("`★ Insight ─────`\nfirst line\nsecond line\n`─────`")).toEqual([
     "first line",
@@ -253,4 +280,17 @@ it("indexes image destinations rendered as file chips", () => {
       "/workspace/repo",
     ),
   ).toEqual(["notes.ts · L42–64 "]);
+});
+
+it.each(["\n", "\r\n", "\r"])(
+  "does not search across a standalone image with %j line endings",
+  (ending) => {
+    const text = ["Caption", "![pic](https://x.test/pic.png)", "After"].join(ending);
+    expect(assistantSegments(text)).toEqual(["Caption", " After"]);
+  },
+);
+
+it("projects carriage-return soft line breaks to a space outside code blocks", () => {
+  expect(assistantSegments("First\rsecond")).toEqual(["First second"]);
+  expect(assistantSegments("```text\nFirst\rsecond\n```")).toEqual(["First\rsecond\n"]);
 });

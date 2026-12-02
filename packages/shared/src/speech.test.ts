@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import { DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, SPEECH_MAX_OPTIONS_BYTES } from "@t3tools/contracts";
+import {
+  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+  SPEECH_MAX_OPTIONS_BYTES,
+  SpeechTranscriptionOptions,
+} from "@t3tools/contracts";
+import { Schema } from "effect";
 
 import {
   chooseSetupSpeechModel,
@@ -7,7 +12,19 @@ import {
   decodeSpeechPcmRequest,
   encodeSpeechPcmRequest,
   resolveSpeechVocabulary,
+  speechModelDownloadPercent,
 } from "./speech.ts";
+
+const isSpeechTranscriptionOptions = Schema.is(SpeechTranscriptionOptions);
+
+describe("speechModelDownloadPercent", () => {
+  it.each([
+    { downloaded: 995, percent: 99 },
+    { downloaded: 1_000, percent: 99 },
+  ])("reads $downloaded of 1000 bytes as $percent", ({ downloaded, percent }) => {
+    expect(speechModelDownloadPercent(downloaded, 1_000)).toBe(percent);
+  });
+});
 
 describe("speech PCM request framing", () => {
   it("round-trips options and unaligned PCM without changing audio bytes", () => {
@@ -37,6 +54,29 @@ describe("speech PCM request framing", () => {
       speechRemoveFillerWords: false,
       speechSilenceFiltering: true,
     });
+  });
+
+  it("round-trips a full JSON-escaped dictionary within the schema limits", () => {
+    const spelling = (n: number) => "\u0000".repeat(47) + String(n).padStart(3, "0");
+    const personal = Array.from({ length: 100 }, (_, i) => ({
+      term: spelling(9 * i),
+      aliases: Array.from({ length: 8 }, (_, a) => spelling(9 * i + a + 1)),
+    }));
+    const options: SpeechTranscriptionOptions = {
+      ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+      speechLanguage: spelling(0).slice(0, 16),
+      ...resolveSpeechVocabulary({ personal, project: [] }),
+      speechHints: Array.from({ length: 8 }, (_, i) => spelling(900 + i)),
+      speechCorrectionWord: spelling(908),
+    };
+    expect(isSpeechTranscriptionOptions(options)).toBe(true);
+    const pcm = Uint8Array.of(0, 0);
+    const body = encodeSpeechPcmRequest(pcm, options);
+    expect(decodeSpeechPcmRequest(body)).toEqual({ pcm, options });
+    const startFrame = JSON.stringify({ type: "start", options });
+    expect(new TextEncoder().encode(startFrame).byteLength).toBeLessThanOrEqual(
+      SPEECH_MAX_OPTIONS_BYTES,
+    );
   });
 
   it("rejects truncated frames, oversized option lengths and missing audio", () => {
