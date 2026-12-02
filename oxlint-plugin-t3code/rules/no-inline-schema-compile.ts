@@ -1,4 +1,4 @@
-import { defineRule } from "@oxlint/plugins";
+import { defineRule, type ESTree } from "@oxlint/plugins";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -34,9 +34,11 @@ const COMPILER_METHODS = new Set<keyof typeof Schema>([
   "encodeUnknownSync",
 ]);
 
+type IsSchemaNamespace = (identifier: ESTree.Node & { name: string }) => boolean;
+
 const getSchemaCompilerMethod = (
   callee: unknown,
-  schemaNamespaces: ReadonlySet<string>,
+  isSchemaNamespace: IsSchemaNamespace,
 ): Option.Option<string> => {
   const expression = unwrapExpression(callee);
   if (Option.isNone(expression) || expression.value.type !== "MemberExpression") {
@@ -45,7 +47,7 @@ const getSchemaCompilerMethod = (
 
   const object = unwrapExpression(expression.value.object);
   if (Option.isNone(object) || object.value.type !== "Identifier") return Option.none();
-  if (!schemaNamespaces.has(object.value.name)) return Option.none();
+  if (!isSchemaNamespace(object.value)) return Option.none();
 
   return Option.filter(getPropertyName(expression.value.property), (method) =>
     COMPILER_METHODS.has(method as keyof typeof Schema),
@@ -64,10 +66,7 @@ const isStaticSchemaReference = (node: unknown): boolean => {
   return expression.value.type === "MemberExpression";
 };
 
-const isNestedStaticSchemaCall = (
-  node: unknown,
-  schemaNamespaces: ReadonlySet<string>,
-): boolean => {
+const isNestedStaticSchemaCall = (node: unknown, isSchemaNamespace: IsSchemaNamespace): boolean => {
   const expression = unwrapExpression(node);
   if (Option.isNone(expression) || expression.value.type !== "CallExpression") return false;
 
@@ -76,13 +75,13 @@ const isNestedStaticSchemaCall = (
 
   const object = unwrapExpression(callee.value.object);
   if (Option.isNone(object) || object.value.type !== "Identifier") return false;
-  if (!schemaNamespaces.has(object.value.name)) return false;
+  if (!isSchemaNamespace(object.value)) return false;
 
   const method = getPropertyName(callee.value.property);
   if (Option.isSome(method) && method.value === "fromJsonString") {
     const firstArg = expression.value.arguments[0];
     return (
-      isStaticSchemaReference(firstArg) || isNestedStaticSchemaCall(firstArg, schemaNamespaces)
+      isStaticSchemaReference(firstArg) || isNestedStaticSchemaCall(firstArg, isSchemaNamespace)
     );
   }
 
@@ -120,12 +119,28 @@ export default defineRule({
   },
   createOnce(context) {
     let functionDepth = 0;
-    const schemaNamespaces = new Set(["Schema"]);
 
     const resetFunctionDepth = () => {
       functionDepth = 0;
-      schemaNamespaces.clear();
-      schemaNamespaces.add("Schema");
+    };
+
+    const isSchemaNamespace: IsSchemaNamespace = (identifier) => {
+      if (identifier.name === "Schema") return true;
+      let scope = context.sourceCode.getScope(identifier);
+      while (true) {
+        const variable = scope.set.get(identifier.name);
+        if (variable !== undefined) {
+          return variable.defs.some(
+            (def) =>
+              def.type === "ImportBinding" &&
+              def.node.type === "ImportNamespaceSpecifier" &&
+              def.parent?.type === "ImportDeclaration" &&
+              def.parent.source.value === "effect/Schema",
+          );
+        }
+        if (scope.upper === null) return false;
+        scope = scope.upper;
+      }
     };
 
     const enterFunction = () => {
@@ -138,14 +153,6 @@ export default defineRule({
 
     return {
       before: resetFunctionDepth,
-      ImportDeclaration(node) {
-        if (node.source.value !== "effect/Schema") return;
-        for (const specifier of node.specifiers) {
-          if (specifier.type === "ImportNamespaceSpecifier") {
-            schemaNamespaces.add(specifier.local.name);
-          }
-        }
-      },
       FunctionDeclaration: enterFunction,
       "FunctionDeclaration:exit": exitFunction,
       FunctionExpression: enterFunction,
@@ -155,12 +162,12 @@ export default defineRule({
       CallExpression(node) {
         if (functionDepth === 0) return;
 
-        const method = getSchemaCompilerMethod(node.callee, schemaNamespaces);
+        const method = getSchemaCompilerMethod(node.callee, isSchemaNamespace);
         if (Option.isNone(method)) return;
         if (!isImmediatelyInvoked(node)) return;
 
         const firstArg = node.arguments[0];
-        const high = firstArg && isNestedStaticSchemaCall(firstArg, schemaNamespaces);
+        const high = firstArg && isNestedStaticSchemaCall(firstArg, isSchemaNamespace);
         if (!high && !isStaticSchemaReference(firstArg)) return;
 
         context.report({
