@@ -17168,12 +17168,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // A later run can finish while an older worktree setup still blocks the queue.
         if (
           thread.worktreePath === null &&
-          (worktreeSetupPending(projection) ||
-            worktreeSetupPending(
-              yield* loadProjectionForCommand(command, ["runs"], {
-                runStatuses: ["failed", "interrupted"],
-              }),
-            ))
+          worktreeSetupPending(
+            yield* loadProjectionForCommand(command, ["runs"], {
+              runStatuses: ["failed", "interrupted"],
+            }),
+          )
         ) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
