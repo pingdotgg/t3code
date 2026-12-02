@@ -21,6 +21,9 @@ function withLogicalId<Resource extends object>(resource: Resource, logicalId: s
 
 export const RelayDeploymentConfig = Effect.gen(function* () {
   const { stage } = yield* Alchemy.Stack;
+  const ownerStage = yield* Config.String("RELAY_OWNER_STAGE").pipe(
+    Config.withDefault(MANAGED_ENDPOINT_ZONE_OWNER_STAGE),
+  );
   const relayApiZoneName = yield* Config.NonEmptyString("RELAY_API_ZONE_NAME");
   const managedEndpointZoneName = yield* Config.NonEmptyString("RELAY_TUNNEL_ZONE_NAME");
   const relayPublicDomainOverride = yield* Config.String("RELAY_DOMAIN").pipe(
@@ -38,6 +41,7 @@ export const RelayDeploymentConfig = Effect.gen(function* () {
 
   return {
     stage,
+    ownerStage,
     relayPublicDomain,
     relayPublicOrigin: `https://${relayPublicDomain}`,
     relayApiZoneName,
@@ -46,13 +50,13 @@ export const RelayDeploymentConfig = Effect.gen(function* () {
 });
 
 export const ManagedEndpointZone = RelayDeploymentConfig.pipe(
-  Effect.flatMap(({ stage, managedEndpointZoneName }) =>
-    relayOwnsManagedEndpointZone(stage)
+  Effect.flatMap(({ stage, ownerStage, managedEndpointZoneName }) =>
+    stage === ownerStage || relayOwnsManagedEndpointZone(stage)
       ? Cloudflare.Zone.Zone("ManagedEndpointZone", { name: managedEndpointZoneName }).pipe(
           adopt(true),
         )
       : Cloudflare.Zone.Zone.ref("ManagedEndpointZone", {
-          stage: MANAGED_ENDPOINT_ZONE_OWNER_STAGE,
+          stage: ownerStage,
         }).pipe(
           // Alchemy DNS policies need LogicalId for stable SIDs; Resource.ref returns a lazy proxy.
           Effect.map((zone) => withLogicalId(zone, "ManagedEndpointZone")),
@@ -61,13 +65,13 @@ export const ManagedEndpointZone = RelayDeploymentConfig.pipe(
 );
 
 export const RelayApiZone = RelayDeploymentConfig.pipe(
-  Effect.flatMap(({ stage, relayApiZoneName, managedEndpointZoneName }) =>
+  Effect.flatMap(({ stage, ownerStage, relayApiZoneName, managedEndpointZoneName }) =>
     relayApiZoneName === managedEndpointZoneName
       ? ManagedEndpointZone
-      : relayOwnsManagedEndpointZone(stage)
+      : stage === ownerStage || relayOwnsManagedEndpointZone(stage)
         ? Cloudflare.Zone.Zone("RelayApiZone", { name: relayApiZoneName }).pipe(adopt(true))
         : Cloudflare.Zone.Zone.ref("RelayApiZone", {
-            stage: MANAGED_ENDPOINT_ZONE_OWNER_STAGE,
+            stage: ownerStage,
           }),
   ),
 );

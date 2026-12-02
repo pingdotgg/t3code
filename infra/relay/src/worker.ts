@@ -31,10 +31,7 @@ import {
 import * as CloudMintSigner from "./auth/CloudMintSigner.ts";
 import * as RelayHttpApi from "./http/Api.ts";
 import { ManagedEndpointZone, RelayApiZone, RelayDeploymentConfig } from "./zone.ts";
-import {
-  MANAGED_ENDPOINT_ZONE_OWNER_STAGE,
-  RELAY_WORKER_OBSERVABILITY,
-} from "./deploymentConfig.ts";
+import { RELAY_WORKER_OBSERVABILITY } from "./deploymentConfig.ts";
 import { RelayObservability } from "./observability.ts";
 import * as Observability from "./observability.ts";
 import * as DeliveryAttempts from "./agentActivity/DeliveryAttempts.ts";
@@ -138,7 +135,7 @@ export const layer = Api.make(
     Effect.orDie,
   ),
   Effect.gen(function* () {
-    const { relayPublicOrigin, stage, relayApiZoneName } = yield* RelayDeploymentConfig;
+    const { relayPublicOrigin, stage, ownerStage, relayApiZoneName } = yield* RelayDeploymentConfig;
     const apnsDeliveryQueue = yield* RelayApnsDeliveryQueue;
     const apnsDeliveryDeadLetterQueue = yield* RelayApnsDeliveryDeadLetterQueue;
     const fcmDeliveryQueue = yield* RelayFcmDeliveryQueue;
@@ -242,19 +239,24 @@ export const layer = Api.make(
     const alchemyRuntimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
 
     // Every stage sends from the production subdomain; only production owns it.
+    const accountEmailEnabled = yield* Config.Boolean("ACCOUNT_EMAIL_ENABLED").pipe(
+      Config.withDefault(true),
+    );
     const accountEmailSender = AccountEmails.accountEmailSender(relayApiZoneName);
-    if (stage === MANAGED_ENDPOINT_ZONE_OWNER_STAGE) {
+    if (accountEmailEnabled && stage === ownerStage) {
       yield* Cloudflare.Email.SendingSubdomain("AccountEmailDomain", {
         zoneId: relayApiZone.zoneId,
         name: accountEmailSender.domain,
         previewEnabled: false,
       });
     }
-    const accountEmail = yield* Cloudflare.Email.Send(
-      yield* Cloudflare.Email.SendEmail("ACCOUNT_EMAIL", {
-        allowedSenderAddresses: [accountEmailSender.address],
-      }),
-    );
+    const accountEmail = accountEmailEnabled
+      ? yield* Cloudflare.Email.Send(
+          yield* Cloudflare.Email.SendEmail("ACCOUNT_EMAIL", {
+            allowedSenderAddresses: [accountEmailSender.address],
+          }),
+        )
+      : null;
 
     const loadSettings = Effect.gen(function* () {
       return RelayConfiguration.RelayConfiguration.of({
@@ -328,8 +330,10 @@ export const layer = Api.make(
                 from: accountEmailSender.address,
                 send: (message) =>
                   accountEmail
-                    .send(message)
-                    .pipe(Effect.provideService(Alchemy.RuntimeContext, alchemyRuntimeContext)),
+                    ? accountEmail
+                        .send(message)
+                        .pipe(Effect.provideService(Alchemy.RuntimeContext, alchemyRuntimeContext))
+                    : Effect.void,
               }),
             ),
           ),

@@ -5,11 +5,13 @@ import * as Planetscale from "@alchemy.run/planetscale";
 import * as Alchemy from "alchemy";
 import * as RemovalPolicy from "alchemy/RemovalPolicy";
 import type { EffectPgDatabase } from "drizzle-orm/effect-postgres";
+import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import { relayDatabaseMode } from "./dbConfig.ts";
+import { MANAGED_ENDPOINT_ZONE_OWNER_STAGE } from "./deploymentConfig.ts";
 
 export class RelayDb extends Context.Service<
   RelayDb,
@@ -43,18 +45,35 @@ export const PlanetscaleDatabase = Effect.gen(function* () {
     dialect: "postgres",
   });
 
-  const mode = relayDatabaseMode(stage);
+  const ownerStage = yield* Config.String("RELAY_OWNER_STAGE").pipe(
+    Config.withDefault(MANAGED_ENDPOINT_ZONE_OWNER_STAGE),
+    Effect.orDie,
+  );
+  const databaseName = yield* Config.String("PLANETSCALE_DATABASE_NAME").pipe(
+    Config.withDefault("t3coderelay"),
+    Effect.orDie,
+  );
+  const clusterSize = (yield* Config.String("PLANETSCALE_CLUSTER_SIZE").pipe(
+    Config.withDefault("PS_160"),
+    Effect.orDie,
+  )) as Planetscale.PostgresClusterSize;
+  const replicas = yield* Config.Number("PLANETSCALE_REPLICAS").pipe(
+    Config.withDefault(2),
+    Effect.orDie,
+  );
+
+  const mode = stage === ownerStage ? "shared-database" : relayDatabaseMode(stage);
   const database =
     mode === "shared-database"
       ? yield* Planetscale.PostgresDatabase("RelayPostgresDatabase", {
-          name: "t3coderelay",
+          name: databaseName,
           region: { slug: "us-west" },
-          clusterSize: "PS_160",
+          clusterSize,
           migrations: { dir: schema.out, table: "relay_migrations" },
-          replicas: 2,
+          replicas,
         }).pipe(RemovalPolicy.retain())
       : yield* Planetscale.PostgresDatabase.ref("RelayPostgresDatabase", {
-          stage: "prod",
+          stage: ownerStage,
         });
   const branch =
     mode === "stage-branch"
