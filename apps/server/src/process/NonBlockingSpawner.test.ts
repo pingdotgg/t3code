@@ -63,8 +63,9 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("NonBlockingSpa
       const directory = ChildProcess.make(`${root}/dironly/tool`, []);
       // Kernels refuse to exec a directory with EACCES, which the spawner mirrors, or with
       // EISDIR, which no access check can predict.
+      const directoryOutcome = yield* outcome(directory).pipe(Effect.provide(NodeServices.layer));
       const directoryCases =
-        "reason" in (yield* outcome(directory).pipe(Effect.provide(NodeServices.layer)))
+        "reason" in directoryOutcome && directoryOutcome.reason === "PermissionDenied"
           ? {
               "a directory in PATH": ChildProcess.make("tool", [], {
                 env: { PATH: `${root}/dironly` },
