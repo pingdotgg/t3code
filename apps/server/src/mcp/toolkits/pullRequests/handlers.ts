@@ -1263,14 +1263,22 @@ const make = Effect.gen(function* () {
                 `It is open, and was not made a draft: ${created.notDrafted} Say so, and leave it open.`,
               ]),
         ];
+        const next = [
+          ...(created.unpublishedParent === undefined
+            ? []
+            : [
+                `Parent ${created.unpublishedParent} is not on the remote, so this PR opened against ${created.baseBranch}.`,
+              ]),
+          ...(thread.lineage.relationshipToParent === "subagent"
+            ? [CHILD_PULL_REQUEST_REPORT_NEXT]
+            : []),
+        ];
         return {
           ...identityOf(target),
           headBranch: created.headBranch,
           created: created.status === "created",
           ...(notes.length === 0 ? {} : { note: notes.join(" ") }),
-          ...(thread.lineage.relationshipToParent === "subagent"
-            ? { next: CHILD_PULL_REQUEST_REPORT_NEXT }
-            : {}),
+          ...(next.length === 0 ? {} : { next: next.join(" ") }),
         };
       }),
     ),
