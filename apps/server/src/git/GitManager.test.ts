@@ -8495,7 +8495,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("creates a closed fork PR worktree at its recorded head, not the fork tip", () =>
+  const closedForkPullRequest = (input: { publishRef: boolean; reportedHead?: "head" | "other" }) =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
       yield* initRepo(repoDir);
@@ -8506,8 +8506,11 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       yield* runGit(repoDir, ["checkout", "-b", "feature/closed-fork"]);
       yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Closed fork PR head"]);
       const head = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
-      yield* runGit(repoDir, ["push", "origin", "HEAD:refs/pull/94/head"]);
+      if (input.publishRef) {
+        yield* runGit(repoDir, ["push", "origin", "HEAD:refs/pull/94/head"]);
+      }
       yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Follow-up after closure"]);
+      const tip = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
       yield* runGit(repoDir, ["push", forkDir, "feature/closed-fork"]);
       yield* runGit(repoDir, ["checkout", "main"]);
       yield* runGit(repoDir, ["branch", "-D", "feature/closed-fork"]);
@@ -8521,6 +8524,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
             baseRefName: "main",
             headRefName: "feature/closed-fork",
             state: "closed",
+            ...(input.reportedHead === undefined
+              ? {}
+              : { headSha: input.reportedHead === "head" ? head : tip }),
             isCrossRepository: true,
             headRepositoryNameWithOwner: "octocat/codething-mvp",
             headRepositoryOwnerLogin: "octocat",
@@ -8535,11 +8541,34 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         cwd: repoDir,
         reference: "94",
         mode: "worktree",
-      });
+      }).pipe(Effect.result);
+      return { repoDir, head, result };
+    });
 
-      expect(
-        (yield* runGit(result.worktreePath as string, ["rev-parse", "HEAD"])).stdout.trim(),
-      ).toBe(head);
+  it.effect("creates a closed fork PR worktree at its recorded head, not the fork tip", () =>
+    Effect.gen(function* () {
+      for (const reportedHead of [undefined, "head"] as const) {
+        const { head, result } = yield* closedForkPullRequest({ publishRef: true, reportedHead });
+        const { worktreePath } = Result.getOrThrow(result);
+        expect((yield* runGit(worktreePath as string, ["rev-parse", "HEAD"])).stdout.trim()).toBe(
+          head,
+        );
+      }
+    }),
+  );
+
+  it.effect("refuses a closed fork PR worktree when its recorded head is unavailable", () =>
+    Effect.gen(function* () {
+      for (const input of [
+        { publishRef: false, reportedHead: "head" },
+        { publishRef: true, reportedHead: "other" },
+      ] as const) {
+        const { repoDir, result } = yield* closedForkPullRequest(input);
+        expect(Result.isFailure(result)).toBe(true);
+        expect(
+          (yield* runGit(repoDir, ["branch", "--list", "*closed-fork*"])).stdout.trim(),
+        ).toBe("");
+      }
     }),
   );
 
