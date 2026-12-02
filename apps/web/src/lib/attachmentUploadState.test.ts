@@ -1,7 +1,10 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { attachmentUploadBlockReason } from "./attachmentUploadState";
+import {
+  attachmentUploadBlockReason,
+  formatAttachmentUploadProgress,
+} from "./attachmentUploadState";
 
 const environmentId = EnvironmentId.make("environment-1");
 
@@ -21,4 +24,12 @@ describe("attachmentUploadBlockReason", () => {
       }),
     ).toBe("Attachment still uploading");
   });
+});
+
+it("shows whole upload percentages without rounding partial percentages up", () => {
+  expect(
+    [475136 / 1638400, 57 / 100, 58 / 100, 475135 / 1638400, 0.2899999999999999].map(
+      formatAttachmentUploadProgress,
+    ),
+  ).toEqual(["29%", "57%", "58%", "28%", "28%"]);
 });
