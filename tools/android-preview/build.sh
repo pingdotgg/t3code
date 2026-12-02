@@ -74,6 +74,13 @@ pnpm install --frozen-lockfile --config.engine-strict=false
 cd apps/mobile
 APP_VARIANT=preview EXPO_NO_GIT_STATUS=1 npx expo prebuild --clean --platform android --no-install
 cd android
+# A rising versionCode, so the phones never take an older build over a newer one: fleet skips a build
+# with a lower versionCode than the installed one (t3code#254, home ADR 0011). Expo's default is 1 for
+# every build; the commit count only rises along main (the same number the host builds carry).
+VERSION_CODE=$(git rev-list --count HEAD)
+sed -i -E "s/^([[:space:]]*versionCode )[0-9]+/\1$VERSION_CODE/" app/build.gradle
+grep -qE "^[[:space:]]*versionCode $VERSION_CODE\b" app/build.gradle || { echo "could not set versionCode $VERSION_CODE in app/build.gradle" >&2; exit 1; }
+echo "versionCode $VERSION_CODE"
 # R8 (minifyReleaseWithR8) runs out of a 2.5 GB heap (t3code#188, #260); 4 GB and 6 GB both build.
 # Take 6 GB where at least 10 GB are free, else 4 GB; T3_APK_GRADLE_HEAP (e.g. 3072m) overrides.
 avail_mb=$(awk '/MemAvailable/ {print int($2 / 1024)}' /proc/meminfo 2>/dev/null || echo 0)
