@@ -141,7 +141,10 @@ export function SidebarProjectScopePicker(props: {
   const threads = useQuietThreadShells();
   const delegatedUnderParent = useDelegatedUnderParent();
   const nowMs = Date.parse(`${useNowMinute()}:00Z`);
-  const staging = menuState.open && size !== null;
+  // True from open until the closing fade ends, so the sheet keeps its tiles as it fades out.
+  const [stageShown, setStageShown] = useState(false);
+  if (menuState.open && size !== null && !stageShown) setStageShown(true);
+  const staging = size !== null && (menuState.open || stageShown);
   const activity = staging
     ? summarizeProjectPickerActivity({
         projects: props.pickableProjects,
@@ -231,6 +234,9 @@ export function SidebarProjectScopePicker(props: {
         if (eventDetails.isCanceled) return;
         if (open) suppressNextScopeChangeRef.current = false;
         dispatchMenu({ type: "open-changed", open });
+      }}
+      onOpenChangeComplete={(open) => {
+        if (!open) setStageShown(false);
       }}
       onItemHighlighted={(item) => {
         highlightedProjectScopeKeyRef.current = item?.value ?? null;
