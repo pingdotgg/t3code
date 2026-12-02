@@ -13826,11 +13826,11 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
             providerSessions.find(({ id }) => id === providerSessionId),
           ),
         );
-      const assertBlocked = Effect.fn(function* (threadId: ThreadId, reason = /Finish or stop/) {
+      const assertBlocked = Effect.fn(function* (threadId: ThreadId) {
         const result = yield* workspace.moveWorkspace({ threadId, target }).pipe(Effect.result);
         assert.equal((yield* root).workspaceRoot, missing);
         const error = Option.getOrThrow(Result.getFailure(result));
-        assert.match(error.message, reason);
+        assert.match(error.message, /saving a checkpoint/);
       });
       yield* assertBlocked(failed);
       yield* assertBlocked(idle);
@@ -13842,7 +13842,7 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
           commandId: CommandId.make(`${prefix}-archive`),
           threadId: idle,
         });
-        yield* assertBlocked(failed, /saving a checkpoint/);
+        yield* assertBlocked(failed);
       }
       assert.deepEqual(
         yield* outbox.cancelUnsettled({

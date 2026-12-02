@@ -206,17 +206,20 @@ const make = Effect.gen(function* () {
           reason: "This thread cannot change workspace.",
         });
       }
-      const busy = yield* threads
+      const blocker = yield* threads
         .getThreadRecords(threadId, ["runs", "runtimeRequests"], {
           turnItemTypes: [],
         })
         .pipe(
-          Effect.flatMap(threads.hasWorkspaceMoveBlocker),
+          Effect.flatMap(threads.getWorkspaceMoveBlocker),
           Effect.mapError(fail("Could not read the thread's activity.")),
         );
-      if (busy) {
+      if (blocker !== null) {
         return yield* new ThreadWorkspaceError({
-          reason: "Finish or stop the thread's current work before moving it.",
+          reason:
+            blocker === "unfinished-work"
+              ? "Finish or stop the thread's current work before moving it."
+              : "This thread is still saving a checkpoint. Try again after it finishes.",
         });
       }
       const projectId =
@@ -269,19 +272,21 @@ const make = Effect.gen(function* () {
         );
         for (const candidate of rooted) {
           if (candidate.id === threadId) continue;
-          const candidateBusy = yield* (
+          const candidateBlocker = yield* (
             candidate.archivedAt === null
               ? threads
                   .getThreadRecords(candidate.id, ["runs", "runtimeRequests"], {
                     turnItemTypes: [],
                   })
-                  .pipe(Effect.flatMap(threads.hasWorkspaceMoveBlocker))
-              : threads.hasUnsettledCheckpointCapture(candidate.id)
+                  .pipe(Effect.flatMap(threads.getWorkspaceMoveBlocker))
+              : threads
+                  .hasUnsettledCheckpointCapture(candidate.id)
+                  .pipe(Effect.map((pending) => (pending ? "checkpoint-capture" : null)))
           ).pipe(Effect.mapError(fail(`Could not read "${candidate.title}".`)));
-          if (candidateBusy) {
+          if (candidateBlocker !== null) {
             return yield* new ThreadWorkspaceError({
               reason:
-                candidate.archivedAt === null
+                candidateBlocker === "unfinished-work"
                   ? `"${candidate.title}" is still working in this project. Finish or stop it first.`
                   : `"${candidate.title}" is still saving a checkpoint. Try again after it finishes.`,
             });
