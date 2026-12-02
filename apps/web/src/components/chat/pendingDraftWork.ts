@@ -28,8 +28,8 @@ export function notifyIfDraftWorkPending(draftKey: string): boolean {
   if (!pendingDraftWork.has(draftKey)) return false;
   toastManager.add({
     type: "info",
-    title: m(msg("Still bringing attached context into this message.")),
-    description: m(msg("Send again once its chip resolves.")),
+    title: m(msg`Still bringing attached context into this message.`),
+    description: m(msg`Send again once its chip resolves.`),
   });
   return true;
 }

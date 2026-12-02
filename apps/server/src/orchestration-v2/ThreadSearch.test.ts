@@ -1079,6 +1079,7 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
       const cited = ThreadId.make("thread:bittern-cited");
       const titled = ThreadId.make("thread:bittern-titled");
       const escaped = ThreadId.make("thread:bittern-escaped");
+      const parenthesised = ThreadId.make("thread:bittern-parenthesised");
       yield* createProject(project);
       yield* Effect.forEach(
         [
@@ -1103,6 +1104,13 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
             "assistant",
             "Open [\\_\\_wader\\_\\_.py](</Users/me/Bittern Notes/__wader__.py>) now",
           ),
+          thread(parenthesised, project),
+          message(
+            parenthesised,
+            "bittern-parenthesised",
+            "user",
+            "Deploy [the runbook](https://x.dev/a (Bittern runbook))",
+          ),
         ],
         projections.apply,
         { discard: true },
@@ -1120,6 +1128,10 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
       assert.deepEqual(
         (yield* search.search({ query: "__wader__" })).matches.map((match) => match.snippet),
         ["Open __wader__.py now"],
+      );
+      assert.deepEqual(
+        (yield* search.search({ query: "runbook" })).matches.map((match) => match.snippet),
+        ["Deploy the runbook"],
       );
     }),
   );
@@ -1330,6 +1342,16 @@ it.layer(layerTest)("ThreadSearch across scripts and without the index", (it) =>
         }
         // "res" inside "addresses" does not hide the accented word after it.
         assert.sameMembers(yield* threadIds("res"), [threadId, addresses]);
+        // A two-character CJK word scans, and an accented word still finds its plain spelling.
+        const resume = ThreadId.make("thread:resume");
+        yield* Effect.forEach(
+          [thread(resume, project), message(resume, "resume", "user", "Review resume 部署")],
+          projections.apply,
+          { discard: true },
+        );
+        for (const query of ["résumé 部署", "resume 部署", "résumé"]) {
+          assert.include(yield* threadIds(query), resume, query);
+        }
         // A word beats the same letters inside a longer word, even in an older message.
         const trust = ThreadId.make("thread:trust");
         const rust = ThreadId.make("thread:rust");
@@ -1418,6 +1440,31 @@ it.layer(layerTest)("ThreadSearch.searchOlderSettled", (it) => {
           messageThreadIds: [],
         }),
         id("note"),
+      );
+    }),
+  );
+
+  it.effect("returns every older message hit, which lists show in full", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const project = ProjectId.make("project:older-hits");
+      yield* createProject(project);
+      const ids = Array.from({ length: 8 }, (_, index) =>
+        ThreadId.make(`thread:older-hit-${index}`),
+      );
+      yield* Effect.forEach(
+        ids.map((id) => thread(id, project, { title: "Unrelated", settledAt: at(10) })),
+        projections.apply,
+        { discard: true },
+      );
+      assert.deepEqual(
+        yield* search.searchOlderSettled({
+          query: "plover",
+          before: DateTime.formatIso(at(30)),
+          messageThreadIds: ids,
+        }),
+        ids,
       );
     }),
   );
@@ -1727,10 +1774,20 @@ it.effect("starts snippets a few words before the match so one line shows it", (
       /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/,
     );
     assert.equal(snippet(`needle${" ".repeat(473)}🚀 tail`, "needle"), "needle 🚀…");
+    assert.equal(snippet(`match${" ".repeat(474)}🇺🇸 🇫🇷 rest`, "match"), "match 🇺🇸…");
+    assert.equal(snippet(`match${" ".repeat(470)}👨‍👩‍👧 rest`, "match"), "match 👨‍👩‍👧…");
     // Nor before a mark or skin tone that would lose the character it belongs to.
     const thai = "ภาษาไทยเขียนต่อกันไม่เว้นวรรคระหว่างคำนะค้นหาคำนี้";
     assert.equal(snippet(thai, "ค้นหา"), "…นไม่เว้นวรรคระหว่างคำนะค้นหาคำนี้");
     assert.equal(snippet(`${"👍🏽".repeat(10)}OKneedle`, "needle"), `…${"👍🏽".repeat(5)}OKneedle`);
+    assert.equal(snippet(`x${"👩‍💻".repeat(6)}--needle`, "needle"), `…${"👩‍💻".repeat(4)}--needle`);
+    assert.equal(snippet(`start${"🇨🇦".repeat(8)}--needle`, "needle"), `…${"🇨🇦".repeat(5)}--needle`);
+    assert.match(snippet(`${"\u0600".repeat(300)}needle`, "needle"), /needle/);
+    // Nor after half a flag or a joined emoji, which would draw as a different character.
+    const flagCut = snippet(`needle${"a".repeat(230)}🇧🇩 tail`, "needle");
+    assert.equal(flagCut, `needle${"a".repeat(230)}…`);
+    const familyCut = snippet(`needle${"a".repeat(228)}👨\u200d👩\u200d👧 tail`, "needle");
+    assert.equal(familyCut, `needle${"a".repeat(228)}…`);
     // Emphasis and code marks go, as the thread shows the text.
     assert.equal(
       ThreadSearch.buildSearchSnippet("Use **bold** and `code` here", 0),

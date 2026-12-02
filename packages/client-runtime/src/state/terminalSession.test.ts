@@ -123,6 +123,29 @@ describe("terminal session reducers", () => {
     },
   );
 
+  it("keeps skipping a clipped CSI after replaying the line breaks it ran", () => {
+    let state = applyTerminalAttachStreamEvent(
+      EMPTY_TERMINAL_BUFFER_STATE,
+      {
+        type: "snapshot",
+        snapshot: { ...BASE_SNAPSHOT, ...retainTerminalSnapshotHistory("\u001b[3\r\n1234", 6) },
+      },
+      8_192,
+    );
+    let update = readTerminalOutputUpdate(state.output, INITIAL_TERMINAL_OUTPUT_CURSOR);
+    let replayed = "data" in update ? update.data : "";
+    for (const data of ["\r\n1", "mREADY"]) {
+      state = applyTerminalAttachStreamEvent(
+        state,
+        { type: "output", threadId: TARGET.threadId, terminalId: TARGET.terminalId, data },
+        8_192,
+      );
+      update = readTerminalOutputUpdate(state.output, update.cursor);
+      replayed += "data" in update ? update.data : "";
+    }
+    expect(replayed).toBe("\r\n\r\nREADY");
+  });
+
   it("prefers live attach status over stale metadata after the attach stream starts", () => {
     const summary = applyTerminalMetadataStreamEvent([], {
       type: "snapshot",

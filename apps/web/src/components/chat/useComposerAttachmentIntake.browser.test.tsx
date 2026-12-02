@@ -49,7 +49,7 @@ function SendProbe(props: {
   target: string;
   ready: (holdSend: ReturnType<typeof useSubmitAfterPreparingImages>) => void;
 }) {
-  const holdSend = useSubmitAfterPreparingImages(props.target);
+  const holdSend = useSubmitAfterPreparingImages(props.target, false, "", []);
   useEffect(() => props.ready(holdSend));
   return null;
 }
@@ -154,7 +154,7 @@ it.each(["available", "full", "duplicate"] as const)(
             countReservedAttachments: () => 0,
             addComposerImage: (image) => store.addImages(question, [image]),
             addComposerImagesToDraft: (images) => store.addImages(question, images),
-            addComposerFilesToDraft: () => [],
+            addComposerFilesToDraft: () => ({ addedIds: [], committedIds: [] }),
             removeComposerImageFromDraft: () => {},
             insertAttachmentReferences: () => false,
           }}
@@ -277,7 +277,7 @@ it("prepares a repeated paste without a tile, and still keeps a different image"
       composerImagesRef.current.length + getPreparingComposerImages(target).length,
     addComposerImage: (image) => addImages([image]),
     addComposerImagesToDraft: addImages,
-    addComposerFilesToDraft: () => [],
+    addComposerFilesToDraft: () => ({ addedIds: [], committedIds: [] }),
     removeComposerImageFromDraft: () => {},
     insertAttachmentReferences: () => false,
   } satisfies IntakeInput;
@@ -361,7 +361,7 @@ it.each(["thread", "session"] as const)(
       countReservedAttachments: () => getPreparingComposerImages(targetKey).length,
       addComposerImage: (image) => store.addImages(target, [image]),
       addComposerImagesToDraft: (images) => store.addImages(target, images),
-      addComposerFilesToDraft: () => [],
+      addComposerFilesToDraft: () => ({ addedIds: [], committedIds: [] }),
       removeComposerImageFromDraft: (id) => store.removeImage(target, id),
       insertAttachmentReferences: () => false,
     } satisfies IntakeInput;
