@@ -25,6 +25,7 @@ import * as SqlSchema from "effect/sql/SqlSchema";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import {
   EXACT_PHRASE_GAP,
+  PHRASE_WORD_ACCENTS,
   messageSearchTokens,
   foldSearchQuery,
   rankMessageMatches,
@@ -184,7 +185,7 @@ function buildMessageSearch(
   // close. The distance covers the widest phrase the matcher accepts, so it never drops a match.
   const near =
     exact && long.length > 1
-      ? words.join(" ").length + (words.length - 1) * EXACT_PHRASE_GAP
+      ? words.join(" ").length + (words.length - 1) * (EXACT_PHRASE_GAP + PHRASE_WORD_ACCENTS)
       : null;
   return {
     match: !indexed ? null : near === null ? phrases : `NEAR(${phrases}, ${near})`,
